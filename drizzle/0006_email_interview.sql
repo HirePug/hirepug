@@ -1,0 +1,2 @@
+ALTER TABLE "email_message" ADD COLUMN "interview_id" uuid;--> statement-breakpoint
+ALTER TABLE "email_message" ADD CONSTRAINT "email_message_interview_id_interview_id_fk" FOREIGN KEY ("interview_id") REFERENCES "public"."interview"("id") ON DELETE set null ON UPDATE no action;

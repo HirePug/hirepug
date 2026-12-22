@@ -1,0 +1,30 @@
+/** Horizontal bars with their values, readable as a list. */
+export function BarList({
+  rows,
+}: {
+  rows: { label: string; value: number; text: string; note?: string }[]
+}) {
+  const max = Math.max(...rows.map((row) => row.value), 0)
+  return (
+    <ul className="flex flex-col gap-[18px]">
+      {rows.map(({ label, value, text, note }, index) => (
+        // Two stages can have the same name.
+        <li key={index} className="flex flex-col gap-1.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-medium break-words">{label}</span>
+            <span className="font-bold">{text}</span>
+          </div>
+          <div aria-hidden className="h-3.5 rounded-r bg-[#EAF2FA]">
+            <div
+              className="h-3.5 rounded-r bg-primary"
+              style={{ width: `${max ? (value / max) * 100 : 0}%` }}
+            />
+          </div>
+          {note && (
+            <span className="text-sm text-muted-foreground">{note}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}

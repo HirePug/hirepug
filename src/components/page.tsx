@@ -1,0 +1,193 @@
+import type { ReactNode } from 'react'
+import { Button } from '#/components/ui/button.tsx'
+
+export function PageTitle({ children }: { children: ReactNode }) {
+  return (
+    <h1 className="text-[44px] leading-none font-bold tracking-[-0.035em] text-balance">
+      {children}
+    </h1>
+  )
+}
+
+/** The title, a sentence under it and buttons on the right. */
+export function PageHeader({
+  title,
+  description,
+  actions,
+}: {
+  title: ReactNode
+  description?: ReactNode
+  actions?: ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="grid gap-2">
+        <PageTitle>{title}</PageTitle>
+        {description && (
+          <p aria-live="polite" className="leading-6 text-muted-foreground">
+            {description}
+          </p>
+        )}
+      </div>
+      {actions && <div className="flex flex-wrap gap-3">{actions}</div>}
+    </div>
+  )
+}
+
+/** A row of tabs with a line under it. */
+export function Tabs({
+  label,
+  className = '',
+  children,
+}: {
+  label: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <nav
+      aria-label={label}
+      // One row that scrolls sideways on phones, so the line stays under every tab.
+      className={`flex gap-2 overflow-x-auto border-b border-input [scrollbar-width:none] ${className}`}
+    >
+      {children}
+    </nav>
+  )
+}
+
+/** Props for a router link that looks like a tab. */
+export const tabLink = {
+  className:
+    'flex min-h-12 shrink-0 items-center px-4 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground',
+  activeProps: {
+    className:
+      'font-bold! text-foreground! shadow-[inset_0_-3px_0_var(--primary)]',
+  },
+}
+
+/** A cream panel with the pug, for when there is nothing to show. */
+export function EmptyState({
+  title,
+  children,
+  action,
+}: {
+  title: string
+  children: ReactNode
+  action?: ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl bg-cream px-6 py-4">
+      <img src="/pug.svg" alt="" className="h-[60px] w-[84px] shrink-0" />
+      <div className="grid flex-[1_1_240px] justify-items-start gap-0.5">
+        <strong className="text-xl font-bold">{title}</strong>
+        <p className="leading-normal">{children}</p>
+        {action && <div className="pt-2">{action}</div>}
+      </div>
+    </div>
+  )
+}
+
+/** A part of a page: its title and description on the left, the rest on
+ * the right. Parts after the first have a dark line above them. */
+export function Section({
+  id,
+  title,
+  description,
+  action,
+  children,
+}: {
+  /** For links to this part, such as #interviews. */
+  id?: string
+  title: string
+  description?: ReactNode
+  /** A button under the description. */
+  action?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section
+      id={id}
+      className="flex scroll-mt-6 flex-wrap gap-x-10 gap-y-4 border-t-[1.5px] border-foreground pt-6 pb-8 first:border-t-0 first:pt-2"
+    >
+      <div className="flex flex-[1_0_200px] flex-col items-start gap-1.5">
+        <h2 className="text-xl leading-tight font-bold tracking-[-0.01em]">
+          {title}
+        </h2>
+        {description && (
+          <p className="max-w-[30ch] text-[15px] leading-[1.45] text-pretty text-muted-foreground">
+            {description}
+          </p>
+        )}
+        {action && <div className="pt-2">{action}</div>}
+      </div>
+      <div className="flex min-w-0 flex-[4_1_560px] flex-col gap-5">
+        {children}
+      </div>
+    </section>
+  )
+}
+
+/** Which rows of a long list are shown, with buttons for the others. */
+export function Pages({
+  first,
+  shown,
+  total,
+  page,
+  pages,
+  onPage,
+}: {
+  /** How many rows are on the pages before this one. */
+  first: number
+  shown: number
+  total: number
+  page: number
+  pages: number
+  onPage: (page: number) => void
+}) {
+  if (total === 0) return null
+  return (
+    <nav
+      aria-label="Pages"
+      className="mt-5 flex flex-wrap items-center gap-3 text-[15px] text-muted-foreground"
+    >
+      {first + 1}–{first + shown} of {total.toLocaleString('en-US')}
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={page === 1}
+        onClick={() => onPage(page - 1)}
+      >
+        Previous
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={page === pages}
+        onClick={() => onPage(page + 1)}
+      >
+        Next
+      </Button>
+    </nav>
+  )
+}
+
+/** A text from a person. It becomes a link if it is a web address. */
+export function TextOrLink({
+  text,
+  label = text,
+}: {
+  text: string
+  label?: string
+}) {
+  if (!/^https?:\/\/\S+$/i.test(text)) return text
+  return (
+    <a
+      href={text}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="break-all font-semibold text-link underline underline-offset-2"
+    >
+      {label}
+    </a>
+  )
+}

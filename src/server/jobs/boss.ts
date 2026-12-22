@@ -1,0 +1,44 @@
+import { PgBoss } from 'pg-boss'
+import { getEnv } from '#/server/env.ts'
+import { createEmailQueue, registerEmailWorker } from '#/server/jobs/email.ts'
+import { registerDailyEmails } from '#/server/jobs/daily-emails.ts'
+import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
+import { registerHeartbeat } from '#/server/jobs/heartbeat.ts'
+import { registerRetention } from '#/server/jobs/retention.ts'
+import { runtime } from '#/server/runtime.ts'
+
+export async function startBoss(): Promise<void> {
+  const { DATABASE_URL, WORKER_MODE } = getEnv()
+  const worker = WORKER_MODE !== 'off'
+
+  const boss = new PgBoss({
+    connectionString: DATABASE_URL,
+    supervise: worker,
+    schedule: worker,
+  })
+  boss.on('error', (error) => console.error('[worker]', error.message))
+
+  // In development, Nitro runs startup again after an edit without closing the
+  // previous run, which would leave a worker with outdated code taking jobs.
+  const previous = runtime.boss
+  runtime.boss = boss
+  await previous?.stop()
+  await boss.start()
+  await createEmailQueue(boss)
+  await createFileQueue(boss)
+
+  if (worker) {
+    await registerHeartbeat(boss)
+    await registerEmailWorker(boss)
+    await registerDailyEmails(boss)
+    await registerFileWorker(boss)
+    await registerRetention(boss)
+    runtime.workerRunning = true
+  }
+  console.log(`[worker] mode: ${WORKER_MODE}`)
+}
+
+export async function stopBoss(): Promise<void> {
+  runtime.workerRunning = false
+  await runtime.boss?.stop({ timeout: 8000 })
+}

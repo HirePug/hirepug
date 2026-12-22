@@ -1,0 +1,200 @@
+import { z } from 'zod'
+
+// Email templates and their placeholders, shared by the browser and the server.
+
+export const templateKinds = {
+  application_received: 'Sent as soon as someone applies',
+  interview: 'Sent when you set up an interview',
+  rejection: 'Offered when you reject someone',
+  custom: 'For writing to candidates',
+}
+export type TemplateKind = keyof typeof templateKinds
+
+/** HirePug sends these by itself; the others are picked by a person. */
+export const automaticKinds: TemplateKind[] = [
+  'application_received',
+  'interview',
+]
+
+/** What a template writes in brackets, such as [first name], for each value. */
+export const templateVariables = {
+  'first name': 'candidate_first_name',
+  'full name': 'candidate_full_name',
+  'job title': 'job_title',
+  company: 'company_name',
+} as const
+export type TemplateValues = Record<
+  (typeof templateVariables)[keyof typeof templateVariables],
+  string
+>
+
+/** What every organization starts with. */
+export const defaultTemplates: {
+  kind: TemplateKind
+  name: string
+  subject: string
+  body: string
+}[] = [
+  {
+    kind: 'application_received',
+    name: 'Application received',
+    subject: 'We got your application for [job title]',
+    body: `Hi [first name],
+
+Thank you for applying for the [job title] role at [company]. Your application has arrived safely.
+
+A person on our team will read it. We'll write to you either way.
+
+Best wishes,
+The [company] team`,
+  },
+  {
+    kind: 'rejection',
+    name: 'Rejection',
+    subject: 'Your application for [job title]',
+    body: `Hi [first name],
+
+Thank you for your time and interest in the [job title] role. We've decided not to go further with your application.
+
+We know this isn't the news you hoped for. We're grateful that you thought of [company], and we wish you the best in your search.
+
+Kind regards,
+The [company] team`,
+  },
+  {
+    kind: 'interview',
+    name: 'Interview invitation',
+    subject: 'Your interview for [job title]',
+    body: `Hi [first name],
+
+We liked your application and would love to meet you for the [job title] role.
+
+The time and the link or address are below. If the time doesn't suit you, reply to this email and we'll find another.
+
+See you soon,
+The [company] team`,
+  },
+  {
+    kind: 'custom',
+    name: 'Blank',
+    subject: 'About your application for [job title]',
+    body: `Hi [first name],
+
+
+
+Best wishes,
+The [company] team`,
+  },
+]
+
+const placeholder = /\[([^\]\n]+)\]/g
+
+const variableOf = (name: string) => {
+  const label = name.trim().toLowerCase()
+  return Object.hasOwn(templateVariables, label)
+    ? templateVariables[label as keyof typeof templateVariables]
+    : undefined
+}
+
+/** Replaces the placeholders in a text. */
+export const fillTemplate = (text: string, values: TemplateValues) =>
+  text.replace(placeholder, (whole, name: string) => {
+    const variable = variableOf(name)
+    return variable ? values[variable] : whole
+  })
+
+/** The first placeholder that HirePug cannot fill in, such as "[nme]". */
+export const unknownPlaceholder = (text: string) =>
+  [...text.matchAll(placeholder)].find(([, name]) => !variableOf(name!))?.[0]
+
+/**
+ * The name to greet a candidate with. Strangers can enter any name with anyone
+ * else's email address, so anything that could be a link is left out.
+ */
+export function firstName(fullName: string): string {
+  const [first = ''] = fullName.trim().split(/\s+/)
+  return /^[\p{L}\p{M}'’-]{1,40}$/u.test(first) ? first : 'there'
+}
+
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `Use at most ${max.toLocaleString('en-US')} characters.`)
+    .superRefine((value, ctx) => {
+      const unknown = unknownPlaceholder(value)
+      if (unknown) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `HirePug can't fill in ${unknown}.`,
+        })
+      }
+    })
+
+const subject = text(200)
+const body = text(10_000)
+
+/** The subject and text of an email that is about to be sent. */
+export const emailSchema = z.object({
+  subject: subject.min(1, 'Enter a subject.'),
+  body: body.min(1, 'Write a message.'),
+})
+
+const name = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name.')
+  .max(80, 'Use at most 80 characters.')
+
+/** Templates that HirePug uses by itself must not be empty. */
+export const templateSchema = (kind: TemplateKind) =>
+  z.object({
+    name,
+    ...(kind === 'custom' ? { subject, body } : emailSchema.shape),
+  })
+
+/** Whether someone hears about new applications at once, once a day or never. */
+export const notificationSettings = {
+  immediate: 'At once, for every application',
+  daily: 'Once a day, in one email',
+  off: 'Never',
+}
+export type NotificationSetting = keyof typeof notificationSettings
+
+/**
+ * The teammates that a note mentions as "@Ada Lovelace", or as "@Ada" when
+ * only one person has that first name.
+ */
+export function findMentions<T extends { name: string }>(
+  note: string,
+  team: T[],
+): T[] {
+  const labels = new Map<string, T[]>()
+  const add = (label: string, person: T) =>
+    labels.set(label, [...(labels.get(label) ?? []), person])
+  for (const person of team) add(person.name.toLowerCase(), person)
+  const firstNames = team.map(
+    ({ name: full }) => full.toLowerCase().split(/\s+/)[0]!,
+  )
+  team.forEach((person, index) => {
+    const first = firstNames[index]!
+    const unique = firstNames.filter((other) => other === first).length === 1
+    if (unique && !labels.has(first)) add(first, person)
+  })
+
+  const found = new Set<T>()
+  let rest = note.toLowerCase()
+  // The longest first, so "@Ann Lee" does not also mention "Ann".
+  for (const label of [...labels.keys()].sort((a, b) => b.length - a.length)) {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const mention = new RegExp(
+      `(?<![\\p{L}\\p{N}.])@${escaped}(?![\\p{L}\\p{N}])`,
+      'gu',
+    )
+    const without = rest.replace(mention, ' ')
+    if (without !== rest)
+      labels.get(label)!.forEach((person) => found.add(person))
+    rest = without
+  }
+  return [...found]
+}

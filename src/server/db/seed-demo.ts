@@ -1,0 +1,781 @@
+import { hashPassword } from 'better-auth/crypto'
+import { eq } from 'drizzle-orm'
+import { newJob } from '#/components/job-form.tsx'
+import { rejectionReasons } from '#/lib/application.ts'
+import type { ActivityData, applicationSources } from '#/lib/application.ts'
+import { fillTemplate, firstName } from '#/lib/email-templates.ts'
+import type { questionTypes } from '#/lib/jobs.ts'
+import { slugify } from '#/lib/schemas.ts'
+import { getDb } from '#/server/db/client.ts'
+import { listTemplates } from '#/server/db/emails.ts'
+import { createJob, listStages } from '#/server/db/jobs.ts'
+import { isSlugTaken } from '#/server/db/organizations.ts'
+import {
+  account,
+  activity,
+  application,
+  applicationAnswer,
+  candidate,
+  emailMessage,
+  evaluation,
+  file,
+  interview,
+  interviewInterviewer,
+  job,
+  jobQuestion,
+  member,
+  note,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { sanitizeDescription } from '#/server/sanitize.ts'
+
+// A believable company to try HirePug with: jobs in every status, people in
+// every stage, and half a year of history for the reports. Every address is at
+// example.com, and nothing is emailed.
+
+const COMPANY = { name: 'Copperleaf Studio', slug: 'copperleaf-studio' }
+const DAY = 86_400_000
+
+/** The same data on every run. */
+function random(seed = 42) {
+  let state = seed
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const int = (min: number, max: number) =>
+    min + Math.floor(next() * (max - min + 1))
+  const pick = <T>(items: readonly T[]) => items[int(0, items.length - 1)]!
+  return { next, int, pick, chance: (p: number) => next() < p }
+}
+
+const FIRST =
+  `Aaliyah Aarav Ada Adebayo Aiko Alejandro Amara Amelia Anders Ayesha
+  Bea Bilal Camille Carlos Chen Chloe Daniel Dmitri Elena Emeka Emma Esther
+  Farah Felix Fatima Gabriel Grace Hana Hiroshi Ibrahim Ines Isla Jamal Jana
+  Javier José Julia Kai Kavya Kofi Lara Leon Liam Lina Lucas Maya Mateo Mei
+  Mohammed Nadia Niamh Noah Nora Olu Oscar Priya Rafael Rania Rohan Sara Sven
+  Tariq Thandiwe Tomás Uma Valentina Wei Yara Yusuf Zoe`.split(/\s+/)
+const LAST = `Abara Achebe Ahmed Andersen Bauer Becker Bianchi Castillo Chen
+  Costa Dubois Eriksson Fernandes Fischer García Gupta Haddad Hansen Hoang
+  Ibrahim Ito Jansen Kapoor Kim Kowalski Larsen Le Lopez Mahlangu Martin
+  Mensah Moreau Murphy Nakamura Nguyen Novak Okafor Olsen Park Patel Petrov
+  Quinn Rahman Reyes Rossi Sato Schmidt Silva Singh Tanaka Torres Ueda Varga
+  Walsh Weber Yamamoto Zhang`.split(/\s+/)
+const CITIES =
+  `Berlin, Germany|Lisbon, Portugal|London, UK|Lagos, Nigeria|Toronto, Canada|Austin, USA|Bangalore, India|Amsterdam, Netherlands|Madrid, Spain|Melbourne, Australia|Nairobi, Kenya|São Paulo, Brazil`.split(
+    '|',
+  )
+
+const TEAM = [
+  { name: 'Priya Raman', role: 'admin' },
+  { name: 'Marcus Chen', role: 'member' },
+  { name: 'Sofia Alvarez', role: 'member' },
+  { name: 'Daniel Okafor', role: 'member' },
+  { name: 'Hannah Weber', role: 'admin' },
+] as const
+
+type Question = {
+  label: string
+  type: keyof typeof questionTypes
+  options?: string[]
+  required: boolean
+  answers: string[]
+}
+const QUESTIONS: Record<string, Question> = {
+  why: {
+    label: 'Why do you want to work at Copperleaf?',
+    type: 'long_text',
+    required: true,
+    answers: [
+      'I have used your products for years and want to help build them.',
+      'Your focus on small teams matches how I like to work.',
+      'I want to work on something people use every day, with a team that cares about craft.',
+      'A friend who works here recommended it, and the work sounds great.',
+    ],
+  },
+  years: {
+    label: 'How many years of experience do you have?',
+    type: 'single_select',
+    options: ['Less than 2', '2 to 5', '5 to 10', 'More than 10'],
+    required: true,
+    answers: ['Less than 2', '2 to 5', '5 to 10', 'More than 10'],
+  },
+  authorised: {
+    label: 'Are you allowed to work in the EU?',
+    type: 'yes_no',
+    required: true,
+    answers: ['Yes', 'Yes', 'Yes', 'No'],
+  },
+  portfolio: {
+    label: 'Link to your portfolio',
+    type: 'url',
+    required: false,
+    answers: ['https://portfolio.example.com', 'https://work.example.com/me'],
+  },
+  start: {
+    label: 'When could you start?',
+    type: 'short_text',
+    required: false,
+    answers: ['In a month', 'Right away', 'After three months notice', 'March'],
+  },
+}
+
+type Job = {
+  title: string
+  department: string
+  location: string
+  workplaceType: 'onsite' | 'hybrid' | 'remote'
+  employmentType?: 'full_time' | 'part_time' | 'contract' | 'internship'
+  salary?: [number, number]
+  status: 'open' | 'draft' | 'closed' | 'archived'
+  /** When it was published, in days before today. */
+  age: number
+  applicants: number
+  questions: (keyof typeof QUESTIONS)[]
+}
+const JOBS: Job[] = [
+  {
+    title: 'Senior Frontend Engineer',
+    department: 'Engineering',
+    location: 'Berlin',
+    workplaceType: 'hybrid',
+    salary: [75000, 95000],
+    status: 'open',
+    age: 75,
+    applicants: 95,
+    questions: ['why', 'years', 'portfolio'],
+  },
+  {
+    title: 'Backend Engineer',
+    department: 'Engineering',
+    location: 'Remote, Europe',
+    workplaceType: 'remote',
+    salary: [65000, 85000],
+    status: 'open',
+    age: 60,
+    applicants: 80,
+    questions: ['years', 'authorised'],
+  },
+  {
+    title: 'Product Designer',
+    department: 'Design',
+    location: 'Lisbon',
+    workplaceType: 'hybrid',
+    salary: [55000, 70000],
+    status: 'open',
+    age: 45,
+    applicants: 70,
+    questions: ['why', 'portfolio'],
+  },
+  {
+    title: 'Customer Support Specialist',
+    department: 'Support',
+    location: 'Remote',
+    workplaceType: 'remote',
+    employmentType: 'part_time',
+    status: 'open',
+    age: 30,
+    applicants: 60,
+    questions: ['start'],
+  },
+  {
+    title: 'Engineering Manager',
+    department: 'Engineering',
+    location: 'Berlin',
+    workplaceType: 'onsite',
+    salary: [95000, 120000],
+    status: 'open',
+    age: 90,
+    applicants: 45,
+    questions: ['why', 'years', 'authorised'],
+  },
+  {
+    title: 'Marketing Lead',
+    department: 'Marketing',
+    location: 'London',
+    workplaceType: 'hybrid',
+    salary: [70000, 85000],
+    status: 'open',
+    age: 21,
+    applicants: 35,
+    questions: ['why'],
+  },
+  {
+    title: 'Data Analyst',
+    department: 'Operations',
+    location: 'Amsterdam',
+    workplaceType: 'hybrid',
+    salary: [50000, 65000],
+    status: 'open',
+    age: 14,
+    applicants: 30,
+    questions: ['years', 'start'],
+  },
+  {
+    title: 'QA Engineer',
+    department: 'Engineering',
+    location: 'Remote, Europe',
+    workplaceType: 'remote',
+    employmentType: 'contract',
+    status: 'open',
+    age: 40,
+    applicants: 40,
+    questions: ['years'],
+  },
+  {
+    title: 'Design Intern',
+    department: 'Design',
+    location: 'Lisbon',
+    workplaceType: 'onsite',
+    employmentType: 'internship',
+    status: 'open',
+    age: 7,
+    applicants: 25,
+    questions: ['why', 'portfolio', 'start'],
+  },
+  {
+    title: 'Office Manager',
+    department: 'Operations',
+    location: 'Berlin',
+    workplaceType: 'onsite',
+    status: 'closed',
+    age: 150,
+    applicants: 55,
+    questions: ['start'],
+  },
+  {
+    title: 'Mobile Engineer',
+    department: 'Engineering',
+    location: 'Remote',
+    workplaceType: 'remote',
+    salary: [70000, 90000],
+    status: 'closed',
+    age: 170,
+    applicants: 60,
+    questions: ['years', 'portfolio'],
+  },
+  {
+    title: 'Content Writer',
+    department: 'Marketing',
+    location: 'Remote',
+    workplaceType: 'remote',
+    employmentType: 'contract',
+    status: 'archived',
+    age: 180,
+    applicants: 30,
+    questions: [],
+  },
+  {
+    title: 'Head of Sales',
+    department: 'Sales',
+    location: 'London',
+    workplaceType: 'hybrid',
+    status: 'draft',
+    age: 0,
+    applicants: 0,
+    questions: ['why', 'years'],
+  },
+  {
+    title: 'DevOps Engineer',
+    department: 'Engineering',
+    location: 'Remote, Europe',
+    workplaceType: 'remote',
+    status: 'draft',
+    age: 0,
+    applicants: 0,
+    questions: ['years', 'authorised'],
+  },
+]
+
+const description = ({ title, department, location }: Job) =>
+  sanitizeDescription(`
+  <p>Copperleaf Studio builds tools that help small businesses run their day. We are a team of 40, and our ${department} team is looking for a ${title} in ${location}.</p>
+  <h2>What you will do</h2>
+  <ul><li>Own projects from the first sketch to the release.</li><li>Work closely with ${department === 'Engineering' ? 'designers and product managers' : 'engineers and customers'}.</li><li>Help us decide what to build next.</li></ul>
+  <h2>What we look for</h2>
+  <ul><li>Experience in a similar role, or the drive to learn it quickly.</li><li>Clear writing, because much of our work happens in writing.</li><li>Care for the people who use what we build.</li></ul>
+  <h2>What we offer</h2>
+  <p>Flexible hours, 30 days of holiday, a learning budget and a team that likes working together.</p>`)
+
+const NOTES = [
+  'Strong portfolio. Worth a call.',
+  'Good first call. Clear about what they want next.',
+  'Salary expectations are above our range.',
+  'Great communication, a bit light on the technical side.',
+  'Reference check came back very positive.',
+  'Asked thoughtful questions about how the team works.',
+  'Could start next month.',
+  'Not sure about the experience level, let us discuss on Friday.',
+  'The take-home task was excellent.',
+  'Prefers remote. Fine for this role.',
+]
+const COMMENTS = [
+  'Solid answers, would like to see more depth.',
+  'Very strong, I would hire.',
+  'Not the right fit for this role.',
+  'Good culture add, some gaps in experience.',
+  'Excellent problem solving in the interview.',
+  '',
+]
+const COVER_LETTER =
+  'Dear Copperleaf team,\n\nI am excited to apply for this role. In my current job I lead projects from idea to release, and I would love to bring that to your team.\n\nBest regards'
+
+/** A one-page PDF, so the preview and downloads have something to show. */
+function resumePdf(name: string, title: string, city: string): Uint8Array {
+  const text = (value: string) =>
+    value.replace(/[^\x20-\xff]/g, '?').replace(/[\\()]/g, '\\$&')
+  const lines = [
+    `BT /F1 22 Tf 72 720 Td (${text(name)}) Tj ET`,
+    `BT /F1 12 Tf 72 696 Td (${text(city)}) Tj ET`,
+    `BT /F1 12 Tf 72 660 Td (Applying for: ${text(title)}) Tj ET`,
+    'BT /F1 12 Tf 72 630 Td (Experience: several years in similar roles.) Tj ET',
+    'BT /F1 12 Tf 72 612 Td (This resume is demo data made by HirePug.) Tj ET',
+  ].join('\n')
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${Buffer.byteLength(lines, 'latin1')} >>\nstream\n${lines}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = objects.map((body, i) => {
+    const offset = Buffer.byteLength(pdf, 'latin1')
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`
+    return offset
+  })
+  const xref = Buffer.byteLength(pdf, 'latin1')
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  pdf += offsets
+    .map((o) => `${String(o).padStart(10, '0')} 00000 n \n`)
+    .join('')
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new Uint8Array(Buffer.from(pdf, 'latin1'))
+}
+
+/** An account to sign in with. Someone who exists keeps their password. */
+async function findOrCreateUser(
+  name: string,
+  email: string,
+  password?: string,
+) {
+  const db = getDb()
+  const [existing] = await db.select().from(user).where(eq(user.email, email))
+  if (existing) return { id: existing.id, created: false }
+  const [row] = await db
+    .insert(user)
+    .values({ name, email, emailVerified: true })
+    .returning({ id: user.id })
+  if (password) {
+    await db.insert(account).values({
+      userId: row!.id,
+      accountId: row!.id,
+      providerId: 'credential',
+      password: await hashPassword(password),
+    })
+  }
+  return { id: row!.id, created: true }
+}
+
+/**
+ * Adds the demo company with the given person as its owner. Returns its id, and
+ * whether that person's account is new.
+ */
+export async function seedDemo(login: { email: string; password: string }) {
+  if (await isSlugTaken(COMPANY.slug)) {
+    throw new Error(
+      `${COMPANY.name} exists already. Delete it under Settings, Organization, then run this again.`,
+    )
+  }
+  const db = getDb()
+  const r = random()
+  const now = Date.now()
+  const daysAgo = (days: number) => new Date(now - days * DAY)
+
+  const owner = await findOrCreateUser(
+    'Demo Owner',
+    login.email,
+    login.password,
+  )
+  const [org] = await db
+    .insert(organization)
+    .values({
+      ...COMPANY,
+      website: 'https://example.com',
+      careersIntro:
+        'Copperleaf Studio builds tools that help small businesses run their day. We are a remote-friendly team of 40 across Europe, and we are hiring.',
+      brandColor: '#2f6f5e',
+      privacyPolicyUrl: 'https://example.com/privacy',
+      createdAt: daysAgo(200),
+    })
+    .returning({ id: organization.id })
+  const orgId = org!.id
+  const team = [owner.id]
+  await db
+    .insert(member)
+    .values({ organizationId: orgId, userId: owner.id, role: 'owner' })
+  for (const person of TEAM) {
+    const email = `${person.name.split(' ')[0]!.toLowerCase()}@copperleaf.example.com`
+    const { id } = await findOrCreateUser(person.name, email)
+    await db
+      .insert(member)
+      .values({ organizationId: orgId, userId: id, role: person.role })
+    team.push(id)
+  }
+  const templates = await listTemplates(orgId)
+  const template = (kind: string) => templates.find((t) => t.kind === kind)!
+
+  // Some people apply for more than one job.
+  const people: (typeof candidate.$inferInsert & { id: string })[] = []
+  const usedEmails = new Set<string>()
+  const saved = new Set<string>()
+  const applied = new Set<string>()
+  function newPerson() {
+    const first = r.pick(FIRST)
+    const last = r.pick(LAST)
+    const ascii = (value: string) =>
+      value.normalize('NFKD').replace(/[^\w]/g, '').toLowerCase()
+    let email = `${ascii(first)}.${ascii(last)}@example.com`
+    for (let n = 2; usedEmails.has(email); n++) {
+      email = `${ascii(first)}.${ascii(last)}${n}@example.com`
+    }
+    usedEmails.add(email)
+    const person = {
+      id: crypto.randomUUID(),
+      organizationId: orgId,
+      fullName: `${first} ${last}`,
+      email,
+      phone: r.chance(0.6) ? `+49 30 ${r.int(1000000, 9999999)}` : null,
+      location: r.pick(CITIES),
+      linkedinUrl: r.chance(0.5)
+        ? `https://linkedin.example.com/in/${ascii(first)}-${ascii(last)}`
+        : null,
+      websiteUrl: r.chance(0.2) ? `https://${ascii(first)}.example.com` : null,
+    }
+    people.push(person)
+    return person
+  }
+
+  for (const spec of JOBS) {
+    const jobId = await createJob(orgId, r.pick(team), {
+      ...newJob,
+      title: spec.title,
+      department: spec.department,
+      location: spec.location,
+      workplaceType: spec.workplaceType,
+      employmentType: spec.employmentType ?? 'full_time',
+      description: description(spec),
+      salaryMin: spec.salary?.[0] ?? null,
+      salaryMax: spec.salary?.[1] ?? null,
+      salaryCurrency: 'EUR',
+    })
+    const published = spec.status !== 'draft'
+    const publishedAt = daysAgo(spec.age)
+    // Closed jobs stopped taking applications a while ago.
+    const endedAt = spec.status === 'open' ? 0 : spec.age / 3
+    await db
+      .update(job)
+      .set({
+        status: spec.status,
+        slug: published ? slugify(spec.title) : null,
+        publishedAt: published ? publishedAt : null,
+        createdAt: daysAgo(spec.age + 3),
+      })
+      .where(eq(job.id, jobId))
+    const stages = await listStages(orgId, jobId)
+    const questions = spec.questions.length
+      ? await db
+          .insert(jobQuestion)
+          .values(
+            spec.questions.map((key, position) => {
+              const { label, type, options = [], required } = QUESTIONS[key]!
+              return {
+                organizationId: orgId,
+                jobId,
+                label,
+                type,
+                options,
+                required,
+                position,
+              }
+            }),
+          )
+          .returning({ id: jobQuestion.id, label: jobQuestion.label })
+      : []
+
+    let hires = 0
+    for (let n = 0; n < spec.applicants; n++) {
+      const again = people.length > 20 && r.chance(0.12) && r.pick(people)
+      const person =
+        again && !applied.has(`${jobId} ${again.id}`) ? again : newPerson()
+      applied.add(`${jobId} ${person.id}`)
+      // More people apply soon after a job is published.
+      const age = spec.age - (spec.age - endedAt) * r.next() ** 1.6
+      const appliedAt = new Date(now - age * DAY)
+      const source: keyof typeof applicationSources = r.pick([
+        'careers_page',
+        'careers_page',
+        'careers_page',
+        'careers_page',
+        'embed',
+        'embed',
+        'manual',
+        'referral',
+      ])
+      const byTeam = source === 'manual' || source === 'referral'
+      const addedBy = byTeam ? r.pick(team) : null
+
+      // How far they got, and how it ended.
+      let reached = Math.min(
+        r.pick([0, 0, 0, 1, 1, 1, 2, 2, 3, 4]),
+        Math.floor(age / 4),
+      )
+      if (reached === 4 && hires >= 2) reached = 3
+      if (reached === 4) hires++
+      const over = spec.status !== 'open'
+      const ending =
+        reached === 4
+          ? 'hired'
+          : over || (age > 10 && r.chance(0.55))
+            ? r.chance(0.08)
+              ? 'withdrawn'
+              : 'rejected'
+            : 'active'
+
+      // One step every few days, never in the future.
+      const times = [appliedAt.getTime()]
+      for (let step = 0; step <= reached; step++) {
+        const last = times.at(-1)!
+        const next = last + r.int(1, 8) * DAY + r.int(0, DAY)
+        times.push(Math.max(last, Math.min(next, now - 3_600_000)))
+      }
+      const at = (step: number) => new Date(times[step]!)
+      const stage = stages[reached]!
+
+      const resume =
+        !byTeam || r.chance(0.5)
+          ? {
+              id: crypto.randomUUID(),
+              organizationId: orgId,
+              storageKey: `${orgId}/resumes/${crypto.randomUUID()}.pdf`,
+              originalName: `${person.fullName.replace(/\s+/g, '_')}_CV.pdf`,
+              mimeType: 'application/pdf',
+              uploadedBy: addedBy,
+              createdAt: appliedAt,
+            }
+          : null
+      const applicationId = crypto.randomUUID()
+      const rows = {
+        applications: [] as (typeof application.$inferInsert)[],
+        activities: [] as (typeof activity.$inferInsert)[],
+      }
+      const record = (
+        step: number,
+        type: (typeof activity.$inferInsert)['type'],
+        data: ActivityData,
+        actorId: string | null = r.pick(team),
+      ) =>
+        rows.activities.push({
+          organizationId: orgId,
+          applicationId,
+          actorId,
+          type,
+          data,
+          createdAt: at(step),
+        })
+
+      record(0, 'applied', { source }, addedBy)
+      const snapshot = (index: number) => {
+        const { id, name, kind } = stages[index]!
+        return { id, name, kind }
+      }
+      for (let step = 1; step <= reached; step++) {
+        record(step, 'moved', { from: snapshot(step - 1), to: snapshot(step) })
+      }
+      const reason =
+        ending === 'rejected' ? r.pick(rejectionReasons.slice(0, -1)) : null
+      if (ending === 'rejected' || ending === 'withdrawn') {
+        record(reached + 1, ending, reason ? { reason } : {})
+      }
+
+      if (resume) {
+        const pdf = resumePdf(person.fullName, spec.title, person.location!)
+        await getStorageDriver().put(resume.storageKey, pdf)
+        await db.insert(file).values({ ...resume, sizeBytes: pdf.byteLength })
+      }
+      if (!saved.has(person.id)) {
+        saved.add(person.id)
+        await db.insert(candidate).values({ ...person, createdAt: appliedAt })
+      }
+      await db.insert(application).values({
+        id: applicationId,
+        organizationId: orgId,
+        jobId,
+        candidateId: person.id,
+        stageId: stage.id,
+        status: ending,
+        rejectedReason: reason,
+        source,
+        resumeFileId: resume?.id,
+        coverLetter: r.chance(0.4) ? COVER_LETTER : null,
+        consentGivenAt: byTeam ? null : appliedAt,
+        appliedAt,
+        createdAt: appliedAt,
+      })
+      await db.insert(activity).values(rows.activities)
+
+      const answers = questions.flatMap(({ id }, index) => {
+        const question = QUESTIONS[spec.questions[index]!]!
+        if (!question.required && r.chance(0.4)) return []
+        return [
+          {
+            organizationId: orgId,
+            applicationId,
+            questionId: id,
+            value: r.pick(question.answers),
+          },
+        ]
+      })
+      if (answers.length) await db.insert(applicationAnswer).values(answers)
+
+      // What the team wrote about people who got past the first stage.
+      const reviewers = [...team]
+        .sort(() => r.next() - 0.5)
+        .slice(0, r.int(1, 3))
+      if (reached >= 1) {
+        for (const authorId of reviewers.slice(0, r.int(1, 2))) {
+          const createdAt = at(r.int(1, reached))
+          await db.insert(note).values({
+            organizationId: orgId,
+            applicationId,
+            authorId,
+            body: r.pick(NOTES),
+            createdAt,
+          })
+          await db.insert(activity).values({
+            organizationId: orgId,
+            applicationId,
+            actorId: authorId,
+            type: 'note_added',
+            createdAt,
+          })
+        }
+      }
+      if (reached >= 2) {
+        for (const authorId of reviewers) {
+          const good = ending === 'hired' || reached >= 3
+          const createdAt = at(Math.min(reached, 3))
+          await db.insert(evaluation).values({
+            organizationId: orgId,
+            applicationId,
+            authorId,
+            createdAt,
+            rating: good ? r.int(3, 4) : r.int(1, 3),
+            comment: r.pick(COMMENTS),
+          })
+          await db.insert(activity).values({
+            organizationId: orgId,
+            applicationId,
+            actorId: authorId,
+            type: 'evaluated',
+            createdAt,
+          })
+        }
+        // An interview after reaching the Interview stage. Those of people who
+        // are waiting for it are coming up.
+        const upcoming = ending === 'active' && reached === 2
+        const startsAt = upcoming
+          ? new Date(now + r.int(1, 14) * DAY + r.int(0, 8) * 3_600_000)
+          : new Date(times[2]! + DAY)
+        startsAt.setUTCHours(r.int(8, 15), r.pick([0, 30]), 0, 0)
+        const [held] = await db
+          .insert(interview)
+          .values({
+            organizationId: orgId,
+            applicationId,
+            startsAt,
+            durationMinutes: r.pick([30, 45, 60]),
+            timeZone: 'Europe/Berlin',
+            locationOrLink: r.chance(0.7)
+              ? 'https://meet.example.com/copperleaf'
+              : 'Copperleaf office, 2nd floor',
+            notes: r.chance(0.3) ? 'Focus on past projects.' : '',
+            status: upcoming ? 'scheduled' : 'completed',
+            createdBy: reviewers[0],
+            createdAt: at(2),
+          })
+          .returning({ id: interview.id })
+        // The owner is on every upcoming one, so Home has a list.
+        const interviewers = new Set([
+          ...(upcoming ? [owner.id] : []),
+          reviewers[0]!,
+        ])
+        await db.insert(interviewInterviewer).values(
+          [...interviewers].map((userId) => ({
+            organizationId: orgId,
+            interviewId: held!.id,
+            userId,
+          })),
+        )
+        const data = { startsAt: startsAt.toISOString() }
+        await db.insert(activity).values([
+          {
+            organizationId: orgId,
+            applicationId,
+            actorId: reviewers[0],
+            type: 'interview_scheduled',
+            data,
+            createdAt: at(2),
+          },
+          ...(upcoming
+            ? []
+            : [
+                {
+                  organizationId: orgId,
+                  applicationId,
+                  actorId: reviewers[0],
+                  type: 'interview_completed' as const,
+                  data,
+                  createdAt: startsAt,
+                },
+              ]),
+        ])
+      }
+
+      // Emails that went out, as they appear on the timeline.
+      const values = {
+        candidate_first_name: firstName(person.fullName),
+        candidate_full_name: person.fullName,
+        job_title: spec.title,
+        company_name: COMPANY.name,
+      }
+      const sent = (kind: string, createdAt: Date, sentBy: string | null) => {
+        const { subject, body } = template(kind)
+        return {
+          organizationId: orgId,
+          applicationId,
+          sentBy,
+          toCandidate: true,
+          to: person.email,
+          subject: fillTemplate(subject, values),
+          body: fillTemplate(body, values),
+          status: 'sent' as const,
+          createdAt,
+        }
+      }
+      const emails = [
+        ...(byTeam ? [] : [sent('application_received', appliedAt, null)]),
+        ...(ending === 'rejected' && r.chance(0.6)
+          ? [sent('rejection', at(reached + 1), r.pick(team))]
+          : []),
+      ]
+      if (emails.length) await db.insert(emailMessage).values(emails)
+    }
+  }
+  return { orgId, created: owner.created }
+}

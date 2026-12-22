@@ -1,0 +1,497 @@
+import { and, asc, count, desc, eq, gte, like, or, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import type { z } from 'zod'
+import { jobActions } from '#/lib/jobs.ts'
+import type {
+  JobAction,
+  JobInput,
+  JobStatus,
+  QuestionInput,
+  formSettingsSchema,
+} from '#/lib/jobs.ts'
+import { isUuid, slugify } from '#/lib/schemas.ts'
+import { lockApplications, moveApplications } from '#/server/db/applications.ts'
+import { contains, getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
+import {
+  application,
+  job,
+  jobQuestion,
+  organization,
+  stage,
+} from '#/server/db/schema.ts'
+
+// Data access for jobs, their stages and questions. As everywhere, `orgId`
+// comes from the caller's verified membership.
+
+const DEFAULT_STAGES = [
+  { name: 'Applied', kind: 'applied' },
+  { name: 'Screening', kind: 'in_progress' },
+  { name: 'Interview', kind: 'in_progress' },
+  { name: 'Offer', kind: 'offer' },
+  { name: 'Hired', kind: 'hired' },
+] as const
+
+const isJob = (orgId: string, jobId: string) =>
+  and(eq(job.id, jobId), eq(job.organizationId, orgId))
+
+/** Makes changes to one job wait for each other. Fails for other tenants' jobs. */
+async function lockJob(tx: Tx, orgId: string, jobId: string) {
+  const [row] = await tx
+    .select()
+    .from(job)
+    .where(isJob(orgId, jobId))
+    .for('no key update')
+  if (!row) throw new Error('This job does not exist.')
+  return row
+}
+
+/** Active applications in stages of one kind. */
+const inStages = (kind: (typeof stage.kind.enumValues)[number]) =>
+  sql<number>`count(*) filter (where ${application.status} = 'active' and ${stage.kind} = ${kind})`.mapWith(
+    Number,
+  )
+
+/**
+ * The jobs of one status with how many people are where. The first stage is
+ * always of kind "applied" and the last "hired", so Applied counts the people
+ * nobody has looked at yet, In progress those in the stages in between, Offer
+ * those with an offer, and `applicants` everyone, rejected and hired included.
+ * Every word of `q` must be in the title, department or location.
+ */
+export function listJobs(
+  orgId: string,
+  filter: { status: JobStatus; q: string; department?: string },
+) {
+  const words = filter.q.split(/\s+/).filter(Boolean)
+  return getDb()
+    .select({
+      id: job.id,
+      title: job.title,
+      department: job.department,
+      location: job.location,
+      applied: inStages('applied'),
+      inProgress: inStages('in_progress'),
+      offer: inStages('offer'),
+      applicants: count(application.id),
+    })
+    .from(job)
+    .leftJoin(application, eq(application.jobId, job.id))
+    .leftJoin(stage, eq(stage.id, application.stageId))
+    .where(
+      and(
+        eq(job.organizationId, orgId),
+        eq(job.status, filter.status),
+        filter.department ? eq(job.department, filter.department) : undefined,
+        ...words.map((word) =>
+          or(
+            contains(job.title, word),
+            contains(job.department, word),
+            contains(job.location, word),
+          ),
+        ),
+      ),
+    )
+    .groupBy(job.id)
+    .orderBy(desc(job.createdAt))
+}
+
+export async function findJob(orgId: string, jobId: string) {
+  const [row] = await getDb().select().from(job).where(isJob(orgId, jobId))
+  return row
+}
+
+export function createJob(orgId: string, userId: string, input: JobInput) {
+  return getDb().transaction(async (tx) => {
+    const [row] = await tx
+      .insert(job)
+      .values({ ...input, organizationId: orgId, createdBy: userId })
+      .returning({ id: job.id })
+    const jobId = row!.id
+    await tx.insert(stage).values(
+      DEFAULT_STAGES.map((defaults, position) => ({
+        ...defaults,
+        position,
+        jobId,
+        organizationId: orgId,
+      })),
+    )
+    return jobId
+  })
+}
+
+/**
+ * Saves a job's details. `original` is what the form started from: if the
+ * stored details differ, someone else saved first and must not be overwritten.
+ */
+export function updateJob(
+  orgId: string,
+  jobId: string,
+  input: JobInput,
+  original: JobInput,
+) {
+  return getDb().transaction(async (tx) => {
+    const current = await lockJob(tx, orgId, jobId)
+    const fields = Object.keys(original) as (keyof JobInput)[]
+    if (fields.some((field) => current[field] !== original[field])) {
+      throw new Error(
+        'Someone else changed this job after you opened it. Copy your changes, then reload the page.',
+      )
+    }
+    if (current.status === 'open' && !input.description) {
+      throw new Error('A published job needs a description.')
+    }
+    await tx.update(job).set(input).where(eq(job.id, jobId))
+  })
+}
+
+export async function updateFormSettings(
+  orgId: string,
+  jobId: string,
+  settings: z.output<typeof formSettingsSchema>,
+) {
+  const rows = await getDb()
+    .update(job)
+    .set(settings)
+    .where(isJob(orgId, jobId))
+    .returning({ id: job.id })
+  if (rows.length === 0) throw new Error('This job does not exist.')
+}
+
+/** Copies a job with its stages and questions into a new draft. */
+export function duplicateJob(orgId: string, userId: string, jobId: string) {
+  return getDb().transaction(async (tx) => {
+    const original = await lockJob(tx, orgId, jobId)
+    // `undefined` lets the database fill in its default.
+    const fresh = { id: undefined, createdAt: undefined, updatedAt: undefined }
+    const [copy] = await tx
+      .insert(job)
+      .values({
+        ...original,
+        ...fresh,
+        title: `${original.title.slice(0, 113)} (copy)`,
+        slug: null,
+        status: 'draft',
+        publishedAt: null,
+        createdBy: userId,
+      })
+      .returning({ id: job.id })
+    const newId = copy!.id
+
+    const stages = await tx.select().from(stage).where(eq(stage.jobId, jobId))
+    await tx
+      .insert(stage)
+      .values(stages.map((row) => ({ ...row, ...fresh, jobId: newId })))
+    const questions = await tx
+      .select()
+      .from(jobQuestion)
+      .where(eq(jobQuestion.jobId, jobId))
+    if (questions.length > 0) {
+      await tx
+        .insert(jobQuestion)
+        .values(questions.map((row) => ({ ...row, ...fresh, jobId: newId })))
+    }
+    return newId
+  })
+}
+
+export function changeJobStatus(
+  orgId: string,
+  jobId: string,
+  action: JobAction,
+) {
+  return getDb().transaction(async (tx) => {
+    // One status change at a time per organization, so two jobs published
+    // together cannot pick the same address.
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, orgId))
+      .for('no key update')
+    const current = await lockJob(tx, orgId, jobId)
+
+    const allowed: readonly JobStatus[] = jobActions[action].from
+    if (!allowed.includes(current.status)) {
+      throw new Error('Someone else changed this job. Reload the page.')
+    }
+    if (action === 'close' || action === 'archive') {
+      const status = action === 'close' ? 'closed' : 'archived'
+      await tx.update(job).set({ status }).where(eq(job.id, jobId))
+      return
+    }
+    // An archived draft was never public, so it goes back to being a draft.
+    if (action === 'reopen' && !current.publishedAt) {
+      await tx.update(job).set({ status: 'draft' }).where(eq(job.id, jobId))
+      return
+    }
+    if (!current.description) {
+      throw new Error('Write a description before publishing this job.')
+    }
+    await tx
+      .update(job)
+      .set({
+        status: 'open',
+        slug: current.slug ?? (await freeSlug(tx, orgId, current.title)),
+        publishedAt: current.publishedAt ?? new Date(),
+      })
+      .where(eq(job.id, jobId))
+  })
+}
+
+async function freeSlug(tx: Tx, orgId: string, title: string) {
+  const base = slugify(title) || 'job'
+  const rows = await tx
+    .select({ slug: job.slug })
+    .from(job)
+    .where(and(eq(job.organizationId, orgId), like(job.slug, `${base}%`)))
+  const taken = new Set(rows.map((row) => row.slug))
+  let slug = base
+  for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`
+  return slug
+}
+
+export function listStages(orgId: string, jobId: string) {
+  return getDb()
+    .select({
+      id: stage.id,
+      name: stage.name,
+      kind: stage.kind,
+      applicants: count(application.id),
+    })
+    .from(stage)
+    .leftJoin(application, eq(application.stageId, stage.id))
+    .where(and(eq(stage.organizationId, orgId), eq(stage.jobId, jobId)))
+    .groupBy(stage.id)
+    .orderBy(asc(stage.position))
+}
+
+/** Adds a stage in front of Hired, the last one. Returns its id. */
+export function addStage(orgId: string, jobId: string, name: string) {
+  return getDb().transaction(async (tx) => {
+    await lockJob(tx, orgId, jobId)
+    const [hired] = await tx
+      .select({ position: stage.position })
+      .from(stage)
+      .where(and(eq(stage.jobId, jobId), eq(stage.kind, 'hired')))
+    const { position } = hired!
+    await tx
+      .update(stage)
+      .set({ position: sql`${stage.position} + 1` })
+      .where(and(eq(stage.jobId, jobId), gte(stage.position, position)))
+    const [row] = await tx
+      .insert(stage)
+      .values({
+        name,
+        position,
+        jobId,
+        kind: 'in_progress',
+        organizationId: orgId,
+      })
+      .returning({ id: stage.id })
+    return row!.id
+  })
+}
+
+export async function renameStage(
+  orgId: string,
+  stageId: string,
+  name: string,
+) {
+  const rows = await getDb()
+    .update(stage)
+    .set({ name })
+    .where(and(eq(stage.id, stageId), eq(stage.organizationId, orgId)))
+    .returning({ id: stage.id })
+  if (rows.length === 0) throw new Error('This stage does not exist.')
+}
+
+/** Deletes a stage. Its applications, if any, move to `moveTo` first. */
+export function deleteStage(
+  orgId: string,
+  userId: string,
+  jobId: string,
+  stageId: string,
+  moveTo?: string,
+) {
+  return getDb().transaction(async (tx) => {
+    await lockJob(tx, orgId, jobId)
+    const stages = await tx
+      .select({ id: stage.id, name: stage.name, kind: stage.kind })
+      .from(stage)
+      .where(eq(stage.jobId, jobId))
+    const target = stages.find((row) => row.id === stageId)
+    if (!target) throw new Error('This stage does not exist.')
+    if (target.kind === 'applied' || target.kind === 'hired') {
+      throw new Error('The Applied and Hired stages cannot be deleted.')
+    }
+
+    if (moveTo) {
+      const next = stages.find((row) => row.id === moveTo)
+      if (!next || next === target) {
+        throw new Error('Choose another stage of this job.')
+      }
+      const rows = await lockApplications(tx, eq(application.stageId, stageId))
+      await moveApplications(tx, userId, rows, next)
+    }
+    const [remaining] = await tx
+      .select({ id: application.id })
+      .from(application)
+      .where(eq(application.stageId, stageId))
+      .limit(1)
+    if (remaining) throw new Error('Choose where to move the applications.')
+    await tx.delete(stage).where(eq(stage.id, stageId))
+  })
+}
+
+export function listQuestions(orgId: string, jobId: string) {
+  return getDb()
+    .select({
+      id: jobQuestion.id,
+      label: jobQuestion.label,
+      type: jobQuestion.type,
+      options: jobQuestion.options,
+      required: jobQuestion.required,
+    })
+    .from(jobQuestion)
+    .where(
+      and(eq(jobQuestion.organizationId, orgId), eq(jobQuestion.jobId, jobId)),
+    )
+    .orderBy(asc(jobQuestion.position))
+}
+
+const isQuestion = (orgId: string, jobId: string, questionId: string) =>
+  and(
+    eq(jobQuestion.id, questionId),
+    eq(jobQuestion.jobId, jobId),
+    eq(jobQuestion.organizationId, orgId),
+  )
+
+/** Updates a question, or adds one at the end when there is no id.
+ * Returns the question's id. */
+export function saveQuestion(
+  orgId: string,
+  jobId: string,
+  questionId: string | undefined,
+  input: QuestionInput,
+) {
+  return getDb().transaction(async (tx) => {
+    await lockJob(tx, orgId, jobId)
+    if (questionId) {
+      const rows = await tx
+        .update(jobQuestion)
+        .set(input)
+        .where(isQuestion(orgId, jobId, questionId))
+        .returning({ id: jobQuestion.id })
+      if (rows.length === 0) throw new Error('This question does not exist.')
+      return questionId
+    }
+    const [last] = await tx
+      .select({ position: jobQuestion.position })
+      .from(jobQuestion)
+      .where(eq(jobQuestion.jobId, jobId))
+      .orderBy(desc(jobQuestion.position))
+      .limit(1)
+    const [row] = await tx
+      .insert(jobQuestion)
+      .values({
+        ...input,
+        jobId,
+        organizationId: orgId,
+        position: last ? last.position + 1 : 0,
+      })
+      .returning({ id: jobQuestion.id })
+    return row!.id
+  })
+}
+
+export async function deleteQuestion(
+  orgId: string,
+  jobId: string,
+  questionId: string,
+) {
+  await getDb()
+    .delete(jobQuestion)
+    .where(isQuestion(orgId, jobId, questionId))
+}
+
+/** Puts stages or questions in the order of `ids`, which must list them all. */
+export function reorder(
+  orgId: string,
+  jobId: string,
+  list: 'stages' | 'questions',
+  ids: string[],
+) {
+  const table = list === 'stages' ? stage : jobQuestion
+  return getDb().transaction(async (tx) => {
+    await lockJob(tx, orgId, jobId)
+    const rows = await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(eq(table.jobId, jobId))
+    const known = new Set(rows.map((row) => row.id))
+    if (
+      ids.length !== known.size ||
+      new Set(ids).size !== ids.length ||
+      !ids.every((id) => known.has(id))
+    ) {
+      throw new Error('Someone else changed this list. Reload the page.')
+    }
+    for (const [position, id] of ids.entries()) {
+      await tx.update(table).set({ position }).where(eq(table.id, id))
+    }
+    if (list === 'stages') {
+      const ordered = await tx
+        .select({ kind: stage.kind })
+        .from(stage)
+        .where(eq(stage.jobId, jobId))
+        .orderBy(asc(stage.position))
+      if (ordered[0]?.kind !== 'applied' || ordered.at(-1)?.kind !== 'hired') {
+        throw new Error('Applied must stay first and Hired last.')
+      }
+    }
+  })
+}
+
+// The functions below serve the public and take no orgId from a session.
+
+export function listOpenJobs(orgId: string) {
+  return getDb()
+    .select({
+      slug: sql<string>`${job.slug}`,
+      title: job.title,
+      department: job.department,
+      location: job.location,
+      workplaceType: job.workplaceType,
+      employmentType: job.employmentType,
+      publishedAt: job.publishedAt,
+      updatedAt: job.updatedAt,
+    })
+    .from(job)
+    .where(and(eq(job.organizationId, orgId), eq(job.status, 'open')))
+    .orderBy(desc(job.publishedAt))
+}
+
+const findWithOrganization = async (condition: SQL | undefined) => {
+  const [row] = await getDb()
+    .select({ job, organization })
+    .from(job)
+    .innerJoin(organization, eq(organization.id, job.organizationId))
+    .where(condition)
+  return row
+}
+
+/**
+ * Looks up a job by its public address. Drafts have no slug yet, so their id
+ * works too. The caller must hide jobs that are not open from the public.
+ */
+export const findJobByAddress = (orgSlug: string, jobSlug: string) =>
+  findWithOrganization(
+    and(
+      eq(organization.slug, orgSlug),
+      isUuid(jobSlug) ? eq(job.id, jobSlug) : eq(job.slug, jobSlug),
+    ),
+  )
+
+/** A job that takes applications. */
+export const findOpenJob = (jobId: string) =>
+  findWithOrganization(and(eq(job.id, jobId), eq(job.status, 'open')))

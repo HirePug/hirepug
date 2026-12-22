@@ -1,0 +1,4 @@
+bun.lock
+src/routeTree.gen.ts
+drizzle
+.output

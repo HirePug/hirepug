@@ -1,0 +1,325 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { cn } from 'cn'
+import { useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { ConfirmButton, useAction } from '#/components/actions.tsx'
+import {
+  FormError,
+  SubmitButton,
+  TextareaField,
+  useForm,
+} from '#/components/form.tsx'
+import { Initials } from '#/components/initials.tsx'
+import { Section } from '#/components/page.tsx'
+import { LocalTime } from '#/components/time.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '#/components/ui/dropdown-menu.tsx'
+import { Textarea } from '#/components/ui/textarea.tsx'
+import { evaluationSchema, noteSchema, ratings } from '#/lib/application.ts'
+import type { Rating } from '#/lib/application.ts'
+import {
+  deleteNote,
+  saveEvaluation,
+  saveNote,
+} from '#/lib/functions/applications.ts'
+import type { ApplicationDetails } from '#/lib/functions/applications.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
+
+// What the team writes about an application.
+
+/** The accounts of people who left the team still have a name. */
+export const personName = (name: string | null) => name ?? 'Deleted user'
+
+type Note = ApplicationDetails['notes'][number]
+
+export function Notes({ application }: { application: ApplicationDetails }) {
+  const [editing, setEditing] = useState<string>()
+  // A new key empties the form.
+  const [added, setAdded] = useState(0)
+  return (
+    <Section title="Notes" description="Only your team sees these.">
+      <NoteForm
+        key={added}
+        application={application}
+        onSaved={() => setAdded(added + 1)}
+      />
+      {application.notes.length > 0 && (
+        <ul className="grid gap-3">
+          {application.notes.map((note) =>
+            editing === note.id ? (
+              <li key={note.id}>
+                <NoteForm
+                  application={application}
+                  note={note}
+                  onSaved={() => setEditing(undefined)}
+                />
+              </li>
+            ) : (
+              <NoteItem
+                key={note.id}
+                note={note}
+                own={note.authorId === application.viewerId}
+                onEdit={() => setEditing(note.id)}
+              />
+            ),
+          )}
+        </ul>
+      )}
+    </Section>
+  )
+}
+
+function NoteItem({
+  note,
+  own,
+  onEdit,
+}: {
+  note: Note
+  own: boolean
+  onEdit: () => void
+}) {
+  const run = useAction(jobsKey)
+  return (
+    <li className="grid gap-1.5 rounded-2xl bg-tint px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-2.5">
+        <Initials
+          name={personName(note.author)}
+          className="size-8 bg-tint-strong text-xs text-link"
+        />
+        <span className="font-semibold">{personName(note.author)}</span>
+        <span className="text-sm text-muted-foreground">
+          <LocalTime at={note.createdAt} />
+        </span>
+        {own && (
+          <span className="-my-1 ml-auto flex">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Edit note"
+              onClick={onEdit}
+            >
+              Edit
+            </Button>
+            <ConfirmButton
+              label="Delete"
+              ariaLabel="Delete note"
+              title="Delete this note?"
+              description="This cannot be undone."
+              onConfirm={() =>
+                run(
+                  () => deleteNote({ data: { noteId: note.id } }),
+                  'Note deleted',
+                )
+              }
+            />
+          </span>
+        )}
+      </div>
+      <p className="break-words whitespace-pre-line">{note.body}</p>
+    </li>
+  )
+}
+
+/** Adds a note, or edits the one it is given. */
+function NoteForm({
+  application: { id: applicationId, team },
+  note,
+  onSaved,
+}: {
+  application: ApplicationDetails
+  note?: Note
+  onSaved: () => void
+}) {
+  const queryClient = useQueryClient()
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  function mention(name: string) {
+    const field = textarea.current!
+    const { selectionStart: start, selectionEnd: end, value } = field
+    const space = start > 0 && !/\s/.test(value[start - 1]!) ? ' ' : ''
+    field.setRangeText(`${space}@${name} `, start, end, 'end')
+  }
+  const { form, errors, formError, pending } = useForm(
+    noteSchema,
+    async ({ body }) => {
+      await saveNote({ data: { applicationId, noteId: note?.id, body } })
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      toast.success('Note saved')
+      onSaved()
+    },
+  )
+  return (
+    <form {...form} className="grid gap-3">
+      {note ? (
+        // No id: the form for new notes is on the same page.
+        <Textarea
+          name="body"
+          ref={textarea}
+          aria-label="Edit note"
+          autoFocus
+          defaultValue={note.body}
+        />
+      ) : (
+        <TextareaField
+          label="Add a note"
+          name="body"
+          ref={textarea}
+          hint="Teammates you mention get an email."
+          error={errors.body}
+        />
+      )}
+      <FormError>{note ? (errors.body ?? formError) : formError}</FormError>
+      <div className="flex gap-2">
+        <SubmitButton pending={pending} size="sm">
+          {note ? 'Save' : 'Add note'}
+        </SubmitButton>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm">
+              Mention
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            // Back to the text, not to the button.
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              textarea.current?.focus()
+            }}
+          >
+            {team.map((person) => (
+              <DropdownMenuItem
+                key={person.id}
+                onSelect={() => mention(person.name)}
+              >
+                {person.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {note && (
+          <Button type="button" variant="ghost" size="sm" onClick={onSaved}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+const ratingOptions = ([1, 2, 3, 4] as const).map((value) => ({
+  value,
+  label: ratings[value],
+}))
+
+export function Evaluations({
+  application: { id, evaluations, viewerId },
+}: {
+  application: ApplicationDetails
+}) {
+  const queryClient = useQueryClient()
+  const own = evaluations.find((row) => row.authorId === viewerId)
+  const { form, errors, formError, pending } = useForm(
+    evaluationSchema,
+    async (input) => {
+      await saveEvaluation({ data: { applicationId: id, ...input } })
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      toast.success('Evaluation saved')
+    },
+  )
+  const summary = ratingOptions
+    .map(({ value, label }) => ({
+      label,
+      count: evaluations.filter((row) => row.rating === value).length,
+    }))
+    .filter(({ count }) => count > 0)
+    .map(({ label, count }) => `${count} × ${label}`)
+
+  return (
+    <Section title="Evaluations">
+      {evaluations.length > 0 && (
+        <>
+          <p className="font-semibold">{summary.join(', ')}</p>
+          <ul className="grid gap-4">
+            {evaluations.map((row) => (
+              <li key={row.id} className="flex gap-3">
+                <Initials
+                  name={personName(row.author)}
+                  className="size-8 bg-tint-strong text-xs text-link"
+                />
+                <div className="grid min-w-0 gap-0.5">
+                  <p>
+                    <span className="font-semibold">
+                      {personName(row.author)}
+                    </span>
+                    : {ratings[row.rating as Rating]}
+                  </p>
+                  {row.comment && (
+                    <p className="break-words whitespace-pre-line text-muted-foreground">
+                      {row.comment}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <form
+        {...form}
+        className={cn(
+          'grid gap-4',
+          evaluations.length > 0 && 'border-t border-border pt-5',
+        )}
+      >
+        <fieldset
+          aria-describedby={errors.rating ? 'rating-message' : undefined}
+        >
+          <legend className="mb-2 font-semibold">Your rating</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {ratingOptions.map(({ value, label }) => (
+              <label
+                key={value}
+                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-full border border-input px-4 font-semibold has-checked:border-primary has-checked:bg-tint-strong has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
+              >
+                <input
+                  type="radio"
+                  name="rating"
+                  value={value}
+                  defaultChecked={own?.rating === value}
+                  className="size-4 accent-primary"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          {errors.rating && (
+            <p
+              id="rating-message"
+              className="mt-2 text-[15px] font-semibold text-destructive"
+            >
+              {errors.rating}
+            </p>
+          )}
+        </fieldset>
+        <TextareaField
+          label="Comment (optional)"
+          name="comment"
+          defaultValue={own?.comment}
+          error={errors.comment}
+        />
+        <FormError>{formError}</FormError>
+        <SubmitButton
+          pending={pending}
+          size="sm"
+          className="justify-self-start"
+        >
+          {own ? 'Update evaluation' : 'Save evaluation'}
+        </SubmitButton>
+      </form>
+    </Section>
+  )
+}

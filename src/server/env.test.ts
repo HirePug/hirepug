@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest'
+import { parseEnv } from './env.ts'
+
+const valid = {
+  DATABASE_URL: 'postgres://u:p@localhost:5432/db',
+  AUTH_SECRET: 'x'.repeat(32),
+}
+const exampleSecret = 'change-me-generate-with-openssl-rand-base64-32'
+
+describe('parseEnv', () => {
+  it('applies defaults, treating empty values as not set', () => {
+    expect(parseEnv({ ...valid, APP_URL: '', WORKER_MODE: '' })).toMatchObject({
+      APP_URL: 'http://localhost:3000',
+      WORKER_MODE: 'inline',
+    })
+  })
+
+  it('names every missing variable', () => {
+    expect(() => parseEnv({})).toThrow(
+      /DATABASE_URL: is required but not set\n.*AUTH_SECRET: is required but not set/,
+    )
+  })
+
+  it('rejects an unknown WORKER_MODE', () => {
+    expect(() => parseEnv({ ...valid, WORKER_MODE: 'sometimes' })).toThrow(
+      /WORKER_MODE/,
+    )
+  })
+
+  it('accepts the example AUTH_SECRET on localhost only', () => {
+    const env = { ...valid, AUTH_SECRET: exampleSecret }
+    expect(() => parseEnv(env)).not.toThrow()
+    expect(() =>
+      parseEnv({ ...env, APP_URL: 'https://hire.example.com' }),
+    ).toThrow(/AUTH_SECRET: still has the example value/)
+  })
+
+  it('requires the SMTP settings only for the smtp driver', () => {
+    expect(() => parseEnv({ ...valid, EMAIL_DRIVER: 'smtp' })).toThrow(
+      /EMAIL_FROM: is required when EMAIL_DRIVER=smtp\n.*SMTP_HOST/,
+    )
+  })
+
+  it('requires the Resend settings only for the resend driver', () => {
+    expect(() => parseEnv({ ...valid, EMAIL_DRIVER: 'resend' })).toThrow(
+      /EMAIL_FROM: is required when EMAIL_DRIVER=resend\n.*RESEND_API_KEY/,
+    )
+  })
+
+  it('requires both Google settings or neither', () => {
+    expect(() => parseEnv({ ...valid, GOOGLE_CLIENT_ID: 'id' })).toThrow(
+      /GOOGLE_CLIENT_SECRET: is required for Google sign-in/,
+    )
+  })
+
+  it('requires the S3 settings only for the s3 driver', () => {
+    expect(() => parseEnv({ ...valid, STORAGE_DRIVER: 's3' })).toThrow(
+      /S3_ENDPOINT: is required when STORAGE_DRIVER=s3\n.*S3_REGION/,
+    )
+  })
+
+  it('accepts a separate hostname for careers pages, and nothing else', () => {
+    const careers = (url: string) =>
+      parseEnv({ ...valid, CAREERS_URL: url }).CAREERS_URL
+    expect(careers('https://jobs.example.com/')).toBe(
+      'https://jobs.example.com',
+    )
+    expect(() => careers('https://example.com/jobs')).toThrow(/without a path/)
+    expect(() => careers('http://localhost:3000')).toThrow(/different hostname/)
+  })
+
+  it('removes a slash at the end of APP_URL', () => {
+    expect(
+      parseEnv({ ...valid, APP_URL: 'http://localhost:3000/' }).APP_URL,
+    ).toBe('http://localhost:3000')
+  })
+
+  it('reads SHOW_POWERED_BY as a switch that is on by default', () => {
+    expect(parseEnv(valid).SHOW_POWERED_BY).toBe(true)
+    expect(
+      parseEnv({ ...valid, SHOW_POWERED_BY: 'false' }).SHOW_POWERED_BY,
+    ).toBe(false)
+  })
+})

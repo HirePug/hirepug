@@ -1,0 +1,224 @@
+import { randomInt } from 'node:crypto'
+import { test as base, expect } from '@playwright/test'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { Client } from 'pg'
+import { databaseUrl } from '../test/database.ts'
+
+export { expect }
+
+export const password = 'correct horse battery'
+
+/** Every visitor gets their own IP, so sign-in rate limits do not add up. */
+function visitorHeaders() {
+  return { 'X-Forwarded-For': `10.0.${randomInt(256)}.${randomInt(1, 255)}` }
+}
+
+/** Checked and emptied after every test. */
+export const violations: string[] = []
+
+/** The browser reports what HirePug's own security policy blocks. */
+function watch(context: BrowserContext) {
+  context.on('console', (message) => {
+    const text = message.text()
+    // One test shows a page in a frame on purpose.
+    if (/content security policy/i.test(text) && !/frame-ancestors/.test(text))
+      violations.push(text)
+  })
+}
+
+export const test = base.extend<{ nothingBlocked: undefined }>({
+  nothingBlocked: [
+    async ({ context }, use) => {
+      watch(context)
+      await use(undefined)
+      expect(violations.splice(0)).toEqual([])
+    },
+    { auto: true },
+  ],
+  // eslint-disable-next-line no-empty-pattern -- Playwright needs the pattern
+  extraHTTPHeaders: async ({}, use) => use(visitorHeaders()),
+})
+
+export async function newVisitor(
+  browser: Browser,
+  baseURL?: string,
+  timezoneId?: string,
+) {
+  const context = await browser.newContext({
+    baseURL,
+    timezoneId,
+    extraHTTPHeaders: visitorHeaders(),
+  })
+  watch(context)
+  return context.newPage()
+}
+
+export const uniqueEmail = (name: string) =>
+  `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`
+
+export async function fillSignUp(page: Page, name: string, email?: string) {
+  await page.getByLabel('Your name').fill(name)
+  if (email) await page.getByLabel('Work email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Create account' }).click()
+}
+
+/** Signs up a new owner and creates their company. Ends on the dashboard. */
+export async function signUpWithCompany(
+  page: Page,
+  name: string,
+  company: string,
+) {
+  const email = uniqueEmail('owner')
+  await page.goto('/sign-up')
+  await fillSignUp(page, name, email)
+  // Enabled once React is ready, which then suggests an address.
+  const next = page.getByRole('button', { name: 'Continue' })
+  await expect(next).toBeEnabled()
+  await page.getByLabel('Company name').fill(company)
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await next.click()
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  return email
+}
+
+export async function signIn(page: Page, email: string, secret = password) {
+  await page.goto('/sign-in')
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(secret)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+}
+
+/** Invites someone from the team page and returns the link in the invitation. */
+export async function invite(page: Page, email: string) {
+  await page.goto('/settings/team')
+  await page.getByLabel('Email').fill(email)
+  await page
+    .getByRole('button', { name: 'Send invitation', exact: true })
+    .click()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page
+    .getByRole('button', { name: `Copy invitation link for ${email}` })
+    .click()
+  await expect(page.getByText('Copied the link')).toBeVisible()
+  return page.evaluate(() => navigator.clipboard.readText())
+}
+
+/** Creates a draft from the jobs page. Ends on the job's details. */
+export async function createDraft(
+  page: Page,
+  title: string,
+  description: string,
+) {
+  await page.goto('/dashboard/jobs')
+  await page.getByRole('link', { name: 'New job' }).click()
+  await page.getByLabel('Job title').fill(title)
+  await page.getByRole('textbox', { name: 'Description' }).fill(description)
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByRole('heading', { name: title })).toBeVisible()
+}
+
+/** Closes the job that is open in the page, through its More menu. */
+export async function closeJob(page: Page) {
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'Close job' }).click()
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Close job' })
+    .click()
+}
+
+/** Creates and publishes a job. Returns its public address. */
+export async function publishJob(page: Page, title: string, text = 'Join us') {
+  await createDraft(page, title, text)
+  await page.getByRole('button', { name: 'Publish' }).click()
+  await expect(page.getByText('Job published')).toBeVisible()
+  return (await page
+    .getByRole('link', { name: 'View job post', exact: true })
+    .getAttribute('href'))!
+}
+
+type Server = 'open' | 'single' | 'verify' | 'http' | 'careers'
+
+async function queryDatabase<T extends object>(
+  server: Server,
+  text: string,
+  values: string[],
+) {
+  const client = new Client({
+    connectionString: databaseUrl(`hirepug_e2e_${server}`),
+  })
+  await client.connect()
+  try {
+    return (await client.query<T>(text, values)).rows
+  } finally {
+    await client.end()
+  }
+}
+
+/** Returns the link in the newest email queued for an address. */
+export async function emailedLink(
+  server: Server,
+  to: string,
+  subject: string,
+): Promise<string> {
+  let link: string | undefined
+  await expect(async () => {
+    const [row] = await queryDatabase<{ text: string }>(
+      server,
+      `select data->>'text' as text from pgboss.job
+       where name = 'email' and data->>'to' = $1 and data->>'subject' like $2
+       order by created_on desc limit 1`,
+      [to, `%${subject}%`],
+    )
+    link = row?.text.match(/https?:\/\/\S+/)?.[0]
+    expect(link).toBeDefined()
+  }).toPass()
+  return link!
+}
+
+/** The recorded emails to an address, the newest first. */
+export const recordedEmails = (to: string) =>
+  queryDatabase<{ subject: string; body: string; status: string }>(
+    'open',
+    `select subject, body, status from email_message
+     where "to" = $1 order by created_at desc`,
+    [to],
+  )
+
+/** Lets a new person join the owner's company. Returns their own browser. */
+export async function addTeammate(
+  page: Page,
+  browser: Browser,
+  name: string,
+  timezoneId?: string,
+) {
+  const link = await invite(page, uniqueEmail('teammate'))
+  const teammate = await newVisitor(browser, new URL(link).origin, timezoneId)
+  await teammate.goto(link)
+  await teammate.getByRole('link', { name: 'Create an account' }).click()
+  await fillSignUp(teammate, name)
+  await teammate.getByRole('button', { name: 'Accept invitation' }).click()
+  await expect(teammate.getByRole('heading', { name: 'Home' })).toBeVisible()
+  return teammate
+}
+
+/** Adds a candidate on the open job's page. Ends on their application. */
+export async function addCandidate(page: Page, name: string, pdf = false) {
+  await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+  await page.getByRole('button', { name: 'Add candidate' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Full name').fill(name)
+  const email = uniqueEmail('candidate')
+  await dialog.getByLabel('Email').fill(email)
+  if (pdf) {
+    await dialog.getByLabel(/Resume/).setInputFiles({
+      name: 'cv.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.7'),
+    })
+  }
+  await dialog.getByRole('button', { name: 'Add candidate' }).click()
+  await expect(page.getByRole('heading', { name })).toBeVisible()
+  return email
+}

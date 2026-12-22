@@ -1,0 +1,81 @@
+# Configuration
+
+HirePug is configured with environment variables. The app checks them when it starts, and refuses to start with a list of problems if any are missing or invalid. An empty value counts as not set.
+
+| Variable                                                                            | Default                 | Purpose                                                                                                                                                           |
+| ----------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                      | required                | Postgres connection string. Docker Compose sets it for you.                                                                                                       |
+| `AUTH_SECRET`                                                                       | required                | Secret for signing sessions, at least 32 characters. Generate one with `openssl rand -base64 32`.                                                                 |
+| `APP_URL`                                                                           | `http://localhost:3000` | Public base URL, used in emails and links.                                                                                                                        |
+| `CAREERS_URL`                                                                       | not set                 | Optional separate hostname for careers pages, such as `https://jobs.example.com`. See below.                                                                      |
+| `SHOW_POWERED_BY`                                                                   | `true`                  | Shows the "Powered by HirePug" link on careers pages.                                                                                                             |
+| `PORT`                                                                              | `3000`                  | Port the app listens on. With Docker Compose, the port published on your machine.                                                                                 |
+| `WORKER_MODE`                                                                       | `inline`                | `inline`: web and background worker in one process. `off`: web only. `only`: worker only; it answers nothing but `/api/health`.                                   |
+| `SIGNUP_MODE`                                                                       | `open`                  | `open`: anyone can create an organization. `single`: only the first user can; everyone else joins by invitation.                                                  |
+| `TRUSTED_PROXIES`                                                                   | `1`                     | How many reverse proxies a request passes before it reaches HirePug, from `0` to `10`. See [visitor addresses](#visitor-addresses).                               |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                          | not set                 | Turns on Google sign-in. Set both or neither.                                                                                                                     |
+| `STORAGE_DRIVER`                                                                    | `local`                 | Where uploaded files are kept. `local`: on disk. `s3`: any S3-compatible storage.                                                                                 |
+| `STORAGE_LOCAL_PATH`                                                                | `/data/uploads`         | Folder for the `local` driver.                                                                                                                                    |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | not set                 | Required with `s3`. See below.                                                                                                                                    |
+| `EMAIL_DRIVER`                                                                      | `console`               | `console`: prints emails to the log instead of sending them. `smtp`: sends them through a mail server. `resend`: sends them through [Resend](https://resend.com). |
+| `EMAIL_FROM`                                                                        | not set                 | Sender, such as `HirePug <hiring@example.com>`. Required with `smtp` and `resend`.                                                                                |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`                              | not set                 | Mail server. Required with `smtp`. Port 465 uses TLS from the start; other ports upgrade with STARTTLS.                                                           |
+| `RESEND_API_KEY`                                                                    | not set                 | Required with `resend`. Verify the domain of `EMAIL_FROM` there first.                                                                                            |
+
+The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
+
+If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
+
+## Careers pages on their own hostname
+
+By default, a company's jobs are at `{APP_URL}/jobs/{company}`. With `CAREERS_URL=https://jobs.example.com` they move to `https://jobs.example.com/{company}`, and the old addresses redirect there. That hostname shows careers pages only; the dashboard cannot be reached through it.
+
+Point both hostnames at the same app. Your reverse proxy must pass the original `Host` header on.
+
+## File storage
+
+With `STORAGE_DRIVER=s3`, set all five `S3_*` variables. The endpoint is the address without the bucket name:
+
+- Cloudflare R2: `https://{account-id}.r2.cloudflarestorage.com`, region `auto`
+- Amazon S3: `https://s3.{region}.amazonaws.com`, with the bucket's region
+
+Keep the bucket private. HirePug checks who is asking, then hands out a link that works for one minute. Changing the driver does not move existing files.
+
+## Visitor addresses
+
+HirePug limits how often one IP address can do these things:
+
+- Apply: five times in ten minutes.
+- Sign in or sign up: three times in ten seconds each.
+- Ask for a new password or another verification email: three times a minute each.
+- Invite teammates: ten times a minute.
+
+Behind a reverse proxy, HirePug reads the visitor's address from the `X-Forwarded-For` header. Anyone can send that header, so HirePug trusts only the entries that your own proxies add at its end. Tell it how many there are with `TRUSTED_PROXIES`:
+
+- `1`: one proxy, such as Caddy, nginx or a hosting platform.
+- `2`: two in a row, such as a CDN in front of nginx.
+- `0`: none. HirePug uses the address of the connection.
+
+If the number is too low, all visitors share one limit and real candidates may be turned away. If it is too high, visitors can invent an address and avoid the limits.
+
+## Email
+
+With `EMAIL_DRIVER=console` nothing is delivered, so new accounts skip email verification. Owners and admins can copy invitation links from the team page, and password reset links appear in the app's log.
+
+With `smtp` and `resend`, people must verify their email address before they can sign in. Accounts created earlier with `console` are asked to verify at their next sign-in. Failed emails are retried for about 15 minutes, and each failure is logged with its error code. After the last attempt, an email to a candidate shows as "Not delivered" on their timeline.
+
+Emails that a team member sends to a candidate carry that person's address as `Reply-To`, so answers arrive in their own inbox. HirePug does not receive email. Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
+
+People who choose one email a day get it at 07:00 UTC.
+
+## Google sign-in
+
+Create an OAuth client of type "Web application" in the Google Cloud console, and add `{APP_URL}/api/auth/callback/google` as an authorized redirect URI.
+
+Google links to an existing HirePug account only if that account's email address was verified. Otherwise the person signs in with their password.
+
+## Deleting candidates
+
+Owners and admins can set a time limit for candidates under Settings, Privacy. A background job then deletes closed candidates every night at 03:00 UTC, with their files. Files are removed from the storage shortly after the database entries, and retried for about 17 hours if the storage is down.
+
+Deleting does not reach your backups. Decide how long you keep those, too.

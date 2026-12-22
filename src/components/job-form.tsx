@@ -1,0 +1,394 @@
+import { useQuery } from '@tanstack/react-query'
+import { useBlocker } from '@tanstack/react-router'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import {
+  Field,
+  NativeSelectField,
+  SubmitButton,
+  useForm,
+} from '#/components/form.tsx'
+import { Section } from '#/components/page.tsx'
+import { RichTextField } from '#/components/rich-text-editor.tsx'
+import { Segmented } from '#/components/segmented.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { jobSuggestionsQuery } from '#/lib/functions/job-suggestions.ts'
+import {
+  employmentTypes,
+  jobSchema,
+  keysOf,
+  salaryPeriods,
+  workplaceTypes,
+} from '#/lib/jobs.ts'
+import type { JobInput, JobStatus } from '#/lib/jobs.ts'
+import { readAmount, salaryNote } from '#/lib/salary.ts'
+
+export const newJob: JobInput = {
+  title: '',
+  department: '',
+  location: '',
+  workplaceType: 'onsite',
+  employmentType: 'full_time',
+  description: '',
+  salaryMin: null,
+  salaryMax: null,
+  salaryCurrency: 'USD',
+  salaryPeriod: 'year',
+}
+
+// The redesign's four first, then other common ones. A fixed list, because
+// the server and the browser know different sets of currencies.
+const CURRENCIES = [
+  'EUR',
+  'GBP',
+  'USD',
+  'INR',
+  'AUD',
+  'BRL',
+  'CAD',
+  'CHF',
+  'CNY',
+  'DKK',
+  'HKD',
+  'JPY',
+  'MXN',
+  'NOK',
+  'NZD',
+  'PLN',
+  'SEK',
+  'SGD',
+  'ZAR',
+]
+
+/** Tells the page around the form whether it has unsaved changes. */
+export const UnsavedContext = createContext<(unsaved: boolean) => void>(
+  () => {},
+)
+
+const serialize = (form: HTMLFormElement | null) =>
+  form ? JSON.stringify([...new FormData(form)]) : ''
+
+/**
+ * A job's details in sections, with a bar at the bottom to save them.
+ * `status` is missing for a job that is not saved yet.
+ */
+export function JobForm(props: {
+  job: JobInput
+  status?: JobStatus
+  submitLabel: string
+  onSubmit: (job: JobInput) => Promise<void>
+}) {
+  // Discarding starts the form again from the saved job.
+  const [version, setVersion] = useState(0)
+  return (
+    <Form key={version} {...props} onDiscard={() => setVersion(version + 1)} />
+  )
+}
+
+function Form({
+  job,
+  status,
+  submitLabel,
+  onSubmit,
+  onDiscard,
+}: {
+  job: JobInput
+  status?: JobStatus
+  submitLabel: string
+  onSubmit: (job: JobInput) => Promise<void>
+  onDiscard: () => void
+}) {
+  const setUnsaved = useContext(UnsavedContext)
+  // Leaving discards the changes.
+  useEffect(() => () => setUnsaved(false), [setUnsaved])
+  const formRef = useRef<HTMLFormElement>(null)
+  // What the fields held when the form opened or was last saved.
+  const saved = useRef('')
+  // A ref, so that leaving right after saving sees the new value.
+  const dirty = useRef(false)
+  const [isDirty, setIsDirty] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
+  const [tried, setTried] = useState(false)
+  const setDirty = (value: boolean) => {
+    dirty.current = value
+    setIsDirty(value)
+    setUnsaved(value)
+  }
+  // After React has put the change into the fields.
+  const check = () =>
+    setTimeout(() => setDirty(serialize(formRef.current) !== saved.current))
+  const changed = () => {
+    setJustSaved(false)
+    setTried(false)
+    check()
+  }
+  useEffect(() => {
+    saved.current = serialize(formRef.current)
+  }, [])
+
+  useBlocker({
+    shouldBlockFn: () =>
+      dirty.current &&
+      !window.confirm('You have unsaved changes. Leave without saving?'),
+    enableBeforeUnload: () => dirty.current,
+  })
+  const { form, errors, formError, pending } = useForm(
+    jobSchema,
+    async (data) => {
+      const before = saved.current
+      saved.current = serialize(formRef.current)
+      setDirty(false)
+      try {
+        await onSubmit(data)
+        setJustSaved(true)
+      } catch (error) {
+        saved.current = before
+        setDirty(true)
+        throw error
+      }
+    },
+  )
+
+  const [workplace, setWorkplace] = useState(job.workplaceType)
+  const [from, setFrom] = useState(job.salaryMin?.toLocaleString('en') ?? '')
+  const [to, setTo] = useState(job.salaryMax?.toLocaleString('en') ?? '')
+  const [currency, setCurrency] = useState(job.salaryCurrency)
+  const [period, setPeriod] = useState(job.salaryPeriod)
+  const { data: suggestions } = useQuery(jobSuggestionsQuery)
+
+  const live = salaryNote(from, to, currency, salaryPeriods[period])
+  const salaryError =
+    errors.salaryMin ?? errors.salaryMax ?? errors.salaryCurrency
+  const pay =
+    tried && salaryError && !live.problem
+      ? { text: salaryError, problem: true }
+      : live
+  const open = status === 'open'
+  const note =
+    tried && errors.title
+      ? 'Add a job title before you save.'
+      : tried && (salaryError || live.problem)
+        ? 'Fix the salary before you save.'
+        : formError
+          ? formError
+          : justSaved
+            ? open
+              ? 'Saved. Your careers page is up to date.'
+              : 'Saved.'
+            : isDirty
+              ? open
+                ? "You have unsaved changes. This job is open, so they'll go live when you save."
+                : 'You have unsaved changes.'
+              : open
+                ? 'This job is open, so changes go live as soon as you save.'
+                : status === 'draft' || !status
+                  ? 'Nobody sees this job until you publish it.'
+                  : 'This job is not on your careers page, so only your team sees it.'
+  const problem = Boolean(formError) || (tried && note.startsWith('Fix'))
+
+  return (
+    <form
+      {...form}
+      ref={formRef}
+      onSubmit={(event) => {
+        setTried(true)
+        return form.onSubmit(event)
+      }}
+      onChange={changed}
+      className="flex flex-col"
+    >
+      <Section
+        title="The basics"
+        description="The first things people see on your careers page."
+      >
+        <Field
+          label="Job title"
+          name="title"
+          defaultValue={job.title}
+          error={errors.title}
+        />
+        <div className="flex flex-wrap gap-5">
+          <div className="min-w-0 flex-[1_1_240px]">
+            <Field
+              label="Department"
+              name="department"
+              list="departments"
+              defaultValue={job.department}
+              error={errors.department}
+            />
+          </div>
+          <div className="min-w-0 flex-[1_1_240px]">
+            <Field
+              label="Location"
+              name="location"
+              list="locations"
+              defaultValue={job.location}
+              error={errors.location}
+            />
+          </div>
+          <datalist id="departments">
+            {suggestions?.departments.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+          <datalist id="locations">
+            {suggestions?.locations.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
+        <div className="flex flex-wrap gap-5">
+          <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
+            <span className="text-[15px] leading-tight font-semibold">
+              Workplace
+            </span>
+            <input type="hidden" name="workplaceType" value={workplace} />
+            <Segmented
+              label="Workplace"
+              size="sm"
+              options={keysOf(workplaceTypes).map((value) => ({
+                value,
+                label: workplaceTypes[value],
+              }))}
+              value={workplace}
+              onChange={(value) => {
+                setWorkplace(value)
+                changed()
+              }}
+            />
+          </div>
+          <div className="min-w-0 flex-[1_1_240px]">
+            <NativeSelectField
+              label="Employment"
+              name="employmentType"
+              defaultValue={job.employmentType}
+            >
+              {keysOf(employmentTypes).map((value) => (
+                <option key={value} value={value}>
+                  {employmentTypes[value]}
+                </option>
+              ))}
+            </NativeSelectField>
+          </div>
+        </div>
+      </Section>
+      <Section
+        title="Description"
+        description="Say what the job is, who you're looking for and what you offer."
+      >
+        <RichTextField
+          label="Description"
+          name="description"
+          defaultValue={job.description}
+          onChange={changed}
+        />
+        {tried && errors.description && (
+          <p className="text-[15px] font-semibold text-destructive">
+            {errors.description}
+          </p>
+        )}
+      </Section>
+      <Section
+        title="Salary"
+        description="Optional. Leave it empty if you'd rather not show it."
+      >
+        <div className="flex flex-wrap gap-5">
+          <input
+            type="hidden"
+            name="salaryMin"
+            value={readAmount(from) ?? from}
+          />
+          <input type="hidden" name="salaryMax" value={readAmount(to) ?? to} />
+          <div className="min-w-0 flex-[1_1_120px]">
+            <Field
+              label="From"
+              name=""
+              inputMode="decimal"
+              placeholder="28,000"
+              value={from}
+              aria-invalid={(tried && Boolean(errors.salaryMin)) || undefined}
+              onChange={(event) => setFrom(event.target.value)}
+            />
+          </div>
+          <div className="min-w-0 flex-[1_1_120px]">
+            <Field
+              label="To"
+              name=""
+              inputMode="decimal"
+              placeholder="32,000"
+              value={to}
+              aria-invalid={(tried && Boolean(errors.salaryMax)) || undefined}
+              onChange={(event) => setTo(event.target.value)}
+            />
+          </div>
+          <div className="min-w-0 flex-[1_1_110px]">
+            <NativeSelectField
+              label="Currency"
+              name="salaryCurrency"
+              value={currency}
+              onChange={(event) => setCurrency(event.target.value)}
+            >
+              {[
+                ...(CURRENCIES.includes(currency) ? [] : [currency]),
+                ...CURRENCIES,
+              ].map((code) => (
+                <option key={code}>{code}</option>
+              ))}
+            </NativeSelectField>
+          </div>
+          <div className="min-w-0 flex-[1_1_130px]">
+            <NativeSelectField
+              label="Period"
+              name="salaryPeriod"
+              value={period}
+              onChange={(event) =>
+                setPeriod(event.target.value as keyof typeof salaryPeriods)
+              }
+            >
+              {keysOf(salaryPeriods).map((value) => (
+                <option key={value} value={value}>
+                  {salaryPeriods[value]}
+                </option>
+              ))}
+            </NativeSelectField>
+          </div>
+        </div>
+        <p
+          role="status"
+          className={`text-[15px] leading-[1.45] ${pay.problem ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
+        >
+          {pay.text}
+        </p>
+      </Section>
+      <div className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5">
+        <p
+          role="status"
+          className={`flex-[1_1_260px] text-[15px] leading-[1.45] ${problem ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
+        >
+          {note}
+        </p>
+        <div className="flex flex-wrap gap-3">
+          {isDirty && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDirty(false)
+                onDiscard()
+              }}
+            >
+              Discard
+            </Button>
+          )}
+          <SubmitButton
+            pending={pending}
+            // Also waits for the page to load, as nothing changes before.
+            disabled={pending || !isDirty}
+            className="px-6"
+          >
+            {submitLabel}
+          </SubmitButton>
+        </div>
+      </div>
+    </form>
+  )
+}

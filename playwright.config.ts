@@ -1,0 +1,62 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { defineConfig, devices } from '@playwright/test'
+import { databaseUrl } from './test/database.ts'
+
+/** Starts the production build with its own empty database. */
+function server(name: string, port: number, env: Record<string, string> = {}) {
+  const url = `http://localhost:${port}`
+  return {
+    command: 'bun e2e/reset-database.ts && bun .output/server/index.mjs',
+    url: `${url}/api/health`,
+    env: {
+      APP_URL: url,
+      PORT: String(port),
+      DATABASE_URL: databaseUrl(`hirepug_e2e_${name}`),
+      STORAGE_LOCAL_PATH: join(tmpdir(), `hirepug-e2e-${name}`),
+      EMAIL_DRIVER: 'console',
+      SIGNUP_MODE: 'open',
+      GOOGLE_CLIENT_ID: '',
+      GOOGLE_CLIENT_SECRET: '',
+      ...env,
+    },
+  }
+}
+
+// Tests run against the production build: run `bun run build` first.
+export default defineConfig({
+  testDir: 'e2e',
+  forbidOnly: !!process.env.CI,
+  reporter: process.env.CI ? [['github'], ['list']] : 'list',
+  use: {
+    baseURL: 'http://localhost:3100',
+    trace: 'retain-on-failure',
+  },
+  projects: [{ name: 'chromium', use: devices['Desktop Chrome'] }],
+  webServer: [
+    server('open', 3100),
+    server('single', 3101, { SIGNUP_MODE: 'single' }),
+    // An address without HTTPS that is not localhost, as on an office network.
+    server('http', 3103, {
+      APP_URL: 'http://hirepug.test:3103',
+      AUTH_SECRET: 'only-for-tests-only-for-tests-only-for-tests',
+    }),
+    // Careers pages on their own hostname, as on HirePug Cloud.
+    server('careers', 3104, {
+      CAREERS_URL: 'http://jobs.localhost:3104',
+      SHOW_POWERED_BY: 'false',
+    }),
+    // Requires email verification. Nothing listens on this mail server, so
+    // emails stay in the queue, where the tests read them.
+    server('verify', 3102, {
+      EMAIL_DRIVER: 'smtp',
+      EMAIL_FROM: 'hirepug@example.com',
+      SMTP_HOST: 'localhost',
+      SMTP_PORT: '1',
+      SMTP_USER: 'user',
+      SMTP_PASSWORD: 'password',
+      GOOGLE_CLIENT_ID: 'id',
+      GOOGLE_CLIENT_SECRET: 'secret',
+    }),
+  ],
+})

@@ -1,0 +1,177 @@
+import { notFound } from '@tanstack/react-router'
+import { createServerFn } from '@tanstack/react-start'
+import {
+  getRequestHeaders,
+  setResponseStatus,
+} from '@tanstack/react-start/server'
+import { z } from 'zod'
+import {
+  TRAP_FIELD,
+  answersSchema,
+  applicationSchema,
+} from '#/lib/application.ts'
+import { logoUrl } from '#/lib/functions/session.ts'
+import { isUuid } from '#/lib/schemas.ts'
+import { readResume, receiveApplication } from '#/server/applications.ts'
+import { getAuth } from '#/server/auth.ts'
+import { careersUrl } from '#/server/careers-url.ts'
+import { requestIp } from '#/server/client-ip.ts'
+import {
+  findJobByAddress,
+  findOpenJob,
+  listOpenJobs,
+  listQuestions,
+} from '#/server/db/jobs.ts'
+import {
+  findMembership,
+  findOrganizationBySlug,
+} from '#/server/db/organizations.ts'
+import { allowApplication } from '#/server/db/rate-limit.ts'
+import type { organization as organizationTable } from '#/server/db/schema.ts'
+import { getEnv } from '#/server/env.ts'
+
+// Everything here is public: no function may return private data.
+
+function publicOrganization(row: typeof organizationTable.$inferSelect) {
+  const { APP_URL, SHOW_POWERED_BY } = getEnv()
+  const logo = logoUrl(row.id, row.logoKey)
+  return {
+    slug: row.slug,
+    name: row.name,
+    website: row.website,
+    // A full address, because link previews and search engines need one.
+    logoUrl: logo && APP_URL + logo,
+    brandColor: row.brandColor,
+    privacyPolicyUrl: row.privacyPolicyUrl,
+    // The widget opens jobs on the careers page when this is 'page'.
+    embedOpen: row.embedOpen,
+    // Phase 9 lets some plans switch this off per organization.
+    showPoweredBy: SHOW_POWERED_BY,
+  }
+}
+
+export const getCareersPage = createServerFn()
+  .validator(z.object({ orgSlug: z.string() }))
+  .handler(async ({ data: { orgSlug } }) => {
+    const organization = await findOrganizationBySlug(orgSlug)
+    if (!organization) throw notFound()
+    const jobs = await listOpenJobs(organization.id)
+    return {
+      url: careersUrl(organization.slug),
+      organization: publicOrganization(organization),
+      intro: organization.careersIntro,
+      jobs: jobs.map(({ updatedAt, ...job }) => ({
+        ...job,
+        url: careersUrl(organization.slug, job.slug),
+      })),
+    }
+  })
+
+async function publicJob({
+  job,
+  organization,
+}: NonNullable<Awaited<ReturnType<typeof findJobByAddress>>>) {
+  const { organizationId, createdBy, createdAt, updatedAt, slug, ...details } =
+    job
+  return {
+    url: careersUrl(organization.slug, slug ?? job.id),
+    organization: publicOrganization(organization),
+    job: details,
+    questions: await listQuestions(organization.id, job.id),
+    // Sent back with the form, see MIN_FILL_MS.
+    openedAt: Date.now(),
+  }
+}
+export type PublicJob = Awaited<ReturnType<typeof publicJob>>
+
+const jobAddress = z.object({ orgSlug: z.string(), jobSlug: z.string() })
+
+/** The public job page. Only team members can see jobs that are not open. */
+export const getPublicJob = createServerFn()
+  .validator(jobAddress)
+  .handler(async ({ data }) => {
+    const found = await findJobByAddress(data.orgSlug, data.jobSlug)
+    if (!found) throw notFound()
+    const { job, organization } = found
+    if (job.status !== 'open') {
+      const session = await getAuth().api.getSession({
+        headers: getRequestHeaders(),
+      })
+      const membership =
+        session && (await findMembership(session.user.id, organization.id))
+      if (membership?.orgId !== organization.id) throw notFound()
+    }
+    return publicJob(found)
+  })
+
+/** The same for the widget, which never reads the session. */
+export const getEmbeddedJob = createServerFn()
+  .validator(jobAddress)
+  .handler(async ({ data }) => {
+    const found = await findJobByAddress(data.orgSlug, data.jobSlug)
+    if (found?.job.status !== 'open') throw notFound()
+    return publicJob(found)
+  })
+
+// People need longer than this to apply. Bots do not.
+// shortcut: a bot can send an old timestamp. Use a captcha if that happens.
+const MIN_FILL_MS = 3000
+
+export const submitApplication = createServerFn({ method: 'POST' })
+  .validator((data: unknown) => {
+    if (!(data instanceof FormData)) throw new Error('Expected a form.')
+    return Object.fromEntries(data)
+  })
+  .handler(async ({ data }) => {
+    const jobId = String(data.jobId)
+    const found = isUuid(jobId) ? await findOpenJob(jobId) : undefined
+    if (!found) {
+      setResponseStatus(409)
+      throw new Error('This job is no longer accepting applications.')
+    }
+    const { job, organization } = found
+
+    if (data[TRAP_FIELD]) {
+      setResponseStatus(400)
+      throw new Error(
+        'We could not send your application. Reload the page and try again.',
+      )
+    }
+    const openedAt = Number(data.openedAt)
+    if (!openedAt || Date.now() - openedAt < MIN_FILL_MS) {
+      setResponseStatus(400)
+      throw new Error('That was very fast. Wait a moment, then send it again.')
+    }
+
+    const form = applicationSchema(job).safeParse(data)
+    const answers = answersSchema(
+      await listQuestions(organization.id, job.id),
+    ).safeParse(data)
+    if (!form.success || !answers.success) {
+      // The browser checks the same rules, so they must have changed.
+      setResponseStatus(400)
+      throw new Error(
+        'This form has changed since you opened it. Copy your answers, then reload the page.',
+      )
+    }
+
+    const { resume, consent, ...fields } = form.data
+    const upload = await readResume(resume)
+
+    if (!(await allowApplication(requestIp()))) {
+      setResponseStatus(429)
+      throw new Error(
+        'Too many applications from your network. Try again in ten minutes.',
+      )
+    }
+
+    await receiveApplication(organization, job, {
+      ...fields,
+      source: data.source === 'embed' ? 'embed' : 'careers_page',
+      consentGivenAt: new Date(),
+      resume: upload,
+      answers: Object.entries(answers.data).flatMap(([questionId, value]) =>
+        value ? [{ questionId, value }] : [],
+      ),
+    })
+  })

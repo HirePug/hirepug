@@ -1,0 +1,224 @@
+import { getCurrentAuthEndpointContext } from '@better-auth/core/context'
+import { betterAuth } from 'better-auth'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
+import { organization } from 'better-auth/plugins'
+import { tanstackStartCookies } from 'better-auth/tanstack-start'
+import type { z } from 'zod'
+import {
+  createOrganizationSchema,
+  updateOrganizationSchema,
+} from '#/lib/schemas.ts'
+import {
+  addAuditEntry,
+  auditFailedSignIn,
+  auditSignIn,
+} from '#/server/db/audit.ts'
+import { getDb } from '#/server/db/client.ts'
+import {
+  hasUsableInvitation,
+  organizationExists,
+} from '#/server/db/organizations.ts'
+import * as schema from '#/server/db/schema.ts'
+import { renderEmail } from '#/server/email-layout.ts'
+import { getEnv } from '#/server/env.ts'
+import { sendEmail } from '#/server/jobs/email.ts'
+
+/** False on a single-organization instance once that organization exists. */
+export async function canCreateOrganization(): Promise<boolean> {
+  // shortcut: two people creating the first organization in the same instant
+  // both succeed. Take a lock if that ever matters on a new instance.
+  return getEnv().SIGNUP_MODE === 'open' || !(await organizationExists())
+}
+
+function assertValid(check: z.ZodSafeParseResult<unknown>) {
+  if (check.success) return
+  throw new APIError('BAD_REQUEST', { message: check.error.issues[0]!.message })
+}
+
+/** Who sent the current request. Better Auth does not tell its hooks. */
+async function currentUserId(): Promise<string> {
+  const { headers } = await getCurrentAuthEndpointContext()
+  const session = await getAuth().api.getSession({
+    headers: new Headers(headers),
+  })
+  return session!.user.id
+}
+
+function createAuth() {
+  const env = getEnv()
+  // The console driver delivers nothing, so there is no inbox to verify.
+  const verifyEmail = env.EMAIL_DRIVER !== 'console'
+
+  return betterAuth({
+    appName: 'HirePug',
+    baseURL: env.APP_URL,
+    secret: env.AUTH_SECRET,
+    telemetry: { enabled: false },
+    database: drizzleAdapter(getDb(), { provider: 'pg', schema }),
+    advanced: { database: { generateId: 'uuid' } },
+    onAPIError: { errorURL: '/sign-in' },
+    rateLimit: {
+      // Off outside NODE_ENV=production by default.
+      enabled: true,
+      // Anyone can sign up, so this keeps strangers from mailing in bulk.
+      customRules: { '/organization/invite-member': { window: 60, max: 10 } },
+    },
+    disabledPaths: [
+      // Invitations are opened by their secret link only.
+      '/organization/list-user-invitations',
+      // There is no profile page. Names are checked at sign-up only.
+      '/update-user',
+      // Files and queued emails have to go too, see db/deletion.ts.
+      '/organization/delete',
+    ],
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: verifyEmail,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: ({ user, url }) =>
+        sendEmail({
+          to: user.email,
+          subject: 'Reset your HirePug password',
+          ...renderEmail({
+            body: 'Use this link to choose a new password. It works for one hour.',
+            action: { label: 'Reset password', url },
+            footer: 'If you did not ask for this, you can ignore this email.',
+          }),
+        }),
+      // The sign-up page cannot say that an account exists, so the email does.
+      onExistingUserSignUp: ({ user }) =>
+        sendEmail({
+          to: user.email,
+          subject: 'You already have a HirePug account',
+          ...renderEmail({
+            body: 'Someone tried to sign up with this email address, which already has an account. If it was you, sign in instead.',
+            action: { label: 'Sign in', url: `${env.APP_URL}/sign-in` },
+            footer:
+              'If you forgot your password, you can reset it there. If this was not you, you can ignore this email.',
+          }),
+        }),
+    },
+    emailVerification: {
+      sendOnSignUp: verifyEmail,
+      sendOnSignIn: verifyEmail,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: ({ user, url }) =>
+        sendEmail({
+          to: user.email,
+          subject: 'Verify your email for HirePug',
+          ...renderEmail({
+            body: 'Confirm this is your email address to finish signing up.',
+            action: { label: 'Verify email', url },
+            footer: 'If you did not sign up, you can ignore this email.',
+          }),
+        }),
+    },
+    socialProviders:
+      env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+        ? {
+            google: {
+              clientId: env.GOOGLE_CLIENT_ID,
+              clientSecret: env.GOOGLE_CLIENT_SECRET,
+            },
+          }
+        : {},
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        if (
+          ctx.path === '/sign-in/email' &&
+          isAPIError(ctx.context.returned) &&
+          ctx.context.returned.status === 'UNAUTHORIZED' &&
+          typeof ctx.body?.email === 'string'
+        ) {
+          await auditFailedSignIn(ctx.body.email)
+        }
+      }),
+    },
+    databaseHooks: {
+      session: {
+        create: { after: (session) => auditSignIn(session.userId) },
+      },
+      user: {
+        create: {
+          // Covers email and Google sign-up.
+          before: async (user) => {
+            if (
+              !(await canCreateOrganization()) &&
+              !(await hasUsableInvitation(user.email))
+            ) {
+              throw new APIError('FORBIDDEN', {
+                message: 'This instance is invite-only.',
+              })
+            }
+            // Names appear in invitation emails. Cut rather than refuse, so a
+            // long name at Google does not block signing up.
+            return { data: { name: user.name.trim().slice(0, 80) } }
+          },
+        },
+      },
+    },
+    plugins: [
+      organization({
+        allowUserToCreateOrganization: canCreateOrganization,
+        // Better Auth caps this at 100 by default. HirePug never limits users.
+        // Not Infinity: Better Auth also uses it as a LIMIT in SQL.
+        membershipLimit: 1_000_000,
+        invitationExpiresIn: 60 * 60 * 24 * 7,
+        schema: {
+          organization: {
+            additionalFields: { website: { type: 'string', required: false } },
+          },
+        },
+        organizationHooks: {
+          beforeCreateOrganization: async ({ organization: input }) =>
+            assertValid(createOrganizationSchema.safeParse(input)),
+          beforeUpdateOrganization: async ({ organization: input }) =>
+            assertValid(updateOrganizationSchema.partial().safeParse(input)),
+          afterUpdateMemberRole: async ({
+            member,
+            previousRole,
+            user,
+            organization: org,
+          }) =>
+            addAuditEntry(
+              getDb(),
+              org.id,
+              await currentUserId(),
+              'role_changed',
+              { member: user.name, from: previousRole, to: member.role },
+            ),
+          afterRemoveMember: async ({ user, organization: org }) =>
+            addAuditEntry(
+              getDb(),
+              org.id,
+              await currentUserId(),
+              'member_removed',
+              { member: user.name },
+            ),
+        },
+        sendInvitationEmail: ({ id, email, organization: org, inviter }) =>
+          sendEmail({
+            to: email,
+            subject: `Join ${org.name} on HirePug`,
+            ...renderEmail({
+              body: `${inviter.user.name} invited you to join ${org.name} on HirePug, where the team manages its hiring.`,
+              action: {
+                label: 'Accept invitation',
+                url: `${env.APP_URL}/invite/${id}`,
+              },
+              footer: 'This invitation works for seven days.',
+            }),
+          }),
+      }),
+      // Must be last: passes refreshed session cookies to server functions.
+      tanstackStartCookies(),
+    ],
+  })
+}
+
+let instance: ReturnType<typeof createAuth> | undefined
+
+export function getAuth() {
+  return (instance ??= createAuth())
+}

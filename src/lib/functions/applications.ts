@@ -1,0 +1,304 @@
+import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import { notFound } from '@tanstack/react-router'
+import { createServerFn } from '@tanstack/react-start'
+import { z } from 'zod'
+import {
+  PAGE_SIZE,
+  addCandidateSchema,
+  applicationFilterSchema,
+  candidateSchema,
+  evaluationSchema,
+  noteSchema,
+  rejectSchema,
+} from '#/lib/application.ts'
+import type { ApplicationFilter } from '#/lib/application.ts'
+import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
+import type { ApplicationSort } from '#/lib/application-sort.ts'
+import { emailSchema } from '#/lib/email-templates.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
+import { interviewSchema } from '#/lib/interviews.ts'
+import { requireMember } from '#/lib/middleware.ts'
+import { isUuid } from '#/lib/schemas.ts'
+import { readResume, saveApplication } from '#/server/applications.ts'
+import * as applications from '#/server/db/applications.ts'
+import * as emails from '#/server/db/emails.ts'
+import * as feedback from '#/server/db/feedback.ts'
+import { listMembers } from '#/server/db/organizations.ts'
+
+const id = z.uuid()
+
+export const getPipeline = createServerFn()
+  .middleware([requireMember])
+  .validator(z.object({ jobId: id }))
+  .handler(({ data, context }) =>
+    applications.listPipeline(context.orgId, data.jobId),
+  )
+
+export const pipelineQuery = (jobId: string) =>
+  queryOptions({
+    queryKey: [...jobsKey, jobId, 'pipeline'],
+    queryFn: () => getPipeline({ data: { jobId } }),
+  })
+
+export const listApplications = createServerFn()
+  .middleware([requireMember])
+  .validator(
+    applicationFilterSchema.extend({
+      jobId: id.optional(),
+      size: z.int().min(1).max(MAX_SHOWN).optional(),
+      sort: z
+        .object({ by: z.enum(applicationSorts), dir: z.enum(['asc', 'desc']) })
+        .optional(),
+    }),
+  )
+  .handler(({ data, context }) =>
+    applications.listApplications(context.orgId, data),
+  )
+
+export const applicationsQuery = ({
+  q,
+  stage,
+  status,
+  page,
+  jobId,
+  size,
+  sort,
+}: ApplicationFilter & {
+  jobId?: string
+  size?: number
+  sort?: ApplicationSort
+}) => {
+  const filter = { q, stage, status, page, jobId, size, sort }
+  return queryOptions({
+    queryKey: [...jobsKey, 'applications', filter],
+    queryFn: () => listApplications({ data: filter }),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const listJobStages = createServerFn()
+  .middleware([requireMember])
+  .handler(({ context }) => applications.listJobStages(context.orgId))
+
+export const jobStagesQuery = queryOptions({
+  queryKey: [...jobsKey, 'stages'],
+  queryFn: () => listJobStages(),
+})
+
+export const getApplication = createServerFn()
+  .middleware([requireMember])
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data, context }) => {
+    const application = isUuid(data.id)
+      ? await applications.findApplication(context.orgId, data.id)
+      : undefined
+    if (!application) throw notFound()
+    const [interviews, members] = await Promise.all([
+      feedback.listInterviews(context.orgId, data.id),
+      listMembers(context.orgId),
+    ])
+    return {
+      ...application,
+      interviews,
+      team: members.map(({ userId, name }) => ({ id: userId, name })),
+      viewerId: context.user.id,
+      company: context.membership.name,
+    }
+  })
+export type ApplicationDetails = Awaited<ReturnType<typeof getApplication>>
+
+export const applicationQuery = (applicationId: string) =>
+  queryOptions({
+    queryKey: [...jobsKey, 'application', applicationId],
+    queryFn: () => getApplication({ data: { id: applicationId } }),
+    // Shows when the worker has sent an email.
+    refetchInterval: ({ state }) =>
+      state.data?.emails.some((email) => email.status === 'queued') && 3000,
+  })
+
+export const getCandidate = createServerFn()
+  .middleware([requireMember])
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data, context }) => {
+    const candidate = isUuid(data.id)
+      ? await applications.findCandidate(context.orgId, data.id)
+      : undefined
+    if (!candidate) throw notFound()
+    return candidate
+  })
+
+export const candidateQuery = (candidateId: string) =>
+  queryOptions({
+    queryKey: [...jobsKey, 'candidate', candidateId],
+    queryFn: () => getCandidate({ data: { id: candidateId } }),
+  })
+
+/** Changes one or more applications. Returns how many really changed. */
+export const changeApplications = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    z.object({
+      ids: z.array(id).min(1).max(PAGE_SIZE),
+      change: z.discriminatedUnion('action', [
+        z.object({ action: z.literal('move'), stageId: id }),
+        rejectSchema.extend({
+          action: z.literal('reject'),
+          email: emailSchema.optional(),
+        }),
+        z.object({ action: z.literal('withdraw') }),
+        z.object({ action: z.literal('restore') }),
+      ]),
+    }),
+  )
+  .handler(({ data: { ids, change }, context }) =>
+    applications.changeApplications(
+      context.orgId,
+      context.user.id,
+      ids,
+      change.action === 'reject'
+        ? {
+            action: 'reject',
+            reason:
+              [change.reason, change.details].filter(Boolean).join(': ') ||
+              null,
+            email: change.email,
+          }
+        : change,
+    ),
+  )
+export type ApplicationChange = Parameters<
+  typeof changeApplications
+>[0]['data']['change']
+
+/** The same for one application. Fails when a teammate was faster. */
+export async function changeApplication(
+  applicationId: string,
+  change: ApplicationChange,
+) {
+  const changed = await changeApplications({
+    data: { ids: [applicationId], change },
+  })
+  if (!changed) {
+    throw new Error('Someone else changed this application first.')
+  }
+}
+
+const fromForm =
+  <T extends z.ZodType>(schema: T) =>
+  (data: unknown) => {
+    if (!(data instanceof FormData)) throw new Error('Expected a form.')
+    return schema.parse(Object.fromEntries(data))
+  }
+
+export const addCandidate = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(fromForm(addCandidateSchema.extend({ jobId: id })))
+  .handler(async ({ data: { jobId, resume, ...input }, context }) =>
+    saveApplication(context.orgId, jobId, {
+      ...input,
+      resume: await readResume(resume),
+      coverLetter: null,
+      consentGivenAt: null,
+      answers: [],
+      actorId: context.user.id,
+    }),
+  )
+
+export const updateCandidate = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(fromForm(candidateSchema.extend({ candidateId: id })))
+  .handler(({ data: { candidateId, ...input }, context }) =>
+    applications.updateCandidate(context.orgId, candidateId, input),
+  )
+
+export const sendCandidateEmail = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(emailSchema.extend({ applicationId: id }))
+  .handler(({ data: { applicationId, ...text }, context }) =>
+    emails.sendCandidateEmail(
+      context.orgId,
+      context.user.id,
+      applicationId,
+      text,
+    ),
+  )
+
+/** Adds a note, or changes the one with `noteId`. */
+export const saveNote = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(noteSchema.extend({ applicationId: id, noteId: id.optional() }))
+  .handler(({ data: { applicationId, noteId, body }, context }) =>
+    noteId
+      ? feedback.updateNote(context.orgId, context.user.id, noteId, body)
+      : feedback.addNote(context.orgId, context.user.id, applicationId, body),
+  )
+
+export const deleteNote = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(z.object({ noteId: id }))
+  .handler(({ data, context }) =>
+    feedback.deleteNote(context.orgId, context.user.id, data.noteId),
+  )
+
+export const saveEvaluation = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(evaluationSchema.extend({ applicationId: id }))
+  .handler(({ data: { applicationId, ...input }, context }) =>
+    feedback.saveEvaluation(
+      context.orgId,
+      context.user.id,
+      applicationId,
+      input,
+    ),
+  )
+
+/** Adds an interview, or changes the one with `interviewId`. */
+export const saveInterview = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    interviewSchema.extend({
+      applicationId: id,
+      interviewId: id.optional(),
+      interviewerIds: z.array(id).max(100),
+      sendEmail: z.boolean(),
+    }),
+  )
+  .handler(({ data: { applicationId, interviewId, ...input }, context }) =>
+    feedback.saveInterview(
+      context.orgId,
+      context.user.id,
+      applicationId,
+      interviewId,
+      input,
+    ),
+  )
+
+export const closeInterview = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    z.object({
+      applicationId: id,
+      interviewId: id,
+      status: z.enum(['completed', 'canceled']),
+    }),
+  )
+  .handler(({ data, context }) =>
+    feedback.closeInterview(
+      context.orgId,
+      context.user.id,
+      data.applicationId,
+      data.interviewId,
+      data.status,
+    ),
+  )
+
+export const listUpcomingInterviews = createServerFn()
+  .middleware([requireMember])
+  .handler(({ context }) =>
+    feedback.listUpcomingInterviews(context.orgId, context.user.id),
+  )
+
+export const upcomingInterviewsQuery = queryOptions({
+  queryKey: [...jobsKey, 'interviews'],
+  queryFn: () => listUpcomingInterviews(),
+})

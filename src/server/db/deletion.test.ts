@@ -1,0 +1,383 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { eq, sql } from 'drizzle-orm'
+import { PgBoss } from 'pg-boss'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
+import { saveApplication } from '#/server/applications.ts'
+import { exportCandidate } from '#/server/candidate-export.ts'
+import * as applications from '#/server/db/applications.ts'
+import { listAuditLog } from '#/server/db/audit.ts'
+import { getDb } from '#/server/db/client.ts'
+import * as deletion from '#/server/db/deletion.ts'
+import * as emails from '#/server/db/emails.ts'
+import * as feedback from '#/server/db/feedback.ts'
+import * as jobs from '#/server/db/jobs.ts'
+import {
+  activity,
+  application,
+  candidate,
+  file,
+  invitation,
+  member,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { getEnv } from '#/server/env.ts'
+import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
+import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
+import { runtime } from '#/server/runtime.ts'
+
+let boss: PgBoss
+let ada: string
+let spy: string
+let orgA: string
+let orgB: string
+let jobId: string
+
+beforeAll(async () => {
+  getEnv().STORAGE_LOCAL_PATH = mkdtempSync(join(tmpdir(), 'hirepug-files-'))
+  boss = new PgBoss(process.env.DATABASE_URL!)
+  await boss.start()
+  await createEmailQueue(boss)
+  await createFileQueue(boss)
+  await registerFileWorker(boss)
+  runtime.boss = boss
+})
+afterAll(() => boss.stop())
+
+async function createTeam(name: string) {
+  const [org] = await getDb()
+    .insert(organization)
+    .values({ name, slug: name.toLowerCase() })
+    .returning()
+  const [person] = await getDb()
+    .insert(user)
+    .values({ name: `${name} owner`, email: `${name}@x.com` })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId: person!.id, organizationId: org!.id, role: 'owner' })
+  return [org!.id, person!.id] as const
+}
+
+beforeEach(async () => {
+  await boss.deleteAllJobs('email')
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  ;[orgA, ada] = await createTeam('Acme')
+  ;[orgB, spy] = await createTeam('Other')
+  jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+})
+
+/** Someone with a resume. Returns ids and where the file is. */
+async function apply(name: string) {
+  const id = await saveApplication(orgA, jobId, {
+    fullName: name,
+    email: `${name.toLowerCase()}@example.com`,
+    phone: null,
+    linkedinUrl: null,
+    coverLetter: null,
+    source: 'careers_page',
+    consentGivenAt: new Date(),
+    answers: [],
+    resume: {
+      name: `../${name}.pdf`,
+      content: Buffer.from(`%PDF ${name}`),
+      type: { extension: 'pdf', mimeType: 'application/pdf' },
+    },
+  })
+  const found = (await applications.findApplication(orgA, id))!
+  const [stored] = await getDb()
+    .select({ key: file.storageKey })
+    .from(file)
+    .where(eq(file.id, found.resume!.id))
+  return { id, candidateId: found.candidate.id, key: stored!.key }
+}
+
+/** Every row of every table that contains a text, as "table: row". */
+async function rowsWith(text: string) {
+  const { rows: tables } = await getDb().execute<{ name: string }>(sql`
+    select format('%I.%I', table_schema, table_name) as name
+    from information_schema.tables
+    where table_schema in ('public', 'pgboss') and table_type = 'BASE TABLE'`)
+  const found: string[] = []
+  for (const { name } of tables) {
+    const { rows } = await getDb().execute<{ row: string }>(sql`
+      select t::text as row from ${sql.raw(name)} t
+      where t::text ilike ${`%${text}%`}`)
+    found.push(...rows.map(({ row }) => `${name}: ${row}`))
+  }
+  return found
+}
+
+describe('deleteCandidate', () => {
+  it('removes every trace, but nothing of others', async () => {
+    const grace = await apply('Grace')
+    const linus = await apply('Linus')
+    for (const { id } of [grace, linus]) {
+      await feedback.addNote(orgA, ada, id, 'Good with knives')
+      await feedback.saveEvaluation(orgA, ada, id, { rating: 4, comment: 'x' })
+      await feedback.saveInterview(orgA, ada, id, undefined, {
+        date: '2099-01-02',
+        time: '10:00',
+        timeZone: 'Asia/Kolkata',
+        durationMinutes: 45,
+        locationOrLink: '',
+        notes: '',
+        interviewerIds: [ada],
+        sendEmail: true,
+      })
+      await emails.sendCandidateEmail(orgA, ada, id, {
+        subject: 'Hi [first name]',
+        body: 'Hi',
+      })
+    }
+    // A daily email that was sent, and names both.
+    await getDb().transaction((tx) =>
+      queueEmail(
+        tx,
+        { organizationId: orgA, body: '2 new applications' },
+        {
+          to: 'ada@x.com',
+          subject: 'Daily',
+          text: 'Grace, Cook',
+          html: 'Grace, Cook',
+        },
+      ),
+    )
+    await getDb().execute(
+      sql`update pgboss.job set state = 'completed' where data->>'subject' = 'Daily'`,
+    )
+    expect((await rowsWith('grace')).length).toBeGreaterThan(5)
+    const linusBefore = await rowsWith('linus')
+
+    await expect(
+      deletion.deleteCandidate(orgB, spy, grace.candidateId),
+    ).rejects.toThrow('does not exist')
+    await deletion.deleteCandidate(orgA, ada, grace.candidateId)
+
+    expect(await rowsWith('grace')).toEqual([])
+    expect(await rowsWith(grace.candidateId)).toEqual([])
+    expect(await rowsWith(grace.id)).toEqual([])
+    expect(await rowsWith('linus')).toEqual(linusBefore)
+    const storage = getStorageDriver()
+    await expect
+      .poll(() => storage.get(grace.key), { timeout: 10_000 })
+      .toBeNull()
+    expect(await storage.get(linus.key)).not.toBeNull()
+    expect((await listAuditLog(orgA)).rows).toMatchObject([
+      { type: 'candidate_deleted', actor: 'Acme owner', data: {} },
+    ])
+  }, 20_000)
+})
+
+it('deleteCandidate waits for an email that is being written', async () => {
+  const { id, candidateId } = await apply('Grace')
+  let deleting: Promise<void> | undefined
+  await getDb().transaction(async (tx) => {
+    const text = { subject: 'Hi', body: 'Dear Grace' }
+    await emails.emailCandidates(tx, orgA, [id], text, { senderId: ada })
+    deleting = deletion.deleteCandidate(orgA, ada, candidateId)
+    // Enough to reach the lock.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  })
+  await deleting
+  expect(await rowsWith('grace')).toEqual([])
+})
+
+it('someone who applies while they are deleted is asked to try again', async () => {
+  const { candidateId } = await apply('Grace')
+  let applying: Promise<unknown> | undefined
+  await getDb().transaction(async (tx) => {
+    const isGrace = eq(candidate.id, candidateId)
+    await tx.select().from(candidate).where(isGrace).for('update')
+    applying = expect(apply('Grace')).rejects.toThrow('Please try again')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await tx.delete(candidate).where(isGrace)
+  })
+  await applying
+  await apply('Grace')
+})
+
+describe('the time limit', () => {
+  /** Rejects someone who applied 200 days ago, as if that was `days` ago. */
+  async function rejected(name: string, days: number) {
+    const { id } = await apply(name)
+    await applications.changeApplications(orgA, ada, [id], {
+      action: 'reject',
+      reason: null,
+    })
+    await getDb()
+      .update(application)
+      .set({ appliedAt: new Date(Date.now() - 200 * 86_400_000) })
+      .where(eq(application.id, id))
+    await getDb()
+      .update(activity)
+      .set({ createdAt: new Date(Date.now() - days * 86_400_000) })
+      .where(eq(activity.applicationId, id))
+    return { id }
+  }
+  const names = async () =>
+    (
+      await getDb()
+        .select({ name: candidate.fullName })
+        .from(candidate)
+        .orderBy(candidate.fullName)
+    ).map((row) => row.name)
+
+  it('deletes closed candidates after it, and nobody else', async () => {
+    await rejected('Old', 31)
+    await rejected('Recent', 29)
+    // Closed for one job, active for another.
+    await rejected('Both', 31)
+    const otherJob = await jobs.createJob(orgA, ada, {
+      ...newJob,
+      title: 'Waiter',
+    })
+    await applications.createApplication(orgA, otherJob, {
+      fullName: 'Both',
+      email: 'both@example.com',
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: 'manual',
+      consentGivenAt: null,
+      resume: null,
+      answers: [],
+    })
+    // Rejected long ago, but considered again.
+    const again = await rejected('Again', 100)
+    await applications.changeApplications(orgA, ada, [again.id], {
+      action: 'restore',
+    })
+
+    // Without a limit, nothing happens.
+    await deletion.deleteExpiredCandidates()
+    expect(await names()).toEqual(['Again', 'Both', 'Old', 'Recent'])
+
+    await deletion.setRetention(orgA, ada, 30)
+    expect(await deletion.countExpiring(orgA, 30, 0)).toBe(1)
+    expect(await deletion.countExpiring(orgA, 30, 30)).toBe(2)
+    expect(await deletion.countExpiring(orgB, 30, 30)).toBe(0)
+    await deletion.deleteExpiredCandidates()
+    expect(await names()).toEqual(['Again', 'Both', 'Recent'])
+
+    const { rows } = await listAuditLog(orgA)
+    expect(rows).toMatchObject([
+      { type: 'candidates_expired', actor: null, data: { count: 1 } },
+      { type: 'retention_changed', data: { from: null, to: 30 } },
+    ])
+  })
+
+  it('waits for someone who is undoing a rejection', async () => {
+    const { id } = await rejected('Lucky', 31)
+    await deletion.setRetention(orgA, ada, 30)
+    let run: Promise<void> | undefined
+    await getDb().transaction(async (tx) => {
+      await tx
+        .update(application)
+        .set({ status: 'active' })
+        .where(eq(application.id, id))
+      run = deletion.deleteExpiredCandidates()
+      // Enough to reach the lock.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    await run
+    expect(await names()).toEqual(['Lucky'])
+  })
+
+  it('counts hired people from the day they were hired', async () => {
+    const { id } = await apply('Hilde')
+    const stages = await jobs.listStages(orgA, jobId)
+    await applications.changeApplications(orgA, ada, [id], {
+      action: 'move',
+      stageId: stages.at(-1)!.id,
+    })
+    expect(await deletion.countExpiring(orgA, 30, 29)).toBe(0)
+    expect(await deletion.countExpiring(orgA, 30, 30)).toBe(1)
+  })
+})
+
+it('deleteOrganization needs the name, and leaves other organizations alone', async () => {
+  const { key } = await apply('Grace')
+  const logo = `${orgA}/logo.png`
+  await getStorageDriver().put(logo, new Uint8Array([1]))
+  await getDb()
+    .update(organization)
+    .set({ logoKey: logo })
+    .where(eq(organization.id, orgA))
+
+  for (const [organizationId, inviterId] of [
+    [orgA, ada],
+    [orgB, spy],
+  ] as const) {
+    const [invited] = await getDb()
+      .insert(invitation)
+      .values({
+        organizationId,
+        inviterId,
+        email: 'guest@example.com',
+        expiresAt: new Date(),
+      })
+      .returning()
+    const link = `http://localhost:3000/invite/${invited!.id}`
+    await sendEmail({
+      to: 'guest@example.com',
+      subject: `Join ${organizationId}`,
+      text: `Accept: ${link}`,
+      html: link,
+    })
+  }
+
+  await expect(deletion.deleteOrganization(orgA, 'Other')).rejects.toThrow(
+    'not the name',
+  )
+  expect(await getDb().$count(organization)).toBe(2)
+  await deletion.deleteOrganization(orgA, ' acme ')
+
+  const left = await rowsWith(orgA)
+  // Only the job that deletes the files.
+  expect(left.filter((row) => !row.includes('delete-files'))).toEqual([])
+  expect(await rowsWith('grace')).toEqual([])
+  const { rows: invitations } = await getDb().execute(
+    sql`select data->>'subject' as subject from pgboss.job where data->>'to' = 'guest@example.com'`,
+  )
+  expect(invitations).toEqual([{ subject: `Join ${orgB}` }])
+  expect(await getDb().$count(organization)).toBe(1)
+  await expect
+    .poll(() => getStorageDriver().get(key), { timeout: 10_000 })
+    .toBeNull()
+  await expect
+    .poll(() => getStorageDriver().get(logo), { timeout: 10_000 })
+    .toBeNull()
+}, 20_000)
+
+it('exportCandidate has the data and the resume, and only for the team', async () => {
+  const { id, candidateId } = await apply('Grace')
+  await feedback.addNote(orgA, ada, id, 'Good with knives')
+  expect(await exportCandidate(orgB, spy, candidateId)).toBeUndefined()
+
+  const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
+  const path = join(folder, 'export.zip')
+  writeFileSync(path, (await exportCandidate(orgA, ada, candidateId))!)
+  execFileSync('unzip', ['-q', path, '-d', folder])
+  const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
+  expect(data).toMatchObject({
+    candidate: { fullName: 'Grace', email: 'grace@example.com' },
+    applications: [
+      {
+        job: 'Cook',
+        status: 'active',
+        resume: { name: '../Grace.pdf', file: 'resumes/1 .._Grace.pdf' },
+        notes: [{ author: 'Acme owner', body: 'Good with knives' }],
+      },
+    ],
+  })
+  expect(
+    readFileSync(join(folder, data.applications[0].resume.file), 'utf8'),
+  ).toBe('%PDF Grace')
+})

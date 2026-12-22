@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest'
+import {
+  localPathSchema,
+  retentionSchema,
+  slugSchema,
+  slugify,
+  updateOrganizationSchema,
+} from './schemas.ts'
+
+describe('slugSchema', () => {
+  it.each(['acme', 'acme-2', 'a1'])('accepts %s', (slug) => {
+    expect(slugSchema.safeParse(slug).success).toBe(true)
+  })
+  it.each(['a', 'Acme', 'a--b', '-acme', 'acme-', 'a b', 'a/b', 'jobs', 'api'])(
+    'rejects %s',
+    (slug) => {
+      expect(slugSchema.safeParse(slug).success).toBe(false)
+    },
+  )
+})
+
+it('slugify makes a valid address from a company name', () => {
+  expect(slugify('  Café & Söhne GmbH! ')).toBe('cafe-sohne-gmbh')
+  expect(slugify(`${'a'.repeat(47)} b`)).toBe('a'.repeat(47))
+})
+
+it('localPathSchema only allows paths on this site', () => {
+  expect(localPathSchema.safeParse('/invite/1?a=b').success).toBe(true)
+  for (const path of [
+    '//evil.com',
+    '/\\evil.com',
+    '/\t/evil.com',
+    '/\n/evil.com',
+    'https://evil.com',
+    '',
+  ]) {
+    expect(localPathSchema.safeParse(path).success).toBe(false)
+  }
+})
+
+it('only allows http and https websites', () => {
+  const website = updateOrganizationSchema.shape.website
+  expect(website.safeParse('').success).toBe(true)
+  expect(website.safeParse('https://example.com').success).toBe(true)
+  expect(website.safeParse('javascript:alert(1)').success).toBe(false)
+})
+
+it.each([
+  ['', null],
+  [null, null],
+  ['30', 30],
+  [30, 30],
+])('a time limit of %j is %j', (days, expected) => {
+  expect(retentionSchema.parse({ days })).toEqual({ days: expected })
+})
+it.each(['0', '-5', '1.5', '3651', 'ten', ' '])(
+  'a time limit of %j is refused with an explanation',
+  (days) => {
+    const { error } = retentionSchema.safeParse({ days })
+    expect(error?.issues[0]?.message).toMatch(/^Enter a number of days/)
+  },
+)

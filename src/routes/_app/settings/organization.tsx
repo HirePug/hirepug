@@ -1,0 +1,382 @@
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { goTo } from '#/components/auth-page.tsx'
+import { errorMessage, unwrap } from '#/components/form.tsx'
+import { UploadIcon } from '#/components/icons.tsx'
+import { Section } from '#/components/page.tsx'
+import { SaveBar } from '#/components/save-bar.tsx'
+import { SlugField, noteClass } from '#/components/slug-field.tsx'
+import type { FieldNote } from '#/components/slug-field.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { Input } from '#/components/ui/input.tsx'
+import { authClient } from '#/lib/auth-client.ts'
+import {
+  organizationSettingsQuery,
+  removeLogo,
+  uploadLogo,
+} from '#/lib/functions/organization.ts'
+import { deleteOrganization } from '#/lib/functions/privacy.ts'
+import { slugify } from '#/lib/schemas.ts'
+import { isWebAddress, withProtocol } from '#/lib/settings.ts'
+
+export const Route = createFileRoute('/_app/settings/organization')({
+  // As for job details: the form keeps the values it starts with.
+  loader: {
+    staleReloadMode: 'blocking',
+    handler: async ({ context }) => {
+      await context.queryClient.fetchQuery(organizationSettingsQuery)
+    },
+  },
+  head: () => ({ meta: [{ title: 'Organization settings · HirePug' }] }),
+  component: OrganizationSettings,
+})
+
+function OrganizationSettings() {
+  const { data } = useSuspenseQuery(organizationSettingsQuery)
+  return (
+    <>
+      <LogoSection />
+      <DetailsSection />
+      {data.counts && <DeleteSection name={data.name} counts={data.counts} />}
+    </>
+  )
+}
+
+const MAX_LOGO_BYTES = 2 * 1024 * 1024
+const LOGO_HINT = 'PNG or JPEG, up to 2 MB. You can also drop a file here.'
+
+function LogoSection() {
+  const { data } = useSuspenseQuery(organizationSettingsQuery)
+  const queryClient = useQueryClient()
+  const [pending, setPending] = useState(false)
+  const [note, setNote] = useState<FieldNote>({ text: LOGO_HINT })
+
+  async function run(change: () => Promise<unknown>) {
+    setPending(true)
+    try {
+      await change()
+      await queryClient.invalidateQueries()
+      setNote({ text: LOGO_HINT })
+    } catch (error) {
+      setNote({ text: errorMessage(error), loud: true })
+    }
+    setPending(false)
+  }
+
+  function take(file: File | undefined) {
+    if (!file || pending) return
+    if (!['image/png', 'image/jpeg'].includes(file.type)) {
+      setNote({
+        text: 'That file type does not work. Choose a PNG or JPEG.',
+        loud: true,
+      })
+      return
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      setNote({
+        text: `That file is ${(file.size / 1048576).toFixed(1)} MB. Choose one up to 2 MB.`,
+        loud: true,
+      })
+      return
+    }
+    const form = new FormData()
+    form.set('logo', file)
+    void run(() => uploadLogo({ data: form }))
+  }
+
+  return (
+    <Section title="Logo" description="Shown at the top of your careers page.">
+      <div
+        className="flex flex-wrap items-center gap-x-6 gap-y-4"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault()
+          take(event.dataTransfer.files[0])
+        }}
+      >
+        <div className="flex size-[104px] flex-none items-center justify-center overflow-clip rounded-[20px] border border-[#c6d8ea] bg-tint">
+          {data.logoUrl ? (
+            <img
+              src={data.logoUrl}
+              alt="Your logo"
+              className="size-full object-contain"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="font-heading text-[40px] font-bold text-link"
+            >
+              {data.name.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-[1_1_280px] flex-col items-start gap-2.5">
+          <div className="flex flex-wrap gap-2">
+            <label
+              aria-disabled={pending}
+              className="flex h-11 cursor-pointer items-center gap-2 rounded-full bg-tint-strong px-[18px] pl-3.5 font-semibold text-link focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-ring hover:bg-[#c9e0f8] aria-disabled:cursor-default aria-disabled:opacity-60"
+            >
+              <UploadIcon />
+              {data.logoUrl ? 'Replace logo' : 'Upload logo'}
+              <input
+                type="file"
+                aria-label="Logo file"
+                accept="image/png,image/jpeg"
+                disabled={pending}
+                className="sr-only"
+                onChange={(event) => {
+                  take(event.target.files?.[0])
+                  event.target.value = ''
+                }}
+              />
+            </label>
+            {data.logoUrl && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="px-3.5 text-muted-foreground"
+                disabled={pending}
+                onClick={() => run(() => removeLogo())}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+          <span role="status" className={noteClass(note.loud)}>
+            {pending ? 'Saving the logo…' : note.text}
+          </span>
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+/** The address part of a careers page link, also from a pasted full link. */
+const slugOf = (text: string) => slugify(text.trim().replace(/^.*\//, ''))
+
+function DetailsSection() {
+  const { data } = useSuspenseQuery(organizationSettingsQuery)
+  const queryClient = useQueryClient()
+  const saved = { name: data.name, slug: data.slug, site: data.website }
+  const [form, setForm] = useState(saved)
+  const [done, setDone] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<string>()
+
+  const tidied = {
+    name: form.name.trim(),
+    slug: slugOf(form.slug),
+    site: withProtocol(form.site),
+  }
+  const siteOk = isWebAddress(form.site)
+  const dirty =
+    tidied.name !== saved.name ||
+    tidied.slug !== saved.slug ||
+    tidied.site !== saved.site
+  const ready = dirty && Boolean(tidied.name && tidied.slug) && siteOk
+  const host = data.careersBase.replace(/^https?:\/\//, '')
+
+  const set = (changes: Partial<typeof form>) => {
+    setForm({ ...form, ...changes })
+    setDone(false)
+    setFailure(undefined)
+  }
+  const tidy = () =>
+    setForm({
+      ...form,
+      slug: tidied.slug || form.slug,
+      site: siteOk ? tidied.site : form.site,
+    })
+
+  async function save() {
+    setPending(true)
+    try {
+      await unwrap(
+        authClient.organization.update({
+          organizationId: data.id,
+          data: { name: tidied.name, slug: tidied.slug, website: tidied.site },
+        }),
+      )
+      await queryClient.invalidateQueries()
+      setForm(tidied)
+      setDone(true)
+    } catch (error) {
+      setFailure(errorMessage(error))
+    }
+    setPending(false)
+  }
+
+  const address: FieldNote = !tidied.slug
+    ? { text: 'Add at least one letter or number.', loud: true }
+    : tidied.slug === saved.slug
+      ? { text: 'Share this link with candidates.' }
+      : {
+          text: `Your page will move to ${host}/${tidied.slug}. Links you already shared will stop working.`,
+          loud: true,
+        }
+  const note: FieldNote | undefined = failure
+    ? { text: failure, loud: true }
+    : !tidied.name
+      ? { text: 'Add a company name to save.' }
+      : done
+        ? { text: 'Saved' }
+        : dirty
+          ? { text: 'You have unsaved changes.' }
+          : undefined
+
+  return (
+    <Section
+      title="Company details"
+      description="Candidates see these on your careers page."
+    >
+      <label className="flex max-w-[520px] flex-col gap-1.5">
+        <span className="text-[15px] font-semibold">Company name</span>
+        <Input
+          autoComplete="organization"
+          value={form.name}
+          onChange={(event) => set({ name: event.target.value })}
+        />
+      </label>
+      <SlugField
+        base={data.careersBase}
+        value={form.slug}
+        current={data.slug}
+        onChange={(slug) => set({ slug })}
+        onBlur={tidy}
+        note={address}
+      />
+      <label className="flex max-w-[520px] flex-col gap-1.5">
+        <span className="text-[15px] font-semibold">Website</span>
+        <Input
+          inputMode="url"
+          autoCapitalize="none"
+          value={form.site}
+          aria-invalid={siteOk ? undefined : true}
+          onChange={(event) => set({ site: event.target.value })}
+          onBlur={tidy}
+        />
+        <span role="status" className={noteClass(true)}>
+          {siteOk ? '' : 'Enter a web address, such as example.com.'}
+        </span>
+      </label>
+      <SaveBar
+        ready={ready}
+        dirty={dirty}
+        pending={pending}
+        onSave={save}
+        onDiscard={() => {
+          setForm(saved)
+          setDone(false)
+          setFailure(undefined)
+        }}
+        note={note}
+      />
+    </Section>
+  )
+}
+
+const count = (n: number, one: string, many: string) =>
+  `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+
+function DeleteSection({
+  name,
+  counts,
+}: {
+  name: string
+  counts: { jobs: number; candidates: number }
+}) {
+  const [asking, setAsking] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  const match = typed.trim().toLowerCase() === name.toLowerCase()
+
+  async function remove() {
+    setPending(true)
+    try {
+      await deleteOrganization({ data: { name: typed } })
+      goTo('/dashboard')
+    } catch (error) {
+      setFailure(errorMessage(error))
+      setPending(false)
+    }
+  }
+
+  return (
+    <Section
+      title="Delete organization"
+      description="Removes everything for the whole team. There's no way back."
+    >
+      {asking ? (
+        <div className="flex max-w-[620px] flex-col gap-[18px] rounded-2xl bg-cream p-6">
+          <div className="flex flex-col gap-1.5">
+            <h3 className="text-xl leading-tight font-bold">Delete {name}?</h3>
+            <p className="leading-normal">
+              This removes {count(counts.jobs, 'job', 'jobs')},{' '}
+              {count(counts.candidates, 'candidate', 'candidates')} and all
+              their files, for everyone on the team. Your careers page and
+              widgets stop working. You can't undo it.
+            </p>
+          </div>
+          <p className="leading-normal">
+            Need the candidates later?{' '}
+            <a
+              href="/api/export/candidates"
+              download
+              className="font-semibold text-link underline"
+            >
+              Export them as CSV
+            </a>{' '}
+            first.
+          </p>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[15px] font-semibold">
+              Type "{name}" to confirm
+            </span>
+            <Input
+              autoComplete="off"
+              value={typed}
+              onChange={(event) => {
+                setTyped(event.target.value)
+                setFailure(undefined)
+              }}
+            />
+          </label>
+          {failure && (
+            <p role="alert" className={noteClass(true)}>
+              {failure}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-between gap-3">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setAsking(false)
+                setTyped('')
+              }}
+            >
+              Keep organization
+            </Button>
+            <Button
+              variant="destructive"
+              className="px-[22px]"
+              disabled={!match || pending}
+              onClick={remove}
+            >
+              Delete for good
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button
+          variant="destructive-outline"
+          className="self-start"
+          onClick={() => setAsking(true)}
+        >
+          Delete organization
+        </Button>
+      )}
+    </Section>
+  )
+}

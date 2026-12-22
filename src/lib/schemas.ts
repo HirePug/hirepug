@@ -1,0 +1,140 @@
+import { z } from 'zod'
+
+// Paths and words that must not become a company's public address.
+const RESERVED_SLUGS = new Set([
+  'about',
+  'admin',
+  'api',
+  'app',
+  'assets',
+  'auth',
+  'billing',
+  'blog',
+  'candidates',
+  'careers',
+  'create-organization',
+  'dashboard',
+  'docs',
+  'embed',
+  'forgot-password',
+  'help',
+  'hirepug',
+  'invite',
+  'jobs',
+  'login',
+  'logout',
+  'pricing',
+  'public',
+  'reset-password',
+  'settings',
+  'sign-in',
+  'sign-up',
+  'signin',
+  'signup',
+  'static',
+  'status',
+  'support',
+  'www',
+])
+
+export const slugSchema = z
+  .string()
+  .min(2, 'Use at least 2 characters.')
+  .max(48, 'Use at most 48 characters.')
+  .regex(
+    /^[a-z0-9]+(-[a-z0-9]+)*$/,
+    'Use lowercase letters, numbers and single hyphens.',
+  )
+  .refine((slug) => !RESERVED_SLUGS.has(slug), 'This address is reserved.')
+
+/** Suggests an address from a company name. May still be too short or taken. */
+export function slugify(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 48)
+    .replace(/^-+|-+$/g, '')
+}
+
+export const createOrganizationSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Enter a company name.')
+    .max(80, 'Use at most 80 characters.'),
+  slug: slugSchema,
+})
+
+const optionalUrl = z.union([
+  z.literal(''),
+  z
+    .url({
+      protocol: /^https?$/,
+      error: 'Enter a full address, such as https://example.com.',
+    })
+    .max(200, 'Use at most 200 characters.'),
+])
+
+export const updateOrganizationSchema = createOrganizationSchema.extend({
+  website: optionalUrl,
+})
+
+export const careersSettingsSchema = z.object({
+  careersIntro: z.string().trim().max(2000, 'Use at most 2,000 characters.'),
+  brandColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i, 'Choose a colour.')
+    .toLowerCase(),
+  privacyPolicyUrl: optionalUrl,
+})
+
+/** For how many days closed candidates are kept. Null: for good. */
+export const retentionSchema = z.object({
+  days: z
+    .union([z.string(), z.number(), z.null()])
+    .transform((days) => (days === '' || days === null ? null : Number(days)))
+    .refine(
+      (days) =>
+        days === null || (Number.isInteger(days) && days >= 1 && days <= 3650),
+      'Enter a number of days from 1 to 3650, or leave this empty.',
+    ),
+})
+
+const email = z.email('Enter a valid email address.')
+const newPassword = z
+  .string()
+  .min(8, 'Use at least 8 characters.')
+  .max(128, 'Use at most 128 characters.')
+
+export const signInSchema = z.object({
+  email,
+  password: z.string().min(1, 'Enter your password.'),
+})
+
+export const signUpSchema = z.object({
+  name: z.string().trim().min(1, 'Enter your name.').max(80),
+  email,
+  password: newPassword,
+})
+
+export const forgotPasswordSchema = z.object({ email })
+
+export const resetPasswordSchema = z.object({ password: newPassword })
+
+export const roles = ['owner', 'admin', 'member'] as const
+export type Role = (typeof roles)[number]
+
+/** Who may change settings and the team, and take data out. */
+export const canManage = (role: string) => role === 'owner' || role === 'admin'
+
+export const inviteSchema = z.object({ email, role: z.enum(roles) })
+
+/**
+ * A path on this site, safe to redirect to. Rejects `//host`, and tabs and line
+ * breaks, which browsers drop: `/<tab>/host` would become `//host`.
+ */
+export const localPathSchema = z.string().regex(/^\/(?![/\\])[\x21-\x7e]*$/)
+
+export const isUuid = (value: string) => z.uuid().safeParse(value).success

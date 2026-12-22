@@ -1,0 +1,95 @@
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { AuthPage, goTo, signOut } from '#/components/auth-page.tsx'
+import { FormError, errorMessage, unwrap } from '#/components/form.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { authClient } from '#/lib/auth-client.ts'
+import { getInvitation, viewerQuery } from '#/lib/functions/session.ts'
+
+export const Route = createFileRoute('/_auth/invite/$invitationId')({
+  loader: async ({ context, params }) => {
+    const [viewer, invitation] = await Promise.all([
+      context.queryClient.ensureQueryData(viewerQuery),
+      getInvitation({ data: { id: params.invitationId } }),
+    ])
+    return { viewerEmail: viewer?.user.email, invitation }
+  },
+  head: () => ({
+    meta: [
+      { title: 'Join your team · HirePug' },
+      { name: 'robots', content: 'noindex' },
+      // The address is the secret that proves the invitation. Other sites must not see
+      // it. Our own must: without HTTPS, that is all that proves a request is ours.
+      { name: 'referrer', content: 'same-origin' },
+    ],
+  }),
+  component: Invite,
+})
+
+function Invite() {
+  const { viewerEmail, invitation } = Route.useLoaderData()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string>()
+
+  if (!invitation) {
+    return (
+      <AuthPage
+        title="This invitation does not work"
+        description="It may have expired, been revoked or been used already. Ask your team for a new one."
+      />
+    )
+  }
+
+  const { id, email, organizationName, inviterName } = invitation
+  const here = `/invite/${id}`
+
+  async function accept() {
+    setPending(true)
+    try {
+      await unwrap(
+        authClient.organization.acceptInvitation({ invitationId: id }),
+      )
+      goTo('/dashboard')
+    } catch (cause) {
+      setError(errorMessage(cause))
+      setPending(false)
+    }
+  }
+
+  return (
+    <AuthPage
+      title={`Join ${organizationName}`}
+      description={`${inviterName} invited ${email} to manage hiring together on HirePug.`}
+    >
+      {!viewerEmail ? (
+        <div className="grid gap-3">
+          <Button asChild>
+            <Link to="/sign-up" search={{ invite: id }}>
+              Create an account
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/sign-in" search={{ redirect: here }}>
+              I already have an account
+            </Link>
+          </Button>
+        </div>
+      ) : viewerEmail.toLowerCase() === email.toLowerCase() ? (
+        <div className="grid gap-3">
+          <FormError>{error}</FormError>
+          <Button onClick={accept} disabled={pending}>
+            Accept invitation
+          </Button>
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          <p className="leading-normal break-words">
+            You are signed in as {viewerEmail}. Sign out, then open this
+            invitation with {email}.
+          </p>
+          <Button onClick={() => signOut(here)}>Sign out</Button>
+        </div>
+      )}
+    </AuthPage>
+  )
+}

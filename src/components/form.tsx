@@ -1,0 +1,236 @@
+import { useHydrated } from '@tanstack/react-router'
+import { useId, useState } from 'react'
+import type { ComponentProps, ReactNode, SubmitEvent } from 'react'
+import type { z } from 'zod'
+import { Button } from '#/components/ui/button.tsx'
+import { Input } from '#/components/ui/input.tsx'
+import { Label } from '#/components/ui/label.tsx'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#/components/ui/select.tsx'
+import { Textarea } from '#/components/ui/textarea.tsx'
+
+type FieldErrors = Record<string, string | undefined>
+
+/** Validates a form against a schema, then runs `submit` and shows its error. */
+export function useForm<T extends z.ZodType>(
+  schema: T,
+  submit: (data: z.output<T>, raw: FormData) => Promise<void>,
+) {
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [formError, setFormError] = useState<string>()
+  const [pending, setPending] = useState(false)
+
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const raw = new FormData(form)
+    const result = schema.safeParse(Object.fromEntries(raw))
+    setFormError(undefined)
+    if (!result.success) {
+      const found: FieldErrors = {}
+      for (const issue of result.error.issues) {
+        found[String(issue.path[0])] ??= issue.message
+      }
+      setErrors(found)
+      const first = form.elements.namedItem(Object.keys(found)[0] ?? '')
+      if (first instanceof HTMLElement) first.focus()
+      return
+    }
+    setErrors({})
+    setPending(true)
+    try {
+      await submit(result.data, raw)
+    } catch (error) {
+      setFormError(errorMessage(error))
+    }
+    setPending(false)
+  }
+
+  // POST keeps passwords out of the URL if the form is sent before React loads.
+  const form = { onSubmit, method: 'post', noValidate: true } as const
+  return { form, errors, formError, pending }
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : 'Something went wrong. Please try again.'
+}
+
+/** Better Auth's client returns errors instead of throwing them. */
+export async function unwrap<T>(
+  request: Promise<{
+    data: T
+    error: { message?: string | undefined } | null
+  }>,
+) {
+  const { data, error } = await request
+  if (error) {
+    throw new Error(error.message ?? 'Something went wrong. Please try again.')
+  }
+  return data
+}
+
+type FieldProps = {
+  label: ReactNode
+  name: string
+  error?: string
+  hint?: ReactNode
+}
+
+/** A label and message around an input, which takes its props from `input`. */
+function FieldShell({
+  label,
+  name,
+  error,
+  hint,
+  children,
+}: FieldProps & {
+  children: (input: {
+    id: string
+    name: string
+    'aria-invalid'?: true
+    'aria-describedby'?: string
+  }) => ReactNode
+}) {
+  // Not the name: two forms on a page can have fields with the same name.
+  const id = useId()
+  const messageId = `${id}-message`
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {children({
+        id,
+        name,
+        'aria-invalid': error ? true : undefined,
+        'aria-describedby': error || hint ? messageId : undefined,
+      })}
+      {(error || hint) && (
+        <p
+          id={messageId}
+          className={
+            error
+              ? 'text-[15px] leading-[1.45] font-semibold text-destructive'
+              : 'text-[15px] leading-[1.45] text-muted-foreground'
+          }
+        >
+          {error ?? hint}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function Field({
+  label,
+  name,
+  error,
+  hint,
+  ...input
+}: ComponentProps<'input'> & FieldProps) {
+  return (
+    <FieldShell {...{ label, name, error, hint }}>
+      {(props) => <Input {...props} {...input} />}
+    </FieldShell>
+  )
+}
+
+export function TextareaField({
+  label,
+  name,
+  error,
+  hint,
+  ...textarea
+}: ComponentProps<'textarea'> & FieldProps) {
+  return (
+    <FieldShell {...{ label, name, error, hint }}>
+      {(props) => <Textarea {...props} {...textarea} />}
+    </FieldShell>
+  )
+}
+
+/** The look of a plain browser menu. Filter bars add `rounded-full`. */
+export const nativeSelectClass =
+  'h-12 min-w-0 rounded-[14px] border border-input bg-background px-3.5 text-base aria-invalid:border-2 aria-invalid:border-destructive'
+
+/** A plain browser menu, for public pages, filters and long lists. */
+export function NativeSelectField({
+  label,
+  name,
+  error,
+  hint,
+  ...select
+}: ComponentProps<'select'> & FieldProps) {
+  return (
+    <FieldShell {...{ label, name, error, hint }}>
+      {(props) => (
+        <select
+          {...props}
+          className={`w-full ${nativeSelectClass}`}
+          {...select}
+        />
+      )}
+    </FieldShell>
+  )
+}
+
+export function SelectField<T extends string>({
+  label,
+  name,
+  choices,
+  onValueChange,
+  ...select
+}: {
+  label: string
+  name: string
+  choices: Record<T, string>
+  value?: T
+  defaultValue?: T
+  onValueChange?: (value: T) => void
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={name}>{label}</Label>
+      <Select
+        name={name}
+        {...select}
+        onValueChange={(value) => onValueChange?.(value as T)}
+      >
+        <SelectTrigger id={name} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {Object.entries<string>(choices).map(([value, text]) => (
+            <SelectItem key={value} value={value}>
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
+export function FormError({ children }: { children?: ReactNode }) {
+  return (
+    <p
+      role="alert"
+      className="text-[15px] font-semibold text-destructive empty:hidden"
+    >
+      {children}
+    </p>
+  )
+}
+
+export function SubmitButton({
+  pending,
+  ...props
+}: ComponentProps<typeof Button> & { pending: boolean }) {
+  const hydrated = useHydrated()
+  return <Button type="submit" disabled={pending || !hydrated} {...props} />
+}

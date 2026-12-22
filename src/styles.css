@@ -1,0 +1,161 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/onest';
+
+/* Only where the theme is chosen, not when the computer prefers dark. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* "Sky" theme from the redesign in ../redesign: a light blue frame, white
+   cards, dark brown text, a blue primary and the logo's cream as an accent. */
+:root {
+  --background: #ffffff;
+  --foreground: #2f170e;
+  --card: #ffffff;
+  --card-foreground: #2f170e;
+  --popover: #ffffff;
+  --popover-foreground: #2f170e;
+  --primary: #1d5bd0;
+  --primary-foreground: #ffffff;
+  --secondary: #ddedfb;
+  --secondary-foreground: #174aab;
+  --muted: #eef5fc;
+  --muted-foreground: #4d5b6b;
+  --accent: #eef5fc;
+  --accent-foreground: #2f170e;
+  --destructive: #a8380f;
+  --destructive-foreground: #ffffff;
+  --border: #dce7f2;
+  --input: #7f93a8;
+  --ring: #1d5bd0;
+  --radius: 0.625rem;
+  --sidebar: #bfddf7;
+  --sidebar-foreground: #2f170e;
+  --sidebar-primary: #2f170e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #fed294;
+  --sidebar-accent-foreground: #2f170e;
+  --sidebar-border: #c6d8ea;
+  --sidebar-ring: #1d5bd0;
+  /* Only in the redesign. */
+  --sky: #bfddf7;
+  --link: #174aab;
+  --tint: #eef5fc;
+  --tint-strong: #ddedfb;
+  --idle: #e3eef9;
+  --skeleton: #e3edf7;
+  --cream: #fff0d9;
+  --peach: #fed294;
+  --tan: #c0814b;
+  --success: #2c7a53;
+  --overlay: rgb(30 40 60 / 0.45);
+}
+
+/* The widget on dark websites, in the greys of the redesign's preview. */
+.dark {
+  color-scheme: dark;
+  --foreground: #f2f4f6;
+  --card: #1e2329;
+  --card-foreground: #f2f4f6;
+  --primary: #fed294;
+  --primary-foreground: #2f170e;
+  --ring: #fed294;
+  --muted: #2a3038;
+  --muted-foreground: #b4bdc7;
+  --background: #1e2329;
+  --accent: #2a3038;
+  --accent-foreground: #f2f4f6;
+  --destructive: #ff9c8f;
+  --border: #46505b;
+  --input: #7a8591;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sky: var(--sky);
+  --color-link: var(--link);
+  --color-tint: var(--tint);
+  --color-tint-strong: var(--tint-strong);
+  --color-idle: var(--idle);
+  --color-skeleton: var(--skeleton);
+  --color-cream: var(--cream);
+  --color-peach: var(--peach);
+  --color-tan: var(--tan);
+  --color-success: var(--success);
+  --color-overlay: var(--overlay);
+  --font-sans: 'Inter Variable', 'Segoe UI', sans-serif;
+  --font-heading: 'Onest Variable', 'Segoe UI', sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-foreground tabular-nums antialiased;
+  }
+  /* The redesign sets headings, navigation and key figures in Onest. */
+  :where(h1, h2, h3, nav, aside, dd, main strong) {
+    font-family: var(--font-heading);
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+  /* The widget shows the website behind it. */
+  body:has([data-embed]) {
+    @apply bg-transparent;
+  }
+}
+
+/* Job descriptions, in the editor and on the public page. */
+@layer components {
+  .rich-text {
+    @apply leading-relaxed [&>*+*]:mt-3;
+  }
+  .rich-text h2 {
+    @apply text-lg font-semibold [&:not(:first-child)]:mt-6;
+  }
+  .rich-text h3 {
+    @apply font-semibold [&:not(:first-child)]:mt-5;
+  }
+  .rich-text ul {
+    @apply list-disc pl-5;
+  }
+  .rich-text ol {
+    @apply list-decimal pl-5;
+  }
+  .rich-text a {
+    @apply underline underline-offset-2;
+  }
+}

@@ -1,0 +1,23 @@
+import { definePlugin } from 'nitro'
+import { getPool } from '#/server/db/client.ts'
+import { getEnv } from '#/server/env.ts'
+import { startBoss, stopBoss } from '#/server/jobs/boss.ts'
+
+// Nitro runs plugins once when the server process starts, but does not wait
+// for them, and it logs uncaught errors instead of exiting.
+export default definePlugin((nitroApp) => {
+  getEnv()
+
+  startBoss().catch((error: unknown) => {
+    console.error('[worker] failed to start:', error)
+    process.exit(1)
+  })
+
+  // `close` waits for open requests, so stop taking jobs at once. Otherwise a
+  // job could start late and be killed halfway by the host's time limit.
+  nitroApp.hooks.hook('shutdown', ({ waitUntil }) => waitUntil(stopBoss()))
+  nitroApp.hooks.hook('close', async () => {
+    await stopBoss()
+    await getPool().end()
+  })
+})

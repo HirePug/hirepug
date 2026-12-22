@@ -1,0 +1,72 @@
+import { eq, sql } from 'drizzle-orm'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeAll, expect, it } from 'vitest'
+import { getAuth } from '#/server/auth.ts'
+import { getDb } from '#/server/db/client.ts'
+import { organization, user } from '#/server/db/schema.ts'
+import { seedDemo } from '#/server/db/seed-demo.ts'
+import { getEnv } from '#/server/env.ts'
+
+let orgId: string
+const login = { email: 'seed@example.com', password: 'a long password' }
+
+beforeAll(async () => {
+  getEnv().STORAGE_LOCAL_PATH = mkdtempSync(join(tmpdir(), 'hirepug-seed-'))
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  ;({ orgId } = await seedDemo(login))
+}, 60_000)
+
+const count = async (query: ReturnType<typeof sql>) =>
+  Number((await getDb().execute<{ n: string }>(query)).rows[0]!.n)
+
+it('makes a believable company that follows HirePug’s rules', async () => {
+  expect(
+    await count(
+      sql`select count(*) n from application where organization_id = ${orgId}`,
+    ),
+  ).toBeGreaterThan(500)
+  // Hired in the Hired stage, and nobody else there unless rejected or gone.
+  expect(
+    await count(sql`select count(*) n from application a join stage s on s.id = a.stage_id
+      where (a.status = 'hired') <> (s.kind = 'hired')
+        and a.status not in ('rejected', 'withdrawn')`),
+  ).toBe(0)
+  // Every application starts with "applied", and nothing happens before it.
+  expect(
+    await count(sql`select count(*) n from application a where not exists (
+      select from activity where application_id = a.id and type = 'applied'
+        and created_at = a.applied_at)
+      or exists (select from activity where application_id = a.id
+        and created_at < a.applied_at)`),
+  ).toBe(0)
+  expect(
+    await count(
+      sql`select count(*) n from interview where status = 'scheduled' and starts_at > now()`,
+    ),
+  ).toBeGreaterThan(0)
+  // Nothing goes out: emails are only on the timeline.
+  expect(
+    await count(
+      sql`select count(*) n from email_message where status <> 'sent'`,
+    ),
+  ).toBe(0)
+})
+
+it('signs in with the chosen password, and refuses to run twice', async () => {
+  await expect(
+    getAuth().api.signInEmail({ body: login }),
+  ).resolves.toMatchObject({ user: { email: login.email } })
+  await expect(seedDemo(login)).rejects.toThrow('exists already')
+})
+
+it('adds the company to someone who exists, without changing their password', async () => {
+  await getDb().delete(organization).where(eq(organization.id, orgId))
+  const again = await seedDemo({ ...login, password: 'another password' })
+  expect(again.created).toBe(false)
+  await expect(
+    getAuth().api.signInEmail({ body: login }),
+  ).resolves.toBeDefined()
+})

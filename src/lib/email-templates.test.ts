@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+import {
+  emailSchema,
+  fillTemplate,
+  findMentions,
+  firstName,
+  templateSchema,
+} from './email-templates.ts'
+
+it('fills in each placeholder once', () => {
+  expect(
+    fillTemplate('[ First Name ], [job title], [full name] [other]', {
+      candidate_first_name: '[job title]',
+      candidate_full_name: 'Ada Lovelace',
+      job_title: '$& Cook',
+      company_name: 'Acme',
+    }),
+  ).toBe('[job title], $& Cook, Ada Lovelace [other]')
+})
+
+it.each([
+  ['Ada Lovelace', 'Ada'],
+  ['  Jean-Luc  Picard', 'Jean-Luc'],
+  ['Zoë', 'Zoë'],
+  ['李雷', '李雷'],
+  ['O’Brien', 'O’Brien'],
+  // What a stranger could use to send someone a link.
+  ['evil.example now', 'there'],
+  ['https://evil.example', 'there'],
+  ['x'.repeat(41), 'there'],
+  ['', 'there'],
+])('greets %j as %j', (name, first) => {
+  expect(firstName(name)).toBe(first)
+})
+
+describe('template rules', () => {
+  it('names unknown placeholders', () => {
+    const result = emailSchema.safeParse({ subject: 'x', body: 'Hi [nme]' })
+    expect(result.error?.issues[0]?.message).toBe(
+      "HirePug can't fill in [nme].",
+    )
+  })
+
+  it('allows only custom templates to be empty', () => {
+    const empty = { name: 'x', subject: '', body: '' }
+    expect(templateSchema('custom').safeParse(empty).success).toBe(true)
+    expect(templateSchema('rejection').safeParse(empty).success).toBe(false)
+  })
+})
+
+describe('findMentions', () => {
+  const team = ['Ann Lee', 'Ann Smith', 'Bob Ray', 'J. (Jo) Doe', 'Bo'].map(
+    (name) => ({ name }),
+  )
+  it.each([
+    ['ask @Ann Lee, please', ['Ann Lee']],
+    ['ask @ann smith', ['Ann Smith']],
+    // Two people are called Ann.
+    ['ask @Ann', []],
+    ['@Bob and @Bob Ray.', ['Bob Ray']],
+    ['@Bobby', []],
+    ['mail bob@bob.example or x.@Bo', []],
+    ['(@J. (Jo) Doe)', ['J. (Jo) Doe']],
+    ['@Bo @Bob', ['Bob Ray', 'Bo']],
+  ])('%s', (note, names) => {
+    expect(findMentions(note, team).map((person) => person.name)).toEqual(names)
+  })
+})

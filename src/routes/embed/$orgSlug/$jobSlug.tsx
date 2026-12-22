@@ -1,0 +1,80 @@
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { BackIcon } from '#/components/icons.tsx'
+import { JobPage, PoweredBy, ThankYou } from '#/components/careers.tsx'
+import { appliedSearch } from '#/lib/careers.ts'
+import { getEmbeddedJob } from '#/lib/functions/careers.ts'
+
+export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
+  validateSearch: appliedSearch,
+  loader: ({ params }) => getEmbeddedJob({ data: params }),
+  head: ({ loaderData }) =>
+    loaderData
+      ? {
+          meta: [
+            {
+              title: `${loaderData.job.title} · ${loaderData.organization.name}`,
+            },
+          ],
+          links: [{ rel: 'canonical', href: loaderData.url }],
+        }
+      : {},
+  component: EmbeddedJob,
+  notFoundComponent: () => (
+    <div className="grid justify-items-start gap-1 rounded-2xl border border-border px-5 py-5">
+      <p className="font-semibold">This job is no longer open</p>
+      <AllJobsLink className={backLink} />
+    </div>
+  ),
+})
+
+const backLink =
+  'inline-flex min-h-11 items-center gap-1.5 font-semibold text-muted-foreground hover:text-foreground'
+
+/** Back to the list, with the widget's options and the visitor's filters. */
+function AllJobsLink({ className }: { className?: string }) {
+  return (
+    <Link
+      from="/embed/$orgSlug/$jobSlug"
+      to="/embed/$orgSlug"
+      params={(previous) => previous}
+      search={({ applied, ...previous }) => previous}
+      className={className}
+    >
+      <BackIcon />
+      Back to all jobs
+    </Link>
+  )
+}
+
+function EmbeddedJob() {
+  const page = Route.useLoaderData()
+  const { applied } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  return (
+    <>
+      {applied ? (
+        <ThankYou page={page}>
+          <AllJobsLink />
+        </ThankYou>
+      ) : (
+        <>
+          <AllJobsLink className={`mb-4 -ml-1 ${backLink}`} />
+          <JobPage
+            page={page}
+            source="embed"
+            onApplied={() =>
+              navigate({
+                search: (previous) => ({ ...previous, applied: true }),
+              })
+            }
+          />
+        </>
+      )}
+      {page.organization.showPoweredBy && (
+        <footer className="mt-6 text-center">
+          <PoweredBy />
+        </footer>
+      )}
+    </>
+  )
+}

@@ -1,0 +1,325 @@
+import { Link } from '@tanstack/react-router'
+import type { CSSProperties, ReactNode } from 'react'
+import { ApplicationForm } from '#/components/application-form.tsx'
+import { nativeSelectClass } from '#/components/form.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { textOn } from '#/lib/careers.ts'
+import type { Filters } from '#/lib/careers.ts'
+import type { PublicJob } from '#/lib/functions/careers.ts'
+import { jobFacts } from '#/lib/job-facts.ts'
+import { formatSalary } from '#/lib/jobs.ts'
+import type { JobInput } from '#/lib/jobs.ts'
+
+// What the careers pages and the widget have in common.
+
+/** Plain greys: these pages show the company, not HirePug. Dark: see .dark. */
+const lightTheme = {
+  '--foreground': '#222222',
+  '--card-foreground': '#222222',
+  '--muted-foreground': '#5a5a5a',
+  '--muted': '#f3f5f7',
+  '--accent': '#f3f5f7',
+  '--border': '#d5d9de',
+  '--input': '#858c95',
+}
+
+/** Applies a company's colour, and the light greys unless the widget is dark. */
+export const brandStyle = (color: string | null, dark = false) =>
+  ({
+    ...(!dark && lightTheme),
+    ...(color && {
+      '--primary': color,
+      '--primary-foreground': textOn(color),
+      '--ring': color,
+    }),
+  }) as CSSProperties
+
+/** The frame of every hosted page. */
+export function CareersLayout({
+  organization,
+  children,
+}: {
+  organization: PublicJob['organization']
+  children: ReactNode
+}) {
+  return (
+    <div
+      className="flex min-h-svh flex-col text-foreground"
+      style={brandStyle(organization.brandColor)}
+    >
+      <div className="h-2 bg-primary" />
+      <header className="mx-auto w-full max-w-3xl px-5 pt-8">
+        <Link
+          to="/jobs/$orgSlug"
+          params={{ orgSlug: organization.slug }}
+          className="inline-flex min-h-11 items-center gap-3 text-xl font-bold break-words"
+        >
+          {organization.logoUrl ? (
+            <img
+              src={organization.logoUrl}
+              alt=""
+              className="h-10 max-w-40 object-contain"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-base text-primary-foreground"
+            >
+              {organization.name.charAt(0).toUpperCase()}
+            </span>
+          )}
+          {organization.name}
+        </Link>
+      </header>
+      <main className="mx-auto w-full max-w-3xl flex-1 px-5 pt-8 pb-12">
+        {children}
+      </main>
+      {organization.showPoweredBy && (
+        <footer className="px-5 pb-8 text-center">
+          <PoweredBy />
+        </footer>
+      )}
+    </div>
+  )
+}
+
+export function PoweredBy() {
+  return (
+    <a
+      href="https://hirepug.com"
+      target="_blank"
+      rel="noopener"
+      className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+    >
+      Powered by HirePug
+    </a>
+  )
+}
+
+/** The big title of a public page. */
+const titleClass =
+  'text-4xl leading-[1.1] font-bold tracking-[-0.03em] break-words sm:text-[44px]'
+
+export function CareersTitle({ children }: { children: ReactNode }) {
+  return <h1 className={titleClass}>{children}</h1>
+}
+
+type ListedJob = Pick<
+  JobInput,
+  'department' | 'location' | 'workplaceType' | 'employmentType'
+> & {
+  slug: string
+  title: string
+  url: string
+}
+
+/** The jobs in a box: filters on top, one row per job, the count below. */
+export function JobList({
+  jobs,
+  filters,
+  onFilter,
+  renderLink,
+  apply = false,
+  footer,
+}: {
+  jobs: ListedJob[]
+  filters: Filters
+  onFilter: (changes: Filters) => void
+  /** Puts the link to a job around its title and facts. */
+  renderLink: (
+    job: ListedJob,
+    props: { className: string; children: ReactNode },
+  ) => ReactNode
+  /** Shows an "Apply" button on each row. */
+  apply?: boolean
+  /** Shown at the end of the last line. */
+  footer?: ReactNode
+}) {
+  const shown = jobs.filter(
+    (job) =>
+      (!filters.department || job.department === filters.department) &&
+      (!filters.location || job.location === filters.location),
+  )
+
+  const menu = (key: keyof Filters, label: string, all: string) => {
+    const choices = new Set(jobs.map((job) => job[key]).filter(Boolean))
+    if (choices.size < 2 && !filters[key]) return null
+    // The address can name something that has no open jobs at the moment.
+    if (filters[key]) choices.add(filters[key])
+    return (
+      <select
+        aria-label={label}
+        name={key}
+        value={filters[key] ?? ''}
+        onChange={(event) =>
+          onFilter({ [key]: event.target.value || undefined })
+        }
+        className={`flex-[1_1_200px] rounded-full ${nativeSelectClass}`}
+      >
+        <option value="">{all}</option>
+        {[...choices].sort().map((choice) => (
+          // Without a value, the browser would merge double spaces.
+          <option key={choice} value={choice}>
+            {choice}
+          </option>
+        ))}
+      </select>
+    )
+  }
+
+  return (
+    <div className="overflow-clip rounded-2xl border border-border">
+      <div className="flex flex-wrap gap-3 border-b border-border px-4 py-4 empty:hidden sm:px-5">
+        {menu('department', 'Department', 'All departments')}
+        {menu('location', 'Location', 'All locations')}
+      </div>
+      {shown.length > 0 ? (
+        <ul className="divide-y divide-border">
+          {shown.map((job) => (
+            <li key={job.slug}>
+              {renderLink(job, {
+                className:
+                  'flex items-center justify-between gap-4 px-4 py-3.5 outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset sm:px-5',
+                children: (
+                  <>
+                    <span className="grid min-w-0 gap-0.5">
+                      <span className="text-[17px] font-semibold break-words">
+                        {job.title}
+                      </span>
+                      <span className="text-sm text-muted-foreground">
+                        {jobFacts(job)}
+                      </span>
+                    </span>
+                    {apply && (
+                      <span
+                        aria-hidden
+                        className="shrink-0 rounded-full bg-primary px-[18px] py-2.5 font-semibold text-primary-foreground"
+                      >
+                        Apply
+                      </span>
+                    )}
+                  </>
+                ),
+              })}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="grid justify-items-start gap-1 px-4 py-5 sm:px-5">
+          {jobs.length > 0 ? (
+            <>
+              <p className="font-semibold">No jobs match these filters</p>
+              <button
+                type="button"
+                className="min-h-11 underline underline-offset-2"
+                onClick={() =>
+                  onFilter({ department: undefined, location: undefined })
+                }
+              >
+                Show all jobs
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold">No open jobs right now</p>
+              <p className="text-muted-foreground">Please check back later.</p>
+            </>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-border px-4 py-3 text-sm text-muted-foreground sm:px-5">
+        <span>
+          {shown.length} {shown.length === 1 ? 'open job' : 'open jobs'}
+        </span>
+        {footer}
+      </div>
+    </div>
+  )
+}
+
+/** A job's description with the application form. */
+export function JobPage({
+  page: { job, organization, questions, openedAt },
+  source,
+  onApplied,
+}: {
+  page: PublicJob
+  source: 'careers_page' | 'embed'
+  onApplied: () => Promise<void>
+}) {
+  // Most websites refuse to open inside the widget, so links leave it.
+  const description =
+    source === 'embed'
+      ? job.description.replaceAll('<a ', '<a target="_blank" ')
+      : job.description
+  const salary = formatSalary(job)
+  return (
+    <div className="grid gap-8">
+      <div className="grid justify-items-start gap-3">
+        <CareersTitle>{job.title}</CareersTitle>
+        <p className="text-[17px] text-muted-foreground">
+          {jobFacts(job)}
+          {salary && (
+            <>
+              <br />
+              <span className="font-semibold text-foreground">{salary}</span>
+            </>
+          )}
+        </p>
+        {/* Inside the widget, a link cannot scroll the website around it. */}
+        {source === 'careers_page' && (
+          <Button asChild className="mt-2">
+            <a href="#apply">Apply for this job</a>
+          </Button>
+        )}
+      </div>
+      {/* Sanitised when saved, see server/sanitize.ts. */}
+      <div
+        className="rich-text break-words"
+        dangerouslySetInnerHTML={{ __html: description }}
+      />
+      <section
+        id="apply"
+        className="mt-4 grid scroll-mt-4 gap-6 rounded-2xl border border-border p-5 sm:p-8"
+      >
+        <h2 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
+          Apply
+        </h2>
+        <ApplicationForm
+          job={job}
+          questions={questions}
+          organization={organization}
+          openedAt={openedAt}
+          source={source}
+          onApplied={onApplied}
+        />
+      </section>
+    </div>
+  )
+}
+
+export function ThankYou({
+  page: { job, organization },
+  children,
+}: {
+  page: PublicJob
+  children: ReactNode
+}) {
+  return (
+    <div className="grid justify-items-start gap-4">
+      {/* Screen readers announce the result when it gets the focus. */}
+      <h1 ref={focus} tabIndex={-1} className={`${titleClass} outline-none`}>
+        Thank you for applying
+      </h1>
+      <p className="text-[17px] leading-normal break-words">
+        {organization.name} has received your application for {job.title}. The
+        team will contact you about the next steps.
+      </p>
+      <Button asChild variant="outline" className="mt-2">
+        {children}
+      </Button>
+    </div>
+  )
+}
+
+const focus = (element: HTMLElement | null) => element?.focus()

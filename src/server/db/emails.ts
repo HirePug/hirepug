@@ -1,0 +1,418 @@
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import {
+  defaultTemplates,
+  fillTemplate,
+  firstName,
+  templateSchema,
+} from '#/lib/email-templates.ts'
+import type {
+  NotificationSetting,
+  TemplateKind,
+  TemplateValues,
+} from '#/lib/email-templates.ts'
+import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
+import { isMember } from '#/server/db/organizations.ts'
+import {
+  application,
+  candidate,
+  emailTemplate,
+  job,
+  member,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+import type { EmailMessage } from '#/server/drivers/email/index.ts'
+import { renderEmail } from '#/server/email-layout.ts'
+import type { EmailAction } from '#/server/email-layout.ts'
+import { getEnv } from '#/server/env.ts'
+import { queueEmail, sendEmail } from '#/server/jobs/email.ts'
+import { logError } from '#/server/log-error.ts'
+
+// Data access for email templates and settings, and the emails about
+// applications. As everywhere, `orgId` never comes from client input.
+
+/** The templates of an organization. The first call adds the default ones. */
+export function listTemplates(orgId: string, db: Tx | null = null) {
+  const run = async (tx: Tx) => {
+    const select = () =>
+      tx
+        .select({
+          id: emailTemplate.id,
+          kind: emailTemplate.kind,
+          name: emailTemplate.name,
+          subject: emailTemplate.subject,
+          body: emailTemplate.body,
+        })
+        .from(emailTemplate)
+        .where(eq(emailTemplate.organizationId, orgId))
+        .orderBy(asc(emailTemplate.createdAt), asc(emailTemplate.name))
+    const existing = await select()
+    if (existing.length > 0) return existing
+
+    // Two first calls at once must not add them twice.
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, orgId))
+      .for('no key update')
+    if ((await select()).length === 0) {
+      await tx
+        .insert(emailTemplate)
+        .values(
+          defaultTemplates.map((row) => ({ ...row, organizationId: orgId })),
+        )
+    }
+    return select()
+  }
+  return db ? run(db) : getDb().transaction(run)
+}
+
+const findTemplate = async (tx: Tx, orgId: string, kind: TemplateKind) =>
+  (await listTemplates(orgId, tx)).find((row) => row.kind === kind)!
+
+const isTemplate = (orgId: string, templateId: string) =>
+  and(eq(emailTemplate.id, templateId), eq(emailTemplate.organizationId, orgId))
+
+/** Updates a template, or adds one when there is no id. */
+export async function saveTemplate(
+  orgId: string,
+  templateId: string | undefined,
+  input: unknown,
+) {
+  if (!templateId) {
+    await getDb()
+      .insert(emailTemplate)
+      .values({
+        ...templateSchema('custom').parse(input),
+        kind: 'custom',
+        organizationId: orgId,
+      })
+    return
+  }
+  const [current] = await getDb()
+    .select({ kind: emailTemplate.kind })
+    .from(emailTemplate)
+    .where(isTemplate(orgId, templateId))
+  if (!current) throw new Error('This template does not exist.')
+  await getDb()
+    .update(emailTemplate)
+    .set(templateSchema(current.kind).parse(input))
+    .where(isTemplate(orgId, templateId))
+}
+
+/** Deletes a template, except for those that HirePug uses by itself. */
+export async function deleteTemplate(orgId: string, templateId: string) {
+  const rows = await getDb()
+    .delete(emailTemplate)
+    .where(and(isTemplate(orgId, templateId), eq(emailTemplate.kind, 'custom')))
+    .returning({ id: emailTemplate.id })
+  if (rows.length === 0) throw new Error('This template cannot be deleted.')
+}
+
+/**
+ * Whose details fill in templates in previews and tests: the newest applicant,
+ * or a made-up one before the first.
+ */
+export async function findTemplateSample(orgId: string) {
+  const [row] = await getDb()
+    .select({ fullName: candidate.fullName, jobTitle: job.title })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(job, eq(job.id, application.jobId))
+    .where(eq(application.organizationId, orgId))
+    .orderBy(desc(application.createdAt))
+    .limit(1)
+  const [org] = await getDb()
+    .select({ name: organization.name })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+  const { fullName, jobTitle } = row ?? {
+    fullName: 'Ada Lovelace',
+    jobTitle: 'Engineer',
+  }
+  return {
+    fullName,
+    values: {
+      candidate_first_name: firstName(fullName),
+      candidate_full_name: fullName,
+      job_title: jobTitle,
+      company_name: org!.name,
+    } satisfies TemplateValues,
+  }
+}
+
+/** Sends a template, filled in as for the sample candidate, to a teammate. */
+export async function sendTemplateTest(
+  orgId: string,
+  to: string,
+  text: { subject: string; body: string },
+) {
+  const { fullName, values } = await findTemplateSample(orgId)
+  await sendEmail({
+    to,
+    subject: `Test: ${fillTemplate(text.subject, values)}`.replace(/\s+/g, ' '),
+    ...renderEmail({
+      body: fillTemplate(text.body, values),
+      footer: `A test of a template at ${values.company_name}, with the details of ${fullName}. Nobody else got it.`,
+    }),
+  })
+}
+
+export async function findNotificationSetting(orgId: string, userId: string) {
+  const [row] = await getDb()
+    .select({ setting: member.applicationEmails })
+    .from(member)
+    .where(isMember(orgId, userId))
+  return row?.setting ?? 'immediate'
+}
+
+export function saveNotificationSetting(
+  orgId: string,
+  userId: string,
+  setting: NotificationSetting,
+) {
+  return getDb().transaction(async (tx) => {
+    const [current] = await tx
+      .select({ id: member.id, setting: member.applicationEmails })
+      .from(member)
+      .where(isMember(orgId, userId))
+      .for('no key update')
+    if (!current || current.setting === setting) return
+    // The applications that wait for the next daily email would be lost.
+    if (setting === 'immediate') await sendDailyEmail(tx, current.id)
+    await tx
+      .update(member)
+      // The daily email starts with applications from now on.
+      .set({ applicationEmails: setting, digestedAt: sql`now()` })
+      .where(eq(member.id, current.id))
+  })
+}
+
+export const applicationUrl = (applicationId: string) =>
+  `${getEnv().APP_URL}/dashboard/applications/${applicationId}`
+
+/**
+ * Emails the candidates of one or more applications. Fills in the placeholders
+ * for each of them. Returns how many emails were queued.
+ */
+export async function emailCandidates(
+  tx: Tx,
+  orgId: string,
+  applicationIds: string[],
+  text: { subject: string; body: string } | TemplateKind,
+  {
+    senderId,
+    prefix = '',
+    details,
+    action,
+    footer,
+    interviewId,
+    attach,
+  }: {
+    /** The team member who sends it and gets the answers. */
+    senderId?: string
+    /** Added in front of the subject. */
+    prefix?: string
+    /** Added below the text. */
+    details?: string
+    action?: EmailAction
+    footer?: string
+    interviewId?: string
+    attach?: (to: { name: string; email: string }) => EmailMessage['calendar']
+  },
+) {
+  const template =
+    typeof text === 'string' ? await findTemplate(tx, orgId, text) : text
+  const [sender] = senderId
+    ? await tx
+        .select({ email: user.email })
+        .from(user)
+        .where(eq(user.id, senderId))
+    : []
+  const rows = await tx
+    .select({
+      applicationId: application.id,
+      name: candidate.fullName,
+      email: candidate.email,
+      jobTitle: job.title,
+      company: organization.name,
+    })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(job, eq(job.id, application.jobId))
+    .innerJoin(organization, eq(organization.id, application.organizationId))
+    .where(
+      and(
+        eq(application.organizationId, orgId),
+        inArray(application.id, applicationIds),
+      ),
+    )
+
+  for (const { applicationId, name, email, jobTitle, company } of rows) {
+    const fill = (value: string) =>
+      fillTemplate(value, {
+        candidate_first_name: firstName(name),
+        candidate_full_name: name,
+        job_title: jobTitle,
+        company_name: company,
+      })
+    const body = [fill(template.body), details].filter(Boolean).join('\n\n')
+    await queueEmail(
+      tx,
+      {
+        organizationId: orgId,
+        applicationId,
+        interviewId,
+        sentBy: senderId,
+        toCandidate: true,
+        body,
+      },
+      {
+        to: email,
+        // Line breaks are not allowed there.
+        subject: (prefix + fill(template.subject)).replace(/\s+/g, ' '),
+        ...renderEmail({
+          body,
+          action,
+          footer: footer ?? `Sent by the hiring team of ${company}.`,
+        }),
+        replyTo: sender?.email,
+        calendar: attach?.({ name, email }),
+      },
+    )
+  }
+  return rows.length
+}
+
+export const sendCandidateEmail = (
+  orgId: string,
+  senderId: string,
+  applicationId: string,
+  text: { subject: string; body: string },
+) =>
+  getDb().transaction(async (tx) => {
+    if (
+      !(await emailCandidates(tx, orgId, [applicationId], text, { senderId }))
+    ) {
+      throw new Error('This application does not exist.')
+    }
+  })
+
+/** Emails teammates about one application. */
+export async function emailTeam(
+  tx: Tx,
+  orgId: string,
+  applicationId: string,
+  people: { name: string; email: string }[],
+  content: {
+    subject: string
+    body: string
+    sentBy?: string
+    interviewId?: string
+  },
+  attach?: (to: { name: string; email: string }) => EmailMessage['calendar'],
+) {
+  const { subject, body, sentBy, interviewId } = content
+  const [org] = await tx
+    .select({ name: organization.name })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+  for (const person of people) {
+    await queueEmail(
+      tx,
+      { organizationId: orgId, applicationId, interviewId, sentBy, body },
+      {
+        to: person.email,
+        subject: subject.replace(/\s+/g, ' '),
+        ...renderEmail({
+          body,
+          action: {
+            label: 'View application',
+            url: applicationUrl(applicationId),
+          },
+          footer: `You receive this because you are on the ${org!.name} team.`,
+        }),
+        calendar: attach?.(person),
+      },
+    )
+  }
+}
+
+/**
+ * Sends everyone who chose it one email with the applications since the last
+ * one. Nobody gets an email about a day without applications.
+ */
+export async function sendDailyEmails() {
+  const members = await getDb()
+    .select({ id: member.id })
+    .from(member)
+    .where(eq(member.applicationEmails, 'daily'))
+  for (const { id } of members) {
+    try {
+      await getDb().transaction((tx) => sendDailyEmail(tx, id))
+    } catch (error) {
+      // The others still get theirs. This one is caught up tomorrow.
+      logError('[email] could not queue a daily email:', error)
+    }
+  }
+}
+
+async function sendDailyEmail(tx: Tx, memberId: string) {
+  const [person] = await tx
+    .select({
+      orgId: member.organizationId,
+      email: user.email,
+      company: organization.name,
+    })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(and(eq(member.id, memberId), eq(member.applicationEmails, 'daily')))
+    // So that two runs cannot send the same email.
+    .for('no key update', { of: member })
+  if (!person) return
+
+  // shortcut: an application that is being saved at this very moment is left
+  // out. Keep a list of what was sent if that ever matters.
+  const rows = await tx
+    .select({ name: candidate.fullName, title: job.title })
+    .from(application)
+    .innerJoin(member, eq(member.organizationId, application.organizationId))
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(job, eq(job.id, application.jobId))
+    .where(
+      and(
+        eq(member.id, memberId),
+        // As with emails at once, not people the team added itself.
+        inArray(application.source, ['careers_page', 'embed']),
+        sql`${application.createdAt} > ${member.digestedAt}`,
+      ),
+    )
+    .orderBy(asc(job.title), asc(application.createdAt))
+  if (rows.length === 0) return
+  await tx
+    .update(member)
+    .set({ digestedAt: sql`now()` })
+    .where(eq(member.id, memberId))
+
+  const count =
+    rows.length === 1 ? '1 new application' : `${rows.length} new applications`
+  await queueEmail(
+    tx,
+    // Without the list: it would keep the names of deleted candidates.
+    { organizationId: person.orgId, body: count },
+    {
+      to: person.email,
+      subject: `${count} at ${person.company}`,
+      ...renderEmail({
+        body: rows.map(({ name, title }) => `${name}, ${title}`).join('\n'),
+        action: {
+          label: 'View candidates',
+          url: `${getEnv().APP_URL}/dashboard/candidates`,
+        },
+        footer: `You receive this once a day because you are on the ${person.company} team. You can change this in HirePug under "Email notifications".`,
+      }),
+    },
+  )
+}

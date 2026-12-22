@@ -1,0 +1,133 @@
+import { z } from 'zod'
+
+// The value shipped in .env.example. Public, so only acceptable on localhost.
+const EXAMPLE_AUTH_SECRET = 'change-me-generate-with-openssl-rand-base64-32'
+
+const schema = z
+  .object({
+    APP_URL: z
+      .url()
+      .transform((url) => url.replace(/\/+$/, ''))
+      .default('http://localhost:3000'),
+    CAREERS_URL: z
+      .url({ protocol: /^https?$/ })
+      .refine(
+        (url) => /^https?:\/\/[^/]+\/?$/.test(url),
+        'must be a hostname without a path',
+      )
+      .transform((url) => new URL(url).origin)
+      .optional(),
+    SHOW_POWERED_BY: z.stringbool().default(true),
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    AUTH_SECRET: z.string().min(32),
+    WORKER_MODE: z.enum(['inline', 'off', 'only']).default('inline'),
+    SIGNUP_MODE: z.enum(['open', 'single']).default('open'),
+    TRUSTED_PROXIES: z.coerce.number().int().min(0).max(10).default(1),
+    GOOGLE_CLIENT_ID: z.string().optional(),
+    GOOGLE_CLIENT_SECRET: z.string().optional(),
+    STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+    STORAGE_LOCAL_PATH: z.string().default('/data/uploads'),
+    S3_ENDPOINT: z.url().optional(),
+    S3_REGION: z.string().optional(),
+    S3_BUCKET: z.string().optional(),
+    S3_ACCESS_KEY_ID: z.string().optional(),
+    S3_SECRET_ACCESS_KEY: z.string().optional(),
+    EMAIL_DRIVER: z.enum(['console', 'smtp', 'resend']).default('console'),
+    EMAIL_FROM: z.string().optional(),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().positive().optional(),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASSWORD: z.string().optional(),
+    RESEND_API_KEY: z.string().optional(),
+  })
+  .superRefine((env, ctx) => {
+    const requireAll = (reason: string, keys: (keyof typeof env)[]) => {
+      for (const key of keys) {
+        if (env[key] === undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `is required ${reason}`,
+          })
+        }
+      }
+    }
+    if (env.EMAIL_DRIVER === 'smtp') {
+      requireAll('when EMAIL_DRIVER=smtp', [
+        'EMAIL_FROM',
+        'SMTP_HOST',
+        'SMTP_PORT',
+        'SMTP_USER',
+        'SMTP_PASSWORD',
+      ])
+    }
+    if (env.EMAIL_DRIVER === 'resend') {
+      requireAll('when EMAIL_DRIVER=resend', ['EMAIL_FROM', 'RESEND_API_KEY'])
+    }
+    if (env.STORAGE_DRIVER === 's3') {
+      requireAll('when STORAGE_DRIVER=s3', [
+        'S3_ENDPOINT',
+        'S3_REGION',
+        'S3_BUCKET',
+        'S3_ACCESS_KEY_ID',
+        'S3_SECRET_ACCESS_KEY',
+      ])
+    }
+    if (env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET) {
+      requireAll('for Google sign-in', [
+        'GOOGLE_CLIENT_ID',
+        'GOOGLE_CLIENT_SECRET',
+      ])
+    }
+    if (env.CAREERS_URL === new URL(env.APP_URL).origin) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CAREERS_URL'],
+        message: 'must be a different hostname than APP_URL',
+      })
+    }
+    const host = new URL(env.APP_URL).hostname
+    if (
+      env.AUTH_SECRET === EXAMPLE_AUTH_SECRET &&
+      !['localhost', '127.0.0.1'].includes(host)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AUTH_SECRET'],
+        message:
+          'still has the example value. Generate one with: openssl rand -base64 32',
+      })
+    }
+  })
+
+export type Env = z.infer<typeof schema>
+
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  // `KEY=` in a .env file means "not set".
+  const set = Object.fromEntries(
+    Object.entries(source).filter(([, value]) => value !== ''),
+  )
+  const result = schema.safeParse(set)
+  if (result.success) return result.data
+
+  const problems = result.error.issues.map((issue) => {
+    const key = issue.path.join('.')
+    const missing = !(key in set) && issue.code !== 'custom'
+    return `  ${key}: ${missing ? 'is required but not set' : issue.message}`
+  })
+  throw new Error(
+    `Invalid configuration:\n${problems.join('\n')}\nSee docs/configuration.md.`,
+  )
+}
+
+let cached: Env | undefined
+
+export function getEnv(): Env {
+  if (cached) return cached
+  try {
+    return (cached = parseEnv(process.env))
+  } catch (error) {
+    console.error((error as Error).message)
+    process.exit(1)
+  }
+}

@@ -1,0 +1,269 @@
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute, notFound, useNavigate } from '@tanstack/react-router'
+import { useState } from 'react'
+import { errorMessage } from '#/components/form.tsx'
+import { BackIcon } from '#/components/icons.tsx'
+import { SaveBar } from '#/components/save-bar.tsx'
+import type { FieldNote } from '#/components/slug-field.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { Input } from '#/components/ui/input.tsx'
+import { Textarea } from '#/components/ui/textarea.tsx'
+import {
+  defaultTemplates,
+  fillTemplate,
+  templateKinds,
+  templateVariables,
+  unknownPlaceholder,
+} from '#/lib/email-templates.ts'
+import {
+  saveTemplate,
+  sendTemplateTest,
+  templateSampleQuery,
+  templatesQuery,
+} from '#/lib/functions/emails.ts'
+import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
+
+export const Route = createFileRoute('/_app/settings/templates/$templateId')({
+  loader: async ({ context: { queryClient }, params }) => {
+    const [{ templates }] = await Promise.all([
+      queryClient.ensureQueryData(templatesQuery),
+      queryClient.ensureQueryData(templateSampleQuery),
+      // Only owners and admins may load this, which keeps members out.
+      queryClient.fetchQuery(organizationSettingsQuery),
+    ])
+    if (
+      params.templateId !== 'new' &&
+      !templates.some((row) => row.id === params.templateId)
+    ) {
+      throw notFound()
+    }
+  },
+  head: () => ({ meta: [{ title: 'Email template · HirePug' }] }),
+  component: TemplateEditor,
+})
+
+const blank = defaultTemplates.find((row) => row.kind === 'custom')!
+const labels = Object.keys(templateVariables)
+
+function TemplateEditor() {
+  const { templateId } = Route.useParams()
+  const { data } = useSuspenseQuery(templatesQuery)
+  const { data: sample } = useSuspenseQuery(templateSampleQuery)
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const saved = data.templates.find((row) => row.id === templateId) ?? {
+    ...blank,
+    id: undefined,
+    name: '',
+  }
+  const [draft, setDraft] = useState({
+    name: saved.name,
+    subject: saved.subject,
+    body: saved.body,
+  })
+  const [cursor, setCursor] = useState<number>()
+  const [status, setStatus] = useState<FieldNote>()
+  const [pending, setPending] = useState(false)
+
+  const own = saved.kind === 'custom'
+  const dirty =
+    draft.name !== saved.name ||
+    draft.subject !== saved.subject ||
+    draft.body !== saved.body
+  const odd = unknownPlaceholder(`${draft.subject}\n${draft.body}`)
+  const missing = !draft.name.trim()
+    ? 'Give the template a name.'
+    : !draft.subject.trim()
+      ? 'Add a subject.'
+      : !draft.body.trim()
+        ? 'Write the message.'
+        : ''
+  const ready = dirty && !missing && !odd
+  const fill = (text: string) => fillTemplate(text, sample.values)
+
+  const put = (changes: Partial<typeof draft>) => {
+    setDraft({ ...draft, ...changes })
+    setStatus(undefined)
+  }
+  const leave = (message?: string) =>
+    navigate({
+      to: '/settings/templates',
+      state: message ? { templateMessage: message } : {},
+    })
+
+  function insert(label: string) {
+    const at = cursor ?? draft.body.length
+    const token = `[${label}]`
+    put({ body: draft.body.slice(0, at) + token + draft.body.slice(at) })
+    setCursor(at + token.length)
+  }
+
+  async function save() {
+    setPending(true)
+    const name = draft.name.trim()
+    try {
+      await saveTemplate({
+        data: { templateId: saved.id, template: { ...draft, name } },
+      })
+      await queryClient.invalidateQueries(templatesQuery)
+      await leave(`${name} saved`)
+    } catch (error) {
+      setStatus({ text: errorMessage(error), loud: true })
+    }
+    setPending(false)
+  }
+
+  async function test() {
+    setStatus(undefined)
+    try {
+      await sendTemplateTest({ data: draft })
+      setStatus({
+        text: data.emailIsSetUp
+          ? 'Test sent to your email.'
+          : "Email isn't set up here, so the test went to the server log.",
+      })
+    } catch (error) {
+      setStatus({ text: errorMessage(error), loud: true })
+    }
+  }
+
+  const note: FieldNote | undefined = odd
+    ? {
+        text: `HirePug can't fill in ${odd}. Use one of the details above.`,
+        loud: true,
+      }
+    : (status ??
+      (dirty ? { text: missing || 'You have unsaved changes.' } : undefined))
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <Button
+          variant="link"
+          className="self-start font-semibold"
+          onClick={() =>
+            dirty
+              ? setStatus({
+                  text: 'Save your changes or discard them first.',
+                  loud: true,
+                })
+              : leave()
+          }
+        >
+          <BackIcon />
+          All templates
+        </Button>
+        <h2 className="text-[28px] leading-[1.2] font-bold tracking-[-0.02em]">
+          {saved.id ? saved.name : 'New template'}
+        </h2>
+        <p className="text-[15px] leading-[1.45] text-muted-foreground">
+          {templateKinds[saved.kind]}.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[1_1_400px] flex-col gap-5">
+          {own && (
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[15px] font-semibold">Template name</span>
+              <Input
+                placeholder="For example, Asking for a portfolio"
+                value={draft.name}
+                onChange={(event) => put({ name: event.target.value })}
+              />
+              <span className="text-[15px] leading-[1.45] text-muted-foreground">
+                Only your team sees this.
+              </span>
+            </label>
+          )}
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[15px] font-semibold">Subject</span>
+            <Input
+              value={draft.subject}
+              onChange={(event) => put({ subject: event.target.value })}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[15px] font-semibold">Message</span>
+            <Textarea
+              rows={12}
+              className="field-sizing-fixed p-3.5 leading-[1.55]"
+              value={draft.body}
+              onChange={(event) => {
+                setCursor(event.target.selectionStart)
+                put({ body: event.target.value })
+              }}
+              onSelect={(event) =>
+                setCursor(event.currentTarget.selectionStart)
+              }
+            />
+          </label>
+          <div
+            role="group"
+            aria-label="Add a detail to the message"
+            className="flex flex-col gap-2"
+          >
+            <span className="text-[15px] leading-[1.45] text-muted-foreground">
+              Add a detail. HirePug fills it in for each person.
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {labels.map((label) => (
+                <Button
+                  key={label}
+                  variant="secondary"
+                  size="sm"
+                  className="px-3.5 text-[15px]"
+                  onClick={() => insert(label)}
+                >
+                  {label[0]!.toUpperCase() + label.slice(1)}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <section
+          aria-label="Preview"
+          className="flex min-w-0 flex-[1_1_400px] flex-col gap-2"
+        >
+          <h3 className="text-[15px] font-semibold">
+            What {sample.fullName} would get
+          </h3>
+          <div className="overflow-clip rounded-2xl border border-[#c6d8ea]">
+            <div className="flex flex-col gap-1 border-b border-[#c6d8ea] bg-tint px-5 py-4">
+              <span className="text-sm text-muted-foreground">
+                From {sample.values.company_name}
+              </span>
+              <span className="text-[17px] font-bold [overflow-wrap:anywhere]">
+                {fill(draft.subject) || 'No subject yet'}
+              </span>
+            </div>
+            <div className="min-h-[260px] p-5 leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
+              {fill(draft.body)}
+            </div>
+          </div>
+        </section>
+      </div>
+      <SaveBar
+        className="border-t border-input pt-5"
+        label="Save template"
+        ready={ready}
+        dirty={dirty}
+        pending={pending}
+        onSave={save}
+        onDiscard={() => {
+          if (!saved.id) return void leave()
+          setDraft({
+            name: saved.name,
+            subject: saved.subject,
+            body: saved.body,
+          })
+          setStatus(undefined)
+        }}
+        note={note}
+      >
+        <Button variant="outline" onClick={test}>
+          Send me a test
+        </Button>
+      </SaveBar>
+    </div>
+  )
+}

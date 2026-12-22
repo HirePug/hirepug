@@ -1,0 +1,156 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
+import type { ApplicationStatus } from '#/lib/application.ts'
+import { getDb } from '#/server/db/client.ts'
+import { getJobsOverview } from '#/server/db/home.ts'
+import * as jobs from '#/server/db/jobs.ts'
+import {
+  application,
+  candidate,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+
+let userId: string
+let orgA: string
+let orgB: string
+
+async function createOrg(slug: string) {
+  const [row] = await getDb()
+    .insert(organization)
+    .values({ name: slug, slug })
+    .returning()
+  return row!.id
+}
+
+/** A job with people in stages: `at` is each one's stage position. */
+async function jobWith(
+  orgId: string,
+  details: { title: string; department?: string; location?: string },
+  people: { at: number; status?: ApplicationStatus }[],
+  open = true,
+) {
+  const jobId = await jobs.createJob(orgId, userId, {
+    ...newJob,
+    ...details,
+    description: '<p>Work</p>',
+  })
+  if (open) await jobs.changeJobStatus(orgId, jobId, 'publish')
+  const stages = await jobs.listStages(orgId, jobId)
+  for (const { at, status = 'active' } of people) {
+    const [person] = await getDb()
+      .insert(candidate)
+      .values({
+        organizationId: orgId,
+        fullName: 'Ada',
+        email: `${crypto.randomUUID()}@x.com`,
+      })
+      .returning()
+    await getDb().insert(application).values({
+      organizationId: orgId,
+      jobId,
+      stageId: stages[at]!.id,
+      candidateId: person!.id,
+      source: 'manual',
+      status,
+    })
+  }
+  return jobId
+}
+
+beforeEach(async () => {
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  const [person] = await getDb()
+    .insert(user)
+    .values({ name: 'Owner', email: 'owner@x.com' })
+    .returning()
+  userId = person!.id
+  orgA = await createOrg('org-a')
+  orgB = await createOrg('org-b')
+})
+
+describe('listJobs', () => {
+  it('counts the people in each kind of stage', async () => {
+    // Default stages: Applied, Screening, Interview, Offer, Hired.
+    await jobWith(orgA, { title: 'Cook' }, [
+      { at: 0 },
+      { at: 0 },
+      { at: 0, status: 'rejected' },
+      { at: 1 },
+      { at: 2 },
+      { at: 2, status: 'withdrawn' },
+      { at: 3 },
+      { at: 4, status: 'hired' },
+    ])
+    expect(await jobs.listJobs(orgA, { status: 'open', q: '' })).toMatchObject([
+      { title: 'Cook', applied: 2, inProgress: 2, offer: 1, applicants: 8 },
+    ])
+  })
+
+  it('finds every word in the title, department or location', async () => {
+    await jobWith(
+      orgA,
+      { title: 'Cook', department: 'Kitchen', location: 'Berlin' },
+      [],
+    )
+    await jobWith(
+      orgA,
+      { title: 'Waiter', department: 'Floor', location: 'Lisbon' },
+      [],
+    )
+    const titles = async (q: string, department?: string) =>
+      (await jobs.listJobs(orgA, { status: 'open', q, department })).map(
+        (row) => row.title,
+      )
+    expect(await titles('berlin')).toEqual(['Cook'])
+    expect(await titles('kitchen  cook')).toEqual(['Cook'])
+    expect(await titles('cook lisbon')).toEqual([])
+    expect(await titles('', 'Floor')).toEqual(['Waiter'])
+    expect(await titles('cook', 'Floor')).toEqual([])
+    expect(await titles('')).toHaveLength(2)
+  })
+})
+
+describe('getJobsOverview', () => {
+  it('counts who waits for a first look in open jobs only', async () => {
+    await jobWith(orgA, { title: 'Cook', department: 'Kitchen' }, [
+      { at: 0 },
+      { at: 0 },
+      { at: 0, status: 'rejected' },
+      { at: 1 },
+    ])
+    await jobWith(orgA, { title: 'Baker', department: 'Kitchen' }, [
+      { at: 0 },
+      { at: 0 },
+    ])
+    await jobWith(orgA, { title: 'Waiter', department: 'Floor' }, [
+      { at: 0 },
+      { at: 0 },
+      { at: 0 },
+    ])
+    await jobWith(orgA, { title: 'Host' }, [{ at: 0 }], false)
+    await jobWith(orgB, { title: 'Other' }, [{ at: 0 }])
+
+    expect(await getJobsOverview(orgA)).toEqual({
+      jobs: 4,
+      openJobs: 3,
+      departments: ['Floor', 'Kitchen'],
+      waiting: 7,
+      jobsWaiting: 3,
+      mostWaiting: { title: 'Waiter', count: 3 },
+    })
+  })
+
+  it('says when nobody is waiting or there are no jobs', async () => {
+    await jobWith(orgA, { title: 'Cook' }, [{ at: 1 }])
+    expect(await getJobsOverview(orgA)).toMatchObject({
+      jobs: 1,
+      openJobs: 1,
+      waiting: 0,
+      jobsWaiting: 0,
+      mostWaiting: null,
+    })
+    expect(await getJobsOverview(orgB)).toMatchObject({ jobs: 0, waiting: 0 })
+  })
+})

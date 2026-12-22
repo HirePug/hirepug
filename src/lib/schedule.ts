@@ -1,0 +1,117 @@
+// How Home lays out a person's interviews: by day in their time zone, with
+// the ones that overlap marked.
+
+const DAY = 86_400_000
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
+const WEEKDAYS =
+  'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ')
+
+type Interview = {
+  id: string
+  startsAt: Date
+  durationMinutes: number
+  candidate: string
+}
+
+const endOf = (interview: Interview) =>
+  interview.startsAt.getTime() + interview.durationMinutes * 60_000
+
+/** The day, such as "2026-12-22", that a moment falls on in a zone. */
+export const dayIn = (at: Date, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at)
+
+/** The time, such as "13:30", in a zone. */
+export const timeIn = (at: Date, timeZone: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(at)
+
+/** How a day is named, from the viewer's today. */
+export function describeDay(day: string, today: string) {
+  const date = new Date(`${day}T00:00:00Z`)
+  const weekday = WEEKDAYS[date.getUTCDay()]!
+  const short = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`
+  const ahead = Math.round(
+    (date.getTime() - Date.parse(`${today}T00:00Z`)) / DAY,
+  )
+  const name = ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : weekday
+  return {
+    name,
+    // "Today" and "Tomorrow" do not say which weekday it is.
+    date: ahead <= 1 ? `${weekday.slice(0, 3)} ${short}` : short,
+    // For a sentence: "today", "tomorrow", "on Thursday", "on 2 Jan".
+    phrase:
+      ahead === 0 || ahead === 1
+        ? name.toLowerCase()
+        : `on ${ahead < 7 ? weekday : short}`,
+  }
+}
+
+/** Interviews sorted by time, in one group per day. */
+export function groupByDay<T extends Interview>(
+  interviews: T[],
+  timeZone: string,
+  now: Date,
+) {
+  const today = dayIn(now, timeZone)
+  const days: { day: string; name: string; date: string; interviews: T[] }[] =
+    []
+  for (const interview of [...interviews].sort(
+    (a, b) => a.startsAt.getTime() - b.startsAt.getTime(),
+  )) {
+    const day = dayIn(interview.startsAt, timeZone)
+    if (days.at(-1)?.day !== day) {
+      days.push({ day, ...describeDay(day, today), interviews: [] })
+    }
+    days.at(-1)!.interviews.push(interview)
+  }
+  return days
+}
+
+/**
+ * For each interview that overlaps others: whom it overlaps with, and whether
+ * it is the later one of a pair (that one gets the "Change the time" link).
+ */
+export function findOverlaps(interviews: Interview[]) {
+  const sorted = [...interviews].sort(
+    (a, b) => a.startsAt.getTime() - b.startsAt.getTime(),
+  )
+  const overlaps = new Map<string, { with: string[]; later: boolean }>()
+  const mark = (interview: Interview, other: Interview, later: boolean) => {
+    const entry = overlaps.get(interview.id) ?? { with: [], later: false }
+    if (!entry.with.includes(other.candidate)) entry.with.push(other.candidate)
+    entry.later ||= later
+    overlaps.set(interview.id, entry)
+  }
+  sorted.forEach((first, index) => {
+    for (const second of sorted.slice(index + 1)) {
+      // Sorted by start, so no later one overlaps either.
+      if (second.startsAt.getTime() >= endOf(first)) break
+      mark(first, second, false)
+      mark(second, first, true)
+    }
+  })
+  return overlaps
+}
+
+/** Minutes until an interview starts, rounded up. Negative once it started. */
+export const minutesUntil = (at: Date, now: Date) =>
+  Math.ceil((at.getTime() - now.getTime()) / 60_000)
+
+/** The card's title once the next interview is close, else undefined. */
+export function startingSoon(name: string, at: Date, now: Date) {
+  const minutes = minutesUntil(at, now)
+  if (minutes > 15) return undefined
+  const count = (n: number) => `${n} minute${n === 1 ? '' : 's'}`
+  if (minutes > 0) return `${name} starts in ${count(minutes)}`
+  if (minutes === 0) return `${name} starts now`
+  return `${name} started ${count(-minutes)} ago`
+}

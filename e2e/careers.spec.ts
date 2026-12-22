@@ -1,0 +1,378 @@
+import type { Page } from '@playwright/test'
+import {
+  createDraft,
+  emailedLink,
+  expect,
+  newVisitor,
+  publishJob,
+  signUpWithCompany,
+  test,
+  uniqueEmail,
+  closeJob,
+} from './fixtures.ts'
+
+const pdf = {
+  name: 'Léa’s (cv).pdf',
+  mimeType: 'application/pdf',
+  buffer: Buffer.from('%PDF-1.7\nresume'),
+}
+
+/** Fills in what every application needs. */
+async function fillApplication(page: Page, name: string, email: string) {
+  await page.getByLabel('Full name').fill(name)
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel(/Resume/).setInputFiles(pdf)
+  await page.getByRole('checkbox').check()
+}
+
+async function send(page: Page) {
+  // Faster than any person, the form counts as spam.
+  await page.waitForTimeout(3000)
+  await page.getByRole('button', { name: 'Send application' }).click()
+}
+
+const thanks = (page: Page) =>
+  page.getByRole('heading', { name: 'Thank you for applying' })
+
+test('a visitor finds a job and applies, and the team gets the resume', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const owner = await signUpWithCompany(page, 'Owner', 'Open Doors')
+  await page.goto('/settings/careers')
+  await page.getByLabel('Intro text').fill('We build doors.\nAll of them.')
+  await page.getByLabel('Brand colour', { exact: true }).fill('#ffcc00')
+  await page.getByLabel('Privacy policy').fill('example.com/privacy')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  await expect(
+    page.getByText(`${new URL(baseURL!).host}/jobs/open-doors`),
+  ).toBeVisible()
+
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto('/jobs/open-doors')
+  await expect(visitor.getByText('No open jobs right now')).toBeVisible()
+  await publishJob(page, 'Door Designer')
+
+  await visitor.reload()
+  await expect(visitor.getByText('We build doors.')).toBeVisible()
+  await expect(
+    visitor.getByRole('link', { name: 'Powered by HirePug' }),
+  ).toHaveAttribute('href', 'https://hirepug.com')
+  await visitor.getByRole('link', { name: /Door Designer/ }).click()
+  await expect(
+    visitor.getByRole('link', { name: 'privacy policy' }),
+  ).toHaveAttribute('href', 'https://example.com/privacy')
+  const button = visitor.getByRole('button', { name: 'Send application' })
+  await expect(button).toHaveCSS('background-color', 'rgb(255, 204, 0)')
+  await expect(button).toHaveCSS('color', 'rgb(0, 0, 0)')
+
+  // The browser explains what is missing.
+  await button.click()
+  await expect(visitor.getByText('Enter your name.')).toBeVisible()
+  await expect(visitor.getByText('Add your resume.')).toBeVisible()
+  await expect(visitor.getByText('Agree to this to apply.')).toBeVisible()
+  await expect(visitor.getByLabel('Full name')).toBeFocused()
+
+  const email = uniqueEmail('candidate')
+  await fillApplication(visitor, 'Léa Candidate', email)
+  await send(visitor)
+  await expect(thanks(visitor)).toBeFocused()
+
+  const address = `${baseURL}/jobs/open-doors/door-designer`
+  expect(await emailedLink('open', email, 'We got your application')).toBe(
+    address,
+  )
+  await page.goto(await emailedLink('open', owner, 'New application'))
+  await expect(
+    page.getByRole('heading', { name: 'Léa Candidate' }),
+  ).toBeVisible()
+  await expect(page.getByRole('link', { name: email })).toBeVisible()
+  const preview = page.locator('iframe[title="Resume of Léa Candidate"]')
+  const inline = await page.request.get((await preview.getAttribute('src'))!)
+  expect(inline.headers()['content-disposition']).toMatch(/^inline;/)
+  expect(inline.headers()['content-security-policy']).toBe(
+    "frame-ancestors 'self'",
+  )
+  const link = page.getByRole('link', { name: /Download the resume/ })
+  const download = page.waitForEvent('download')
+  await link.click()
+  expect((await download).suggestedFilename()).toBe(pdf.name)
+
+  const resume = (await link.getAttribute('href'))!
+  const response = await page.request.get(resume)
+  expect(await response.body()).toEqual(pdf.buffer)
+  expect(response.headers()['cache-control']).toBe('private, no-store')
+
+  // Nobody else can fetch it.
+  expect((await visitor.request.get(resume)).status()).toBe(401)
+  const other = await newVisitor(browser, baseURL)
+  await signUpWithCompany(other, 'Spy', 'Closed Doors')
+  expect((await other.request.get(resume)).status()).toBe(404)
+
+  await page.goto('/dashboard/jobs')
+  await expect(page.getByRole('row', { name: /Door Designer/ })).toContainText(
+    '1',
+  )
+
+  // A second application is refused.
+  await visitor.goto(address)
+  await fillApplication(visitor, 'Léa Candidate', email.toUpperCase())
+  await send(visitor)
+  await expect(
+    visitor.getByText('You have already applied for this job.'),
+  ).toBeVisible()
+})
+
+test('files that are not documents, bots and floods are refused', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Spam Filter')
+  const address = await publishJob(page, 'Gatekeeper')
+  const visitor = await newVisitor(browser, baseURL)
+
+  await visitor.goto(address)
+  await fillApplication(visitor, 'Too Fast', uniqueEmail('fast'))
+  await visitor.getByRole('button', { name: 'Send application' }).click()
+  await expect(visitor.getByText('That was very fast.')).toBeVisible()
+
+  await visitor
+    .getByLabel(/Resume/)
+    .setInputFiles({ ...pdf, buffer: Buffer.from('<script>') })
+  await send(visitor)
+  await expect(visitor.getByText(/not a valid PDF/)).toBeVisible()
+
+  await visitor.getByLabel(/Resume/).setInputFiles(pdf)
+  const trap = visitor.locator('input[name="subject"]')
+  await trap.evaluate((input: HTMLInputElement) => (input.value = 'spam'))
+  await send(visitor)
+  await expect(visitor.getByText(/could not send/)).toBeVisible()
+  await trap.evaluate((input: HTMLInputElement) => (input.value = ''))
+
+  // None of the above counted. Five are fine, the sixth is not.
+  for (let n = 1; n <= 6; n++) {
+    await visitor.goto(address)
+    await fillApplication(visitor, `Person ${n}`, uniqueEmail('person'))
+    await send(visitor)
+    await expect(
+      n <= 5 ? thanks(visitor) : visitor.getByText(/Too many applications/),
+    ).toBeVisible()
+  }
+})
+
+test('the form follows the job settings, also on the server', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Call Centre')
+  const address = await publishJob(page, 'Operator')
+  await page.getByRole('link', { name: 'Application form' }).click()
+  for (const [field, setting] of [
+    ['Resume', 'Off'],
+    ['Phone', 'Required'],
+  ] as const) {
+    await page
+      .getByRole('group', { name: field })
+      .getByRole('button', { name: setting })
+      .click()
+    await expect(
+      page.getByText(`${field} is now ${setting.toLowerCase()}`),
+    ).toBeVisible()
+  }
+  const addQuestion = page.getByRole('button', { name: 'Add question' })
+  await addQuestion.click()
+  await page.getByLabel('Question', { exact: true }).fill('Night shifts?')
+  await page.getByLabel('Answer type').selectOption('Pick one')
+  // Browsers show two spaces as one, but the answer must keep both.
+  await page.getByLabel('Options').fill('Yes,  please\nNo')
+  await page
+    .getByRole('group', { name: 'Is an answer needed?' })
+    .getByRole('button', { name: 'Required' })
+    .click()
+  await addQuestion.click()
+  await expect(page.getByText('Question added.')).toBeVisible()
+
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(address)
+  await expect(visitor.getByLabel(/Resume/)).toHaveCount(0)
+  await visitor.getByLabel('Full name').fill('Caller')
+  await visitor.getByLabel('Email').fill(uniqueEmail('caller'))
+  await visitor.getByRole('checkbox').check()
+  await visitor.getByRole('button', { name: 'Send application' }).click()
+  await expect(visitor.getByText('Enter your phone number.')).toBeVisible()
+  await expect(visitor.getByText('Choose an answer.')).toBeVisible()
+  await visitor.getByLabel('Night shifts?').selectOption('Yes,  please')
+
+  // Past the checks in the browser, the server refuses it too.
+  await visitor.getByLabel('Phone').fill('+49 30 1234')
+  await visitor.evaluate(() => {
+    const original = window.fetch
+    window.fetch = new Proxy(original, {
+      apply(_, self, args: Parameters<typeof fetch>) {
+        const body = args[1]?.body
+        if (body instanceof FormData) body.delete('phone')
+        window.fetch = original
+        return Reflect.apply(original, self, args)
+      },
+    })
+  })
+  await send(visitor)
+  await expect(visitor.getByText(/This form has changed/)).toBeVisible()
+
+  await visitor.getByRole('button', { name: 'Send application' }).click()
+  await expect(thanks(visitor)).toBeVisible()
+
+  // Closing the job while someone fills in the form.
+  await visitor.goto(address)
+  await visitor.getByLabel('Full name').fill('Late')
+  await visitor.getByLabel('Email').fill(uniqueEmail('late'))
+  await visitor.getByLabel('Phone').fill('1')
+  await visitor.getByLabel('Night shifts?').selectOption('No')
+  await visitor.getByRole('checkbox').check()
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await send(visitor)
+  await expect(
+    visitor.getByText('This job is no longer accepting applications.'),
+  ).toBeVisible()
+})
+
+test('search engines get the full page without JavaScript', async ({
+  page,
+  request,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Search Me')
+  const address = await publishJob(
+    page,
+    'Writer </script><b>',
+    'Words & sentences',
+  )
+  const html = await (await request.get(address)).text()
+  expect(html).toContain('Words &amp; sentences')
+  expect(html).toContain(`<link rel="canonical" href="${address}"`)
+  expect(html).toMatch(/<meta name="description" content="Words &amp; sent/)
+  expect(html).toContain('property="og:title"')
+  expect(html).not.toContain('content="noindex"')
+  const data = html.match(
+    /<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/s,
+  )![1]!
+  expect(JSON.parse(data)).toMatchObject({
+    '@type': 'JobPosting',
+    title: 'Writer </script><b>',
+    description: '<p>Words &amp; sentences</p>',
+    hiringOrganization: { name: 'Search Me' },
+    employmentType: 'FULL_TIME',
+  })
+
+  const sitemap = await request.get('/jobs/search-me/sitemap.xml')
+  expect(sitemap.headers()['content-type']).toContain('application/xml')
+  expect(await sitemap.text()).toContain(`<loc>${address}</loc>`)
+  expect((await request.get('/jobs/nobody/sitemap.xml')).status()).toBe(404)
+  expect((await request.get('/jobs/nobody')).status()).toBe(404)
+})
+
+test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
+  await signUpWithCompany(page, 'Owner', 'Two Teams')
+  for (const [title, department] of [
+    ['Seller', 'Field  Sales'],
+    ['Builder', '2024'],
+  ] as const) {
+    await createDraft(page, title, 'Text')
+    await page.getByLabel('Department').fill(department)
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Publish' }).click()
+    await expect(page.getByText('Job published')).toBeVisible()
+  }
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto('/jobs/two-teams')
+  const seller = visitor.getByRole('link', { name: /Seller/ })
+  const builder = visitor.getByRole('link', { name: /Builder/ })
+  await visitor.getByLabel('Department').selectOption('2024')
+  await expect(seller).toHaveCount(0)
+  await expect(builder).toBeVisible()
+  await visitor.reload()
+  await expect(builder).toBeVisible()
+  await expect(seller).toHaveCount(0)
+  await visitor.getByLabel('Department').selectOption('Field  Sales')
+  await expect(seller).toBeVisible()
+  await expect(builder).toHaveCount(0)
+})
+
+test.describe('with careers pages on their own hostname', () => {
+  const baseURL = 'http://localhost:3104'
+  const careers = 'http://jobs.localhost:3104'
+  test.use({ baseURL })
+
+  test('that host serves careers pages and nothing else', async ({
+    page,
+    browser,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Two Hosts')
+    await page.goto('/settings/careers')
+    await expect(
+      page.getByText(`${new URL(careers).host}/two-hosts`),
+    ).toBeVisible()
+    await createDraft(page, 'Juggler', 'Two balls')
+    await page.goto(
+      (await page.getByRole('link', { name: 'Preview' }).getAttribute('href'))!,
+    )
+    await expect(page.getByText(/This job is a draft/)).toBeVisible()
+    const address = await publishJob(page, 'Host')
+    expect(address).toBe(`${careers}/two-hosts/host`)
+
+    const visitor = await newVisitor(browser, baseURL)
+    const status = async (url: string) => (await visitor.goto(url))?.status()
+    expect(await status(`${careers}/two-hosts`)).toBe(200)
+    await expect(visitor.getByText('Powered by HirePug')).toHaveCount(0)
+    await expect(visitor.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      `${careers}/two-hosts`,
+    )
+
+    // Moving between pages, reloading and applying keep the short addresses.
+    await visitor.getByRole('link', { name: /Host/ }).last().click()
+    await expect(visitor).toHaveURL(address)
+    await visitor.reload()
+    await expect(visitor.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      address,
+    )
+    const email = uniqueEmail('juggler')
+    await fillApplication(visitor, 'Juggler', email)
+    await send(visitor)
+    await expect(thanks(visitor)).toBeVisible()
+    await expect(visitor).toHaveURL(`${address}?applied=true`)
+    expect(await emailedLink('careers', email, 'We got your application')).toBe(
+      address,
+    )
+    await visitor.getByRole('link', { name: 'See all jobs' }).click()
+    await expect(visitor).toHaveURL(`${careers}/two-hosts`)
+
+    for (const path of [
+      '/',
+      '/settings',
+      '/settings/team',
+      '/sign-in',
+      '/dashboard/jobs',
+      '/jobs/two-hosts',
+      '/api/health',
+      '/api/auth/get-session',
+    ]) {
+      expect(await status(careers + path), path).toBe(404)
+    }
+    expect(await status(`${careers}/two-hosts/sitemap.xml`)).toBe(200)
+
+    // The app's own host sends visitors there.
+    await visitor.goto('/jobs/two-hosts/host?applied=true')
+    await expect(visitor).toHaveURL(`${address}?applied=true`)
+  })
+})

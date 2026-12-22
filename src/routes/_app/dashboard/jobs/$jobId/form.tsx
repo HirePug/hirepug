@@ -1,0 +1,401 @@
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { ConfirmButton, useAction } from '#/components/actions.tsx'
+import { Field, NativeSelectField, TextareaField } from '#/components/form.tsx'
+import { LockIcon, PlusIcon } from '#/components/icons.tsx'
+import { Section } from '#/components/page.tsx'
+import { Segmented } from '#/components/segmented.tsx'
+import {
+  ListNote,
+  MoveButtons,
+  moved,
+  useListChanges,
+} from '#/components/sortable-row.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import {
+  deleteQuestion,
+  jobQuery,
+  jobsKey,
+  reorder,
+  saveQuestion,
+  updateFormSettings,
+} from '#/lib/functions/jobs.ts'
+import {
+  formFields,
+  keysOf,
+  questionSchema,
+  questionTypes,
+} from '#/lib/jobs.ts'
+import type { QuestionInput } from '#/lib/jobs.ts'
+
+export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/form')({
+  component: ApplicationForm,
+})
+
+type Question = QuestionInput & { id: string }
+type Setting = 'required' | 'optional' | 'hidden'
+
+const fieldNames: Record<keyof typeof formFields, string> = {
+  ...formFields,
+  linkedinField: 'LinkedIn profile',
+}
+const settings = [
+  { value: 'required', label: 'Required' },
+  { value: 'optional', label: 'Optional' },
+  { value: 'hidden', label: 'Off' },
+] as const
+const needs = [
+  { value: 'required', label: 'Required' },
+  { value: 'optional', label: 'Optional' },
+] as const
+
+function ApplicationForm() {
+  const { jobId } = Route.useParams()
+  const { data: job } = useSuspenseQuery(jobQuery(jobId))
+  // A setting shows at once, before the server has it.
+  const [chosen, setChosen] = useState<Partial<Record<string, Setting>>>({})
+  const setting = (field: keyof typeof formFields) =>
+    chosen[field] ?? job[field]
+
+  const count = (value: 'required' | 'optional') =>
+    keysOf(formFields).filter((field) => setting(field) === value).length +
+    job.questions.filter((q) => q.required === (value === 'required')).length
+  const must = count('required') + 2
+  const may = count('optional')
+
+  return (
+    <div className="flex flex-col gap-7">
+      <p aria-live="polite" className="text-[17px] font-semibold">
+        Applicants must fill in {must} things
+        {may ? ` and can skip ${may}.` : '.'}
+        {must > 8 &&
+          ' Shorter forms get more applicants, so make some of these optional.'}
+      </p>
+      {/* Each in its own box, as the redesign draws no line between them. */}
+      <div>
+        <StandardFields setting={setting} onChoose={setChosen} />
+      </div>
+      <div>
+        <Questions />
+      </div>
+    </div>
+  )
+}
+
+function StandardFields({
+  setting,
+  onChoose,
+}: {
+  setting: (field: keyof typeof formFields) => Setting
+  onChoose: React.Dispatch<
+    React.SetStateAction<Partial<Record<string, Setting>>>
+  >
+}) {
+  const { jobId } = Route.useParams()
+  const run = useAction(jobsKey)
+  return (
+    <Section
+      title="Standard fields"
+      description="Choose what people must fill in, what they can skip and what to leave out."
+    >
+      <div className="border-t-[1.5px] border-foreground">
+        <div className="flex min-h-[68px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border">
+          <span className="text-[17px] font-semibold">Name and email</span>
+          <span className="flex items-center gap-2 pr-1 text-muted-foreground">
+            <LockIcon />
+            Always required
+          </span>
+        </div>
+        {keysOf(formFields).map((field) => {
+          const value = setting(field)
+          return (
+            <div
+              key={field}
+              className="flex min-h-[68px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-1"
+            >
+              <span
+                className={`text-[17px] font-semibold ${value === 'hidden' ? 'text-muted-foreground' : ''}`}
+              >
+                {fieldNames[field]}
+              </span>
+              <Segmented
+                label={fieldNames[field]}
+                size="sm"
+                options={settings}
+                value={value}
+                onChange={async (next) => {
+                  onChoose((all) => ({ ...all, [field]: next }))
+                  await run(
+                    () =>
+                      updateFormSettings({
+                        data: { jobId, settings: { [field]: next } },
+                      }),
+                    `${fieldNames[field]} is now ${next === 'hidden' ? 'off' : next}`,
+                  )
+                  onChoose(({ [field]: _, ...rest }) => rest)
+                }}
+              />
+            </div>
+          )
+        })}
+      </div>
+    </Section>
+  )
+}
+
+type Draft = Omit<QuestionInput, 'options'> & { options: string }
+const blank: Draft = {
+  label: '',
+  type: 'short_text',
+  options: '',
+  required: false,
+}
+
+function Questions() {
+  const { jobId } = Route.useParams()
+  const {
+    data: { questions },
+  } = useSuspenseQuery(jobQuery(jobId))
+  const changes = useListChanges()
+  // The question being edited, or "new" while adding one.
+  const [editing, setEditing] = useState<string>()
+  const [draft, setDraft] = useState(blank)
+
+  const start = (id?: string, from = blank) => {
+    setEditing(id)
+    setDraft(from)
+    changes.say()
+  }
+  const ids = questions.map((question) => question.id)
+  const move = (index: number, by: 1 | -1) => () =>
+    changes.run(
+      () =>
+        reorder({
+          data: { jobId, list: 'questions', ids: moved(ids, index, by) },
+        }),
+      `Question moved ${by < 0 ? 'up' : 'down'}.`,
+      () => reorder({ data: { jobId, list: 'questions', ids } }),
+    )
+
+  async function save(question?: Question) {
+    if (!draft.label.trim()) return changes.say('Write the question first.')
+    const parsed = questionSchema.safeParse(draft)
+    if (!parsed.success) {
+      return changes.say(parsed.error.issues[0]?.message)
+    }
+    const send = (questionId: string | undefined, input: QuestionInput) =>
+      saveQuestion({ data: { jobId, questionId, question: input } })
+    let id = ''
+    const done = question
+      ? await changes.run(
+          () => send(question.id, parsed.data),
+          'Question saved.',
+          () => send(question.id, question),
+        )
+      : await changes.run(
+          async () => {
+            id = await send(undefined, parsed.data)
+          },
+          'Question added.',
+          () => deleteQuestion({ data: { jobId, questionId: id } }),
+        )
+    if (done) setEditing(undefined)
+  }
+
+  const editor = (question?: Question) => (
+    <QuestionEditor
+      draft={draft}
+      onDraft={(change) => setDraft({ ...draft, ...change })}
+      saveLabel={question ? 'Save question' : 'Add question'}
+      busy={changes.busy}
+      onSave={() => save(question)}
+      onCancel={() => start()}
+    />
+  )
+
+  return (
+    <Section
+      title="Your questions"
+      description="Shown after the standard fields, in this order. Changes are saved as you make them."
+    >
+      <div className="flex flex-col">
+        <ol className="border-t-[1.5px] border-foreground">
+          {questions.map((question, index) => (
+            <li key={question.id} className="border-b border-border">
+              {editing === question.id ? (
+                <div className="py-3">{editor(question)}</div>
+              ) : (
+                <div className="flex min-h-[72px] flex-wrap items-center gap-x-3 gap-y-1">
+                  <MoveButtons
+                    upLabel={`Move up: ${question.label}`}
+                    downLabel={`Move down: ${question.label}`}
+                    onUp={
+                      index > 0 && !changes.busy ? move(index, -1) : undefined
+                    }
+                    onDown={
+                      index < questions.length - 1 && !changes.busy
+                        ? move(index, 1)
+                        : undefined
+                    }
+                  />
+                  <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-0.5 sm:flex-[1_1_260px]">
+                    <span className="text-[17px] font-semibold [overflow-wrap:anywhere]">
+                      {question.label}
+                    </span>
+                    <span className="text-sm text-muted-foreground">
+                      {questionTypes[question.type]}
+                    </span>
+                  </div>
+                  <span
+                    className={`sm:flex-[0_0_90px] ${question.required ? 'font-semibold' : 'text-muted-foreground'}`}
+                  >
+                    {question.required ? 'Required' : 'Optional'}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="px-3.5 text-link"
+                      aria-label={`Edit: ${question.label}`}
+                      onClick={() =>
+                        start(question.id, {
+                          ...question,
+                          options: question.options.join('\n'),
+                        })
+                      }
+                    >
+                      Edit
+                    </Button>
+                    <ConfirmButton
+                      label="Delete"
+                      ariaLabel={`Delete: ${question.label}`}
+                      title="Delete this question?"
+                      description={`“${question.label}” is removed from the form, together with the answers that candidates already gave.`}
+                      onConfirm={() =>
+                        changes.run(
+                          () =>
+                            deleteQuestion({
+                              data: { jobId, questionId: question.id },
+                            }),
+                          'Question deleted.',
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+        {questions.length === 0 && editing !== 'new' && (
+          <p className="py-5 text-muted-foreground">
+            No questions yet. Applicants only fill in the standard fields.
+          </p>
+        )}
+        {editing === 'new' && <div className="pt-4">{editor()}</div>}
+        <div className="flex min-h-11 flex-wrap items-center gap-x-5 gap-y-3 pt-4">
+          {editing !== 'new' && (
+            <Button variant="secondary" size="sm" onClick={() => start('new')}>
+              <PlusIcon />
+              Add question
+            </Button>
+          )}
+          <ListNote
+            note={changes.note}
+            canUndo={!editing}
+            onUndo={changes.undo}
+            quietUndo
+          />
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+function QuestionEditor({
+  draft,
+  onDraft,
+  saveLabel,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  draft: Draft
+  onDraft: (change: Partial<Draft>) => void
+  saveLabel: string
+  busy: boolean
+  onSave: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div
+      className="flex flex-col gap-4 rounded-[14px] bg-tint p-[18px]"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onCancel()
+        // Enter in the options box starts a new line instead.
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          onSave()
+        }
+      }}
+    >
+      <Field
+        label="Question"
+        name="label"
+        autoFocus
+        autoComplete="off"
+        placeholder="For example, Which design tools do you use?"
+        value={draft.label}
+        onChange={(event) => onDraft({ label: event.target.value })}
+      />
+      <div className="flex flex-wrap gap-x-6 gap-y-4">
+        <div className="flex-[1_1_200px]">
+          <NativeSelectField
+            label="Answer type"
+            name="type"
+            value={draft.type}
+            onChange={(event) =>
+              onDraft({ type: event.target.value as Draft['type'] })
+            }
+          >
+            {keysOf(questionTypes).map((type) => (
+              <option key={type} value={type}>
+                {questionTypes[type]}
+              </option>
+            ))}
+          </NativeSelectField>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[15px] leading-tight font-semibold">
+            Is an answer needed?
+          </span>
+          <Segmented
+            label="Is an answer needed?"
+            size="sm"
+            options={needs}
+            value={draft.required ? 'required' : 'optional'}
+            onChange={(value) => onDraft({ required: value === 'required' })}
+          />
+        </div>
+      </div>
+      {draft.type === 'single_select' && (
+        <TextareaField
+          label="Options"
+          name="options"
+          rows={5}
+          hint="One per line."
+          value={draft.options}
+          onChange={(event) => onDraft({ options: event.target.value })}
+        />
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy} onClick={onSave}>
+          {saveLabel}
+        </Button>
+        <Button variant="ghost" size="sm" className="px-3.5" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}

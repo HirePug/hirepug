@@ -1,0 +1,94 @@
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { CareersLayout, JobPage, ThankYou } from '#/components/careers.tsx'
+import {
+  appliedSearch,
+  jobPosting,
+  pageHead,
+  summarize,
+} from '#/lib/careers.ts'
+import { getPublicJob } from '#/lib/functions/careers.ts'
+import { BackIcon } from '#/components/icons.tsx'
+
+export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
+  validateSearch: appliedSearch,
+  loader: ({ params }) => getPublicJob({ data: params }),
+  head: ({ loaderData }) => {
+    if (!loaderData) return { meta: [{ title: 'Job not found' }] }
+    const { job, organization, url } = loaderData
+    const { meta, links } = pageHead({
+      title: `${job.title} · ${organization.name}`,
+      description: summarize(job.description),
+      url,
+      siteName: organization.name,
+      image: organization.logoUrl,
+    })
+    const { publishedAt } = job
+    if (job.status !== 'open' || !publishedAt) {
+      return { links, meta: [...meta, { name: 'robots', content: 'noindex' }] }
+    }
+    const data = JSON.stringify(
+      jobPosting({ ...job, publishedAt }, organization),
+    )
+    return {
+      links,
+      meta,
+      scripts: [
+        {
+          type: 'application/ld+json',
+          // Otherwise `</script>` in a title would end the script.
+          children: data.replace(/</g, '\\u003c'),
+        },
+      ],
+    }
+  },
+  component: PublicJob,
+})
+
+function PublicJob() {
+  const page = Route.useLoaderData()
+  const { applied } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const { status } = page.job
+  const open = status === 'open'
+
+  return (
+    <>
+      {!open && (
+        <p className="bg-cream px-4 py-2.5 text-center text-[15px] text-foreground">
+          Preview. This job is {status === 'draft' ? 'a draft' : status}, so
+          only your team can see this page.
+        </p>
+      )}
+      <CareersLayout organization={page.organization}>
+        {applied && open ? (
+          <ThankYou page={page}>
+            <Link
+              to="/jobs/$orgSlug"
+              params={{ orgSlug: page.organization.slug }}
+            >
+              See all jobs
+            </Link>
+          </ThankYou>
+        ) : (
+          <>
+            <Link
+              to="/jobs/$orgSlug"
+              params={{ orgSlug: page.organization.slug }}
+              className="mb-4 -ml-1 inline-flex min-h-11 items-center gap-1.5 font-semibold text-muted-foreground hover:text-foreground"
+            >
+              <BackIcon />
+              All jobs
+            </Link>
+            <JobPage
+              page={page}
+              source="careers_page"
+              onApplied={() =>
+                navigate({ search: { applied: true }, hash: '' })
+              }
+            />
+          </>
+        )}
+      </CareersLayout>
+    </>
+  )
+}

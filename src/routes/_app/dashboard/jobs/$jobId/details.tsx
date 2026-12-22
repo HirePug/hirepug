@@ -1,0 +1,46 @@
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useRef } from 'react'
+import { toast } from 'sonner'
+import { JobForm } from '#/components/job-form.tsx'
+import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
+import type { JobInput } from '#/lib/jobs.ts'
+
+export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/details')({
+  // The form keeps the values it starts with, so wait for the newest ones
+  // instead of showing what the router or the query cache remembers.
+  loader: {
+    staleReloadMode: 'blocking',
+    handler: async ({ context, params }) => {
+      await context.queryClient.fetchQuery(jobQuery(params.jobId))
+    },
+  },
+  component: JobDetails,
+})
+
+function JobDetails() {
+  const { jobId } = Route.useParams()
+  // Duplicating opens another job on this same page.
+  return <DetailsForm key={jobId} jobId={jobId} />
+}
+
+function DetailsForm({ jobId }: { jobId: string }) {
+  const { data: job } = useSuspenseQuery(jobQuery(jobId))
+  const original = useRef<JobInput>(job)
+  const queryClient = useQueryClient()
+
+  return (
+    <JobForm
+      job={job}
+      status={job.status}
+      submitLabel="Save changes"
+      onSubmit={async (data) => {
+        original.current = await updateJob({
+          data: { jobId, job: data, original: original.current },
+        })
+        await queryClient.invalidateQueries({ queryKey: jobsKey })
+        toast.success('Changes saved')
+      }}
+    />
+  )
+}

@@ -1,0 +1,77 @@
+import { Outlet, createFileRoute, useRouter } from '@tanstack/react-router'
+import { useEffect, useRef } from 'react'
+import { brandStyle } from '#/components/careers.tsx'
+import { embedSearch } from '#/lib/careers.ts'
+import { getCareersPage } from '#/lib/functions/careers.ts'
+
+// The widget: careers pages without a header, footer or background, for an
+// iframe that public/embed.js adds to a company's website.
+export const Route = createFileRoute('/embed/$orgSlug')({
+  validateSearch: embedSearch,
+  // Only what the frame shows. The pages inside load their own jobs.
+  loader: async ({ params }) =>
+    (await getCareersPage({ data: params })).organization,
+  // Search engines should list the hosted pages instead.
+  head: () => ({ meta: [{ name: 'robots', content: 'noindex' }] }),
+  component: Widget,
+})
+
+/** Tells embed.js how tall the page is, or which part must be visible. */
+const tellWebsite = (message: { height: number } | { show: number }) =>
+  window.parent.postMessage({ type: 'hirepug', ...message }, '*')
+
+function Widget() {
+  const organization = Route.useLoaderData()
+  const { theme } = Route.useSearch()
+  const router = useRouter()
+  const root = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const element = root.current!
+    const sendHeight = () => tellWebsite({ height: element.offsetHeight })
+    // Browsers do not observe an iframe until it is scrolled into view.
+    sendHeight()
+    const observer = new ResizeObserver(sendHeight)
+    observer.observe(element)
+    // A new page starts at its top, also when the visitor had scrolled down.
+    const unsubscribe = router.subscribe(
+      'onRendered',
+      ({ fromLocation, toLocation }) => {
+        if (
+          fromLocation &&
+          (fromLocation.pathname !== toLocation.pathname ||
+            'applied' in toLocation.search)
+        ) {
+          tellWebsite({ show: 0 })
+        }
+      },
+    )
+    return () => {
+      observer.disconnect()
+      unsubscribe()
+    }
+  }, [router])
+
+  // The form has already put the focus on the first field with a problem.
+  function showProblem() {
+    const field = document.activeElement
+    if (field?.matches('input, select, textarea')) {
+      tellWebsite({ show: field.getBoundingClientRect().top })
+    }
+  }
+
+  return (
+    <div
+      ref={root}
+      data-embed
+      className={`flow-root p-1 text-foreground ${theme ?? ''}`}
+      style={brandStyle(organization.brandColor, theme === 'dark')}
+      onSubmit={showProblem}
+    >
+      {/* The pages inside show "Powered by HirePug" themselves. */}
+      <main>
+        <Outlet />
+      </main>
+    </div>
+  )
+}

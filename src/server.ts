@@ -1,0 +1,67 @@
+import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
+import { isUuid } from '#/lib/schemas.ts'
+import { isCareersHost } from '#/server/careers-url.ts'
+import { getEnv } from '#/server/env.ts'
+
+/** What pages may load, apart from scripts. */
+function pagePolicy() {
+  const { STORAGE_DRIVER, S3_ENDPOINT } = getEnv()
+  // Resume previews are redirected to the storage, see api/files.$fileId.ts.
+  const storage = STORAGE_DRIVER === 's3' ? new URL(S3_ENDPOINT!).origin : ''
+  return [
+    "default-src 'self'",
+    // Components set sizes and colours with inline styles.
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    `frame-src 'self' ${storage}`.trim(),
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ]
+}
+
+export default createServerEntry({
+  async fetch(request, opts) {
+    const { WORKER_MODE, CAREERS_URL } = getEnv()
+    const url = new URL(request.url)
+    // A worker-only process still answers health checks, but nothing else.
+    if (WORKER_MODE === 'only' && url.pathname !== '/api/health') {
+      return new Response('Not found', { status: 404 })
+    }
+    if (CAREERS_URL && !isCareersHost(url)) {
+      const [, jobs, orgSlug, jobSlug] = url.pathname.split('/')
+      // Previews use the job's id. They need a session, so they stay here.
+      if (jobs === 'jobs' && orgSlug && !isUuid(jobSlug ?? '')) {
+        const path = url.pathname.slice('/jobs'.length)
+        return Response.redirect(CAREERS_URL + path + url.search, 301)
+      }
+    }
+    const response = await handler.fetch(request, opts)
+    const headers = new Headers(response.headers)
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+    headers.set('X-Content-Type-Options', 'nosniff')
+    const policy: string[] = []
+    if (headers.get('Content-Type')?.startsWith('text/html')) {
+      // Pages allow their own scripts, see the root route.
+      policy.push(headers.get('Content-Security-Policy') ?? "script-src 'none'")
+      policy.push(...pagePolicy())
+    }
+    // Other websites may show the widget, but nothing else.
+    if (url.pathname.startsWith('/embed/') && !isCareersHost(url)) {
+      policy.push('frame-ancestors *')
+    } else if (url.pathname.startsWith('/api/files/')) {
+      // The application page shows resumes in a frame.
+      policy.push("frame-ancestors 'self'")
+      headers.set('X-Frame-Options', 'SAMEORIGIN')
+    } else {
+      policy.push("frame-ancestors 'none'")
+      headers.set('X-Frame-Options', 'DENY')
+    }
+    headers.set('Content-Security-Policy', policy.join('; '))
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    })
+  },
+})

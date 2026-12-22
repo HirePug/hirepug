@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { fromZonedTime, interviewSchema, toZonedTime } from './interviews.ts'
+
+describe('fromZonedTime', () => {
+  it.each([
+    ['2026-12-21', '10:00', 'UTC', '2026-12-21T10:00'],
+    ['2026-12-21', '10:00', 'Asia/Kolkata', '2026-12-21T04:30'],
+    ['2026-07-01', '00:15', 'Europe/Berlin', '2026-06-30T22:15'],
+    // Either side of the clock changes.
+    ['2027-03-14', '01:30', 'America/New_York', '2027-03-14T06:30'],
+    ['2027-03-14', '03:30', 'America/New_York', '2027-03-14T07:30'],
+    ['2027-11-07', '00:30', 'America/New_York', '2027-11-07T04:30'],
+    ['2027-11-07', '02:30', 'America/New_York', '2027-11-07T07:30'],
+    ['2027-03-28', '03:30', 'Europe/Berlin', '2027-03-28T01:30'],
+    ['2027-01-01', '09:00', 'Pacific/Kiritimati', '2026-12-31T19:00'],
+  ])('%s %s in %s', (date, time, zone, utc) => {
+    const at = fromZonedTime(date, time, zone)
+    expect(at.toISOString()).toBe(`${utc}:00.000Z`)
+    expect(toZonedTime(at, zone)).toEqual({ date, time })
+  })
+})
+
+it('refuses dates, times and zones that do not exist', () => {
+  const result = interviewSchema.safeParse({
+    date: '2027-02-30',
+    time: '24:00',
+    timeZone: 'Mars/Olympus',
+    durationMinutes: '',
+    locationOrLink: '',
+    notes: '',
+  })
+  expect(result.error?.issues.map((issue) => issue.path[0])).toEqual([
+    'date',
+    'time',
+    'timeZone',
+    'durationMinutes',
+  ])
+})

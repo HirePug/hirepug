@@ -1,0 +1,242 @@
+import { z } from 'zod'
+import { keysOf } from '#/lib/jobs.ts'
+import type {
+  QuestionInput,
+  formSettingsSchema,
+  stageKinds,
+} from '#/lib/jobs.ts'
+
+// Choices and form rules for applications, shared by the browser and the
+// server. Both build the public form's rules from the job's settings and
+// questions.
+
+export const applicationSources = {
+  careers_page: 'Careers page',
+  embed: 'Widget',
+  manual: 'Added by the team',
+  referral: 'Referral',
+}
+
+export const applicationStatuses = {
+  active: 'Active',
+  hired: 'Hired',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
+}
+export type ApplicationStatus = keyof typeof applicationStatuses
+
+export const rejectionReasons = [
+  'Not enough experience',
+  'Missing skills',
+  'Salary expectations',
+  'Location or availability',
+  'Another candidate was chosen',
+  'No response',
+  'Other',
+] as const
+
+export const ratings = { 1: 'Strong no', 2: 'No', 3: 'Yes', 4: 'Strong yes' }
+export type Rating = keyof typeof ratings
+
+export const activityTypes = [
+  'applied',
+  'moved',
+  'rejected',
+  'withdrawn',
+  'restored',
+  'note_added',
+  'evaluated',
+  'interview_scheduled',
+  'interview_changed',
+  'interview_completed',
+  'interview_canceled',
+] as const
+
+/** Stages can be renamed and deleted, so the timeline keeps its own copy. */
+type StageSnapshot = {
+  id: string
+  name: string
+  kind: (typeof stageKinds)[number]
+}
+export type ActivityData = {
+  source?: keyof typeof applicationSources
+  from?: StageSnapshot
+  to?: StageSnapshot
+  reason?: string
+  /** When an interview starts, as an ISO date. */
+  startsAt?: string
+}
+
+export const resumeTypes = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+}
+export const MAX_RESUME_BYTES = 10 * 1024 * 1024
+
+/** Where the form hides its spam trap. Only bots fill it in. */
+export const TRAP_FIELD = 'subject'
+
+export const fileExtension = (name: string) =>
+  name.split('.').at(-1)!.toLowerCase()
+
+export type FormSettings = Required<z.output<typeof formSettingsSchema>>
+export type Question = QuestionInput & { id: string }
+
+const emptyToNull = (value: string) => value || null
+
+/** Text that may have to be filled in. An empty answer becomes null. */
+const text = (required: boolean, max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .min(required ? 1 : 0, message)
+    .max(max, `Use at most ${max.toLocaleString('en-US')} characters.`)
+    .transform(emptyToNull)
+
+/** A web address. Most people leave out the https://. */
+const link = (required: boolean) =>
+  z
+    .string()
+    .trim()
+    .max(500, 'Use at most 500 characters.')
+    .transform((value) =>
+      value && !/^https?:\/\//i.test(value) ? `https://${value}` : value,
+    )
+    .pipe(
+      z.union(
+        [...(required ? [] : [z.literal('')]), z.httpUrl()],
+        'Enter a web address, such as https://example.com.',
+      ),
+    )
+    .transform(emptyToNull)
+
+const fullName = (message: string) =>
+  z.string().trim().min(1, message).max(120, 'Use at most 120 characters.')
+const email = z.email('Enter a valid email address.').max(254)
+
+// Optional, because the form leaves hidden fields out.
+const hidden = z
+  .unknown()
+  .optional()
+  .transform(() => null)
+
+const resume = (required: boolean) =>
+  z.preprocess(
+    // What a form sends when no file was chosen.
+    (value) =>
+      value === undefined ||
+      (value instanceof File && !value.name && !value.size)
+        ? null
+        : value,
+    z
+      .file()
+      .max(MAX_RESUME_BYTES, 'The file must be 10 MB or smaller.')
+      .refine(
+        (file) => fileExtension(file.name) in resumeTypes,
+        'Use a PDF, DOC or DOCX file.',
+      )
+      .nullable()
+      .refine((file) => file || !required, 'Add your resume.'),
+  )
+
+export const applicationSchema = (job: FormSettings) => {
+  const unlessHidden = <T extends z.ZodType>(
+    setting: FormSettings[keyof FormSettings],
+    build: (required: boolean) => T,
+  ) => (setting === 'hidden' ? hidden : build(setting === 'required'))
+  return z.object({
+    fullName: fullName('Enter your name.'),
+    email,
+    phone: unlessHidden(job.phoneField, (required) =>
+      text(required, 40, 'Enter your phone number.'),
+    ),
+    linkedinUrl: unlessHidden(job.linkedinField, link),
+    resume: unlessHidden(job.resumeField, resume),
+    coverLetter: unlessHidden(job.coverLetterField, (required) =>
+      text(required, 10_000, 'Write a cover letter.'),
+    ),
+    consent: z.literal('on', 'Agree to this to apply.'),
+  })
+}
+
+/** The answers, by question id. */
+export const answersSchema = (questions: Question[]) =>
+  z.object(
+    Object.fromEntries(
+      questions.map(({ id, type, options, required }) => {
+        const pick = (values: string[]) =>
+          z
+            .enum(required ? values : ['', ...values], 'Choose an answer.')
+            .transform(emptyToNull)
+        return [
+          id,
+          type === 'url'
+            ? link(required)
+            : type === 'yes_no'
+              ? pick(['Yes', 'No'])
+              : type === 'single_select'
+                ? pick(options)
+                : text(
+                    required,
+                    type === 'short_text' ? 500 : 5000,
+                    'Answer this question.',
+                  ),
+        ]
+      }),
+    ),
+  )
+
+/** What the team can enter about a candidate. */
+export const candidateSchema = z.object({
+  fullName: fullName('Enter a name.'),
+  email,
+  phone: text(false, 40, ''),
+  location: text(false, 120, ''),
+  linkedinUrl: link(false),
+  websiteUrl: link(false),
+})
+
+export const addCandidateSchema = candidateSchema.extend({
+  resume: resume(false),
+  source: z.enum(['manual', 'referral']),
+})
+
+export const rejectSchema = z.object({
+  reason: z.enum(['', ...rejectionReasons]),
+  details: z.string().trim().max(500, 'Use at most 500 characters.'),
+})
+
+export const noteSchema = z.object({
+  body: z
+    .string()
+    .trim()
+    .min(1, 'Write a note.')
+    .max(10_000, 'Use at most 10,000 characters.'),
+})
+
+export const evaluationSchema = z.object({
+  rating: z.coerce
+    .number('Choose a rating.')
+    .int()
+    .min(1, 'Choose a rating.')
+    .max(4)
+    .transform((value) => value as Rating),
+  comment: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
+})
+
+/** Applications per page, and the most that one bulk action can change. */
+export const PAGE_SIZE = 50
+
+/** How the list of applications can be narrowed down. Empty means all. */
+export const applicationFilterSchema = z.object({
+  // A search such as "42" arrives as a number.
+  q: z.coerce.string().max(200).default('').catch(''),
+  stage: z.coerce.string().max(60).default('').catch(''),
+  status: z
+    .enum(['', ...keysOf(applicationStatuses)])
+    .default('')
+    .catch(''),
+  page: z.int().min(1).max(1_000_000).default(1).catch(1),
+})
+export type ApplicationFilter = z.output<typeof applicationFilterSchema>

@@ -1,0 +1,70 @@
+import { queryOptions } from '@tanstack/react-query'
+import { createServerFn } from '@tanstack/react-start'
+import { getRequestHeaders } from '@tanstack/react-start/server'
+import { z } from 'zod'
+import { canManage, isUuid } from '#/lib/schemas.ts'
+import { canCreateOrganization, getAuth } from '#/server/auth.ts'
+import { careersUrl } from '#/server/careers-url.ts'
+import {
+  findInvitation,
+  findMembership,
+  listUserOrganizations,
+} from '#/server/db/organizations.ts'
+import { getEnv } from '#/server/env.ts'
+
+/** The signed-in user and their current organization. Null when signed out. */
+export const getViewer = createServerFn().handler(async () => {
+  const session = await getAuth().api.getSession({
+    headers: getRequestHeaders(),
+  })
+  if (!session) return null
+
+  const [membership, organizations] = await Promise.all([
+    findMembership(
+      session.user.id,
+      session.session.activeOrganizationId ?? undefined,
+    ),
+    listUserOrganizations(session.user.id),
+  ])
+  return {
+    user: {
+      id: session.user.id,
+      name: session.user.name,
+      email: session.user.email,
+    },
+    organizations,
+    organization: membership
+      ? {
+          id: membership.orgId,
+          name: membership.name,
+          logoUrl: logoUrl(membership.orgId, membership.logoKey),
+          canManage: canManage(membership.role),
+          isOwner: membership.role === 'owner',
+        }
+      : null,
+  }
+})
+
+/** The key changes with every upload, so browsers can cache logos for good. */
+export function logoUrl(orgId: string, logoKey: string | null) {
+  return logoKey ? `/api/logo/${orgId}?v=${encodeURIComponent(logoKey)}` : null
+}
+
+export const viewerQuery = queryOptions({
+  queryKey: ['viewer'],
+  queryFn: () => getViewer(),
+  staleTime: 60_000,
+})
+
+export const getAuthConfig = createServerFn().handler(async () => ({
+  google: Boolean(getEnv().GOOGLE_CLIENT_ID),
+  canCreateOrganization: await canCreateOrganization(),
+  careersBase: careersUrl(),
+}))
+
+export const getInvitation = createServerFn()
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }) => {
+    if (!isUuid(data.id)) return null
+    return (await findInvitation(data.id)) ?? null
+  })

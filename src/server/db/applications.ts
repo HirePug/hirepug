@@ -1,0 +1,640 @@
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  inArray,
+  or,
+  sql,
+} from 'drizzle-orm'
+import type { Column, SQL } from 'drizzle-orm'
+import { PAGE_SIZE, applicationSources } from '#/lib/application.ts'
+import type { ApplicationSort } from '#/lib/application-sort.ts'
+import type { ApplicationFilter, candidateSchema } from '#/lib/application.ts'
+import type { z } from 'zod'
+import { contains, getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
+import { emailCandidates } from '#/server/db/emails.ts'
+import {
+  activity,
+  application,
+  applicationAnswer,
+  candidate,
+  emailMessage,
+  evaluation,
+  file,
+  job,
+  jobQuestion,
+  member,
+  note,
+  stage,
+  user,
+} from '#/server/db/schema.ts'
+
+// Data access for candidates, their applications and files. As everywhere,
+// `orgId` never comes from client input.
+
+export type NewApplication = {
+  fullName: string
+  email: string
+  phone: string | null
+  linkedinUrl: string | null
+  location?: string | null
+  websiteUrl?: string | null
+  coverLetter: string | null
+  source: (typeof application.$inferInsert)['source']
+  consentGivenAt: Date | null
+  /** The team member who added the candidate. Empty when they applied. */
+  actorId?: string
+  resume: Pick<
+    typeof file.$inferInsert,
+    'storageKey' | 'originalName' | 'mimeType' | 'sizeBytes'
+  > | null
+  answers: { questionId: string; value: string }[]
+}
+
+/** Adds an application in the Applied stage. Fails if this email has one. */
+export function createApplication(
+  orgId: string,
+  jobId: string,
+  input: NewApplication,
+) {
+  return getDb().transaction(async (tx) => {
+    const [applied] = await tx
+      .select({ id: stage.id })
+      .from(stage)
+      .where(
+        and(
+          eq(stage.organizationId, orgId),
+          eq(stage.jobId, jobId),
+          eq(stage.kind, 'applied'),
+        ),
+      )
+    if (!applied) throw new Error('This job does not exist.')
+
+    const { fullName, email, phone, linkedinUrl, actorId } = input
+    const { location = null, websiteUrl = null } = input
+    const details = { phone, location, linkedinUrl, websiteUrl }
+    await tx
+      .insert(candidate)
+      .values({ organizationId: orgId, fullName, email, ...details })
+      .onConflictDoNothing()
+    // Anyone can type in any email address, so an application only completes a
+    // returning candidate's details. What the team enters replaces them.
+    const merge = (column: Column, value: string | null) =>
+      actorId
+        ? sql`coalesce(${value}, ${column})`
+        : sql`coalesce(${column}, ${value})`
+    const [person] = await tx
+      .update(candidate)
+      .set({
+        fullName: actorId ? fullName : undefined,
+        phone: merge(candidate.phone, phone),
+        location: merge(candidate.location, location),
+        linkedinUrl: merge(candidate.linkedinUrl, linkedinUrl),
+        websiteUrl: merge(candidate.websiteUrl, websiteUrl),
+      })
+      .where(
+        and(
+          eq(candidate.organizationId, orgId),
+          eq(sql`lower(${candidate.email})`, sql`lower(${email})`),
+        ),
+      )
+      .returning({ id: candidate.id })
+    // Deleted at this very moment. The next attempt adds a new candidate.
+    if (!person) throw new Error('Something went wrong. Please try again.')
+
+    const [resume] = input.resume
+      ? await tx
+          .insert(file)
+          .values({
+            organizationId: orgId,
+            uploadedBy: actorId,
+            ...input.resume,
+          })
+          .returning({ id: file.id })
+      : []
+    const [created] = await tx
+      .insert(application)
+      .values({
+        organizationId: orgId,
+        jobId,
+        candidateId: person.id,
+        stageId: applied.id,
+        source: input.source,
+        resumeFileId: resume?.id,
+        coverLetter: input.coverLetter,
+        consentGivenAt: input.consentGivenAt,
+      })
+      .onConflictDoNothing()
+      .returning({ id: application.id })
+    // Also undoes the changes above.
+    if (!created) {
+      throw new Error(
+        actorId
+          ? 'This candidate has already applied for this job.'
+          : 'You have already applied for this job.',
+      )
+    }
+
+    const applicationId = created.id
+    if (input.answers.length > 0) {
+      await tx.insert(applicationAnswer).values(
+        input.answers.map((answer) => ({
+          ...answer,
+          applicationId,
+          organizationId: orgId,
+        })),
+      )
+    }
+    await tx.insert(activity).values({
+      organizationId: orgId,
+      applicationId,
+      actorId,
+      type: 'applied',
+      data: { source: input.source },
+    })
+    return applicationId
+  })
+}
+
+/** Everyone in a job's pipeline. Rejected and withdrawn people are not. */
+export function listPipeline(orgId: string, jobId: string) {
+  return getDb()
+    .select({
+      id: application.id,
+      fullName: candidate.fullName,
+      stageId: application.stageId,
+      appliedAt: application.appliedAt,
+    })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .where(
+      and(
+        eq(application.organizationId, orgId),
+        eq(application.jobId, jobId),
+        inArray(application.status, ['active', 'hired']),
+      ),
+    )
+    .orderBy(desc(application.appliedAt), asc(application.id))
+}
+
+export type ApplicationConditions = Omit<ApplicationFilter, 'page'> & {
+  jobId?: string
+}
+
+/** For queries that join the candidate and the stage of an application. */
+export const matchingApplications = (
+  orgId: string,
+  { q, stage: stageName, status, jobId }: ApplicationConditions,
+) =>
+  and(
+    eq(application.organizationId, orgId),
+    jobId ? eq(application.jobId, jobId) : undefined,
+    status ? eq(application.status, status) : undefined,
+    stageName ? eq(stage.name, stageName) : undefined,
+    q
+      ? or(contains(candidate.fullName, q), contains(candidate.email, q))
+      : undefined,
+  )
+
+const sortColumns = {
+  name: sql`lower(${candidate.fullName})`,
+  job: sql`lower(${job.title})`,
+  // The order of the pipeline, not of the alphabet.
+  stage: stage.position,
+  applied: application.appliedAt,
+  // As people read it, not as it is stored.
+  source: sql`case ${application.source} ${sql.join(
+    Object.entries(applicationSources).map(
+      ([value, label]) => sql`when ${value} then ${label}`,
+    ),
+    sql` `,
+  )} end`,
+}
+
+/** One page of the applications that match a filter, newest first unless
+ * sorted otherwise. */
+export async function listApplications(
+  orgId: string,
+  {
+    page,
+    size = PAGE_SIZE,
+    sort,
+    ...conditions
+  }: ApplicationConditions & {
+    page: number
+    size?: number
+    sort?: ApplicationSort
+  },
+) {
+  const matches = matchingApplications(orgId, conditions)
+  const [counted] = await getDb()
+    .select({
+      total: count(),
+      // One person can apply to several jobs.
+      people: countDistinct(application.candidateId),
+    })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(stage, eq(stage.id, application.stageId))
+    .where(matches)
+  const { total, people } = counted!
+  // The last page can disappear while someone is looking at it.
+  const pages = Math.max(1, Math.ceil(total / size))
+  const current = Math.min(page, pages)
+  const column = sort && sortColumns[sort.by]
+  const rows = await selectApplications(
+    matches,
+    column ? [sort.dir === 'asc' ? asc(column) : desc(column)] : [],
+  )
+    .limit(size)
+    .offset((current - 1) * size)
+  return { rows, total, people, page: current, pages }
+}
+
+const selectApplications = (condition: SQL | undefined, first: SQL[] = []) =>
+  getDb()
+    .select({
+      id: application.id,
+      candidateId: candidate.id,
+      fullName: candidate.fullName,
+      email: candidate.email,
+      jobTitle: job.title,
+      stage: stage.name,
+      stageKind: stage.kind,
+      stagePosition: stage.position,
+      status: application.status,
+      source: application.source,
+      appliedAt: application.appliedAt,
+      resumeFileId: application.resumeFileId,
+    })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(stage, eq(stage.id, application.stageId))
+    .innerJoin(job, eq(job.id, application.jobId))
+    .where(condition)
+    // Ties in the newest first, and pages that never share a row.
+    .orderBy(...first, desc(application.appliedAt), asc(application.id))
+
+/** The jobs and stages to filter by. */
+export function listJobStages(orgId: string) {
+  return getDb()
+    .select({
+      id: job.id,
+      title: job.title,
+      status: job.status,
+      stages: sql<
+        string[]
+      >`array_agg(${stage.name} order by ${stage.position})`,
+    })
+    .from(job)
+    .innerJoin(stage, eq(stage.jobId, job.id))
+    .where(eq(job.organizationId, orgId))
+    .groupBy(job.id)
+    .orderBy(asc(job.title), asc(job.id))
+}
+
+export async function findCandidate(orgId: string, candidateId: string) {
+  const [person] = await getDb()
+    .select()
+    .from(candidate)
+    .where(
+      and(eq(candidate.id, candidateId), eq(candidate.organizationId, orgId)),
+    )
+  if (!person) return undefined
+  return {
+    ...person,
+    applications: await selectApplications(
+      and(
+        eq(application.organizationId, orgId),
+        eq(application.candidateId, candidateId),
+      ),
+    ),
+  }
+}
+
+export async function updateCandidate(
+  orgId: string,
+  candidateId: string,
+  input: z.output<typeof candidateSchema>,
+) {
+  await getDb().transaction(async (tx) => {
+    const others = await tx
+      .select({ id: candidate.id })
+      .from(candidate)
+      .where(
+        and(
+          eq(candidate.organizationId, orgId),
+          eq(sql`lower(${candidate.email})`, sql`lower(${input.email})`),
+        ),
+      )
+    if (others.some((other) => other.id !== candidateId)) {
+      throw new Error('Another candidate has this email address.')
+    }
+    const rows = await tx
+      .update(candidate)
+      .set(input)
+      .where(
+        and(eq(candidate.id, candidateId), eq(candidate.organizationId, orgId)),
+      )
+      .returning({ id: candidate.id })
+    if (rows.length === 0) throw new Error('This candidate does not exist.')
+  })
+}
+
+/** Everything the application page shows. */
+export async function findApplication(orgId: string, applicationId: string) {
+  const db = getDb()
+  const [found] = await db
+    .select({
+      id: application.id,
+      status: application.status,
+      rejectedReason: application.rejectedReason,
+      source: application.source,
+      coverLetter: application.coverLetter,
+      consentGivenAt: application.consentGivenAt,
+      appliedAt: application.appliedAt,
+      stageId: application.stageId,
+      job: { id: job.id, title: job.title },
+      candidate,
+      resume: {
+        id: file.id,
+        name: file.originalName,
+        mimeType: file.mimeType,
+      },
+    })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(job, eq(job.id, application.jobId))
+    .leftJoin(file, eq(file.id, application.resumeFileId))
+    .where(
+      and(
+        eq(application.id, applicationId),
+        eq(application.organizationId, orgId),
+      ),
+    )
+  if (!found) return undefined
+
+  const [stages, answers, notes, evaluations, timeline, emails] =
+    await Promise.all([
+      db
+        .select({ id: stage.id, name: stage.name, kind: stage.kind })
+        .from(stage)
+        .where(eq(stage.jobId, found.job.id))
+        .orderBy(asc(stage.position)),
+      db
+        .select({
+          id: jobQuestion.id,
+          question: jobQuestion.label,
+          value: applicationAnswer.value,
+        })
+        .from(applicationAnswer)
+        .innerJoin(
+          jobQuestion,
+          eq(jobQuestion.id, applicationAnswer.questionId),
+        )
+        .where(eq(applicationAnswer.applicationId, applicationId))
+        .orderBy(asc(jobQuestion.position)),
+      db
+        .select({
+          id: note.id,
+          authorId: note.authorId,
+          author: user.name,
+          body: note.body,
+          createdAt: note.createdAt,
+        })
+        .from(note)
+        .leftJoin(user, eq(user.id, note.authorId))
+        .where(eq(note.applicationId, applicationId))
+        .orderBy(desc(note.createdAt)),
+      db
+        .select({
+          id: evaluation.id,
+          authorId: evaluation.authorId,
+          author: user.name,
+          rating: evaluation.rating,
+          comment: evaluation.comment,
+        })
+        .from(evaluation)
+        .leftJoin(user, eq(user.id, evaluation.authorId))
+        .where(eq(evaluation.applicationId, applicationId))
+        .orderBy(asc(evaluation.createdAt)),
+      db
+        .select({
+          id: activity.id,
+          actor: user.name,
+          type: activity.type,
+          data: activity.data,
+          createdAt: activity.createdAt,
+        })
+        .from(activity)
+        .leftJoin(user, eq(user.id, activity.actorId))
+        .where(eq(activity.applicationId, applicationId))
+        .orderBy(desc(activity.createdAt)),
+      db
+        .select({
+          id: emailMessage.id,
+          sender: user.name,
+          subject: emailMessage.subject,
+          body: emailMessage.body,
+          status: emailMessage.status,
+          createdAt: emailMessage.createdAt,
+        })
+        .from(emailMessage)
+        .leftJoin(user, eq(user.id, emailMessage.sentBy))
+        .where(
+          and(
+            eq(emailMessage.applicationId, applicationId),
+            eq(emailMessage.toCandidate, true),
+          ),
+        )
+        .orderBy(desc(emailMessage.createdAt)),
+    ])
+  return { ...found, stages, answers, notes, evaluations, timeline, emails }
+}
+
+type Stage = Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>
+
+/** Reads applications for a change and makes other changes to them wait. */
+export async function lockApplications(tx: Tx, condition: SQL | undefined) {
+  const locked = await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(condition)
+    // Always in the same order, so two changes cannot block each other.
+    .orderBy(asc(application.id))
+    .for('update')
+  // Not in one query: Postgres would leave out applications that moved to
+  // another stage while this waited for the lock.
+  return tx
+    .select({
+      id: application.id,
+      organizationId: application.organizationId,
+      jobId: application.jobId,
+      status: application.status,
+      stage: { id: stage.id, name: stage.name, kind: stage.kind },
+    })
+    .from(application)
+    .innerJoin(stage, eq(stage.id, application.stageId))
+    .where(
+      inArray(
+        application.id,
+        locked.map((row) => row.id),
+      ),
+    )
+}
+
+type Locked = Awaited<ReturnType<typeof lockApplications>>
+
+/** Moves applications to a stage of their job and records it. */
+export async function moveApplications(
+  tx: Tx,
+  actorId: string,
+  rows: Locked,
+  { id, name, kind }: Stage,
+) {
+  if (rows.length === 0) return
+  const ids = rows.map((row) => row.id)
+  await tx
+    .update(application)
+    .set({ stageId: id })
+    .where(inArray(application.id, ids))
+  // Rejected and withdrawn people keep their status.
+  await tx
+    .update(application)
+    .set({ status: kind === 'hired' ? 'hired' : 'active' })
+    .where(
+      and(
+        inArray(application.id, ids),
+        inArray(application.status, ['active', 'hired']),
+      ),
+    )
+  await tx.insert(activity).values(
+    rows.map((row) => ({
+      organizationId: row.organizationId,
+      applicationId: row.id,
+      actorId,
+      type: 'moved' as const,
+      data: { from: row.stage, to: { id, name, kind } },
+    })),
+  )
+}
+
+export type ApplicationChange =
+  | { action: 'move'; stageId: string }
+  | {
+      action: 'reject'
+      reason: string | null
+      /** Sent to everyone who is rejected. */
+      email?: { subject: string; body: string }
+    }
+  | { action: 'withdraw' }
+  | { action: 'restore' }
+
+/**
+ * Changes one or more applications. Leaves out those that the change does not
+ * apply to, such as ones a teammate rejected first. Returns how many changed.
+ */
+export function changeApplications(
+  orgId: string,
+  actorId: string,
+  ids: string[],
+  change: ApplicationChange,
+): Promise<number> {
+  return getDb().transaction(async (tx) => {
+    const found = await lockApplications(
+      tx,
+      and(eq(application.organizationId, orgId), inArray(application.id, ids)),
+    )
+    if (found.length !== new Set(ids).size) {
+      throw new Error('This application does not exist.')
+    }
+    const isOpen = ({ status }: Locked[number]) =>
+      status === 'active' || status === 'hired'
+
+    if (change.action === 'move') {
+      const [target] = await tx
+        .select({
+          id: stage.id,
+          name: stage.name,
+          kind: stage.kind,
+          jobId: stage.jobId,
+        })
+        .from(stage)
+        .where(
+          and(eq(stage.id, change.stageId), eq(stage.organizationId, orgId)),
+        )
+      if (!target || found.some((row) => row.jobId !== target.jobId)) {
+        throw new Error('This stage does not exist. Reload the page.')
+      }
+      const rows = found.filter(
+        (row) => isOpen(row) && row.stage.id !== target.id,
+      )
+      await moveApplications(tx, actorId, rows, target)
+      return rows.length
+    }
+
+    const restoring = change.action === 'restore'
+    const rows = found.filter((row) => isOpen(row) !== restoring)
+    if (rows.length === 0) return 0
+    const reason = change.action === 'reject' ? change.reason : null
+    const [status, type] = (
+      {
+        reject: ['rejected', 'rejected'],
+        withdraw: ['withdrawn', 'withdrawn'],
+        restore: ['active', 'restored'],
+      } as const
+    )[change.action]
+    const update = (
+      changed: Locked,
+      values: Partial<typeof application.$inferInsert>,
+    ) =>
+      tx
+        .update(application)
+        .set(values)
+        .where(
+          inArray(
+            application.id,
+            changed.map((row) => row.id),
+          ),
+        )
+    await update(rows, { status, rejectedReason: reason })
+    if (restoring) {
+      const hired = rows.filter((row) => row.stage.kind === 'hired')
+      await update(hired, { status: 'hired' })
+    }
+    await tx.insert(activity).values(
+      rows.map((row) => ({
+        organizationId: orgId,
+        applicationId: row.id,
+        actorId,
+        type,
+        data: reason ? { reason } : {},
+      })),
+    )
+    if (change.action === 'reject' && change.email) {
+      const rejected = rows.map((row) => row.id)
+      await emailCandidates(tx, orgId, rejected, change.email, {
+        senderId: actorId,
+      })
+    }
+    return rows.length
+  })
+}
+
+/** A file of any organization this user belongs to. */
+export async function findFileForUser(userId: string, fileId: string) {
+  const [row] = await getDb()
+    .select({
+      storageKey: file.storageKey,
+      originalName: file.originalName,
+      mimeType: file.mimeType,
+    })
+    .from(file)
+    .innerJoin(member, eq(member.organizationId, file.organizationId))
+    .where(and(eq(file.id, fileId), eq(member.userId, userId)))
+  return row
+}

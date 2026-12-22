@@ -1,0 +1,206 @@
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import { applicationSources, applicationStatuses } from '#/lib/application.ts'
+import { csvLine } from '#/server/csv.ts'
+import type { CsvValue } from '#/server/csv.ts'
+import { matchingApplications } from '#/server/db/applications.ts'
+import type { ApplicationConditions } from '#/server/db/applications.ts'
+import { getDb } from '#/server/db/client.ts'
+import { listQuestions } from '#/server/db/jobs.ts'
+import {
+  activity,
+  application,
+  applicationAnswer,
+  candidate,
+  job,
+  stage,
+} from '#/server/db/schema.ts'
+
+// CSV files, made in pieces so that large ones need little memory. As
+// everywhere, `orgId` comes from the caller's verified membership.
+
+const BATCH = 500
+
+/** Reads all rows in batches. Each one starts after the last row before it. */
+async function* inBatches<T extends { id: string; position: string }>(
+  read: (after: T | undefined) => Promise<T[]>,
+) {
+  let last: T | undefined
+  do {
+    const rows = await read(last)
+    if (rows.length > 0) yield rows
+    last = rows.length === BATCH ? rows.at(-1) : undefined
+  } while (last)
+}
+
+/** Times as text, because a JavaScript date drops the microseconds. */
+const before = (time: SQL, id: SQL, row?: { position: string; id: string }) =>
+  row && sql`(${time}, ${id}) < (${row.position}::timestamptz, ${row.id}::uuid)`
+
+export async function* exportCandidates(
+  orgId: string,
+  filter: ApplicationConditions,
+) {
+  yield csvLine([
+    'Name',
+    'Email',
+    'Phone',
+    'Location',
+    'LinkedIn',
+    'Website',
+    'Applications',
+    'Added at (UTC)',
+  ])
+  const matching = getDb()
+    .select({ id: application.candidateId })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(stage, eq(stage.id, application.stageId))
+    .where(matchingApplications(orgId, filter))
+  const batches = inBatches<
+    typeof candidate.$inferSelect & { applications: number; position: string }
+  >(async (last) => {
+    const rows = await getDb()
+      .select({
+        candidate,
+        applications: count(application.id),
+        position: sql<string>`${candidate.createdAt}::text`,
+      })
+      .from(candidate)
+      .innerJoin(application, eq(application.candidateId, candidate.id))
+      .where(
+        and(
+          eq(candidate.organizationId, orgId),
+          inArray(candidate.id, matching),
+          before(sql`${candidate.createdAt}`, sql`${candidate.id}`, last),
+        ),
+      )
+      .groupBy(candidate.id)
+      .orderBy(desc(candidate.createdAt), desc(candidate.id))
+      .limit(BATCH)
+    return rows.map(({ candidate: person, ...rest }) => ({
+      ...person,
+      ...rest,
+    }))
+  })
+  for await (const rows of batches) {
+    yield rows
+      .map((row) =>
+        csvLine([
+          row.fullName,
+          row.email,
+          row.phone,
+          row.location,
+          row.linkedinUrl,
+          row.websiteUrl,
+          row.applications,
+          row.createdAt,
+        ]),
+      )
+      .join('')
+  }
+}
+
+/** When something last happened to an application, if it still holds. */
+const happenedAt = (
+  status: 'hired' | 'rejected',
+  type: 'moved' | 'rejected',
+  condition?: SQL,
+) =>
+  sql<Date | null>`case when ${application.status} = ${status} then (
+    select max(${activity.createdAt}) from ${activity}
+    where ${and(
+      eq(activity.applicationId, application.id),
+      eq(activity.type, type),
+      condition,
+    )}) end`.mapWith(activity.createdAt)
+
+/** The export of a single job also has a column for each of its questions. */
+export async function* exportApplications(
+  orgId: string,
+  filter: ApplicationConditions,
+) {
+  const questions = filter.jobId ? await listQuestions(orgId, filter.jobId) : []
+  yield csvLine([
+    'Name',
+    'Email',
+    'Job',
+    'Stage',
+    'Status',
+    'Rejection reason',
+    'Source',
+    'Applied at (UTC)',
+    'Hired at (UTC)',
+    'Rejected at (UTC)',
+    ...questions.map((question) => question.label),
+  ])
+  const batches = inBatches((last?: { id: string; position: string }) =>
+    getDb()
+      .select({
+        id: application.id,
+        position: sql<string>`${application.appliedAt}::text`,
+        fullName: candidate.fullName,
+        email: candidate.email,
+        job: job.title,
+        stage: stage.name,
+        status: application.status,
+        rejectedReason: application.rejectedReason,
+        source: application.source,
+        appliedAt: application.appliedAt,
+        hiredAt: happenedAt(
+          'hired',
+          'moved',
+          sql`${activity.data}->'to'->>'kind' = 'hired'`,
+        ),
+        rejectedAt: happenedAt('rejected', 'rejected'),
+      })
+      .from(application)
+      .innerJoin(candidate, eq(candidate.id, application.candidateId))
+      .innerJoin(stage, eq(stage.id, application.stageId))
+      .innerJoin(job, eq(job.id, application.jobId))
+      .where(
+        and(
+          matchingApplications(orgId, filter),
+          before(sql`${application.appliedAt}`, sql`${application.id}`, last),
+        ),
+      )
+      .orderBy(desc(application.appliedAt), desc(application.id))
+      .limit(BATCH),
+  )
+  for await (const rows of batches) {
+    const answers = new Map<string, string>()
+    if (questions.length > 0) {
+      const found = await getDb()
+        .select()
+        .from(applicationAnswer)
+        .where(
+          inArray(
+            applicationAnswer.applicationId,
+            rows.map((row) => row.id),
+          ),
+        )
+      for (const { applicationId, questionId, value } of found) {
+        answers.set(applicationId + questionId, value)
+      }
+    }
+    yield rows
+      .map((row) =>
+        csvLine([
+          row.fullName,
+          row.email,
+          row.job,
+          row.stage,
+          applicationStatuses[row.status],
+          row.rejectedReason,
+          applicationSources[row.source],
+          row.appliedAt,
+          row.hiredAt,
+          row.rejectedAt,
+          ...questions.map(
+            (question): CsvValue => answers.get(row.id + question.id) ?? null,
+          ),
+        ]),
+      )
+      .join('')
+  }
+}

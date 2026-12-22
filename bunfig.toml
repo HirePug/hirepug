@@ -1,0 +1,8 @@
+[install]
+exact = true
+# Skip packages published in the last 24 hours (supply-chain protection).
+minimumReleaseAge = 86400
+
+[run]
+# Run tools with a Node shebang (Vite, ESLint, ...) on Bun as well.
+bun = true

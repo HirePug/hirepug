@@ -1,0 +1,14 @@
+node_modules
+.git
+.github
+.env*
+.output
+uploads
+test
+.nitro
+.tanstack
+.DS_Store
+e2e
+docs
+test-results
+playwright-report

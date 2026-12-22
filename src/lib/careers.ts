@@ -1,0 +1,149 @@
+import { z } from 'zod'
+import type { JobInput } from '#/lib/jobs.ts'
+
+// What visitors and search engines see of a company and its jobs.
+
+// A filter such as "2024" arrives as a number.
+const filter = z.coerce.string().optional().catch(undefined)
+
+/** The filters in the address of a list of jobs. */
+export const filterSearch = z.object({ department: filter, location: filter })
+export type Filters = z.output<typeof filterSearch>
+
+/** Set after applying, to show the thank-you page. */
+export const appliedSearch = z.object({
+  applied: z.literal(true).optional().catch(undefined),
+})
+
+/** The options of the widget. public/embed.js passes them on. */
+export const embedSearch = filterSearch.extend({
+  open: z.literal('new-tab').optional().catch(undefined),
+  theme: z.literal('dark').optional().catch(undefined),
+})
+
+/** The HTML that a company pastes into its website. */
+export function embedSnippet(
+  scriptUrl: string,
+  options: { org: string } & z.output<typeof embedSearch>,
+): string {
+  const escape = (value: string) =>
+    value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const attributes = Object.entries(options)
+    .filter(([, value]) => value)
+    .map(([name, value]) => ` data-${name}="${escape(value)}"`)
+  return `<script src="${escape(scriptUrl)}"${attributes.join('')} async></script>`
+}
+
+/** Black or white, whichever is easier to read on this colour (WCAG). */
+export function textOn(hex: string): '#000000' | '#ffffff' {
+  const [r, g, b] = [1, 3, 5].map((start) => {
+    const value = parseInt(hex.slice(start, start + 2), 16) / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }) as [number, number, number]
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff'
+}
+
+/** The text of sanitised HTML, cut to a length that fits a search result. */
+export function summarize(html: string): string {
+  const text = html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > 160 ? `${text.slice(0, 157).trimEnd()}…` : text
+}
+
+/** Tags for search engines and link previews. */
+export function pageHead(page: {
+  title: string
+  description: string
+  url: string
+  siteName: string
+  image: string | null
+}) {
+  return {
+    meta: [
+      { title: page.title },
+      { name: 'description', content: page.description },
+      { property: 'og:type', content: 'website' },
+      { property: 'og:title', content: page.title },
+      { property: 'og:description', content: page.description },
+      { property: 'og:url', content: page.url },
+      { property: 'og:site_name', content: page.siteName },
+      ...(page.image ? [{ property: 'og:image', content: page.image }] : []),
+    ],
+    links: [{ rel: 'canonical', href: page.url }],
+  }
+}
+
+const employmentCodes = {
+  full_time: 'FULL_TIME',
+  part_time: 'PART_TIME',
+  contract: 'CONTRACTOR',
+  temporary: 'TEMPORARY',
+  internship: 'INTERN',
+} satisfies Record<JobInput['employmentType'], string>
+
+/** Structured data for job search, see https://schema.org/JobPosting. */
+export function jobPosting(
+  job: Omit<JobInput, 'department'> & { id: string; publishedAt: Date },
+  organization: {
+    name: string
+    website: string | null
+    logoUrl: string | null
+  },
+) {
+  const { location, salaryMin, salaryMax } = job
+  const remote = job.workplaceType === 'remote'
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'JobPosting',
+    title: job.title,
+    description: job.description,
+    identifier: {
+      '@type': 'PropertyValue',
+      name: organization.name,
+      value: job.id,
+    },
+    datePosted: job.publishedAt.toISOString(),
+    employmentType: employmentCodes[job.employmentType],
+    directApply: true,
+    hiringOrganization: {
+      '@type': 'Organization',
+      name: organization.name,
+      ...(organization.website && { sameAs: organization.website }),
+      ...(organization.logoUrl && { logo: organization.logoUrl }),
+    },
+    ...(remote && { jobLocationType: 'TELECOMMUTE' }),
+    // For a remote job, the location says where people may work from.
+    ...(location &&
+      (remote
+        ? {
+            applicantLocationRequirements: {
+              '@type': 'AdministrativeArea',
+              name: location,
+            },
+          }
+        : {
+            jobLocation: {
+              '@type': 'Place',
+              address: { '@type': 'PostalAddress', addressLocality: location },
+            },
+          })),
+    ...((salaryMin !== null || salaryMax !== null) && {
+      baseSalary: {
+        '@type': 'MonetaryAmount',
+        currency: job.salaryCurrency,
+        value: {
+          '@type': 'QuantitativeValue',
+          ...(salaryMin !== null && { minValue: salaryMin }),
+          ...(salaryMax !== null && { maxValue: salaryMax }),
+          unitText: job.salaryPeriod.toUpperCase(),
+        },
+      },
+    }),
+  }
+}

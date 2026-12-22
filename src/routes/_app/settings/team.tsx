@@ -1,0 +1,324 @@
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { ConfirmButton, CopyButton, useAction } from '#/components/actions.tsx'
+import {
+  Field,
+  FormError,
+  SubmitButton,
+  unwrap,
+  useForm,
+} from '#/components/form.tsx'
+import { Section } from '#/components/page.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { Label } from '#/components/ui/label.tsx'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#/components/ui/select.tsx'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '#/components/ui/table.tsx'
+import { authClient } from '#/lib/auth-client.ts'
+import { teamQuery } from '#/lib/functions/organization.ts'
+import { inviteSchema, roles } from '#/lib/schemas.ts'
+import type { Role } from '#/lib/schemas.ts'
+
+export const Route = createFileRoute('/_app/settings/team')({
+  loader: ({ context }) => context.queryClient.ensureQueryData(teamQuery),
+  head: () => ({ meta: [{ title: 'Team · HirePug' }] }),
+  component: TeamSettings,
+})
+
+const roleLabels: Record<string, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  member: 'Member',
+}
+const labelFor = (role: string | null) => roleLabels[role ?? ''] ?? role
+
+function TeamSettings() {
+  return (
+    <>
+      <InviteSection />
+      <MembersSection />
+      <InvitationsSection />
+    </>
+  )
+}
+
+function RoleSelect({
+  allowOwner,
+  ...props
+}: {
+  allowOwner: boolean
+  id?: string
+  name?: string
+  value?: string
+  defaultValue?: string
+  'aria-label'?: string
+  onValueChange?: (role: Role) => void
+}) {
+  const { id, 'aria-label': ariaLabel, onValueChange, ...select } = props
+  return (
+    <Select
+      {...select}
+      onValueChange={(value) => onValueChange?.(value as Role)}
+    >
+      <SelectTrigger id={id} aria-label={ariaLabel} className="w-32">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {roles
+          .filter((role) => allowOwner || role !== 'owner')
+          .map((role) => (
+            <SelectItem key={role} value={role}>
+              {roleLabels[role]}
+            </SelectItem>
+          ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+function InviteSection() {
+  const { data: team } = useSuspenseQuery(teamQuery)
+  const queryClient = useQueryClient()
+  const [formKey, setFormKey] = useState(0)
+  const { form, errors, formError, pending } = useForm(
+    inviteSchema,
+    async ({ email, role }) => {
+      await unwrap(
+        authClient.organization.inviteMember({
+          organizationId: team.orgId,
+          email,
+          role,
+        }),
+      )
+      await queryClient.invalidateQueries({ queryKey: teamQuery.queryKey })
+      toast.success(
+        team.emailIsSetUp
+          ? `Invitation sent to ${email}`
+          : 'Invitation created',
+      )
+      setFormKey((key) => key + 1)
+    },
+  )
+
+  return (
+    <Section
+      title="Invite a teammate"
+      description="Members work on jobs and candidates. Admins also manage the team and settings."
+    >
+      <form
+        key={formKey}
+        {...form}
+        className="flex flex-wrap items-start gap-3"
+      >
+        <div className="min-w-60 flex-1">
+          <Field
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="off"
+            error={errors.email}
+          />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="role">Role</Label>
+          <RoleSelect
+            id="role"
+            name="role"
+            defaultValue="member"
+            allowOwner={team.viewerRole === 'owner'}
+          />
+        </div>
+        <SubmitButton pending={pending} className="mt-5.5">
+          Send invitation
+        </SubmitButton>
+      </form>
+      <FormError>{formError}</FormError>
+    </Section>
+  )
+}
+
+function MembersSection() {
+  const { data: team } = useSuspenseQuery(teamQuery)
+  const run = useAction(teamQuery.queryKey)
+  const viewerIsOwner = team.viewerRole === 'owner'
+
+  return (
+    <Section title="Members">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Name</TableHead>
+            <TableHead>Role</TableHead>
+            <TableHead>
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {team.members.map((member) => {
+            const isViewer = member.userId === team.viewerId
+            const editable =
+              !isViewer && (viewerIsOwner || member.role !== 'owner')
+            return (
+              <TableRow key={member.id}>
+                <TableCell>
+                  <div className="font-semibold">
+                    {member.name}
+                    {isViewer && ' (you)'}
+                  </div>
+                  <div className="text-muted-foreground">{member.email}</div>
+                </TableCell>
+                <TableCell>
+                  {editable ? (
+                    <RoleSelect
+                      aria-label={`Role of ${member.name}`}
+                      value={member.role}
+                      allowOwner={viewerIsOwner}
+                      onValueChange={(role) =>
+                        run(
+                          () =>
+                            unwrap(
+                              authClient.organization.updateMemberRole({
+                                organizationId: team.orgId,
+                                memberId: member.id,
+                                role,
+                              }),
+                            ),
+                          `${member.name} is now ${labelFor(role)}`,
+                        )
+                      }
+                    />
+                  ) : (
+                    labelFor(member.role)
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  {editable && (
+                    <ConfirmButton
+                      label="Remove"
+                      ariaLabel={`Remove ${member.name}`}
+                      title={`Remove ${member.name}?`}
+                      description="They lose access right away. Their notes and activity stay."
+                      onConfirm={() =>
+                        run(
+                          () =>
+                            unwrap(
+                              authClient.organization.removeMember({
+                                organizationId: team.orgId,
+                                memberIdOrEmail: member.id,
+                              }),
+                            ),
+                          `${member.name} was removed`,
+                        )
+                      }
+                    />
+                  )}
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </Section>
+  )
+}
+
+function InvitationsSection() {
+  const { data: team } = useSuspenseQuery(teamQuery)
+  const run = useAction(teamQuery.queryKey)
+  if (team.invitations.length === 0) return null
+
+  const revoke = (invitationId: string) =>
+    unwrap(authClient.organization.cancelInvitation({ invitationId }))
+
+  return (
+    <Section
+      title="Pending invitations"
+      description={
+        team.emailIsSetUp
+          ? undefined
+          : 'This instance does not send email yet. Copy each link and share it yourself.'
+      }
+    >
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Email</TableHead>
+            <TableHead>Role</TableHead>
+            <TableHead>
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {team.invitations.map(({ id, email, role, expired, url }) => (
+            <TableRow key={id}>
+              <TableCell className="font-semibold">
+                {email} {expired && <Badge variant="secondary">Expired</Badge>}
+              </TableCell>
+              <TableCell>{labelFor(role)}</TableCell>
+              <TableCell className="text-right">
+                {!expired && (
+                  <CopyButton
+                    text={url}
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Copy invitation link for ${email}`}
+                  />
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Resend invitation to ${email}`}
+                  onClick={() =>
+                    run(
+                      async () => {
+                        // Better Auth only extends invitations that still work.
+                        if (expired) await revoke(id)
+                        await unwrap(
+                          authClient.organization.inviteMember({
+                            organizationId: team.orgId,
+                            email,
+                            role: role as Role,
+                            resend: true,
+                          }),
+                        )
+                      },
+                      team.emailIsSetUp
+                        ? `Invitation sent to ${email}`
+                        : 'Invitation renewed',
+                    )
+                  }
+                >
+                  Resend
+                </Button>
+                <ConfirmButton
+                  label="Revoke"
+                  ariaLabel={`Revoke invitation for ${email}`}
+                  title={`Revoke the invitation for ${email}?`}
+                  description="The link in their email stops working."
+                  onConfirm={() => run(() => revoke(id), 'Invitation revoked')}
+                />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Section>
+  )
+}

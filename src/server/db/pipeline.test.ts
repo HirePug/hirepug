@@ -1,0 +1,438 @@
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
+import * as applications from '#/server/db/applications.ts'
+import { getDb } from '#/server/db/client.ts'
+import * as feedback from '#/server/db/feedback.ts'
+import * as jobs from '#/server/db/jobs.ts'
+import {
+  activity,
+  application,
+  interview,
+  member,
+  note,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+import { seedLarge } from '#/server/db/seed.ts'
+
+// What the team does with applications after they arrive.
+
+let ada: string
+let bob: string
+let spy: string
+let orgA: string
+let orgB: string
+let jobId: string
+let stages: Awaited<ReturnType<typeof jobs.listStages>>
+
+const everything = { q: '', stage: '', status: '', page: 1 } as const
+
+async function createUser(name: string, orgId: string) {
+  const [row] = await getDb()
+    .insert(user)
+    .values({ name, email: `${name}@x.com` })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId: row!.id, organizationId: orgId })
+  return row!.id
+}
+
+async function createOrg(slug: string) {
+  const [row] = await getDb()
+    .insert(organization)
+    .values({ name: slug, slug })
+    .returning()
+  return row!.id
+}
+
+const apply = (name: string, job = jobId, actorId?: string) =>
+  applications.createApplication(orgA, job, {
+    fullName: name,
+    email: `${name.toLowerCase().replaceAll(' ', '.')}@example.com`,
+    phone: null,
+    linkedinUrl: null,
+    coverLetter: null,
+    source: actorId ? 'referral' : 'careers_page',
+    consentGivenAt: actorId ? null : new Date(),
+    actorId,
+    resume: null,
+    answers: [],
+  })
+
+const find = async (id: string) =>
+  (await applications.findApplication(orgA, id))!
+const change = (ids: string[], what: applications.ApplicationChange) =>
+  applications.changeApplications(orgA, ada, ids, what)
+const stage = (name: string) => stages.find((row) => row.name === name)!.id
+
+const meeting = {
+  date: '2099-01-02',
+  time: '10:00',
+  timeZone: 'Asia/Kolkata',
+  durationMinutes: 45,
+  locationOrLink: '',
+  notes: '',
+  sendEmail: false,
+}
+
+beforeEach(async () => {
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  orgA = await createOrg('a')
+  orgB = await createOrg('b')
+  ada = await createUser('Ada', orgA)
+  bob = await createUser('Bob', orgA)
+  spy = await createUser('Spy', orgB)
+  jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Engineer' })
+  stages = await jobs.listStages(orgA, jobId)
+})
+
+describe('changeApplications', () => {
+  it('moves, hires and records who did it', async () => {
+    const id = await apply('Grace')
+    await change([id], { action: 'move', stageId: stage('Offer') })
+    expect(await find(id)).toMatchObject({
+      status: 'active',
+      stageId: stage('Offer'),
+    })
+    await change([id], { action: 'move', stageId: stage('Hired') })
+    expect((await find(id)).status).toBe('hired')
+    // Moving there again changes nothing.
+    expect(
+      await change([id], { action: 'move', stageId: stage('Hired') }),
+    ).toBe(0)
+    await change([id], { action: 'move', stageId: stage('Interview') })
+    const { status, timeline } = await find(id)
+    expect(status).toBe('active')
+    expect(
+      timeline.map(({ type, actor, data }) => [type, actor, data.to?.name]),
+    ).toEqual([
+      ['moved', 'Ada', 'Interview'],
+      ['moved', 'Ada', 'Hired'],
+      ['moved', 'Ada', 'Offer'],
+      ['applied', null, undefined],
+    ])
+  })
+
+  it('rejects and restores, back to hired when they were', async () => {
+    const id = await apply('Grace')
+    await change([id], { action: 'move', stageId: stage('Hired') })
+    await change([id], { action: 'reject', reason: 'Other: changed her mind' })
+    expect(await find(id)).toMatchObject({
+      status: 'rejected',
+      rejectedReason: 'Other: changed her mind',
+    })
+    // Not twice, and not while rejected.
+    expect(await change([id], { action: 'withdraw' })).toBe(0)
+    expect(
+      await change([id], { action: 'move', stageId: stage('Applied') }),
+    ).toBe(0)
+    await change([id], { action: 'restore' })
+    expect(await find(id)).toMatchObject({
+      status: 'hired',
+      rejectedReason: null,
+    })
+  })
+
+  it('changes several at once and skips those it does not apply to', async () => {
+    const ids = [await apply('A'), await apply('B'), await apply('C')]
+    await change([ids[0]!], { action: 'withdraw' })
+    expect(await change(ids, { action: 'reject', reason: null })).toBe(2)
+    expect((await find(ids[0]!)).status).toBe('withdrawn')
+    expect((await applications.listPipeline(orgA, jobId)).length).toBe(0)
+  })
+
+  it('makes simultaneous changes wait for each other', async () => {
+    const id = await apply('Grace')
+    // Several rounds, because not every pair really overlaps.
+    for (const names of [
+      ['Screening', 'Interview'],
+      ['Offer', 'Applied'],
+      ['Screening', 'Interview'],
+    ]) {
+      await Promise.all(
+        names.map((name) =>
+          change([id], { action: 'move', stageId: stage(name) }),
+        ),
+      )
+    }
+    const moves = (await find(id)).timeline.filter(
+      (entry) => entry.type === 'moved',
+    )
+    expect(moves).toHaveLength(6)
+  })
+
+  it('refuses a stage of another job', async () => {
+    const id = await apply('Grace')
+    const other = await jobs.createJob(orgA, ada, newJob)
+    const [foreign] = await jobs.listStages(orgA, other)
+    await expect(
+      change([id], { action: 'move', stageId: foreign!.id }),
+    ).rejects.toThrow('stage does not exist')
+  })
+})
+
+it('filters applications by name, email, stage, status and job', async () => {
+  const grace = await apply('Grace Hopper')
+  await apply('Alan_Turing')
+  const other = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  await apply('Grace Hopper', other)
+  await change([grace], { action: 'move', stageId: stage('Offer') })
+  await change([grace], { action: 'reject', reason: null })
+
+  const names = async (
+    filter: Partial<Parameters<typeof applications.listApplications>[1]>,
+  ) =>
+    (
+      await applications.listApplications(orgA, { ...everything, ...filter })
+    ).rows.map((row) => `${row.fullName}, ${row.jobTitle}`)
+  expect(await names({})).toHaveLength(3)
+  expect(await names({ q: 'HOPPER' })).toHaveLength(2)
+  expect(await names({ q: 'turing@example' })).toEqual([
+    'Alan_Turing, Engineer',
+  ])
+  // Not a placeholder for any character.
+  expect(await names({ q: 'e_H' })).toEqual([])
+  expect(await names({ status: 'rejected' })).toEqual([
+    'Grace Hopper, Engineer',
+  ])
+  expect(await names({ stage: 'Offer' })).toEqual(['Grace Hopper, Engineer'])
+  expect(await names({ jobId: other })).toEqual(['Grace Hopper, Cook'])
+})
+
+it('records who added a candidate, and refuses the same person twice', async () => {
+  const id = await apply('Grace', jobId, ada)
+  expect((await find(id)).timeline).toMatchObject([
+    { type: 'applied', actor: 'Ada', data: { source: 'referral' } },
+  ])
+  await expect(apply('Grace', jobId, ada)).rejects.toThrow(
+    'This candidate has already applied',
+  )
+})
+
+it('keeps what the team enters about a returning candidate', async () => {
+  const add = async (input: object) =>
+    applications.createApplication(
+      orgA,
+      await jobs.createJob(orgA, ada, newJob),
+      {
+        fullName: 'Marie',
+        email: 'marie@example.com',
+        phone: '111',
+        linkedinUrl: null,
+        coverLetter: null,
+        source: 'manual',
+        consentGivenAt: null,
+        resume: null,
+        answers: [],
+        ...input,
+      },
+    )
+  await add({})
+  const id = await add({
+    actorId: ada,
+    fullName: 'Marie Curie',
+    phone: null,
+    location: 'Paris',
+  })
+  expect((await find(id)).candidate).toMatchObject({
+    fullName: 'Marie Curie',
+    phone: '111',
+    location: 'Paris',
+  })
+})
+
+it('keeps email addresses of candidates apart', async () => {
+  const { candidate } = await find(await apply('Grace'))
+  await apply('Alan')
+  const details = {
+    fullName: 'Grace H',
+    email: 'GRACE@example.com',
+    phone: '1',
+    location: 'NYC',
+    linkedinUrl: null,
+    websiteUrl: null,
+  }
+  await applications.updateCandidate(orgA, candidate.id, details)
+  expect(await applications.findCandidate(orgA, candidate.id)).toMatchObject({
+    ...details,
+    applications: [{ jobTitle: 'Engineer' }],
+  })
+  await expect(
+    applications.updateCandidate(orgA, candidate.id, {
+      ...details,
+      email: 'Alan@example.com',
+    }),
+  ).rejects.toThrow('Another candidate')
+})
+
+it('people change only their own notes and evaluations', async () => {
+  const id = await apply('Grace')
+  await feedback.addNote(orgA, ada, id, 'Hello')
+  const noteId = (await find(id)).notes[0]!.id
+  await expect(feedback.updateNote(orgA, bob, noteId, 'x')).rejects.toThrow(
+    'your own',
+  )
+  await expect(feedback.deleteNote(orgA, bob, noteId)).rejects.toThrow(
+    'your own',
+  )
+  await feedback.updateNote(orgA, ada, noteId, 'Hello again')
+  expect((await find(id)).notes).toMatchObject([
+    { author: 'Ada', body: 'Hello again' },
+  ])
+  await feedback.deleteNote(orgA, ada, noteId)
+
+  await feedback.saveEvaluation(orgA, ada, id, { rating: 4, comment: 'Great' })
+  await feedback.saveEvaluation(orgA, bob, id, { rating: 1, comment: '' })
+  await feedback.saveEvaluation(orgA, bob, id, { rating: 2, comment: 'Hm' })
+  expect(await find(id)).toMatchObject({
+    notes: [],
+    evaluations: [
+      { author: 'Ada', rating: 4, comment: 'Great' },
+      { author: 'Bob', rating: 2, comment: 'Hm' },
+    ],
+  })
+})
+
+it('interviews are listed for their interviewers until they end', async () => {
+  const id = await apply('Grace')
+  const save = (input: object, interviewId?: string) =>
+    feedback.saveInterview(orgA, ada, id, interviewId, {
+      ...meeting,
+      interviewerIds: [bob],
+      ...input,
+    })
+  const upcoming = async (userId: string) =>
+    (await feedback.listUpcomingInterviews(orgA, userId)).map((row) =>
+      row.startsAt.toISOString(),
+    )
+
+  await expect(save({ interviewerIds: [bob, spy] })).rejects.toThrow(
+    'your team',
+  )
+  await expect(save({ interviewerIds: [] })).rejects.toThrow('your team')
+  await save({ date: '2020-01-02' })
+  await save({})
+  expect(await upcoming(bob)).toEqual(['2099-01-02T04:30:00.000Z'])
+  expect(await upcoming(ada)).toEqual([])
+
+  // Not while the candidate is rejected.
+  await change([id], { action: 'reject', reason: null })
+  expect(await upcoming(bob)).toEqual([])
+  await change([id], { action: 'restore' })
+  expect(await upcoming(bob)).toHaveLength(1)
+
+  const [latest] = await feedback.listInterviews(orgA, id)
+  await save({ interviewerIds: [ada, bob], time: '11:00' }, latest!.id)
+  expect(await upcoming(ada)).toEqual(['2099-01-02T05:30:00.000Z'])
+  expect((await feedback.listInterviews(orgA, id))[0]).toMatchObject({
+    interviewers: [{ name: 'Ada' }, { name: 'Bob' }],
+  })
+
+  await feedback.closeInterview(orgA, ada, id, latest!.id, 'canceled')
+  expect(await upcoming(bob)).toEqual([])
+  await expect(save({}, latest!.id)).rejects.toThrow('no longer scheduled')
+  expect((await find(id)).timeline.map((entry) => entry.type)).toEqual([
+    'interview_canceled',
+    'interview_changed',
+    'restored',
+    'rejected',
+    'interview_scheduled',
+    'interview_scheduled',
+    'applied',
+  ])
+  // One that started a moment ago is still going on.
+  await getDb()
+    .update(interview)
+    .set({
+      status: 'scheduled',
+      startsAt: new Date(Date.now() - 44 * 60_000),
+    })
+    .where(eq(interview.id, latest!.id))
+  expect(await upcoming(bob)).toHaveLength(1)
+})
+
+it('another organization cannot read or change any of it', async () => {
+  const id = await apply('Grace')
+  const { candidate, stageId } = await find(id)
+  await feedback.addNote(orgA, ada, id, 'Secret')
+  const input = { ...meeting, interviewerIds: [ada] }
+  await feedback.saveInterview(orgA, ada, id, undefined, input)
+  const noteId = (await find(id)).notes[0]!.id
+  const interviewId = (await feedback.listInterviews(orgA, id))[0]!.id
+  const snapshot = async () => [
+    await find(id),
+    await feedback.listInterviews(orgA, id),
+  ]
+  const before = await snapshot()
+
+  expect(await applications.findApplication(orgB, id)).toBeUndefined()
+  expect(await applications.findCandidate(orgB, candidate.id)).toBeUndefined()
+  expect(await applications.listPipeline(orgB, jobId)).toEqual([])
+  expect(await applications.listJobStages(orgB)).toEqual([])
+  expect(
+    (await applications.listApplications(orgB, { ...everything, jobId })).total,
+  ).toBe(0)
+  expect(await feedback.listInterviews(orgB, id)).toEqual([])
+  expect(await feedback.listUpcomingInterviews(orgB, ada)).toEqual([])
+
+  const spyInput = { ...meeting, interviewerIds: [spy] }
+  const attempts: (() => Promise<unknown>)[] = [
+    ...(
+      [
+        { action: 'move', stageId },
+        { action: 'reject', reason: null },
+        { action: 'withdraw' },
+        { action: 'restore' },
+      ] as const
+    ).map(
+      (what) => () => applications.changeApplications(orgB, spy, [id], what),
+    ),
+    () =>
+      applications.updateCandidate(orgB, candidate.id, {
+        ...candidate,
+        fullName: 'x',
+      }),
+    () => feedback.addNote(orgB, spy, id, 'x'),
+    () => feedback.updateNote(orgB, ada, noteId, 'x'),
+    () => feedback.deleteNote(orgB, ada, noteId),
+    () => feedback.saveEvaluation(orgB, spy, id, { rating: 1, comment: '' }),
+    () => feedback.saveInterview(orgB, spy, id, undefined, spyInput),
+    () => feedback.saveInterview(orgB, spy, id, interviewId, spyInput),
+    () => feedback.closeInterview(orgB, spy, id, interviewId, 'canceled'),
+  ]
+  for (const attempt of attempts) {
+    await expect(attempt(), attempt.toString()).rejects.toThrow()
+  }
+  expect(await snapshot()).toEqual(before)
+})
+
+it('deleting an organization removes everything about its candidates', async () => {
+  const id = await apply('Grace')
+  await feedback.addNote(orgA, ada, id, 'x')
+  await feedback.saveEvaluation(orgA, ada, id, { rating: 1, comment: '' })
+  await feedback.saveInterview(orgA, ada, id, undefined, {
+    ...meeting,
+    interviewerIds: [ada],
+  })
+  await getDb().delete(organization).where(eq(organization.id, orgA))
+  for (const table of [application, activity, note, interview]) {
+    expect(await getDb().select().from(table)).toEqual([])
+  }
+})
+
+it('searches 5,000 applications in under 300 ms', async () => {
+  const demo = await seedLarge()
+  const start = performance.now()
+  const found = await applications.listApplications(demo, {
+    ...everything,
+    q: 'candidate-49',
+    page: 99,
+  })
+  expect(performance.now() - start).toBeLessThan(300)
+  // 49, 490 to 499 and 4900 to 4999, with the last page instead of the 99th.
+  expect(found).toMatchObject({ total: 111, page: 3, pages: 3 })
+  expect(found.rows).toHaveLength(11)
+}, 30_000)

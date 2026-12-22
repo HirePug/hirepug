@@ -1,0 +1,111 @@
+import { useQueryClient } from '@tanstack/react-query'
+import type { QueryKey } from '@tanstack/react-query'
+import type { ComponentProps, ReactNode } from 'react'
+import { toast } from 'sonner'
+import { errorMessage } from '#/components/form.tsx'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '#/components/ui/alert-dialog.tsx'
+import { Button } from '#/components/ui/button.tsx'
+
+/**
+ * Runs a change, then reloads the affected data and reports the outcome.
+ * Returns whether it worked.
+ */
+export function useAction(queryKey: QueryKey) {
+  const queryClient = useQueryClient()
+  // Reload first, so the message never appears next to outdated data.
+  const reload = () => queryClient.invalidateQueries({ queryKey })
+  return async <T,>(
+    change: () => Promise<T>,
+    message: string | ((result: T) => string),
+  ) => {
+    try {
+      const result = await change()
+      await reload()
+      toast.success(typeof message === 'string' ? message : message(result))
+      return true
+    } catch (error) {
+      await reload()
+      toast.error(errorMessage(error))
+      return false
+    }
+  }
+}
+
+export function ConfirmButton({
+  label,
+  ariaLabel,
+  title,
+  description,
+  children,
+  onConfirm,
+}: {
+  label: string
+  ariaLabel: string
+  title: string
+  description: string
+  children?: ReactNode
+  onConfirm: () => void
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="px-3.5 text-muted-foreground"
+          aria-label={ariaLabel}
+        >
+          {label}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {children}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            {label}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+export function CopyButton({
+  text,
+  what = 'link',
+  ...button
+}: ComponentProps<typeof Button> & { text: string; what?: string }) {
+  async function copy() {
+    // Browsers only allow copying for us over HTTPS.
+    if (!window.isSecureContext) {
+      window.prompt(`Copy this ${what}:`, text)
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`Copied the ${what}`)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+  return (
+    <Button {...button} onClick={copy}>
+      Copy {what}
+    </Button>
+  )
+}

@@ -1,0 +1,57 @@
+import { QueryClient } from '@tanstack/react-query'
+import { createRouter } from '@tanstack/react-router'
+import type { LocationRewrite } from '@tanstack/react-router'
+import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
+import { createIsomorphicFn } from '@tanstack/react-start'
+import { getRequestUrl } from '@tanstack/react-start/server'
+import { isCareersHost } from '#/server/careers-url.ts'
+import { routeTree } from './routeTree.gen'
+
+const onCareersHost = createIsomorphicFn()
+  .server(() => isCareersHost(getRequestUrl()))
+  // Set by the root route.
+  .client(() => document.documentElement.hasAttribute('data-careers-host'))
+
+/** Marks the scripts that HirePug adds to a page itself, see server.ts. */
+const scriptNonce = createIsomorphicFn().server(() => ({
+  nonce: crypto.randomUUID(),
+}))
+
+/**
+ * On the separate careers hostname, /acme is the page /jobs/acme. Because every
+ * path gets the prefix, nothing else of the app can be reached there.
+ */
+const careersRewrite: LocationRewrite = {
+  input: ({ url }) => {
+    // Careers pages show logos.
+    if (!url.pathname.startsWith('/api/logo/')) {
+      url.pathname = `/jobs${url.pathname}`
+    }
+    return url
+  },
+  output: ({ url }) => {
+    url.pathname = url.pathname.replace(/^\/jobs(?=\/)/, '')
+    return url
+  },
+}
+
+export function getRouter() {
+  const queryClient = new QueryClient()
+  const router = createRouter({
+    routeTree,
+    context: { queryClient },
+    rewrite: onCareersHost() ? careersRewrite : undefined,
+    ssr: scriptNonce(),
+    scrollRestoration: true,
+    defaultPreload: 'intent',
+    defaultPreloadStaleTime: 0,
+  })
+  setupRouterSsrQueryIntegration({ router, queryClient })
+  return router
+}
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: ReturnType<typeof getRouter>
+  }
+}

@@ -1,0 +1,288 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { FrameLocator, Page } from '@playwright/test'
+import {
+  createDraft,
+  expect,
+  newVisitor,
+  publishJob,
+  signUpWithCompany,
+  test,
+  uniqueEmail,
+  closeJob,
+} from './fixtures.ts'
+
+/** Serves one page of a company's own website, on another origin. */
+async function website(body: string) {
+  const server = createServer((_, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
+    response.end(
+      `<!doctype html><title>Company website</title><body>${body}</body>`,
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    [Symbol.dispose]: () => void server.close(),
+  }
+}
+
+const widget = (page: Page) => page.frameLocator('iframe[title="Open jobs"]')
+
+/** The iframe is exactly as tall as its content, so nothing scrolls inside. */
+async function expectToFit(frame: FrameLocator) {
+  await expect
+    .poll(() =>
+      frame.locator('[data-embed]').evaluate((element) => ({
+        // The last pixel may be rounded up.
+        fits:
+          Math.abs(element.getBoundingClientRect().height - innerHeight) < 2,
+        scrolls: document.documentElement.scrollHeight > innerHeight,
+      })),
+    )
+    .toEqual({ fits: true, scrolls: false })
+}
+
+const script = (baseURL: string | undefined, attributes: string) =>
+  `<script src="${baseURL}/embed.js?v=1" ${attributes} async></script>`
+
+test('a company website shows jobs and takes applications', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Window Shop')
+  await createDraft(page, 'Glazier', 'Fit windows')
+  await page.getByRole('textbox', { name: 'Description' }).click()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.getByRole('button', { name: 'Link', exact: true }).click()
+  await page.getByLabel('Address').fill(`${baseURL}/sign-in`)
+  await page.getByRole('button', { name: 'Save link' }).click()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Changes saved')).toBeVisible()
+  await page.getByRole('button', { name: 'Publish' }).click()
+  await expect(page.getByText('Job published')).toBeVisible()
+  using site = await website(
+    `<div style="height: 1500px">Our story</div>${script(baseURL, 'data-org="window-shop"')}`,
+  )
+  const visitor = await newVisitor(browser)
+  await visitor.goto(site.url)
+  const frame = widget(visitor)
+  await expect(frame.getByRole('link', { name: 'Powered by' })).toBeVisible()
+  await expectToFit(frame)
+
+  await frame.getByRole('link', { name: /Glazier/ }).click()
+  await expect(frame.getByText('Fit windows')).toBeVisible()
+  await expectToFit(frame)
+
+  // The first problem is far above the button, and scrolls into view.
+  const button = frame.getByRole('button', { name: 'Send application' })
+  await button.click()
+  await expect(frame.getByText('Enter your name.')).toBeInViewport()
+  await expect(frame.getByLabel('Full name')).toBeFocused()
+  await expectToFit(frame)
+
+  const email = uniqueEmail('embedded')
+  await frame.getByLabel('Full name').fill('Wendy Window')
+
+  // Most websites refuse to open inside an iframe, so links must leave it.
+  const popup = visitor.waitForEvent('popup')
+  await frame.getByRole('link', { name: 'Fit windows' }).click()
+  await (await popup).close()
+  await expect(frame.getByLabel('Full name')).toHaveValue('Wendy Window')
+
+  // Only the widget itself may resize its iframe.
+  await visitor.evaluate(() => {
+    window.postMessage({ type: 'hirepug', height: 9999 }, '*')
+  })
+  await expectToFit(frame)
+  await frame.getByLabel('Email').fill(email)
+  await frame.getByLabel(/Resume/).setInputFiles({
+    name: 'cv.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.7'),
+  })
+  await frame.getByRole('checkbox').check()
+  await visitor.waitForTimeout(3000)
+  await button.click()
+  await expect(
+    frame.getByRole('heading', { name: 'Thank you for applying' }),
+  ).toBeInViewport()
+  // Email may not be set up, so the page must not promise one.
+  await expect(frame.getByText(/confirmation|sent you/)).toHaveCount(0)
+  await expectToFit(frame)
+  expect(visitor.url()).toBe(site.url)
+  await frame.getByRole('link', { name: 'Back to all jobs' }).click()
+  await expect(frame.getByRole('link', { name: /Glazier/ })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Applicants' }).click()
+  await page.getByRole('button', { name: 'Table' }).click()
+  await expect(page.getByRole('row', { name: email })).toContainText('Widget')
+
+  // A closed job disappears.
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await frame.getByRole('link', { name: /Glazier/ }).click()
+  await expect(frame.getByText('This job is no longer open')).toBeVisible()
+  await frame.getByRole('link', { name: 'Back to all jobs' }).click()
+  await expect(frame.getByText('No open jobs right now')).toBeVisible()
+})
+
+test('the options choose the place, the jobs, the theme and the tab', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Many Options')
+  for (const [title, department] of [
+    ['Cook', 'R&D'],
+    ['Waiter', 'Service'],
+  ] as const) {
+    await createDraft(page, title, 'Text')
+    await page.getByLabel('Department').fill(department)
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Publish' }).click()
+    await expect(page.getByText('Job published')).toBeVisible()
+  }
+
+  // Choosing the options in the settings gives the code to paste.
+  await page.goto('/settings/careers')
+  await page.getByRole('button', { name: 'Dark' }).click()
+  const opens = page.getByRole('group', { name: 'Where a job opens' })
+  // Saved at once: widgets already on websites follow it too.
+  await opens.getByRole('button', { name: 'Careers page' }).click()
+  await expect(
+    page.getByText(/Jobs now open on your careers page/),
+  ).toBeVisible()
+  await page.getByLabel('Show this department first').selectOption('R&D')
+  const preview = page.getByRole('region', { name: 'Jobs in the preview' })
+  await expect(preview.getByText('Cook')).toBeVisible()
+  await expect(preview.getByText('Waiter')).toHaveCount(0)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copy code' }).click()
+  await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
+  const snippet = await page.evaluate(() => navigator.clipboard.readText())
+
+  using site = await website(
+    `${snippet.replace(' async', ' data-target="#jobs" async')}<h1>Work here</h1><div id="jobs"></div>`,
+  )
+  const visitor = await newVisitor(browser)
+  await visitor.goto(site.url)
+  await expect(visitor.locator('#jobs iframe')).toHaveCount(1)
+  const frame = widget(visitor)
+  const job = frame.getByRole('link', { name: /Cook/ })
+  await expect(job).toBeVisible()
+  await expect(frame.getByText('Waiter')).toHaveCount(0)
+  await expect(job).toHaveCSS('color', 'rgb(242, 244, 246)')
+  const tab = visitor.waitForEvent('popup')
+  await job.click()
+  await expect(await tab).toHaveURL(`${baseURL}/jobs/many-options/cook`)
+  await expect(frame.getByRole('link', { name: /Cook/ })).toBeVisible()
+
+  // Options and filters survive opening a job and coming back.
+  await opens.getByRole('button', { name: 'In the widget' }).click()
+  await expect(page.getByText(/Jobs now open in the widget/)).toBeVisible()
+  using inline = await website(
+    script(baseURL, 'data-org="many-options" data-department="Service"'),
+  )
+  await visitor.goto(inline.url)
+  await frame.getByRole('link', { name: /Waiter/ }).click()
+  await frame.getByRole('link', { name: 'Back to all jobs' }).click()
+  await expect(frame.getByLabel('Department')).toHaveValue('Service')
+  await frame.getByLabel('Department').selectOption('')
+  await expect(frame.getByRole('link', { name: /Cook/ })).toBeVisible()
+})
+
+test('only the widget can be framed, and it never shows drafts', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Frame Shop')
+  const address = await publishJob(page, 'Framer')
+  const headers = async (path: string) =>
+    (await page.request.get(path, { maxRedirects: 0 })).headers()
+
+  for (const path of ['/embed/frame-shop', '/embed/frame-shop/framer']) {
+    const found = await headers(path)
+    expect(found['content-security-policy'], path).toMatch(
+      /(^|; )frame-ancestors \*$/,
+    )
+    expect(found['x-frame-options'], path).toBeUndefined()
+  }
+  for (const path of [
+    '/',
+    '/dashboard/jobs',
+    '/sign-in',
+    '/jobs/frame-shop',
+    address,
+    '/api/health',
+    '/nothing',
+  ]) {
+    const found = await headers(path)
+    expect(found['content-security-policy'], path).toMatch(
+      /(^|; )frame-ancestors 'none'$/,
+    )
+    expect(found['x-frame-options'], path).toBe('DENY')
+  }
+
+  const html = await (await page.request.get('/embed/frame-shop/framer')).text()
+  expect(html).toContain('<meta name="robots" content="noindex"')
+  expect(html).toContain(`<link rel="canonical" href="${address}"`)
+  expect(html.match(/rel="canonical"/g)).toHaveLength(1)
+
+  // Even the team sees only open jobs here: the session is not read.
+  await createDraft(page, 'Secret', 'Draft')
+  const id = page.url().split('/').at(-2)!
+  expect((await page.goto(`/jobs/frame-shop/${id}`))?.status()).toBe(200)
+  expect((await page.goto(`/embed/frame-shop/${id}`))?.status()).toBe(404)
+
+  // A website that tries to frame a hosted page gets nothing.
+  using site = await website(`<iframe src="${address}"></iframe>`)
+  const visitor = await newVisitor(browser)
+  await visitor.goto(site.url)
+  await expect(visitor.frameLocator('iframe').getByText('Framer')).toHaveCount(
+    0,
+  )
+})
+
+test('the script and the job feed are public and cached', async ({
+  page,
+  request,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Feed Me')
+  const address = await publishJob(page, 'Feeder')
+
+  const embed = await request.get('/embed.js?v=1')
+  expect(embed.headers()['content-type']).toContain('javascript')
+  expect(embed.headers()['cache-control']).toBe('public, max-age=604800')
+  expect((await embed.body()).byteLength).toBeLessThan(5 * 1024)
+
+  const feed = await request.get('/api/public/feed-me/jobs.json')
+  expect(feed.headers()['access-control-allow-origin']).toBe('*')
+  expect(feed.headers()['cache-control']).toBe('public, max-age=300')
+  expect(await feed.json()).toEqual({
+    jobs: [
+      {
+        title: 'Feeder',
+        department: '',
+        location: '',
+        workplaceType: 'onsite',
+        employmentType: 'full_time',
+        publishedAt: expect.stringMatching(/^\d{4}-/) as unknown,
+        url: address,
+      },
+    ],
+  })
+  expect((await request.post('/api/public/feed-me/jobs.json')).status()).toBe(
+    405,
+  )
+  expect((await request.get('/api/public/nobody/jobs.json')).status()).toBe(404)
+
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  expect(
+    await (await request.get('/api/public/feed-me/jobs.json')).json(),
+  ).toEqual({ jobs: [] })
+})

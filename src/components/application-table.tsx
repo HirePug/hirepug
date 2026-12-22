@@ -1,0 +1,476 @@
+import { Link } from '@tanstack/react-router'
+import { cn } from 'cn'
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { useAction } from '#/components/actions.tsx'
+import { ExportMenu } from '#/components/export-menu.tsx'
+import { nativeSelectClass } from '#/components/form.tsx'
+import { Initials } from '#/components/initials.tsx'
+import { EmptyState, Pages } from '#/components/page.tsx'
+import { RejectDialog } from '#/components/reject-dialog.tsx'
+import { SearchBox } from '#/components/search-box.tsx'
+import { StageDot } from '#/components/stage-dot.tsx'
+import { formatAgo, formatDate } from '#/components/time.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '#/components/ui/dropdown-menu.tsx'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '#/components/ui/table.tsx'
+import {
+  PAGE_SIZE,
+  applicationSources,
+  applicationStatuses,
+} from '#/lib/application.ts'
+import type { ApplicationFilter, ApplicationStatus } from '#/lib/application.ts'
+import type { ApplicationSort } from '#/lib/application-sort.ts'
+import { changeApplications } from '#/lib/functions/applications.ts'
+import type {
+  ApplicationChange,
+  listApplications,
+} from '#/lib/functions/applications.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
+
+type Result = Awaited<ReturnType<typeof listApplications>>
+type Row = Result['rows'][number]
+
+/** A grey pill for applications that ended, a blue one for active ones. */
+export function StatusBadge({ status }: { status: ApplicationStatus }) {
+  return (
+    <span
+      className={cn(
+        'rounded-xl px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap',
+        status === 'active' ? 'bg-tint-strong text-link' : 'bg-[#E9EDF1]',
+      )}
+    >
+      {applicationStatuses[status]}
+    </span>
+  )
+}
+
+/** A filter menu that looks like a pill, blue while it filters. */
+export function FilterSelect({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  children: ReactNode
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className={cn(
+        nativeSelectClass,
+        'max-w-full rounded-full',
+        value && 'bg-tint-strong',
+      )}
+    >
+      {children}
+    </select>
+  )
+}
+
+/** The search, the stage and the status, with more filters in between. */
+export function ApplicationFilters({
+  filter,
+  onFilter,
+  stageNames,
+  onClear,
+  children,
+}: {
+  filter: ApplicationFilter
+  onFilter: (changes: Partial<ApplicationFilter>) => void
+  stageNames: string[]
+  /** Shows "Clear filters". */
+  onClear?: () => void
+  children?: ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <SearchBox
+        label="Search by name or email"
+        value={filter.q}
+        onSearch={(q) => onFilter({ q, page: 1 })}
+      />
+      {children}
+      <FilterSelect
+        label="Stage"
+        value={filter.stage}
+        onChange={(stage) => onFilter({ stage, page: 1 })}
+      >
+        <option value="">All stages</option>
+        {stageNames.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </FilterSelect>
+      <FilterSelect
+        label="Status"
+        value={filter.status}
+        onChange={(status) =>
+          onFilter({ status: status as ApplicationFilter['status'], page: 1 })
+        }
+      >
+        <option value="">All statuses</option>
+        {Object.entries(applicationStatuses).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </FilterSelect>
+      {onClear && (
+        <Button variant="link" className="px-2" onClick={onClear}>
+          Clear filters
+        </Button>
+      )}
+    </div>
+  )
+}
+
+const columns = {
+  name: 'Name',
+  job: 'Job',
+  stage: 'Stage',
+  applied: 'Applied',
+  source: 'Source',
+}
+
+/** The rows of applications, of all jobs (with a Job column) or of one. */
+export function ApplicationRows({
+  rows,
+  allJobs,
+  sort,
+  onSort,
+  picked,
+  onPick,
+}: {
+  rows: Row[]
+  /** Shows the job, and links each name to the candidate, not to the
+   * application. */
+  allJobs?: boolean
+  sort?: ApplicationSort
+  /** Turns the headers into buttons. */
+  onSort?: (sort: ApplicationSort) => void
+  /** Turns on the checkboxes. */
+  picked?: ReadonlySet<string>
+  onPick?: (ids: string[], on: boolean) => void
+}) {
+  const shown = Object.entries(columns).filter(
+    ([key]) => allJobs || key !== 'job',
+  ) as [ApplicationSort['by'], string][]
+  const widths = allJobs
+    ? { name: 'w-[33%]', job: 'w-[24%]', stage: 'w-[14%]', applied: 'w-[13%]' }
+    : {}
+  return (
+    <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[640px]'}>
+      <TableHeader>
+        <TableRow>
+          {picked && onPick && (
+            <TableHead className="w-8">
+              <input
+                type="checkbox"
+                aria-label="Select all on this page"
+                className="size-4 align-middle accent-primary"
+                checked={rows.every((row) => picked.has(row.id))}
+                onChange={(event) =>
+                  onPick(
+                    rows.map((row) => row.id),
+                    event.target.checked,
+                  )
+                }
+              />
+            </TableHead>
+          )}
+          {shown.map(([key, label]) => {
+            const on = sort?.by === key
+            return (
+              <TableHead
+                key={key}
+                className={widths[key as keyof typeof widths]}
+                aria-sort={
+                  !onSort
+                    ? undefined
+                    : !on
+                      ? 'none'
+                      : sort.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                }
+              >
+                {onSort ? (
+                  <button
+                    type="button"
+                    className="flex min-h-11 items-center gap-1.5 font-semibold"
+                    onClick={() =>
+                      onSort({
+                        by: key,
+                        dir: on
+                          ? sort.dir === 'asc'
+                            ? 'desc'
+                            : 'asc'
+                          : key === 'applied'
+                            ? 'desc'
+                            : 'asc',
+                      })
+                    }
+                  >
+                    {label}
+                    <span aria-hidden className="text-xs text-primary">
+                      {on && (sort.dir === 'asc' ? '▲' : '▼')}
+                    </span>
+                  </button>
+                ) : (
+                  label
+                )}
+              </TableHead>
+            )
+          })}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => (
+          <TableRow
+            key={row.id}
+            className="relative"
+            data-state={picked?.has(row.id) ? 'selected' : undefined}
+          >
+            {picked && onPick && (
+              <TableCell>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${row.fullName}`}
+                  // Above the link that covers the row.
+                  className="relative z-10 size-4 align-middle accent-primary"
+                  checked={picked.has(row.id)}
+                  onChange={(event) => onPick([row.id], event.target.checked)}
+                />
+              </TableCell>
+            )}
+            <th scope="row" className="py-2.5 pr-3 text-left font-normal">
+              <div className="flex items-center gap-3.5">
+                <Initials name={row.fullName} />
+                <div className="grid min-w-0 gap-px">
+                  <Link
+                    {...(allJobs
+                      ? {
+                          to: '/dashboard/candidates/$candidateId',
+                          params: { candidateId: row.candidateId },
+                        }
+                      : {
+                          to: '/dashboard/applications/$applicationId',
+                          params: { applicationId: row.id },
+                        })}
+                    className="text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
+                  >
+                    {row.fullName}
+                  </Link>
+                  <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                    {row.email}
+                  </span>
+                </div>
+              </div>
+            </th>
+            {allJobs && (
+              <TableCell className="py-2.5 whitespace-normal">
+                {row.jobTitle}
+              </TableCell>
+            )}
+            <TableCell className="py-2.5 whitespace-normal">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <StageDot kind={row.stageKind} position={row.stagePosition} />
+                {row.stage}
+                {row.status !== 'active' && <StatusBadge status={row.status} />}
+              </div>
+            </TableCell>
+            <TableCell className="py-2.5">
+              <div className="grid gap-px">
+                <span suppressHydrationWarning>{formatAgo(row.appliedAt)}</span>
+                <span className="text-sm text-muted-foreground">
+                  {formatDate(row.appliedAt)}
+                </span>
+              </div>
+            </TableCell>
+            <TableCell className="py-2.5 whitespace-normal text-muted-foreground">
+              {applicationSources[row.source]}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+/** A job's applications with filters, pages and bulk actions. */
+export function ApplicationTable({
+  filter,
+  onFilter,
+  result: { rows, total, page, pages },
+  stageNames,
+  jobStages,
+  jobId,
+  children,
+}: {
+  filter: ApplicationFilter
+  /** Going to another page aside, a new filter starts at the first one. */
+  onFilter: (changes: Partial<ApplicationFilter>) => void
+  result: Result
+  stageNames: string[]
+  /** The stages when all rows are of one job. Turns on the bulk actions. */
+  jobStages?: { id: string; name: string }[]
+  /** The job that the rows are limited to, for the export. */
+  jobId?: string
+  /** More filters. */
+  children?: ReactNode
+}) {
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  // Only rows that are still on the page.
+  const selected = rows.filter((row) => picked.has(row.id))
+  const first = (page - 1) * PAGE_SIZE
+  const filtered = Boolean(filter.q || filter.stage || filter.status)
+
+  function pick(ids: string[], on: boolean) {
+    const next = new Set(picked)
+    for (const id of ids) {
+      if (on) next.add(id)
+      else next.delete(id)
+    }
+    setPicked(next)
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-start gap-3">
+        {/* Its own row width, so the search box does not squeeze it. */}
+        <div className="min-w-0 flex-[1_1_320px]">
+          <ApplicationFilters
+            filter={filter}
+            onFilter={onFilter}
+            stageNames={stageNames}
+            onClear={
+              filtered
+                ? () => onFilter({ q: '', stage: '', status: '', page: 1 })
+                : undefined
+            }
+          >
+            {children}
+          </ApplicationFilters>
+        </div>
+        <ExportMenu filter={filter} jobId={jobId} />
+      </div>
+      {jobStages && selected.length > 0 && (
+        <BulkActions
+          ids={selected.map((row) => row.id)}
+          stages={jobStages}
+          onDone={() => setPicked(new Set())}
+        />
+      )}
+      {rows.length === 0 ? (
+        <EmptyState title="No matches">
+          No applications match these filters.
+        </EmptyState>
+      ) : (
+        <ApplicationRows
+          rows={rows}
+          allJobs={!jobStages}
+          picked={jobStages && picked}
+          onPick={pick}
+        />
+      )}
+      <Pages
+        {...{ first, total, page, pages }}
+        shown={rows.length}
+        onPage={(next) => onFilter({ page: next })}
+      />
+    </>
+  )
+}
+
+const people = (count: number) =>
+  count === 1 ? '1 candidate' : `${count} candidates`
+
+function BulkActions({
+  ids,
+  stages,
+  onDone,
+}: {
+  ids: string[]
+  stages: { id: string; name: string }[]
+  onDone: () => void
+}) {
+  const run = useAction(jobsKey)
+  const [rejecting, setRejecting] = useState(false)
+
+  const change = async (what: ApplicationChange, done: string) => {
+    const worked = await run(
+      () => changeApplications({ data: { ids, change: what } }),
+      (changed) =>
+        changed === ids.length
+          ? `${people(changed)} ${done}`
+          : `${changed} of ${people(ids.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
+    )
+    if (worked) onDone()
+    return worked
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="Selected candidates"
+      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold"
+    >
+      {people(ids.length)} selected
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="secondary" size="sm">
+            Move to…
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          {stages.map((stage) => (
+            <DropdownMenuItem
+              key={stage.id}
+              onSelect={() =>
+                change(
+                  { action: 'move', stageId: stage.id },
+                  `moved to ${stage.name}`,
+                )
+              }
+            >
+              {stage.name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Button
+        variant="destructive-outline"
+        size="sm"
+        onClick={() => setRejecting(true)}
+      >
+        Reject…
+      </Button>
+      {rejecting && (
+        <RejectDialog
+          who={people(ids.length)}
+          onReject={(what) => change(what, 'rejected')}
+          onClose={() => setRejecting(false)}
+        />
+      )}
+    </div>
+  )
+}

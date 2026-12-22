@@ -1,0 +1,44 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { toast } from 'sonner'
+import { BackIcon } from '#/components/icons.tsx'
+import { JobForm, newJob } from '#/components/job-form.tsx'
+import { PageTitle } from '#/components/page.tsx'
+import { createJob, jobsKey } from '#/lib/functions/jobs.ts'
+
+export const Route = createFileRoute('/_app/dashboard/jobs/new')({
+  head: () => ({ meta: [{ title: 'New job · HirePug' }] }),
+  component: NewJob,
+})
+
+function NewJob() {
+  const navigate = Route.useNavigate()
+  const queryClient = useQueryClient()
+  return (
+    <>
+      <div className="flex flex-col gap-1">
+        <Link
+          to="/dashboard/jobs"
+          className="flex min-h-11 items-center gap-1.5 self-start font-semibold text-link hover:text-primary"
+        >
+          <BackIcon />
+          All jobs
+        </Link>
+        <PageTitle>New job</PageTitle>
+      </div>
+      <JobForm
+        job={newJob}
+        submitLabel="Save draft"
+        onSubmit={async (data) => {
+          const jobId = await createJob({ data })
+          await queryClient.invalidateQueries({ queryKey: jobsKey })
+          toast.success('Draft saved')
+          await navigate({
+            to: '/dashboard/jobs/$jobId/details',
+            params: { jobId },
+          })
+        }}
+      />
+    </>
+  )
+}

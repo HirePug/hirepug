@@ -1,0 +1,517 @@
+import { sql } from 'drizzle-orm'
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core'
+import {
+  activityTypes,
+  applicationSources,
+  applicationStatuses,
+} from '#/lib/application.ts'
+import type { ActivityData } from '#/lib/application.ts'
+import { auditTypes } from '#/lib/audit.ts'
+import type { AuditData } from '#/lib/audit.ts'
+import { notificationSettings, templateKinds } from '#/lib/email-templates.ts'
+import { interviewStatuses } from '#/lib/interviews.ts'
+import {
+  employmentTypes,
+  fieldSettings,
+  jobStatuses,
+  keysOf,
+  questionTypes,
+  salaryPeriods,
+  stageKinds,
+  workplaceTypes,
+} from '#/lib/jobs.ts'
+
+// Column names are snake_case in Postgres (see `casing` in client.ts and
+// drizzle.config.ts). Table and property names must match Better Auth's.
+
+const timestamps = {
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+}
+
+export const user = pgTable('user', {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  email: text().notNull().unique(),
+  emailVerified: boolean().notNull().default(false),
+  image: text(),
+  ...timestamps,
+})
+
+export const organization = pgTable('organization', {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  slug: text().notNull().unique(),
+  // Better Auth requires these two columns. HirePug does not use them.
+  logo: text(),
+  metadata: text(),
+  // Not declared to Better Auth, so its API cannot set it.
+  logoKey: text(),
+  website: text(),
+  // Careers page settings. Not declared to Better Auth either.
+  careersIntro: text().notNull().default(''),
+  brandColor: text(),
+  privacyPolicyUrl: text(),
+  // Where the widget opens a job: inside itself, or on the careers page.
+  embedOpen: text({ enum: ['widget', 'page'] })
+    .notNull()
+    .default('widget'),
+  // Empty: candidates are kept until someone deletes them.
+  candidateRetentionDays: integer(),
+  ...timestamps,
+})
+
+export const session = pgTable(
+  'session',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    token: text().notNull().unique(),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    activeOrganizationId: uuid().references(() => organization.id, {
+      onDelete: 'set null',
+    }),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    ipAddress: text(),
+    userAgent: text(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.userId)],
+)
+
+export const account = pgTable(
+  'account',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    accountId: text().notNull(),
+    providerId: text().notNull(),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    accessToken: text(),
+    refreshToken: text(),
+    idToken: text(),
+    accessTokenExpiresAt: timestamp({ withTimezone: true }),
+    refreshTokenExpiresAt: timestamp({ withTimezone: true }),
+    scope: text(),
+    password: text(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.userId)],
+)
+
+export const verification = pgTable(
+  'verification',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.identifier)],
+)
+
+export const member = pgTable(
+  'member',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    role: text().notNull().default('member'),
+    // Emails about new applications. Not declared to Better Auth.
+    applicationEmails: text({ enum: keysOf(notificationSettings) })
+      .notNull()
+      .default('immediate'),
+    /** Applications after this go into the next daily email. */
+    digestedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.organizationId, table.userId),
+    index().on(table.userId),
+  ],
+)
+
+export const invitation = pgTable(
+  'invitation',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    email: text().notNull(),
+    role: text(),
+    status: text().notNull().default('pending'),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    inviterId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId), index().on(table.email)],
+)
+
+const organizationId = () =>
+  uuid()
+    .notNull()
+    .references(() => organization.id, { onDelete: 'cascade' })
+
+const fieldSetting = () => text({ enum: keysOf(fieldSettings) }).notNull()
+
+export const job = pgTable(
+  'job',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    title: text().notNull(),
+    // Set when the job is first published, then never changed.
+    slug: text(),
+    department: text().notNull().default(''),
+    location: text().notNull().default(''),
+    workplaceType: text({ enum: keysOf(workplaceTypes) }).notNull(),
+    employmentType: text({ enum: keysOf(employmentTypes) }).notNull(),
+    // Sanitised HTML, see server/sanitize.ts.
+    description: text().notNull().default(''),
+    salaryMin: integer(),
+    salaryMax: integer(),
+    salaryCurrency: text().notNull(),
+    salaryPeriod: text({ enum: keysOf(salaryPeriods) }).notNull(),
+    status: text({ enum: keysOf(jobStatuses) })
+      .notNull()
+      .default('draft'),
+    publishedAt: timestamp({ withTimezone: true }),
+    createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    resumeField: fieldSetting().default('required'),
+    phoneField: fieldSetting().default('optional'),
+    linkedinField: fieldSetting().default('optional'),
+    coverLetterField: fieldSetting().default('optional'),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex().on(table.organizationId, table.slug)],
+)
+
+const jobId = () =>
+  uuid()
+    .notNull()
+    .references(() => job.id, { onDelete: 'cascade' })
+
+export const stage = pgTable(
+  'stage',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    jobId: jobId(),
+    name: text().notNull(),
+    position: integer().notNull(),
+    kind: text({ enum: stageKinds }).notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId), index().on(table.jobId)],
+)
+
+export const jobQuestion = pgTable(
+  'job_question',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    jobId: jobId(),
+    label: text().notNull(),
+    type: text({ enum: keysOf(questionTypes) }).notNull(),
+    options: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
+    required: boolean().notNull(),
+    position: integer().notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId), index().on(table.jobId)],
+)
+
+export const candidate = pgTable(
+  'candidate',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    fullName: text().notNull(),
+    email: text().notNull(),
+    phone: text(),
+    location: text(),
+    linkedinUrl: text(),
+    websiteUrl: text(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('candidate_organization_id_email_index').on(
+      table.organizationId,
+      sql`lower(${table.email})`,
+    ),
+  ],
+)
+
+export const file = pgTable(
+  'file',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    storageKey: text().notNull(),
+    originalName: text().notNull(),
+    mimeType: text().notNull(),
+    sizeBytes: integer().notNull(),
+    // Empty for files that candidates upload.
+    uploadedBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId)],
+)
+
+export const application = pgTable(
+  'application',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    jobId: jobId(),
+    candidateId: uuid()
+      .notNull()
+      .references(() => candidate.id, { onDelete: 'cascade' }),
+    // No cascade: a stage with applications cannot be deleted by accident.
+    stageId: uuid()
+      .notNull()
+      .references(() => stage.id),
+    // While not rejected or withdrawn, "hired" in the Hired stage and "active"
+    // everywhere else. See db/applications.ts.
+    status: text({ enum: keysOf(applicationStatuses) })
+      .notNull()
+      .default('active'),
+    rejectedReason: text(),
+    source: text({ enum: keysOf(applicationSources) }).notNull(),
+    resumeFileId: uuid().references(() => file.id, { onDelete: 'set null' }),
+    coverLetter: text(),
+    consentGivenAt: timestamp({ withTimezone: true }),
+    appliedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.jobId, table.candidateId),
+    index().on(table.organizationId),
+    index().on(table.candidateId),
+    index().on(table.stageId),
+    index().on(table.resumeFileId),
+  ],
+)
+
+const applicationId = () =>
+  uuid()
+    .notNull()
+    .references(() => application.id, { onDelete: 'cascade' })
+
+export const applicationAnswer = pgTable(
+  'application_answer',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    applicationId: applicationId(),
+    questionId: uuid()
+      .notNull()
+      .references(() => jobQuestion.id, { onDelete: 'cascade' }),
+    value: text().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.applicationId, table.questionId),
+    index().on(table.organizationId),
+    index().on(table.questionId),
+  ],
+)
+
+/** The timeline of an application. Rows are only ever added. */
+export const activity = pgTable(
+  'activity',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    applicationId: applicationId(),
+    // Empty when the candidate or the system did it.
+    actorId: uuid().references(() => user.id, { onDelete: 'set null' }),
+    type: text({ enum: activityTypes }).notNull(),
+    data: jsonb().$type<ActivityData>().notNull().default({}),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.applicationId),
+  ],
+)
+
+export const note = pgTable(
+  'note',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    applicationId: applicationId(),
+    authorId: uuid().references(() => user.id, { onDelete: 'set null' }),
+    body: text().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.applicationId),
+  ],
+)
+
+export const evaluation = pgTable(
+  'evaluation',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    applicationId: applicationId(),
+    authorId: uuid().references(() => user.id, { onDelete: 'set null' }),
+    // 1 to 4, see `ratings` in lib/application.ts.
+    rating: integer().notNull(),
+    comment: text().notNull().default(''),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.applicationId, table.authorId),
+    index().on(table.organizationId),
+  ],
+)
+
+export const interview = pgTable(
+  'interview',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    applicationId: applicationId(),
+    startsAt: timestamp({ withTimezone: true }).notNull(),
+    durationMinutes: integer().notNull(),
+    // The zone the time was entered in.
+    timeZone: text().notNull(),
+    locationOrLink: text().notNull().default(''),
+    notes: text().notNull().default(''),
+    status: text({ enum: keysOf(interviewStatuses) })
+      .notNull()
+      .default('scheduled'),
+    createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    // How many versions of the calendar invitation were sent. 0: not invited.
+    invitesSent: integer().notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.applicationId),
+  ],
+)
+
+export const interviewInterviewer = pgTable(
+  'interview_interviewer',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    interviewId: uuid()
+      .notNull()
+      .references(() => interview.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.interviewId, table.userId),
+    index().on(table.organizationId),
+    index().on(table.userId),
+  ],
+)
+
+export const emailTemplate = pgTable(
+  'email_template',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    subject: text().notNull(),
+    body: text().notNull(),
+    kind: text({ enum: keysOf(templateKinds) }).notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId)],
+)
+
+/** Emails about applications. Account emails are not recorded. */
+export const emailMessage = pgTable(
+  'email_message',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    // Empty for daily emails, which are about several applications.
+    applicationId: uuid().references(() => application.id, {
+      onDelete: 'cascade',
+    }),
+    // Set for invitations, so that a newer one can replace those still waiting.
+    interviewId: uuid().references(() => interview.id, {
+      onDelete: 'set null',
+    }),
+    // Empty when HirePug sent it by itself.
+    sentBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    // The timeline shows these. The others went to the team.
+    toCandidate: boolean().notNull().default(false),
+    to: text().notNull(),
+    subject: text().notNull(),
+    body: text().notNull(),
+    status: text({ enum: ['queued', 'sent', 'failed', 'replaced'] })
+      .notNull()
+      .default('queued'),
+    error: text(),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.applicationId),
+    index().on(table.interviewId),
+  ],
+)
+
+/** What owners can look up later. Never contains anything about candidates. */
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    // Empty when HirePug did it by itself.
+    actorId: uuid().references(() => user.id, { onDelete: 'set null' }),
+    type: text({ enum: auditTypes }).notNull(),
+    data: jsonb().$type<AuditData>().notNull().default({}),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId, table.createdAt)],
+)
+
+/** Recent submissions per IP address, see db/rate-limit.ts. */
+export const applicationAttempt = pgTable(
+  'application_attempt',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ip: text().notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.ip), index().on(table.createdAt)],
+)

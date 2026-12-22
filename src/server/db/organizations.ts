@@ -1,0 +1,206 @@
+import { and, asc, desc, eq, gt, notLike, sql } from 'drizzle-orm'
+import type { Column } from 'drizzle-orm'
+import type { z } from 'zod'
+import type { careersSettingsSchema } from '#/lib/schemas.ts'
+import { getDb } from '#/server/db/client.ts'
+import {
+  candidate,
+  invitation,
+  job,
+  member,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+
+// Data access for organizations. `orgId` must always come from the caller's
+// verified membership (see lib/middleware.ts), never from client input.
+
+/** Whether someone is on the team: a user's id, or a column with ids. */
+export const isMember = (orgId: string, userId: string | Column) =>
+  and(eq(member.organizationId, orgId), eq(member.userId, userId))
+
+/** The organization the user is working in: the preferred one if they belong to it, else their first. */
+export async function findMembership(userId: string, preferredId?: string) {
+  const [row] = await getDb()
+    .select({
+      orgId: organization.id,
+      name: organization.name,
+      slug: organization.slug,
+      logoKey: organization.logoKey,
+      website: organization.website,
+      role: member.role,
+    })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId))
+    .orderBy(
+      ...(preferredId ? [desc(eq(organization.id, preferredId))] : []),
+      asc(member.createdAt),
+    )
+    .limit(1)
+  return row
+}
+
+export function listUserOrganizations(userId: string) {
+  return getDb()
+    .select({ id: organization.id, name: organization.name })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId))
+    .orderBy(asc(organization.name))
+}
+
+export function listMembers(orgId: string) {
+  return getDb()
+    .select({
+      id: member.id,
+      userId: user.id,
+      name: user.name,
+      email: user.email,
+      role: member.role,
+      applicationEmails: member.applicationEmails,
+    })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(eq(member.organizationId, orgId))
+    .orderBy(asc(member.createdAt))
+}
+
+/**
+ * Only owners may see invitations for the owner role: the link alone lets
+ * someone join when this instance does not verify email addresses.
+ */
+export function listPendingInvitations(orgId: string, viewerRole: string) {
+  return getDb()
+    .select({
+      id: invitation.id,
+      email: invitation.email,
+      role: invitation.role,
+      expiresAt: invitation.expiresAt,
+    })
+    .from(invitation)
+    .where(
+      and(
+        eq(invitation.organizationId, orgId),
+        eq(invitation.status, 'pending'),
+        viewerRole === 'owner'
+          ? undefined
+          : notLike(invitation.role, '%owner%'),
+      ),
+    )
+    .orderBy(desc(invitation.createdAt))
+}
+
+export async function setLogoKey(orgId: string, logoKey: string | null) {
+  await getDb()
+    .update(organization)
+    .set({ logoKey })
+    .where(eq(organization.id, orgId))
+}
+
+export async function updateCareersSettings(
+  orgId: string,
+  settings: z.output<typeof careersSettingsSchema>,
+) {
+  await getDb()
+    .update(organization)
+    .set(settings)
+    .where(eq(organization.id, orgId))
+}
+
+export async function setEmbedOpen(
+  orgId: string,
+  embedOpen: 'widget' | 'page',
+) {
+  await getDb()
+    .update(organization)
+    .set({ embedOpen })
+    .where(eq(organization.id, orgId))
+}
+
+/** How many jobs and candidates an organization has. */
+export async function countOrganizationData(orgId: string) {
+  const [jobs, candidates] = await Promise.all([
+    getDb().$count(job, eq(job.organizationId, orgId)),
+    getDb().$count(candidate, eq(candidate.organizationId, orgId)),
+  ])
+  return { jobs, candidates }
+}
+
+export async function findOrganization(orgId: string) {
+  const [row] = await getDb()
+    .select()
+    .from(organization)
+    .where(eq(organization.id, orgId))
+  return row
+}
+
+// The functions below answer public or pre-membership questions and take no
+// orgId from a session.
+
+const usableInvitation = () =>
+  and(eq(invitation.status, 'pending'), gt(invitation.expiresAt, new Date()))
+
+/** For the invite page. Knowing the invitation's id is the proof of access. */
+export async function findInvitation(id: string) {
+  const [row] = await getDb()
+    .select({
+      id: invitation.id,
+      email: invitation.email,
+      organizationName: organization.name,
+      inviterName: user.name,
+    })
+    .from(invitation)
+    .innerJoin(organization, eq(organization.id, invitation.organizationId))
+    .innerJoin(user, eq(user.id, invitation.inviterId))
+    .where(and(eq(invitation.id, id), usableInvitation()))
+  return row
+}
+
+export async function hasUsableInvitation(email: string): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: invitation.id })
+    .from(invitation)
+    .where(
+      and(
+        eq(sql`lower(${invitation.email})`, email.toLowerCase()),
+        usableInvitation(),
+      ),
+    )
+    .limit(1)
+  return rows.length > 0
+}
+
+export async function organizationExists(): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: organization.id })
+    .from(organization)
+    .limit(1)
+  return rows.length > 0
+}
+
+export async function isSlugTaken(slug: string): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.slug, slug))
+  return rows.length > 0
+}
+
+/** Logos are public: they appear on careers pages. */
+export async function findLogoKey(orgId: string): Promise<string | null> {
+  const [row] = await getDb()
+    .select({ logoKey: organization.logoKey })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+  return row?.logoKey ?? null
+}
+
+/** For the public careers page. */
+export async function findOrganizationBySlug(slug: string) {
+  const [row] = await getDb()
+    .select()
+    .from(organization)
+    .where(eq(organization.slug, slug))
+  return row
+}
