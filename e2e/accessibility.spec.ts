@@ -31,11 +31,13 @@ test('the main pages have no accessibility problems axe can find', async ({
   const found: string[] = []
 
   const visitor = await newVisitor(browser, baseURL)
+  // No colours halfway through a fade: buttons fade in once React is ready.
+  for (const tab of [page, visitor]) {
+    await tab.emulateMedia({ reducedMotion: 'reduce' })
+  }
   await visitor.goto('/sign-in')
   await expect(visitor.getByRole('heading', { name: 'Sign in' })).toBeVisible()
-  // Until React is ready the button is disabled, then its colour fades in.
   await expect(visitor.getByRole('button', { name: 'Sign in' })).toBeEnabled()
-  await visitor.waitForTimeout(300)
   found.push(...(await problems(visitor, 'sign in')))
 
   await signUpWithCompany(page, 'Owner', 'Accessible Co')

@@ -50,17 +50,21 @@ Back up both the database and the uploaded files, and keep the copies somewhere 
 
 ```bash
 # The database
-docker compose exec -T postgres pg_dump -U hirepug --clean hirepug > hirepug.sql
+docker compose exec -T postgres pg_dump -U hirepug hirepug > hirepug.sql
 
 # Uploaded files
 docker run --rm -v hirepug_uploads:/data -v "$PWD":/backup alpine \
   tar czf /backup/uploads.tar.gz -C /data .
 ```
 
-To restore, start the database with `docker compose up -d postgres`, then:
+To restore, stop the app and start only the database. Then replace the database with the backup, put the files back, and start everything:
 
 ```bash
-docker compose exec -T postgres psql -U hirepug hirepug < hirepug.sql
+docker compose stop app
+docker compose up -d postgres
+docker compose exec -T postgres dropdb -U hirepug hirepug
+docker compose exec -T postgres createdb -U hirepug hirepug
+docker compose exec -T postgres psql -U hirepug -v ON_ERROR_STOP=1 hirepug < hirepug.sql
 docker run --rm -v hirepug_uploads:/data -v "$PWD":/backup alpine \
   tar xzf /backup/uploads.tar.gz -C /data
 docker compose up -d

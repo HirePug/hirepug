@@ -159,3 +159,13 @@
     @apply underline underline-offset-2;
   }
 }
+
+/* People who ask their system for less motion get no fades or slides. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
