@@ -210,6 +210,13 @@ test("a teammate's edit is shown, and never overwritten", async ({
 
   const description = (who: Page) =>
     who.getByRole('textbox', { name: 'Description' })
+  // Right after the editor appears, "select all" can miss and the new text
+  // lands in front of the old. Type again until only the new text is there.
+  const write = (who: Page, text: string) =>
+    expect(async () => {
+      await description(who).fill(text)
+      await expect(description(who)).toHaveText(text, { timeout: 1000 })
+    }).toPass()
   const save = (who: Page) =>
     who.getByRole('button', { name: 'Save changes' }).click()
 
@@ -221,7 +228,7 @@ test("a teammate's edit is shown, and never overwritten", async ({
     .click()
   await page.getByRole('link', { name: 'Draft' }).click()
   await mate.goto(address)
-  await description(mate).fill('Second')
+  await write(mate, 'Second')
   await save(mate)
   await expect(mate.getByText('Changes saved')).toBeVisible()
 
@@ -230,7 +237,7 @@ test("a teammate's edit is shown, and never overwritten", async ({
   await expect(description(page)).toHaveText('Second')
 
   // Now both have it open.
-  await description(mate).fill('Third')
+  await write(mate, 'Third')
   await save(mate)
   await expect(mate.getByRole('button', { name: 'Publish' })).toBeEnabled()
   await page.getByLabel('Department').fill('Sales')
