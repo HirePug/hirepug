@@ -3,7 +3,11 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { keysOf } from '#/lib/jobs.ts'
 import { emailSchema, notificationSettings } from '#/lib/email-templates.ts'
-import { requireAdmin, requireMember } from '#/lib/middleware.ts'
+import {
+  requireAdmin,
+  requireMember,
+  requireMemberEvenIfReadOnly,
+} from '#/lib/middleware.ts'
 import * as emails from '#/server/db/emails.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -77,7 +81,7 @@ export const notificationSettingQuery = queryOptions({
 })
 
 export const saveNotificationSetting = createServerFn({ method: 'POST' })
-  .middleware([requireMember])
+  .middleware([requireMemberEvenIfReadOnly])
   .validator(z.object({ setting: z.enum(keysOf(notificationSettings)) }))
   .handler(({ data, context }) =>
     emails.saveNotificationSetting(

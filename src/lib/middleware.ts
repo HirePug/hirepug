@@ -1,10 +1,12 @@
 import { createMiddleware } from '@tanstack/react-start'
 import {
+  getRequest,
   getRequestHeaders,
   setResponseStatus,
 } from '@tanstack/react-start/server'
 import { canManage } from '#/lib/schemas.ts'
 import { getAuth } from '#/server/auth.ts'
+import { isReadOnly } from '#/server/db/billing.ts'
 import { findMembership } from '#/server/db/organizations.ts'
 
 // Every server function that touches private data uses one of these. Route
@@ -28,36 +30,64 @@ export const requireUser = createMiddleware({ type: 'function' }).server(
   },
 )
 
-export const requireMember = createMiddleware({ type: 'function' })
-  .middleware([requireUser])
-  .server(async ({ next, context }) => {
-    const membership = await findMembership(
-      context.user.id,
-      context.preferredOrgId,
-    )
-    if (!membership) {
-      setResponseStatus(403)
-      throw new Error('You are not a member of an organization.')
-    }
-    return next({ context: { membership, orgId: membership.orgId } })
-  })
+/**
+ * The member's organization. With HirePug Cloud, a lapsed plan makes it
+ * read-only: changes (POST) are refused, except where `whenReadOnly` allows
+ * them, such as deleting data or choosing a plan.
+ */
+const member = (whenReadOnly: 'refuse' | 'allow') =>
+  createMiddleware({ type: 'function' })
+    .middleware([requireUser])
+    .server(async ({ next, context }) => {
+      const membership = await findMembership(
+        context.user.id,
+        context.preferredOrgId,
+      )
+      if (!membership) {
+        setResponseStatus(403)
+        throw new Error('You are not a member of an organization.')
+      }
+      if (
+        whenReadOnly === 'refuse' &&
+        getRequest().method === 'POST' &&
+        (await isReadOnly(membership.orgId))
+      ) {
+        setResponseStatus(402)
+        throw new Error(
+          'This account is read-only until an owner chooses a plan.',
+        )
+      }
+      return next({ context: { membership, orgId: membership.orgId } })
+    })
 
-export const requireAdmin = createMiddleware({ type: 'function' })
-  .middleware([requireMember])
-  .server(async ({ next, context }) => {
-    if (!canManage(context.membership.role)) {
-      setResponseStatus(403)
-      throw new Error('Only owners and admins can do this.')
-    }
-    return next()
-  })
+export const requireMember = member('refuse')
+/** Also for read-only organizations. */
+export const requireMemberEvenIfReadOnly = member('allow')
 
-export const requireOwner = createMiddleware({ type: 'function' })
-  .middleware([requireMember])
-  .server(async ({ next, context }) => {
-    if (context.membership.role !== 'owner') {
-      setResponseStatus(403)
-      throw new Error('Only owners can do this.')
-    }
-    return next()
-  })
+const admin = (base: typeof requireMember) =>
+  createMiddleware({ type: 'function' })
+    .middleware([base])
+    .server(async ({ next, context }) => {
+      if (!canManage(context.membership.role)) {
+        setResponseStatus(403)
+        throw new Error('Only owners and admins can do this.')
+      }
+      return next()
+    })
+
+export const requireAdmin = admin(requireMember)
+export const requireAdminEvenIfReadOnly = admin(requireMemberEvenIfReadOnly)
+
+const owner = (base: typeof requireMember) =>
+  createMiddleware({ type: 'function' })
+    .middleware([base])
+    .server(async ({ next, context }) => {
+      if (context.membership.role !== 'owner') {
+        setResponseStatus(403)
+        throw new Error('Only owners can do this.')
+      }
+      return next()
+    })
+
+export const requireOwner = owner(requireMember)
+export const requireOwnerEvenIfReadOnly = owner(requireMemberEvenIfReadOnly)

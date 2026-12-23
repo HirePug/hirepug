@@ -25,15 +25,18 @@ import { Route as AppDashboardNotificationsRouteImport } from './routes/_app/das
 import { Route as AppDashboardReportsRouteImport } from './routes/_app/dashboard/reports'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAuditRouteImport } from './routes/_app/settings/audit'
+import { Route as AppSettingsBillingRouteImport } from './routes/_app/settings/billing'
 import { Route as AppSettingsCareersRouteImport } from './routes/_app/settings/careers'
 import { Route as AppSettingsOrganizationRouteImport } from './routes/_app/settings/organization'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
 import { Route as AuthInviteInvitationIdRouteImport } from './routes/_auth/invite.$invitationId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
+import { Route as ApiBillingFakeCheckoutRouteImport } from './routes/api/billing/fake-checkout'
 import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
 import { Route as ApiLogoOrgIdRouteImport } from './routes/api/logo.$orgId'
+import { Route as ApiWebhooksCreemRouteImport } from './routes/api/webhooks/creem'
 import { Route as EmbedOrgSlugIndexRouteImport } from './routes/embed/$orgSlug/index'
 import { Route as EmbedOrgSlugJobSlugRouteImport } from './routes/embed/$orgSlug/$jobSlug'
 import { Route as JobsOrgSlugIndexRouteImport } from './routes/jobs/$orgSlug/index'
@@ -134,6 +137,11 @@ const AppSettingsAuditRoute = AppSettingsAuditRouteImport.update({
   path: '/audit',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsBillingRoute = AppSettingsBillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsCareersRoute = AppSettingsCareersRouteImport.update({
   id: '/careers',
   path: '/careers',
@@ -164,6 +172,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBillingFakeCheckoutRoute = ApiBillingFakeCheckoutRouteImport.update({
+  id: '/api/billing/fake-checkout',
+  path: '/api/billing/fake-checkout',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiExportKindRoute = ApiExportKindRouteImport.update({
   id: '/api/export/$kind',
   path: '/api/export/$kind',
@@ -177,6 +190,11 @@ const ApiFilesFileIdRoute = ApiFilesFileIdRouteImport.update({
 const ApiLogoOrgIdRoute = ApiLogoOrgIdRouteImport.update({
   id: '/api/logo/$orgId',
   path: '/api/logo/$orgId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWebhooksCreemRoute = ApiWebhooksCreemRouteImport.update({
+  id: '/api/webhooks/creem',
+  path: '/api/webhooks/creem',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EmbedOrgSlugIndexRoute = EmbedOrgSlugIndexRouteImport.update({
@@ -306,15 +324,18 @@ export interface FileRoutesByFullPath {
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
   '/settings/audit': typeof AppSettingsAuditRoute
+  '/settings/billing': typeof AppSettingsBillingRoute
   '/settings/careers': typeof AppSettingsCareersRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/team': typeof AppSettingsTeamRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
+  '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -349,15 +370,18 @@ export interface FileRoutesByTo {
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
   '/settings/audit': typeof AppSettingsAuditRoute
+  '/settings/billing': typeof AppSettingsBillingRoute
   '/settings/careers': typeof AppSettingsCareersRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/team': typeof AppSettingsTeamRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
+  '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -396,15 +420,18 @@ export interface FileRoutesById {
   '/_app/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/_app/dashboard/reports': typeof AppDashboardReportsRoute
   '/_app/settings/audit': typeof AppSettingsAuditRoute
+  '/_app/settings/billing': typeof AppSettingsBillingRoute
   '/_app/settings/careers': typeof AppSettingsCareersRoute
   '/_app/settings/organization': typeof AppSettingsOrganizationRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/team': typeof AppSettingsTeamRoute
   '/_auth/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
+  '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -443,15 +470,18 @@ export interface FileRouteTypes {
     | '/dashboard/notifications'
     | '/dashboard/reports'
     | '/settings/audit'
+    | '/settings/billing'
     | '/settings/careers'
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/team'
     | '/invite/$invitationId'
     | '/api/auth/$'
+    | '/api/billing/fake-checkout'
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
+    | '/api/webhooks/creem'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -486,15 +516,18 @@ export interface FileRouteTypes {
     | '/dashboard/notifications'
     | '/dashboard/reports'
     | '/settings/audit'
+    | '/settings/billing'
     | '/settings/careers'
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/team'
     | '/invite/$invitationId'
     | '/api/auth/$'
+    | '/api/billing/fake-checkout'
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
+    | '/api/webhooks/creem'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -532,15 +565,18 @@ export interface FileRouteTypes {
     | '/_app/dashboard/notifications'
     | '/_app/dashboard/reports'
     | '/_app/settings/audit'
+    | '/_app/settings/billing'
     | '/_app/settings/careers'
     | '/_app/settings/organization'
     | '/_app/settings/privacy'
     | '/_app/settings/team'
     | '/_auth/invite/$invitationId'
     | '/api/auth/$'
+    | '/api/billing/fake-checkout'
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
+    | '/api/webhooks/creem'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -572,9 +608,11 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   EmbedOrgSlugRoute: typeof EmbedOrgSlugRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiBillingFakeCheckoutRoute: typeof ApiBillingFakeCheckoutRoute
   ApiExportKindRoute: typeof ApiExportKindRoute
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
   ApiLogoOrgIdRoute: typeof ApiLogoOrgIdRoute
+  ApiWebhooksCreemRoute: typeof ApiWebhooksCreemRoute
   JobsOrgSlugJobSlugRoute: typeof JobsOrgSlugJobSlugRoute
   JobsOrgSlugSitemapDotxmlRoute: typeof JobsOrgSlugSitemapDotxmlRoute
   JobsOrgSlugIndexRoute: typeof JobsOrgSlugIndexRoute
@@ -696,6 +734,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAuditRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/billing': {
+      id: '/_app/settings/billing'
+      path: '/billing'
+      fullPath: '/settings/billing'
+      preLoaderRoute: typeof AppSettingsBillingRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/careers': {
       id: '/_app/settings/careers'
       path: '/careers'
@@ -738,6 +783,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/billing/fake-checkout': {
+      id: '/api/billing/fake-checkout'
+      path: '/api/billing/fake-checkout'
+      fullPath: '/api/billing/fake-checkout'
+      preLoaderRoute: typeof ApiBillingFakeCheckoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/export/$kind': {
       id: '/api/export/$kind'
       path: '/api/export/$kind'
@@ -757,6 +809,13 @@ declare module '@tanstack/react-router' {
       path: '/api/logo/$orgId'
       fullPath: '/api/logo/$orgId'
       preLoaderRoute: typeof ApiLogoOrgIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/webhooks/creem': {
+      id: '/api/webhooks/creem'
+      path: '/api/webhooks/creem'
+      fullPath: '/api/webhooks/creem'
+      preLoaderRoute: typeof ApiWebhooksCreemRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/embed/$orgSlug/': {
@@ -904,6 +963,7 @@ declare module '@tanstack/react-router' {
 
 interface AppSettingsRouteChildren {
   AppSettingsAuditRoute: typeof AppSettingsAuditRoute
+  AppSettingsBillingRoute: typeof AppSettingsBillingRoute
   AppSettingsCareersRoute: typeof AppSettingsCareersRoute
   AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
@@ -915,6 +975,7 @@ interface AppSettingsRouteChildren {
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAuditRoute: AppSettingsAuditRoute,
+  AppSettingsBillingRoute: AppSettingsBillingRoute,
   AppSettingsCareersRoute: AppSettingsCareersRoute,
   AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
@@ -1020,9 +1081,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   EmbedOrgSlugRoute: EmbedOrgSlugRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiBillingFakeCheckoutRoute: ApiBillingFakeCheckoutRoute,
   ApiExportKindRoute: ApiExportKindRoute,
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,
   ApiLogoOrgIdRoute: ApiLogoOrgIdRoute,
+  ApiWebhooksCreemRoute: ApiWebhooksCreemRoute,
   JobsOrgSlugJobSlugRoute: JobsOrgSlugJobSlugRoute,
   JobsOrgSlugSitemapDotxmlRoute: JobsOrgSlugSitemapDotxmlRoute,
   JobsOrgSlugIndexRoute: JobsOrgSlugIndexRoute,

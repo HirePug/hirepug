@@ -81,4 +81,19 @@ describe('parseEnv', () => {
       parseEnv({ ...valid, SHOW_POWERED_BY: 'false' }).SHOW_POWERED_BY,
     ).toBe(false)
   })
+
+  it('needs the Creem settings only with billing on', () => {
+    expect(parseEnv(valid).BILLING_ENABLED).toBe(false)
+    expect(() => parseEnv({ ...valid, BILLING_ENABLED: 'true' })).toThrow(
+      /CREEM_WEBHOOK_SECRET: is required when BILLING_ENABLED=true[\s\S]*CREEM_PRODUCT_UNLIMITED_ANNUAL[\s\S]*CREEM_API_KEY/,
+    )
+  })
+
+  it('allows the fake billing driver on localhost only', () => {
+    const fake = { ...valid, BILLING_DRIVER: 'fake' }
+    expect(() => parseEnv(fake)).not.toThrow()
+    expect(() =>
+      parseEnv({ ...fake, APP_URL: 'https://hire.example.com' }),
+    ).toThrow(/BILLING_DRIVER: fake is only for tests/)
+  })
 })

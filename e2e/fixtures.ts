@@ -138,9 +138,10 @@ export async function publishJob(page: Page, title: string, text = 'Join us') {
     .getAttribute('href'))!
 }
 
-type Server = 'open' | 'single' | 'verify' | 'http' | 'careers'
+type Server = 'open' | 'single' | 'verify' | 'http' | 'careers' | 'billing'
 
-async function queryDatabase<T extends object>(
+/** Reads or changes a test server's database directly. */
+export async function queryDatabase<T extends object>(
   server: Server,
   text: string,
   values: string[],

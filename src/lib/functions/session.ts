@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { canManage, isUuid } from '#/lib/schemas.ts'
 import { canCreateOrganization, getAuth } from '#/server/auth.ts'
 import { careersUrl } from '#/server/careers-url.ts'
+import { getBilling } from '#/server/db/billing.ts'
 import {
   findInvitation,
   findMembership,
@@ -26,6 +27,7 @@ export const getViewer = createServerFn().handler(async () => {
     ),
     listUserOrganizations(session.user.id),
   ])
+  const billing = membership ? await getBilling(membership.orgId) : null
   return {
     user: {
       id: session.user.id,
@@ -42,6 +44,11 @@ export const getViewer = createServerFn().handler(async () => {
           isOwner: membership.role === 'owner',
         }
       : null,
+    // Null when billing is off, as for every self-hosted instance.
+    billing: billing && {
+      trialDaysLeft: billing.trialDaysLeft,
+      readOnly: billing.readOnly,
+    },
   }
 })
 

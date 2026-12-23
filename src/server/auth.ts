@@ -14,6 +14,7 @@ import {
   auditFailedSignIn,
   auditSignIn,
 } from '#/server/db/audit.ts'
+import { isReadOnly } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
   hasUsableInvitation,
@@ -34,6 +35,14 @@ export async function canCreateOrganization(): Promise<boolean> {
 function assertValid(check: z.ZodSafeParseResult<unknown>) {
   if (check.success) return
   throw new APIError('BAD_REQUEST', { message: check.error.issues[0]!.message })
+}
+
+async function refuseIfReadOnly(orgId: string) {
+  if (await isReadOnly(orgId)) {
+    throw new APIError('FORBIDDEN', {
+      message: 'This account is read-only until an owner chooses a plan.',
+    })
+  }
 }
 
 /** Who sent the current request. Better Auth does not tell its hooks. */
@@ -173,8 +182,18 @@ function createAuth() {
         organizationHooks: {
           beforeCreateOrganization: async ({ organization: input }) =>
             assertValid(createOrganizationSchema.safeParse(input)),
-          beforeUpdateOrganization: async ({ organization: input }) =>
-            assertValid(updateOrganizationSchema.partial().safeParse(input)),
+          beforeUpdateOrganization: async ({ organization: input, member }) => {
+            await refuseIfReadOnly(member.organizationId)
+            return assertValid(
+              updateOrganizationSchema.partial().safeParse(input),
+            )
+          },
+          // A lapsed plan makes the team read-only too. Removing people stays
+          // possible, like deleting data.
+          beforeCreateInvitation: async ({ organization: org }) =>
+            refuseIfReadOnly(org.id),
+          beforeUpdateMemberRole: async ({ organization: org }) =>
+            refuseIfReadOnly(org.id),
           afterUpdateMemberRole: async ({
             member,
             previousRole,

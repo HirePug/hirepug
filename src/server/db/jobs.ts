@@ -11,6 +11,7 @@ import type {
 } from '#/lib/jobs.ts'
 import { isUuid, slugify } from '#/lib/schemas.ts'
 import { lockApplications, moveApplications } from '#/server/db/applications.ts'
+import { countOpenJobs } from '#/server/db/billing.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
@@ -195,10 +196,15 @@ export function duplicateJob(orgId: string, userId: string, jobId: string) {
   })
 }
 
+/** Publishing a job past the plan's open jobs. */
+export class OpenJobLimitError extends Error {}
+
+/** `openJobLimit` comes from the plan, see db/billing.ts. Null: no limit. */
 export function changeJobStatus(
   orgId: string,
   jobId: string,
   action: JobAction,
+  openJobLimit: number | null = null,
 ) {
   return getDb().transaction(async (tx) => {
     // One status change at a time per organization, so two jobs published
@@ -226,6 +232,15 @@ export function changeJobStatus(
     }
     if (!current.description) {
       throw new Error('Write a description before publishing this job.')
+    }
+    // The lock above makes jobs published at the same time count each other.
+    if (
+      openJobLimit !== null &&
+      (await countOpenJobs(orgId, tx)) >= openJobLimit
+    ) {
+      throw new OpenJobLimitError(
+        `Your plan allows ${openJobLimit} open ${openJobLimit === 1 ? 'job' : 'jobs'}. Close one, or choose a bigger plan in Settings, Billing.`,
+      )
     }
     await tx
       .update(job)

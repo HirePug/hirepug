@@ -13,6 +13,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Textarea } from '#/components/ui/textarea.tsx'
 import { embedSnippet } from '#/lib/careers.ts'
+import { saveBranding } from '#/lib/functions/billing.ts'
 import {
   careersSettingsQuery,
   saveCareersSettings,
@@ -104,6 +105,7 @@ function CareersSettings() {
         </div>
       </Section>
       <LookSection />
+      {data.branding && <BrandingSection {...data.branding} />}
       <EmbedSection copies={copies} />
       <DevelopersSection copies={copies} />
     </>
@@ -341,6 +343,58 @@ const distinct = (values: (string | null)[]) =>
 const THEMES = {
   light: { bg: '#FFFFFF', fg: '#222222', dim: '#5A5A5A', line: '#D5D9DE' },
   dark: { bg: '#1E2329', fg: '#F2F4F6', dim: '#B4BDC7', line: '#46505B' },
+}
+
+/** HirePug Cloud only. Self-hosters decide with SHOW_POWERED_BY. */
+function BrandingSection({
+  canHide,
+  hidden,
+}: {
+  canHide: boolean
+  hidden: boolean
+}) {
+  const queryClient = useQueryClient()
+  const [hide, setHide] = useState(hidden)
+
+  async function change(value: 'show' | 'hide') {
+    setHide(value === 'hide')
+    try {
+      await saveBranding({ data: { hide: value === 'hide' } })
+      await queryClient.invalidateQueries(careersSettingsQuery)
+      toast.success(
+        value === 'hide'
+          ? '"Powered by HirePug" is hidden.'
+          : '"Powered by HirePug" is shown.',
+      )
+    } catch (error) {
+      setHide(hidden)
+      toast.error(errorMessage(error))
+    }
+  }
+
+  return (
+    <Section
+      title="Powered by HirePug"
+      description="The small link at the bottom of your careers page and widget."
+    >
+      {canHide ? (
+        <Segmented
+          label="Powered by HirePug"
+          className="self-start"
+          value={hide ? 'hide' : 'show'}
+          onChange={change}
+          options={[
+            { value: 'show', label: 'Show' },
+            { value: 'hide', label: 'Hide' },
+          ]}
+        />
+      ) : (
+        <p className="text-[17px]">
+          Your plan always shows it. Growth, Scale and Unlimited can hide it.
+        </p>
+      )}
+    </Section>
+  )
 }
 
 function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {

@@ -3,7 +3,12 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { auditGroups } from '#/lib/audit.ts'
 import { keysOf } from '#/lib/jobs.ts'
-import { requireAdmin, requireOwner } from '#/lib/middleware.ts'
+import {
+  requireAdmin,
+  requireAdminEvenIfReadOnly,
+  requireOwner,
+  requireOwnerEvenIfReadOnly,
+} from '#/lib/middleware.ts'
 import { retentionSchema } from '#/lib/schemas.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import type { AuditFilters } from '#/server/db/audit.ts'
@@ -38,14 +43,14 @@ export const saveRetention = createServerFn({ method: 'POST' })
   )
 
 export const deleteCandidate = createServerFn({ method: 'POST' })
-  .middleware([requireAdmin])
+  .middleware([requireAdminEvenIfReadOnly])
   .validator(z.object({ candidateId: z.uuid() }))
   .handler(({ data, context }) =>
     deletion.deleteCandidate(context.orgId, context.user.id, data.candidateId),
   )
 
 export const deleteOrganization = createServerFn({ method: 'POST' })
-  .middleware([requireOwner])
+  .middleware([requireOwnerEvenIfReadOnly])
   .validator(z.object({ name: z.string() }))
   .handler(async ({ data, context }) => {
     await deletion.deleteOrganization(context.orgId, data.name)

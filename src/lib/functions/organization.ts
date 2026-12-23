@@ -6,6 +6,7 @@ import { detectImage } from '#/lib/image-type.ts'
 import { requireAdmin, requireUser } from '#/lib/middleware.ts'
 import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
 import { careersUrl } from '#/server/careers-url.ts'
+import { getBilling } from '#/server/db/billing.ts'
 import { listOpenJobs } from '#/server/db/jobs.ts'
 import {
   countOrganizationData,
@@ -58,6 +59,8 @@ export const getCareersSettings = createServerFn()
       brandColor: organization.brandColor,
       privacyPolicyUrl: organization.privacyPolicyUrl ?? '',
       embedOpen: organization.embedOpen,
+      // Null when billing is off: SHOW_POWERED_BY decides for the instance.
+      branding: await brandingOf(organization),
       name: organization.name,
       logoUrl: logoUrl(organization.id, organization.logoKey),
       // For the previews.
@@ -72,6 +75,13 @@ export const getCareersSettings = createServerFn()
       ),
     }
   })
+
+async function brandingOf(row: { id: string; hideBranding: boolean }) {
+  const billing = await getBilling(row.id)
+  return (
+    billing && { canHide: billing.canHideBranding, hidden: row.hideBranding }
+  )
+}
 
 export const careersSettingsQuery = queryOptions({
   queryKey: ['careers-settings'],

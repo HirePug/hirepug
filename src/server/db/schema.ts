@@ -20,6 +20,7 @@ import { auditTypes } from '#/lib/audit.ts'
 import type { AuditData } from '#/lib/audit.ts'
 import { notificationSettings, templateKinds } from '#/lib/email-templates.ts'
 import { interviewStatuses } from '#/lib/interviews.ts'
+import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   employmentTypes,
   fieldSettings,
@@ -71,6 +72,8 @@ export const organization = pgTable('organization', {
     .default('widget'),
   // Empty: candidates are kept until someone deletes them.
   candidateRetentionDays: integer(),
+  // Hides "Powered by HirePug". Only some plans can, see billing/plans.ts.
+  hideBranding: boolean().notNull().default(false),
   ...timestamps,
 })
 
@@ -515,3 +518,29 @@ export const applicationAttempt = pgTable(
   },
   (table) => [index().on(table.ip), index().on(table.createdAt)],
 )
+
+/** HirePug Cloud's plan for an organization. Only used with BILLING_ENABLED. */
+export const subscription = pgTable('subscription', {
+  id: uuid().primaryKey().defaultRandom(),
+  organizationId: organizationId().unique(),
+  plan: text({ enum: planIds }).notNull(),
+  interval: text({ enum: intervals }).notNull().default('monthly'),
+  status: text({ enum: ['trialing', 'active', 'past_due', 'canceled'] })
+    .notNull()
+    .default('trialing'),
+  trialEndsAt: timestamp({ withTimezone: true }).notNull(),
+  currentPeriodEnd: timestamp({ withTimezone: true }),
+  provider: text({ enum: ['creem', 'fake'] }),
+  providerCustomerId: text(),
+  providerSubscriptionId: text().unique(),
+  // When the newest event that changed this row happened, so an older event
+  // that arrives late cannot undo a newer one.
+  lastEventAt: timestamp({ withTimezone: true }),
+  ...timestamps,
+})
+
+/** Webhook events already handled, so a repeated delivery changes nothing. */
+export const billingEvent = pgTable('billing_event', {
+  id: text().primaryKey(),
+  ...timestamps,
+})

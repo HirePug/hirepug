@@ -26,15 +26,17 @@ import {
   findMembership,
   findOrganizationBySlug,
 } from '#/server/db/organizations.ts'
+import { getBilling, isReadOnly } from '#/server/db/billing.ts'
 import { allowApplication } from '#/server/db/rate-limit.ts'
 import type { organization as organizationTable } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
 // Everything here is public: no function may return private data.
 
-function publicOrganization(row: typeof organizationTable.$inferSelect) {
+async function publicOrganization(row: typeof organizationTable.$inferSelect) {
   const { APP_URL, SHOW_POWERED_BY } = getEnv()
   const logo = logoUrl(row.id, row.logoKey)
+  const billing = await getBilling(row.id)
   return {
     slug: row.slug,
     name: row.name,
@@ -45,8 +47,13 @@ function publicOrganization(row: typeof organizationTable.$inferSelect) {
     privacyPolicyUrl: row.privacyPolicyUrl,
     // The widget opens jobs on the careers page when this is 'page'.
     embedOpen: row.embedOpen,
-    // Phase 9 lets some plans switch this off per organization.
-    showPoweredBy: SHOW_POWERED_BY,
+    // With billing off, the setting alone decides. With HirePug Cloud, some
+    // plans let the organization hide it.
+    showPoweredBy: billing
+      ? !(billing.canHideBranding && row.hideBranding)
+      : SHOW_POWERED_BY,
+    // A lapsed plan keeps the pages but takes no applications.
+    acceptingApplications: !billing?.readOnly,
   }
 }
 
@@ -58,7 +65,7 @@ export const getCareersPage = createServerFn()
     const jobs = await listOpenJobs(organization.id)
     return {
       url: careersUrl(organization.slug),
-      organization: publicOrganization(organization),
+      organization: await publicOrganization(organization),
       intro: organization.careersIntro,
       jobs: jobs.map(({ updatedAt, ...job }) => ({
         ...job,
@@ -75,7 +82,7 @@ async function publicJob({
     job
   return {
     url: careersUrl(organization.slug, slug ?? job.id),
-    organization: publicOrganization(organization),
+    organization: await publicOrganization(organization),
     job: details,
     questions: await listQuestions(organization.id, job.id),
     // Sent back with the form, see MIN_FILL_MS.
@@ -130,6 +137,10 @@ export const submitApplication = createServerFn({ method: 'POST' })
       throw new Error('This job is no longer accepting applications.')
     }
     const { job, organization } = found
+    if (await isReadOnly(organization.id)) {
+      setResponseStatus(409)
+      throw new Error('This job is not accepting applications right now.')
+    }
 
     if (data[TRAP_FIELD]) {
       setResponseStatus(400)

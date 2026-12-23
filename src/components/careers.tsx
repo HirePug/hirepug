@@ -267,7 +267,7 @@ export function JobPage({
           )}
         </p>
         {/* Inside the widget, a link cannot scroll the website around it. */}
-        {source === 'careers_page' && (
+        {source === 'careers_page' && organization.acceptingApplications && (
           <Button asChild className="mt-2">
             <a href="#apply">Apply for this job</a>
           </Button>
@@ -285,14 +285,20 @@ export function JobPage({
         <h2 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
           Apply
         </h2>
-        <ApplicationForm
-          job={job}
-          questions={questions}
-          organization={organization}
-          openedAt={openedAt}
-          source={source}
-          onApplied={onApplied}
-        />
+        {organization.acceptingApplications ? (
+          <ApplicationForm
+            job={job}
+            questions={questions}
+            organization={organization}
+            openedAt={openedAt}
+            source={source}
+            onApplied={onApplied}
+          />
+        ) : (
+          <p className="text-[17px] text-muted-foreground">
+            This job is not accepting applications right now.
+          </p>
+        )}
       </section>
     </div>
   )

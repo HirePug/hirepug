@@ -33,6 +33,11 @@ function SettingsLayout() {
             Audit log
           </Link>
         )}
+        {viewer?.organization?.isOwner && viewer.billing && (
+          <Link to="/settings/billing" {...tabLink}>
+            Billing
+          </Link>
+        )}
       </Tabs>
       <div>
         <Outlet />

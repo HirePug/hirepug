@@ -1,0 +1,235 @@
+import type { Page } from '@playwright/test'
+import {
+  createDraft,
+  expect,
+  newVisitor,
+  publishJob,
+  queryDatabase,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+// HirePug Cloud, with the fake payment driver: its checkout always succeeds
+// and reaches the real webhook code as Creem's event.
+
+const organizationOf = `(select id from organization where slug = $1)`
+
+const subscriptionOf = (slug: string) =>
+  queryDatabase<{ plan: string; interval: string; status: string }>(
+    'billing',
+    `select plan, interval, status from subscription where organization_id = ${organizationOf}`,
+    [slug],
+  )
+
+/** Open jobs straight in the database, faster than publishing each. */
+const addOpenJobs = (server: 'billing' | 'open', slug: string, n: number) =>
+  queryDatabase(
+    server,
+    `insert into job (organization_id, title, slug, status, published_at, description,
+       workplace_type, employment_type, salary_currency, salary_period)
+     select ${organizationOf}, 'Extra ' || n, 'extra-' || n, 'open', now(),
+       '<p>Work</p>', 'remote', 'full_time', 'USD', 'year'
+     from generate_series(1, $2::int) n`,
+    [slug, String(n)],
+  )
+
+async function choosePlan(page: Page, plan: string, yearly = false) {
+  await page.goto('/settings/billing')
+  if (yearly) {
+    await page.getByRole('button', { name: 'Yearly: 2 months free' }).click()
+  }
+  await page.getByRole('button', { name: `Choose ${plan}` }).click()
+  await expect(
+    page.getByText(`${plan}, paid ${yearly ? 'yearly' : 'monthly'}`),
+  ).toBeVisible()
+}
+
+test.describe('with billing on', () => {
+  test.use({ baseURL: 'http://localhost:3105' })
+
+  test('a trial has room for 3 open jobs, and a plan makes room for more', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Trial Jobs')
+    await expect(page.getByText('14 days left in your trial.')).toBeVisible()
+    for (const title of ['One', 'Two', 'Three']) await publishJob(page, title)
+
+    await createDraft(page, 'Four', 'Join us')
+    const fourth = page.url()
+    await page.getByRole('button', { name: 'Publish' }).click()
+    await expect(page.getByText(/Your plan allows 3 open jobs/)).toBeVisible()
+
+    await page.getByRole('link', { name: 'Choose a plan' }).click()
+    await expect(page.getByText('Trial (Starter)')).toBeVisible()
+    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(page.getByText('3 of 10')).toBeVisible()
+    await expect(page.getByText(/left in your trial/)).toBeHidden()
+
+    await page.goto(fourth)
+    await page.getByRole('button', { name: 'Publish' }).click()
+    await expect(page.getByText('Job published')).toBeVisible()
+  })
+
+  test('a smaller plan waits until enough jobs are closed', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Big Team')
+    await choosePlan(page, 'Growth')
+    await addOpenJobs('billing', 'big-team', 8)
+    await page.reload()
+    await expect(page.getByText('8 of 10')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await expect(
+      page.getByText('Starter allows 3 open jobs. Close 5 jobs first.'),
+    ).toBeVisible()
+    expect(await subscriptionOf('big-team')).toMatchObject([{ plan: 'growth' }])
+
+    await queryDatabase(
+      'billing',
+      `update job set status = 'closed'
+       where organization_id = ${organizationOf} and slug in ('extra-1', 'extra-2', 'extra-3', 'extra-4', 'extra-5')`,
+      ['big-team'],
+    )
+    await page.reload()
+    await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await expect(page.getByText('Your plan was changed.')).toBeVisible()
+    await expect(page.getByText('Starter, paid monthly')).toBeVisible()
+  })
+
+  test('paying yearly checks out the yearly product', async ({ page }) => {
+    await signUpWithCompany(page, 'Owner', 'Yearly Co')
+    await page.goto('/settings/billing')
+    await page.getByRole('button', { name: 'Yearly: 2 months free' }).click()
+    await expect(
+      page.getByRole('listitem', { name: 'Growth' }).getByText('$990'),
+    ).toBeVisible()
+
+    const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    const product = new URL((await checkout).url()).searchParams.get('product')
+    expect(product).toBe('prod_e2e_growth_annual')
+
+    await expect(page.getByText('Growth, paid yearly')).toBeVisible()
+    expect(await subscriptionOf('yearly-co')).toEqual([
+      { plan: 'growth', interval: 'annual', status: 'active' },
+    ])
+  })
+
+  test('after the trial, nothing changes and no one can apply until a plan is chosen', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Expired Co')
+    const jobUrl = await publishJob(page, 'Gardener')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = ${organizationOf}`,
+      ['expired-co'],
+    )
+
+    await page.goto('/dashboard/jobs/new')
+    await expect(
+      page.getByText(/read-only until a plan is chosen/),
+    ).toBeVisible()
+    await page.getByLabel('Job title').fill('Florist')
+    await page.getByRole('textbox', { name: 'Description' }).fill('Flowers')
+    await page.getByRole('button', { name: 'Save draft' }).click()
+    await expect(
+      page.getByText(
+        'This account is read-only until an owner chooses a plan.',
+      ),
+    ).toBeVisible()
+
+    const visitor = await newVisitor(browser, baseURL)
+    await visitor.goto(jobUrl)
+    await expect(
+      visitor.getByText('This job is not accepting applications right now.'),
+    ).toBeVisible()
+    await expect(
+      visitor.getByRole('button', { name: 'Send application' }),
+    ).toHaveCount(0)
+
+    await choosePlan(page, 'Starter')
+    await page.goto('/dashboard')
+    await expect(
+      page.getByText(/read-only until a plan is chosen/),
+    ).toBeHidden()
+    await visitor.reload()
+    await expect(
+      visitor.getByRole('button', { name: 'Send application' }),
+    ).toBeVisible()
+  })
+
+  test('"Powered by HirePug" can be hidden on Growth, not on Starter or in the trial', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Brand Co')
+    await publishJob(page, 'Painter')
+    const visitor = await newVisitor(browser, baseURL)
+    const poweredBy = visitor.getByRole('link', { name: 'Powered by HirePug' })
+
+    await page.goto('/settings/careers')
+    await expect(page.getByText('Your plan always shows it.')).toBeVisible()
+    await expect(
+      page.getByRole('group', { name: 'Powered by HirePug' }),
+    ).toHaveCount(0)
+    // Even set behind HirePug's back, the trial cannot hide it.
+    await queryDatabase(
+      'billing',
+      `update organization set hide_branding = true where slug = $1`,
+      ['brand-co'],
+    )
+    await visitor.goto('/jobs/brand-co')
+    await expect(poweredBy).toBeVisible()
+
+    await choosePlan(page, 'Growth')
+    await page.goto('/settings/careers')
+    await page
+      .getByRole('group', { name: 'Powered by HirePug' })
+      .getByRole('button', { name: 'Show' })
+      .click()
+    await expect(page.getByText('"Powered by HirePug" is shown.')).toBeVisible()
+    await visitor.reload()
+    await expect(poweredBy).toBeVisible()
+    await page
+      .getByRole('group', { name: 'Powered by HirePug' })
+      .getByRole('button', { name: 'Hide' })
+      .click()
+    await expect(
+      page.getByText('"Powered by HirePug" is hidden.'),
+    ).toBeVisible()
+    await visitor.reload()
+    await expect(visitor.getByText('Painter')).toBeVisible()
+    await expect(poweredBy).toHaveCount(0)
+
+    await choosePlan(page, 'Starter')
+    await visitor.reload()
+    await expect(poweredBy).toBeVisible()
+  })
+})
+
+test('with billing off, there is no billing page and no limit', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'No Billing')
+  await expect(page.getByText(/left in your trial/)).toHaveCount(0)
+  await page.goto('/settings/billing')
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+
+  await addOpenJobs('open', 'no-billing', 19)
+  await publishJob(page, 'Number Twenty')
+  const counted = await queryDatabase<{ open: string }>(
+    'open',
+    `select count(*) as open from job where organization_id = ${organizationOf} and status = 'open'`,
+    ['no-billing'],
+  )
+  expect(counted).toEqual([{ open: '20' }])
+})

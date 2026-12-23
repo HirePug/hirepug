@@ -1,0 +1,14 @@
+{
+  "id": "evt_61eTsJHUgInFw2BQKhTiPV",
+  "eventType": "refund.created",
+  "created_at": 1765886400000,
+  "object": {
+    "id": "ref_3DB9NQFvk18TJwSqd0N6bd",
+    "object": "refund",
+    "status": "succeeded",
+    "refund_amount": 1210,
+    "refund_currency": "USD",
+    "reason": "requested_by_customer",
+    "mode": "test"
+  }
+}

@@ -3,6 +3,21 @@ import { z } from 'zod'
 // The value shipped in .env.example. Public, so only acceptable on localhost.
 const EXAMPLE_AUTH_SECRET = 'change-me-generate-with-openssl-rand-base64-32'
 
+const isLocal = (url: string) =>
+  ['localhost', '127.0.0.1'].includes(new URL(url).hostname)
+
+// The Creem product for each plan and way of paying, see billing/plans.ts.
+const productIds = {
+  CREEM_PRODUCT_STARTER_MONTHLY: z.string().optional(),
+  CREEM_PRODUCT_STARTER_ANNUAL: z.string().optional(),
+  CREEM_PRODUCT_GROWTH_MONTHLY: z.string().optional(),
+  CREEM_PRODUCT_GROWTH_ANNUAL: z.string().optional(),
+  CREEM_PRODUCT_SCALE_MONTHLY: z.string().optional(),
+  CREEM_PRODUCT_SCALE_ANNUAL: z.string().optional(),
+  CREEM_PRODUCT_UNLIMITED_MONTHLY: z.string().optional(),
+  CREEM_PRODUCT_UNLIMITED_ANNUAL: z.string().optional(),
+}
+
 const schema = z
   .object({
     APP_URL: z
@@ -39,6 +54,13 @@ const schema = z
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),
+    BILLING_ENABLED: z.stringbool().default(false),
+    // `fake` charges nobody and works only on localhost, for tests.
+    BILLING_DRIVER: z.enum(['creem', 'fake']).default('creem'),
+    CREEM_API_KEY: z.string().optional(),
+    CREEM_WEBHOOK_SECRET: z.string().optional(),
+    ...productIds,
+    TRIAL_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   })
   .superRefine((env, ctx) => {
     const requireAll = (reason: string, keys: (keyof typeof env)[]) => {
@@ -73,6 +95,20 @@ const schema = z
         'S3_SECRET_ACCESS_KEY',
       ])
     }
+    if (env.BILLING_ENABLED) {
+      requireAll('when BILLING_ENABLED=true', [
+        'CREEM_WEBHOOK_SECRET',
+        ...(Object.keys(productIds) as (keyof typeof productIds)[]),
+        ...(env.BILLING_DRIVER === 'creem' ? (['CREEM_API_KEY'] as const) : []),
+      ])
+    }
+    if (env.BILLING_DRIVER === 'fake' && !isLocal(env.APP_URL)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BILLING_DRIVER'],
+        message: 'fake is only for tests, with APP_URL on localhost',
+      })
+    }
     if (env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET) {
       requireAll('for Google sign-in', [
         'GOOGLE_CLIENT_ID',
@@ -86,11 +122,7 @@ const schema = z
         message: 'must be a different hostname than APP_URL',
       })
     }
-    const host = new URL(env.APP_URL).hostname
-    if (
-      env.AUTH_SECRET === EXAMPLE_AUTH_SECRET &&
-      !['localhost', '127.0.0.1'].includes(host)
-    ) {
+    if (env.AUTH_SECRET === EXAMPLE_AUTH_SECRET && !isLocal(env.APP_URL)) {
       ctx.addIssue({
         code: 'custom',
         path: ['AUTH_SECRET'],

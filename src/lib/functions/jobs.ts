@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
+import { setResponseStatus } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import {
   formSettingsSchema,
@@ -14,6 +15,7 @@ import {
 import type { JobStatus } from '#/lib/jobs.ts'
 import { requireMember } from '#/lib/middleware.ts'
 import { careersUrl } from '#/server/careers-url.ts'
+import { getBilling } from '#/server/db/billing.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { sanitizeDescription } from '#/server/sanitize.ts'
 
@@ -115,9 +117,20 @@ export const changeJobStatus = createServerFn({ method: 'POST' })
       action: z.enum(keysOf(jobActions)),
     }),
   )
-  .handler(({ data, context }) =>
-    jobs.changeJobStatus(context.orgId, data.jobId, data.action),
-  )
+  .handler(async ({ data, context }) => {
+    const billing = await getBilling(context.orgId)
+    try {
+      await jobs.changeJobStatus(
+        context.orgId,
+        data.jobId,
+        data.action,
+        billing?.openJobLimit ?? null,
+      )
+    } catch (error) {
+      if (error instanceof jobs.OpenJobLimitError) setResponseStatus(402)
+      throw error
+    }
+  })
 
 export const duplicateJob = createServerFn({ method: 'POST' })
   .middleware([requireMember])

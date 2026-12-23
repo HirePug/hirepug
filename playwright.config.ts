@@ -46,6 +46,20 @@ export default defineConfig({
       CAREERS_URL: 'http://jobs.localhost:3104',
       SHOW_POWERED_BY: 'false',
     }),
+    // HirePug Cloud's plans, with the fake payment driver.
+    server('billing', 3105, {
+      BILLING_ENABLED: 'true',
+      BILLING_DRIVER: 'fake',
+      CREEM_WEBHOOK_SECRET: 'whsec_e2e',
+      ...Object.fromEntries(
+        ['STARTER', 'GROWTH', 'SCALE', 'UNLIMITED'].flatMap((plan) =>
+          ['MONTHLY', 'ANNUAL'].map((interval) => [
+            `CREEM_PRODUCT_${plan}_${interval}`,
+            `prod_e2e_${plan}_${interval}`.toLowerCase(),
+          ]),
+        ),
+      ),
+    }),
     // Requires email verification. Nothing listens on this mail server, so
     // emails stay in the queue, where the tests read them.
     server('verify', 3102, {

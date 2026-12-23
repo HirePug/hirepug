@@ -21,6 +21,12 @@ HirePug is configured with environment variables. The app checks them when it st
 | `EMAIL_FROM`                                                                        | not set                 | Sender, such as `HirePug <hiring@example.com>`. Required with `smtp` and `resend`.                                                                                |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`                              | not set                 | Mail server. Required with `smtp`. Port 465 uses TLS from the start; other ports upgrade with STARTTLS.                                                           |
 | `RESEND_API_KEY`                                                                    | not set                 | Required with `resend`. Verify the domain of `EMAIL_FROM` there first.                                                                                            |
+| `BILLING_ENABLED`                                                                   | `false`                 | Plans, trials and the billing page, for HirePug Cloud. Leave it off to self-host: every feature then works with no limits. See [billing](#billing).               |
+| `BILLING_DRIVER`                                                                    | `creem`                 | `creem`: payments through [Creem](https://creem.io). `fake`: charges nobody, for tests, and only with `APP_URL` on `localhost`.                                   |
+| `CREEM_API_KEY`                                                                     | not set                 | Required with `creem`. Keys starting with `creem_test_` use Creem's test mode.                                                                                    |
+| `CREEM_WEBHOOK_SECRET`                                                              | not set                 | Required with billing on. Signs the events Creem sends to `{APP_URL}/api/webhooks/creem`.                                                                         |
+| `CREEM_PRODUCT_{STARTER,GROWTH,SCALE,UNLIMITED}_{MONTHLY,ANNUAL}`                   | not set                 | Required with billing on: the Creem product for each plan, paid monthly or yearly. Eight in all.                                                                  |
+| `TRIAL_DAYS`                                                                        | `14`                    | Length of the free trial new organizations get with billing on.                                                                                                   |
 
 The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
 
@@ -67,6 +73,12 @@ With `smtp` and `resend`, people must verify their email address before they can
 Emails that a team member sends to a candidate carry that person's address as `Reply-To`, so answers arrive in their own inbox. HirePug does not receive email. Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
 
 People who choose one email a day get it at 07:00 UTC.
+
+## Billing
+
+`BILLING_ENABLED=true` is for HirePug Cloud. Plans are priced by open jobs, never by users, and are listed in `src/server/billing/plans.ts`. A new organization gets a `TRIAL_DAYS` trial with the smallest plan's limit, without a card. When a trial ends without a plan, or a canceled subscription runs out, the organization becomes read-only: people can still see, export and delete everything, its job pages stop taking applications, and nothing is deleted. Choosing a plan undoes it.
+
+In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
 
 ## Google sign-in
 

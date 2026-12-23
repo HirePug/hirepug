@@ -1,0 +1,186 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { z } from 'zod'
+import type {
+  BillingDriver,
+  BillingEvent,
+  SubscriptionState,
+} from '#/server/drivers/billing/index.ts'
+import { getEnv } from '#/server/env.ts'
+
+// See https://docs.creem.io/api-reference and https://docs.creem.io/code/webhooks
+
+export class WebhookSignatureError extends Error {}
+
+// Creem's test keys start like this and only work with its test API.
+const baseUrl = (apiKey: string) =>
+  apiKey.startsWith('creem_test_')
+    ? 'https://test-api.creem.io'
+    : 'https://api.creem.io'
+
+async function call(path: string, body: unknown): Promise<unknown> {
+  const apiKey = getEnv().CREEM_API_KEY!
+  const response = await fetch(baseUrl(apiKey) + path, {
+    method: 'POST',
+    signal: AbortSignal.timeout(30_000),
+    headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    // The owner sees this. Creem's own text goes to the log only.
+    console.error(
+      `Creem ${path}: HTTP ${response.status}`,
+      await response.text(),
+    )
+    throw new Error('The payment provider did not answer. Try again later.')
+  }
+  return response.json()
+}
+
+const idOf = z.union([z.string(), z.object({ id: z.string() })])
+const id = (value: z.infer<typeof idOf>) =>
+  typeof value === 'string' ? value : value.id
+
+const metadata = z
+  .object({ organizationId: z.string().optional() })
+  .nullish()
+  .catch(null)
+
+const subscriptionSchema = z.object({
+  id: z.string(),
+  product: idOf,
+  customer: idOf,
+  status: z.string(),
+  current_period_end_date: z.string().nullish(),
+  metadata,
+})
+
+/** Creem's statuses, as far as HirePug cares. Unknown ones count as paid. */
+function statusOf(status: string): SubscriptionState['status'] {
+  if (['past_due', 'unpaid'].includes(status)) return 'past_due'
+  if (['canceled', 'expired', 'paused'].includes(status)) return 'canceled'
+  // active, trialing, and scheduled_cancel: paid until the period ends.
+  return 'active'
+}
+
+function stateOf(
+  subscription: z.infer<typeof subscriptionSchema>,
+  organizationId?: string,
+): SubscriptionState {
+  return {
+    organizationId: subscription.metadata?.organizationId ?? organizationId,
+    subscriptionId: subscription.id,
+    customerId: id(subscription.customer),
+    productId: id(subscription.product),
+    status: statusOf(subscription.status),
+    currentPeriodEnd: subscription.current_period_end_date
+      ? new Date(subscription.current_period_end_date)
+      : null,
+  }
+}
+
+const eventSchema = z.object({
+  id: z.string(),
+  eventType: z.string(),
+  created_at: z.number(),
+  object: z.unknown(),
+})
+
+const checkoutSchema = z.object({
+  metadata,
+  subscription: subscriptionSchema.nullish(),
+})
+
+/** The events that change a subscription. Refunds, disputes and the rest
+ * reach HirePug as the subscription events that follow them. */
+const subscriptionEvents = [
+  'subscription.active',
+  'subscription.paid',
+  'subscription.update',
+  'subscription.past_due',
+  'subscription.unpaid',
+  'subscription.scheduled_cancel',
+  'subscription.canceled',
+  'subscription.expired',
+  'subscription.paused',
+]
+
+export function signCreemBody(body: string, secret: string) {
+  return createHmac('sha256', secret).update(body).digest('hex')
+}
+
+function verify(body: string, signature: string | null) {
+  const expected = Buffer.from(
+    signCreemBody(body, getEnv().CREEM_WEBHOOK_SECRET!),
+  )
+  const given = Buffer.from(signature ?? '')
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+    throw new WebhookSignatureError('Wrong signature.')
+  }
+}
+
+export function parseCreemWebhook(
+  body: string,
+  headers: Headers,
+): BillingEvent | undefined {
+  verify(body, headers.get('creem-signature'))
+  const event = eventSchema.parse(JSON.parse(body))
+  const at = new Date(event.created_at)
+
+  if (event.eventType === 'checkout.completed') {
+    const checkout = checkoutSchema.parse(event.object)
+    if (!checkout.subscription) return undefined
+    return {
+      id: event.id,
+      at,
+      state: stateOf(
+        checkout.subscription,
+        checkout.metadata?.organizationId ?? undefined,
+      ),
+    }
+  }
+  if (!subscriptionEvents.includes(event.eventType)) return undefined
+  const state = stateOf(subscriptionSchema.parse(event.object))
+  if (
+    ['subscription.canceled', 'subscription.expired'].includes(event.eventType)
+  ) {
+    state.status = 'canceled'
+  }
+  return { id: event.id, at, state }
+}
+
+export const creemDriver: BillingDriver = {
+  async createCheckout({ organizationId, productId, email, successUrl }) {
+    const result = z.object({ checkout_url: z.string() }).parse(
+      await call('/v1/checkouts', {
+        product_id: productId,
+        success_url: successUrl,
+        customer: { email },
+        // Comes back on the subscription's events, see stateOf.
+        metadata: { organizationId },
+      }),
+    )
+    return result.checkout_url
+  },
+
+  async changePlan(subscriptionId, productId) {
+    const result = subscriptionSchema.parse(
+      await call(
+        `/v1/subscriptions/${encodeURIComponent(subscriptionId)}/upgrade`,
+        {
+          product_id: productId,
+          update_behavior: 'proration-charge-immediately',
+        },
+      ),
+    )
+    return stateOf(result)
+  },
+
+  async getPortalUrl(customerId) {
+    const result = z
+      .object({ customer_portal_link: z.string() })
+      .parse(await call('/v1/customers/billing', { customer_id: customerId }))
+    return result.customer_portal_link
+  },
+
+  parseWebhook: parseCreemWebhook,
+}

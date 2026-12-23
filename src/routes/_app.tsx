@@ -111,10 +111,46 @@ function AppLayout() {
         </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 rounded-[20px] bg-background px-[clamp(20px,3.4vw,48px)] pt-8 pb-7">
+        {viewer.billing && (
+          <PlanBanner {...viewer.billing} isOwner={organization.isOwner} />
+        )}
         <Outlet />
       </main>
       {/* At the top: the bottom right is where the pages keep Save buttons. */}
       <Toaster position="top-center" />
+    </div>
+  )
+}
+
+/** HirePug Cloud only: days left in the trial, or why nothing can change. */
+function PlanBanner({
+  trialDaysLeft,
+  readOnly,
+  isOwner,
+}: {
+  trialDaysLeft: number | null
+  readOnly: boolean
+  isOwner: boolean
+}) {
+  if (!readOnly && trialDaysLeft === null) return null
+  const text = readOnly
+    ? 'This account is read-only until a plan is chosen. You can still see, export and delete everything.'
+    : `${trialDaysLeft === 1 ? '1 day' : `${trialDaysLeft} days`} left in your trial.`
+  return (
+    <div
+      role="status"
+      className="-mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-tint px-4 py-3 font-semibold"
+    >
+      <p>{text}</p>
+      {isOwner ? (
+        <Button asChild size="sm">
+          <Link to="/settings/billing">Choose a plan</Link>
+        </Button>
+      ) : (
+        readOnly && (
+          <p className="text-muted-foreground">Ask an owner to choose one.</p>
+        )
+      )}
     </div>
   )
 }

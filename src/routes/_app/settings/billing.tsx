@@ -1,0 +1,225 @@
+import { useQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { useAction } from '#/components/actions.tsx'
+import { errorMessage } from '#/components/form.tsx'
+import { Section } from '#/components/page.tsx'
+import { Segmented } from '#/components/segmented.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import {
+  billingPageQuery,
+  choosePlan,
+  openBillingPortal,
+} from '#/lib/functions/billing.ts'
+import type { Interval, Plan } from '#/server/billing/plans.ts'
+
+export const Route = createFileRoute('/_app/settings/billing')({
+  // After the provider's checkout.
+  validateSearch: (search: Record<string, unknown>): { checkout?: 'done' } =>
+    search.checkout === 'done' ? { checkout: 'done' } : {},
+  // 404 when billing is off, 403 for anyone but owners.
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData(billingPageQuery),
+  head: () => ({ meta: [{ title: 'Billing · HirePug' }] }),
+  component: Billing,
+})
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+
+const jobs = (n: number | null) =>
+  n === null ? 'Unlimited open jobs' : `${n} open ${n === 1 ? 'job' : 'jobs'}`
+
+function Billing() {
+  const { checkout } = Route.useSearch()
+  const { data } = useQuery({
+    ...billingPageQuery,
+    // The provider tells HirePug about a payment a moment after it happens.
+    refetchInterval: (query) =>
+      checkout && !query.state.data?.hasSubscription ? 3000 : false,
+  })
+  const [interval, setPayEvery] = useState<Interval>(
+    data?.hasSubscription ? data.interval : 'monthly',
+  )
+  const [busy, setBusy] = useState<string>()
+  const act = useAction(billingPageQuery.queryKey)
+  if (!data) return null
+
+  const current = data.plans.find((plan) => plan.id === data.plan)!
+
+  async function choose(planId: Plan) {
+    setBusy(planId)
+    try {
+      const { url } = await choosePlan({ data: { plan: planId, interval } })
+      if (url) {
+        window.location.assign(url)
+        return
+      }
+      await act(async () => undefined, 'Your plan was changed.')
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+    setBusy(undefined)
+  }
+
+  async function portal() {
+    setBusy('portal')
+    try {
+      window.location.assign((await openBillingPortal()).url)
+    } catch (error) {
+      toast.error(errorMessage(error))
+      setBusy(undefined)
+    }
+  }
+
+  return (
+    <>
+      <Section
+        title="Your plan"
+        description="Plans are priced by open jobs. Everyone on your team is free on every plan."
+        action={
+          data.canOpenPortal && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy !== undefined}
+              onClick={portal}
+            >
+              Manage subscription
+            </Button>
+          )
+        }
+      >
+        {checkout && !data.hasSubscription && (
+          <p role="status" className="font-semibold">
+            Thank you. Your plan appears here as soon as the payment is
+            confirmed.
+          </p>
+        )}
+        <dl className="grid gap-x-8 gap-y-3 text-[17px] sm:grid-cols-[auto_1fr]">
+          <dt className="text-muted-foreground">Plan</dt>
+          <dd className="font-semibold">
+            {data.status === 'trialing'
+              ? `Trial (${current.name})`
+              : `${current.name}, paid ${data.interval === 'annual' ? 'yearly' : 'monthly'}`}
+          </dd>
+          <dt className="text-muted-foreground">Status</dt>
+          <dd>
+            <PlanStatus {...data} />
+          </dd>
+          <dt className="text-muted-foreground">Open jobs</dt>
+          <dd>
+            {data.openJobLimit === null
+              ? `${data.openJobs}, no limit`
+              : `${data.openJobs} of ${data.openJobLimit}`}
+          </dd>
+        </dl>
+      </Section>
+      <Section
+        title="Plans"
+        description="A year costs ten months. Change or cancel at any time."
+      >
+        <Segmented
+          label="How to pay"
+          className="self-start"
+          value={interval}
+          onChange={setPayEvery}
+          options={[
+            { value: 'monthly', label: 'Monthly' },
+            { value: 'annual', label: 'Yearly: 2 months free' },
+          ]}
+        />
+        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {data.plans.map((plan) => {
+            const isCurrent =
+              data.hasSubscription &&
+              plan.id === data.plan &&
+              interval === data.interval
+            return (
+              <li
+                key={plan.id}
+                aria-label={plan.name}
+                className="flex flex-col gap-4 rounded-2xl border border-border p-5"
+              >
+                <div>
+                  <h3 className="text-lg font-bold">{plan.name}</h3>
+                  <p className="text-2xl font-bold">
+                    $
+                    {(interval === 'annual'
+                      ? plan.annual
+                      : plan.monthly
+                    ).toLocaleString('en-US')}
+                    <span className="text-base font-normal text-muted-foreground">
+                      {interval === 'annual' ? ' a year' : ' a month'}
+                    </span>
+                  </p>
+                </div>
+                <ul className="grid flex-1 gap-1 text-[15px]">
+                  <li>{jobs(plan.openJobs)}</li>
+                  <li>Unlimited team members</li>
+                  <li>
+                    {plan.canHideBranding
+                      ? 'Can hide "Powered by HirePug"'
+                      : 'Shows "Powered by HirePug"'}
+                  </li>
+                </ul>
+                <Button
+                  variant={isCurrent ? 'outline' : 'default'}
+                  disabled={isCurrent || busy !== undefined}
+                  onClick={() => choose(plan.id)}
+                >
+                  {isCurrent ? 'Your plan' : `Choose ${plan.name}`}
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      </Section>
+    </>
+  )
+}
+
+function PlanStatus({
+  status,
+  trialDaysLeft,
+  readOnly,
+  currentPeriodEnd,
+}: {
+  status: 'trialing' | 'active' | 'past_due' | 'canceled'
+  trialDaysLeft: number | null
+  readOnly: boolean
+  currentPeriodEnd: string | null
+}) {
+  if (readOnly) {
+    return (
+      <>
+        <strong>Read-only.</strong> Choose a plan to make changes and take
+        applications again. Nothing has been deleted.
+      </>
+    )
+  }
+  if (status === 'trialing') {
+    return <>{trialDaysLeft === 1 ? '1 day' : `${trialDaysLeft} days`} left</>
+  }
+  if (status === 'past_due') {
+    return (
+      <>
+        <strong>Payment failed.</strong> Update your card under Manage
+        subscription.
+      </>
+    )
+  }
+  if (status === 'canceled') {
+    return (
+      <>
+        Canceled{currentPeriodEnd && `, works until ${day(currentPeriodEnd)}`}
+      </>
+    )
+  }
+  return <>Active{currentPeriodEnd && `, renews ${day(currentPeriodEnd)}`}</>
+}
