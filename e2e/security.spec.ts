@@ -1,4 +1,5 @@
 import {
+  fillJobTitle,
   expect,
   publishJob,
   signUpWithCompany,
@@ -75,7 +76,7 @@ test('signing in is limited per address, whatever the visitor claims', async ({
 test('server functions refuse requests from other sites', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Same Site')
   await page.goto('/dashboard/jobs/new')
-  await page.getByLabel('Job title').fill('Real job')
+  await fillJobTitle(page, 'Real job')
   const saving = page.waitForRequest(
     (request) =>
       request.url().includes('/_serverFn/') && request.method() === 'POST',
