@@ -69,4 +69,5 @@ it('adds the company to someone who exists, without changing their password', as
   await expect(
     getAuth().api.signInEmail({ body: login }),
   ).resolves.toBeDefined()
-})
+  // Seeds the whole company again, like beforeAll.
+}, 60_000)
