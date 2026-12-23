@@ -30,7 +30,7 @@ HirePug serves plain HTTP. Put a reverse proxy with HTTPS, such as Caddy or ngin
 Instead of building HirePug yourself, you can run the image that each release publishes. In `docker-compose.yml`, replace `build: .` with:
 
 ```yaml
-image: ghcr.io/hirepug/hirepug:0.1.0
+image: ghcr.io/hirepug/hirepug:0.1.1
 ```
 
 ## Upgrading
