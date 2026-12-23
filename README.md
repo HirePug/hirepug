@@ -2,7 +2,18 @@
 
 HirePug is an open-source applicant tracking system for small teams. Post jobs, receive applications on a hosted careers page, and move candidates through a hiring pipeline together.
 
-> HirePug is in early development and not ready for use.
+![The pipeline of a job, with candidates in columns from Applied to Hired](docs/screenshots/pipeline.png)
+
+- **Jobs and a careers page** that search engines understand, and a widget for your own website.
+- **A pipeline** per job, with drag and drop, notes, evaluations and interviews.
+- **Email** to candidates from templates, with calendar invitations for interviews.
+- **Reports** on applications, stages, time to hire and sources, and CSV exports.
+- **Privacy**: delete or export a candidate, set a time limit for keeping them, and an audit log.
+- **No per-seat pricing, no limits**: your whole team, on your own server.
+
+| Home                                                                               | Careers page                                                                 |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| ![Home, with the next interview and the day's schedule](docs/screenshots/home.png) | ![A company's careers page with its open jobs](docs/screenshots/careers.png) |
 
 ## Quick start
 
@@ -42,6 +53,8 @@ bun run dev
 The unit and e2e tests need the Postgres server from `DATABASE_URL`. They create their own `hirepug_test` and `hirepug_e2e_*` databases and never touch your development data.
 
 Before the first e2e run, install the browser with `bunx playwright install chromium`.
+
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 

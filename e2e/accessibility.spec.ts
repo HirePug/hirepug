@@ -1,0 +1,79 @@
+import AxeBuilder from '@axe-core/playwright'
+import type { Page } from '@playwright/test'
+import {
+  addCandidate,
+  expect,
+  newVisitor,
+  publishJob,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+// WCAG 2.1 A and AA, as far as axe can check them automatically. Keyboard use
+// and focus are covered by the other tests, which use roles and labels.
+const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
+
+/** The page's violations, one line each. */
+async function problems(page: Page, label: string) {
+  const { violations } = await new AxeBuilder({ page }).withTags(tags).analyze()
+  return violations.map(
+    (v) =>
+      `${label}: ${v.id} (${v.impact}) ${v.help}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+  )
+}
+
+test('the main pages have no accessibility problems axe can find', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(90_000)
+  const found: string[] = []
+
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto('/sign-in')
+  await expect(visitor.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  // Until React is ready the button is disabled, then its colour fades in.
+  await expect(visitor.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+  await visitor.waitForTimeout(300)
+  found.push(...(await problems(visitor, 'sign in')))
+
+  await signUpWithCompany(page, 'Owner', 'Accessible Co')
+  found.push(...(await problems(page, 'home')))
+
+  const jobUrl = await publishJob(page, 'Gardener')
+  const jobPage = page.url()
+  found.push(...(await problems(page, 'job details')))
+  await addCandidate(page, 'Ada Lovelace')
+  found.push(...(await problems(page, 'application')))
+
+  const pages = [
+    ['/dashboard/jobs', 'Jobs'],
+    [
+      `${new URL(jobPage).pathname.replace(/\/[a-z]+$/, '')}/applicants`,
+      'Gardener',
+    ],
+    ['/dashboard/candidates', 'Candidates'],
+    ['/dashboard/reports', 'Reports'],
+    ['/settings/organization', 'Settings'],
+    ['/settings/careers', 'Settings'],
+    ['/settings/team', 'Settings'],
+    ['/settings/templates', 'Settings'],
+    ['/settings/privacy', 'Settings'],
+  ] as const
+  for (const [path, heading] of pages) {
+    await page.goto(path)
+    await expect(
+      page.getByRole('heading', { name: heading, level: 1 }),
+    ).toBeVisible()
+    found.push(...(await problems(page, path)))
+  }
+
+  await visitor.goto(jobUrl)
+  await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()
+  found.push(...(await problems(visitor, 'job page')))
+  await visitor.goto('/jobs/accessible-co')
+  found.push(...(await problems(visitor, 'careers page')))
+
+  expect(found).toEqual([])
+})

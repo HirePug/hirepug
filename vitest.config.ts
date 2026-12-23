@@ -1,8 +1,10 @@
 import { defineConfig } from 'vitest/config'
+import pkg from './package.json' with { type: 'json' }
 import { databaseUrl, testDatabase } from './test/database.ts'
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
+  define: { __HIREPUG_VERSION__: JSON.stringify(pkg.version) },
   test: {
     include: ['src/**/*.test.ts'],
     // Test files share one database.

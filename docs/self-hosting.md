@@ -25,6 +25,49 @@ Database migrations run every time the app container starts. Data is kept in two
 
 HirePug serves plain HTTP. Put a reverse proxy with HTTPS, such as Caddy or nginx, in front of it. It must pass on the `Host` header and set `X-Forwarded-For`. If requests pass more than one proxy, set [`TRUSTED_PROXIES`](configuration.md#visitor-addresses).
 
+### Using the published image
+
+Instead of building HirePug yourself, you can run the image that each release publishes. In `docker-compose.yml`, replace `build: .` with:
+
+```yaml
+image: ghcr.io/hirepug/hirepug:0.1.0
+```
+
+## Upgrading
+
+Read the release notes first: they say when an upgrade needs more than this.
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+With the published image, change its version in `docker-compose.yml`, then run `docker compose pull && docker compose up -d`. The app applies new database migrations when it starts, before it takes any requests. Take a backup first: migrations cannot be undone.
+
+## Backups
+
+Back up both the database and the uploaded files, and keep the copies somewhere else than the server.
+
+```bash
+# The database
+docker compose exec -T postgres pg_dump -U hirepug --clean hirepug > hirepug.sql
+
+# Uploaded files
+docker run --rm -v hirepug_uploads:/data -v "$PWD":/backup alpine \
+  tar czf /backup/uploads.tar.gz -C /data .
+```
+
+To restore, start the database with `docker compose up -d postgres`, then:
+
+```bash
+docker compose exec -T postgres psql -U hirepug hirepug < hirepug.sql
+docker run --rm -v hirepug_uploads:/data -v "$PWD":/backup alpine \
+  tar xzf /backup/uploads.tar.gz -C /data
+docker compose up -d
+```
+
+With `STORAGE_DRIVER=s3`, files are in your bucket instead: use its own versioning or backups. Deleted candidates stay in old backups, so decide how long you keep them.
+
 ## Railway
 
 The repository includes a `railway.json` that builds the Dockerfile, runs migrations before each deploy and checks `/api/health`.

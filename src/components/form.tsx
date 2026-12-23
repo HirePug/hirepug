@@ -2,6 +2,7 @@ import { useHydrated } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import type { ComponentProps, ReactNode, SubmitEvent } from 'react'
 import type { z } from 'zod'
+import { errorMessage } from '#/components/problem-page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
@@ -56,11 +57,7 @@ export function useForm<T extends z.ZodType>(
   return { form, errors, formError, pending }
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message
-    ? error.message
-    : 'Something went wrong. Please try again.'
-}
+export { errorMessage }
 
 /** Better Auth's client returns errors instead of throwing them. */
 export async function unwrap<T>(

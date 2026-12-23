@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
+import { Check } from 'lucide-react'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { PlaceIcon, VideoIcon, WarningIcon } from '#/components/icons.tsx'
 import { Initials } from '#/components/initials.tsx'
 import { PageTitle } from '#/components/page.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
+import { CopyButton } from '#/components/actions.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { upcomingInterviewsQuery } from '#/lib/functions/applications.ts'
 import type { listUpcomingInterviews } from '#/lib/functions/applications.ts'
-import { jobsOverviewQuery } from '#/lib/functions/home.ts'
+import { jobsOverviewQuery, onboardingQuery } from '#/lib/functions/home.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 import {
   dayIn,
   describeDay,
@@ -23,6 +26,7 @@ export const Route = createFileRoute('/_app/dashboard/')({
     Promise.all([
       context.queryClient.ensureQueryData(upcomingInterviewsQuery),
       context.queryClient.ensureQueryData(jobsOverviewQuery),
+      context.queryClient.ensureQueryData(onboardingQuery),
     ]),
   head: () => ({ meta: [{ title: 'Home · HirePug' }] }),
   component: Home,
@@ -58,6 +62,7 @@ function Home() {
   return (
     <>
       <PageTitle>Home</PageTitle>
+      <Onboarding />
       {next ? (
         hydrated && <NextUp interview={next} now={now} soon={soon} />
       ) : (
@@ -107,6 +112,115 @@ function Home() {
       )}
       {next && hydrated && <Upcoming interviews={interviews} now={now} />}
     </>
+  )
+}
+
+/** The first steps for a new organization, until they are done or hidden. */
+function Onboarding() {
+  const { data: steps } = useSuspenseQuery(onboardingQuery)
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const hydrated = useHydrated()
+  // Per browser: it only hides a reminder.
+  const key = `hirepug:onboarding-hidden:${viewer?.organization?.id}`
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => setHidden(localStorage.getItem(key) === '1'), [key])
+
+  if (!steps || !hydrated || hidden) return null
+  const list = [
+    {
+      done: steps.logo,
+      title: 'Add your logo',
+      text: 'It appears on your careers page and in emails.',
+      action: (
+        <Button asChild variant="secondary" size="sm">
+          <Link to="/settings/organization">Add logo</Link>
+        </Button>
+      ),
+    },
+    {
+      done: steps.job,
+      title: 'Create your first job',
+      text: 'Write what the role is about, then publish it.',
+      action: (
+        <Button asChild variant="secondary" size="sm">
+          <Link to="/dashboard/jobs/new">New job</Link>
+        </Button>
+      ),
+    },
+    {
+      done: steps.shared,
+      title: 'Share your careers link',
+      text: 'Post it wherever people find you. Done when the first person applies.',
+      action: (
+        <CopyButton variant="secondary" size="sm" text={steps.careersUrl} />
+      ),
+    },
+    {
+      done: steps.teammate,
+      title: 'Invite a teammate',
+      text: 'Everyone on your team is free.',
+      action: (
+        <Button asChild variant="secondary" size="sm">
+          <Link to="/settings/team">Invite</Link>
+        </Button>
+      ),
+    },
+  ]
+  const done = list.filter((step) => step.done).length
+  if (done === list.length) return null
+
+  return (
+    <section
+      aria-labelledby="onboarding-title"
+      className="flex flex-col gap-4 rounded-2xl bg-cream p-6"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2
+          id="onboarding-title"
+          className="text-2xl leading-tight font-bold tracking-[-0.015em]"
+        >
+          Get started
+        </h2>
+        <span className="text-muted-foreground">
+          {done} of {list.length} done
+        </span>
+      </div>
+      <ol className="grid gap-3">
+        {list.map((step) => (
+          <li
+            key={step.title}
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-background px-4 py-3"
+          >
+            <span
+              className={`flex size-7 shrink-0 items-center justify-center rounded-full ${step.done ? 'bg-primary text-primary-foreground' : 'border-2 border-border'}`}
+            >
+              {step.done && <Check className="size-4" aria-hidden />}
+            </span>
+            <div className="flex flex-[1_1_240px] flex-col">
+              <strong className={step.done ? 'line-through' : undefined}>
+                {step.title}
+                <span className="sr-only">{step.done ? ' (done)' : ''}</span>
+              </strong>
+              <span className="text-[15px] text-muted-foreground">
+                {step.text}
+              </span>
+            </div>
+            {!step.done && step.action}
+          </li>
+        ))}
+      </ol>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="self-start"
+        onClick={() => {
+          localStorage.setItem(key, '1')
+          setHidden(true)
+        }}
+      >
+        Hide this list
+      </Button>
+    </section>
   )
 }
 

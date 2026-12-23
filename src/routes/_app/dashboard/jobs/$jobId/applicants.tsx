@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { ApplicationTable } from '#/components/application-table.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
+import { EmptyState } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import { PipelineBoard, useBoardChange } from '#/components/pipeline-board.tsx'
 import type { BoardChange, Stage } from '#/components/pipeline-board.tsx'
@@ -63,6 +64,10 @@ function Applicants() {
   const { view, order } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
+  const { data: cards } = useQuery({
+    ...pipelineQuery(jobId),
+    enabled: view === 'board',
+  })
   const [last, setLast] = useState<Last>()
   const [closing, setClosing] = useState(false)
   const { mutate } = useBoardChange(jobId, (change) => {
@@ -150,6 +155,13 @@ function Applicants() {
           )}
         </div>
       </div>
+      {view === 'board' && cards?.length === 0 && (
+        <EmptyState title="No applicants yet">
+          {job.status === 'open'
+            ? 'People who apply appear here. Share the job post or your careers page to get the first ones.'
+            : 'People who apply appear here once the job is published.'}
+        </EmptyState>
+      )}
       {view === 'board' ? <Board onChange={mutate} /> : <ApplicantTable />}
       <JobStatusDialog
         open={closing}

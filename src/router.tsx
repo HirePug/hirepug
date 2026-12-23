@@ -45,6 +45,8 @@ export function getRouter() {
     scrollRestoration: true,
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
+    // Shown when a page takes more than a second to load its data.
+    defaultPendingComponent: Loading,
   })
   setupRouterSsrQueryIntegration({ router, queryClient })
   return router
@@ -54,4 +56,12 @@ declare module '@tanstack/react-router' {
   interface Register {
     router: ReturnType<typeof getRouter>
   }
+}
+
+function Loading() {
+  return (
+    <p role="status" className="p-8 text-muted-foreground">
+      Loading…
+    </p>
+  )
 }

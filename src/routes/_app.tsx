@@ -9,7 +9,8 @@ import {
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { Bell, Check, LogOut } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
-import { ProblemPage, goTo, signOut } from '#/components/auth-page.tsx'
+import { goTo, signOut } from '#/components/auth-page.tsx'
+import { ProblemPage } from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
   HomeIcon,
@@ -29,6 +30,7 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
+import { VERSION, releaseUrl } from '#/lib/version.ts'
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context, location }) => {
@@ -106,8 +108,16 @@ function AppLayout() {
             )}
           </nav>
         </div>
-        <div className="max-md:hidden">
+        <div className="flex flex-col gap-2 max-md:hidden">
           <AccountMenu name={viewer.user.name} email={viewer.user.email} />
+          <a
+            href={releaseUrl}
+            target="_blank"
+            rel="noopener"
+            className="px-3.5 text-sm text-muted-foreground hover:text-foreground"
+          >
+            HirePug {VERSION}
+          </a>
         </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 rounded-[20px] bg-background px-[clamp(20px,3.4vw,48px)] pt-8 pb-7">
@@ -162,7 +172,8 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
         <button
           type="button"
           className="flex min-h-11 w-full items-center justify-between gap-2 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60"
-          aria-label="Account menu"
+          // Starts with the visible name, so voice control finds it.
+          aria-label={`${name}, account menu`}
         >
           <span className="truncate">{name}</span>
           <UpDownIcon />

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.ts'
+import { expect, signUpWithCompany, test } from './fixtures.ts'
 
 test('the start page leads signed-out visitors to sign-in', async ({
   page,
@@ -34,4 +34,16 @@ test('Google sign-in is absent when it is not configured', async ({
     maxRedirects: 0,
   })
   expect(callback.status()).toBe(404)
+})
+
+test('the running version is public, and linked from the dashboard', async ({
+  page,
+  request,
+}) => {
+  const { version } = await (await request.get('/api/version')).json()
+  expect(version).toMatch(/^\d+\.\d+\.\d+$/)
+  await signUpWithCompany(page, 'Owner', 'Version Check')
+  await expect(
+    page.getByRole('link', { name: `HirePug ${version}` }),
+  ).toHaveAttribute('href', new RegExp(`/releases/tag/v${version}$`))
 })

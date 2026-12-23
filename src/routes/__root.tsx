@@ -5,8 +5,7 @@ import {
   createRootRouteWithContext,
   useRouter,
 } from '@tanstack/react-router'
-import { ProblemPage } from '#/components/auth-page.tsx'
-import { errorMessage } from '#/components/form.tsx'
+import { ProblemPage, errorMessage } from '#/components/problem-page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import appCss from '../styles.css?url'
 

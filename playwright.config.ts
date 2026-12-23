@@ -3,27 +3,51 @@ import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 import { databaseUrl } from './test/database.ts'
 
+// E2E_IMAGE=hirepug:test runs every server from that Docker image instead of
+// the build in .output, as the release workflow does. Linux only: it uses the
+// host's network.
+const image = process.env.E2E_IMAGE
+
 /** Starts the production build with its own empty database. */
-function server(name: string, port: number, env: Record<string, string> = {}) {
+function server(
+  name: string,
+  port: number,
+  extra: Record<string, string> = {},
+) {
   const url = `http://localhost:${port}`
+  const env = {
+    APP_URL: url,
+    PORT: String(port),
+    DATABASE_URL: databaseUrl(`hirepug_e2e_${name}`),
+    STORAGE_LOCAL_PATH: join(tmpdir(), `hirepug-e2e-${name}`),
+    EMAIL_DRIVER: 'console',
+    SIGNUP_MODE: 'open',
+    GOOGLE_CLIENT_ID: '',
+    GOOGLE_CLIENT_SECRET: '',
+    ...extra,
+  }
+  const start = image
+    ? [
+        `mkdir -p ${env.STORAGE_LOCAL_PATH} && docker run --rm --network host`,
+        // As this user, so the tests can read and clean up the files.
+        `--user ${process.getuid?.()}:${process.getgid?.()}`,
+        `-v ${env.STORAGE_LOCAL_PATH}:${env.STORAGE_LOCAL_PATH}`,
+        // Bun reads .env by itself outside Docker, so the container gets it too.
+        '--env-file .env',
+        // `-e NAME` passes the value Playwright sets below.
+        ...Object.keys(env).map((key) => `-e ${key}`),
+        image,
+      ].join(' ')
+    : 'bun .output/server/index.mjs'
   return {
-    command: 'bun e2e/reset-database.ts && bun .output/server/index.mjs',
+    command: `bun e2e/reset-database.ts && ${start}`,
     url: `${url}/api/health`,
-    env: {
-      APP_URL: url,
-      PORT: String(port),
-      DATABASE_URL: databaseUrl(`hirepug_e2e_${name}`),
-      STORAGE_LOCAL_PATH: join(tmpdir(), `hirepug-e2e-${name}`),
-      EMAIL_DRIVER: 'console',
-      SIGNUP_MODE: 'open',
-      GOOGLE_CLIENT_ID: '',
-      GOOGLE_CLIENT_SECRET: '',
-      ...env,
-    },
+    env,
   }
 }
 
-// Tests run against the production build: run `bun run build` first.
+// Tests run against the production build: run `bun run build` first, or
+// set E2E_IMAGE (see above).
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: !!process.env.CI,

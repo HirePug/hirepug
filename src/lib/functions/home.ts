@@ -2,6 +2,8 @@ import { queryOptions } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { requireMember } from '#/lib/middleware.ts'
+import { canManage } from '#/lib/schemas.ts'
+import { careersUrl } from '#/server/careers-url.ts'
 import * as home from '#/server/db/home.ts'
 
 export const getJobsOverview = createServerFn()
@@ -11,4 +13,19 @@ export const getJobsOverview = createServerFn()
 export const jobsOverviewQuery = queryOptions({
   queryKey: [...jobsKey, 'overview'],
   queryFn: () => getJobsOverview(),
+})
+
+/** Home's checklist for owners and admins. Null for members, who cannot do
+ * most of its steps. */
+export const getOnboarding = createServerFn()
+  .middleware([requireMember])
+  .handler(async ({ context }) => {
+    if (!canManage(context.membership.role)) return null
+    const { slug, ...steps } = await home.getOnboarding(context.orgId)
+    return { ...steps, careersUrl: careersUrl(slug) }
+  })
+
+export const onboardingQuery = queryOptions({
+  queryKey: [...jobsKey, 'onboarding'],
+  queryFn: () => getOnboarding(),
 })

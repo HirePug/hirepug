@@ -19,6 +19,7 @@ import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-pass
 import { Route as AuthSignInRouteImport } from './routes/_auth/sign-in'
 import { Route as AuthSignUpRouteImport } from './routes/_auth/sign-up'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
+import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as EmbedOrgSlugRouteImport } from './routes/embed/$orgSlug'
 import { Route as AppDashboardIndexRouteImport } from './routes/_app/dashboard/index'
 import { Route as AppDashboardNotificationsRouteImport } from './routes/_app/dashboard/notifications'
@@ -104,6 +105,11 @@ const AuthSignUpRoute = AuthSignUpRouteImport.update({
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVersionRoute = ApiVersionRouteImport.update({
+  id: '/api/version',
+  path: '/api/version',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EmbedOrgSlugRoute = EmbedOrgSlugRouteImport.update({
@@ -320,6 +326,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof AuthSignInRoute
   '/sign-up': typeof AuthSignUpRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
@@ -367,6 +374,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof AuthSignInRoute
   '/sign-up': typeof AuthSignUpRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/version': typeof ApiVersionRoute
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
   '/settings/audit': typeof AppSettingsAuditRoute
@@ -416,6 +424,7 @@ export interface FileRoutesById {
   '/_auth/sign-in': typeof AuthSignInRoute
   '/_auth/sign-up': typeof AuthSignUpRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
   '/_app/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/_app/dashboard/reports': typeof AppDashboardReportsRoute
@@ -466,6 +475,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/api/health'
+    | '/api/version'
     | '/embed/$orgSlug'
     | '/dashboard/notifications'
     | '/dashboard/reports'
@@ -513,6 +523,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/api/health'
+    | '/api/version'
     | '/dashboard/notifications'
     | '/dashboard/reports'
     | '/settings/audit'
@@ -561,6 +572,7 @@ export interface FileRouteTypes {
     | '/_auth/sign-in'
     | '/_auth/sign-up'
     | '/api/health'
+    | '/api/version'
     | '/embed/$orgSlug'
     | '/_app/dashboard/notifications'
     | '/_app/dashboard/reports'
@@ -606,6 +618,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiVersionRoute: typeof ApiVersionRoute
   EmbedOrgSlugRoute: typeof EmbedOrgSlugRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBillingFakeCheckoutRoute: typeof ApiBillingFakeCheckoutRoute
@@ -690,6 +703,13 @@ declare module '@tanstack/react-router' {
       path: '/api/health'
       fullPath: '/api/health'
       preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/version': {
+      id: '/api/version'
+      path: '/api/version'
+      fullPath: '/api/version'
+      preLoaderRoute: typeof ApiVersionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/embed/$orgSlug': {
@@ -1079,6 +1099,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   ApiHealthRoute: ApiHealthRoute,
+  ApiVersionRoute: ApiVersionRoute,
   EmbedOrgSlugRoute: EmbedOrgSlugRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBillingFakeCheckoutRoute: ApiBillingFakeCheckoutRoute,

@@ -57,7 +57,8 @@ test('a company address must be free and not reserved', async ({
   await address.fill('settings')
   await expect(page.getByText('This address is reserved.')).toBeVisible()
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByText('This address is reserved.')).toBeVisible()
+  // Under the field and in the save bar, once the server has answered.
+  await expect(page.getByText('This address is reserved.').last()).toBeVisible()
   await expect(page.getByText('Saved', { exact: true })).toHaveCount(0)
 
   const other = await browser.newContext({ baseURL })

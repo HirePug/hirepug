@@ -1,0 +1,75 @@
+name: Release
+
+# A tag like v0.1.0 tests the Docker image with the full browser suite, then
+# publishes it to ghcr.io/hirepug/hirepug. Started by hand, it only tests.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hirepug
+          POSTGRES_PASSWORD: hirepug
+          POSTGRES_DB: hirepug
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U hirepug -d hirepug"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "${GITHUB_REF_NAME#v}" = "$(jq -r .version package.json)"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: cp .env.example .env
+      - run: docker build -t hirepug:test .
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e
+        env:
+          E2E_IMAGE: hirepug:test
+
+  publish:
+    needs: test-image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/hirepug/hirepug
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
