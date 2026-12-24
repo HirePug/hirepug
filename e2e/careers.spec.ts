@@ -4,7 +4,9 @@ import {
   emailedLink,
   expect,
   newVisitor,
+  publishDraft,
   publishJob,
+  shareDialog,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -289,8 +291,7 @@ test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
     await page.getByLabel('Department').fill(department)
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
-    await page.getByRole('button', { name: 'Publish' }).click()
-    await expect(page.getByText('Job published')).toBeVisible()
+    await publishDraft(page)
   }
   const visitor = await newVisitor(browser, baseURL)
   await visitor.goto('/jobs/two-teams')
@@ -326,8 +327,12 @@ test.describe('with careers pages on their own hostname', () => {
       (await page.getByRole('link', { name: 'Preview' }).getAttribute('href'))!,
     )
     await expect(page.getByText(/This job is a draft/)).toBeVisible()
-    const address = await publishJob(page, 'Host')
-    expect(address).toBe(`${careers}/two-hosts/host`)
+    const address = `${careers}/two-hosts/host`
+    await createDraft(page, 'Host', 'Join us')
+    await page.getByRole('button', { name: 'Publish' }).click()
+    await expect(
+      shareDialog(page).getByText(address, { exact: true }),
+    ).toBeVisible()
 
     const visitor = await newVisitor(browser, baseURL)
     const status = async (url: string) => (await visitor.goto(url))?.status()

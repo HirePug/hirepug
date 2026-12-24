@@ -3,8 +3,10 @@ import {
   createDraft,
   expect,
   newVisitor,
+  publishDraft,
   publishJob,
   queryDatabase,
+  shareDialog,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -58,6 +60,7 @@ test.describe('with billing on', () => {
     const fourth = page.url()
     await page.getByRole('button', { name: 'Publish' }).click()
     await expect(page.getByText(/Your plan allows 3 open jobs/)).toBeVisible()
+    await expect(shareDialog(page)).toHaveCount(0)
 
     await page.getByRole('link', { name: 'Choose a plan' }).click()
     await expect(page.getByText('Trial (Starter)')).toBeVisible()
@@ -67,8 +70,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText(/left in your trial/)).toBeHidden()
 
     await page.goto(fourth)
-    await page.getByRole('button', { name: 'Publish' }).click()
-    await expect(page.getByText('Job published')).toBeVisible()
+    await publishDraft(page)
   })
 
   test('a smaller plan waits until enough jobs are closed', async ({

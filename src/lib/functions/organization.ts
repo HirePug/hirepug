@@ -6,7 +6,7 @@ import { detectImage } from '#/lib/image-type.ts'
 import { requireAdmin, requireUser } from '#/lib/middleware.ts'
 import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
 import { plans } from '#/server/billing/plans.ts'
-import { careersUrl } from '#/server/careers-url.ts'
+import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import { listOpenJobs } from '#/server/db/jobs.ts'
 import {
@@ -60,8 +60,7 @@ export const getCareersSettings = createServerFn()
     return {
       slug: organization.slug,
       url: careersUrl(organization.slug),
-      // The version makes browsers fetch a new file for new snippets.
-      embedScript: `${getEnv().APP_URL}/embed.js?v=1`,
+      embedScript: embedScriptUrl(),
       jobsFeed: `${getEnv().APP_URL}/api/public/${organization.slug}/jobs.json`,
       careersIntro: organization.careersIntro,
       brandColor: organization.brandColor,
