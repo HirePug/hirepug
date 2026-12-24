@@ -43,9 +43,10 @@ test('moves and undoes in both tables', async ({ page }) => {
   test.setTimeout(90_000)
   await signUpWithCompany(page, 'Olga Owner', 'Inline Works')
   const board = await createBoard(page, 'Plumber', {
-    Applied: ['Ann One', 'Ben Two', 'Cas Three'],
+    Applied: ['Ann One', 'Ben Two', 'Cas Three', 'Dee Four'],
   })
   await setStatus(board, 'Cas Three', 'rejected')
+  await setStatus(board, 'Dee Four', 'withdrawn')
 
   for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
     await page.goto(table)
@@ -105,6 +106,8 @@ test('moves and undoes in both tables', async ({ page }) => {
 
     await expect(row(page, 'Cas Three')).toContainText('AppliedRejected')
     await expect(menu(page, 'Cas Three')).toHaveCount(0)
+    await expect(row(page, 'Dee Four')).toContainText('AppliedWithdrawn')
+    await expect(menu(page, 'Dee Four')).toHaveCount(0)
     expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
   }
 
@@ -160,6 +163,52 @@ test('keeps the note when the row leaves a filtered or long table', async ({
   await page.getByRole('menuitem', { name: 'Interview' }).click()
   await expect(page.getByText('1 candidate moved to Interview')).toBeVisible()
   await expect(undo(page)).toHaveCount(0)
+
+  await choose(page, 'Person 03', 'Screening')
+  await expect(undo(page)).toBeVisible()
+  await page.getByLabel('Select Person 03').check()
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Reject', exact: true })
+    .click()
+  await expect(page.getByText('1 candidate rejected')).toBeVisible()
+  await expect(undo(page)).toHaveCount(0)
+
+  // Nothing with the focus is under the note.
+  for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+    await page.goto(table)
+    await choose(page, 'Person 25', 'Interview')
+    await expect(undo(page)).toBeEnabled()
+    await expect(menu(page, 'Person 25')).toBeFocused()
+    const steps = await page
+      .getByRole('table')
+      .locator('a, button, input')
+      .count()
+    let reached = 0
+    for (let step = 0; step < steps; step++) {
+      await page.keyboard.press('Tab')
+      const [inTable, hidden] = await page.evaluate(() => {
+        const focused = document.activeElement!
+        const note = document.querySelector('[data-table-note]')!
+        return [
+          focused.closest('table') !== null,
+          focused.getBoundingClientRect().bottom >
+            note.getBoundingClientRect().top &&
+            focused.getBoundingClientRect().top <
+              note.getBoundingClientRect().bottom,
+        ]
+      })
+      if (!inTable) break
+      expect(hidden).toBe(false)
+      reached++
+    }
+    // Far past the fold.
+    expect(reached).toBeGreaterThan(35)
+    await undo(page).click()
+    await expect(undo(page)).toHaveCount(0)
+    await expect(menu(page, 'Person 25')).toHaveText('Applied')
+  }
 
   // The focus follows a row to its new place.
   await page.goto('/dashboard/candidates?sort=stage&dir=asc&shown=40')

@@ -167,7 +167,7 @@ function StageMenu({
   changes: StageChanges
 }) {
   const [open, setOpen] = useState(false)
-  const busy = saving.has(row.id)
+  const busy = saving.includes(row.id)
   return (
     <DropdownMenu
       modal={false}
@@ -182,8 +182,8 @@ function StageMenu({
           aria-label={`${row.stage}, stage of ${who}`}
           // Not disabled, which would lose the focus.
           aria-disabled={busy}
-          // Above the link that covers the row, and never under the note.
-          className="relative z-10 -ml-3 max-w-64 min-w-0 shrink scroll-my-20 px-3 text-base font-normal hover:bg-tint-strong"
+          // Above the link that covers the row. Dimmed when saving takes long.
+          className="relative z-10 -ml-3.5 max-w-64 min-w-0 shrink px-3 text-base font-normal transition hover:bg-tint-strong aria-disabled:opacity-50 aria-disabled:delay-300"
         >
           <StageDot
             kind={row.stageKind}
@@ -480,6 +480,8 @@ export function ApplicationTable({
         <BulkActions
           ids={selected.map((row) => row.id)}
           stages={jobStages}
+          // A move still being saved would bring its note back.
+          disabled={changes.saving.length > 0}
           onChange={changes.clear}
           onDone={() => setPicked(new Set())}
         />
@@ -514,11 +516,13 @@ const people = (count: number) =>
 function BulkActions({
   ids,
   stages,
+  disabled,
   onChange,
   onDone,
 }: {
   ids: string[]
   stages: Stage[]
+  disabled: boolean
   onChange: () => void
   onDone: () => void
 }) {
@@ -549,7 +553,7 @@ function BulkActions({
       {people(ids.length)} selected
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="secondary" size="sm">
+          <Button variant="secondary" size="sm" disabled={disabled}>
             Move to…
           </Button>
         </DropdownMenuTrigger>
@@ -572,6 +576,7 @@ function BulkActions({
       <Button
         variant="destructive-outline"
         size="sm"
+        disabled={disabled}
         onClick={() => setRejecting(true)}
       >
         Reject…

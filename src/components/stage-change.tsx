@@ -46,7 +46,7 @@ export function useStageChanges(
   const queryClient = useQueryClient()
   const [last, setLast] = useState<Last>()
   // The applications with a change on its way, the latest one at the end.
-  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set())
+  const [saving, setSaving] = useState<string[]>([])
 
   const update = (jobId: string, change: (cards: Card[]) => Card[]) =>
     queryClient.setQueryData(
@@ -95,7 +95,7 @@ export function useStageChanges(
             : { action: 'move', stageId: to.id },
       ),
     onMutate: async ({ card, to }) => {
-      setSaving((ids) => new Set(ids).add(card.id))
+      setSaving((ids) => [...ids, card.id])
       await Promise.all([
         queryClient.cancelQueries({
           queryKey: pipelineQuery(card.jobId).queryKey,
@@ -133,7 +133,9 @@ export function useStageChanges(
       if (queryClient.isMutating({ mutationKey }) === 1) {
         void queryClient.invalidateQueries({ queryKey: jobsKey })
       }
-      setSaving((ids) => new Set([...ids].filter((id) => id !== card.id)))
+      setSaving((ids) =>
+        ids.filter((_id, index) => index !== ids.indexOf(card.id)),
+      )
     },
   })
 
@@ -167,7 +169,7 @@ export function ChangeNote({
 }) {
   if (!last) return null
   return (
-    <div className="flex min-h-12 items-center gap-2 rounded-full bg-tint py-0 pr-1 pl-[18px]">
+    <div className="flex min-h-12 items-center gap-2 rounded-3xl bg-tint py-0.5 pr-1 pl-[18px]">
       <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">
         {last.card.fullName}
         {typeof last.to === 'object'
@@ -178,7 +180,8 @@ export function ChangeNote({
         ref={button}
         variant="secondary"
         size="sm"
-        disabled={saving.has(last.card.id)}
+        // The change on its way becomes the last one.
+        disabled={saving.length > 0}
         onClick={undo}
       >
         Undo
@@ -205,20 +208,21 @@ export function TableChangeNote({
   const changed = useRef<string>(undefined)
   // The focus is lost when its row moves or leaves, and when Undo goes away.
   useEffect(() => {
-    changed.current = [...saving].at(-1) ?? changed.current
+    changed.current = saving.at(-1) ?? changed.current
     if (!changed.current) return
     if (document.activeElement === document.body) {
       const menu = document.getElementById(stageMenuId(changed.current))
       ;(menu ?? button.current)?.focus()
     }
     // Later reloads leave the focus alone.
-    if (saving.size === 0 && !loading) changed.current = undefined
+    if (saving.length === 0 && !loading) changed.current = undefined
   }, [last, saving, rows, loading])
 
   return (
     <div
       role="status"
-      className="sticky bottom-3 z-20 max-w-full self-start rounded-full shadow-[0_8px_24px_rgb(20_50_90/0.18)] empty:-mt-6"
+      data-table-note
+      className="sticky bottom-3 z-20 max-w-full self-start rounded-3xl shadow-[0_8px_24px_rgb(20_50_90/0.18)] empty:-mt-6"
     >
       <ChangeNote changes={changes} button={button} />
     </div>

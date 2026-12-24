@@ -132,6 +132,10 @@
     outline: 3px solid var(--ring);
     outline-offset: 2px;
   }
+  /* What gets the focus scrolls out from under the note below a table. */
+  html:has([data-table-note]:not(:empty)) {
+    scroll-padding-bottom: 5rem;
+  }
   /* The widget shows the website behind it. */
   body:has([data-embed]) {
     @apply bg-transparent;

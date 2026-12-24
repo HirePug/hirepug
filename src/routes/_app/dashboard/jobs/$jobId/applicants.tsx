@@ -87,6 +87,7 @@ function Applicants() {
         <HiredBanner
           name={hired.card.fullName}
           canClose={job.status === 'open'}
+          saving={moves.saving.length > 0}
           onUndo={undo}
           onClose={() => setClosing(true)}
         />
@@ -157,11 +158,13 @@ function Applicants() {
 function HiredBanner({
   name,
   canClose,
+  saving,
   onUndo,
   onClose,
 }: {
   name: string
   canClose: boolean
+  saving: boolean
   onUndo: () => void
   onClose: () => void
 }) {
@@ -189,7 +192,12 @@ function HiredBanner({
         </p>
       </div>
       <div className="flex flex-wrap gap-3">
-        <Button variant="ghost" className="px-3.5" onClick={onUndo}>
+        <Button
+          variant="ghost"
+          className="px-3.5"
+          disabled={saving}
+          onClick={onUndo}
+        >
           Undo
         </Button>
         {canClose && (
