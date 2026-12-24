@@ -13,7 +13,7 @@ export function moved(ids: string[], index: number, by: 1 | -1): string[] {
 }
 
 const arrow =
-  'flex size-11 items-center justify-center rounded-full hover:bg-tint disabled:pointer-events-none disabled:text-[#B4C1CE]'
+  'flex size-11 items-center justify-center rounded-full hover:bg-tint disabled:pointer-events-none disabled:text-(--idle-icon)'
 
 /**
  * The up and down buttons at the start of a list row, or a lock for a row
@@ -176,7 +176,7 @@ export function DragHandle({
     <span
       aria-hidden
       title={disabled ? undefined : 'Drag to reorder'}
-      className={`flex size-11 shrink-0 touch-none items-center justify-center rounded-full ${disabled ? 'text-[#B4C1CE]' : 'cursor-grab text-muted-foreground hover:bg-tint active:cursor-grabbing'}`}
+      className={`flex size-11 shrink-0 touch-none items-center justify-center rounded-full ${disabled ? 'text-(--idle-icon)' : 'cursor-grab text-muted-foreground hover:bg-tint active:cursor-grabbing'}`}
       {...(disabled ? {} : handlers)}
     >
       <DragIcon className="size-5" />
@@ -198,6 +198,8 @@ export function useListChanges() {
     change: () => Promise<unknown>,
     text: string,
     undo?: () => Promise<unknown>,
+    /** Shows what went wrong somewhere else than in the note. */
+    onError?: (message: string) => void,
   ) {
     setBusy(true)
     let failed: unknown
@@ -209,7 +211,12 @@ export function useListChanges() {
     // Reload first, so the note never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey: jobsKey })
     setBusy(false)
-    setNote(failed ? { text: errorMessage(failed) } : { text, undo })
+    if (failed && onError) {
+      setNote(undefined)
+      onError(errorMessage(failed))
+    } else {
+      setNote(failed ? { text: errorMessage(failed) } : { text, undo })
+    }
     return !failed
   }
   return {
@@ -246,7 +253,7 @@ export function ListNote({
       role="status"
       className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pr-1 pl-[18px] ${note ? 'bg-tint' : ''} ${className}`}
     >
-      {note && <span>{note.text}</span>}
+      {note && <span className="py-1.5">{note.text}</span>}
       {note?.undo && canUndo && (
         <button
           type="button"

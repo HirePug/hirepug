@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { z } from 'zod'
 import { PlusIcon } from '#/components/icons.tsx'
@@ -66,6 +66,8 @@ export function ManagedList({
   const changes = useListChanges()
   const [mode, setMode] = useState<Mode>()
   const [draft, setDraft] = useState('')
+  // What is wrong with the name being typed.
+  const [error, setError] = useState<string>()
   const [q, setQ] = useState('')
   const root = useRef<HTMLDivElement>(null)
   // What gets the focus after a change: the first of these that is there.
@@ -76,6 +78,13 @@ export function ManagedList({
       if (found) return found.focus()
     }
   }, [focus])
+  const focusOn = async (...next: string[]) => {
+    // The query announces new data in a timeout, so wait until it is shown.
+    await new Promise((resolve) => setTimeout(resolve))
+    setFocus(next)
+  }
+  // The item that the note is about.
+  const changed = useRef('')
 
   const active = items.filter((item) => !item.archived)
   const archived = items.filter((item) => item.archived)
@@ -87,11 +96,12 @@ export function ManagedList({
   const start = (next: Mode, text = '') => {
     setMode(next)
     setDraft(text)
+    setError(undefined)
     changes.say()
   }
   const stop = (...next: string[]) => {
     setMode(undefined)
-    setFocus(next)
+    void focusOn(...next)
   }
   const keys =
     (save: () => void, cancel: () => void) => (event: KeyboardEvent) => {
@@ -101,14 +111,21 @@ export function ManagedList({
     }
   /** The name typed, or nothing after saying what is wrong with it. */
   const checkName = () => {
-    const { data, error } = nameSchema.safeParse(draft)
-    if (error) changes.say(error.issues[0]?.message)
-    return data
+    const parsed = nameSchema.safeParse(draft)
+    if (!parsed.success) refuse(parsed.error.issues[0]!.message)
+    return parsed.data
+  }
+  const refuse = (message: string) => {
+    setError(message)
+    void focusOn(nameInput)
   }
 
   const row = (id: string) => `[data-item="${id}"]`
   const addButton = '[data-add]'
   const undoButton = '[role=status] button'
+  const nameInput = '[data-name]'
+  /** The start of a row's own controls, or of its name while it is typed. */
+  const inRow = (id: string) => `${row(id)} :is([data-rename], ${nameInput})`
 
   async function saveNew() {
     const name = checkName()
@@ -120,8 +137,10 @@ export function ManagedList({
       },
       `${name} added.`,
       () => remove(id),
+      refuse,
     )
     if (!done) return
+    changed.current = id
     // It may not match the search.
     setQ('')
     stop(addButton)
@@ -129,6 +148,7 @@ export function ManagedList({
 
   async function saveOrder(next: string[], id: string) {
     const { name } = active.find((item) => item.id === id)!
+    changed.current = id
     return changes.run(
       () => reorder(next),
       `${name} moved to place ${next.indexOf(id) + 1} of ${next.length}.`,
@@ -146,7 +166,7 @@ export function ManagedList({
     // The button for the same direction, unless this is now the first or last.
     const button = (at: number) =>
       `${row(id)} [data-move] button:nth-of-type(${at}):enabled`
-    setFocus(by < 0 ? [button(1), button(2)] : [button(2), button(1)])
+    void focusOn(...(by < 0 ? [button(1), button(2)] : [button(2), button(1)]))
   }
 
   const actions = (item: ManagedItem) => {
@@ -169,8 +189,10 @@ export function ManagedList({
       </Button>
     )
     const run = async (...change: Parameters<typeof changes.run>) => {
+      changed.current = id
       const done = await changes.run(...change)
-      stop(...(done ? [undoButton] : []), `${row(id)} [data-rename]`, addButton)
+      // A name that is being typed in another row stays.
+      void focusOn(...(done ? [undoButton] : []), inRow(id), addButton)
     }
     return (
       <>
@@ -211,7 +233,14 @@ export function ManagedList({
               void run(
                 () => remove(id),
                 `${name} deleted.`,
-                () => add({ name, index, archived: item.archived }),
+                async () => {
+                  // It gets a new id.
+                  changed.current = await add({
+                    name,
+                    index,
+                    archived: item.archived,
+                  })
+                },
               ),
           )}
       </>
@@ -222,19 +251,19 @@ export function ManagedList({
   const content = (item: ManagedItem) => {
     const { id, name } = item
     const close = () => stop(`${row(id)} [data-rename]`)
-    const cancel = () => {
-      changes.say()
-      close()
-    }
     async function save() {
       const next = checkName()
       if (!next || changes.busy) return
-      if (next === name) return cancel()
+      if (next === name) return close()
       const done = await changes.run(
         () => rename(id, next),
         `${name} is now called ${next}.`,
+        undefined,
+        refuse,
       )
-      if (done) close()
+      if (!done) return
+      if (!next.toLowerCase().includes(search)) setQ('')
+      close()
     }
     if (mode?.kind === 'rename' && mode.id === id) {
       return (
@@ -242,12 +271,13 @@ export function ManagedList({
           label={`New name for ${name}`}
           value={draft}
           onChange={setDraft}
-          onKeyDown={keys(save, cancel)}
+          onKeyDown={keys(save, close)}
+          error={error}
         >
           <Button size="sm" disabled={changes.busy} onClick={save}>
             Save name
           </Button>
-          <Button variant="ghost" size="sm" className="px-3.5" onClick={cancel}>
+          <Button variant="ghost" size="sm" className="px-3.5" onClick={close}>
             Cancel
           </Button>
         </NameInput>
@@ -258,7 +288,7 @@ export function ManagedList({
         <span className="min-w-0 flex-[1_1_120px] text-[17px] font-semibold [overflow-wrap:anywhere]">
           {name}
         </span>
-        <span className="text-muted-foreground sm:flex-[0_0_80px] sm:text-right">
+        <span className="text-muted-foreground whitespace-nowrap sm:min-w-20 sm:text-right">
           In use: {item.inUse}
         </span>
         <div className="-ml-3.5 flex flex-wrap sm:ml-0 sm:flex-[0_0_256px]">
@@ -270,10 +300,7 @@ export function ManagedList({
   const rowClass =
     'flex min-h-[68px] flex-wrap items-center gap-x-3 gap-y-1 py-1.5'
 
-  const cancelAdd = () => {
-    changes.say()
-    stop(addButton)
-  }
+  const cancelAdd = () => stop(addButton)
   const adder =
     mode?.kind === 'add' ? (
       <NameInput
@@ -282,6 +309,7 @@ export function ManagedList({
         value={draft}
         onChange={setDraft}
         onKeyDown={keys(saveNew, cancelAdd)}
+        error={error}
       >
         <Button size="sm" disabled={changes.busy} onClick={saveNew}>
           Add {noun}
@@ -307,12 +335,17 @@ export function ManagedList({
       </Button>
     )
 
+  // Someone else deleted the row that the message belongs to.
+  const lost =
+    mode?.kind === 'rename' && !items.some((item) => item.id === mode.id)
+  const note = lost && error ? { text: error } : changes.note
+
   return (
     <div ref={root} className="flex flex-col gap-5">
       {items.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <SearchBox label={`Search ${noun}s`} value={q} onSearch={setQ} />
-          {search && (
+          {search && shown.length > 0 && (
             <p className="text-[15px] text-muted-foreground">
               Clear the search to change the order.
             </p>
@@ -400,14 +433,14 @@ export function ManagedList({
         </section>
       )}
       <ListNote
-        note={changes.note}
-        canUndo={!mode && !changes.busy}
+        note={note}
+        canUndo={!changes.busy}
         onUndo={async () => {
           await changes.undo()
-          setFocus([addButton])
+          void focusOn(inRow(changed.current), addButton)
         }}
         // In sight on a long list, and out of the way when it is empty.
-        className={changes.note ? 'sticky bottom-4 z-10 shadow-md' : ''}
+        className={note ? 'sticky bottom-4 z-10 shadow-md' : ''}
       />
     </div>
   )
@@ -419,6 +452,7 @@ function NameInput({
   value,
   onChange,
   onKeyDown,
+  error,
   children,
 }: {
   label: string
@@ -426,13 +460,18 @@ function NameInput({
   value: string
   onChange: (value: string) => void
   onKeyDown: (event: KeyboardEvent) => void
+  error?: string
   /** The buttons. */
   children: ReactNode
 }) {
+  const errorId = useId()
   return (
     <div className="flex flex-[1_1_260px] flex-wrap items-center gap-2 py-2">
       <Input
+        data-name
         aria-label={label}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         placeholder={placeholder}
         autoFocus
         autoComplete="off"
@@ -441,6 +480,14 @@ function NameInput({
         onKeyDown={onKeyDown}
         className="max-w-80 flex-[1_1_200px]"
       />
+      <p
+        id={errorId}
+        role="alert"
+        // Right under the field, also where the buttons wrap.
+        className="basis-full text-[15px] leading-[1.45] font-semibold [overflow-wrap:anywhere] text-destructive empty:hidden sm:order-last"
+      >
+        {error}
+      </p>
       {children}
     </div>
   )

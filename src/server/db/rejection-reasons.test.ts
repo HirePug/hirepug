@@ -70,7 +70,7 @@ beforeEach(async () => {
   orgB = await createOrg('b')
   const [row] = await getDb()
     .insert(user)
-    .values({ name: 'Ada', email: 'ada@x.com' })
+    .values({ name: 'Ada', email: 'ada@example.com' })
     .returning()
   ada = row!.id
   jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
@@ -12,6 +12,7 @@ const row = (page: Page, name: string) =>
   page.getByRole('main').getByRole('listitem').filter({ hasText: name })
 const active = (page: Page) =>
   page.getByRole('main').locator('ol [data-item] > span:first-of-type')
+const problem = (page: Page) => page.getByRole('main').getByRole('alert')
 const note = (page: Page) => page.getByRole('main').getByRole('status')
 
 async function openReasons(page: Page) {
@@ -136,15 +137,29 @@ test('names are checked, and a search narrows the list', async ({ page }) => {
   await openReasons(page)
   const input = page.getByLabel('Name of the new reason')
   await addReason(page, '  ')
-  await expect(note(page)).toContainText('Give the reason a name.')
+  await expect(problem(page)).toHaveText('Give the reason a name.')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(input).toHaveAccessibleDescription('Give the reason a name.')
+  await expect(note(page)).toBeEmpty()
   await input.fill('x'.repeat(61))
   await input.press('Enter')
-  await expect(note(page)).toContainText('Use at most 60 characters.')
+  await expect(problem(page)).toHaveText('Use at most 60 characters.')
   await input.fill('missing SKILLS')
-  await input.press('Enter')
-  await expect(note(page)).toContainText(
+  // With the button, which is disabled while saving. The focus comes back.
+  await page.getByRole('button', { name: 'Add reason' }).click()
+  await expect(problem(page)).toHaveText(
     'There is already a reason called "Missing skills".',
   )
+  await expect(input).toHaveValue('missing SKILLS')
+  await expect(input).toBeFocused()
+  await expect(note(page)).toBeEmpty()
+
+  // Changing another row leaves the name alone, and can be undone.
+  await page.getByRole('button', { name: 'Archive Other' }).click()
+  await expect(note(page)).toContainText('Other archived.')
+  await expect(input).toHaveValue('missing SKILLS')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(active(page)).toHaveText(defaults)
   await expect(input).toHaveValue('missing SKILLS')
   await input.press('Escape')
 
@@ -160,6 +175,18 @@ test('names are checked, and a search narrows the list', async ({ page }) => {
   await page.getByRole('button', { name: 'Clear search' }).click()
   await expect(active(page)).toHaveText(defaults)
   await expect(search).toBeFocused()
+
+  // A new name that does not match ends the search.
+  await search.fill('sal')
+  await expect(active(page)).toHaveText(['Salary expectations'])
+  await page.getByRole('button', { name: 'Rename Salary' }).click()
+  await page.getByLabel('New name for Salary expectations').fill('OTHER')
+  await page.keyboard.press('Enter')
+  await expect(problem(page)).toContainText('already a reason called "Other"')
+  await page.getByLabel('New name for Salary expectations').fill('Pay')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Rename Pay' })).toBeFocused()
+  await expect(search).toHaveValue('')
 })
 
 test('the order is changed by dragging and with the keyboard', async ({
@@ -190,8 +217,19 @@ test('the order is changed by dragging and with the keyboard', async ({
     ...defaults.slice(3),
   ]
   await expect(active(page)).toHaveText(dragged)
-  await page.getByRole('button', { name: 'Undo' }).click()
+  // After undoing, the focus is on the row it was about.
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const first = page.getByRole('button', { name: `Rename ${defaults[0]}` })
+  await undo.click()
   await expect(active(page)).toHaveText(defaults)
+  await expect(first).toBeFocused()
+  for (const action of ['Archive', 'Delete']) {
+    await page.getByRole('button', { name: `${action} ${defaults[0]}` }).click()
+    await expect(undo).toBeFocused()
+    await undo.click()
+    await expect(active(page)).toHaveText(defaults)
+    await expect(first).toBeFocused()
+  }
 
   // The focus stays on the row, also where a button is no longer possible.
   const up = page.getByRole('button', { name: 'Move Salary expectations up' })
@@ -229,6 +267,16 @@ test.describe('on a phone', () => {
       () => document.documentElement.scrollWidth,
     )
     expect(width).toBe(390)
+
+    // A refused name is explained between the field and the buttons.
+    await addReason(page, 'other')
+    await expect(problem(page)).toContainText('already a reason')
+    const top = async (locator: Locator) => (await locator.boundingBox())!.y
+    const input = page.getByLabel('Name of the new reason')
+    const cancel = page.getByRole('button', { name: 'Cancel' })
+    expect(await top(problem(page))).toBeGreaterThan(await top(input))
+    expect(await top(problem(page))).toBeLessThan(await top(cancel))
+    await cancel.click()
 
     const handles = page.getByTitle('Drag to reorder')
     await handles.nth(0).scrollIntoViewIfNeeded()
@@ -333,4 +381,22 @@ test('a member uses the reasons but cannot change them', async ({
       person.getByRole('link', { name: 'Edit in settings' }),
     ).toHaveCount(links)
   }
+})
+
+test('rejecting works when the reasons cannot be loaded', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Bad Line')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.continue(),
+  )
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await expect(page.getByText('Loading the reasons…')).toBeVisible()
+  // After a few more attempts.
+  await expect(page.getByText('The reasons could not be loaded.')).toBeVisible({
+    timeout: 15_000,
+  })
+  await page.unroute('**/_serverFn/**')
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByText('Olga Owner rejected Rosa Rye')).toBeVisible()
 })
