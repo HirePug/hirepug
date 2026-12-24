@@ -1,4 +1,6 @@
 import {
+  addCandidate,
+  createDraft,
   emailedLink,
   expect,
   fillSignUp,
@@ -39,4 +41,24 @@ test('inviting someone works without HTTPS', async ({ page, browser }) => {
   await fillSignUp(visitor, 'Colleague')
   await visitor.getByRole('button', { name: 'Accept invitation' }).click()
   await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
+
+test('a candidate’s address is shown for copying without HTTPS', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Office Candidates')
+  await createDraft(page, 'Baker', 'Bread')
+  const email = await addCandidate(page, 'Rosa Rye')
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const prompt = page.waitForEvent('dialog')
+  const click = page.getByRole('button', { name: 'Copy email address' }).click()
+  const dialog = await prompt
+  expect(dialog.type()).toBe('prompt')
+  expect(dialog.message()).toBe('Copy this email address:')
+  expect(dialog.defaultValue()).toBe(email)
+  await dialog.dismiss()
+  await click
+  // Give a wrong message time to appear, but not to disappear again.
+  await page.waitForTimeout(500)
+  expect(await page.getByText('Copied the email address').count()).toBe(0)
 })

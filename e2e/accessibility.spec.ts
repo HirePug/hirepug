@@ -48,6 +48,11 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(page, 'job details')))
   await addCandidate(page, 'Ada Lovelace')
   found.push(...(await problems(page, 'application')))
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(
+    page.getByRole('button', { name: 'Copy email address' }),
+  ).toBeVisible()
+  found.push(...(await problems(page, 'candidate')))
 
   const pages = [
     ['/dashboard/jobs', 'Jobs'],

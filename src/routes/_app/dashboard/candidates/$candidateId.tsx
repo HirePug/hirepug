@@ -2,7 +2,7 @@ import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton } from '#/components/actions.tsx'
+import { ConfirmButton, CopyButton } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import {
   CandidateDetails,
@@ -58,6 +58,11 @@ function Candidate() {
         meta={
           <>
             <span className="break-all">{candidate.email}</span>
+            <CopyButton
+              variant="link"
+              text={candidate.email}
+              what="email address"
+            />
             {candidate.location && <span>{candidate.location}</span>}
           </>
         }
@@ -160,7 +165,7 @@ function PersonalData({ id, name }: { id: string; name: string }) {
         </Button>
         <ConfirmButton
           label="Delete candidate"
-          ariaLabel={`Delete ${name}`}
+          ariaLabel={`Delete candidate ${name}`}
           title={`Delete ${name}?`}
           description="This deletes their details, applications, notes, evaluations, emails and files for good. Cancel planned interviews first, so that everyone is told."
           onConfirm={remove}
