@@ -11,6 +11,7 @@ import { nativeSelectClass } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { EmptyState, PageHeader, tabLink } from '#/components/page.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Table,
@@ -23,7 +24,7 @@ import {
 import { jobsOverviewQuery } from '#/lib/functions/home.ts'
 import { jobsQuery } from '#/lib/functions/jobs.ts'
 import type { listJobs } from '#/lib/functions/jobs.ts'
-import { jobStatuses, keysOf } from '#/lib/jobs.ts'
+import { jobStatuses, jobVisibilities, keysOf } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/')({
   validateSearch: z.object({
@@ -287,13 +288,20 @@ function JobTable({
           <TableRow key={job.id} className="hover:bg-transparent">
             <th scope="row" className="py-2.5 pr-3 text-left font-normal">
               <div className="flex flex-col gap-px">
-                <Link
-                  to="/dashboard/jobs/$jobId"
-                  params={{ jobId: job.id }}
-                  className="text-[17px] font-semibold hover:text-primary"
-                >
-                  {job.title}
-                </Link>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <Link
+                    to="/dashboard/jobs/$jobId"
+                    params={{ jobId: job.id }}
+                    className="text-[17px] font-semibold hover:text-primary"
+                  >
+                    {job.title}
+                  </Link>
+                  {job.visibility === 'unlisted' && (
+                    <Badge variant="secondary">
+                      {jobVisibilities.unlisted}
+                    </Badge>
+                  )}
+                </div>
                 <span className="text-sm text-muted-foreground">
                   {[job.department, job.location].filter(Boolean).join(', ')}
                 </span>

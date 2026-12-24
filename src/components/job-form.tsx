@@ -15,6 +15,7 @@ import { jobSuggestionsQuery } from '#/lib/functions/job-suggestions.ts'
 import {
   employmentTypes,
   jobSchema,
+  jobVisibilities,
   keysOf,
   salaryPeriods,
   workplaceTypes,
@@ -33,6 +34,13 @@ export const newJob: JobInput = {
   salaryMax: null,
   salaryCurrency: 'USD',
   salaryPeriod: 'year',
+  visibility: 'public',
+}
+
+const visibilityHints = {
+  public:
+    'Listed on your careers page and widget, and search engines can find it.',
+  unlisted: 'Only people with the link can find it. They can still apply.',
 }
 
 // The redesign's four first, then other common ones. A fixed list, because
@@ -153,6 +161,7 @@ function Form({
   const [to, setTo] = useState(job.salaryMax?.toLocaleString('en') ?? '')
   const [currency, setCurrency] = useState(job.salaryCurrency)
   const [period, setPeriod] = useState(job.salaryPeriod)
+  const [visibility, setVisibility] = useState(job.visibility)
   const { data: suggestions } = useQuery(jobSuggestionsQuery)
 
   const live = salaryNote(from, to, currency, salaryPeriods[period])
@@ -172,7 +181,9 @@ function Form({
           ? formError
           : justSaved
             ? open
-              ? 'Saved. Your careers page is up to date.'
+              ? visibility === 'unlisted'
+                ? 'Saved. Only people with the link can find this job.'
+                : 'Saved. Your careers page is up to date.'
               : 'Saved.'
             : isDirty
               ? open
@@ -358,6 +369,37 @@ function Form({
         >
           {pay.text}
         </p>
+      </Section>
+      <Section
+        title="Visibility"
+        description="Who can find this job once it's open."
+      >
+        <fieldset className="border-t-[1.5px] border-foreground">
+          <legend className="sr-only">Visibility</legend>
+          {keysOf(jobVisibilities).map((value) => (
+            <label
+              key={value}
+              className="flex cursor-pointer items-start gap-3.5 border-b py-4"
+            >
+              <input
+                type="radio"
+                name="visibility"
+                value={value}
+                checked={visibility === value}
+                onChange={() => setVisibility(value)}
+                className="mt-px size-[22px] flex-none accent-primary"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[17px] font-semibold">
+                  {jobVisibilities[value]}
+                </span>
+                <span className="text-[15px] leading-[1.45] text-muted-foreground">
+                  {visibilityHints[value]}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
       </Section>
       <div className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5">
         <p

@@ -12,6 +12,7 @@ const form = {
   salaryMax: '',
   salaryCurrency: 'eur',
   salaryPeriod: 'year',
+  visibility: 'public',
 }
 const errorOn = (input: object) =>
   jobSchema.safeParse({ ...form, ...input }).error?.issues[0]?.path[0]
@@ -26,6 +27,12 @@ describe('jobSchema', () => {
       salaryCurrency: 'EUR',
     })
     expect(jobSchema.parse(job)).toEqual(job)
+  })
+
+  it('accepts no other visibility than the two', () => {
+    expect(errorOn({ visibility: 'unlisted' })).toBeUndefined()
+    expect(errorOn({ visibility: 'secret' })).toBe('visibility')
+    expect(errorOn({ visibility: undefined })).toBe('visibility')
   })
 
   it('checks the salary', () => {

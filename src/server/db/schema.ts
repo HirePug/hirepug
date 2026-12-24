@@ -25,6 +25,7 @@ import {
   employmentTypes,
   fieldSettings,
   jobStatuses,
+  jobVisibilities,
   keysOf,
   questionTypes,
   salaryPeriods,
@@ -205,6 +206,10 @@ export const job = pgTable(
     status: text({ enum: keysOf(jobStatuses) })
       .notNull()
       .default('draft'),
+    // An unlisted job works by its link, but is not in any public list.
+    visibility: text({ enum: keysOf(jobVisibilities) })
+      .notNull()
+      .default('public'),
     publishedAt: timestamp({ withTimezone: true }),
     createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     resumeField: fieldSetting().default('required'),

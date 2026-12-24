@@ -11,13 +11,14 @@ import {
 } from '#/components/ui/alert-dialog.tsx'
 import { changeJobStatus, jobsKey } from '#/lib/functions/jobs.ts'
 import { jobActions } from '#/lib/jobs.ts'
-import type { JobStatus } from '#/lib/jobs.ts'
+import type { JobStatus, JobVisibility } from '#/lib/jobs.ts'
 
 /** Asks before a job is closed or archived, then does it. */
 export function JobStatusDialog({
   open: shown,
   jobId,
   status,
+  visibility,
   action,
   onClose,
   onDone,
@@ -25,6 +26,7 @@ export function JobStatusDialog({
   open: boolean
   jobId: string
   status: JobStatus
+  visibility: JobVisibility
   action: 'close' | 'archive'
   onClose: () => void
   onDone?: () => void
@@ -32,6 +34,7 @@ export function JobStatusDialog({
   const run = useAction(jobsKey)
   const open = status === 'open'
   const archive = action === 'archive'
+  const unlisted = visibility === 'unlisted'
   return (
     <AlertDialog open={shown} onOpenChange={(next) => !next && onClose()}>
       <AlertDialogContent>
@@ -41,9 +44,9 @@ export function JobStatusDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {!archive
-              ? 'It comes off your careers page and nobody new can apply. The people already in the running stay where they are.'
+              ? `${unlisted ? 'Its link stops working for the public' : 'It comes off your careers page'} and nobody new can apply. The people already in the running stay where they are.`
               : open
-                ? "Archiving takes the job off your careers page and moves it to Archived. Everyone's details are kept."
+                ? `${unlisted ? "The job's link stops working for the public and the job moves" : 'Archiving takes the job off your careers page and moves it'} to Archived. Everyone's details are kept.`
                 : "Archiving moves the job to Archived. Everyone's details are kept."}
           </AlertDialogDescription>
         </AlertDialogHeader>
