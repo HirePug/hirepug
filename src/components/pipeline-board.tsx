@@ -1,10 +1,13 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { toast } from 'sonner'
-import { errorMessage } from '#/components/form.tsx'
 import { NextIcon } from '#/components/icons.tsx'
+import type {
+  Card,
+  Stage,
+  StageChange,
+  Target,
+} from '#/components/stage-change.tsx'
 import { formatDate } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -15,85 +18,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import {
-  changeApplication,
-  pipelineQuery,
-} from '#/lib/functions/applications.ts'
-import { jobsKey } from '#/lib/functions/jobs.ts'
-import type { stageKinds } from '#/lib/jobs.ts'
 import { appliedAgo, stageColors, stageHint } from '#/lib/pipeline.ts'
-
-export type Stage = {
-  id: string
-  name: string
-  kind: (typeof stageKinds)[number]
-}
-export type Card = {
-  id: string
-  fullName: string
-  stageId: string
-  appliedAt: Date
-}
-/** Where a card goes: a stage, out of the pipeline, or back into it. */
-export type Target = Stage | 'reject' | 'restore'
-export type BoardChange = { card: Card; to: Target; undo?: boolean }
 
 // More cards at once make the page slow.
 const CARDS_SHOWN = 50
-
-/**
- * Moves or rejects a card at once, and puts it back if the server refuses.
- * `onDone` hears about every change that worked.
- */
-export function useBoardChange(
-  jobId: string,
-  onDone: (change: BoardChange) => void,
-) {
-  const queryClient = useQueryClient()
-  const { queryKey } = pipelineQuery(jobId)
-  const mutationKey = ['move-application', jobId]
-  const update = (change: (cards: Card[]) => Card[]) =>
-    queryClient.setQueryData(queryKey, (cards) => cards && change(cards))
-  const place = (id: string, stageId: string) =>
-    update((cards) =>
-      cards.map((card) => (card.id === id ? { ...card, stageId } : card)),
-    )
-  return useMutation({
-    mutationKey,
-    mutationFn: ({ card, to }: BoardChange) =>
-      changeApplication(
-        card.id,
-        to === 'reject'
-          ? { action: 'reject', reason: '', details: '' }
-          : to === 'restore'
-            ? { action: 'restore' }
-            : { action: 'move', stageId: to.id },
-      ),
-    onMutate: async ({ card, to }) => {
-      await queryClient.cancelQueries({ queryKey })
-      if (to === 'reject') {
-        update((cards) => cards.filter((other) => other.id !== card.id))
-      } else if (to !== 'restore') {
-        place(card.id, to.id)
-      }
-    },
-    onSuccess: (_, change) => onDone(change),
-    onError: (error, { card, to }) => {
-      if (to === 'reject') {
-        update((cards) => [...cards.filter((c) => c.id !== card.id), card])
-      } else if (to !== 'restore') {
-        place(card.id, card.stageId)
-      }
-      toast.error(errorMessage(error))
-    },
-    onSettled: () => {
-      // Reloading during another move would make that card jump back.
-      if (queryClient.isMutating({ mutationKey }) === 1) {
-        return queryClient.invalidateQueries({ queryKey: jobsKey })
-      }
-    },
-  })
-}
 
 export function PipelineBoard({
   stages,
@@ -103,7 +31,7 @@ export function PipelineBoard({
   stages: Stage[]
   /** In the order to show them. */
   cards: Card[]
-  onChange: (change: BoardChange) => void
+  onChange: (change: StageChange) => void
 }) {
   const [dragged, setDragged] = useState<Card>()
   // The card moved with the menu. It keeps the focus in its new column.

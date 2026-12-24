@@ -354,6 +354,13 @@ it('interviews are listed for their interviewers until they end', async () => {
   expect(await upcoming(bob)).toHaveLength(1)
 })
 
+it('lists the stages of each job in pipeline order', async () => {
+  const [found] = await applications.listJobStages(orgA)
+  expect(found!.stages).toEqual(
+    stages.map(({ id, name, kind }) => ({ id, name, kind })),
+  )
+})
+
 it('another organization cannot read or change any of it', async () => {
   const id = await apply('Grace')
   const { candidate, stageId } = await find(id)

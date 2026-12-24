@@ -238,3 +238,36 @@ export async function addCandidate(page: Page, name: string, pdf = false) {
   await expect(page.getByRole('heading', { name })).toBeVisible()
   return email
 }
+
+/** Creates a job with people in its stages. The first of each stage waits the
+ * longest. Returns the address of its board. */
+export async function createBoard(
+  page: Page,
+  title: string,
+  people: Record<string, string[]>,
+) {
+  await createDraft(page, title, 'Work')
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  for (const [stage, names] of Object.entries(people)) {
+    await queryDatabase(
+      'open',
+      `with people as (
+         insert into candidate (organization_id, full_name, email)
+         select job.organization_id, name, replace(name, ' ', '.') || '@example.com'
+         from job, unnest(string_to_array($2, ',')) as name
+         where job.id = $1
+         returning id, organization_id, full_name
+       )
+       insert into application
+         (organization_id, job_id, candidate_id, stage_id, source, applied_at)
+       select people.organization_id, stage.job_id, people.id, stage.id, 'manual',
+         now() - interval '9 days' + interval '1 minute'
+           * array_position(string_to_array($2, ','), people.full_name)
+       from people join stage on stage.job_id = $1 and stage.name = $3`,
+      [jobId, names.join(','), stage],
+    )
+  }
+  const board = `/dashboard/jobs/${jobId}/applicants`
+  await page.goto(board)
+  return board
+}

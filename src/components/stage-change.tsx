@@ -1,0 +1,226 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import type { Ref } from 'react'
+import { toast } from 'sonner'
+import { errorMessage } from '#/components/form.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import {
+  changeApplication,
+  pipelineQuery,
+} from '#/lib/functions/applications.ts'
+import type { listApplications } from '#/lib/functions/applications.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
+import type { stageKinds } from '#/lib/jobs.ts'
+
+export type Stage = {
+  id: string
+  name: string
+  kind: (typeof stageKinds)[number]
+}
+/** An application, on the board or in a table. */
+export type Card = {
+  id: string
+  jobId: string
+  fullName: string
+  stageId: string
+  appliedAt: Date
+}
+/** Where a card goes: a stage, out of the pipeline, or back into it. */
+export type Target = Stage | 'reject' | 'restore'
+export type StageChange = { card: Card; to: Target; undo?: boolean }
+/** The last change, which can be undone. */
+type Last = StageChange & { from: Stage }
+export type StageChanges = ReturnType<typeof useStageChanges>
+
+const mutationKey = ['move-application']
+const tablesKey = [...jobsKey, 'applications']
+
+/**
+ * Moves or rejects one person at once, on the board and in the tables, and
+ * puts them back if the server refuses. Remembers the last change to undo it.
+ */
+export function useStageChanges(
+  /** All stages of the jobs that are shown. */
+  stages: Stage[],
+) {
+  const queryClient = useQueryClient()
+  const [last, setLast] = useState<Last>()
+  // The applications with a change on its way, the latest one at the end.
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set())
+
+  const update = (jobId: string, change: (cards: Card[]) => Card[]) =>
+    queryClient.setQueryData(
+      pipelineQuery(jobId).queryKey,
+      (cards) => cards && change(cards),
+    )
+  const place = ({ id, jobId }: Card, stageId: string) => {
+    update(jobId, (cards) =>
+      cards.map((card) => (card.id === id ? { ...card, stageId } : card)),
+    )
+    const stage = stages.find((other) => other.id === stageId)
+    if (!stage) return
+    queryClient.setQueriesData<Awaited<ReturnType<typeof listApplications>>>(
+      { queryKey: tablesKey },
+      (result) =>
+        result && {
+          ...result,
+          rows: result.rows.map((row) =>
+            row.id === id
+              ? {
+                  ...row,
+                  stageId,
+                  stage: stage.name,
+                  stageKind: stage.kind,
+                  status: stage.kind === 'hired' ? 'hired' : 'active',
+                }
+              : row,
+          ),
+        },
+    )
+  }
+
+  const { mutate: change } = useMutation({
+    mutationKey,
+    // One after the other, so the last change made is also the last one saved.
+    scope: { id: 'move-application' },
+    // Fails without a connection, instead of waiting for one.
+    networkMode: 'always',
+    mutationFn: ({ card, to }: StageChange) =>
+      changeApplication(
+        card.id,
+        to === 'reject'
+          ? { action: 'reject', reason: '', details: '' }
+          : to === 'restore'
+            ? { action: 'restore' }
+            : { action: 'move', stageId: to.id },
+      ),
+    onMutate: async ({ card, to }) => {
+      setSaving((ids) => new Set(ids).add(card.id))
+      await Promise.all([
+        queryClient.cancelQueries({
+          queryKey: pipelineQuery(card.jobId).queryKey,
+        }),
+        // Only what is on the screen: a page that is loading would fail.
+        queryClient.cancelQueries({ queryKey: tablesKey, type: 'active' }),
+      ])
+      if (to === 'reject') {
+        update(card.jobId, (cards) =>
+          cards.filter((other) => other.id !== card.id),
+        )
+      } else if (to !== 'restore') {
+        place(card, to.id)
+      }
+    },
+    onSuccess: (_, done) => {
+      // An undo needs no undo of its own.
+      if (done.undo) return
+      const from = stages.find((stage) => stage.id === done.card.stageId)
+      setLast(from && { ...done, from })
+    },
+    onError: (error, { card, to }) => {
+      if (to === 'reject') {
+        update(card.jobId, (cards) => [
+          ...cards.filter((c) => c.id !== card.id),
+          card,
+        ])
+      } else if (to !== 'restore') {
+        place(card, card.stageId)
+      }
+      toast.error(errorMessage(error))
+    },
+    onSettled: (_data, _error, { card }) => {
+      // Reloading during another move would make that card jump back.
+      if (queryClient.isMutating({ mutationKey }) === 1) {
+        void queryClient.invalidateQueries({ queryKey: jobsKey })
+      }
+      setSaving((ids) => new Set([...ids].filter((id) => id !== card.id)))
+    },
+  })
+
+  const clear = () => setLast(undefined)
+
+  function undo() {
+    if (!last) return
+    clear()
+    if (last.to === 'reject') {
+      change({ card: last.card, to: 'restore', undo: true })
+    } else if (last.to !== 'restore') {
+      change({
+        card: { ...last.card, stageId: last.to.id },
+        to: last.from,
+        undo: true,
+      })
+    }
+  }
+
+  return { last, saving, change, undo, clear }
+}
+
+/** What changed last, with an Undo button. Goes in an element with a status
+ * role, which has to be there before the note for screen readers. */
+export function ChangeNote({
+  changes: { last, saving, undo },
+  button,
+}: {
+  changes: StageChanges
+  button?: Ref<HTMLButtonElement>
+}) {
+  if (!last) return null
+  return (
+    <div className="flex min-h-12 items-center gap-2 rounded-full bg-tint py-0 pr-1 pl-[18px]">
+      <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+        {last.card.fullName}
+        {typeof last.to === 'object'
+          ? ` moved to ${last.to.name}`
+          : ' rejected'}
+      </span>
+      <Button
+        ref={button}
+        variant="secondary"
+        size="sm"
+        disabled={saving.has(last.card.id)}
+        onClick={undo}
+      >
+        Undo
+      </Button>
+    </div>
+  )
+}
+
+/** The id of the menu that changes an application's stage in a table. */
+export const stageMenuId = (applicationId: string) => `stage-${applicationId}`
+
+/** The note under a table, in view wherever the table is scrolled to. */
+export function TableChangeNote({
+  changes,
+  rows,
+  loading,
+}: {
+  changes: StageChanges
+  rows: { id: string }[]
+  loading: boolean
+}) {
+  const { last, saving } = changes
+  const button = useRef<HTMLButtonElement>(null)
+  const changed = useRef<string>(undefined)
+  // The focus is lost when its row moves or leaves, and when Undo goes away.
+  useEffect(() => {
+    changed.current = [...saving].at(-1) ?? changed.current
+    if (!changed.current) return
+    if (document.activeElement === document.body) {
+      const menu = document.getElementById(stageMenuId(changed.current))
+      ;(menu ?? button.current)?.focus()
+    }
+    // Later reloads leave the focus alone.
+    if (saving.size === 0 && !loading) changed.current = undefined
+  }, [last, saving, rows, loading])
+
+  return (
+    <div
+      role="status"
+      className="sticky bottom-3 z-20 max-w-full self-start rounded-full shadow-[0_8px_24px_rgb(20_50_90/0.18)] empty:-mt-6"
+    >
+      <ChangeNote changes={changes} button={button} />
+    </div>
+  )
+}
