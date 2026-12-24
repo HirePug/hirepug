@@ -2,13 +2,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import {
-  Field,
+  FieldShell,
   FormError,
   NativeSelectField,
   SubmitButton,
-  TextareaField,
   useForm,
 } from '#/components/form.tsx'
+import {
+  PlaceholderInput,
+  PlaceholderTextarea,
+} from '#/components/placeholder-picker.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
@@ -48,20 +51,29 @@ export function EmailFields({
 }) {
   return (
     <>
-      <Field
-        label="Subject"
-        name="subject"
-        autoComplete="off"
-        defaultValue={subject}
-        error={errors.subject}
-      />
-      <TextareaField
+      <FieldShell label="Subject" name="subject" error={errors.subject}>
+        {(props) => (
+          <PlaceholderInput
+            {...props}
+            autoComplete="off"
+            defaultValue={subject}
+          />
+        )}
+      </FieldShell>
+      <FieldShell
         label="Message"
         name="body"
-        className="min-h-48"
-        defaultValue={body}
         error={errors.body}
-      />
+        hint="Type [ to add a detail, such as the first name. HirePug fills it in when the email is sent."
+      >
+        {(props) => (
+          <PlaceholderTextarea
+            {...props}
+            className="min-h-48"
+            defaultValue={body}
+          />
+        )}
+      </FieldShell>
     </>
   )
 }

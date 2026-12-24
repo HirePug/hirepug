@@ -4,6 +4,7 @@ import {
   fillTemplate,
   findMentions,
   firstName,
+  matchingPlaceholders,
   templateSchema,
 } from './email-templates.ts'
 
@@ -16,6 +17,22 @@ it('fills in each placeholder once', () => {
       company_name: 'Acme',
     }),
   ).toBe('[job title], $& Cook, Ada Lovelace [other]')
+})
+
+it.each([
+  // "|" is the cursor.
+  ['Hi [|', ['first name', 'full name', 'job title', 'company']],
+  ['Hi [| and [company]', ['first name', 'full name', 'job title', 'company']],
+  ['Hi [F|, bye', ['first name', 'full name']],
+  ['Hi [xyz|', []],
+  ['Hi [first name]|', undefined],
+  ['Hi [fir|st name]', undefined],
+  ['Hi [\n|', undefined],
+  ['Hi |', undefined],
+])('offers placeholders for %j', (marked, names) => {
+  const cursor = marked.indexOf('|')
+  const found = matchingPlaceholders(marked.replace('|', ''), 3, cursor)
+  expect(found?.map(({ name }) => name)).toEqual(names)
 })
 
 it.each([

@@ -48,6 +48,12 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(page, 'job details')))
   await addCandidate(page, 'Ada Lovelace')
   found.push(...(await problems(page, 'application')))
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
+  await expect(page.getByRole('listbox')).toBeVisible()
+  found.push(...(await problems(page, 'placeholders in a dialog')))
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   await page.getByRole('link', { name: /see all applications/ }).click()
   await expect(
     page.getByRole('button', { name: 'Copy email address' }),
@@ -75,6 +81,12 @@ test('the main pages have no accessibility problems axe can find', async ({
     ).toBeVisible()
     found.push(...(await problems(page, path)))
   }
+
+  await page.goto('/settings/templates')
+  await page.getByRole('link', { name: 'Edit Rejection' }).click()
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
+  await expect(page.getByRole('listbox')).toBeVisible()
+  found.push(...(await problems(page, 'placeholders in a template')))
 
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()

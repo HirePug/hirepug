@@ -81,7 +81,7 @@ type FieldProps = {
 }
 
 /** A label and message around an input, which takes its props from `input`. */
-function FieldShell({
+export function FieldShell({
   label,
   name,
   error,
