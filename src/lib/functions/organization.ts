@@ -5,6 +5,7 @@ import { logoUrl } from '#/lib/functions/session.ts'
 import { detectImage } from '#/lib/image-type.ts'
 import { requireAdmin, requireUser } from '#/lib/middleware.ts'
 import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
+import { plans } from '#/server/billing/plans.ts'
 import { careersUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import { listOpenJobs } from '#/server/db/jobs.ts'
@@ -37,8 +38,15 @@ export const getOrganizationSettings = createServerFn()
     // What deleting the organization would remove, for owners only.
     ...(membership.role === 'owner' && {
       counts: await countOrganizationData(membership.orgId),
+      planToCancel: await runningPlan(membership.orgId),
     }),
   }))
+
+/** The name of the plan someone pays for, or null without one. */
+async function runningPlan(orgId: string) {
+  const billing = await getBilling(orgId)
+  return billing?.hasSubscription ? plans[billing.plan].name : null
+}
 
 export const organizationSettingsQuery = queryOptions({
   queryKey: ['organization-settings'],

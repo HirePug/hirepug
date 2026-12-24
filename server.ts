@@ -5,4 +5,7 @@ import { MAX_RESUME_BYTES } from '#/lib/application.ts'
 export default defineServerEntry({
   // The largest request is an application: a resume plus some text.
   maxRequestBodySize: MAX_RESUME_BYTES + 1024 * 1024,
+  // Bun drops a request after 10 seconds without an answer. The payment
+  // provider alone can take 30.
+  bun: { idleTimeout: 60 },
 })

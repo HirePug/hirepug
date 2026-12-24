@@ -82,6 +82,8 @@ This setting also makes people agree to HirePug Cloud's Terms of Service when th
 
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
 
+Deleting an organization first cancels its subscription in Creem, right away and without a refund. If Creem does not confirm that, nothing is deleted and the owner can try again.
+
 ## Google sign-in
 
 Create an OAuth client of type "Web application" in the Google Cloud console, and add `{APP_URL}/api/auth/callback/google` as an authorized redirect URI.

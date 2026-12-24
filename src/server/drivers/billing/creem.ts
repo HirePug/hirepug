@@ -17,11 +17,16 @@ const baseUrl = (apiKey: string) =>
     ? 'https://test-api.creem.io'
     : 'https://api.creem.io'
 
-async function call(path: string, body: unknown): Promise<unknown> {
+/** Sends a POST, or a GET when there is no body. */
+async function call(
+  path: string,
+  body?: unknown,
+  signal = AbortSignal.timeout(30_000),
+): Promise<unknown> {
   const apiKey = getEnv().CREEM_API_KEY!
   const response = await fetch(baseUrl(apiKey) + path, {
-    method: 'POST',
-    signal: AbortSignal.timeout(30_000),
+    method: body === undefined ? 'GET' : 'POST',
+    signal,
     headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -173,6 +178,30 @@ export const creemDriver: BillingDriver = {
       ),
     )
     return stateOf(result)
+  },
+
+  async cancelSubscription(subscriptionId) {
+    // One time limit for both requests: the owner is waiting.
+    const signal = AbortSignal.timeout(30_000)
+    const confirmEnded = async (path: string, body?: unknown) => {
+      const { status } = z
+        .object({ status: z.string() })
+        .parse(await call(path, body, signal))
+      // Not `expired` or `paused`: Creem can still charge those.
+      if (status !== 'canceled') {
+        throw new Error(`The subscription is ${status}, not canceled.`)
+      }
+    }
+    const encoded = encodeURIComponent(subscriptionId)
+    try {
+      // Without a mode, a setting of the Creem store decides.
+      await confirmEnded(`/v1/subscriptions/${encoded}/cancel`, {
+        mode: 'immediate',
+      })
+    } catch {
+      // It may have ended before, or the answer got lost.
+      await confirmEnded(`/v1/subscriptions?subscription_id=${encoded}`)
+    }
   },
 
   async getPortalUrl(customerId) {
