@@ -131,7 +131,13 @@ function Form({
   const check = () =>
     setTimeout(() => {
       setDirty(serialize(formRef.current) !== saved.current)
-      if (dirty.current) setJustSaved(false)
+      if (dirty.current) {
+        setJustSaved(false)
+      } else {
+        // Back to what was saved, so nothing is left to fix.
+        setTried(false)
+        setErrors({})
+      }
     })
   const changed = () => {
     setJustSaved(false)
@@ -158,6 +164,9 @@ function Form({
   }, [hydrated])
   // Like `saved`: what the form started from, not what a colleague saved since.
   const savedClosing = useRef(closingMoment(job))
+  // A default that changes also changes a field nobody touched. Removing the
+  // date resets the stored time, which would then look like an unsaved change.
+  const [closing] = useState(job)
 
   useBlocker({
     shouldBlockFn: () =>
@@ -165,7 +174,7 @@ function Form({
       !window.confirm('You have unsaved changes. Leave without saving?'),
     enableBeforeUnload: () => dirty.current,
   })
-  const { form, errors, formError, pending } = useForm(
+  const { form, errors, setErrors, formError, pending } = useForm(
     jobSchema.refine(
       (data) => canCloseAt(closingMoment(data), savedClosing.current),
       { path: ['closingTime'], error: closingDateInPast },
@@ -448,23 +457,24 @@ function Form({
               ref={dateRef}
               // Typing part of a date is no change event.
               onKeyUp={check}
-              defaultValue={job.closingDate}
+              defaultValue={closing.closingDate}
               error={errors.closingDate}
             />
           </div>
-          <div className="min-w-0 flex-[1_1_130px]">
+          {/* Narrower, a phone cuts off "09:00 PM". */}
+          <div className="min-w-0 flex-[1_1_160px]">
             <Field
               label="Time"
               name="closingTime"
               type="time"
-              defaultValue={job.closingTime}
+              defaultValue={closing.closingTime}
               error={errors.closingTime}
             />
           </div>
           <div className="min-w-0 flex-[1_1_240px]">
             <TimeZoneField
               name="closingTimeZone"
-              timeZone={job.closingTimeZone}
+              timeZone={closing.closingTimeZone}
               error={errors.closingTimeZone}
             />
           </div>

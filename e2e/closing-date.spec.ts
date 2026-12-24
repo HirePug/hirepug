@@ -129,12 +129,17 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
   await expect(theirs.zone).toHaveValue('America/New_York')
 
   // It fits on a phone.
-  await owner.setViewportSize({ width: 360, height: 740 })
-  expect(
-    await owner.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true)
+  for (const width of [360, 375, 390, 412]) {
+    await owner.setViewportSize({ width, height: 740 })
+    expect(
+      await owner.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true)
+    // Enough for a time with AM or PM and the clock icon.
+    const box = await theirs.time.boundingBox()
+    expect(box?.width, `${width}px`).toBeGreaterThanOrEqual(150)
+  }
 
   await theirs.date.fill('')
   await saveButton(owner).click()
@@ -148,6 +153,12 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
   await expect(owner.getByText('You have unsaved changes.')).toBeVisible()
   await saveButton(owner).click()
   await expect(owner.getByText('Choose a date.')).toBeVisible()
+  // Emptying it again leaves nothing to fix.
+  await theirs.date.press('Backspace')
+  await expect(owner.getByText('Choose a date.')).toHaveCount(0)
+  await expect(owner.getByText(/^Fix the closing date/)).toHaveCount(0)
+  await expect(saveButton(owner)).toBeDisabled()
+  await theirs.date.pressSequentially('05')
   await owner.getByRole('button', { name: 'Discard' }).click()
   await expect(saveButton(owner)).toBeDisabled()
 
