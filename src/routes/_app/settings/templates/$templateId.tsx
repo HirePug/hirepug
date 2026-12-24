@@ -187,6 +187,7 @@ function TemplateEditor() {
             </label>
             <PlaceholderInput
               id={`${id}-subject`}
+              aria-describedby={`${id}-details`}
               value={draft.subject}
               onChange={(event) => put({ subject: event.target.value })}
             />
@@ -200,6 +201,7 @@ function TemplateEditor() {
             </label>
             <PlaceholderTextarea
               id={`${id}-message`}
+              aria-describedby={`${id}-details`}
               rows={12}
               className="field-sizing-fixed p-3.5 leading-[1.55]"
               value={draft.body}
@@ -217,7 +219,10 @@ function TemplateEditor() {
             aria-label="Add a detail to the message"
             className="flex flex-col gap-2"
           >
-            <span className="text-[15px] leading-[1.45] text-muted-foreground">
+            <span
+              id={`${id}-details`}
+              className="text-[15px] leading-[1.45] text-muted-foreground"
+            >
               Add a detail to the message, or type [ in the subject or message.
               HirePug fills it in for each person.
             </span>

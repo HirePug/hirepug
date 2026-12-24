@@ -80,6 +80,13 @@ function PlaceholderPicker({
   const open = matches.length > 0
   const close = () => setTyping(undefined)
   const optionId = (index: number) => `${listId}-${index}`
+  const highlight = (index: number) => {
+    setActive(index)
+    // On a small screen the list scrolls.
+    document
+      .getElementById(optionId(index))
+      ?.scrollIntoView({ block: 'nearest' })
+  }
 
   function onInput({ target, nativeEvent }: ReactInputEvent) {
     if (!isTextField(target)) return
@@ -90,7 +97,7 @@ function PlaceholderPicker({
       nativeEvent.inputType.startsWith('insert') &&
       text[cursor - 1] === '['
     const start = opened ? cursor - 1 : typing?.start
-    setActive(0)
+    highlight(0)
     setTyping(
       start !== undefined && matchingPlaceholders(text, start, cursor)
         ? {
@@ -116,10 +123,18 @@ function PlaceholderPicker({
     if (!open || event.nativeEvent.isComposing) return
     if (event.key === 'Enter') {
       choose(matches[active]!.name)
+    } else if (
+      event.shiftKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    ) {
+      // Selects text or moves the cursor, as usual.
+      return
     } else if (event.key === 'ArrowDown') {
-      setActive((active + 1) % matches.length)
+      highlight((active + 1) % matches.length)
     } else if (event.key === 'ArrowUp') {
-      setActive((active + matches.length - 1) % matches.length)
+      highlight((active + matches.length - 1) % matches.length)
     } else return
     event.preventDefault()
   }
@@ -173,11 +188,11 @@ function PlaceholderPicker({
         <Popover.Content
           role="listbox"
           id={listId}
-          aria-label="Details to add"
+          aria-label="Details to add to the email"
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 min-w-44 rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+          className="z-50 max-h-(--radix-popover-content-available-height) min-w-44 overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
           // The focus stays in the field, so typing goes on there.
           onOpenAutoFocus={(event) => event.preventDefault()}
           onMouseDown={(event) => event.preventDefault()}

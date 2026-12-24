@@ -49,6 +49,14 @@ async function checkField(page: Page, name: 'Subject' | 'Message') {
   await field.press('Enter')
   await expect(field).toHaveValue('Dear [full name], bye')
 
+  // Selecting text still works.
+  await field.pressSequentially('[')
+  await expect(options(page)).toHaveCount(4)
+  await field.press('Shift+ArrowUp')
+  await expect(options(page)).toHaveCount(0)
+  await field.fill('Dear [full name], bye')
+  await putCursor(field, 16)
+
   // With the mouse, right behind the last one.
   await field.pressSequentially('[')
   await options(page).filter({ hasText: 'Company' }).click()
@@ -110,6 +118,8 @@ async function checkEscape(page: Page) {
 /** On a phone, with a text that is taller than the screen. */
 async function checkPhone(page: Page) {
   const size = page.viewportSize()!
+  // A dialog takes a moment to shrink with the screen, unless motion is off.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 375, height: 667 })
   const message = page.getByRole('textbox', { name: 'Message' })
   for (const name of ['Subject', 'Message'] as const) {
@@ -126,6 +136,35 @@ async function checkPhone(page: Page) {
     await field.press('Escape')
   }
   await message.fill('')
+
+  // With the keyboard open, neither side of the line has room for the list.
+  await page.setViewportSize({ width: 375, height: 300 })
+  const subject = page.getByRole('textbox', { name: 'Subject' })
+  const list = page.getByRole('listbox')
+  await subject.fill('')
+  await subject.evaluate((element) =>
+    element.scrollIntoView({ block: 'center' }),
+  )
+  await subject.pressSequentially('[')
+  await expect(list).toBeInViewport({ ratio: 1 })
+  expect(
+    await list.evaluate(
+      (element) => element.scrollHeight > element.clientHeight,
+    ),
+  ).toBe(true)
+  const company = options(page).filter({ hasText: 'Company' })
+  await expect(company).not.toBeInViewport()
+  await subject.press('ArrowUp')
+  await expect(company).toHaveAttribute('aria-selected', 'true')
+  await expect(company).toBeInViewport({ ratio: 1 })
+  await subject.press('ArrowDown')
+  await expect(company).not.toBeInViewport()
+  // By hand too, also in a dialog, which stops the page from scrolling.
+  await list.hover()
+  await page.mouse.wheel(0, 200)
+  await expect(company).toBeInViewport({ ratio: 1 })
+  await subject.press('Escape')
+  await subject.fill('')
   await page.setViewportSize(size)
 }
 
@@ -171,7 +210,9 @@ test('typing [ offers placeholders in emails to candidates', async ({
   const message = page.getByRole('textbox', { name: 'Message' })
 
   await page.getByRole('button', { name: 'Send email' }).click()
-  await expect(dialog.getByText(/^Type \[ to add a detail/)).toBeVisible()
+  await expect(
+    dialog.getByText(/^Type \[ here or in the subject/),
+  ).toBeVisible()
   await checkField(page, 'Subject')
   await checkField(page, 'Message')
   await checkPhone(page)

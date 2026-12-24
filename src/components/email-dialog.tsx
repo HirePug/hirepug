@@ -64,7 +64,7 @@ export function EmailFields({
         label="Message"
         name="body"
         error={errors.body}
-        hint="Type [ to add a detail, such as the first name. HirePug fills it in when the email is sent."
+        hint="Type [ here or in the subject to add a detail, such as the first name. HirePug fills it in for each person when the email is sent."
       >
         {(props) => (
           <PlaceholderTextarea
