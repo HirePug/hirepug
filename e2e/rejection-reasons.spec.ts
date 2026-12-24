@@ -231,6 +231,24 @@ test('the order is changed by dragging and with the keyboard', async ({
     await expect(first).toBeFocused()
   }
 
+  // Letting go right after the last move, before the page shows that move.
+  const start = await middle(defaults[0]!)
+  const end = await middle('Salary expectations')
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x, start.y + 5)
+  await handle(defaults[0]!).evaluate((element, y) => {
+    for (const type of ['pointermove', 'pointerup']) {
+      element.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, isPrimary: true, clientY: y }),
+      )
+    }
+  }, end.y + 10)
+  await page.mouse.up()
+  await expect(note(page)).toContainText('moved to place 3 of 7.')
+  await undo.click()
+  await expect(active(page)).toHaveText(defaults)
+
   // The focus stays on the row, also where a button is no longer possible.
   const up = page.getByRole('button', { name: 'Move Salary expectations up' })
   await up.focus()
@@ -381,6 +399,37 @@ test('a member uses the reasons but cannot change them', async ({
       person.getByRole('link', { name: 'Edit in settings' }),
     ).toHaveCount(links)
   }
+})
+
+test('a reason that a teammate deletes while it is renamed', async ({
+  page,
+  context,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Two Tabs')
+  const other = await context.newPage()
+  await openReasons(page)
+  await openReasons(other)
+  await page.getByRole('button', { name: 'Rename Other' }).click()
+  await page.getByLabel('New name for Other').fill('Something else')
+  await other.getByRole('button', { name: 'Delete Other' }).click()
+  await expect(note(other)).toContainText('Other deleted.')
+  await page.keyboard.press('Enter')
+  await expect(note(page)).toContainText('This reason does not exist any more.')
+  await expect(page.getByRole('button', { name: 'Add reason' })).toBeFocused()
+
+  // The old message does not hide what happens next.
+  await page.getByRole('button', { name: 'Archive Missing skills' }).click()
+  await expect(note(page)).toContainText('Missing skills archived.')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(active(page)).toHaveText(defaults.slice(0, -1))
+  await expect(note(page)).toBeEmpty()
+
+  // The list can also reload before the name is saved.
+  await page.getByRole('button', { name: 'Rename No response' }).click()
+  await other.getByRole('button', { name: 'Delete No response' }).click()
+  await expect(note(other)).toContainText('No response deleted.')
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(note(page)).toContainText('Someone else deleted this reason.')
 })
 
 test('rejecting works when the reasons cannot be loaded', async ({ page }) => {

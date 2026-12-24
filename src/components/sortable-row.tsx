@@ -90,18 +90,19 @@ export function useRowDrag(
   const order = dropped ?? ids
   const from = drag ? order.indexOf(drag.id) : -1
 
-  function move(event: PointerEvent) {
+  /** Where the dragged row is now, and which place it would get. */
+  function follow(event: PointerEvent): Drag | undefined {
     const row = drag && rows.current.get(drag.id)
     if (!row) return
     const others = order.flatMap((id) => {
       const other = id === drag.id ? undefined : rows.current.get(id)
       return other ? [other] : []
     })
-    const now = row.getBoundingClientRect()
+    const { height } = row.getBoundingClientRect()
     const top = event.clientY - drag.grabbed
     const to = others.filter((other) => {
       const box = other.getBoundingClientRect()
-      return box.top + box.height / 2 < top + now.height / 2
+      return box.top + box.height / 2 < top + height / 2
     }).length
     // Scrolls when the row is dragged past the edge of the screen.
     if (to !== drag.to) {
@@ -109,17 +110,18 @@ export function useRowDrag(
     }
     // Measured again, because the list may have scrolled.
     const place = row.getBoundingClientRect().top - drag.offset
-    setDrag({ ...drag, offset: top - place, to })
+    return { ...drag, offset: top - place, to }
   }
 
-  async function drop() {
-    if (!drag) return
+  async function drop(event: PointerEvent) {
+    // Not `drag`: a quick release comes before the last move is drawn.
+    const last = follow(event)
     setDrag(undefined)
-    if (drag.to === from) return
-    const next = order.filter((id) => id !== drag.id)
-    next.splice(drag.to, 0, drag.id)
+    if (!last || last.to === from) return
+    const next = order.filter((id) => id !== last.id)
+    next.splice(last.to, 0, last.id)
     setDropped(next)
-    await onDrop(next, drag.id)
+    await onDrop(next, last.id)
     setDropped(undefined)
   }
 
@@ -158,8 +160,8 @@ export function useRowDrag(
         const grabbed = event.clientY - row.getBoundingClientRect().top
         setDrag({ id, grabbed, offset: 0, to: order.indexOf(id) })
       },
-      onPointerMove: move,
-      onPointerUp: () => void drop(),
+      onPointerMove: (event: PointerEvent) => setDrag(follow(event)),
+      onPointerUp: (event: PointerEvent) => void drop(event),
       onPointerCancel: () => setDrag(undefined),
     }),
   }

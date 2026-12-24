@@ -26,6 +26,14 @@ export type ManagedItem = {
 /** What is being typed right now. */
 type Mode = { kind: 'add' } | { kind: 'rename'; id: string }
 
+// Where the focus can go after a change.
+const addButton = '[data-add]'
+const undoButton = '[role=status] button'
+const nameInput = '[data-name]'
+const row = (id: string) => `[data-item="${id}"]`
+/** The start of a row's own controls, or of its name while it is typed. */
+const inRow = (id: string) => `${row(id)} :is([data-rename], ${nameInput})`
+
 /**
  * A list that a company manages in the settings: add, rename, reorder, archive
  * and delete, with a search. Changes are saved as they are made.
@@ -70,10 +78,12 @@ export function ManagedList({
   const [error, setError] = useState<string>()
   const [q, setQ] = useState('')
   const root = useRef<HTMLDivElement>(null)
-  // What gets the focus after a change: the first of these that is there.
+  // What gets the focus after a change: the first of these that is there, or
+  // else what stands at the end of the list.
   const [focus, setFocus] = useState<string[]>([])
   useEffect(() => {
-    for (const selector of focus) {
+    if (focus.length === 0) return
+    for (const selector of [...focus, addButton, nameInput]) {
       const found = root.current?.querySelector<HTMLElement>(selector)
       if (found) return found.focus()
     }
@@ -101,6 +111,7 @@ export function ManagedList({
   }
   const stop = (...next: string[]) => {
     setMode(undefined)
+    setError(undefined)
     void focusOn(...next)
   }
   const keys =
@@ -119,13 +130,6 @@ export function ManagedList({
     setError(message)
     void focusOn(nameInput)
   }
-
-  const row = (id: string) => `[data-item="${id}"]`
-  const addButton = '[data-add]'
-  const undoButton = '[role=status] button'
-  const nameInput = '[data-name]'
-  /** The start of a row's own controls, or of its name while it is typed. */
-  const inRow = (id: string) => `${row(id)} :is([data-rename], ${nameInput})`
 
   async function saveNew() {
     const name = checkName()
@@ -192,7 +196,7 @@ export function ManagedList({
       changed.current = id
       const done = await changes.run(...change)
       // A name that is being typed in another row stays.
-      void focusOn(...(done ? [undoButton] : []), inRow(id), addButton)
+      void focusOn(...(done ? [undoButton] : []), inRow(id))
     }
     return (
       <>
@@ -335,10 +339,17 @@ export function ManagedList({
       </Button>
     )
 
-  // Someone else deleted the row that the message belongs to.
-  const lost =
-    mode?.kind === 'rename' && !items.some((item) => item.id === mode.id)
-  const note = lost && error ? { text: error } : changes.note
+  // Someone else deleted the row being renamed, so its field is gone.
+  if (mode?.kind === 'rename' && !items.some((item) => item.id === mode.id)) {
+    setMode(undefined)
+    setFocus([addButton])
+    if (!error) changes.say(`Someone else deleted this ${noun}.`)
+  }
+  // Without a field, what was wrong with the name belongs in the note.
+  if (error && !mode) {
+    setError(undefined)
+    changes.say(error)
+  }
 
   return (
     <div ref={root} className="flex flex-col gap-5">
@@ -433,14 +444,14 @@ export function ManagedList({
         </section>
       )}
       <ListNote
-        note={note}
+        note={changes.note}
         canUndo={!changes.busy}
         onUndo={async () => {
           await changes.undo()
-          void focusOn(inRow(changed.current), addButton)
+          void focusOn(inRow(changed.current))
         }}
         // In sight on a long list, and out of the way when it is empty.
-        className={note ? 'sticky bottom-4 z-10 shadow-md' : ''}
+        className={changes.note ? 'sticky bottom-4 z-10 shadow-md' : ''}
       />
     </div>
   )
@@ -466,29 +477,29 @@ function NameInput({
 }) {
   const errorId = useId()
   return (
-    <div className="flex flex-[1_1_260px] flex-wrap items-center gap-2 py-2">
-      <Input
-        data-name
-        aria-label={label}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-        placeholder={placeholder}
-        autoFocus
-        autoComplete="off"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
-        className="max-w-80 flex-[1_1_200px]"
-      />
-      <p
-        id={errorId}
-        role="alert"
-        // Right under the field, also where the buttons wrap.
-        className="basis-full text-[15px] leading-[1.45] font-semibold [overflow-wrap:anywhere] text-destructive empty:hidden sm:order-last"
-      >
-        {error}
-      </p>
-      {children}
+    <div className="flex flex-[1_1_260px] flex-wrap items-start gap-2 py-2">
+      <div className="grid max-w-80 flex-[1_1_200px] gap-1.5">
+        <Input
+          data-name
+          aria-label={label}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          placeholder={placeholder}
+          autoFocus
+          autoComplete="off"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <p
+          id={errorId}
+          role="alert"
+          className="text-[15px] leading-[1.45] font-semibold [overflow-wrap:anywhere] text-destructive empty:hidden"
+        >
+          {error}
+        </p>
+      </div>
+      <div className="flex min-h-12 items-center gap-2">{children}</div>
     </div>
   )
 }
