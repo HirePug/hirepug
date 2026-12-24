@@ -57,6 +57,10 @@ function JobLayout() {
     from: '/_app/dashboard/jobs/$jobId/applicants',
     shouldThrow: false,
   })
+  const onDetails = useMatch({
+    from: '/_app/dashboard/jobs/$jobId/details',
+    shouldThrow: false,
+  })
   const run = async (...args: Parameters<typeof runAction>) => {
     setBusy(true)
     // Reopening a job never brings the dialog back.
@@ -222,7 +226,7 @@ function JobLayout() {
           Application form
         </Link>
       </Tabs>
-      <Outlet key={formVersion} />
+      <Outlet key={onDetails ? formVersion : 0} />
       <JobStatusDialog
         open={asking}
         jobId={jobId}

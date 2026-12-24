@@ -129,12 +129,28 @@ function Form({
   }
   // After React has put the change into the fields.
   const check = () =>
-    setTimeout(() => setDirty(serialize(formRef.current) !== saved.current))
+    setTimeout(() => {
+      setDirty(serialize(formRef.current) !== saved.current)
+      if (dirty.current) setJustSaved(false)
+    })
   const changed = () => {
     setJustSaved(false)
     setTried(false)
     check()
   }
+  // Browsers report a half-typed or impossible date as empty, which would
+  // remove the closing date. Every FormData of this form passes here.
+  const dateRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const element = formRef.current
+    const markBadDate = ({ formData }: FormDataEvent) => {
+      if (dateRef.current?.validity.badInput) {
+        formData.set('closingDate', 'incomplete')
+      }
+    }
+    element?.addEventListener('formdata', markBadDate)
+    return () => element?.removeEventListener('formdata', markBadDate)
+  }, [])
   // Once more after hydration, which fills in the viewer's time zone.
   const hydrated = useHydrated()
   useEffect(() => {
@@ -429,6 +445,9 @@ function Form({
               label="Date"
               name="closingDate"
               type="date"
+              ref={dateRef}
+              // Typing part of a date is no change event.
+              onKeyUp={check}
               defaultValue={job.closingDate}
               error={errors.closingDate}
             />

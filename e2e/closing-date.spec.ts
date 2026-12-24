@@ -108,6 +108,19 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
   await expect(closes(page)).toHaveText('Closes 1 Feb 2099, 09:29')
   expect(await jsonLd()).toBe('"validThrough":"2099-02-01T03:59:00.000Z"')
 
+  // A date that is only half typed is an error, not a cleared one.
+  await date.press('Backspace')
+  await expect(date).toHaveValue('')
+  await saveButton(page).click()
+  await expect(page.getByText('Choose a date.')).toBeVisible()
+  await expect(
+    page.getByText('Fix the closing date before you save.'),
+  ).toBeVisible()
+  await expect(date).toBeFocused()
+  await page.reload()
+  await ready(page)
+  await expect(date).toHaveValue('2099-01-31')
+
   await owner.goto(page.url())
   await expect(closes(owner)).toBeVisible()
   const theirs = fields(owner)
@@ -128,6 +141,15 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
   await expect(owner.getByText('Changes saved')).toBeVisible()
   await expect(closes(owner)).toHaveCount(0)
   expect(await jsonLd()).toBeUndefined()
+
+  // Typing the first part of a date counts as a change.
+  await theirs.date.pressSequentially('05')
+  await expect(saveButton(owner)).toBeEnabled()
+  await expect(owner.getByText('You have unsaved changes.')).toBeVisible()
+  await saveButton(owner).click()
+  await expect(owner.getByText('Choose a date.')).toBeVisible()
+  await owner.getByRole('button', { name: 'Discard' }).click()
+  await expect(saveButton(owner)).toBeDisabled()
 
   // The other one still has the form from before.
   await time.fill('21:59')

@@ -109,7 +109,18 @@ export const jobSchema = z
     salaryPeriod: z.enum(keysOf(salaryPeriods)),
     visibility: z.enum(keysOf(jobVisibilities)),
     // Without a date, the job has no closing date, whatever the other two say.
-    closingDate: z.union([z.literal(''), z.iso.date()], 'Choose a date.'),
+    closingDate: z.union(
+      [
+        z.literal(''),
+        // Both abort, so that the rules below never see such a date.
+        z.iso.date({ abort: true }).refine(
+          // Year 10000, in some zone, is more than the database reads.
+          (date) => date < '9999',
+          { abort: true },
+        ),
+      ],
+      'Choose a date.',
+    ),
     closingTime: z.string(),
     closingTimeZone: z.string(),
   })

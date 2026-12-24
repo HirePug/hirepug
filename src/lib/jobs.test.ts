@@ -55,7 +55,12 @@ describe('jobSchema', () => {
   it('checks the closing date, but only if there is one', () => {
     const closingDate = '2027-01-31'
     expect(errorOn({ closingDate })).toBeUndefined()
-    expect(errorOn({ closingDate: '2027-02-30' })).toBe('closingDate')
+    for (const wrong of ['2027-02-30', '9999-12-31', 'incomplete']) {
+      const { error } = jobSchema.safeParse({ ...form, closingDate: wrong })
+      expect(error?.issues, wrong).toMatchObject([
+        { path: ['closingDate'], message: 'Choose a date.' },
+      ])
+    }
     expect(errorOn({ closingDate, closingTime: '' })).toBe('closingTime')
     expect(errorOn({ closingDate, closingTimeZone: 'Mars/Base' })).toBe(
       'closingTimeZone',
