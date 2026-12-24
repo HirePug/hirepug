@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
+import { CandidateStepper } from '#/components/candidate-stepper.tsx'
 import { EmailDialog } from '#/components/email-dialog.tsx'
 import { Evaluations, Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
@@ -114,14 +115,17 @@ function Header({ application }: { application: ApplicationDetails }) {
     <>
       <PersonHeader
         back={
-          <Link
-            to="/dashboard/jobs/$jobId/applicants"
-            params={{ jobId: job.id }}
-            className={backLinkClass}
-          >
-            <BackIcon />
-            {job.title}
-          </Link>
+          <div className="flex items-start justify-between gap-4">
+            <Link
+              to="/dashboard/jobs/$jobId/applicants"
+              params={{ jobId: job.id }}
+              className={`min-w-0 ${backLinkClass}`}
+            >
+              <BackIcon />
+              <span className="min-w-0 break-words">{job.title}</span>
+            </Link>
+            <CandidateStepper applicationId={id} />
+          </div>
         }
         name={candidate.fullName}
         meta={

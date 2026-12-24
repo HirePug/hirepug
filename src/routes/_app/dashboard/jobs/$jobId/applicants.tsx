@@ -45,7 +45,9 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     if (view === 'board') {
       await queryClient.ensureQueryData(pipelineQuery(jobId))
     } else {
-      await queryClient.ensureQueryData(applicationsQuery({ ...filter, jobId }))
+      await queryClient.ensureQueryData(
+        applicationsQuery({ ...filter, jobId, withIds: true }),
+      )
     }
   },
   component: Applicants,
@@ -245,7 +247,9 @@ function ApplicantTable() {
   const { view, order, ...filter } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
-  const { data: result } = useQuery(applicationsQuery({ ...filter, jobId }))
+  const { data: result } = useQuery(
+    applicationsQuery({ ...filter, jobId, withIds: true }),
+  )
   return (
     result && (
       <ApplicationTable
