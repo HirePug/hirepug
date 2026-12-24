@@ -174,6 +174,15 @@ function StageMenu({
       open={open}
       onOpenChange={(next) => setOpen(next && !busy)}
     >
+      {/* Takes the click that closes the menu, which would open a row. A modal
+      menu would too, but hides links from screen readers that keep the focus. */}
+      {open && (
+        <div
+          aria-hidden
+          className="fixed inset-0 z-40"
+          onClick={() => setOpen(false)}
+        />
+      )}
       <DropdownMenuTrigger asChild>
         <Button
           id={stageMenuId(row.id)}
@@ -196,6 +205,8 @@ function StageMenu({
       <DropdownMenuContent
         align="start"
         collisionPadding={8}
+        // Not before the click, which would then reach the row.
+        onPointerDownOutside={(event) => event.preventDefault()}
         className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
       >
         {stages.map((stage, position) => (
@@ -553,7 +564,12 @@ function BulkActions({
       {people(ids.length)} selected
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="secondary" size="sm" disabled={disabled}>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="disabled:delay-300"
+            disabled={disabled}
+          >
             Move to…
           </Button>
         </DropdownMenuTrigger>
@@ -576,6 +592,7 @@ function BulkActions({
       <Button
         variant="destructive-outline"
         size="sm"
+        className="transition disabled:delay-300"
         disabled={disabled}
         onClick={() => setRejecting(true)}
       >

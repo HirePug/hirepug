@@ -104,6 +104,16 @@ test('moves and undoes in both tables', async ({ page }) => {
     await choose(page, 'Ann One', 'Applied')
     await expect(undo(page)).toBeVisible()
 
+    // The click that closes the menu does not open the row under it.
+    await openMenu(page, 'Ann One')
+    const other = (await row(page, 'Dee Four').boundingBox())!
+    await page.mouse.click(other.x + 60, other.y + other.height / 2)
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(menu(page, 'Ann One')).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
+    await expect(undo(page)).toBeVisible()
+
     await expect(row(page, 'Cas Three')).toContainText('AppliedRejected')
     await expect(menu(page, 'Cas Three')).toHaveCount(0)
     await expect(row(page, 'Dee Four')).toContainText('AppliedWithdrawn')
@@ -147,6 +157,19 @@ test('keeps the note when the row leaves a filtered or long table', async ({
     await expect(menu(page, 'Zoe Offer')).toHaveText('Offer')
     await expect(menu(page, 'Zoe Offer')).toBeFocused()
     await expect(undo(page)).toHaveCount(0)
+  }
+
+  // The page stays where it is when a row leaves a long list.
+  for (const table of [`${board}?view=table&`, '/dashboard/candidates?']) {
+    await page.goto(`${table}stage=Applied`)
+    await openMenu(page, 'Person 24')
+    const scrolled = await page.evaluate(() => window.scrollY)
+    await page.getByRole('menuitem', { name: 'Interview' }).click()
+    await expect(row(page, 'Person 24')).toHaveCount(0)
+    await expect(undo(page)).toBeFocused()
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+    await undo(page).click()
+    await expect(menu(page, 'Person 24')).toHaveText('Applied')
   }
 
   await page.goto(`${board}?view=table`)

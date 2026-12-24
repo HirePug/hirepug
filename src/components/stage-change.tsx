@@ -180,6 +180,8 @@ export function ChangeNote({
         ref={button}
         variant="secondary"
         size="sm"
+        // Turns grey only when saving takes long.
+        className="disabled:delay-300"
         // The change on its way becomes the last one.
         disabled={saving.length > 0}
         onClick={undo}
@@ -212,7 +214,9 @@ export function TableChangeNote({
     if (!changed.current) return
     if (document.activeElement === document.body) {
       const menu = document.getElementById(stageMenuId(changed.current))
-      ;(menu ?? button.current)?.focus()
+      if (menu) menu.focus()
+      // It is in view already, but scrolling to it would go down the page.
+      else button.current?.focus({ preventScroll: true })
     }
     // Later reloads leave the focus alone.
     if (saving.length === 0 && !loading) changed.current = undefined
