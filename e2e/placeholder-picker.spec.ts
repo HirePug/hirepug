@@ -180,13 +180,18 @@ test('typing [ offers placeholders in a template', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Subject' }).fill('News')
   await message.pressSequentially('Dear [fi')
   await message.press('Enter')
+  await expect(message).toHaveValue('Dear [first name]')
+  // Undo takes back the choice. Where it leaves the cursor depends on the
+  // system, so start again after it.
+  await message.press('ControlOrMeta+z')
+  await expect(message).toHaveValue('Dear [fi')
+  await message.fill('')
+  await message.pressSequentially('Dear [fi')
+  await message.press('Enter')
   await expect(page.getByRole('region', { name: 'Preview' })).toContainText(
     'Dear Ada',
   )
   await message.press('Enter')
-  await expect(message).toHaveValue('Dear [first name]\n')
-  await message.press('Backspace')
-  await message.press('ControlOrMeta+z')
   await expect(message).toHaveValue('Dear [first name]\n')
   await message.press('Backspace')
   // The buttons still add at the cursor.
