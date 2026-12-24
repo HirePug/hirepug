@@ -47,7 +47,9 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   }
 
   await page.goto(candidate)
-  await page.getByRole('button', { name: 'Delete Flora Field' }).click()
+  await page
+    .getByRole('button', { name: 'Delete candidate Flora Field' })
+    .click()
   await page
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Delete candidate' })
