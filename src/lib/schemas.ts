@@ -119,6 +119,15 @@ export const signUpSchema = z.object({
   password: newPassword,
 })
 
+export const termsMessage =
+  'Agree to the Terms of Service to create an account.'
+
+/** Sign-up on HirePug Cloud. The checkbox is first on the page, so also here. */
+export const cloudSignUpSchema = z.object({
+  agreeToTerms: z.literal('on', termsMessage).transform(() => true),
+  ...signUpSchema.shape,
+})
+
 export const forgotPasswordSchema = z.object({ email })
 
 export const resetPasswordSchema = z.object({ password: newPassword })

@@ -71,6 +71,13 @@
       "when": 1798007832495,
       "tag": "0009_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798132283886,
+      "tag": "0010_terms_agreement",
+      "breakpoints": true
     }
   ]
 }

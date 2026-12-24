@@ -1,5 +1,5 @@
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
@@ -21,7 +21,7 @@ import {
   getInvitation,
   viewerQuery,
 } from '#/lib/functions/session.ts'
-import { signUpSchema } from '#/lib/schemas.ts'
+import { cloudSignUpSchema, signUpSchema, termsMessage } from '#/lib/schemas.ts'
 
 export const Route = createFileRoute('/_auth/sign-up')({
   validateSearch: z.object({ invite: z.uuid().optional().catch(undefined) }),
@@ -46,8 +46,9 @@ function SignUp() {
   const { config, invitation } = Route.useLoaderData()
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
-  const { form, errors, formError, pending } = useForm(
-    signUpSchema,
+  const terms = useRef<HTMLInputElement>(null)
+  const { form, errors, setErrors, formError, pending } = useForm(
+    config.mustAgreeToTerms ? cloudSignUpSchema : signUpSchema,
     async (data) => {
       const result = await unwrap(
         authClient.signUp.email({ ...data, callbackURL: next }),
@@ -56,6 +57,13 @@ function SignUp() {
       else setVerifying(data.email)
     },
   )
+
+  function checkAgreed() {
+    if (terms.current?.checked) return true
+    setErrors({ agreeToTerms: termsMessage })
+    terms.current?.focus()
+    return false
+  }
 
   if (verifying) {
     return (
@@ -99,8 +107,66 @@ function SignUp() {
           invitation && `You are joining ${invitation.organizationName}.`
         }
       >
-        {config.google && <GoogleButton callbackURL={next} />}
-        <form {...form} className="grid gap-5">
+        {/* Above both ways to sign up, because it applies to both. */}
+        {config.mustAgreeToTerms && (
+          <div className="grid gap-2">
+            <div className="flex items-start gap-3 text-[15px] leading-[1.45]">
+              <input
+                ref={terms}
+                type="checkbox"
+                id="agree-to-terms"
+                name="agreeToTerms"
+                form="sign-up"
+                required
+                aria-invalid={errors.agreeToTerms ? true : undefined}
+                aria-describedby={
+                  errors.agreeToTerms ? 'agree-to-terms-message' : undefined
+                }
+                className="mt-px size-5 shrink-0 accent-primary"
+              />
+              <p>
+                <label htmlFor="agree-to-terms">
+                  I agree to the{' '}
+                  <a
+                    href="https://hirepug.com/terms"
+                    target="_blank"
+                    rel="noopener"
+                    className={authLink}
+                  >
+                    Terms of Service
+                  </a>
+                  .
+                </label>{' '}
+                Read the{' '}
+                <a
+                  href="https://hirepug.com/privacy"
+                  target="_blank"
+                  rel="noopener"
+                  className={authLink}
+                >
+                  privacy policy
+                </a>
+                .
+              </p>
+            </div>
+            {errors.agreeToTerms && (
+              <p
+                id="agree-to-terms-message"
+                role="alert"
+                className="text-[15px] leading-[1.45] font-semibold text-destructive"
+              >
+                {errors.agreeToTerms}
+              </p>
+            )}
+          </div>
+        )}
+        {config.google && (
+          <GoogleButton
+            callbackURL={next}
+            checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
+          />
+        )}
+        <form {...form} id="sign-up" className="grid gap-5">
           <Field
             label="Your name"
             name="name"

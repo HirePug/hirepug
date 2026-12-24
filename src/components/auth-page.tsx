@@ -48,18 +48,32 @@ export function AuthNote({ children }: { children: ReactNode }) {
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
 
-export function GoogleButton({ callbackURL }: { callbackURL: string }) {
+export function GoogleButton({
+  callbackURL,
+  errorCallbackURL = '/sign-in',
+  checkAgreed,
+}: {
+  callbackURL: string
+  errorCallbackURL?: string
+  /** Set where people must agree to the terms first. False stops the button. */
+  checkAgreed?: () => boolean
+}) {
   return (
     <>
       <Button
         variant="outline"
-        onClick={() =>
-          authClient.signIn.social({
+        onClick={() => {
+          if (checkAgreed && !checkAgreed()) return
+          void authClient.signIn.social({
             provider: 'google',
             callbackURL,
-            errorCallbackURL: '/sign-in',
+            errorCallbackURL,
+            ...(checkAgreed && {
+              requestSignUp: true,
+              additionalData: { agreeToTerms: true },
+            }),
           })
-        }
+        }}
       >
         Continue with Google
       </Button>

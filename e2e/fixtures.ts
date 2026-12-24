@@ -60,6 +60,9 @@ export async function fillSignUp(page: Page, name: string, email?: string) {
   await page.getByLabel('Your name').fill(name)
   if (email) await page.getByLabel('Work email').fill(email)
   await page.getByLabel('Password').fill(password)
+  // Only on HirePug Cloud, the billing server.
+  const terms = page.getByRole('checkbox', { name: /Terms of Service/ })
+  if (await terms.isVisible()) await terms.check()
   await page.getByRole('button', { name: 'Create account' }).click()
 }
 
