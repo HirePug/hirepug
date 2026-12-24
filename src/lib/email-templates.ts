@@ -28,6 +28,12 @@ export type TemplateValues = Record<
   string
 >
 
+/** The placeholders by name, with the label that people choose them by. */
+export const placeholders = Object.keys(templateVariables).map((name) => ({
+  name,
+  label: name[0]!.toUpperCase() + name.slice(1),
+}))
+
 /** What every organization starts with. */
 export const defaultTemplates: {
   kind: TemplateKind
@@ -106,6 +112,21 @@ export const fillTemplate = (text: string, values: TemplateValues) =>
 /** The first placeholder that HirePug cannot fill in, such as "[nme]". */
 export const unknownPlaceholder = (text: string) =>
   [...text.matchAll(placeholder)].find(([, name]) => !variableOf(name!))?.[0]
+
+/**
+ * The placeholders that fit what is typed from the "[" at `start` up to the
+ * cursor. Undefined if no placeholder is being typed there, or if it already
+ * has its "]".
+ */
+export function matchingPlaceholders(
+  text: string,
+  start: number,
+  cursor: number,
+) {
+  const typed = /^\[([^[\]\n]*)$/.exec(text.slice(start, cursor))?.[1]
+  if (typed === undefined || /^[^[\]\n]*\]/.test(text.slice(cursor))) return
+  return placeholders.filter(({ name }) => name.startsWith(typed.toLowerCase()))
+}
 
 /**
  * The name to greet a candidate with. Strangers can enter any name with anyone
