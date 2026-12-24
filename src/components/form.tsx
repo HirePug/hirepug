@@ -54,7 +54,7 @@ export function useForm<T extends z.ZodType>(
 
   // POST keeps passwords out of the URL if the form is sent before React loads.
   const form = { onSubmit, method: 'post', noValidate: true } as const
-  return { form, errors, formError, pending }
+  return { form, errors, setErrors, formError, pending }
 }
 
 export { errorMessage }

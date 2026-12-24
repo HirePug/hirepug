@@ -45,6 +45,9 @@ function SignIn() {
   const config = Route.useLoaderData()
   const search = Route.useSearch()
   const next = search.redirect ?? '/dashboard'
+  // On HirePug Cloud, Google here only signs in to accounts that exist.
+  const noAccount = search.error === 'signup_disabled'
+  const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
   const { form, errors, formError, pending } = useForm(
     signInSchema,
     async (data) => {
@@ -56,7 +59,16 @@ function SignIn() {
   return (
     <>
       <AuthPage title="Sign in">
-        {config.google && <GoogleButton callbackURL={next} />}
+        {config.google && (
+          <GoogleButton
+            callbackURL={next}
+            errorCallbackURL={
+              config.mustAgreeToTerms && search.redirect
+                ? `/sign-in?redirect=${encodeURIComponent(search.redirect)}`
+                : undefined
+            }
+          />
+        )}
         <form {...form} className="grid gap-5">
           <Field
             label="Email"
@@ -72,9 +84,19 @@ function SignIn() {
             autoComplete="current-password"
             error={errors.password}
           />
+          {/* On its own, so a wrong password does not take the link away. */}
+          {noAccount && (
+            <FormError>
+              There is no account for this Google address yet.{' '}
+              <Link to="/sign-up" search={{ invite }} className={authLink}>
+                Create an account
+              </Link>
+            </FormError>
+          )}
           <FormError>
             {formError ??
               (search.error &&
+                !noAccount &&
                 (linkErrors[search.error.toLowerCase()] ??
                   'That did not work. Please sign in again.'))}
           </FormError>
@@ -87,7 +109,7 @@ function SignIn() {
           Forgot your password?
         </Link>
       </AuthPage>
-      {config.canCreateOrganization && (
+      {config.canCreateOrganization && !noAccount && (
         <AuthNote>
           New to HirePug?{' '}
           <Link to="/sign-up" className={authLink}>

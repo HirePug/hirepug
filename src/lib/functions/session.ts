@@ -67,6 +67,8 @@ export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),
   canCreateOrganization: await canCreateOrganization(),
   careersBase: careersUrl(),
+  // HirePug Cloud's terms do not cover self-hosted instances.
+  mustAgreeToTerms: getEnv().BILLING_ENABLED,
 }))
 
 export const getInvitation = createServerFn()

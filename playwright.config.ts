@@ -75,6 +75,8 @@ export default defineConfig({
       BILLING_ENABLED: 'true',
       BILLING_DRIVER: 'fake',
       CREEM_WEBHOOK_SECRET: 'whsec_e2e',
+      GOOGLE_CLIENT_ID: 'id',
+      GOOGLE_CLIENT_SECRET: 'secret',
       ...Object.fromEntries(
         ['STARTER', 'GROWTH', 'SCALE', 'UNLIMITED'].flatMap((plan) =>
           ['MONTHLY', 'ANNUAL'].map((interval) => [

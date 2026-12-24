@@ -7,6 +7,7 @@ import { tanstackStartCookies } from 'better-auth/tanstack-start'
 import type { z } from 'zod'
 import {
   createOrganizationSchema,
+  termsMessage,
   updateOrganizationSchema,
 } from '#/lib/schemas.ts'
 import {
@@ -24,6 +25,10 @@ import * as schema from '#/server/db/schema.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
 import { sendEmail } from '#/server/jobs/email.ts'
+
+// The "Last updated" date of https://hirepug.com/terms. Change it whenever that
+// date changes, or new accounts are recorded with the wrong version.
+const TERMS_VERSION = '2026-12-24'
 
 /** False on a single-organization instance once that organization exists. */
 export async function canCreateOrganization(): Promise<boolean> {
@@ -81,6 +86,25 @@ function createAuth() {
       // Files and queued emails have to go too, see db/deletion.ts.
       '/organization/delete',
     ],
+    user: {
+      additionalFields: {
+        // The default makes Better Auth ignore values from the browser.
+        termsAcceptedAt: {
+          type: 'date',
+          required: false,
+          input: false,
+          returned: false,
+          defaultValue: null,
+        },
+        termsVersion: {
+          type: 'string',
+          required: false,
+          input: false,
+          returned: false,
+          defaultValue: null,
+        },
+      },
+    },
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: verifyEmail,
@@ -129,10 +153,27 @@ function createAuth() {
             google: {
               clientId: env.GOOGLE_CLIENT_ID,
               clientSecret: env.GOOGLE_CLIENT_SECRET,
+              // On HirePug Cloud only the sign-up page, which asks people to
+              // agree to the terms, creates accounts.
+              disableImplicitSignUp: env.BILLING_ENABLED,
             },
           }
         : {},
     hooks: {
+      // Both ways to create an account pass here first. Checked before
+      // looking up the email, so the answer does not tell who has an account.
+      before: createAuthMiddleware(async (ctx) => {
+        if (!getEnv().BILLING_ENABLED) return
+        const agreed =
+          ctx.path === '/sign-up/email'
+            ? ctx.body?.agreeToTerms
+            : ctx.path === '/sign-in/social' && ctx.body?.requestSignUp
+              ? ctx.body.additionalData?.agreeToTerms
+              : true
+        if (agreed !== true) {
+          throw new APIError('BAD_REQUEST', { message: termsMessage })
+        }
+      }),
       after: createAuthMiddleware(async (ctx) => {
         if (
           ctx.path === '/sign-in/email' &&
@@ -162,7 +203,16 @@ function createAuth() {
             }
             // Names appear in invitation emails. Cut rather than refuse, so a
             // long name at Google does not block signing up.
-            return { data: { name: user.name.trim().slice(0, 80) } }
+            return {
+              data: {
+                name: user.name.trim().slice(0, 80),
+                // `hooks.before` made sure that they agreed.
+                ...(getEnv().BILLING_ENABLED && {
+                  termsAcceptedAt: new Date(),
+                  termsVersion: TERMS_VERSION,
+                }),
+              },
+            }
           },
         },
       },

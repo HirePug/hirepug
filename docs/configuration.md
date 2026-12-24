@@ -78,6 +78,8 @@ People who choose one email a day get it at 07:00 UTC.
 
 `BILLING_ENABLED=true` is for HirePug Cloud. Plans are priced by open jobs, never by users, and are listed in `src/server/billing/plans.ts`. A new organization gets a `TRIAL_DAYS` trial with the smallest plan's limit, without a card. When a trial ends without a plan, or a canceled subscription runs out, the organization becomes read-only: people can still see, export and delete everything, its job pages stop taking applications, and nothing is deleted. Choosing a plan undoes it.
 
+This setting also makes people agree to HirePug Cloud's Terms of Service when they create an account. Those terms do not cover your own instance, so keep it off when you self-host.
+
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
 
 ## Google sign-in

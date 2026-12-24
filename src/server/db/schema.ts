@@ -49,6 +49,10 @@ export const user = pgTable('user', {
   email: text().notNull().unique(),
   emailVerified: boolean().notNull().default(false),
   image: text(),
+  // When the person agreed to HirePug Cloud's terms, and to which version: the
+  // "Last updated" date. Empty for older accounts and when self-hosted.
+  termsAcceptedAt: timestamp({ withTimezone: true }),
+  termsVersion: text(),
   ...timestamps,
 })
 
