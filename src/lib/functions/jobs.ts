@@ -5,6 +5,7 @@ import { setResponseStatus } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { embedSnippet } from '#/lib/careers.ts'
 import {
+  closingFields,
   formSettingsSchema,
   jobActions,
   jobSchema,
@@ -65,6 +66,7 @@ export const getJob = createServerFn()
     const { organizationId, createdBy, ...details } = job
     return {
       ...details,
+      ...closingFields(job),
       stages,
       questions,
       // Previews use the id and stay on this host, where people are signed in.
@@ -123,7 +125,7 @@ export const changeJobStatus = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }) => {
     const billing = await getBilling(context.orgId)
     try {
-      await jobs.changeJobStatus(
+      return await jobs.changeJobStatus(
         context.orgId,
         data.jobId,
         data.action,

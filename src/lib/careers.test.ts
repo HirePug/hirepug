@@ -30,12 +30,19 @@ it('jobPosting describes the location and salary', () => {
     title: 'Engineer',
     location: 'Berlin',
     publishedAt: new Date(0),
+    closesAt: null,
   }
   expect(jobPosting(job, company)).toMatchObject({
     datePosted: '1970-01-01T00:00:00.000Z',
     jobLocation: { address: { addressLocality: 'Berlin' } },
   })
   expect(jobPosting(job, company)).not.toHaveProperty('baseSalary')
+  expect(jobPosting(job, company)).not.toHaveProperty('validThrough')
+  const closesAt = new Date('2027-01-31T18:29Z')
+  expect(jobPosting({ ...job, closesAt }, company)).toHaveProperty(
+    'validThrough',
+    '2027-01-31T18:29:00.000Z',
+  )
 
   const remote = jobPosting(
     { ...job, workplaceType: 'remote', salaryMin: 10, salaryPeriod: 'hour' },
