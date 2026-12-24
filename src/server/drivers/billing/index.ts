@@ -35,6 +35,11 @@ export type BillingDriver = {
     subscriptionId: string,
     productId: string,
   ) => Promise<SubscriptionState>
+  /**
+   * Ends a subscription at once, without a refund. Throws unless the provider
+   * confirms that it has ended, now or before.
+   */
+  cancelSubscription: (subscriptionId: string) => Promise<void>
   /** Where the customer manages their card, invoices and cancellation. */
   getPortalUrl: (customerId: string) => Promise<string>
   /**

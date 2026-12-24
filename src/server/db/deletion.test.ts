@@ -4,9 +4,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { saveApplication } from '#/server/applications.ts'
+import { handleBillingWebhook } from '#/server/billing/webhook.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
@@ -23,8 +33,10 @@ import {
   invitation,
   member,
   organization,
+  subscription,
   user,
 } from '#/server/db/schema.ts'
+import { signCreemBody } from '#/server/drivers/billing/creem.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
@@ -355,6 +367,198 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
     .poll(() => getStorageDriver().get(logo), { timeout: 10_000 })
     .toBeNull()
 }, 20_000)
+
+describe('deleting an organization with a plan', () => {
+  const NOT_CANCELED =
+    "We couldn't confirm that your plan is canceled, so nothing was deleted. Try again in a few minutes."
+  const refused = () => new Response('Creem says no', { status: 400 })
+  const status = (value: string) => () => Response.json({ status: value })
+
+  /** Answers Creem's two endpoints, and records what was asked. */
+  function creem(cancel: () => unknown, look: () => unknown = cancel) {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push(`${init.method} ${url} ${init.body ?? ''}`.trim())
+      return init.method === 'POST' ? cancel() : look()
+    })
+    return asked
+  }
+  const cancelOf = (id: string) =>
+    `POST https://test-api.creem.io/v1/subscriptions/${id}/cancel {"mode":"immediate"}`
+  const lookAt = (id: string) =>
+    `GET https://test-api.creem.io/v1/subscriptions?subscription_id=${id}`
+
+  const subscribe = (
+    organizationId: string,
+    id: string | null,
+    state: 'trialing' | 'active' | 'past_due' | 'canceled' = 'active',
+  ) =>
+    getDb().insert(subscription).values({
+      organizationId,
+      plan: 'growth',
+      status: state,
+      trialEndsAt: new Date(),
+      providerSubscriptionId: id,
+    })
+
+  const exists = async (id: string) =>
+    (await getDb().$count(organization, eq(organization.id, id))) === 1
+
+  beforeEach(async () => {
+    Object.assign(getEnv(), {
+      BILLING_ENABLED: true,
+      BILLING_DRIVER: 'creem',
+      CREEM_API_KEY: 'creem_test_key',
+      CREEM_WEBHOOK_SECRET: 'whsec_test',
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await subscribe(orgB, 'sub_b')
+  })
+  afterEach(() => {
+    getEnv().BILLING_ENABLED = false
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('cancels its subscription first, at once, and no other', async () => {
+    await subscribe(orgA, 'sub_a')
+    let existedWhenAsked = false
+    const asked = creem(async () => {
+      existedWhenAsked = await exists(orgA)
+      return Response.json({ status: 'canceled' })
+    })
+    await deletion.deleteOrganization(orgA, 'Acme')
+    expect(asked).toEqual([cancelOf('sub_a')])
+    expect(existedWhenAsked).toBe(true)
+    expect(await exists(orgA)).toBe(false)
+    expect(
+      await getDb().$count(
+        subscription,
+        eq(subscription.providerSubscriptionId, 'sub_b'),
+      ),
+    ).toBe(1)
+  })
+
+  it.each([
+    [
+      'no connection',
+      () => {
+        throw new TypeError('fetch failed')
+      },
+    ],
+    [
+      'a timeout',
+      () => {
+        throw new DOMException('Timed out', 'TimeoutError')
+      },
+    ],
+    ['an HTTP error', refused],
+    ['a scheduled cancellation', status('scheduled_cancel')],
+    ['an expired subscription', status('expired')],
+    ['an answer without a status', () => Response.json({})],
+  ])(
+    'deletes nothing after %s, until a second try works',
+    async (_, answer) => {
+      await subscribe(orgA, 'sub_a')
+      const { id } = await apply('Grace')
+      creem(answer)
+      await expect(deletion.deleteOrganization(orgA, 'Acme')).rejects.toThrow(
+        NOT_CANCELED,
+      )
+      expect(await exists(orgA)).toBe(true)
+      expect(await applications.findApplication(orgA, id)).toBeDefined()
+
+      creem(status('canceled'))
+      await deletion.deleteOrganization(orgA, 'Acme')
+      expect(await exists(orgA)).toBe(false)
+    },
+  )
+
+  it('gives both requests to Creem one time limit', async () => {
+    await subscribe(orgA, 'sub_a')
+    const signals: unknown[] = []
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      signals.push(init.signal)
+      return refused()
+    })
+    await expect(deletion.deleteOrganization(orgA, 'Acme')).rejects.toThrow()
+    expect(signals).toHaveLength(2)
+    expect(signals[0]).toBeInstanceOf(AbortSignal)
+    expect(signals[1]).toBe(signals[0])
+  })
+
+  it('goes ahead when the subscription had already ended', async () => {
+    await subscribe(orgA, 'sub_a')
+    const asked = creem(refused, status('canceled'))
+    await deletion.deleteOrganization(orgA, 'Acme')
+    expect(asked).toEqual([cancelOf('sub_a'), lookAt('sub_a')])
+    expect(await exists(orgA)).toBe(false)
+  })
+
+  it('also ends a subscription that HirePug has as canceled', async () => {
+    await subscribe(orgA, 'sub_a', 'canceled')
+    const asked = creem(status('canceled'))
+    await deletion.deleteOrganization(orgA, 'Acme')
+    expect(asked).toEqual([cancelOf('sub_a')])
+    expect(await exists(orgA)).toBe(false)
+  })
+
+  it('cancels nothing for a wrong name', async () => {
+    await subscribe(orgA, 'sub_a')
+    const asked = creem(status('canceled'))
+    await expect(deletion.deleteOrganization(orgA, 'Other')).rejects.toThrow(
+      'not the name',
+    )
+    expect(asked).toEqual([])
+    expect(await exists(orgA)).toBe(true)
+  })
+
+  it('deletes nothing when another plan was paid for meanwhile', async () => {
+    await subscribe(orgA, 'sub_a')
+    creem(async () => {
+      await getDb()
+        .update(subscription)
+        .set({ providerSubscriptionId: 'sub_new' })
+        .where(eq(subscription.organizationId, orgA))
+      return Response.json({ status: 'canceled' })
+    })
+    await expect(deletion.deleteOrganization(orgA, 'Acme')).rejects.toThrow(
+      NOT_CANCELED,
+    )
+    expect(await exists(orgA)).toBe(true)
+  })
+
+  it('leaves Creem alone without a subscription, or with billing off', async () => {
+    const asked = creem(refused)
+    await subscribe(orgA, null, 'trialing')
+    await deletion.deleteOrganization(orgA, 'Acme')
+    getEnv().BILLING_ENABLED = false
+    await deletion.deleteOrganization(orgB, 'Other')
+    expect(asked).toEqual([])
+    expect(await getDb().$count(organization)).toBe(0)
+  })
+
+  it("accepts Creem's event about it after the deletion", async () => {
+    await subscribe(orgA, 'sub_6pC2lNB6joCRQIZ1aMrTpi')
+    creem(status('canceled'))
+    await deletion.deleteOrganization(orgA, 'Acme')
+    const body = readFileSync(
+      new URL(
+        '../drivers/billing/fixtures/subscription-canceled.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ).replaceAll('{{org}}', orgA)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const response = await handleBillingWebhook(
+      body,
+      new Headers({ 'creem-signature': signCreemBody(body, 'whsec_test') }),
+    )
+    expect(response.status).toBe(200)
+    expect(await exists(orgA)).toBe(false)
+    expect(await getDb().$count(subscription)).toBe(1)
+  })
+})
 
 it('exportCandidate has the data and the resume, and only for the team', async () => {
   const { id, candidateId } = await apply('Grace')
