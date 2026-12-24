@@ -84,20 +84,21 @@ function SignIn() {
             autoComplete="current-password"
             error={errors.password}
           />
+          {/* On its own, so a wrong password does not take the link away. */}
+          {noAccount && (
+            <FormError>
+              There is no account for this Google address yet.{' '}
+              <Link to="/sign-up" search={{ invite }} className={authLink}>
+                Create an account
+              </Link>
+            </FormError>
+          )}
           <FormError>
             {formError ??
-              (noAccount ? (
-                <>
-                  There is no account for this Google address yet.{' '}
-                  <Link to="/sign-up" search={{ invite }} className={authLink}>
-                    Create an account
-                  </Link>
-                </>
-              ) : (
-                search.error &&
+              (search.error &&
+                !noAccount &&
                 (linkErrors[search.error.toLowerCase()] ??
-                  'That did not work. Please sign in again.')
-              ))}
+                  'That did not work. Please sign in again.'))}
           </FormError>
           <SubmitButton pending={pending}>Sign in</SubmitButton>
         </form>

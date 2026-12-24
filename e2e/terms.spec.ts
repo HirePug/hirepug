@@ -66,6 +66,8 @@ test.describe('on HirePug Cloud', () => {
 
     await page.keyboard.press('Space')
     await expect(checkbox(page)).toBeChecked()
+    await expect(page.getByText(message)).toHaveCount(0)
+    await expect(checkbox(page)).not.toHaveAttribute('aria-invalid')
     await page.getByLabel('Password').press('Enter')
     await expect(page).toHaveURL('/create-organization')
     expect(await recordOf(email)).toEqual([
@@ -124,6 +126,11 @@ test.describe('on HirePug Cloud', () => {
     await expect(
       visitor.getByText('There is no account for this Google address yet.'),
     ).toBeVisible()
+    // A failed password must not take the way to sign up away.
+    await visitor.getByLabel('Email').fill(email)
+    await visitor.getByLabel('Password').fill(password)
+    await visitor.getByRole('button', { name: 'Sign in' }).click()
+    await expect(visitor.getByText('Invalid email or password')).toBeVisible()
     await visitor.getByRole('link', { name: 'Create an account' }).click()
 
     await expect(visitor.getByText('You are joining Terms Team.')).toBeVisible()

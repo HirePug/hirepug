@@ -118,6 +118,9 @@ function SignUp() {
                 name="agreeToTerms"
                 form="sign-up"
                 required
+                onChange={() =>
+                  setErrors((now) => ({ ...now, agreeToTerms: undefined }))
+                }
                 aria-invalid={errors.agreeToTerms ? true : undefined}
                 aria-describedby={
                   errors.agreeToTerms ? 'agree-to-terms-message' : undefined
