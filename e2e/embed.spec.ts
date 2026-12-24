@@ -2,10 +2,13 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { FrameLocator, Page } from '@playwright/test'
 import {
+  addTeammate,
   createDraft,
   expect,
   newVisitor,
+  publishDraft,
   publishJob,
+  shareDialog,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -61,8 +64,7 @@ test('a company website shows jobs and takes applications', async ({
   await page.getByRole('button', { name: 'Save link' }).click()
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('Changes saved')).toBeVisible()
-  await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  await publishDraft(page)
   using site = await website(
     `<div style="height: 1500px">Our story</div>${script(baseURL, 'data-org="window-shop"')}`,
   )
@@ -143,8 +145,7 @@ test('the options choose the place, the jobs, the theme and the tab', async ({
     await page.getByLabel('Department').fill(department)
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
-    await page.getByRole('button', { name: 'Publish' }).click()
-    await expect(page.getByText('Job published')).toBeVisible()
+    await publishDraft(page)
   }
 
   // Choosing the options in the settings gives the code to paste.
@@ -193,6 +194,37 @@ test('the options choose the place, the jobs, the theme and the tab', async ({
   await expect(frame.getByLabel('Department')).toHaveValue('Service')
   await frame.getByLabel('Department').selectOption('')
   await expect(frame.getByRole('link', { name: /Cook/ })).toBeVisible()
+})
+
+test('a member shares the widget code from the dialog after publishing', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Shared Widget')
+  await publishJob(page, 'Roofer')
+  const member = await addTeammate(page, browser, 'Member')
+  await createDraft(member, 'Tiler', 'Tiles')
+  await member.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await member.getByRole('button', { name: 'Publish' }).click()
+  await expect(shareDialog(member)).toContainText('all your open jobs')
+  await shareDialog(member).getByRole('button', { name: 'Copy code' }).click()
+  await expect(member.getByText('Copied the code')).toBeVisible()
+  await expect(shareDialog(member)).toBeVisible()
+  const snippet = await member.evaluate(() => navigator.clipboard.readText())
+
+  // The same code as in the settings, which stay closed to members.
+  await page.goto('/settings/careers')
+  await expect(page.getByText(snippet, { exact: true })).toBeVisible()
+  await member.goto('/settings/careers')
+  await expect(member.getByRole('button', { name: 'Copy code' })).toHaveCount(0)
+
+  using site = await website(snippet)
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(site.url)
+  for (const name of [/Tiler/, /Roofer/]) {
+    await expect(widget(visitor).getByRole('link', { name })).toBeVisible()
+  }
 })
 
 test('only the widget can be framed, and it never shows drafts', async ({

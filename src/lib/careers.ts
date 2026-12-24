@@ -34,6 +34,16 @@ export function embedSnippet(
   return `<script src="${escape(scriptUrl)}"${attributes.join('')} async></script>`
 }
 
+/** The pages of other sites where someone shares a job. */
+export function shareLinks(title: string, url: string) {
+  const address = encodeURIComponent(url)
+  const text = encodeURIComponent(`We're hiring: ${title}`)
+  return {
+    x: `https://x.com/intent/tweet?text=${text}&url=${address}`,
+    linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${address}`,
+  }
+}
+
 /** Black or white, whichever is easier to read on this colour (WCAG). */
 export function textOn(hex: string): '#000000' | '#ffffff' {
   const [r, g, b] = [1, 3, 5].map((start) => {

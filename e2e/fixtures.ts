@@ -143,11 +143,23 @@ export async function closeJob(page: Page) {
     .click()
 }
 
+/** The dialog that opens when a job is first published. */
+export const shareDialog = (page: Page) =>
+  page.getByRole('dialog', { name: 'Your job is live' })
+
+/** Publishes the open draft, and closes the dialog for sharing it. */
+export async function publishDraft(page: Page) {
+  await page.getByRole('button', { name: 'Publish' }).click()
+  await expect(page.getByText('Job published')).toBeVisible()
+  await expect(shareDialog(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(shareDialog(page)).toHaveCount(0)
+}
+
 /** Creates and publishes a job. Returns its public address. */
 export async function publishJob(page: Page, title: string, text = 'Join us') {
   await createDraft(page, title, text)
-  await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  await publishDraft(page)
   return (await page
     .getByRole('link', { name: 'View job post', exact: true })
     .getAttribute('href'))!

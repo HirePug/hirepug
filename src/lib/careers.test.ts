@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import { embedSnippet, jobPosting, summarize, textOn } from './careers.ts'
+import {
+  embedSnippet,
+  jobPosting,
+  shareLinks,
+  summarize,
+  textOn,
+} from './careers.ts'
 
 it('textOn picks the readable text colour', () => {
   expect(textOn('#2f170e')).toBe('#ffffff')
@@ -53,4 +59,20 @@ it('embedSnippet lists only the chosen options, escaped', () => {
   ).toBe(
     '<script src="https://x.com/embed.js?v=1" data-org="acme" data-department="R&amp;D &quot;X&quot;" data-theme="dark" async></script>',
   )
+})
+
+it('shareLinks passes any title and address on unchanged', () => {
+  const title = `R&D "Chef" #1 100% C++ d'été 🍳`
+  const url = 'https://x.test/jobs/acme/chef?a=1&b=2'
+  const links = shareLinks(title, url)
+  const x = new URL(links.x)
+  expect(x.host).toBe('x.com')
+  expect(x.hash).toBe('')
+  expect(Object.fromEntries(x.searchParams)).toEqual({
+    text: `We're hiring: ${title}`,
+    url,
+  })
+  const linkedin = new URL(links.linkedin)
+  expect(linkedin.host).toBe('www.linkedin.com')
+  expect(Object.fromEntries(linkedin.searchParams)).toEqual({ url })
 })

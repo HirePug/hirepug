@@ -5,7 +5,9 @@ import {
   emailedLink,
   expect,
   newVisitor,
+  publishDraft,
   publishJob,
+  shareDialog,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -51,13 +53,21 @@ test('an unlisted job works by its link and is in no public list', async ({
   await expect(page.getByText('Changes saved')).toBeVisible()
   await page.reload()
   await expect(visibility(page, 'Unlisted')).toBeChecked()
+  const address = `${baseURL}/jobs/quiet-hire/hidden-chef`
   await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  // The dialog has the link, and nothing that advertises the job.
+  const share = shareDialog(page)
+  await expect(share.getByText(address, { exact: true })).toBeVisible()
+  await expect(share).toContainText('Only people with the link can find')
+  await expect(share.getByRole('button')).toHaveText(['Copy link', 'Close'])
+  await expect(share.getByRole('link')).toHaveCount(0)
+  await expect(share).not.toContainText('<script')
+  await share.getByRole('button', { name: 'Close' }).click()
+  await expect(share).toHaveCount(0)
   const details = page.url()
-  const address = (await page
-    .getByRole('link', { name: 'View job post' })
-    .getAttribute('href'))!
-  expect(address).toBe(`${baseURL}/jobs/quiet-hire/hidden-chef`)
+  await expect(
+    page.getByRole('link', { name: 'View job post' }),
+  ).toHaveAttribute('href', address)
 
   const html = async (url: string) => {
     const response = await request.get(url)
@@ -181,8 +191,7 @@ test('with only unlisted jobs, the public lists are empty', async ({
   await visibility(page, 'Unlisted').check()
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
-  await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  await publishDraft(page)
 
   for (const path of ['/jobs/all-quiet', '/embed/all-quiet']) {
     await page.goto(path)
