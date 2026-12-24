@@ -49,6 +49,7 @@ export const listApplications = createServerFn()
       sort: z
         .object({ by: z.enum(applicationSorts), dir: z.enum(['asc', 'desc']) })
         .optional(),
+      withIds: z.boolean().optional(),
     }),
   )
   .handler(({ data, context }) =>
@@ -63,12 +64,14 @@ export const applicationsQuery = ({
   jobId,
   size,
   sort,
+  withIds,
 }: ApplicationFilter & {
   jobId?: string
   size?: number
   sort?: ApplicationSort
+  withIds?: boolean
 }) => {
-  const filter = { q, stage, status, page, jobId, size, sort }
+  const filter = { q, stage, status, page, jobId, size, sort, withIds }
   return queryOptions({
     queryKey: [...jobsKey, 'applications', filter],
     queryFn: () => listApplications({ data: filter }),
