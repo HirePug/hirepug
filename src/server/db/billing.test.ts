@@ -6,6 +6,7 @@ import { handleBillingWebhook } from '#/server/billing/webhook.ts'
 import {
   applyBillingEvent,
   billingState,
+  countOpenJobs,
   getBilling,
   isReadOnly,
   jobsToCloseFor,
@@ -197,6 +198,23 @@ describe('the open-job limit', () => {
     await expect(
       jobs.changeJobStatus(orgId, first!.id, 'reopen', 3),
     ).rejects.toThrow(/allows 3 open jobs/)
+  })
+
+  it('counts unlisted jobs too', async () => {
+    await publishJobs(2, 3)
+    const publishUnlisted = async () => {
+      const id = await jobs.createJob(orgId, userId, {
+        ...newJob,
+        title: 'Unlisted',
+        description: '<p>Work</p>',
+        visibility: 'unlisted',
+      })
+      await jobs.changeJobStatus(orgId, id, 'publish', 3)
+    }
+    await publishUnlisted()
+    expect(await countOpenJobs(orgId)).toBe(3)
+    await expect(publishUnlisted()).rejects.toThrow(jobs.OpenJobLimitError)
+    await expect(publishJobs(1, 3)).rejects.toThrow(jobs.OpenJobLimitError)
   })
 
   it('says how many jobs to close before a smaller plan', async () => {

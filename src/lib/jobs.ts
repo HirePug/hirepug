@@ -27,6 +27,10 @@ export const jobStatuses = {
   closed: 'Closed',
   archived: 'Archived',
 }
+export const jobVisibilities = {
+  public: 'Public',
+  unlisted: 'Unlisted',
+}
 export const fieldSettings = {
   required: 'Required',
   optional: 'Optional',
@@ -47,6 +51,7 @@ export const keysOf = <T extends string>(choices: Record<T, unknown>) =>
   Object.keys(choices) as [T, ...T[]]
 
 export type JobStatus = keyof typeof jobStatuses
+export type JobVisibility = keyof typeof jobVisibilities
 
 /** Which statuses each action can start from, in the order of the buttons. */
 export const jobActions = {
@@ -97,6 +102,7 @@ export const jobSchema = z
         'Enter a currency code, such as USD.',
       ),
     salaryPeriod: z.enum(keysOf(salaryPeriods)),
+    visibility: z.enum(keysOf(jobVisibilities)),
   })
   .refine(
     ({ salaryMin, salaryMax }) =>

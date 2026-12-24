@@ -21,7 +21,7 @@ import {
   jobQuery,
   jobsKey,
 } from '#/lib/functions/jobs.ts'
-import { jobActions, jobStatuses } from '#/lib/jobs.ts'
+import { jobActions, jobStatuses, jobVisibilities } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId')({
   loader: ({ context, params }) =>
@@ -79,6 +79,9 @@ function JobLayout() {
             </PageTitle>
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-muted-foreground">
               <Badge>{jobStatuses[job.status]}</Badge>
+              {job.visibility === 'unlisted' && (
+                <Badge variant="secondary">{jobVisibilities.unlisted}</Badge>
+              )}
               {where && <span>{where}</span>}
             </div>
           </div>
@@ -203,6 +206,7 @@ function JobLayout() {
         open={asking}
         jobId={jobId}
         status={job.status}
+        visibility={job.visibility}
         action={statusAction}
         onClose={() => setAsking(false)}
       />

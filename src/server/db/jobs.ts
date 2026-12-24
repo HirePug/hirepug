@@ -71,6 +71,7 @@ export function listJobs(
       title: job.title,
       department: job.department,
       location: job.location,
+      visibility: job.visibility,
       applied: inStages('applied'),
       inProgress: inStages('in_progress'),
       offer: inStages('offer'),
@@ -469,6 +470,7 @@ export function reorder(
 
 // The functions below serve the public and take no orgId from a session.
 
+/** The open jobs to show in public lists, so without the unlisted ones. */
 export function listOpenJobs(orgId: string) {
   return getDb()
     .select({
@@ -482,7 +484,13 @@ export function listOpenJobs(orgId: string) {
       updatedAt: job.updatedAt,
     })
     .from(job)
-    .where(and(eq(job.organizationId, orgId), eq(job.status, 'open')))
+    .where(
+      and(
+        eq(job.organizationId, orgId),
+        eq(job.status, 'open'),
+        eq(job.visibility, 'public'),
+      ),
+    )
     .orderBy(desc(job.publishedAt))
 }
 

@@ -161,6 +161,36 @@ describe('updateJob', () => {
   })
 })
 
+it('an unlisted job is open, but left out of the public lists', async () => {
+  const unlisted: JobInput = { ...input, visibility: 'unlisted' }
+  const listed = await jobs.createJob(orgA, userId, input)
+  const hidden = await jobs.createJob(orgA, userId, unlisted)
+  await jobs.changeJobStatus(orgA, listed, 'publish')
+  await jobs.changeJobStatus(orgA, hidden, 'publish')
+  const slugs = async () =>
+    (await jobs.listOpenJobs(orgA)).map((row) => row.slug).sort()
+
+  expect(await slugs()).toEqual(['engineer'])
+  expect(await jobs.findOpenJob(hidden)).toBeDefined()
+  expect(await jobs.listJobs(orgA, { status: 'open', q: '' })).toHaveLength(2)
+
+  // Neither closing nor listing it changes its address.
+  await jobs.changeJobStatus(orgA, hidden, 'close')
+  expect(await jobs.findOpenJob(hidden)).toBeUndefined()
+  await jobs.changeJobStatus(orgA, hidden, 'reopen')
+  expect(await jobs.findJob(orgA, hidden)).toMatchObject({
+    slug: 'engineer-2',
+    visibility: 'unlisted',
+  })
+  await jobs.updateJob(orgA, hidden, input, unlisted)
+  expect(await slugs()).toEqual(['engineer', 'engineer-2'])
+
+  // The form was opened while the job was still unlisted.
+  await expect(
+    jobs.updateJob(orgA, hidden, { ...unlisted, title: 'Late' }, unlisted),
+  ).rejects.toThrow('Someone else changed')
+})
+
 describe('listJobs', () => {
   it('filters by status and title, and counts applicants', async () => {
     const jobId = await jobs.createJob(orgA, userId, input)
@@ -245,7 +275,10 @@ describe('changeJobStatus', () => {
 })
 
 it('duplicates a job with its stages and questions as a new draft', async () => {
-  const jobId = await jobs.createJob(orgA, userId, input)
+  const jobId = await jobs.createJob(orgA, userId, {
+    ...input,
+    visibility: 'unlisted',
+  })
   await jobs.addStage(orgA, jobId, 'Test task')
   await jobs.saveQuestion(orgA, jobId, undefined, {
     label: 'Pick',
@@ -260,6 +293,7 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     title: 'Engineer (copy)',
     description: input.description,
     status: 'draft',
+    visibility: 'unlisted',
     slug: null,
     publishedAt: null,
   })
