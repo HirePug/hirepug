@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import type { PointerEvent } from 'react'
 import { errorMessage } from '#/components/form.tsx'
-import { DownIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
+import { DownIcon, DragIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 
 /** `ids` with the item at `index` moved one place up or down. */
@@ -60,6 +61,126 @@ export function MoveButtons({
         </>
       )}
     </div>
+  )
+}
+
+type Drag = {
+  id: string
+  /** From the top of the row to where it was grabbed. */
+  grabbed: number
+  /** How far the row is from its place. */
+  offset: number
+  /** The place it would get among the other rows. */
+  to: number
+}
+
+/**
+ * Lets people drag the rows of a list by a handle, with a mouse or a finger.
+ * `ids` are the rows in order, `onDrop` saves a new order. Keep `MoveButtons`
+ * next to the handle, for everyone who cannot drag.
+ */
+export function useRowDrag(
+  ids: string[],
+  onDrop: (ids: string[], id: string) => Promise<unknown>,
+) {
+  const [drag, setDrag] = useState<Drag>()
+  // The new order, until the saved one arrives.
+  const [dropped, setDropped] = useState<string[]>()
+  const rows = useRef(new Map<string, HTMLElement>())
+  const order = dropped ?? ids
+  const from = drag ? order.indexOf(drag.id) : -1
+
+  function move(event: PointerEvent) {
+    const row = drag && rows.current.get(drag.id)
+    if (!row) return
+    const others = order.flatMap((id) => {
+      const other = id === drag.id ? undefined : rows.current.get(id)
+      return other ? [other] : []
+    })
+    const now = row.getBoundingClientRect()
+    const top = event.clientY - drag.grabbed
+    const to = others.filter((other) => {
+      const box = other.getBoundingClientRect()
+      return box.top + box.height / 2 < top + now.height / 2
+    }).length
+    // Scrolls when the row is dragged past the edge of the screen.
+    if (to !== drag.to) {
+      others[to > drag.to ? to : to - 1]?.scrollIntoView({ block: 'nearest' })
+    }
+    // Measured again, because the list may have scrolled.
+    const place = row.getBoundingClientRect().top - drag.offset
+    setDrag({ ...drag, offset: top - place, to })
+  }
+
+  async function drop() {
+    if (!drag) return
+    setDrag(undefined)
+    if (drag.to === from) return
+    const next = order.filter((id) => id !== drag.id)
+    next.splice(drag.to, 0, drag.id)
+    setDropped(next)
+    await onDrop(next, drag.id)
+    setDropped(undefined)
+  }
+
+  /** Where the dragged row would land: a line above or below this row. */
+  function line(id: string) {
+    if (!drag || drag.to === from || id === drag.id) return ''
+    const others = order.filter((other) => other !== drag.id)
+    if (others[drag.to] === id) return 'shadow-[0_-3px_0_var(--primary)]'
+    return drag.to === others.length && others.at(-1) === id
+      ? 'shadow-[0_3px_0_var(--primary)]'
+      : ''
+  }
+
+  return {
+    order,
+    /** Props for the row. */
+    row: (id: string) => ({
+      ref: (element: HTMLElement | null) => {
+        if (element) rows.current.set(id, element)
+        else rows.current.delete(id)
+      },
+      className: drag?.id === id ? 'relative z-10 bg-tint shadow-md' : line(id),
+      style:
+        drag?.id === id
+          ? { transform: `translateY(${drag.offset}px)` }
+          : undefined,
+    }),
+    /** Props for the row's `DragHandle`. */
+    handle: (id: string) => ({
+      onPointerDown: (event: PointerEvent<HTMLElement>) => {
+        const row = rows.current.get(id)
+        if (!row || !event.isPrimary || event.button !== 0) return
+        // Otherwise the browser selects text.
+        event.preventDefault()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        const grabbed = event.clientY - row.getBoundingClientRect().top
+        setDrag({ id, grabbed, offset: 0, to: order.indexOf(id) })
+      },
+      onPointerMove: move,
+      onPointerUp: () => void drop(),
+      onPointerCancel: () => setDrag(undefined),
+    }),
+  }
+}
+
+/** Hidden from screen readers, which have the `MoveButtons`. */
+export function DragHandle({
+  disabled,
+  ...handlers
+}: { disabled?: boolean } & Partial<
+  ReturnType<ReturnType<typeof useRowDrag>['handle']>
+>) {
+  return (
+    <span
+      aria-hidden
+      title={disabled ? undefined : 'Drag to reorder'}
+      className={`flex size-11 shrink-0 touch-none items-center justify-center rounded-full ${disabled ? 'text-[#B4C1CE]' : 'cursor-grab text-muted-foreground hover:bg-tint active:cursor-grabbing'}`}
+      {...(disabled ? {} : handlers)}
+    >
+      <DragIcon className="size-5" />
+    </span>
   )
 }
 

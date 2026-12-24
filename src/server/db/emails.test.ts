@@ -134,7 +134,6 @@ describe('emailing candidates', () => {
     })
     await applications.changeApplications(orgA, ada, ids, {
       action: 'reject',
-      reason: null,
       email: { subject: '[job title]', body: 'Hi [first name]' },
     })
     // Not to the one who had already withdrawn.

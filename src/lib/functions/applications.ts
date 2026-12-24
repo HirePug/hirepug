@@ -158,9 +158,8 @@ export const changeApplications = createServerFn({ method: 'POST' })
       change.action === 'reject'
         ? {
             action: 'reject',
-            reason:
-              [change.reason, change.details].filter(Boolean).join(': ') ||
-              null,
+            reasonId: change.reasonId || undefined,
+            details: change.details || undefined,
             email: change.email,
           }
         : change,

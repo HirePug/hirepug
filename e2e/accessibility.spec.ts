@@ -66,6 +66,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/careers', 'Settings'],
     ['/settings/team', 'Settings'],
     ['/settings/templates', 'Settings'],
+    ['/settings/rejection-reasons', 'Settings'],
     ['/settings/privacy', 'Settings'],
   ] as const
   for (const [path, heading] of pages) {

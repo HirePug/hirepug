@@ -7,12 +7,14 @@ import { matchingApplications } from '#/server/db/applications.ts'
 import type { ApplicationConditions } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listQuestions } from '#/server/db/jobs.ts'
+import { rejectedReason } from '#/server/db/rejection-reasons.ts'
 import {
   activity,
   application,
   applicationAnswer,
   candidate,
   job,
+  rejectionReason,
   stage,
 } from '#/server/db/schema.ts'
 
@@ -144,7 +146,7 @@ export async function* exportApplications(
         job: job.title,
         stage: stage.name,
         status: application.status,
-        rejectedReason: application.rejectedReason,
+        rejectedReason,
         source: application.source,
         appliedAt: application.appliedAt,
         hiredAt: happenedAt(
@@ -158,6 +160,10 @@ export async function* exportApplications(
       .innerJoin(candidate, eq(candidate.id, application.candidateId))
       .innerJoin(stage, eq(stage.id, application.stageId))
       .innerJoin(job, eq(job.id, application.jobId))
+      .leftJoin(
+        rejectionReason,
+        eq(rejectionReason.id, application.rejectedReasonId),
+      )
       .where(
         and(
           matchingApplications(orgId, filter),

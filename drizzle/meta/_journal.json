@@ -78,6 +78,13 @@
       "when": 1798132283886,
       "tag": "0010_terms_agreement",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798135344228,
+      "tag": "0011_rejection_reasons",
+      "breakpoints": true
     }
   ]
 }

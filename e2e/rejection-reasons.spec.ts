@@ -1,0 +1,336 @@
+import type { Page } from '@playwright/test'
+import {
+  addCandidate,
+  addTeammate,
+  createDraft,
+  expect,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const row = (page: Page, name: string) =>
+  page.getByRole('main').getByRole('listitem').filter({ hasText: name })
+const active = (page: Page) =>
+  page.getByRole('main').locator('ol [data-item] > span:first-of-type')
+const note = (page: Page) => page.getByRole('main').getByRole('status')
+
+async function openReasons(page: Page) {
+  await page.goto('/settings/rejection-reasons')
+  // Enabled once React is ready.
+  await expect(page.getByRole('button', { name: 'Add reason' })).toBeVisible()
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Add reason' }).click()
+    await page.getByRole('button', { name: 'Cancel' }).click({ timeout: 1000 })
+  }).toPass()
+}
+
+async function addReason(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Add reason' }).click()
+  await page.getByLabel('Name of the new reason').fill(name)
+  await page.keyboard.press('Enter')
+}
+
+/** The reasons the open reject dialog offers. */
+const offered = (page: Page) =>
+  page.getByLabel('Reason (optional)').locator('option').allTextContents()
+
+const defaults = [
+  'Not enough experience',
+  'Missing skills',
+  'Salary expectations',
+  'Location or availability',
+  'Another candidate was chosen',
+  'No response',
+  'Other',
+]
+
+test('a new reason is used, counted, archived and restored', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Reasonable Co')
+  await openReasons(page)
+  await expect(active(page)).toHaveText(defaults)
+  await addReason(page, ' No work permit ')
+  await expect(note(page)).toContainText('No work permit added.')
+  await expect(row(page, 'No work permit')).toContainText('In use: 0')
+
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  const application = page.url()
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByLabel('Reason (optional)').selectOption('No work permit')
+  await page.getByLabel('Details').fill('Asked twice')
+
+  // Changed in the tab that the link opens, while this dialog stays open.
+  const opened = page.waitForEvent('popup')
+  await page.getByRole('link', { name: 'Edit in settings' }).click()
+  const settings = await opened
+  await openReasons(settings)
+  await row(settings, 'No work permit')
+    .getByRole('button', { name: 'Archive' })
+    .click()
+  await expect(note(settings)).toContainText('No work permit archived.')
+  await expect(active(settings)).toHaveText(defaults)
+
+  const reject = page.getByRole('button', { name: 'Reject', exact: true })
+  await reject.click()
+  await expect(
+    page.getByText('"No work permit" is no longer in the list.'),
+  ).toBeVisible()
+  await expect(page.getByLabel('Details')).toHaveValue('Asked twice')
+
+  await row(settings, 'No work permit')
+    .getByRole('button', { name: 'Restore' })
+    .click()
+  await expect(note(settings)).toContainText('No work permit restored.')
+  // What the browser does when someone comes back to a tab.
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(
+    page.getByText('"No work permit" is no longer in the list.'),
+  ).toHaveCount(0)
+  expect(await offered(page)).toEqual([
+    'No reason',
+    ...defaults,
+    'No work permit',
+  ])
+  await expect(page.getByLabel('Details')).toHaveValue('Asked twice')
+  await reject.click()
+  await expect(
+    page.getByText('No work permit: Asked twice', { exact: true }),
+  ).toBeVisible()
+
+  // The other tab still thinks that nobody has this reason.
+  await row(settings, 'No work permit')
+    .getByRole('button', { name: 'Delete' })
+    .click()
+  await expect(note(settings)).toContainText('You can archive it instead.')
+  await expect(row(settings, 'No work permit')).toContainText('In use: 1')
+  await expect(
+    row(settings, 'No work permit').getByRole('button', { name: 'Delete' }),
+  ).toHaveCount(0)
+
+  // The new name shows on the application, but not in its timeline.
+  await row(settings, 'No work permit')
+    .getByRole('button', { name: 'Rename' })
+    .click()
+  await settings.getByLabel('New name for No work permit').fill('Visa')
+  await settings.keyboard.press('Enter')
+  await expect(note(settings)).toContainText('is now called Visa.')
+  await page.reload()
+  await expect(
+    page.getByText('Visa: Asked twice', { exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByText('rejected Rosa Rye: No work permit: Asked twice'),
+  ).toBeVisible()
+
+  await page.getByRole('button', { name: 'Undo rejection' }).click()
+  await expect(page.getByRole('button', { name: 'Reject…' })).toBeVisible()
+  await settings.reload()
+  await expect(row(settings, 'Visa')).toContainText('In use: 0')
+  expect(page.url()).toBe(application)
+})
+
+test('names are checked, and a search narrows the list', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tidy Lists')
+  await openReasons(page)
+  const input = page.getByLabel('Name of the new reason')
+  await addReason(page, '  ')
+  await expect(note(page)).toContainText('Give the reason a name.')
+  await input.fill('x'.repeat(61))
+  await input.press('Enter')
+  await expect(note(page)).toContainText('Use at most 60 characters.')
+  await input.fill('missing SKILLS')
+  await input.press('Enter')
+  await expect(note(page)).toContainText(
+    'There is already a reason called "Missing skills".',
+  )
+  await expect(input).toHaveValue('missing SKILLS')
+  await input.press('Escape')
+
+  const search = page.getByLabel('Search reasons')
+  await search.fill('SAL')
+  await expect(active(page)).toHaveText(['Salary expectations'])
+  await expect(
+    page.getByRole('button', { name: 'Move Salary expectations up' }),
+  ).toBeDisabled()
+  await expect(page.getByTitle('Drag to reorder')).toHaveCount(0)
+  await search.fill('xyz')
+  await expect(page.getByText('No reasons match "xyz"')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(active(page)).toHaveText(defaults)
+  await expect(search).toBeFocused()
+})
+
+test('the order is changed by dragging and with the keyboard', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Orderly Co')
+  await openReasons(page)
+  const handle = (name: string) => row(page, name).getByTitle('Drag to reorder')
+  const middle = async (name: string) => {
+    const box = (await handle(name).boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+
+  await handle('Not enough experience').scrollIntoViewIfNeeded()
+  const from = await middle('Not enough experience')
+  const to = await middle('Salary expectations')
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y + 10, { steps: 10 })
+  await page.mouse.up()
+  await expect(note(page)).toContainText(
+    'Not enough experience moved to place 3 of 7.',
+  )
+  const dragged = [
+    'Missing skills',
+    'Salary expectations',
+    'Not enough experience',
+    ...defaults.slice(3),
+  ]
+  await expect(active(page)).toHaveText(dragged)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(active(page)).toHaveText(defaults)
+
+  // The focus stays on the row, also where a button is no longer possible.
+  const up = page.getByRole('button', { name: 'Move Salary expectations up' })
+  await up.focus()
+  await page.keyboard.press('Enter')
+  await expect(note(page)).toContainText('moved to place 2 of 7.')
+  await expect(up).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(note(page)).toContainText('moved to place 1 of 7.')
+  await expect(
+    page.getByRole('button', { name: 'Move Salary expectations down' }),
+  ).toBeFocused()
+  const sorted = [
+    'Salary expectations',
+    'Not enough experience',
+    'Missing skills',
+    ...defaults.slice(3),
+  ]
+  await page.reload()
+  await expect(active(page)).toHaveText(sorted)
+
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await expect.poll(() => offered(page)).toEqual(['No reason', ...sorted])
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('the list fits, and a finger can change the order', async ({ page }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Pocket Co')
+    await openReasons(page)
+    const width = await page.evaluate(
+      () => document.documentElement.scrollWidth,
+    )
+    expect(width).toBe(390)
+
+    const handles = page.getByTitle('Drag to reorder')
+    await handles.nth(0).scrollIntoViewIfNeeded()
+    const start = (await handles.nth(0).boundingBox())!
+    const end = (await handles.nth(1).boundingBox())!
+    const x = start.x + 22
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: y === undefined ? [] : [{ x, y }],
+      })
+    await touch('touchStart', start.y + 22)
+    for (let step = 1; step <= 10; step++) {
+      await touch(
+        'touchMove',
+        start.y + 22 + ((end.y - start.y + 20) * step) / 10,
+      )
+    }
+    await touch('touchEnd')
+    await expect(note(page)).toContainText(
+      'Not enough experience moved to place 2 of 7.',
+    )
+  })
+})
+
+test('rejecting works without any reasons, also in bulk', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'No Comment')
+  await openReasons(page)
+  for (const name of defaults.slice(1)) {
+    await page.getByRole('button', { name: `Delete ${name}` }).click()
+    await expect(note(page)).toContainText(`${name} deleted.`)
+  }
+  await page.getByRole('button', { name: `Archive ${defaults[0]}` }).click()
+  await expect(page.getByText('No rejection reasons yet')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Archived' })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(active(page)).toHaveText([defaults[0]!])
+  await page.getByRole('button', { name: `Delete ${defaults[0]}` }).click()
+  await expect(page.getByText('No rejection reasons yet')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('No rejection reasons yet')).toBeVisible()
+
+  await createDraft(page, 'Baker', 'Bread')
+  for (const name of ['Rosa Rye', 'Wanda Wheat', 'Otto Oat']) {
+    await addCandidate(page, name)
+    if (name === 'Rosa Rye') {
+      await page.getByRole('button', { name: 'Reject…' }).click()
+      expect(await offered(page)).toEqual(['No reason'])
+      await page.getByRole('button', { name: 'Reject', exact: true }).click()
+      await expect(page.getByText('Olga Owner rejected Rosa Rye')).toBeVisible()
+    }
+    await page.getByRole('link', { name: 'Baker' }).click()
+  }
+  await page
+    .getByRole('group', { name: 'View' })
+    .getByRole('button', { name: 'Table' })
+    .click()
+  await page.getByLabel('Status').selectOption('Active')
+  await expect(page.getByRole('row', { name: 'Rosa Rye' })).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Select all on this page' }).check()
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByText('2 candidates rejected')).toBeVisible()
+})
+
+test('a member uses the reasons but cannot change them', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Members Reject')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await openReasons(page)
+  const sent = page.waitForRequest((request) => request.method() === 'POST')
+  await addReason(page, 'From the owner')
+  const request = await sent
+  await expect(note(page)).toContainText('From the owner added.')
+
+  // The same request, with another name and the member's own session.
+  const { cookie: _, ...headers } = await request.allHeaders()
+  const response = await member.request.post(request.url(), {
+    headers: Object.fromEntries(
+      Object.entries(headers).filter(([name]) => !name.startsWith(':')),
+    ),
+    data: request.postData()!.replace('From the owner', 'From a member'),
+  })
+  expect(response.status()).toBe(403)
+  expect(await response.text()).toContain('Only owners and admins can do this.')
+  await page.reload()
+  await expect(active(page)).toHaveText([...defaults, 'From the owner'])
+
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await member.goto(page.url())
+  for (const [person, links] of [
+    [page, 1],
+    [member, 0],
+  ] as const) {
+    await person.getByRole('button', { name: 'Reject…' }).click()
+    await expect.poll(() => offered(person)).toContain('From the owner')
+    await expect(
+      person.getByRole('link', { name: 'Edit in settings' }),
+    ).toHaveCount(links)
+  }
+})

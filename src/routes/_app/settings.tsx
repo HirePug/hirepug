@@ -25,6 +25,9 @@ function SettingsLayout() {
         <Link to="/settings/templates" {...tabLink}>
           Email templates
         </Link>
+        <Link to="/settings/rejection-reasons" {...tabLink}>
+          Rejection reasons
+        </Link>
         <Link to="/settings/privacy" {...tabLink}>
           Privacy
         </Link>
