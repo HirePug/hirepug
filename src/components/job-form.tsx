@@ -81,6 +81,16 @@ export const UnsavedContext = createContext<(unsaved: boolean) => void>(
 const serialize = (form: HTMLFormElement | null) =>
   form ? JSON.stringify([...new FormData(form)]) : ''
 
+/** The fields that React leaves alone when the page becomes ready. */
+const uncontrolled = [
+  'title',
+  'department',
+  'location',
+  'employmentType',
+  'closingDate',
+  'closingTime',
+] as const
+
 /**
  * A job's details in sections, with a bar at the bottom to save them.
  * `status` is missing for a job that is not saved yet.
@@ -115,7 +125,7 @@ function Form({
   // Leaving discards the changes.
   useEffect(() => () => setUnsaved(false), [setUnsaved])
   const formRef = useRef<HTMLFormElement>(null)
-  // What the fields held when the form opened or was last saved.
+  // What the fields hold when nothing is left to save.
   const saved = useRef('')
   // A ref, so that leaving right after saving sees the new value.
   const dirty = useRef(false)
@@ -157,16 +167,22 @@ function Form({
     element?.addEventListener('formdata', markBadDate)
     return () => element?.removeEventListener('formdata', markBadDate)
   }, [])
-  // Once more after hydration, which fills in the viewer's time zone.
-  const hydrated = useHydrated()
-  useEffect(() => {
-    saved.current = serialize(formRef.current)
-  }, [hydrated])
   // Like `saved`: what the form started from, not what a colleague saved since.
   const savedClosing = useRef(closingMoment(job))
   // A default that changes also changes a field nobody touched. Removing the
   // date resets the stored time, which would then look like an unsaved change.
-  const [closing] = useState(job)
+  const [initial] = useState(job)
+  // Once more after hydration, which fills in the viewer's time zone.
+  const hydrated = useHydrated()
+  useEffect(() => {
+    if (!formRef.current) return
+    const fields = new FormData(formRef.current)
+    // These keep what someone typed before the page was ready, so what they
+    // hold now can be an unsaved change.
+    for (const name of uncontrolled) fields.set(name, initial[name])
+    saved.current = JSON.stringify([...fields])
+    setDirty(serialize(formRef.current) !== saved.current)
+  }, [hydrated])
 
   useBlocker({
     shouldBlockFn: () =>
@@ -457,7 +473,7 @@ function Form({
               ref={dateRef}
               // Typing part of a date is no change event.
               onKeyUp={check}
-              defaultValue={closing.closingDate}
+              defaultValue={initial.closingDate}
               error={errors.closingDate}
             />
           </div>
@@ -467,14 +483,14 @@ function Form({
               label="Time"
               name="closingTime"
               type="time"
-              defaultValue={closing.closingTime}
+              defaultValue={initial.closingTime}
               error={errors.closingTime}
             />
           </div>
           <div className="min-w-0 flex-[1_1_240px]">
             <TimeZoneField
               name="closingTimeZone"
-              timeZone={closing.closingTimeZone}
+              timeZone={initial.closingTimeZone}
               error={errors.closingTimeZone}
             />
           </div>
@@ -502,7 +518,7 @@ function Form({
           )}
           <SubmitButton
             pending={pending}
-            // Also waits for the page to load, as nothing changes before.
+            // Also waits for the page to load: nothing counts as changed before.
             disabled={pending || !isDirty}
             className="px-6"
           >
