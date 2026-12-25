@@ -296,8 +296,8 @@ test('offers each job its own stages, also with equal names', async ({
   await queryDatabase(
     'open',
     `insert into application
-       (organization_id, job_id, candidate_id, stage_id, source)
-     select stage.organization_id, stage.job_id, candidate_id, stage.id, 'manual'
+       (organization_id, job_id, candidate_id, stage_id, origin)
+     select stage.organization_id, stage.job_id, candidate_id, stage.id, 'sourced'
      from application join stage on stage.job_id = $2 and stage.kind = 'applied'
      where application.job_id = $1`,
     [jobOf(cook), jobOf(baker)],

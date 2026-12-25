@@ -10,9 +10,13 @@ import {
   sql,
 } from 'drizzle-orm'
 import type { Column, SQL } from 'drizzle-orm'
-import { PAGE_SIZE, applicationSources } from '#/lib/application.ts'
+import { ADDED_BY_TEAM, PAGE_SIZE } from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import type { ApplicationFilter, candidateSchema } from '#/lib/application.ts'
+import type {
+  ApplicationFilter,
+  SystemSource,
+  candidateSchema,
+} from '#/lib/application.ts'
 import type { z } from 'zod'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -35,9 +39,11 @@ import {
   member,
   note,
   rejectionReason,
+  source,
   stage,
   user,
 } from '#/server/db/schema.ts'
+import { findSourceForUse, sourceName } from '#/server/db/sources.ts'
 
 // Data access for candidates, their applications and files. As everywhere,
 // `orgId` never comes from client input.
@@ -50,7 +56,8 @@ export type NewApplication = {
   location?: string | null
   websiteUrl?: string | null
   coverLetter: string | null
-  source: (typeof application.$inferInsert)['source']
+  /** The page someone applied on, or what the team chose, which may be none. */
+  source: SystemSource | { id?: string }
   consentGivenAt: Date | null
   /** The team member who added the candidate. Empty when they applied. */
   actorId?: string
@@ -80,6 +87,8 @@ export function createApplication(
       )
     if (!applied) throw new Error('This job does not exist.')
 
+    const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
+    const from = await findSourceForUse(tx, orgId, input.source)
     const { fullName, email, phone, linkedinUrl, actorId } = input
     const { location = null, websiteUrl = null } = input
     const details = { phone, location, linkedinUrl, websiteUrl }
@@ -129,7 +138,8 @@ export function createApplication(
         jobId,
         candidateId: person.id,
         stageId: applied.id,
-        source: input.source,
+        origin,
+        sourceId: from?.id,
         resumeFileId: resume?.id,
         coverLetter: input.coverLetter,
         consentGivenAt: input.consentGivenAt,
@@ -160,7 +170,8 @@ export function createApplication(
       applicationId,
       actorId,
       type: 'applied',
-      data: { source: input.source },
+      // Its own copy, because sources can be renamed.
+      data: { origin, source: from?.name ?? ADDED_BY_TEAM },
     })
     return applicationId
   })
@@ -213,13 +224,7 @@ const sortColumns = {
   // The order of the pipeline, not of the alphabet.
   stage: stage.position,
   applied: application.appliedAt,
-  // As people read it, not as it is stored.
-  source: sql`case ${application.source} ${sql.join(
-    Object.entries(applicationSources).map(
-      ([value, label]) => sql`when ${value} then ${label}`,
-    ),
-    sql` `,
-  )} end`,
+  source: sql`lower(${sourceName})`,
 }
 
 /** One page of the applications that match a filter, newest first unless
@@ -270,6 +275,7 @@ export async function listApplications(
         .innerJoin(candidate, eq(candidate.id, application.candidateId))
         .innerJoin(stage, eq(stage.id, application.stageId))
         .innerJoin(job, eq(job.id, application.jobId))
+        .leftJoin(source, eq(source.id, application.sourceId))
         .where(matches)
         .orderBy(...order)
     : undefined
@@ -303,7 +309,7 @@ const selectApplications = (
       stageKind: stage.kind,
       stagePosition: stage.position,
       status: application.status,
-      source: application.source,
+      source: sourceName,
       appliedAt: application.appliedAt,
       resumeFileId: application.resumeFileId,
     })
@@ -311,6 +317,7 @@ const selectApplications = (
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(stage, eq(stage.id, application.stageId))
     .innerJoin(job, eq(job.id, application.jobId))
+    .leftJoin(source, eq(source.id, application.sourceId))
     .where(condition)
     .orderBy(...order)
 
@@ -388,7 +395,7 @@ export async function findApplication(orgId: string, applicationId: string) {
       id: application.id,
       status: application.status,
       rejectedReason,
-      source: application.source,
+      source: sourceName,
       coverLetter: application.coverLetter,
       consentGivenAt: application.consentGivenAt,
       appliedAt: application.appliedAt,
@@ -405,6 +412,7 @@ export async function findApplication(orgId: string, applicationId: string) {
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(job, eq(job.id, application.jobId))
     .leftJoin(file, eq(file.id, application.resumeFileId))
+    .leftJoin(source, eq(source.id, application.sourceId))
     .leftJoin(
       rejectionReason,
       eq(rejectionReason.id, application.rejectedReasonId),

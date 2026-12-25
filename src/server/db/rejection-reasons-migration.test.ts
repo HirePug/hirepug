@@ -1,29 +1,15 @@
-import { readFileSync } from 'node:fs'
 import { asc, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { Client } from 'pg'
+import type { Client } from 'pg'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { defaultRejectionReasons } from '#/lib/application.ts'
 import { rejectedReason } from '#/server/db/rejection-reasons.ts'
 import { application, rejectionReason } from '#/server/db/schema.ts'
-import {
-  createDatabase,
-  databaseUrl,
-  testDatabase,
-} from '../../../test/database.ts'
+import { databaseBefore } from '../../../test/database.ts'
 
 // Runs the migration on rows from before it, in a database of its own.
 
-const url = databaseUrl(`${testDatabase}_migration`)
-const client = new Client({ connectionString: url })
-const migration = '0014_rejection_reasons'
-
-const apply = async (tag: string) => {
-  const text = readFileSync(`drizzle/${tag}.sql`, 'utf8')
-  for (const statement of text.split('--> statement-breakpoint')) {
-    await client.query(statement)
-  }
-}
+let client: Client
 
 /** The reasons before the migration, by the candidate's name. */
 const before: Record<string, string | null> = {
@@ -39,13 +25,8 @@ const before: Record<string, string | null> = {
 }
 
 beforeAll(async () => {
-  await createDatabase(url)
-  await client.connect()
-  const journal = JSON.parse(
-    readFileSync('drizzle/meta/_journal.json', 'utf8'),
-  ) as { entries: { tag: string }[] }
-  const tags = journal.entries.map((entry) => entry.tag)
-  for (const tag of tags.slice(0, tags.indexOf(migration))) await apply(tag)
+  const database = await databaseBefore('0014_rejection_reasons')
+  client = database.client
 
   for (const company of ['a', 'b', 'empty']) {
     await client.query(
@@ -77,7 +58,7 @@ beforeAll(async () => {
       )
     }
   }
-  await apply(migration)
+  await database.migrate()
 }, 30_000)
 afterAll(() => client.end())
 

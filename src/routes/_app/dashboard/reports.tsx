@@ -8,10 +8,11 @@ import { LineChart } from '#/components/line-chart.tsx'
 import { PageHeader, PageTitle } from '#/components/page.tsx'
 import { formatMonth } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { applicationSources } from '#/lib/application.ts'
+import { ADDED_BY_TEAM, applicationOrigins } from '#/lib/application.ts'
 import { jobStagesQuery } from '#/lib/functions/applications.ts'
 import { reportQuery } from '#/lib/functions/reports.ts'
 import type { getReport } from '#/lib/functions/reports.ts'
+import { keysOf } from '#/lib/jobs.ts'
 import { dayRange, percent, shortDay, summary } from '#/lib/report-summary.ts'
 import { EARLIEST_DAY, periods, reportFilterSchema } from '#/lib/reports.ts'
 import type { ReportFilter } from '#/lib/reports.ts'
@@ -274,7 +275,7 @@ const ofThose: Record<string, string> = {
 }
 
 function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
-  const { stages, stageDays, sources, numbers } = report
+  const { stages, stageDays, origins, sources, numbers } = report
   // Stages of one job have their own names; all jobs are compared by kind.
   const stageName = (stage: string) =>
     oneJob ? stage : (kindNames[stage] ?? stage)
@@ -339,32 +340,70 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
           }))}
         />
       </ChartSection>
-      <ChartSection
+      <Shares
+        title="Applied or sourced"
+        description="Whether people applied themselves, or your team added them."
+        column="Origin"
+        total={numbers.applications}
+        rows={keysOf(applicationOrigins).map((origin) => ({
+          label: applicationOrigins[origin],
+          applications: origins[origin],
+        }))}
+      />
+      <Shares
         title="Sources"
         description="Where the applications in this period came from."
-        empty={sources.length === 0}
-        table={
-          <DataTable
-            columns={['Source', 'People', 'Share']}
-            widths={[50, 25, 25]}
-            rows={sources.map((row) => [
-              applicationSources[row.source],
-              formatCount(row.applications),
-              `${percent(row.applications, numbers.applications)}%`,
-            ])}
-          />
-        }
-      >
-        <BarList
-          rows={sources.map((row) => ({
-            label: applicationSources[row.source],
-            value: row.applications,
-            text: formatCount(row.applications),
-            note: `${percent(row.applications, numbers.applications)}% of applications`,
-          }))}
-        />
-      </ChartSection>
+        column="Source"
+        total={numbers.applications}
+        rows={sources.map(({ name, applications }) => ({
+          label: name ?? ADDED_BY_TEAM,
+          applications,
+        }))}
+      />
     </>
+  )
+}
+
+/** How the applications of the period divide up. */
+function Shares({
+  title,
+  description,
+  column,
+  total,
+  rows,
+}: {
+  title: string
+  description: string
+  column: string
+  total: number
+  rows: { label: string; applications: number }[]
+}) {
+  return (
+    <ChartSection
+      title={title}
+      description={description}
+      empty={total === 0}
+      table={
+        <DataTable
+          columns={[column, 'People', 'Share']}
+          widths={[50, 25, 25]}
+          rows={rows.map((row) => [
+            row.label,
+            formatCount(row.applications),
+            `${percent(row.applications, total)}%`,
+          ])}
+        />
+      }
+    >
+      <BarList
+        rows={rows.map((row) => ({
+          label: row.label,
+          value: row.applications,
+          text: formatCount(row.applications),
+          note: `${percent(row.applications, total)}% of applications`,
+        }))}
+      />
+    </ChartSection>
   )
 }
 

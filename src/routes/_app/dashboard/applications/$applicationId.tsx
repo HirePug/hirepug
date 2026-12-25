@@ -39,7 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '#/components/ui/select.tsx'
-import { applicationSources, resumeTypes } from '#/lib/application.ts'
+import { arrival, resumeTypes } from '#/lib/application.ts'
 import {
   applicationQuery,
   changeApplication,
@@ -155,8 +155,7 @@ function Header({ application }: { application: ApplicationDetails }) {
               <span>{application.rejectedReason}</span>
             )}
             <span>
-              Applied {formatDate(application.appliedAt)},{' '}
-              {applicationSources[application.source]}
+              Applied {formatDate(application.appliedAt)}, {application.source}
             </span>
           </>
         }
@@ -442,10 +441,12 @@ function describe(
   const who = personName(actor)
   const when = data.startsAt && <LocalTime at={new Date(data.startsAt)} />
   switch (type) {
-    case 'applied':
-      return data.source === 'manual' || data.source === 'referral'
-        ? `${who} added ${candidate} (${applicationSources[data.source]})`
-        : `${candidate} applied (${applicationSources[data.source ?? 'careers_page']})`
+    case 'applied': {
+      const { origin, source } = arrival(data)
+      return origin === 'sourced'
+        ? `${who} added ${candidate} (${source})`
+        : `${candidate} applied (${source})`
+    }
     case 'moved':
       return `${who} moved ${candidate} from ${data.from?.name} to ${data.to?.name}`
     case 'rejected':

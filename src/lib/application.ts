@@ -10,12 +10,25 @@ import type {
 // server. Both build the public form's rules from the job's settings and
 // questions.
 
-export const applicationSources = {
-  careers_page: 'Careers page',
-  embed: 'Widget',
-  manual: 'Added by the team',
-  referral: 'Referral',
-}
+/** Whether someone applied by themselves, or the team added them. */
+export const applicationOrigins = { applied: 'Applied', sourced: 'Sourced' }
+export type ApplicationOrigin = keyof typeof applicationOrigins
+
+/** Sources that every company has, for the pages where people apply. */
+export const systemSources = { careers_page: 'Careers page', embed: 'Widget' }
+export type SystemSource = keyof typeof systemSources
+
+/** The other sources a company starts with. */
+export const defaultSources = [
+  'LinkedIn',
+  'GitHub',
+  'Indeed',
+  'Referral',
+  'Event',
+]
+
+/** Shown for applications without a source. */
+export const ADDED_BY_TEAM = 'Added by the team'
 
 export const applicationStatuses = {
   active: 'Active',
@@ -60,12 +73,30 @@ type StageSnapshot = {
   kind: (typeof stageKinds)[number]
 }
 export type ActivityData = {
-  source?: keyof typeof applicationSources
+  origin?: ApplicationOrigin
+  /** The name of the source. Entries without an origin have an old code. */
+  source?: string
   from?: StageSnapshot
   to?: StageSnapshot
   reason?: string
   /** When an interview starts, as an ISO date. */
   startsAt?: string
+}
+
+/** What the timeline kept before companies had their own sources. */
+const oldSources: Record<string, string> = {
+  ...systemSources,
+  manual: ADDED_BY_TEAM,
+  referral: 'Referral',
+}
+
+/** How someone got here, from the first entry of a timeline of any age. */
+export function arrival({ origin, source = 'careers_page' }: ActivityData) {
+  if (origin) return { origin, source }
+  return {
+    origin: source in systemSources ? 'applied' : 'sourced',
+    source: oldSources[source] ?? source,
+  }
 }
 
 export const resumeTypes = {
@@ -200,7 +231,8 @@ export const candidateSchema = z.object({
 
 export const addCandidateSchema = candidateSchema.extend({
   resume: resume(false),
-  source: z.enum(['manual', 'referral']),
+  // Empty: added by the team, without a source.
+  sourceId: z.union([z.literal(''), z.uuid()]),
 })
 
 export const reasonNameSchema = z

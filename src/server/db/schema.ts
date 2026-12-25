@@ -12,8 +12,9 @@ import {
 } from 'drizzle-orm/pg-core'
 import {
   activityTypes,
-  applicationSources,
+  applicationOrigins,
   applicationStatuses,
+  systemSources,
 } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
 import { auditTypes } from '#/lib/audit.ts'
@@ -331,6 +332,26 @@ export const rejectionReason = pgTable(
   ],
 )
 
+/** Where candidates come from. */
+export const source = pgTable(
+  'source',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    // Set for the sources of the careers page and the widget, which the team
+    // cannot choose or delete.
+    system: text({ enum: keysOf(systemSources) }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('source_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
 export const application = pgTable(
   'application',
   {
@@ -353,7 +374,10 @@ export const application = pgTable(
     rejectedReasonId: uuid().references(() => rejectionReason.id),
     /** What the team typed when rejecting, on its own or next to the reason. */
     rejectedDetails: text(),
-    source: text({ enum: keysOf(applicationSources) }).notNull(),
+    origin: text({ enum: keysOf(applicationOrigins) }).notNull(),
+    // Empty: added by the team, without saying where from. No cascade: a source
+    // in use cannot be deleted.
+    sourceId: uuid().references(() => source.id),
     resumeFileId: uuid().references(() => file.id, { onDelete: 'set null' }),
     coverLetter: text(),
     consentGivenAt: timestamp({ withTimezone: true }),
@@ -367,6 +391,7 @@ export const application = pgTable(
     index().on(table.stageId),
     index().on(table.resumeFileId),
     index().on(table.rejectedReasonId),
+    index().on(table.sourceId),
   ],
 )
 

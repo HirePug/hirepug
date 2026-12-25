@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
@@ -18,8 +18,10 @@ import {
   file,
   member,
   organization,
+  source,
   user,
 } from '#/server/db/schema.ts'
+import { listSources } from '#/server/db/sources.ts'
 
 const storage = vi.hoisted(() => ({
   put: vi.fn(async () => {}),
@@ -256,16 +258,23 @@ it('allows five applications per address in ten minutes', async () => {
 
 describe('listApplications', () => {
   it('sorts by a column, and shows as many rows as asked for', async () => {
-    const add = (fullName: string, source: NewApplication['source']) =>
+    const add = (fullName: string, from: NewApplication['source']) =>
       applications.createApplication(orgA.id, jobId, {
         ...input,
         fullName,
         email: `${fullName}@example.com`,
-        source,
+        source: from,
       })
-    const bob = await add('bob', 'referral')
+    const event = (await listSources(orgA.id)).find(
+      (row) => row.name === 'Event',
+    )!
+    await getDb()
+      .update(source)
+      .set({ name: 'event' })
+      .where(eq(source.id, event.id))
+    const bob = await add('bob', event)
     await add('Ada', 'embed')
-    await add('Cy', 'manual')
+    await add('Cy', {})
     const [, later] = await jobs.listStages(orgA.id, jobId)
     await getDb()
       .update(application)
@@ -281,8 +290,22 @@ describe('listApplications', () => {
 
     expect(await names('name', 'asc')).toEqual(['Ada', 'bob', 'Cy'])
     expect(await names('name', 'desc')).toEqual(['Cy', 'bob', 'Ada'])
-    // Added by the team, Referral, Widget.
+    // Added by the team, event, Widget.
     expect(await names('source', 'asc')).toEqual(['Cy', 'bob', 'Ada'])
+    expect(await names('source', 'desc')).toEqual(['Ada', 'bob', 'Cy'])
+    await add('Dee', {})
+    await add('Eve', {})
+    const sort = { by: 'source', dir: 'asc' } as const
+    const paged = []
+    for (const page of [1, 2, 3]) {
+      paged.push(...(await list(orgA.id, { sort, size: 2, page })).rows)
+    }
+    const { ids } = await list(orgA.id, { sort, withIds: true })
+    expect(paged.map((row) => row.id)).toEqual(ids)
+    expect(new Set(ids).size).toBe(5)
+    await getDb()
+      .delete(candidate)
+      .where(inArray(candidate.fullName, ['Dee', 'Eve']))
     expect((await names('stage', 'desc'))[0]).toBe('bob')
     // The same time of applying: the order of the ids.
     expect(await names('applied', 'desc')).toHaveLength(3)

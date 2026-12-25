@@ -385,7 +385,7 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
       and(
         eq(member.id, memberId),
         // As with emails at once, not people the team added itself.
-        inArray(application.source, ['careers_page', 'embed']),
+        eq(application.origin, 'applied'),
         sql`${application.createdAt} > ${member.digestedAt}`,
       ),
     )

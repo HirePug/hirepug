@@ -1,9 +1,10 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ActivityData } from '#/lib/application.ts'
 import { reportRange } from '#/lib/reports.ts'
 import * as applications from '#/server/db/applications.ts'
+import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { exportApplications, exportCandidates } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
@@ -15,8 +16,10 @@ import {
   applicationAnswer,
   candidate,
   organization,
+  source,
   user,
 } from '#/server/db/schema.ts'
+import { listSources } from '#/server/db/sources.ts'
 import { seedLarge } from '#/server/db/seed.ts'
 
 const everything = { q: '', stage: '', status: '' } as const
@@ -117,9 +120,11 @@ describe('with the demo data', () => {
           ),
         )
 
-        for (const { source, applications: found } of report.sources) {
+        const used = await getDb().select().from(source)
+        for (const { name, applications: found } of report.sources) {
+          const id = used.find((row) => row.name === name)!.id
           expect(found).toBe(
-            applied.filter((row) => row.source === source).length,
+            applied.filter((row) => row.sourceId === id).length,
           )
         }
         expect(
@@ -208,7 +213,10 @@ describe('with known dates', () => {
         candidateId: person!.id,
         stageId: snapshot(current).id,
         status,
-        source: 'careers_page',
+        origin: 'applied',
+        sourceId: (await listSources(orgId)).find(
+          ({ system }) => system === 'careers_page',
+        )!.id,
         appliedAt: at(history[0]![0]),
       })
       .returning()
@@ -307,6 +315,100 @@ describe('with known dates', () => {
     ])
   })
 
+  it('counts origins and sources as separately written SQL does', async () => {
+    const other = await jobs.createJob(orgId, userId, {
+      ...newJob,
+      title: 'Baker',
+    })
+    const [org] = await getDb()
+      .insert(organization)
+      .values({ name: 'B', slug: 'b' })
+      .returning()
+    const theirs = await jobs.createJob(org!.id, userId, newJob)
+    const named = async (company: string, name: string) =>
+      (await listSources(company)).find((row) => row.name === name)!
+    const linkedIn = await named(orgId, 'LinkedIn')
+    const referral = await named(orgId, 'Referral')
+    // Job, day of January 2027, where from.
+    const people: [string, number, NewApplication['source']][] = [
+      [jobId, 4, linkedIn],
+      [jobId, 5, linkedIn],
+      [other, 6, linkedIn],
+      [jobId, 7, 'careers_page'],
+      [other, 8, 'careers_page'],
+      [jobId, 9, 'embed'],
+      [jobId, 10, {}],
+      [other, 20, referral],
+      [theirs, 5, await named(org!.id, 'GitHub')],
+      [theirs, 5, 'embed'],
+    ]
+    for (const [job, day, from] of people) {
+      const id = await applications.createApplication(
+        job === theirs ? org!.id : orgId,
+        job,
+        {
+          fullName: 'Ada',
+          email: `${crypto.randomUUID()}@x.com`,
+          phone: null,
+          linkedinUrl: null,
+          coverLetter: null,
+          source: from,
+          consentGivenAt: null,
+          resume: null,
+          answers: [],
+        },
+      )
+      await getDb()
+        .update(application)
+        .set({ appliedAt: new Date(Date.UTC(2027, 0, day, 12)) })
+        .where(eq(application.id, id))
+    }
+
+    const custom = reportRange(
+      { period: 'custom', from: '2027-01-05', to: '2027-01-10' },
+      new Date('2027-02-01'),
+    )
+    for (const range of [january, custom]) {
+      for (const job of [undefined, jobId, other]) {
+        const report = await getReport(orgId, range, job)
+        const matches = sql`organization_id = ${orgId}
+          and (applied_at at time zone 'UTC')::date between ${range.from} and ${range.to}
+          and job_id = coalesce(${job ?? null}::uuid, job_id)`
+        const { rows: bySource } = await getDb().execute(sql`
+          select (select name from source where id = found.source_id) as name,
+            (select system from source where id = found.source_id) as system,
+            applications
+          from (select source_id, count(*)::int as applications
+            from application where ${matches} group by source_id) found`)
+        expect(report.sources).toHaveLength(bySource.length)
+        expect(report.sources).toEqual(expect.arrayContaining(bySource))
+        const { rows: byOrigin } = await getDb().execute(sql`
+          select origin, count(*)::int as n from application
+          where ${matches} group by origin order by origin`)
+        expect(
+          Object.entries(report.origins)
+            .filter(([, n]) => n > 0)
+            .map(([origin, n]) => ({ origin, n })),
+        ).toEqual(byOrigin)
+        const total = report.numbers.applications
+        expect(report.origins.applied + report.origins.sourced).toBe(total)
+        expect(
+          report.sources.reduce((sum, row) => sum + row.applications, 0),
+        ).toBe(total)
+      }
+    }
+    // The biggest first, and by hand.
+    const all = await getReport(orgId, january)
+    expect(all.origins).toEqual({ applied: 3, sourced: 5 })
+    expect(all.sources).toEqual([
+      { name: 'LinkedIn', system: null, applications: 3 },
+      { name: 'Careers page', system: 'careers_page', applications: 2 },
+      { name: 'Referral', system: null, applications: 1 },
+      { name: 'Widget', system: 'embed', applications: 1 },
+      { name: null, system: null, applications: 1 },
+    ])
+  })
+
   it('shows nothing of another organization', async () => {
     await add('New', [[4, 'applied']], 'active')
     const [other] = await getDb()
@@ -317,6 +419,7 @@ describe('with known dates', () => {
       const report = await getReport(other!.id, january, job)
       expect(report.numbers.applications).toBe(0)
       expect(report.sources).toEqual([])
+      expect(report.origins).toEqual({ applied: 0, sourced: 0 })
       expect(report.stageDays).toEqual([])
       expect(report.stages.every((row) => row.reached === 0)).toBe(true)
       expect(report.overTime.every((row) => !row.applications)).toBe(true)

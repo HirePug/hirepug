@@ -12,12 +12,12 @@ const numbers = (applications: number, hires = 0, rejections = 0) => ({
 
 it('says how many applied and where most came from', () => {
   const careers = (applications: number) => [
-    { source: 'careers_page' as const, applications },
+    { name: 'Careers page', system: 'careers_page' as const, applications },
   ]
   expect(
     summary(numbers(261), when, [
       ...careers(143),
-      { source: 'embed', applications: 58 },
+      { name: 'Widget', system: 'embed', applications: 58 },
     ]),
   ).toBe(
     '261 people applied in the last 30 days. More than half came from your careers page. ' +
@@ -36,14 +36,22 @@ it('says how many applied and where most came from', () => {
   expect(summary(numbers(4), when, careers(3))).toMatch(/Most came from/)
   expect(summary(numbers(4), when, careers(2))).toMatch(/Half came from/)
   expect(
-    summary(numbers(10), when, [{ source: 'manual', applications: 4 }]),
+    summary(numbers(10), when, [{ name: null, system: null, applications: 4 }]),
   ).toMatch(/ 40% were added by your team\. Nobody/)
+  const most = (name: string, system: 'embed' | null) =>
+    summary(numbers(4), when, [{ name, system, applications: 3 }])
+  expect(most('Widget', 'embed')).toContain(
+    'Most came from the widget on your website.',
+  )
+  expect(most('LinkedIn', null)).toContain(
+    'Most came from the source "LinkedIn".',
+  )
 })
 
 it('says how many were hired and rejected', () => {
   const text = (hires: number, rejections: number) =>
     summary(numbers(12, hires, rejections), when, [
-      { source: 'careers_page', applications: 9 },
+      { name: 'Careers page', system: 'careers_page', applications: 9 },
     ])
   const first =
     '12 people applied in the last 30 days. Most came from your careers page.'

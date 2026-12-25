@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { Client } from 'pg'
 
 const base =
@@ -35,4 +36,32 @@ export async function resetDatabase(url: string): Promise<void> {
   execFileSync('bun', ['src/server/db/migrate.ts'], {
     env: { ...process.env, DATABASE_URL: url },
   })
+}
+
+/** A database as it was before a migration, and a way to run that one. */
+export async function databaseBefore(migration: string) {
+  const url = databaseUrl(`${testDatabase}_migration`)
+  await createDatabase(url)
+  const client = new Client({ connectionString: url })
+  await client.connect()
+  const apply = async (tag: string) => {
+    const text = readFileSync(`drizzle/${tag}.sql`, 'utf8')
+    for (const statement of text.split('--> statement-breakpoint')) {
+      await client.query(statement)
+    }
+  }
+  const { entries } = JSON.parse(
+    readFileSync('drizzle/meta/_journal.json', 'utf8'),
+  ) as { entries: { tag: string }[] }
+  const tags = entries.map((entry) => entry.tag)
+  for (const tag of tags.slice(0, tags.indexOf(migration))) await apply(tag)
+  return {
+    client,
+    /** In a transaction, as when HirePug starts. */
+    migrate: async () => {
+      await client.query('begin')
+      await apply(migration)
+      await client.query('commit')
+    },
+  }
 }
