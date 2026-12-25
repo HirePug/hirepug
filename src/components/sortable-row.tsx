@@ -122,9 +122,9 @@ export function ListNote({
   return (
     <div
       role="status"
-      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pr-1 pl-[18px] ${note ? 'bg-tint' : ''} ${className}`}
+      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pr-1 pl-[18px] [overflow-wrap:anywhere] ${note ? 'bg-tint' : ''} ${className}`}
     >
-      {note && <span>{note.text}</span>}
+      {note && <span className="py-1.5">{note.text}</span>}
       {note?.undo && canUndo && (
         <button
           type="button"

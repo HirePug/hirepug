@@ -166,9 +166,28 @@ test('Offer comes back as the real one, also on a phone and by keyboard', async 
   await page.getByLabel('Name of the new stage').press('Enter')
   expect((await sent).postData()).toContain('"offer"')
   await expectStages(page, ['Applied', 'Offer', 'Hired'])
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    375,
-  )
+
+  // One long word, in the list and in every note that repeats it.
+  const long = 'w'.repeat(59)
+  const longer = 'w'.repeat(60)
+  const fits = async (note: string) => {
+    await expect(page.getByRole('status')).toContainText(note)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      note,
+    ).toBe(375)
+  }
+  await add(page, long)
+  await fits(`${long} added.`)
+  await button(page, `Move ${long} up`).click()
+  await fits(`${long} moved up.`)
+  await add(page, long)
+  await fits(`There is already a stage called ${long}.`)
+  await button(page, 'Cancel').click()
+  await rename(page, long, longer)
+  await fits(`${long} is now called ${longer}.`)
+  await button(page, `Delete ${longer}`).click()
+  await fits(`${longer} deleted.`)
 })
 
 test('an outdated tab does not undo the change of another', async ({
