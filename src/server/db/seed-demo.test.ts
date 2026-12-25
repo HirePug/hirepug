@@ -3,8 +3,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, expect, it } from 'vitest'
+import { defaultRejectionReasons } from '#/lib/application.ts'
 import { getAuth } from '#/server/auth.ts'
 import { getDb } from '#/server/db/client.ts'
+import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, user } from '#/server/db/schema.ts'
 import { seedDemo } from '#/server/db/seed-demo.ts'
 import { getEnv } from '#/server/env.ts'
@@ -53,6 +55,12 @@ it('makes a believable company that follows HirePug’s rules', async () => {
       sql`select count(*) n from email_message where status <> 'sent'`,
     ),
   ).toBe(0)
+})
+
+it('starts with the default rejection reasons, and uses them', async () => {
+  const reasons = await listReasons(orgId)
+  expect(reasons.map((row) => row.name)).toEqual([...defaultRejectionReasons])
+  expect(reasons.some((row) => row.inUse > 0)).toBe(true)
 })
 
 it('signs in with the chosen password, and refuses to run twice', async () => {

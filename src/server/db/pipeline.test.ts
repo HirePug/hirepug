@@ -119,10 +119,10 @@ describe('changeApplications', () => {
   it('rejects and restores, back to hired when they were', async () => {
     const id = await apply('Grace')
     await change([id], { action: 'move', stageId: stage('Hired') })
-    await change([id], { action: 'reject', reason: 'Other: changed her mind' })
+    await change([id], { action: 'reject', details: 'changed her mind' })
     expect(await find(id)).toMatchObject({
       status: 'rejected',
-      rejectedReason: 'Other: changed her mind',
+      rejectedReason: 'changed her mind',
     })
     // Not twice, and not while rejected.
     expect(await change([id], { action: 'withdraw' })).toBe(0)
@@ -139,7 +139,7 @@ describe('changeApplications', () => {
   it('changes several at once and skips those it does not apply to', async () => {
     const ids = [await apply('A'), await apply('B'), await apply('C')]
     await change([ids[0]!], { action: 'withdraw' })
-    expect(await change(ids, { action: 'reject', reason: null })).toBe(2)
+    expect(await change(ids, { action: 'reject' })).toBe(2)
     expect((await find(ids[0]!)).status).toBe('withdrawn')
     expect((await applications.listPipeline(orgA, jobId)).length).toBe(0)
   })
@@ -180,7 +180,7 @@ it('filters applications by name, email, stage, status and job', async () => {
   const other = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
   await apply('Grace Hopper', other)
   await change([grace], { action: 'move', stageId: stage('Offer') })
-  await change([grace], { action: 'reject', reason: null })
+  await change([grace], { action: 'reject' })
 
   const names = async (
     filter: Partial<Parameters<typeof applications.listApplications>[1]>,
@@ -319,7 +319,7 @@ it('interviews are listed for their interviewers until they end', async () => {
   expect(await upcoming(ada)).toEqual([])
 
   // Not while the candidate is rejected.
-  await change([id], { action: 'reject', reason: null })
+  await change([id], { action: 'reject' })
   expect(await upcoming(bob)).toEqual([])
   await change([id], { action: 'restore' })
   expect(await upcoming(bob)).toHaveLength(1)
@@ -390,7 +390,7 @@ it('another organization cannot read or change any of it', async () => {
     ...(
       [
         { action: 'move', stageId },
-        { action: 'reject', reason: null },
+        { action: 'reject' },
         { action: 'withdraw' },
         { action: 'restore' },
       ] as const

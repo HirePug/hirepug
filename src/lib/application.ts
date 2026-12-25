@@ -25,7 +25,8 @@ export const applicationStatuses = {
 }
 export type ApplicationStatus = keyof typeof applicationStatuses
 
-export const rejectionReasons = [
+/** What a company starts with. It can change them in the settings. */
+export const defaultRejectionReasons = [
   'Not enough experience',
   'Missing skills',
   'Salary expectations',
@@ -202,8 +203,14 @@ export const addCandidateSchema = candidateSchema.extend({
   source: z.enum(['manual', 'referral']),
 })
 
+export const reasonNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Give the reason a name.')
+  .max(60, 'Use at most 60 characters.')
+
 export const rejectSchema = z.object({
-  reason: z.enum(['', ...rejectionReasons]),
+  reasonId: z.union([z.literal(''), z.uuid()]),
   details: z.string().trim().max(500, 'Use at most 500 characters.'),
 })
 

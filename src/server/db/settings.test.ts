@@ -3,6 +3,8 @@ import { eq, sql } from 'drizzle-orm'
 import type { PgBoss } from 'pg-boss'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import { initialStages } from '#/lib/jobs.ts'
+import type { DefaultStages } from '#/lib/jobs.ts'
 import * as applications from '#/server/db/applications.ts'
 import { addAuditEntry, listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -12,8 +14,15 @@ import {
   countOrganizationData,
   findOrganization,
   setEmbedOpen,
+  updateDefaultStages,
 } from '#/server/db/organizations.ts'
-import { emailTemplate, organization, user } from '#/server/db/schema.ts'
+import { getReport } from '#/server/db/reports.ts'
+import {
+  application,
+  emailTemplate,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
 import { runtime } from '#/server/runtime.ts'
 
 const send = vi.fn(async () => 'id')
@@ -166,6 +175,107 @@ describe('organization settings', () => {
       jobs: 0,
       candidates: 0,
     })
+  })
+})
+
+describe('default stages', () => {
+  // Offer renamed and moved up, and a stage of their own.
+  const ours: DefaultStages = [
+    { name: 'New', kind: 'applied' },
+    { name: 'Contract', kind: 'offer' },
+    { name: 'Test task', kind: 'in_progress' },
+    { name: 'Joined', kind: 'hired' },
+  ]
+  const saved = async (orgId: string) =>
+    (await findOrganization(orgId))!.defaultStages
+  const create = (orgId: string) =>
+    jobs.createJob(orgId, ada, { ...newJob, title: 'Cook' })
+  const stagesOf = async (orgId: string, jobId: string) =>
+    (await jobs.listStages(orgId, jobId)).map(({ name, kind }) => ({
+      name,
+      kind,
+    }))
+
+  it('are the usual five until someone changes them', async () => {
+    expect(await saved(orgA)).toEqual(initialStages)
+    expect(await stagesOf(orgA, await create(orgA))).toEqual(initialStages)
+  })
+
+  it('are copied into new jobs of the same organization only', async () => {
+    const before = await create(orgA)
+    await updateDefaultStages(orgA, ours, initialStages)
+    expect(await stagesOf(orgA, before)).toEqual(initialStages)
+    const after = await create(orgA)
+    expect(await stagesOf(orgA, after)).toEqual(ours)
+    expect(await stagesOf(orgA, await jobs.duplicateJob(orgA, ada, before)))
+      // Not the defaults.
+      .toEqual(initialStages)
+
+    expect(await saved(orgB)).toEqual(initialStages)
+    expect(await stagesOf(orgB, await create(orgB))).toEqual(initialStages)
+
+    await jobs.addStage(orgA, after, 'Only here')
+    expect(await saved(orgA)).toEqual(ours)
+  })
+
+  it('refuse a change to an outdated list', async () => {
+    await updateDefaultStages(orgA, ours, initialStages)
+    await expect(
+      updateDefaultStages(orgA, initialStages.slice(1), initialStages),
+    ).rejects.toThrow('Someone else changed')
+    expect(await saved(orgA)).toEqual(ours)
+    // As Undo does.
+    await updateDefaultStages(orgA, initialStages, ours)
+    expect(await saved(orgA)).toEqual(initialStages)
+  })
+
+  it('keep their meaning in new jobs', async () => {
+    await updateDefaultStages(orgA, ours, initialStages)
+    const jobId = await create(orgA)
+    await apply('Zoe Tanaka', jobId)
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+    const now = async () => {
+      const range = { from: day(-1), to: day(1), step: 'day' } as const
+      const { stages } = await getReport(orgA, range)
+      return stages.filter((row) => row.now > 0).map((row) => row.stage)
+    }
+    expect(await now()).toEqual(['applied'])
+    const [, offer, , hired] = await jobs.listStages(orgA, jobId)
+    const [person] = await getDb().select().from(application)
+    for (const [stage, kind, status] of [
+      [offer!, 'offer', 'active'],
+      [hired!, 'hired', 'hired'],
+    ] as const) {
+      await applications.changeApplications(orgA, ada, [person!.id], {
+        action: 'move',
+        stageId: stage.id,
+      })
+      expect(await now()).toEqual([kind])
+      const [row] = await getDb().select().from(application)
+      expect(row!.status).toBe(status)
+    }
+  })
+
+  it('are given to organizations from before the migration', async () => {
+    const migration = readFileSync('drizzle/0013_default_stages.sql', 'utf8')
+    const undone = new Error('undone')
+    await expect(
+      getDb().transaction(async (tx) => {
+        await tx.execute(
+          sql`alter table organization drop column default_stages`,
+        )
+        await tx.execute(sql.raw(migration))
+        const rows = await tx
+          .select({ stages: organization.defaultStages })
+          .from(organization)
+        expect(rows).toEqual([
+          { stages: initialStages },
+          { stages: initialStages },
+        ])
+        throw undone
+      }),
+    ).rejects.toBe(undone)
   })
 })
 

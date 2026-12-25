@@ -24,13 +24,16 @@ import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   employmentTypes,
   fieldSettings,
+  initialStages,
   jobStatuses,
+  jobVisibilities,
   keysOf,
   questionTypes,
   salaryPeriods,
   stageKinds,
   workplaceTypes,
 } from '#/lib/jobs.ts'
+import type { DefaultStages } from '#/lib/jobs.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
 // drizzle.config.ts). Table and property names must match Better Auth's.
@@ -76,8 +79,16 @@ export const organization = pgTable('organization', {
     .default('widget'),
   // Empty: candidates are kept until someone deletes them.
   candidateRetentionDays: integer(),
+  // Copied into every new job. Not declared to Better Auth either.
+  defaultStages: jsonb()
+    .$type<DefaultStages>()
+    .notNull()
+    .default(initialStages),
   // Hides "Powered by HirePug". Only some plans can, see billing/plans.ts.
   hideBranding: boolean().notNull().default(false),
+  // Whether the default rejection reasons were added, so that a company that
+  // deletes them all does not get them back. See db/rejection-reasons.ts.
+  rejectionReasonsAdded: boolean().notNull().default(false),
   ...timestamps,
 })
 
@@ -205,7 +216,15 @@ export const job = pgTable(
     status: text({ enum: keysOf(jobStatuses) })
       .notNull()
       .default('draft'),
+    // An unlisted job works by its link, but is not in any public list.
+    visibility: text({ enum: keysOf(jobVisibilities) })
+      .notNull()
+      .default('public'),
     publishedAt: timestamp({ withTimezone: true }),
+    // When the job closes by itself, and the zone that was entered in. Both or
+    // neither.
+    closesAt: timestamp({ withTimezone: true }),
+    closesAtTimeZone: text(),
     createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     resumeField: fieldSetting().default('required'),
     phoneField: fieldSetting().default('optional'),
@@ -291,6 +310,27 @@ export const file = pgTable(
   (table) => [index().on(table.organizationId)],
 )
 
+/** What the team can choose from when it rejects someone. */
+export const rejectionReason = pgTable(
+  'rejection_reason',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    // Among the reasons that are not archived.
+    position: integer().notNull(),
+    // Not offered any more, but still shown where it was used.
+    archived: boolean().notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('rejection_reason_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
 export const application = pgTable(
   'application',
   {
@@ -309,7 +349,10 @@ export const application = pgTable(
     status: text({ enum: keysOf(applicationStatuses) })
       .notNull()
       .default('active'),
-    rejectedReason: text(),
+    // No cascade: a reason in use cannot be deleted, only archived.
+    rejectedReasonId: uuid().references(() => rejectionReason.id),
+    /** What the team typed when rejecting, on its own or next to the reason. */
+    rejectedDetails: text(),
     source: text({ enum: keysOf(applicationSources) }).notNull(),
     resumeFileId: uuid().references(() => file.id, { onDelete: 'set null' }),
     coverLetter: text(),
@@ -323,6 +366,7 @@ export const application = pgTable(
     index().on(table.candidateId),
     index().on(table.stageId),
     index().on(table.resumeFileId),
+    index().on(table.rejectedReasonId),
   ],
 )
 

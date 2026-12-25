@@ -5,6 +5,7 @@ import {
   expect,
   fillSignUp,
   newVisitor,
+  shareDialog,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -61,4 +62,27 @@ test('a candidate’s address is shown for copying without HTTPS', async ({
   // Give a wrong message time to appear, but not to disappear again.
   await page.waitForTimeout(500)
   expect(await page.getByText('Copied the email address').count()).toBe(0)
+})
+
+test('a published job is shared without HTTPS', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Office Jobs')
+  await createDraft(page, 'Baker', 'Bread')
+  await page.getByRole('button', { name: 'Publish' }).click()
+  const share = shareDialog(page)
+  for (const [what, text] of [
+    ['link', `${baseURL}/jobs/office-jobs/baker`],
+    [
+      'code',
+      `<script src="${baseURL}/embed.js?v=1" data-org="office-jobs" async></script>`,
+    ],
+  ] as const) {
+    const prompt = page.waitForEvent('dialog')
+    const click = share.getByRole('button', { name: `Copy ${what}` }).click()
+    const dialog = await prompt
+    expect(dialog.message()).toBe(`Copy this ${what}:`)
+    expect(dialog.defaultValue()).toBe(text)
+    await dialog.dismiss()
+    await click
+    await expect(share).toBeVisible()
+  }
 })

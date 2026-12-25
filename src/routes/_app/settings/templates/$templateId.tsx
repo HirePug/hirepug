@@ -1,18 +1,21 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, notFound, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon } from '#/components/icons.tsx'
+import {
+  PlaceholderInput,
+  PlaceholderTextarea,
+} from '#/components/placeholder-picker.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
-import { Textarea } from '#/components/ui/textarea.tsx'
 import {
   defaultTemplates,
   fillTemplate,
+  placeholders,
   templateKinds,
-  templateVariables,
   unknownPlaceholder,
 } from '#/lib/email-templates.ts'
 import {
@@ -43,7 +46,6 @@ export const Route = createFileRoute('/_app/settings/templates/$templateId')({
 })
 
 const blank = defaultTemplates.find((row) => row.kind === 'custom')!
-const labels = Object.keys(templateVariables)
 
 function TemplateEditor() {
   const { templateId } = Route.useParams()
@@ -51,6 +53,7 @@ function TemplateEditor() {
   const { data: sample } = useSuspenseQuery(templateSampleQuery)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const id = useId()
   const saved = data.templates.find((row) => row.id === templateId) ?? {
     ...blank,
     id: undefined,
@@ -91,9 +94,9 @@ function TemplateEditor() {
       state: message ? { templateMessage: message } : {},
     })
 
-  function insert(label: string) {
+  function insert(name: string) {
     const at = cursor ?? draft.body.length
-    const token = `[${label}]`
+    const token = `[${name}]`
     put({ body: draft.body.slice(0, at) + token + draft.body.slice(at) })
     setCursor(at + token.length)
   }
@@ -175,16 +178,30 @@ function TemplateEditor() {
               </span>
             </label>
           )}
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[15px] font-semibold">Subject</span>
-            <Input
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={`${id}-subject`}
+              className="text-[15px] font-semibold"
+            >
+              Subject
+            </label>
+            <PlaceholderInput
+              id={`${id}-subject`}
+              aria-describedby={`${id}-details`}
               value={draft.subject}
               onChange={(event) => put({ subject: event.target.value })}
             />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[15px] font-semibold">Message</span>
-            <Textarea
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={`${id}-message`}
+              className="text-[15px] font-semibold"
+            >
+              Message
+            </label>
+            <PlaceholderTextarea
+              id={`${id}-message`}
+              aria-describedby={`${id}-details`}
               rows={12}
               className="field-sizing-fixed p-3.5 leading-[1.55]"
               value={draft.body}
@@ -196,25 +213,29 @@ function TemplateEditor() {
                 setCursor(event.currentTarget.selectionStart)
               }
             />
-          </label>
+          </div>
           <div
             role="group"
             aria-label="Add a detail to the message"
             className="flex flex-col gap-2"
           >
-            <span className="text-[15px] leading-[1.45] text-muted-foreground">
-              Add a detail. HirePug fills it in for each person.
+            <span
+              id={`${id}-details`}
+              className="text-[15px] leading-[1.45] text-muted-foreground"
+            >
+              Add a detail to the message, or type [ in the subject or message.
+              HirePug fills it in for each person.
             </span>
             <div className="flex flex-wrap gap-2">
-              {labels.map((label) => (
+              {placeholders.map(({ name, label }) => (
                 <Button
-                  key={label}
+                  key={name}
                   variant="secondary"
                   size="sm"
                   className="px-3.5 text-[15px]"
-                  onClick={() => insert(label)}
+                  onClick={() => insert(name)}
                 >
-                  {label[0]!.toUpperCase() + label.slice(1)}
+                  {label}
                 </Button>
               ))}
             </div>

@@ -134,7 +134,7 @@ function Applicants() {
       {view === 'board' && cards?.length === 0 && (
         <EmptyState title="No applicants yet">
           {job.status === 'open'
-            ? 'People who apply appear here. Share the job post or your careers page to get the first ones.'
+            ? `People who apply appear here. Share the job post${job.visibility === 'unlisted' ? '' : ' or your careers page'} to get the first ones.`
             : 'People who apply appear here once the job is published.'}
         </EmptyState>
       )}
@@ -147,6 +147,7 @@ function Applicants() {
         open={closing}
         jobId={jobId}
         status={job.status}
+        visibility={job.visibility}
         action="close"
         onClose={() => setClosing(false)}
         onDone={moves.clear}

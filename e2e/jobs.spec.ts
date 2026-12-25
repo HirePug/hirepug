@@ -5,6 +5,7 @@ import {
   createDraft,
   expect,
   newVisitor,
+  publishDraft,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -122,8 +123,7 @@ test('a job is created with a stage and questions, published, closed and duplica
   await expect(page.getByText(/This job is a draft/)).toBeVisible()
   await page.goBack()
 
-  await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  await publishDraft(page)
   const address = `${baseURL}/jobs/job-makers/platform-engineer`
   expect(await publicUrl(page)).toBe(address)
   expect(await visit()).toBe(200)
@@ -250,8 +250,7 @@ test("a teammate's edit is shown, and never overwritten", async ({
   await page.getByLabel('Department').fill('Sales')
   await save(page)
   await expect(page.getByText('Changes saved')).toBeVisible()
-  await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  await publishDraft(page)
   await page.getByLabel('Department').fill('Marketing')
   await save(page)
   await expect(
@@ -278,8 +277,7 @@ test('the jobs list filters by status and title', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Many Jobs')
   await createDraft(page, 'Designer', 'Draw')
   await createDraft(page, 'Developer', 'Code')
-  await page.getByRole('button', { name: 'Publish' }).click()
-  await expect(page.getByText('Job published')).toBeVisible()
+  await publishDraft(page)
 
   await page.goto('/dashboard/jobs')
   await expect(page.getByRole('link', { name: 'Developer' })).toBeVisible()

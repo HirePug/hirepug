@@ -221,7 +221,6 @@ describe('the time limit', () => {
     const { id } = await apply(name)
     await applications.changeApplications(orgA, ada, [id], {
       action: 'reject',
-      reason: null,
     })
     await getDb()
       .update(application)

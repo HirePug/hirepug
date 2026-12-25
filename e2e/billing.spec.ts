@@ -3,8 +3,10 @@ import {
   createDraft,
   expect,
   newVisitor,
+  publishDraft,
   publishJob,
   queryDatabase,
+  shareDialog,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -58,6 +60,7 @@ test.describe('with billing on', () => {
     const fourth = page.url()
     await page.getByRole('button', { name: 'Publish' }).click()
     await expect(page.getByText(/Your plan allows 3 open jobs/)).toBeVisible()
+    await expect(shareDialog(page)).toHaveCount(0)
 
     await page.getByRole('link', { name: 'Choose a plan' }).click()
     await expect(page.getByText('Trial (Starter)')).toBeVisible()
@@ -67,8 +70,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText(/left in your trial/)).toBeHidden()
 
     await page.goto(fourth)
-    await page.getByRole('button', { name: 'Publish' }).click()
-    await expect(page.getByText('Job published')).toBeVisible()
+    await publishDraft(page)
   })
 
   test('a smaller plan waits until enough jobs are closed', async ({
@@ -143,6 +145,19 @@ test.describe('with billing on', () => {
         'This account is read-only until an owner chooses a plan.',
       ),
     ).toBeVisible()
+
+    await page.goto('/settings/stages')
+    const remove = page.getByRole('button', { name: 'Delete Offer' })
+    // Does nothing until React is ready.
+    await expect(async () => {
+      await remove.click()
+      await expect(
+        page.getByText(
+          'This account is read-only until an owner chooses a plan.',
+        ),
+      ).toBeVisible({ timeout: 1000 })
+    }).toPass()
+    await expect(remove).toBeVisible()
 
     const visitor = await newVisitor(browser, baseURL)
     await visitor.goto(jobUrl)

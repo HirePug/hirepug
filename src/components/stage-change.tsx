@@ -89,7 +89,7 @@ export function useStageChanges(
       changeApplication(
         card.id,
         to === 'reject'
-          ? { action: 'reject', reason: '', details: '' }
+          ? { action: 'reject', reasonId: '', details: '' }
           : to === 'restore'
             ? { action: 'restore' }
             : { action: 'move', stageId: to.id },

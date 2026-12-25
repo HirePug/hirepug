@@ -157,7 +157,7 @@ function Questions() {
   const {
     data: { questions },
   } = useSuspenseQuery(jobQuery(jobId))
-  const changes = useListChanges()
+  const changes = useListChanges(jobsKey)
   // The question being edited, or "new" while adding one.
   const [editing, setEditing] = useState<string>()
   const [draft, setDraft] = useState(blank)

@@ -78,6 +78,34 @@
       "when": 1798132283886,
       "tag": "0010_terms_agreement",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798150258370,
+      "tag": "0011_job_visibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798153696434,
+      "tag": "0012_job_closing_date",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798159165146,
+      "tag": "0013_default_stages",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798163137824,
+      "tag": "0014_rejection_reasons",
+      "breakpoints": true
     }
   ]
 }
