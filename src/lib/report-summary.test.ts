@@ -3,30 +3,58 @@ import { scale } from '#/components/line-chart.tsx'
 import { dayRange, percent, summary } from './report-summary.ts'
 
 const when = 'in the last 30 days'
+const none = 'Nobody was hired or rejected.'
+const numbers = (applications: number, hires = 0, rejections = 0) => ({
+  applications,
+  hires,
+  rejections,
+})
 
 it('says how many applied and where most came from', () => {
   const careers = (applications: number) => [
     { source: 'careers_page' as const, applications },
   ]
   expect(
-    summary(261, when, [
+    summary(numbers(261), when, [
       ...careers(143),
       { source: 'embed', applications: 58 },
     ]),
   ).toBe(
-    '261 people applied in the last 30 days. More than half came from your careers page.',
+    '261 people applied in the last 30 days. More than half came from your careers page. ' +
+      none,
   )
-  expect(summary(0, when, [])).toBe('Nobody applied in the last 30 days.')
-  expect(summary(1, when, careers(1))).toBe(
-    '1 person applied in the last 30 days.',
+  expect(summary(numbers(0), when, [])).toBe(
+    'Nobody applied in the last 30 days. Nobody was hired or rejected.',
   )
-  expect(summary(1200, when, careers(1200))).toBe(
-    '1,200 people applied in the last 30 days. All came from your careers page.',
+  expect(summary(numbers(1), when, careers(1))).toBe(
+    '1 person applied in the last 30 days. ' + none,
   )
-  expect(summary(4, when, careers(3))).toMatch(/Most came from/)
-  expect(summary(4, when, careers(2))).toMatch(/Half came from/)
-  expect(summary(10, when, [{ source: 'manual', applications: 4 }])).toMatch(
-    /40% were added by your team\.$/,
+  expect(summary(numbers(1200), when, careers(1200))).toBe(
+    '1,200 people applied in the last 30 days. All came from your careers page. ' +
+      none,
+  )
+  expect(summary(numbers(4), when, careers(3))).toMatch(/Most came from/)
+  expect(summary(numbers(4), when, careers(2))).toMatch(/Half came from/)
+  expect(
+    summary(numbers(10), when, [{ source: 'manual', applications: 4 }]),
+  ).toMatch(/ 40% were added by your team\. Nobody/)
+})
+
+it('says how many were hired and rejected', () => {
+  const text = (hires: number, rejections: number) =>
+    summary(numbers(12, hires, rejections), when, [
+      { source: 'careers_page', applications: 9 },
+    ])
+  const first =
+    '12 people applied in the last 30 days. Most came from your careers page.'
+  expect(text(2, 5)).toBe(`${first} You hired 2. You rejected 5.`)
+  expect(text(1, 0)).toBe(`${first} You hired 1. Nobody was rejected.`)
+  expect(text(0, 5)).toBe(`${first} Nobody was hired. You rejected 5.`)
+  expect(text(0, 0)).toBe(`${first} ${none}`)
+  expect(text(1200, 1200)).toBe(`${first} You hired 1,200. You rejected 1,200.`)
+  // Hired in this period, but applied before it.
+  expect(summary(numbers(0, 1), when, [])).toBe(
+    'Nobody applied in the last 30 days. You hired 1. Nobody was rejected.',
   )
 })
 
