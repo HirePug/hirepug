@@ -128,7 +128,13 @@ export function RejectDialog({
             </div>
           )}
           <FormError>{formError}</FormError>
-          <DialogFooter>
+          <DialogFooter
+            // The buttons change in place. The second click of a double click
+            // must not reject anyone or close the dialog.
+            onClickCapture={(event) => {
+              if (event.detail > 1) event.preventDefault()
+            }}
+          >
             {writing ? (
               <Button
                 type="button"
@@ -172,12 +178,7 @@ function ReasonField({
   const { data: viewer } = useQuery(viewerQuery)
   const { data, isError } = useQuery(rejectionReasonsQuery)
   const items = data?.filter((reason) => !reason.archived)
-  const {
-    chosen,
-    choose,
-    gone: _,
-    ...messages
-  } = useManagedChoice({
+  const { chosen, choose, ...messages } = useManagedChoice({
     items,
     noun: 'reason',
     failed:

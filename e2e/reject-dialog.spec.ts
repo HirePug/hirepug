@@ -164,10 +164,18 @@ test('the email is written in a second step', async ({ page }) => {
   await button(page, 'Next: write email').click()
   await expect(page.getByText('Use at most 500 characters.')).toBeVisible()
   await expect(details(page)).toBeFocused()
-  await details(page).fill('No sourdough')
 
-  // A second click must not land on the button that rejects.
+  // With this much text on this screen, the buttons of both steps are in the
+  // same place. A second click must not reject, or close the dialog.
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  await details(page).fill('word '.repeat(98))
   await button(page, 'Next: write email').dblclick()
+  await expect(button(page, 'Reject and send')).toBeEnabled()
+  await expectNothingHappened(email)
+  await button(page, 'Back').dblclick()
+  await expect(title(page, 'Reject Rosa Rye?')).toBeVisible()
+  await details(page).fill('No sourdough')
+  await button(page, 'Next: write email').click()
   await expect(title(page, 'Write to Rosa Rye')).toBeVisible()
   await expect(page.getByText('Email is not set up')).toBeVisible()
   await expect(field(page, 'Message')).toHaveValue(/^Hi \[first name\]/)
@@ -370,6 +378,8 @@ test.describe('on a phone', () => {
       'update rejection_reason set archived = true where name = $1',
       [long],
     )
+    // Sooner, it is the second tap of a double tap, which does nothing.
+    await page.waitForTimeout(500)
     await button(page, 'Reject and send').tap()
     await expect(page.getByText(`"${long}" is no longer`)).toBeInViewport()
     await expectFits()
