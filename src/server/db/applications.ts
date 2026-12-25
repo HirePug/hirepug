@@ -18,6 +18,11 @@ import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { emailCandidates } from '#/server/db/emails.ts'
 import {
+  lockReasonForUse,
+  rejectedReason,
+  rejectionText,
+} from '#/server/db/rejection-reasons.ts'
+import {
   activity,
   application,
   applicationAnswer,
@@ -29,6 +34,7 @@ import {
   jobQuestion,
   member,
   note,
+  rejectionReason,
   stage,
   user,
 } from '#/server/db/schema.ts'
@@ -378,7 +384,7 @@ export async function findApplication(orgId: string, applicationId: string) {
     .select({
       id: application.id,
       status: application.status,
-      rejectedReason: application.rejectedReason,
+      rejectedReason,
       source: application.source,
       coverLetter: application.coverLetter,
       consentGivenAt: application.consentGivenAt,
@@ -396,6 +402,10 @@ export async function findApplication(orgId: string, applicationId: string) {
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(job, eq(job.id, application.jobId))
     .leftJoin(file, eq(file.id, application.resumeFileId))
+    .leftJoin(
+      rejectionReason,
+      eq(rejectionReason.id, application.rejectedReasonId),
+    )
     .where(
       and(
         eq(application.id, applicationId),
@@ -553,7 +563,8 @@ export type ApplicationChange =
   | { action: 'move'; stageId: string }
   | {
       action: 'reject'
-      reason: string | null
+      reasonId?: string
+      details?: string
       /** Sent to everyone who is rejected. */
       email?: { subject: string; body: string }
     }
@@ -606,7 +617,11 @@ export function changeApplications(
     const restoring = change.action === 'restore'
     const rows = found.filter((row) => isOpen(row) !== restoring)
     if (rows.length === 0) return 0
-    const reason = change.action === 'reject' ? change.reason : null
+    const { reasonId, details }: { reasonId?: string; details?: string } =
+      change.action === 'reject' ? change : {}
+    const chosen = reasonId && (await lockReasonForUse(tx, orgId, reasonId))
+    // The timeline keeps its own copy, because reasons can be renamed.
+    const reason = rejectionText(chosen ? chosen.name : undefined, details)
     const [status, type] = (
       {
         reject: ['rejected', 'rejected'],
@@ -627,7 +642,11 @@ export function changeApplications(
             changed.map((row) => row.id),
           ),
         )
-    await update(rows, { status, rejectedReason: reason })
+    await update(rows, {
+      status,
+      rejectedReasonId: reasonId ?? null,
+      rejectedDetails: details ?? null,
+    })
     if (restoring) {
       const hired = rows.filter((row) => row.stage.kind === 'hired')
       await update(hired, { status: 'hired' })

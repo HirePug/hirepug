@@ -16,8 +16,8 @@ export function databaseUrl(name: string): string {
   return url.href
 }
 
-/** Drops and recreates a test database, then applies all migrations. */
-export async function resetDatabase(url: string): Promise<void> {
+/** Drops and recreates a test database, without any tables. */
+export async function createDatabase(url: string): Promise<void> {
   const name = new URL(url).pathname.slice(1)
   if (!/^hirepug_(test|e2e)[a-z_]*$/.test(name)) {
     throw new Error(`Refusing to drop "${name}": not a test database`)
@@ -27,6 +27,11 @@ export async function resetDatabase(url: string): Promise<void> {
   await admin.query(`drop database if exists ${name} with (force)`)
   await admin.query(`create database ${name}`)
   await admin.end()
+}
+
+/** Drops and recreates a test database, then applies all migrations. */
+export async function resetDatabase(url: string): Promise<void> {
+  await createDatabase(url)
   execFileSync('bun', ['src/server/db/migrate.ts'], {
     env: { ...process.env, DATABASE_URL: url },
   })

@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import type { PointerEvent } from 'react'
 import { errorMessage } from '#/components/form.tsx'
-import { DownIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
+import { DownIcon, DragIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
 
 /** `ids` with the item at `index` moved one place up or down. */
 export function moved(ids: string[], index: number, by: 1 | -1): string[] {
@@ -11,7 +12,7 @@ export function moved(ids: string[], index: number, by: 1 | -1): string[] {
 }
 
 const arrow =
-  'flex size-11 items-center justify-center rounded-full hover:bg-tint disabled:pointer-events-none disabled:text-[#B4C1CE]'
+  'flex size-11 items-center justify-center rounded-full hover:bg-tint disabled:pointer-events-none disabled:text-(--idle-icon)'
 
 /**
  * The up and down buttons at the start of a list row, or a lock for a row
@@ -62,6 +63,128 @@ export function MoveButtons({
   )
 }
 
+type Drag = {
+  id: string
+  /** From the top of the row to where it was grabbed. */
+  grabbed: number
+  /** How far the row is from its place. */
+  offset: number
+  /** The place it would get among the other rows. */
+  to: number
+}
+
+/**
+ * Lets people drag the rows of a list by a handle, with a mouse or a finger.
+ * `ids` are the rows in order, `onDrop` saves a new order. Keep `MoveButtons`
+ * next to the handle, for everyone who cannot drag.
+ */
+export function useRowDrag(
+  ids: string[],
+  onDrop: (ids: string[], id: string) => Promise<unknown>,
+) {
+  const [drag, setDrag] = useState<Drag>()
+  // The new order, until the saved one arrives.
+  const [dropped, setDropped] = useState<string[]>()
+  const rows = useRef(new Map<string, HTMLElement>())
+  const order = dropped ?? ids
+  const from = drag ? order.indexOf(drag.id) : -1
+
+  /** Where the dragged row is now, and which place it would get. */
+  function follow(event: PointerEvent): Drag | undefined {
+    const row = drag && rows.current.get(drag.id)
+    if (!row) return
+    const others = order.flatMap((id) => {
+      const other = id === drag.id ? undefined : rows.current.get(id)
+      return other ? [other] : []
+    })
+    const { height } = row.getBoundingClientRect()
+    const top = event.clientY - drag.grabbed
+    const to = others.filter((other) => {
+      const box = other.getBoundingClientRect()
+      return box.top + box.height / 2 < top + height / 2
+    }).length
+    // Scrolls when the row is dragged past the edge of the screen.
+    if (to !== drag.to) {
+      others[to > drag.to ? to : to - 1]?.scrollIntoView({ block: 'nearest' })
+    }
+    // Measured again, because the list may have scrolled.
+    const place = row.getBoundingClientRect().top - drag.offset
+    return { ...drag, offset: top - place, to }
+  }
+
+  async function drop(event: PointerEvent) {
+    // Not `drag`: a quick release comes before the last move is drawn.
+    const last = follow(event)
+    setDrag(undefined)
+    if (!last || last.to === from) return
+    const next = order.filter((id) => id !== last.id)
+    next.splice(last.to, 0, last.id)
+    setDropped(next)
+    await onDrop(next, last.id)
+    setDropped(undefined)
+  }
+
+  /** Where the dragged row would land: a line above or below this row. */
+  function line(id: string) {
+    if (!drag || drag.to === from || id === drag.id) return ''
+    const others = order.filter((other) => other !== drag.id)
+    if (others[drag.to] === id) return 'shadow-[0_-3px_0_var(--primary)]'
+    return drag.to === others.length && others.at(-1) === id
+      ? 'shadow-[0_3px_0_var(--primary)]'
+      : ''
+  }
+
+  return {
+    order,
+    /** Props for the row. */
+    row: (id: string) => ({
+      ref: (element: HTMLElement | null) => {
+        if (element) rows.current.set(id, element)
+        else rows.current.delete(id)
+      },
+      className: drag?.id === id ? 'relative z-10 bg-tint shadow-md' : line(id),
+      style:
+        drag?.id === id
+          ? { transform: `translateY(${drag.offset}px)` }
+          : undefined,
+    }),
+    /** Props for the row's `DragHandle`. */
+    handle: (id: string) => ({
+      onPointerDown: (event: PointerEvent<HTMLElement>) => {
+        const row = rows.current.get(id)
+        if (!row || !event.isPrimary || event.button !== 0) return
+        // Otherwise the browser selects text.
+        event.preventDefault()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        const grabbed = event.clientY - row.getBoundingClientRect().top
+        setDrag({ id, grabbed, offset: 0, to: order.indexOf(id) })
+      },
+      onPointerMove: (event: PointerEvent) => setDrag(follow(event)),
+      onPointerUp: (event: PointerEvent) => void drop(event),
+      onPointerCancel: () => setDrag(undefined),
+    }),
+  }
+}
+
+/** Hidden from screen readers, which have the `MoveButtons`. */
+export function DragHandle({
+  disabled,
+  ...handlers
+}: { disabled?: boolean } & Partial<
+  ReturnType<ReturnType<typeof useRowDrag>['handle']>
+>) {
+  return (
+    <span
+      aria-hidden
+      title={disabled ? undefined : 'Drag to reorder'}
+      className={`flex size-11 shrink-0 touch-none items-center justify-center rounded-full ${disabled ? 'text-(--idle-icon)' : 'cursor-grab text-muted-foreground hover:bg-tint active:cursor-grabbing'}`}
+      {...(disabled ? {} : handlers)}
+    >
+      <DragIcon className="size-5" />
+    </span>
+  )
+}
+
 type Note = { text: string; undo?: () => Promise<unknown> }
 
 /**
@@ -76,6 +199,8 @@ export function useListChanges(queryKey: string[]) {
     change: () => Promise<unknown>,
     text: string,
     undo?: () => Promise<unknown>,
+    /** Shows what went wrong somewhere else than in the note. */
+    onError?: (message: string) => void,
   ) {
     setBusy(true)
     let failed: unknown
@@ -87,7 +212,12 @@ export function useListChanges(queryKey: string[]) {
     // Reload first, so the note never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey })
     setBusy(false)
-    setNote(failed ? { text: errorMessage(failed) } : { text, undo })
+    if (failed && onError) {
+      setNote(undefined)
+      onError(errorMessage(failed))
+    } else {
+      setNote(failed ? { text: errorMessage(failed) } : { text, undo })
+    }
     return !failed
   }
   return {
@@ -114,7 +244,7 @@ export function ListNote({
   note?: Note
   /** False while something else is going on, such as an edit. */
   canUndo: boolean
-  onUndo: () => void
+  onUndo?: () => void
   /** A plain button instead of a blue pill, as on the application form. */
   quietUndo?: boolean
   className?: string

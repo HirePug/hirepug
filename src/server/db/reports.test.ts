@@ -7,6 +7,7 @@ import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { exportApplications, exportCandidates } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { getReport } from '#/server/db/reports.ts'
 import {
   activity,
@@ -346,9 +347,10 @@ describe('with known dates', () => {
       questionId: salary!.id,
       value: '1,000',
     })
+    const other = (await listReasons(orgId)).find((r) => r.name === 'Other')!
     await applications.changeApplications(orgId, userId, [id], {
       action: 'reject',
-      reason: 'Other',
+      reasonId: other.id,
     })
     const one = await collect(
       exportApplications(orgId, { ...everything, jobId }),

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { EmailFields, EmailNotSetUp } from '#/components/email-dialog.tsx'
 import {
@@ -18,10 +19,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
-import { rejectSchema, rejectionReasons } from '#/lib/application.ts'
+import { rejectSchema } from '#/lib/application.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
 import type { ApplicationChange } from '#/lib/functions/applications.ts'
 import { templatesQuery } from '#/lib/functions/emails.ts'
+import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 
 export function RejectDialog({
   who,
@@ -39,10 +42,10 @@ export function RejectDialog({
   const template = data?.templates.find((row) => row.kind === 'rejection')
   const { form, errors, formError, pending } = useForm(
     sending ? rejectSchema.extend(emailSchema.shape) : rejectSchema,
-    async ({ reason, details, ...email }) => {
+    async ({ reasonId, details, ...email }) => {
       const change = {
         action: 'reject',
-        reason,
+        reasonId,
         details,
         email: 'subject' in email ? emailSchema.parse(email) : undefined,
       } as const
@@ -60,17 +63,7 @@ export function RejectDialog({
           </DialogDescription>
         </DialogHeader>
         <form {...form} className="grid gap-4">
-          <NativeSelectField
-            label="Reason (optional)"
-            name="reason"
-            error={errors.reason}
-            defaultValue=""
-          >
-            <option value="">No reason</option>
-            {rejectionReasons.map((reason) => (
-              <option key={reason}>{reason}</option>
-            ))}
-          </NativeSelectField>
+          <ReasonField error={errors.reasonId} />
           <TextareaField
             label="Details (optional)"
             name="details"
@@ -110,5 +103,56 @@ export function RejectDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ReasonField({ error }: { error?: string }) {
+  const { data: viewer } = useQuery(viewerQuery)
+  const { data, isError } = useQuery(rejectionReasonsQuery)
+  const [chosen, setChosen] = useState<{ id: string; name: string }>()
+  const reasons = data?.filter((reason) => !reason.archived) ?? []
+  // Someone archived or deleted it. It stays chosen, so that nobody is
+  // rejected without a reason by accident.
+  const gone =
+    data && chosen && !reasons.some((reason) => reason.id === chosen.id)
+  return (
+    <div className="grid justify-items-start gap-1 *:w-full">
+      <NativeSelectField
+        label="Reason (optional)"
+        name="reasonId"
+        error={
+          gone
+            ? `"${chosen.name}" is no longer in the list. Choose another reason.`
+            : isError && !data
+              ? 'The reasons could not be loaded. You can still reject without one.'
+              : error
+        }
+        hint={data || isError ? undefined : 'Loading the reasons…'}
+        value={chosen?.id ?? ''}
+        onChange={(event) =>
+          setChosen(reasons.find((reason) => reason.id === event.target.value))
+        }
+      >
+        <option value="">No reason</option>
+        {gone && <option value={chosen.id}>{chosen.name}</option>}
+        {reasons.map((reason) => (
+          <option key={reason.id} value={reason.id}>
+            {reason.name}
+          </option>
+        ))}
+      </NativeSelectField>
+      {viewer?.organization?.canManage && (
+        <Link
+          to="/settings/rejection-reasons"
+          // Nothing typed here is lost. The new list is loaded on return.
+          target="_blank"
+          rel="noopener"
+          className="flex min-h-11 w-fit! items-center text-[15px] font-semibold text-link hover:text-primary"
+        >
+          Edit in settings
+          <span className="sr-only"> (opens in a new tab)</span>
+        </Link>
+      )}
+    </div>
   )
 }

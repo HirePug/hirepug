@@ -1,7 +1,6 @@
 import { hashPassword } from 'better-auth/crypto'
 import { eq } from 'drizzle-orm'
 import { newJob } from '#/components/job-form.tsx'
-import { rejectionReasons } from '#/lib/application.ts'
 import type { ActivityData, applicationSources } from '#/lib/application.ts'
 import { fillTemplate, firstName } from '#/lib/email-templates.ts'
 import type { questionTypes } from '#/lib/jobs.ts'
@@ -10,6 +9,7 @@ import { getDb } from '#/server/db/client.ts'
 import { listTemplates } from '#/server/db/emails.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
 import { isSlugTaken } from '#/server/db/organizations.ts'
+import { listReasons } from '#/server/db/rejection-reasons.ts'
 import {
   account,
   activity,
@@ -427,6 +427,7 @@ export async function seedDemo(login: { email: string; password: string }) {
       .values({ organizationId: orgId, userId: id, role: person.role })
     team.push(id)
   }
+  const reasons = await listReasons(orgId)
   const templates = await listTemplates(orgId)
   const template = (kind: string) => templates.find((t) => t.kind === kind)!
 
@@ -597,10 +598,9 @@ export async function seedDemo(login: { email: string; password: string }) {
       for (let step = 1; step <= reached; step++) {
         record(step, 'moved', { from: snapshot(step - 1), to: snapshot(step) })
       }
-      const reason =
-        ending === 'rejected' ? r.pick(rejectionReasons.slice(0, -1)) : null
+      const reason = ending === 'rejected' ? r.pick(reasons.slice(0, -1)) : null
       if (ending === 'rejected' || ending === 'withdrawn') {
-        record(reached + 1, ending, reason ? { reason } : {})
+        record(reached + 1, ending, reason ? { reason: reason.name } : {})
       }
 
       if (resume) {
@@ -619,7 +619,7 @@ export async function seedDemo(login: { email: string; password: string }) {
         candidateId: person.id,
         stageId: stage.id,
         status: ending,
-        rejectedReason: reason,
+        rejectedReasonId: reason?.id,
         source,
         resumeFileId: resume?.id,
         coverLetter: r.chance(0.4) ? COVER_LETTER : null,
