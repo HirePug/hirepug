@@ -26,19 +26,36 @@ const fromSource: Record<keyof typeof applicationSources, string> = {
   manual: 'were added by your team',
 }
 
+type Sources = {
+  source: keyof typeof applicationSources
+  applications: number
+}[]
+
 /**
- * The sentence under the title, such as "261 people applied in the last 30
- * days. More than half came from your careers page." `sources` are sorted,
- * the biggest first.
+ * The text under the title, such as "12 people applied in the last 30 days.
+ * Most came from your careers page. You hired 1. Nobody was rejected."
+ * `sources` are sorted, the biggest first.
  */
 export function summary(
-  applications: number,
+  numbers: { applications: number; hires: number; rejections: number },
   when: string,
-  sources: {
-    source: keyof typeof applicationSources
-    applications: number
-  }[],
+  sources: Sources,
 ) {
+  return `${applied(numbers.applications, when, sources)} ${outcome(numbers.hires, numbers.rejections)}`
+}
+
+function outcome(hires: number, rejections: number) {
+  if (!hires && !rejections) return 'Nobody was hired or rejected.'
+  const hired = hires
+    ? `You hired ${hires.toLocaleString('en-US')}.`
+    : 'Nobody was hired.'
+  const rejected = rejections
+    ? `You rejected ${rejections.toLocaleString('en-US')}.`
+    : 'Nobody was rejected.'
+  return `${hired} ${rejected}`
+}
+
+function applied(applications: number, when: string, sources: Sources) {
   const people =
     applications === 0
       ? 'Nobody'
