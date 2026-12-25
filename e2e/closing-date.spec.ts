@@ -233,6 +233,50 @@ test('nothing typed is lost while a job is reopened', async ({ page }) => {
   ).toBeVisible()
 })
 
+test('a menu that is still closing leaves the focus in the next field', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Slow Menus')
+  await publishJob(page, 'Baker')
+  await expire(jobIdOf(page))
+  const more = page.getByRole('button', { name: 'More' })
+
+  // Escape gives the focus back, and a dialog that an item opens keeps it.
+  await more.click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await choose(page, 'Close job')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const dialog = page.getByRole('alertdialog')
+  await expect(
+    dialog.getByRole('button', { name: 'Keep it open' }),
+  ).toBeFocused()
+  await dialog.getByRole('button', { name: 'Close job' }).click()
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await page.reload()
+  await ready(page)
+
+  // As on a slow computer: the answer is there before the menu is gone.
+  await page.addStyleTag({
+    content:
+      '[role=menu][data-state=closed] { animation-duration: 3s !important }',
+  })
+  await choose(page, 'Reopen job')
+  await expect(page.getByText(/^Job reopened\./)).toBeVisible()
+  await expect(fields(page).date).toHaveValue('')
+  const department = departmentField(page)
+  await department.fill('Bar')
+  const menu = page.locator('[role=menu]')
+  await expect(menu).toBeAttached()
+  await expect(menu).toHaveCount(0)
+  // The focus comes back a moment after the menu is gone.
+  await page.waitForTimeout(200)
+  await expect(department).toBeFocused()
+  await expect(department).toHaveValue('Bar')
+  await expect(page.getByRole('option', { name: 'Add "Bar"' })).toBeVisible()
+})
+
 test('the background job closes a job after its closing date', async ({
   page,
   browser,
