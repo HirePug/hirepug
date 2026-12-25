@@ -204,6 +204,8 @@ test('nothing typed is lost while a job is reopened', async ({ page }) => {
     await held
     await route.continue()
   })
+  // Tall enough that the bar to save does not cover the description.
+  await page.setViewportSize({ width: 1280, height: 1200 })
   const department = departmentField(page)
   const description = page.getByRole('textbox', { name: 'Description' })
   const places = [department, page.getByLabel('Location'), description]
