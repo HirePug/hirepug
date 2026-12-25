@@ -345,8 +345,12 @@ export function ManagedList({
   // Someone else deleted the row being renamed, so its field is gone.
   if (mode?.kind === 'rename' && !items.some((item) => item.id === mode.id)) {
     setMode(undefined)
-    setFocus([addButton])
-    if (!error) changes.say(`Someone else deleted this ${noun}.`)
+    setFocus([undoButton])
+    // Renaming starts without a note, so one that is there is newer: it is
+    // about the change that loaded the list again.
+    if (!error && !changes.note) {
+      changes.say(`Someone else deleted this ${noun}.`)
+    }
   }
   // Without a field, what was wrong with the name belongs in the note.
   if (error && !mode) {

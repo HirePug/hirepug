@@ -405,7 +405,7 @@ test('a reason that a teammate deletes while it is renamed', async ({
   page,
   context,
 }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Two Tabs')
+  await signUpWithCompany(page, 'Olga Owner', 'Shared List')
   const other = await context.newPage()
   await openReasons(page)
   await openReasons(other)
@@ -430,6 +430,34 @@ test('a reason that a teammate deletes while it is renamed', async ({
   await expect(note(other)).toContainText('No response deleted.')
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   await expect(note(page)).toContainText('Someone else deleted this reason.')
+
+  // Without a reload in between, a change to another row brings the news. The
+  // note says what happened to that row, whether it worked or not.
+  const rename = async (name: string) => {
+    await page.getByRole('button', { name: `Rename ${name}` }).click()
+    await other.getByRole('button', { name: `Delete ${name}` }).click()
+    await expect(note(other)).toContainText(`${name} deleted.`)
+  }
+  await rename('Salary expectations')
+  await page.getByRole('button', { name: 'Archive Missing skills' }).click()
+  await expect(page.getByLabel('New name for Salary')).toHaveCount(0)
+  await expect(note(page)).toContainText('Missing skills archived.')
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeFocused()
+  await undo.click()
+  await expect(active(page)).toHaveText([
+    'Not enough experience',
+    'Missing skills',
+    'Location or availability',
+    'Another candidate was chosen',
+  ])
+
+  await other.getByRole('button', { name: 'Delete Missing skills' }).click()
+  await expect(note(other)).toContainText('Missing skills deleted.')
+  await rename('Location or availability')
+  await page.getByRole('button', { name: 'Delete Missing skills' }).click()
+  await expect(page.getByLabel('New name for Location')).toHaveCount(0)
+  await expect(note(page)).toContainText('This reason does not exist any more.')
 })
 
 test('rejecting works when the reasons cannot be loaded', async ({ page }) => {
