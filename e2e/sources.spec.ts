@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import {
   addCandidate,
+  addTeammate,
   createDraft,
   expect,
   newVisitor,
@@ -11,6 +12,39 @@ import {
   test,
   uniqueEmail,
 } from './fixtures.ts'
+
+const defaults = ['LinkedIn', 'GitHub', 'Indeed', 'Referral', 'Event']
+
+const row = (page: Page, name: string) =>
+  page.getByRole('main').getByRole('listitem').filter({ hasText: name })
+const active = (page: Page) =>
+  page.getByRole('main').locator('ol [data-item] > span:first-of-type')
+const group = (page: Page, name: string) => page.getByRole('region', { name })
+const press = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true }).click()
+// The last one: before it are "No sources match" and what a teammate did.
+const note = (page: Page) => page.getByRole('main').getByRole('status').last()
+
+async function openSources(page: Page) {
+  await page.goto('/settings/sources')
+  // Works once React is ready.
+  await expect(async () => {
+    await press(page, 'Add source')
+    await page.getByRole('button', { name: 'Cancel' }).click({ timeout: 1000 })
+  }).toPass()
+}
+
+async function addSource(page: Page, name: string) {
+  await press(page, 'Add source')
+  await page.getByLabel('Name of the new source').fill(name)
+  await page.keyboard.press('Enter')
+}
+
+async function renameSource(page: Page, name: string, next: string) {
+  await press(page, `Rename ${name}`)
+  await page.getByLabel(`New name for ${name}`).fill(next)
+  await page.keyboard.press('Enter')
+}
 
 const picker = (page: Page) =>
   page.getByRole('dialog').getByLabel('Source', { exact: true })
@@ -50,11 +84,7 @@ test('the team says where a candidate came from, and reports count it', async ({
   const dialog = await startAdding(page, 'Grace Hopper')
   await expect(picker(page).locator('option')).toHaveText([
     'Added by the team',
-    'Event',
-    'GitHub',
-    'Indeed',
-    'LinkedIn',
-    'Referral',
+    ...defaults,
   ])
   await expect(picker(page)).toHaveValue('')
   await expect(
@@ -264,4 +294,269 @@ test('applying records the page, which a changed form cannot fake', async ({
     { name: 'Mallory Tamper', origin: 'applied', source: 'Careers page' },
     { name: 'Wendy Widget', origin: 'applied', source: 'Widget' },
   ])
+})
+
+test('a new source is used, counted, renamed, archived and restored', async ({
+  page,
+  context,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Sourcing Co')
+  await openSources(page)
+  await expect(active(page)).toHaveText(defaults)
+  await addSource(page, ' Local board ')
+  await expect(note(page)).toContainText('Local board added.')
+  await expect(row(page, 'Local board')).toContainText('In use: 0')
+
+  const other = await context.newPage()
+  await createDraft(other, 'Baker', 'Bread')
+  const job = other.url()
+  const dialog = await startAdding(other, 'Rosa Rye')
+  await picker(other).selectOption('Local board')
+  await dialog.getByRole('button', { name: 'Add candidate' }).click()
+  await expect(other.getByText(/^Applied .*, Local board$/)).toBeVisible()
+  const application = other.url()
+
+  // The settings may still think that nobody has it.
+  await press(page, 'Delete Local board')
+  await expect(note(page)).toContainText('You can archive it instead.')
+  await expect(row(page, 'Local board')).toContainText('In use: 1')
+  const remove = row(page, 'Local board').getByRole('button', {
+    name: 'Delete',
+  })
+  await expect(remove).toHaveCount(0)
+  await page.reload()
+  await expect(row(page, 'Local board')).toContainText('In use: 1')
+  await expect(remove).toHaveCount(0)
+  await openSources(page)
+
+  await renameSource(page, 'Local board', 'Town board')
+  await expect(note(page)).toContainText('is now called Town board.')
+  await other.reload()
+  await expect(other.getByText(/^Applied .*, Town board$/)).toBeVisible()
+  await expect(
+    other.getByText('Olga Owner added Rosa Rye (Local board)'),
+  ).toBeVisible()
+
+  // Archived while someone is choosing it.
+  await other.goto(job)
+  await startAdding(other, 'Otto Oat')
+  await picker(other).selectOption('Town board')
+  await press(page, 'Archive Town board')
+  await expect(group(page, 'Archived')).toContainText('Town board')
+  const add = dialog.getByRole('button', { name: 'Add candidate' })
+  await add.click()
+  await expect(
+    dialog.getByText('"Town board" is no longer in the list.'),
+  ).toBeVisible()
+  await expect(dialog.getByLabel('Full name')).toHaveValue('Otto Oat')
+  await picker(other).selectOption('')
+  await expect(picker(other).locator('option')).toHaveText([
+    'Added by the team',
+    ...defaults,
+  ])
+  await other.goto(application)
+  await expect(other.getByText(/^Applied .*, Town board$/)).toBeVisible()
+
+  await press(page, 'Restore Town board')
+  await expect(note(page)).toContainText('Town board restored.')
+  await other.goto(job)
+  await startAdding(other, 'Otto Oat')
+  await expect(picker(other).locator('option').last()).toHaveText('Town board')
+})
+
+test('the order of the sources is the order in "Add candidate"', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Ordered Sources')
+  await openSources(page)
+  const middle = async (name: string) => {
+    const box = (await row(page, name)
+      .getByTitle('Drag to reorder')
+      .boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  await row(page, 'Indeed').scrollIntoViewIfNeeded()
+  const from = await middle('LinkedIn')
+  const to = await middle('Indeed')
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y + 10, { steps: 10 })
+  await page.mouse.up()
+  await expect(note(page)).toContainText('LinkedIn moved to place 3 of 5.')
+  await page.getByRole('button', { name: 'Move Event up' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(note(page)).toContainText('Event moved to place 4 of 5.')
+  const sorted = ['GitHub', 'Indeed', 'LinkedIn', 'Event', 'Referral']
+  await page.reload()
+  await expect(active(page)).toHaveText(sorted)
+
+  await createDraft(page, 'Baker', 'Bread')
+  await startAdding(page, 'Rosa Rye')
+  await expect(picker(page).locator('option')).toHaveText([
+    'Added by the team',
+    ...sorted,
+  ])
+})
+
+test('system sources, search, refused names and an empty list', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'System Sources')
+  await openSources(page)
+  const system = group(page, 'Set by HirePug')
+  await expect(system.getByRole('listitem')).toHaveCount(2)
+  await expect(system.getByRole('button')).toHaveText(['Rename', 'Rename'])
+  await expect(system.getByTitle('Drag to reorder')).toHaveCount(0)
+  await renameSource(page, 'Widget', 'Our website')
+  await expect(note(page)).toContainText('Widget is now called Our website.')
+  await expect(system).toContainText('Our website')
+
+  await press(page, 'Archive Event')
+  await expect(group(page, 'Archived')).toContainText('Event')
+  await press(page, 'Add source')
+  const input = page.getByLabel('Name of the new source')
+  const problem = page.getByRole('main').getByRole('alert')
+  for (const [name, message] of [
+    [' ', 'Give the source a name.'],
+    ['x'.repeat(61), 'Use at most 60 characters.'],
+    ['our WEBSITE', 'There is already a source called "Our website".'],
+    ['event', 'There is already an archived source called "Event".'],
+    ['added by the team', 'is shown for candidates without a source'],
+  ] as const) {
+    await input.fill(name)
+    await input.press('Enter')
+    await expect(problem).toContainText(message)
+    await expect(input).toHaveValue(name)
+  }
+  await input.press('Escape')
+
+  const search = page.getByLabel('Search sources')
+  const items = page.getByRole('main').locator('[data-item]')
+  await search.fill('EVE')
+  await expect(items).toHaveCount(1)
+  await expect(group(page, 'Archived')).toContainText('Event')
+  await search.fill('careers')
+  await expect(items).toHaveCount(1)
+  await expect(system).toContainText('Careers page')
+  await search.fill('git')
+  await expect(items).toHaveCount(1)
+  await expect(active(page)).toHaveText(['GitHub'])
+  await expect(page.getByTitle('Drag to reorder')).toHaveCount(0)
+  await search.fill('xyz')
+  await expect(page.getByText('No sources match "xyz"')).toBeVisible()
+  await expect(items).toHaveCount(0)
+  await press(page, 'Clear search')
+
+  for (const name of defaults) {
+    await press(page, `Delete ${name}`)
+    await expect(note(page)).toContainText(`${name} deleted.`)
+  }
+  for (const reload of [false, true]) {
+    if (reload) await page.reload()
+    await expect(page.getByText('No sources yet')).toBeVisible()
+    await expect(system.getByRole('listitem')).toHaveCount(2)
+    await expect(items).toHaveCount(2)
+  }
+  await createDraft(page, 'Baker', 'Bread')
+  const dialog = await startAdding(page, 'Rosa Rye')
+  await expect(picker(page).locator('option')).toHaveText(['Added by the team'])
+  await dialog.getByRole('button', { name: 'Add candidate' }).click()
+  await expect(page.getByText(/^Applied .*, Added by the team$/)).toBeVisible()
+})
+
+test('a member uses the sources but cannot change them', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Members Source')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await openSources(page)
+  const sent: Request[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent.push(request)
+  })
+  await addSource(page, 'From the owner')
+  await expect(note(page)).toContainText('From the owner added.')
+  await renameSource(page, 'From the owner', 'Fair')
+  await expect(note(page)).toContainText('is now called Fair.')
+  await press(page, 'Move Fair up')
+  await expect(note(page)).toContainText('Fair moved to place 5 of 6.')
+  await press(page, 'Archive Fair')
+  await expect(note(page)).toContainText('Fair archived.')
+  await press(page, 'Delete Fair')
+  await expect(note(page)).toContainText('Fair deleted.')
+
+  // The same requests, with the member's own session.
+  expect(sent).toHaveLength(5)
+  for (const request of sent) {
+    const { cookie: _, ...headers } = await request.allHeaders()
+    const response = await member.request.post(request.url(), {
+      headers: Object.fromEntries(
+        Object.entries(headers).filter(([name]) => !name.startsWith(':')),
+      ),
+      data: request.postData()!,
+    })
+    expect(response.status()).toBe(403)
+    expect(await response.text()).toContain(
+      'Only owners and admins can do this.',
+    )
+  }
+  await page.reload()
+  await expect(active(page)).toHaveText(defaults)
+
+  await createDraft(page, 'Baker', 'Bread')
+  await member.goto(page.url())
+  const dialog = await startAdding(member, 'Rosa Rye')
+  await picker(member).selectOption('Referral')
+  await dialog.getByRole('button', { name: 'Add candidate' }).click()
+  await expect(member.getByText(/^Applied .*, Referral$/)).toBeVisible()
+})
+
+test('a long name without spaces fits on a phone', async ({ page }) => {
+  test.slow()
+  const long = 'W'.repeat(60)
+  await signUpWithCompany(page, 'Olga Owner', 'Long Sources')
+  await openSources(page)
+  await addSource(page, long)
+  await expect(note(page)).toContainText('added.')
+  await expectToFitEveryone(page)
+
+  await createDraft(page, 'Baker', 'Bread')
+  const job = page.url()
+  for (const name of ['Rosa Rye', 'Otto Oat']) {
+    await page.goto(job)
+    const dialog = await startAdding(page, name)
+    await picker(page).selectOption(long)
+    await page.setViewportSize({ width: 375, height: 800 })
+    expect(
+      await dialog.evaluate((box) => box.scrollWidth - box.clientWidth),
+    ).toBe(0)
+    await expectToFitEveryone(page)
+    await dialog.getByRole('button', { name: 'Add candidate' }).click()
+    await expect(page.getByRole('heading', { name })).toBeVisible()
+  }
+  await expect(
+    page.getByText(`Olga Owner added Otto Oat (${long})`),
+  ).toBeVisible()
+  await expectToFitEveryone(page)
+
+  await page.goto('/dashboard/reports')
+  const sources = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Sources', exact: true }),
+  })
+  await expect(sources.getByRole('listitem')).toContainText(long)
+  await expect(
+    page.getByText(`All came from the source "${long}".`),
+  ).toBeVisible()
+  await expectToFitEveryone(page)
+  await page.setViewportSize({ width: 375, height: 800 })
+  const count = sources.getByText('2', { exact: true })
+  await count.scrollIntoViewIfNeeded()
+  await expect(count).toBeInViewport({ ratio: 1 })
+  await sources
+    .getByRole('button', { name: /between chart and table$/ })
+    .click()
+  await expect(sources.getByRole('row').last()).toContainText(long)
+  await expectToFitEveryone(page)
 })

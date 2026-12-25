@@ -12,7 +12,8 @@ function SettingsLayout() {
   return (
     <>
       <PageTitle>Settings</PageTitle>
-      <Tabs label="Settings sections">
+      {/* On a phone they scroll sideways. Without a finger that is hard. */}
+      <Tabs label="Settings sections" className="gap-y-0! sm:flex-wrap">
         <Link to="/settings/organization" {...tabLink}>
           Organization
         </Link>
@@ -30,6 +31,9 @@ function SettingsLayout() {
         </Link>
         <Link to="/settings/rejection-reasons" {...tabLink}>
           Rejection reasons
+        </Link>
+        <Link to="/settings/sources" {...tabLink}>
+          Sources
         </Link>
         <Link to="/settings/privacy" {...tabLink}>
           Privacy

@@ -9,6 +9,7 @@ import { getDb } from '#/server/db/client.ts'
 import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { getReport } from '#/server/db/reports.ts'
 import {
   activity,
   application,
@@ -17,22 +18,16 @@ import {
   source,
   user,
 } from '#/server/db/schema.ts'
-import { listSources } from '#/server/db/sources.ts'
+import * as sources from '#/server/db/sources.ts'
 
 let orgA: string
 let orgB: string
 let ada: string
 let jobId: string
 
-const names = [
-  'Careers page',
-  'Event',
-  'GitHub',
-  'Indeed',
-  'LinkedIn',
-  'Referral',
-  'Widget',
-]
+const defaults = ['LinkedIn', 'GitHub', 'Indeed', 'Referral', 'Event']
+const names = [...defaults, 'Careers page', 'Widget']
+const { listSources } = sources
 
 async function createOrg(slug: string) {
   const [row] = await getDb()
@@ -58,6 +53,11 @@ const apply = (name: string, from: NewApplication['source']) =>
 
 const named = async (name: string, orgId = orgA) =>
   (await listSources(orgId)).find((row) => row.name === name)!
+/** The team's own sources that can be chosen, or the archived ones. */
+const own = async (archived = false) =>
+  (await listSources(orgA))
+    .filter((row) => !row.system && row.archived === archived)
+    .map((row) => row.name)
 const find = async (id: string) =>
   (await applications.findApplication(orgA, id))!
 const originOf = async (id: string) => {
@@ -96,6 +96,64 @@ it('a new company starts with seven sources, once', async () => {
   ])
 })
 
+it('renaming a system source keeps it in use, and adds nothing', async () => {
+  const page = await named('Careers page')
+  const widget = await named('Widget')
+  // The old name is free, and does not matter.
+  await sources.renameSource(orgA, page.id, 'Our website')
+  await sources.renameSource(orgA, widget.id, 'Careers page')
+  const applied = await apply('grace', 'careers_page')
+  const embedded = await apply('alan', 'embed')
+  expect((await originOf(applied))!.sourceId).toBe(page.id)
+  expect((await originOf(embedded))!.sourceId).toBe(widget.id)
+  expect((await find(applied)).timeline[0]!.data.source).toBe('Our website')
+  expect((await listSources(orgA)).map((row) => row.name)).toEqual([
+    ...defaults,
+    'Our website',
+    'Careers page',
+  ])
+})
+
+it('does not bring back what a company deleted', async () => {
+  for (const name of defaults) {
+    await sources.deleteSource(orgA, (await named(name)).id)
+  }
+  await apply('grace', {})
+  await apply('alan', 'embed')
+  expect((await listSources(orgA)).map((row) => row.name)).toEqual([
+    'Careers page',
+    'Widget',
+  ])
+})
+
+it('adds, orders, archives and restores', async () => {
+  const id = await sources.addSource(orgA, { name: ' Local board ' })
+  expect(await own()).toEqual([...defaults, 'Local board'])
+  const ids = (await listSources(orgA))
+    .filter((row) => !row.system)
+    .map((row) => row.id)
+  await sources.reorderSources(orgA, [...ids].reverse())
+  expect(await own()).toEqual([...defaults, 'Local board'].reverse())
+
+  const used = await apply('grace', { id })
+  await sources.setSourceArchived(orgA, id, true)
+  expect(await own()).toEqual([...defaults].reverse())
+  expect(await own(true)).toEqual(['Local board'])
+  expect((await find(used)).source).toBe('Local board')
+  const report = await getReport(orgA, {
+    from: '2000-01-01',
+    to: '2100-01-01',
+    step: 'month',
+  })
+  expect(report.sources).toEqual([
+    { name: 'Local board', system: null, applications: 1 },
+  ])
+  await expect(apply('alan', { id })).rejects.toThrow('Choose another one')
+  await sources.setSourceArchived(orgA, id, false)
+  await apply('alan', { id })
+  expect((await named('Local board')).inUse).toBe(2)
+})
+
 it('keeps where someone came from, also in the timeline and exports', async () => {
   const linkedIn = await named('LinkedIn')
   const cases = [
@@ -116,10 +174,7 @@ it('keeps where someone came from, also in the timeline and exports', async () =
   }
 
   // The timeline keeps the name of the day.
-  await getDb()
-    .update(source)
-    .set({ name: 'Social' })
-    .where(eq(source.id, linkedIn.id))
+  await sources.renameSource(orgA, linkedIn.id, 'Social')
   const filter = { q: '', stage: '', status: '' } as const
   const { rows } = await applications.listApplications(orgA, {
     ...filter,
@@ -177,21 +232,134 @@ describe('refuses', () => {
     expect(await getDb().$count(application)).toBe(0)
     expect(await getDb().$count(candidate)).toBe(0)
     // Each company sees only its own.
-    const own = (await listSources(orgA)).map((row) => row.id)
+    const ours = (await listSources(orgA)).map((row) => row.id)
     const theirs = (await listSources(orgB)).map((row) => row.id)
-    expect(theirs.filter((id) => own.includes(id))).toEqual([])
+    expect(theirs.filter((id) => ours.includes(id))).toEqual([])
   })
 
-  it('to delete a source in use, which stays when the candidate goes', async () => {
+  it('to delete a source in use, until the candidate goes', async () => {
     const event = await named('Event')
     const id = await apply('grace', event)
-    const remove = () =>
-      getDb().delete(source).where(eq(source.id, event.id)).returning()
-    await expect(remove()).rejects.toThrow()
+    const remove = () => sources.deleteSource(orgA, event.id)
+    await expect(remove()).rejects.toThrow('You can archive it instead')
+    // The database does too.
+    await expect(
+      getDb().delete(source).where(eq(source.id, event.id)),
+    ).rejects.toThrow()
     await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
     expect((await listSources(orgA)).map((row) => row.name)).toEqual(names)
-    expect(await remove()).toHaveLength(1)
+    await remove()
+    expect(await own()).not.toContain('Event')
   })
+
+  it('everything but a new name for a system source', async () => {
+    const before = await listSources(orgA)
+    const ids = before.map((row) => row.id)
+    for (const { id } of before.filter((row) => row.system)) {
+      for (const attempt of [
+        () => sources.deleteSource(orgA, id),
+        () => sources.setSourceArchived(orgA, id, true),
+        () => sources.setSourceArchived(orgA, id, false),
+        () => sources.reorderSources(orgA, ids),
+        () => sources.reorderSources(orgA, [id, ...ids.slice(1, 5)]),
+      ]) {
+        await expect(attempt(), attempt.toString()).rejects.toThrow()
+      }
+    }
+    expect(await listSources(orgA)).toEqual(before)
+  })
+
+  it('names that are empty, too long, taken or misleading', async () => {
+    const event = await named('Event')
+    await sources.setSourceArchived(orgA, (await named('Indeed')).id, true)
+    for (const [name, message] of [
+      ['  ', 'Give the source a name.'],
+      ['x'.repeat(61), 'at most 60 characters'],
+      ['linkedIN ', 'already a source called "LinkedIn"'],
+      ['INDEED', 'already an archived source called "Indeed"'],
+      ['widget', 'already a source called "Widget"'],
+      [' added by THE team', 'is shown for candidates without a source'],
+    ] as const) {
+      await expect(sources.addSource(orgA, { name })).rejects.toThrow(message)
+      await expect(sources.renameSource(orgA, event.id, name)).rejects.toThrow(
+        message,
+      )
+    }
+    await sources.renameSource(orgA, event.id, 'x'.repeat(60))
+  })
+})
+
+describe('at the same moment', () => {
+  it('a source is either used or taken away, never both', async () => {
+    // Several rounds, because not every pair really overlaps.
+    for (let round = 0; round < 20; round++) {
+      const name = `S${round}`
+      const id = await sources.addSource(orgA, { name })
+      const [added, deleted] = await Promise.allSettled([
+        apply(`person${round}`, { id }),
+        sources.deleteSource(orgA, id),
+      ])
+      expect(added.status).not.toBe(deleted.status)
+      if (added.status === 'fulfilled') {
+        expect((await find(added.value)).source).toBe(name)
+      }
+      const [lost] = [added, deleted].filter(
+        (result) => result.status === 'rejected',
+      )
+      expect(String(lost?.reason)).toMatch(
+        added.status === 'rejected'
+          ? 'This source is no longer in the list. Choose another one.'
+          : 'in use now, so it cannot be deleted. You can archive it instead.',
+      )
+    }
+  })
+
+  it('archiving waits for a candidate that is being saved', async () => {
+    const event = await named('Event')
+    const steps: string[] = []
+    let archived: Promise<unknown> | undefined
+    await getDb().transaction(async (tx) => {
+      await sources.findSourceForUse(tx, orgA, event)
+      archived = sources
+        .setSourceArchived(orgA, event.id, true)
+        .then(() => steps.push('archived'))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      steps.push('saved')
+    })
+    await archived
+    expect(steps).toEqual(['saved', 'archived'])
+    await expect(apply('grace', event)).rejects.toThrow(
+      'This source is no longer in the list. Choose another one.',
+    )
+  })
+})
+
+it('another company cannot read, change or count the sources', async () => {
+  const event = await named('Event')
+  await apply('grace', event)
+  await apply('alan', 'embed')
+  const before = await listSources(orgA)
+  const theirs = await listSources(orgB)
+  expect(theirs.map((row) => row.inUse)).toEqual(names.map(() => 0))
+  expect(theirs.some((row) => before.some((a) => a.id === row.id))).toBe(false)
+  for (const { id } of [event, await named('Widget')]) {
+    for (const attempt of [
+      () => sources.renameSource(orgB, id, 'x'),
+      () => sources.setSourceArchived(orgB, id, true),
+      () => sources.setSourceArchived(orgB, id, false),
+      () => sources.deleteSource(orgB, id),
+      () =>
+        sources.reorderSources(
+          orgB,
+          before.filter((row) => !row.system).map((row) => row.id),
+        ),
+    ]) {
+      await expect(attempt(), attempt.toString()).rejects.toThrow()
+    }
+  }
+  // Adding only ever adds to the own list.
+  await sources.addSource(orgB, { name: 'Only in B' })
+  expect(await listSources(orgA)).toEqual(before)
 })
 
 it('deleting a company removes its sources, also those in use', async () => {

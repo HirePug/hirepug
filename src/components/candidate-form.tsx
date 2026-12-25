@@ -127,7 +127,9 @@ export function AddCandidateDialog({
             noun="source"
             none={ADDED_BY_TEAM}
             // The others are for people who applied there themselves.
-            items={sources?.filter((source) => !source.system)}
+            items={sources?.filter(
+              (source) => !source.system && !source.archived,
+            )}
             failed={
               isError &&
               `The sources could not be loaded. You can still choose "${ADDED_BY_TEAM}".`

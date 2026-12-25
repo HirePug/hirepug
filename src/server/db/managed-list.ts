@@ -1,0 +1,223 @@
+import { and, asc, count, eq, ne, not, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import type { z } from 'zod'
+import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
+import { application } from '#/server/db/schema.ts'
+import type { rejectionReason, source } from '#/server/db/schema.ts'
+
+/**
+ * Data access for a list that a company manages in the settings, and that its
+ * applications point to. As everywhere, `orgId` never comes from client input.
+ */
+export function managedList({
+  table,
+  usedBy,
+  noun,
+  nameSchema,
+  system,
+  lock,
+}: {
+  table: typeof rejectionReason | typeof source
+  /** The column of an application that points to an item. */
+  usedBy: typeof application.rejectedReasonId | typeof application.sourceId
+  /** Such as "reason". */
+  noun: string
+  nameSchema: z.ZodType<string>
+  /** Which items are HirePug's own. The team can only rename those. */
+  system?: SQL<boolean>
+  /**
+   * Makes other changes to the list wait. The first call for an organization
+   * adds the default items.
+   */
+  lock: (tx: Tx, orgId: string) => Promise<void>
+}) {
+  const isItem = (orgId: string, id: string) =>
+    and(eq(table.id, id), eq(table.organizationId, orgId))
+  /** Everything but renaming is only for the items that are not HirePug's. */
+  const isOwn = system && not(system)
+  const changed = () => new Error('Someone else changed this list. Try again.')
+  const gone = () => new Error(`This ${noun} does not exist any more.`)
+
+  /**
+   * All items, in order, the archived ones after the others and by name.
+   * HirePug's own come last.
+   */
+  function list(orgId: string) {
+    return getDb()
+      .select({
+        id: table.id,
+        name: table.name,
+        archived: table.archived,
+        system: system ?? sql<boolean>`false`,
+        inUse: count(application.id),
+      })
+      .from(table)
+      .leftJoin(
+        application,
+        and(eq(usedBy, table.id), eq(application.organizationId, orgId)),
+      )
+      .where(eq(table.organizationId, orgId))
+      .groupBy(table.id)
+      .orderBy(
+        ...(system ? [asc(system)] : []),
+        asc(table.archived),
+        asc(table.position),
+        asc(sql`lower(${table.name})`),
+      )
+  }
+
+  /** The item to give to an application. Archiving and deleting it wait. */
+  async function lockForUse(tx: Tx, orgId: string, id: string) {
+    const [item] = await tx
+      .select({ id: table.id, name: table.name })
+      .from(table)
+      .where(and(isItem(orgId, id), isOwn, eq(table.archived, false)))
+      .for('share')
+    if (!item) {
+      throw new Error(
+        `This ${noun} is no longer in the list. Choose another one.`,
+      )
+    }
+    return item
+  }
+
+  /** The name without spaces around it, unless it is not valid or taken. */
+  async function checkName(tx: Tx, orgId: string, input: string, id?: string) {
+    const parsed = nameSchema.safeParse(input)
+    if (!parsed.success) throw new Error(parsed.error.issues[0]!.message)
+    const [taken] = await tx
+      .select({ name: table.name, archived: table.archived })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, orgId),
+          eq(sql`lower(${table.name})`, sql`lower(${parsed.data})`),
+          id ? ne(table.id, id) : undefined,
+        ),
+      )
+    if (taken) {
+      throw new Error(
+        taken.archived
+          ? `There is already an archived ${noun} called "${taken.name}". You can restore it.`
+          : `There is already a ${noun} called "${taken.name}".`,
+      )
+    }
+    return parsed.data
+  }
+
+  async function activeIds(tx: Tx, orgId: string) {
+    const rows = await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        and(eq(table.organizationId, orgId), isOwn, eq(table.archived, false)),
+      )
+      .orderBy(asc(table.position), asc(sql`lower(${table.name})`))
+    return rows.map((row) => row.id)
+  }
+
+  async function savePositions(tx: Tx, ids: string[]) {
+    for (const [position, id] of ids.entries()) {
+      await tx.update(table).set({ position }).where(eq(table.id, id))
+    }
+  }
+
+  /** Puts an active item at a place in the list, or at the end. */
+  async function place(tx: Tx, orgId: string, id: string, index = Infinity) {
+    const ids = (await activeIds(tx, orgId)).filter((other) => other !== id)
+    ids.splice(index, 0, id)
+    await savePositions(tx, ids)
+  }
+
+  /** Adds an item at the end. Undoing a deletion says where it was instead. */
+  function add(
+    orgId: string,
+    input: { name: string; index?: number; archived?: boolean },
+  ) {
+    return getDb().transaction(async (tx) => {
+      await lock(tx, orgId)
+      const [row] = await tx
+        .insert(table)
+        .values({
+          organizationId: orgId,
+          name: await checkName(tx, orgId, input.name),
+          position: 0,
+          archived: input.archived,
+        })
+        .returning({ id: table.id })
+      if (!input.archived) await place(tx, orgId, row!.id, input.index)
+      return row!.id
+    })
+  }
+
+  function rename(orgId: string, id: string, input: string) {
+    return getDb().transaction(async (tx) => {
+      await lock(tx, orgId)
+      const name = await checkName(tx, orgId, input, id)
+      const rows = await tx
+        .update(table)
+        .set({ name })
+        .where(isItem(orgId, id))
+        .returning({ id: table.id })
+      if (rows.length === 0) throw gone()
+    })
+  }
+
+  /** Puts the active items in the order of `ids`, which must list them all. */
+  function reorder(orgId: string, ids: string[]) {
+    return getDb().transaction(async (tx) => {
+      await lock(tx, orgId)
+      const known = new Set(await activeIds(tx, orgId))
+      if (
+        ids.length !== known.size ||
+        new Set(ids).size !== ids.length ||
+        !ids.every((id) => known.has(id))
+      ) {
+        throw changed()
+      }
+      await savePositions(tx, ids)
+    })
+  }
+
+  /** Archives an item, or restores it to the end or a place in the list. */
+  function setArchived(
+    orgId: string,
+    id: string,
+    archived: boolean,
+    index?: number,
+  ) {
+    return getDb().transaction(async (tx) => {
+      await lock(tx, orgId)
+      const rows = await tx
+        .update(table)
+        .set({ archived, position: 0 })
+        .where(and(isItem(orgId, id), isOwn, ne(table.archived, archived)))
+        .returning({ id: table.id })
+      if (rows.length === 0) throw changed()
+      if (!archived) await place(tx, orgId, id, index)
+    })
+  }
+
+  /** Deletes an item that no application has. */
+  function remove(orgId: string, id: string) {
+    return getDb().transaction(async (tx) => {
+      await lock(tx, orgId)
+      const [item] = await tx
+        .select({ name: table.name, archived: table.archived })
+        .from(table)
+        .where(and(isItem(orgId, id), isOwn))
+        // Waits for an application with this item that is being saved.
+        .for('update')
+      if (!item) throw gone()
+      if (await tx.$count(application, eq(usedBy, id))) {
+        throw new Error(
+          `"${item.name}" is in use now, so it cannot be deleted.${item.archived ? '' : ' You can archive it instead.'}`,
+        )
+      }
+      await tx.delete(table).where(isItem(orgId, id))
+    })
+  }
+
+  return { list, lockForUse, add, rename, reorder, setArchived, remove }
+}

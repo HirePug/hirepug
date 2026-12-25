@@ -215,7 +215,7 @@ describe('with known dates', () => {
         status,
         origin: 'applied',
         sourceId: (await listSources(orgId)).find(
-          ({ system }) => system === 'careers_page',
+          (item) => item.name === 'Careers page',
         )!.id,
         appliedAt: at(history[0]![0]),
       })

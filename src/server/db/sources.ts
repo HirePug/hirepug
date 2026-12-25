@@ -1,15 +1,16 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
-import type { SQL } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import {
   ADDED_BY_TEAM,
   defaultSources,
+  sourceNameSchema,
   systemSources,
 } from '#/lib/application.ts'
 import type { SystemSource } from '#/lib/application.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { source } from '#/server/db/schema.ts'
+import { managedList } from '#/server/db/managed-list.ts'
+import { application, organization, source } from '#/server/db/schema.ts'
 
 // Data access for where candidates come from. As everywhere, `orgId` never
 // comes from client input.
@@ -17,41 +18,62 @@ import { source } from '#/server/db/schema.ts'
 /** What people see, for queries that left join `source`. */
 export const sourceName = sql<string>`coalesce(${source.name}, ${ADDED_BY_TEAM})`
 
-/**
- * Adds the sources that a company starts with. System sources always stay, so
- * a company that has one was here before.
- */
-async function addDefaultSources(
-  tx: Pick<Tx, '$count' | 'insert'>,
-  orgId: string,
-) {
-  const added = await tx.$count(
+/** System sources always stay, so a company that has one was here before. */
+const hasDefaults = (tx: Pick<Tx, '$count'>, orgId: string) =>
+  tx.$count(
     source,
     and(eq(source.organizationId, orgId), eq(source.system, 'careers_page')),
   )
-  if (added) return
+
+/**
+ * Makes other changes to the list wait. The first call for an organization
+ * adds the sources that a company starts with.
+ */
+async function lockSources(tx: Tx, orgId: string) {
   await tx
-    .insert(source)
-    .values([
-      ...keysOf(systemSources).map((key) => ({
-        organizationId: orgId,
-        name: systemSources[key],
-        system: key,
-      })),
-      ...defaultSources.map((name) => ({ organizationId: orgId, name })),
-    ])
-    // Another request may be adding them at this very moment.
-    .onConflictDoNothing()
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    .for('no key update')
+  if (await hasDefaults(tx, orgId)) return
+  await tx.insert(source).values([
+    ...keysOf(systemSources).map((system, position) => ({
+      organizationId: orgId,
+      name: systemSources[system],
+      position,
+      system,
+    })),
+    ...defaultSources.map((name, position) => ({
+      organizationId: orgId,
+      name,
+      position,
+    })),
+  ])
 }
 
-/** All sources of a company, by name. */
+const sources = managedList({
+  table: source,
+  usedBy: application.sourceId,
+  noun: 'source',
+  nameSchema: sourceNameSchema,
+  system: sql<boolean>`(${source.system} is not null)`,
+  lock: lockSources,
+})
+
+export const {
+  add: addSource,
+  rename: renameSource,
+  reorder: reorderSources,
+  setArchived: setSourceArchived,
+  remove: deleteSource,
+} = sources
+
+/** All sources, in order: active, archived and by name, then the system's. */
 export async function listSources(orgId: string) {
-  await addDefaultSources(getDb(), orgId)
-  return getDb()
-    .select({ id: source.id, name: source.name, system: source.system })
-    .from(source)
-    .where(eq(source.organizationId, orgId))
-    .orderBy(asc(sql`lower(${source.name})`))
+  if (!(await hasDefaults(getDb(), orgId))) {
+    await getDb().transaction((tx) => lockSources(tx, orgId))
+  }
+  return sources.list(orgId)
 }
 
 /**
@@ -63,19 +85,13 @@ export async function findSourceForUse(
   orgId: string,
   choice: SystemSource | { id?: string },
 ) {
-  let isChoice: SQL | undefined
-  if (typeof choice === 'string') {
-    await addDefaultSources(tx, orgId)
-    isChoice = eq(source.system, choice)
-  } else if (choice.id) {
-    isChoice = and(eq(source.id, choice.id), isNull(source.system))
-  } else return undefined
+  if (typeof choice !== 'string') {
+    return choice.id ? sources.lockForUse(tx, orgId, choice.id) : undefined
+  }
+  if (!(await hasDefaults(tx, orgId))) await lockSources(tx, orgId)
   const [found] = await tx
     .select({ id: source.id, name: source.name })
     .from(source)
-    .where(and(eq(source.organizationId, orgId), isChoice))
-  if (!found) {
-    throw new Error('This source is no longer in the list. Choose another one.')
-  }
-  return found
+    .where(and(eq(source.organizationId, orgId), eq(source.system, choice)))
+  return found!
 }

@@ -18,7 +18,7 @@ export type ApplicationOrigin = keyof typeof applicationOrigins
 export const systemSources = { careers_page: 'Careers page', embed: 'Widget' }
 export type SystemSource = keyof typeof systemSources
 
-/** The other sources a company starts with. */
+/** The other sources a company starts with. It can change them in the settings. */
 export const defaultSources = [
   'LinkedIn',
   'GitHub',
@@ -236,11 +236,18 @@ export const addCandidateSchema = candidateSchema.extend({
   sourceId: z.union([z.literal(''), z.uuid()]),
 })
 
-export const reasonNameSchema = z
-  .string()
-  .trim()
-  .min(1, 'Give the reason a name.')
-  .max(60, 'Use at most 60 characters.')
+const itemName = (noun: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `Give the ${noun} a name.`)
+    .max(60, 'Use at most 60 characters.')
+
+export const reasonNameSchema = itemName('reason')
+export const sourceNameSchema = itemName('source').refine(
+  (name) => name.toLowerCase() !== ADDED_BY_TEAM.toLowerCase(),
+  `"${ADDED_BY_TEAM}" is shown for candidates without a source. Choose another name.`,
+)
 
 export const rejectSchema = z.object({
   reasonId: z.union([z.literal(''), z.uuid()]),

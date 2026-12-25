@@ -53,6 +53,7 @@ test('a member cannot open settings', async ({ page, browser }) => {
     '/settings/careers',
     '/settings/templates',
     '/settings/rejection-reasons',
+    '/settings/sources',
     '/settings/stages',
   ]) {
     const response = await member.goto(path)
