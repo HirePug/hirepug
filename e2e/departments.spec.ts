@@ -112,6 +112,20 @@ test('a department is added in the job form by keyboard, and counted', async ({
   ).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Delete Bar' })).toBeVisible()
 
+  // An exact name comes first, and the choice of none is found too.
+  await addDepartments(page, 'Back Kitchen')
+  await press(page, 'Move Back Kitchen up')
+  await expect(active(page)).toHaveText(['Bar', 'Back Kitchen', 'Kitchen'])
+  await page.goto(details)
+  await reload(page)
+  await field.fill('kitchen')
+  await expect(options(page)).toHaveText(['Kitchen', 'Back Kitchen'])
+  await field.fill('no department')
+  await expect(options(page)).toHaveText(['No department'])
+  await openDepartments(page)
+  await press(page, 'Delete Back Kitchen')
+  await expect(active(page)).toHaveText(['Bar', 'Kitchen'])
+
   // An existing one is found by typing, whatever its case.
   await page.goto(details)
   await reload(page)
@@ -173,7 +187,7 @@ test('a refused name is explained at the field, and nothing is lost', async ({
   await expect(options(page)).toHaveText(['Terrace'])
   await refuse(
     'old',
-    'There is already an archived department called "Old". You can restore it.',
+    'There is already an archived department called "Old". An owner or admin can restore it in Settings.',
   )
   await refuse('x'.repeat(61), 'Use at most 60 characters.')
   await page.route('**/_serverFn/**', (route) =>
@@ -252,6 +266,10 @@ test('a job can be saved when the departments cannot be loaded', async ({
     'The departments could not be loaded. You can still save the job.',
     { timeout: 20_000 },
   )
+  await field.fill('Bar')
+  await expect(
+    page.getByText('The departments are not loaded.').last(),
+  ).toBeVisible()
   await page.getByLabel('Location').fill('Rome')
   await saved(page)
   await expect(page.getByText('Kitchen, Rome')).toBeVisible()
@@ -266,6 +284,11 @@ test('the list is managed in the settings, by mouse and keyboard', async ({
   await expect(page.getByText('Everyone on your team')).toBeVisible()
 
   await press(page, 'Rename Bar')
+  await page.getByLabel('New name for Bar').fill(' ')
+  await page.keyboard.press('Enter')
+  await expect(main(page).getByRole('alert')).toHaveText(
+    'Give the department a name.',
+  )
   await page.getByLabel('New name for Bar').fill('KITCHEN')
   await page.keyboard.press('Enter')
   await expect(main(page).getByRole('alert')).toHaveText(
@@ -339,35 +362,35 @@ test('filters follow the saved order, and a new name shows everywhere', async ({
   await reload(other)
   await other.getByLabel('Location').fill('Rome')
   await press(page, 'Rename Middle')
-  await page.getByLabel('New name for Middle').fill('Centre')
+  await page.getByLabel('New name for Middle').fill('New  Centre')
   await page.keyboard.press('Enter')
-  await expect(listNote(page)).toContainText('is now called Centre.')
+  await expect(listNote(page)).toContainText('is now called New Centre.')
   await saved(other)
-  await expect(other.getByText('Centre, Rome')).toBeVisible()
-  await expect(departmentField(other)).toHaveValue('Centre')
+  await expect(other.getByText('New Centre, Rome')).toBeVisible()
+  await expect(departmentField(other)).toHaveValue('New  Centre')
 
-  const order = ['Centre', 'Alpha', 'Zoo']
+  const order = ['New  Centre', 'Alpha', 'Zoo']
   const visitor = await newVisitor(browser, baseURL)
   for (const path of ['/jobs/ordered-teams', '/embed/ordered-teams']) {
     const body = await (await request.get(path)).text()
     expect(body, path).not.toMatch(/Secret|Middle|departmentId/)
     await visitor.goto(path)
     expect(await filterNames(visitor, 'Department')).toEqual(order)
-    await expect(visitor.getByText('Centre, Rome')).toBeVisible()
+    await expect(visitor.getByText('New Centre, Rome')).toBeVisible()
     await visitor.goto(`${path}?department=Alpha`)
     await expect(visitor.getByLabel('Department')).toHaveValue('Alpha')
     await expect(visitor.getByRole('link', { name: /Waiter/ })).toBeVisible()
     await expect(visitor.getByRole('link', { name: /Host/ })).toHaveCount(0)
   }
   await visitor.goto('/jobs/ordered-teams/host')
-  await expect(visitor.getByText('Centre, Rome')).toBeVisible()
+  await expect(visitor.getByText('New Centre, Rome')).toBeVisible()
   const post = await (await request.get('/jobs/ordered-teams/host')).text()
   expect(post).not.toContain('departmentId')
   const feed = (await (
     await request.get('/api/public/ordered-teams/jobs.json')
   ).json()) as { jobs: { department: string }[] }
   expect(feed.jobs.map((job) => job.department)).toEqual([
-    'Centre',
+    'New  Centre',
     'Alpha',
     'Zoo',
   ])
@@ -376,15 +399,21 @@ test('filters follow the saved order, and a new name shows everywhere', async ({
   for (const label of ['Show this department first', 'Preview department']) {
     expect(await filterNames(page, label)).toEqual(order)
   }
+  await page
+    .getByLabel('Show this department first')
+    .selectOption('New  Centre')
+  await expect(
+    page.getByRole('region', { name: 'Jobs in the preview' }).getByText('Host'),
+  ).toBeVisible()
   await page.goto('/dashboard/jobs')
   await expect(page.getByRole('link', { name: 'Host' })).toBeVisible()
   expect(await filterNames(page, 'Department')).toEqual([
-    'Centre',
+    'New  Centre',
     'Alpha',
     'Secret',
     'Zoo',
   ])
-  await page.getByLabel('Department').selectOption('Centre')
+  await page.getByLabel('Department').selectOption('New  Centre')
   await page.getByLabel('Search title or location').fill('centre')
   await expect(page.getByRole('link', { name: 'Host' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Waiter' })).toHaveCount(0)
@@ -458,8 +487,18 @@ test.describe('on a phone', () => {
     await field.fill(long)
     await expect(options(page)).toHaveText([`Add "${long}"`])
     await expectFits()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') await held
+      await route.continue()
+    })
     await options(page).tap()
+    await expect(page.getByText(`Adding "${long}"…`)).toBeVisible()
+    await expectFits()
+    release()
     await expect(field).toHaveValue(long)
+    await page.unroute('**/_serverFn/**')
     await field.tap()
     await expect(options(page)).toHaveCount(2)
     for (const part of [page.getByRole('listbox'), options(page).last()]) {

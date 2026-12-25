@@ -2,6 +2,7 @@ import { Check, ChevronDown } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent } from 'react'
+import { PlusIcon } from '#/components/icons.tsx'
 import { Input } from '#/components/ui/input.tsx'
 
 type Item = { id: string; name: string }
@@ -27,7 +28,8 @@ export function SearchSelect({
   'id' | 'ref' | 'aria-invalid' | 'aria-describedby'
 > & {
   name: string
-  items: Item[]
+  /** Undefined until the list is there. */
+  items?: Item[]
   /** What one of them is called, such as "reason". */
   noun: string
   none: string
@@ -47,20 +49,26 @@ export function SearchSelect({
 
   const name = typed?.trim() ?? ''
   const search = name.toLowerCase()
+  const all = [{ id: '', name: none }, ...(items ?? [])]
+  const exact = all.filter((item) => item.name.toLowerCase() === search)
   const matches = search
-    ? items.filter((item) => item.name.toLowerCase().includes(search))
-    : [{ id: '', name: none }, ...items]
-  if (
-    onAdd &&
-    search &&
-    !items.some((item) => item.name.toLowerCase() === search)
-  ) {
+    ? [
+        ...exact,
+        ...(items ?? []).filter(
+          (item) =>
+            !exact.includes(item) && item.name.toLowerCase().includes(search),
+        ),
+      ]
+    : all
+  if (onAdd && search && exact.length === 0) {
     matches.push({ id: ADD, name: `Add "${name}"` })
   }
   // The list can change while it is open.
   const active = matches.find((item) => item.id === activeId) ?? matches[0]
   const expanded = open && matches.length > 0
-  const noMatch = `No ${noun}s match "${name}"`
+  const noMatch = items
+    ? `No ${noun}s match "${name}"`
+    : `The ${noun}s are not loaded.`
 
   const optionId = (id: string) => `${listId}-${id}`
   const scrollTo = (id = '') =>
@@ -208,7 +216,10 @@ export function SearchSelect({
                 onMouseMove={() => setActiveId(item.id)}
                 onClick={() => choose(item.id)}
               >
-                <span className="min-w-0 wrap-anywhere">{item.name}</span>
+                {item.id === ADD && <PlusIcon />}
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {item.name}
+                </span>
                 {item.id === chosen.id && (
                   <Check aria-hidden className="size-4 shrink-0" />
                 )}

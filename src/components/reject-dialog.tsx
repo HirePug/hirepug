@@ -194,7 +194,7 @@ function ReasonField({
           <SearchSelect
             {...props}
             ref={ref}
-            items={items ?? []}
+            items={items}
             noun="reason"
             none="No reason"
             chosen={chosen}

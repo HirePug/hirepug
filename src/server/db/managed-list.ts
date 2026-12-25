@@ -113,7 +113,7 @@ export function managedList({
     if (taken) {
       throw new Error(
         taken.archived
-          ? `There is already an archived ${noun} called "${taken.name}". You can restore it.`
+          ? `There is already an archived ${noun} called "${taken.name}". An owner or admin can restore it in Settings.`
           : `There is already a ${noun} called "${taken.name}".`,
       )
     }

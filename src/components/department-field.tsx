@@ -91,7 +91,7 @@ export function DepartmentField({
           <SearchSelect
             {...props}
             ref={ref}
-            items={items ?? []}
+            items={items}
             noun="department"
             none="No department"
             chosen={chosen}

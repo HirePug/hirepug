@@ -113,7 +113,7 @@ export function FieldShell({
           className={
             error
               ? 'text-[15px] leading-[1.45] font-semibold wrap-anywhere text-destructive'
-              : 'text-[15px] leading-[1.45] text-muted-foreground'
+              : 'text-[15px] leading-[1.45] wrap-anywhere text-muted-foreground'
           }
         >
           {error ?? hint}
