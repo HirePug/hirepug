@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { z } from 'zod'
 import { PlusIcon } from '#/components/icons.tsx'
@@ -8,8 +8,12 @@ import {
   DragHandle,
   ListNote,
   MoveButtons,
+  dataShown,
   moved,
+  movedButton,
+  rowOf,
   useListChanges,
+  useListFocus,
   useRowDrag,
 } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -32,9 +36,8 @@ const undoButton = '[role=status] button'
 const nameInput = '[data-name]'
 /** The field for the name of a new item, or for a new name of the one with `id`. */
 const nameOf = (id = '') => `[data-name="${id}"]`
-const row = (id: string) => `[data-item="${id}"]`
 /** The start of a row's own controls, or of its name while it is typed. */
-const inRow = (id: string) => `${row(id)} :is([data-rename], ${nameInput})`
+const inRow = (id: string) => `${rowOf(id)} :is([data-rename], ${nameInput})`
 
 /**
  * A list that a company manages in the settings: add, rename, reorder, archive
@@ -85,23 +88,8 @@ export function ManagedList({
   // in the note, which is about the person's own changes.
   const [lost, setLost] = useState<string>()
   const [q, setQ] = useState('')
-  const root = useRef<HTMLDivElement>(null)
-  // What gets the focus after a change: the first of these that is there, or
-  // else what stands at the end of the list.
-  const [focus, setFocus] = useState<string[]>([])
-  useEffect(() => {
-    if (focus.length === 0) return
-    for (const selector of [...focus, addButton, nameInput]) {
-      const found = root.current?.querySelector<HTMLElement>(selector)
-      if (found) return found.focus()
-    }
-  }, [focus])
-  /** The query announces new data in a timeout, so wait until the page has it. */
-  const dataShown = () => new Promise((resolve) => setTimeout(resolve))
-  const focusOn = async (...next: string[]) => {
-    await dataShown()
-    setFocus(next)
-  }
+  // After a change, or else what stands at the end of the list.
+  const { root, setFocus, focusOn } = useListFocus(addButton, nameInput)
   // The item that the note is about.
   const changed = useRef('')
 
@@ -185,10 +173,7 @@ export function ManagedList({
 
   const move = (id: string, by: 1 | -1) => async () => {
     await saveOrder(moved(ids, ids.indexOf(id), by), id)
-    // The button for the same direction, unless this is now the first or last.
-    const button = (at: number) =>
-      `${row(id)} [data-move] button:nth-of-type(${at}):enabled`
-    void focusOn(...(by < 0 ? [button(1), button(2)] : [button(2), button(1)]))
+    void focusOn(...movedButton(id, by))
   }
 
   const actions = (item: ManagedItem) => {
@@ -272,7 +257,7 @@ export function ManagedList({
   /** What every row shows, after the buttons to move it. */
   const content = (item: ManagedItem) => {
     const { id, name } = item
-    const close = () => stop(`${row(id)} [data-rename]`)
+    const close = () => stop(`${rowOf(id)} [data-rename]`)
     async function save() {
       const next = checkName(nameOf(id))
       if (!next || changes.busy) return

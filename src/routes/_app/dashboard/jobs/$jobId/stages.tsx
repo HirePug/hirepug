@@ -1,5 +1,6 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
 import { useListChanges } from '#/components/sortable-row.tsx'
 import { StageList } from '#/components/stage-list.tsx'
 import {
@@ -11,11 +12,14 @@ import {
 } from '#/lib/functions/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/stages')({
+  // The stage to show first, for links from the board.
+  validateSearch: z.object({ stage: z.uuid().optional().catch(undefined) }),
   component: Stages,
 })
 
 function Stages() {
   const { jobId } = Route.useParams()
+  const { stage: highlight } = Route.useSearch()
   const {
     data: { stages },
   } = useSuspenseQuery(jobQuery(jobId))
@@ -28,6 +32,8 @@ function Stages() {
 
   return (
     <StageList
+      key={highlight}
+      highlight={highlight}
       title="Pipeline stages"
       description="The steps people go through for this job. Changes are saved as you make them."
       stages={stages}

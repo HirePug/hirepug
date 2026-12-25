@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { DownIcon, DragIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
@@ -61,6 +61,45 @@ export function MoveButtons({
       )}
     </div>
   )
+}
+
+/** Finds a row by its `data-item`. */
+export const rowOf = (id: string) => `[data-item="${CSS.escape(id)}"]`
+
+/**
+ * Where the focus goes after `MoveButtons` in a `data-move` moved a row: the
+ * button for the same direction, unless the row is now the first or last.
+ */
+export const movedButton = (id: string, by: 1 | -1) =>
+  (by < 0 ? [1, 2] : [2, 1]).map(
+    (at) => `${rowOf(id)} [data-move] button:nth-of-type(${at}):enabled`,
+  )
+
+/** The query announces new data in a timeout, so wait until the page has it. */
+export const dataShown = () => new Promise((resolve) => setTimeout(resolve))
+
+/**
+ * Moves the focus after a change to a list in `root`: to the first of the
+ * selectors that is there, or else of `fallback`.
+ */
+export function useListFocus(...fallback: string[]) {
+  const root = useRef<HTMLDivElement>(null)
+  const [focus, setFocus] = useState<string[]>([])
+  useEffect(() => {
+    if (focus.length === 0) return
+    for (const selector of [...focus, ...fallback]) {
+      const found = root.current?.querySelector<HTMLElement>(selector)
+      if (found) return found.focus()
+    }
+  }, [focus])
+  return {
+    root,
+    setFocus,
+    focusOn: async (...next: string[]) => {
+      await dataShown()
+      setFocus(next)
+    },
+  }
 }
 
 type Drag = {

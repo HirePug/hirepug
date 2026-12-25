@@ -1,8 +1,18 @@
-import { useState } from 'react'
+import { useRouter } from '@tanstack/react-router'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
-import { ListNote, MoveButtons, moved } from '#/components/sortable-row.tsx'
+import {
+  DragHandle,
+  ListNote,
+  MoveButtons,
+  moved,
+  movedButton,
+  rowOf,
+  useListFocus,
+  useRowDrag,
+} from '#/components/sortable-row.tsx'
 import type { useListChanges } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -33,7 +43,8 @@ type Mode = { kind: 'add' } | { kind: 'rename' | 'delete'; id: string }
 export function StageList({
   title,
   description,
-  stages,
+  stages: saved,
+  highlight,
   moreIdeas = [],
   changes,
   onAdd,
@@ -44,6 +55,8 @@ export function StageList({
   title: string
   description: string
   stages: Stage[]
+  /** The id of the stage to show first, if it still exists. */
+  highlight?: string
   moreIdeas?: string[]
   changes: ReturnType<typeof useListChanges>
   onAdd: (name: string) => Change
@@ -51,6 +64,38 @@ export function StageList({
   onReorder: (ids: string[]) => Change
   onDelete: (stage: Stage, moveTo?: string) => Change
 }) {
+  const router = useRouter()
+  const { root, focusOn } = useListFocus()
+  const [highlighted, setHighlighted] = useState(highlight)
+  useLayoutEffect(() => {
+    if (!highlight) return
+    const show = () => {
+      const found = root.current?.querySelector(rowOf(highlight))
+      found?.scrollIntoView({ block: 'center' })
+      found
+        ?.querySelector<HTMLElement>('[data-rename]')
+        ?.focus({ preventScroll: true })
+    }
+    show()
+    // Again after the router has scrolled a new page to the top.
+    const stop = router.subscribe('onRendered', () => {
+      stop()
+      show()
+    })
+    return stop
+  }, [highlight, root, router])
+
+  // The first and the last stage stay in place.
+  const ids = saved.slice(1, -1).map((stage) => stage.id)
+  const drag = useRowDrag(ids, saveOrder)
+  const stages = [
+    saved[0]!,
+    ...drag.order.flatMap((id) => saved.find((stage) => stage.id === id) ?? []),
+    saved.at(-1)!,
+  ]
+  // The stage that was moved last, while that can be undone.
+  const movedStage = useRef<string>(undefined)
+
   const [chosen, setMode] = useState<Mode>()
   // Someone else may have deleted the stage meanwhile.
   const mode =
@@ -65,6 +110,7 @@ export function StageList({
   const start = (next: Mode | undefined, text = '') => {
     setMode(next)
     setDraft(text)
+    setHighlighted(undefined)
     changes.say()
   }
   const cancel = () => start(undefined)
@@ -91,15 +137,28 @@ export function StageList({
     if (event.key === 'Escape') cancel()
   }
 
-  const run = ({ save, undo }: Change, text: string) =>
-    changes.run(save, text, undo)
+  const run = ({ save, undo }: Change, text: string, movedId?: string) => {
+    movedStage.current = movedId
+    setHighlighted(undefined)
+    return changes.run(save, text, undo)
+  }
 
-  const ids = stages.map((stage) => stage.id)
-  const move = (index: number, by: 1 | -1) => () =>
-    run(
-      onReorder(moved(ids, index, by)),
-      `${stages[index]!.name} moved ${by < 0 ? 'up' : 'down'}.`,
+  function saveOrder(next: string[], id: string) {
+    const { name } = saved.find((stage) => stage.id === id)!
+    const up = next.indexOf(id) < ids.indexOf(id)
+    return run(
+      onReorder([saved[0]!.id, ...next, saved.at(-1)!.id]),
+      `${name} moved ${up ? 'up' : 'down'}.`,
+      id,
     )
+  }
+  const move = (id: string, by: 1 | -1) => async () => {
+    await saveOrder(moved(ids, ids.indexOf(id), by), id)
+    // Unless the person went on to something else, such as typing a name.
+    if (document.activeElement?.matches('body, :disabled')) {
+      void focusOn(...movedButton(id, by))
+    }
+  }
 
   async function add() {
     const name = checkName()
@@ -109,7 +168,7 @@ export function StageList({
 
   const adding = mode?.kind === 'add'
   const addRow = (
-    <div className="border-b border-border py-3 sm:pl-[104px]">
+    <div className="border-b border-border py-3 sm:pl-[148px]">
       {adding ? (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -171,7 +230,7 @@ export function StageList({
 
   return (
     // A wrapper, so the section counts as the first and has no line above.
-    <div>
+    <div ref={root}>
       <Section title={title} description={description}>
         <div className="flex flex-col">
           <ol className="border-t-[1.5px] border-foreground">
@@ -206,23 +265,42 @@ export function StageList({
                 if (done) close()
               }
 
+              const { className, ...rest } = drag.row(stage.id)
               return (
-                <li key={stage.id} className="border-b border-border">
+                <li
+                  key={stage.id}
+                  data-item={stage.id}
+                  className={`border-b border-border ${className}`}
+                  {...rest}
+                >
                   {index === last && addRow}
-                  <div className="flex min-h-[68px] flex-wrap items-center gap-x-3 gap-y-1">
-                    <MoveButtons
-                      locked={fixed}
-                      upLabel={`Move ${stage.name} up`}
-                      downLabel={`Move ${stage.name} down`}
-                      onUp={
-                        index > 1 && !changes.busy ? move(index, -1) : undefined
-                      }
-                      onDown={
-                        index < last - 1 && !changes.busy
-                          ? move(index, 1)
-                          : undefined
-                      }
-                    />
+                  <div
+                    className={`flex min-h-[68px] flex-wrap items-center gap-x-3 gap-y-1 ${highlighted === stage.id ? 'bg-cream' : ''}`}
+                  >
+                    {/* As wide without a handle, so the names line up. */}
+                    <div data-move className="flex w-[136px] justify-end">
+                      {!fixed && (
+                        <DragHandle
+                          disabled={changes.busy || ids.length < 2}
+                          {...drag.handle(stage.id)}
+                        />
+                      )}
+                      <MoveButtons
+                        locked={fixed}
+                        upLabel={`Move ${stage.name} up`}
+                        downLabel={`Move ${stage.name} down`}
+                        onUp={
+                          index > 1 && !changes.busy
+                            ? move(stage.id, -1)
+                            : undefined
+                        }
+                        onDown={
+                          index < last - 1 && !changes.busy
+                            ? move(stage.id, 1)
+                            : undefined
+                        }
+                      />
+                    </div>
                     {renaming ? (
                       <div className="flex flex-[1_1_300px] flex-wrap items-center gap-2 py-2">
                         <Input
@@ -251,7 +329,7 @@ export function StageList({
                       </div>
                     ) : (
                       <>
-                        <div className="flex min-w-0 flex-[1_1_200px] items-center gap-3">
+                        <div className="flex min-w-0 flex-[1_1_120px] items-center gap-3">
                           <span
                             aria-hidden
                             className="size-2.5 shrink-0 rounded-full"
@@ -277,6 +355,7 @@ export function StageList({
                         )}
                         <div className="flex gap-2 sm:flex-[0_0_176px]">
                           <Button
+                            data-rename
                             variant="ghost"
                             size="sm"
                             className="px-3.5 text-link"
@@ -315,7 +394,7 @@ export function StageList({
                     )}
                   </div>
                   {removing && (
-                    <div className="mb-3.5 flex flex-wrap items-center gap-3 rounded-[14px] bg-cream px-[18px] py-4 sm:ml-[104px]">
+                    <div className="mb-3.5 flex flex-wrap items-center gap-3 rounded-[14px] bg-cream px-[18px] py-4 sm:ml-[148px]">
                       <label className="flex flex-[1_1_260px] flex-wrap items-center gap-x-3 gap-y-2">
                         <span className="font-semibold">
                           Move {people(applicants)} to
@@ -357,7 +436,11 @@ export function StageList({
           <ListNote
             note={changes.note}
             canUndo={!mode}
-            onUndo={changes.undo}
+            onUndo={async () => {
+              const id = movedStage.current
+              await changes.undo()
+              if (id) void focusOn(`${rowOf(id)} [data-rename]`)
+            }}
             className="mt-4"
           />
         </div>
