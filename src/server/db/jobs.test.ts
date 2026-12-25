@@ -48,7 +48,7 @@ async function apply(orgId: string, jobId: string, stageId: string) {
     jobId,
     stageId,
     candidateId: person!.id,
-    source: 'manual',
+    origin: 'sourced',
   })
 }
 

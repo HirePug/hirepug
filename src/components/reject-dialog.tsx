@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { EmailFields, EmailNotSetUp } from '#/components/email-dialog.tsx'
 import {
   FormError,
-  NativeSelectField,
+  ManagedSelectField,
   SubmitButton,
   TextareaField,
   useForm,
@@ -109,38 +109,20 @@ export function RejectDialog({
 function ReasonField({ error }: { error?: string }) {
   const { data: viewer } = useQuery(viewerQuery)
   const { data, isError } = useQuery(rejectionReasonsQuery)
-  const [chosen, setChosen] = useState<{ id: string; name: string }>()
-  const reasons = data?.filter((reason) => !reason.archived) ?? []
-  // Someone archived or deleted it. It stays chosen, so that nobody is
-  // rejected without a reason by accident.
-  const gone =
-    data && chosen && !reasons.some((reason) => reason.id === chosen.id)
   return (
     <div className="grid justify-items-start gap-1 *:w-full">
-      <NativeSelectField
+      <ManagedSelectField
         label="Reason (optional)"
         name="reasonId"
-        error={
-          gone
-            ? `"${chosen.name}" is no longer in the list. Choose another reason.`
-            : isError && !data
-              ? 'The reasons could not be loaded. You can still reject without one.'
-              : error
+        noun="reason"
+        none="No reason"
+        items={data?.filter((reason) => !reason.archived)}
+        failed={
+          isError &&
+          'The reasons could not be loaded. You can still reject without one.'
         }
-        hint={data || isError ? undefined : 'Loading the reasons…'}
-        value={chosen?.id ?? ''}
-        onChange={(event) =>
-          setChosen(reasons.find((reason) => reason.id === event.target.value))
-        }
-      >
-        <option value="">No reason</option>
-        {gone && <option value={chosen.id}>{chosen.name}</option>}
-        {reasons.map((reason) => (
-          <option key={reason.id} value={reason.id}>
-            {reason.name}
-          </option>
-        ))}
-      </NativeSelectField>
+        error={error}
+      />
       {viewer?.organization?.canManage && (
         <Link
           to="/settings/rejection-reasons"

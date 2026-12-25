@@ -1,6 +1,6 @@
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { applicationSources, applicationStatuses } from '#/lib/application.ts'
+import { applicationStatuses } from '#/lib/application.ts'
 import { csvLine } from '#/server/csv.ts'
 import type { CsvValue } from '#/server/csv.ts'
 import { matchingApplications } from '#/server/db/applications.ts'
@@ -15,8 +15,10 @@ import {
   candidate,
   job,
   rejectionReason,
+  source,
   stage,
 } from '#/server/db/schema.ts'
+import { sourceName } from '#/server/db/sources.ts'
 
 // CSV files, made in pieces so that large ones need little memory. As
 // everywhere, `orgId` comes from the caller's verified membership.
@@ -147,7 +149,7 @@ export async function* exportApplications(
         stage: stage.name,
         status: application.status,
         rejectedReason,
-        source: application.source,
+        source: sourceName,
         appliedAt: application.appliedAt,
         hiredAt: happenedAt(
           'hired',
@@ -160,6 +162,7 @@ export async function* exportApplications(
       .innerJoin(candidate, eq(candidate.id, application.candidateId))
       .innerJoin(stage, eq(stage.id, application.stageId))
       .innerJoin(job, eq(job.id, application.jobId))
+      .leftJoin(source, eq(source.id, application.sourceId))
       .leftJoin(
         rejectionReason,
         eq(rejectionReason.id, application.rejectedReasonId),
@@ -198,7 +201,7 @@ export async function* exportApplications(
           row.stage,
           applicationStatuses[row.status],
           row.rejectedReason,
-          applicationSources[row.source],
+          row.source,
           row.appliedAt,
           row.hiredAt,
           row.rejectedAt,

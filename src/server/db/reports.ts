@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import type { applicationSources } from '#/lib/application.ts'
+import type { ApplicationOrigin, SystemSource } from '#/lib/application.ts'
 import type { ReportRange } from '#/lib/reports.ts'
 import { getDb } from '#/server/db/client.ts'
 
@@ -116,11 +116,25 @@ const funnel = (scope: Scope) =>
   )
 
 const sources = (scope: Scope) =>
-  query<{ source: keyof typeof applicationSources; applications: number }>(sql`
-    select a.source, count(*)::int as applications
-    from application a
+  query<{
+    /** Empty when the team added them without a source. */
+    name: string | null
+    system: SystemSource | null
+    applications: number
+  }>(sql`
+    select s.name, s.system, count(*)::int as applications
+    from application a left join source s on s.id = a.source_id
     where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
-    group by a.source order by count(*) desc, a.source`)
+    group by s.id order by count(*) desc, lower(s.name)`)
+
+async function origins(scope: Scope) {
+  const [row] = await query<Record<ApplicationOrigin, number>>(sql`
+    select count(*) filter (where a.origin = 'applied')::int as applied,
+      count(*) filter (where a.origin = 'sourced')::int as sourced
+    from application a
+    where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}`)
+  return row!
+}
 
 /**
  * Average days that people spent in a stage before they left it: by moving on,
@@ -181,12 +195,21 @@ export async function getReport(
   jobId?: string,
 ) {
   const scope = { ...range, orgId, jobId }
-  const [numbers, overTime, stages, bySource, stageDays] = await Promise.all([
-    headline(scope),
-    applicationsOverTime(scope),
-    funnel(scope),
-    sources(scope),
-    daysInStage(scope),
-  ])
-  return { numbers, overTime, stages, sources: bySource, stageDays }
+  const [numbers, overTime, stages, bySource, byOrigin, stageDays] =
+    await Promise.all([
+      headline(scope),
+      applicationsOverTime(scope),
+      funnel(scope),
+      sources(scope),
+      origins(scope),
+      daysInStage(scope),
+    ])
+  return {
+    numbers,
+    overTime,
+    stages,
+    sources: bySource,
+    origins: byOrigin,
+    stageDays,
+  }
 }

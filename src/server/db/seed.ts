@@ -5,6 +5,7 @@ import { newJob } from '#/components/job-form.tsx'
 import { signInSchema } from '#/lib/schemas.ts'
 import { getDb, getPool } from '#/server/db/client.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
+import { listSources } from '#/server/db/sources.ts'
 import { seedDemo } from '#/server/db/seed-demo.ts'
 import {
   account,
@@ -42,6 +43,10 @@ export async function seedLarge(): Promise<string> {
     .returning({ id: organization.id })
   const organizationId = org!.id
   await db.insert(member).values({ organizationId, userId, role: 'owner' })
+
+  const [page, widget] = (await listSources(organizationId)).filter(
+    (row) => row.system,
+  )
 
   for (let n = 0; n < JOBS; n++) {
     const jobId = await createJob(organizationId, userId, {
@@ -83,7 +88,8 @@ export async function seedLarge(): Promise<string> {
             candidateId: person.id,
             stageId: stage.id,
             status: hired ? 'hired' : i % 3 === 0 ? 'rejected' : 'active',
-            source: i % 4 === 0 ? 'embed' : 'careers_page',
+            origin: 'applied',
+            sourceId: (i % 4 === 0 ? widget! : page!).id,
             appliedAt: new Date(now - ageOf(i)),
           } as const
         }),
@@ -110,7 +116,13 @@ export async function seedLarge(): Promise<string> {
           return { id, name, kind }
         }
         return [
-          entry(0, { type: 'applied', data: { source: row.source } }),
+          entry(0, {
+            type: 'applied',
+            data: {
+              origin: row.origin,
+              source: (row.sourceId === widget!.id ? widget! : page!).name,
+            },
+          }),
           ...Array.from({ length: reached }, (_, step) =>
             entry(step + 1, {
               type: 'moved',

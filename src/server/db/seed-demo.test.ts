@@ -8,6 +8,7 @@ import { getAuth } from '#/server/auth.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, user } from '#/server/db/schema.ts'
+import { listSources } from '#/server/db/sources.ts'
 import { seedDemo } from '#/server/db/seed-demo.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -61,6 +62,28 @@ it('starts with the default rejection reasons, and uses them', async () => {
   const reasons = await listReasons(orgId)
   expect(reasons.map((row) => row.name)).toEqual([...defaultRejectionReasons])
   expect(reasons.some((row) => row.inUse > 0)).toBe(true)
+})
+
+it('starts with the default sources, and uses them', async () => {
+  const sources = await listSources(orgId)
+  expect(sources.map((row) => row.name)).toEqual([
+    'Careers page',
+    'Event',
+    'GitHub',
+    'Indeed',
+    'LinkedIn',
+    'Referral',
+    'Widget',
+  ])
+  // Only people from the pages applied by themselves.
+  expect(
+    await count(sql`select count(*) n from application a
+      left join source s on s.id = a.source_id
+      where (a.origin = 'applied') <> (s.system is not null)`),
+  ).toBe(0)
+  expect(
+    await count(sql`select count(distinct source_id) n from application`),
+  ).toBeGreaterThan(3)
 })
 
 it('signs in with the chosen password, and refuses to run twice', async () => {

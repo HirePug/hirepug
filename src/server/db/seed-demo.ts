@@ -1,7 +1,8 @@
 import { hashPassword } from 'better-auth/crypto'
 import { eq } from 'drizzle-orm'
 import { newJob } from '#/components/job-form.tsx'
-import type { ActivityData, applicationSources } from '#/lib/application.ts'
+import { ADDED_BY_TEAM } from '#/lib/application.ts'
+import type { ActivityData } from '#/lib/application.ts'
 import { fillTemplate, firstName } from '#/lib/email-templates.ts'
 import type { questionTypes } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
@@ -10,6 +11,7 @@ import { listTemplates } from '#/server/db/emails.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
 import { isSlugTaken } from '#/server/db/organizations.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
+import { listSources } from '#/server/db/sources.ts'
 import {
   account,
   activity,
@@ -428,6 +430,7 @@ export async function seedDemo(login: { email: string; password: string }) {
     team.push(id)
   }
   const reasons = await listReasons(orgId)
+  const sources = await listSources(orgId)
   const templates = await listTemplates(orgId)
   const template = (kind: string) => templates.find((t) => t.kind === kind)!
 
@@ -518,17 +521,21 @@ export async function seedDemo(login: { email: string; password: string }) {
       // More people apply soon after a job is published.
       const age = spec.age - (spec.age - endedAt) * r.next() ** 1.6
       const appliedAt = new Date(now - age * DAY)
-      const source: keyof typeof applicationSources = r.pick([
-        'careers_page',
-        'careers_page',
-        'careers_page',
-        'careers_page',
-        'embed',
-        'embed',
-        'manual',
-        'referral',
+      const sourceName = r.pick([
+        'Careers page',
+        'Careers page',
+        'Careers page',
+        'Careers page',
+        'Careers page',
+        'Widget',
+        'Widget',
+        'LinkedIn',
+        'Referral',
+        ADDED_BY_TEAM,
       ])
-      const byTeam = source === 'manual' || source === 'referral'
+      const source = sources.find((row) => row.name === sourceName)
+      const byTeam = !source?.system
+      const origin = byTeam ? 'sourced' : 'applied'
       const addedBy = byTeam ? r.pick(team) : null
 
       // How far they got, and how it ended.
@@ -590,7 +597,7 @@ export async function seedDemo(login: { email: string; password: string }) {
           createdAt: at(step),
         })
 
-      record(0, 'applied', { source }, addedBy)
+      record(0, 'applied', { origin, source: sourceName }, addedBy)
       const snapshot = (index: number) => {
         const { id, name, kind } = stages[index]!
         return { id, name, kind }
@@ -620,7 +627,8 @@ export async function seedDemo(login: { email: string; password: string }) {
         stageId: stage.id,
         status: ending,
         rejectedReasonId: reason?.id,
-        source,
+        origin,
+        sourceId: source?.id,
         resumeFileId: resume?.id,
         coverLetter: r.chance(0.4) ? COVER_LETTER : null,
         consentGivenAt: byTeam ? null : appliedAt,

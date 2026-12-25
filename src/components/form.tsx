@@ -176,6 +176,64 @@ export function NativeSelectField({
   )
 }
 
+/**
+ * A menu of a list that teammates can change while it is open. The first choice
+ * is none of them, which also works while the list is not there.
+ */
+export function ManagedSelectField({
+  items,
+  noun,
+  none,
+  failed,
+  error,
+  hint,
+  ...select
+}: FieldProps & {
+  /** Undefined until the list is there. */
+  items?: { id: string; name: string }[]
+  /** What one of them is called, such as "reason". */
+  noun: string
+  none: string
+  /** Says that the list could not be loaded, if so. */
+  failed?: string | false
+}) {
+  const [chosen, setChosen] = useState<{ id: string; name: string }>()
+  // Someone removed it. It stays chosen, so that nothing is saved without it by
+  // accident.
+  const gone = items && chosen && !items.some((item) => item.id === chosen.id)
+  return (
+    <NativeSelectField
+      {...select}
+      error={
+        gone
+          ? `"${chosen.name}" is no longer in the list. Choose another ${noun}.`
+          : (!items && failed) || error
+      }
+      hint={
+        items || failed ? (
+          hint
+        ) : (
+          <>
+            Loading the {noun}s… {hint}
+          </>
+        )
+      }
+      value={chosen?.id ?? ''}
+      onChange={(event) =>
+        setChosen(items?.find((item) => item.id === event.target.value))
+      }
+    >
+      <option value="">{none}</option>
+      {gone && <option value={chosen.id}>{chosen.name}</option>}
+      {items?.map((item) => (
+        <option key={item.id} value={item.id}>
+          {item.name}
+        </option>
+      ))}
+    </NativeSelectField>
+  )
+}
+
 export function SelectField<T extends string>({
   label,
   name,

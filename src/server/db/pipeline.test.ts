@@ -54,7 +54,7 @@ const apply = (name: string, job = jobId, actorId?: string) =>
     phone: null,
     linkedinUrl: null,
     coverLetter: null,
-    source: actorId ? 'referral' : 'careers_page',
+    source: actorId ? {} : 'careers_page',
     consentGivenAt: actorId ? null : new Date(),
     actorId,
     resume: null,
@@ -205,7 +205,11 @@ it('filters applications by name, email, stage, status and job', async () => {
 it('records who added a candidate, and refuses the same person twice', async () => {
   const id = await apply('Grace', jobId, ada)
   expect((await find(id)).timeline).toMatchObject([
-    { type: 'applied', actor: 'Ada', data: { source: 'referral' } },
+    {
+      type: 'applied',
+      actor: 'Ada',
+      data: { origin: 'sourced', source: 'Added by the team' },
+    },
   ])
   await expect(apply('Grace', jobId, ada)).rejects.toThrow(
     'This candidate has already applied',
@@ -223,7 +227,7 @@ it('keeps what the team enters about a returning candidate', async () => {
         phone: '111',
         linkedinUrl: null,
         coverLetter: null,
-        source: 'manual',
+        source: {},
         consentGivenAt: null,
         resume: null,
         answers: [],

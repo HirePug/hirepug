@@ -4,6 +4,7 @@ import { PgBoss } from 'pg-boss'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import * as applications from '#/server/db/applications.ts'
+import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
@@ -15,6 +16,7 @@ import {
   organization,
   user,
 } from '#/server/db/schema.ts'
+import { listSources } from '#/server/db/sources.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import {
   createEmailQueue,
@@ -62,7 +64,7 @@ async function createOrg(name: string) {
 
 const apply = (
   fullName: string,
-  source: 'careers_page' | 'manual' = 'careers_page',
+  source: NewApplication['source'] = 'careers_page',
 ) =>
   applications.createApplication(orgA, jobId, {
     fullName,
@@ -275,19 +277,24 @@ describe('daily email', () => {
     await emails.saveNotificationSetting(orgA, bob, 'daily')
     await apply('Grace Hopper')
     await apply('Alan Turing')
-    await apply('Added Byhand', 'manual')
+    await apply('Added Byhand', {})
+    const all = await listSources(orgA)
+    const event = all.find((row) => row.name === 'Event')
+    await apply('Eve Added', event)
+    await apply('Wendy Widget', 'embed')
     // Saving the same choice again must not skip the ones waiting.
     await emails.saveNotificationSetting(orgA, bob, 'daily')
 
     await Promise.all([emails.sendDailyEmails(), emails.sendDailyEmails()])
     expect(queued()).toMatchObject([
-      { to: 'bob@x.com', subject: '2 new applications at Acme' },
+      { to: 'bob@x.com', subject: '3 new applications at Acme' },
     ])
     expect(queued()[0]!.text).toContain('Grace Hopper, Cook\nAlan Turing, Cook')
-    expect(queued()[0]!.text).not.toContain('Early')
+    expect(queued()[0]!.text).toContain('Wendy Widget, Cook')
+    expect(queued()[0]!.text).not.toMatch(/Early|Added/)
     // The record outlives the candidates, so it must not name them.
     const [record] = await getDb().select().from(emailMessage)
-    expect(record!.body).toBe('2 new applications')
+    expect(record!.body).toBe('3 new applications')
 
     await emails.sendDailyEmails()
     expect(queue).toHaveBeenCalledTimes(1)

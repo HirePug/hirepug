@@ -195,9 +195,10 @@ const fromForm =
 export const addCandidate = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(fromForm(addCandidateSchema.extend({ jobId: id })))
-  .handler(async ({ data: { jobId, resume, ...input }, context }) =>
+  .handler(async ({ data: { jobId, resume, sourceId, ...input }, context }) =>
     saveApplication(context.orgId, jobId, {
       ...input,
+      source: { id: sourceId || undefined },
       resume: await readResume(resume),
       coverLetter: null,
       consentGivenAt: null,

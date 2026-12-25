@@ -1,4 +1,4 @@
-import { ratings } from '#/lib/application.ts'
+import { arrival, ratings } from '#/lib/application.ts'
 import type { Rating } from '#/lib/application.ts'
 import {
   findApplication,
@@ -72,6 +72,7 @@ export async function exportCandidate(
         actor,
         type,
         ...data,
+        ...(type === 'applied' && arrival(data)),
         from: data.from?.name,
         to: data.to?.name,
         createdAt,

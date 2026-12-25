@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
@@ -6,7 +6,7 @@ import { acceptedFiles } from '#/components/application-form.tsx'
 import {
   Field,
   FormError,
-  NativeSelectField,
+  ManagedSelectField,
   SubmitButton,
   useForm,
 } from '#/components/form.tsx'
@@ -21,12 +21,13 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import {
+  ADDED_BY_TEAM,
   addCandidateSchema,
-  applicationSources,
   candidateSchema,
 } from '#/lib/application.ts'
 import { addCandidate, updateCandidate } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { sourcesQuery } from '#/lib/functions/sources.ts'
 
 type Details = {
   fullName: string
@@ -77,12 +78,18 @@ export function AddCandidateDialog({
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const { data: sources, isError } = useQuery(sourcesQuery)
   const { form, errors, formError, pending } = useForm(
     addCandidateSchema,
     async (_, raw) => {
       raw.set('jobId', jobId)
-      const applicationId = await addCandidate({ data: raw })
-      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      const reload = () => queryClient.invalidateQueries({ queryKey: jobsKey })
+      const applicationId = await addCandidate({ data: raw }).catch((error) => {
+        // The source may be gone. The message does not wait for the new list.
+        void reload()
+        throw error
+      })
+      await reload()
       toast.success('Candidate added')
       onClose()
       await navigate({
@@ -114,17 +121,20 @@ export function AddCandidateDialog({
             hint="PDF, DOC or DOCX, up to 10 MB."
             error={errors.resume}
           />
-          <NativeSelectField
+          <ManagedSelectField
             label="Source"
-            name="source"
+            name="sourceId"
+            noun="source"
+            none={ADDED_BY_TEAM}
+            // The others are for people who applied there themselves.
+            items={sources?.filter((source) => !source.system)}
+            failed={
+              isError &&
+              `The sources could not be loaded. You can still choose "${ADDED_BY_TEAM}".`
+            }
             hint="The candidate does not get an email."
-          >
-            {(['manual', 'referral'] as const).map((source) => (
-              <option key={source} value={source}>
-                {applicationSources[source]}
-              </option>
-            ))}
-          </NativeSelectField>
+            error={errors.sourceId}
+          />
           <FormError>{formError}</FormError>
           <DialogFooter>
             <DialogClose asChild>
