@@ -14,16 +14,20 @@ import { viewerQuery } from '#/lib/functions/session.ts'
 export function ExportMenu({
   filter: { q, stage, status },
   jobId,
+  tab,
   label = 'Export CSV',
 }: {
   filter: ApplicationFilter
   jobId?: string
+  /** Of the job's table. */
+  tab?: string
   label?: string
 }) {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   if (!viewer?.organization?.canManage) return null
   const filters = new URLSearchParams({ q, stage, status })
   if (jobId) filters.set('job', jobId)
+  if (tab) filters.set('tab', tab)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

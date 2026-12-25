@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import {
   ArrowRight,
@@ -6,16 +6,19 @@ import {
   CalendarClock,
   CalendarPlus,
   CalendarX,
+  Check,
+  ChevronDown,
   CircleX,
   LogOut,
   Mail,
   NotebookPen,
   Star,
+  Tag,
   Undo2,
   UserPlus,
 } from 'lucide-react'
 import { Tabs } from 'radix-ui'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
@@ -33,6 +36,12 @@ import { LocalTime, formatDate } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '#/components/ui/dropdown-menu.tsx'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -49,6 +58,7 @@ import type {
   ApplicationDetails,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 
 export const Route = createFileRoute(
   '/_app/dashboard/applications/$applicationId',
@@ -125,6 +135,14 @@ function Header({ application }: { application: ApplicationDetails }) {
     change({ action: 'move', stageId: stage.id }, `Moved to ${stage.name}`)
   const hired = stages.find((stage) => stage.kind === 'hired')
 
+  // The button that brings someone back goes away, and the focus with it.
+  const stageMenu = useRef<HTMLButtonElement>(null)
+  const requalified = useRef(false)
+  useEffect(() => {
+    if (requalified.current && open) stageMenu.current?.focus()
+    requalified.current = false
+  }, [open])
+
   return (
     <>
       <PersonHeader
@@ -142,19 +160,24 @@ function Header({ application }: { application: ApplicationDetails }) {
           </div>
         }
         candidateId={candidate.id}
-        name={candidate.fullName}
+        name={
+          status === 'rejected' ? (
+            <s>{candidate.fullName}</s>
+          ) : (
+            candidate.fullName
+          )
+        }
         meta={
           <>
             {!open && current && (
-              <span className="flex items-center gap-2 text-foreground">
+              <span className="flex min-w-0 items-center gap-2 text-foreground">
                 <StageDot kind={current.kind} position={at} />
-                Was in {current.name}
+                <span className="min-w-0 wrap-anywhere">
+                  Was in {current.name}
+                </span>
               </span>
             )}
-            <StatusBadge status={status} />
-            {application.rejectedReason && (
-              <span>{application.rejectedReason}</span>
-            )}
+            {status !== 'rejected' && <StatusBadge status={status} />}
             <span>
               Applied {formatDate(application.appliedAt)}, {application.source}
             </span>
@@ -171,6 +194,7 @@ function Header({ application }: { application: ApplicationDetails }) {
                 }}
               >
                 <SelectTrigger
+                  ref={stageMenu}
                   aria-label="Stage"
                   className="min-w-44 rounded-full font-semibold"
                 >
@@ -214,18 +238,40 @@ function Header({ application }: { application: ApplicationDetails }) {
                 )}
               </>
             ) : (
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  change({ action: 'restore' }, 'Back in the pipeline')
-                }
-              >
-                {status === 'rejected' ? 'Undo rejection' : 'Undo withdrawal'}
-              </Button>
+              status === 'withdrawn' && (
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    change({ action: 'restore' }, 'Back in the pipeline')
+                  }
+                >
+                  Undo withdrawal
+                </Button>
+              )
             )}
           </>
         }
       />
+      {status === 'rejected' && (
+        <RejectionBanner
+          rejection={application.rejection}
+          busy={busy}
+          onReason={(reasonId) =>
+            change(
+              { action: 'change_reason', reasonId },
+              reasonId ? 'Reason saved' : 'Reason removed',
+            )
+          }
+          onRequalify={async () => {
+            requalified.current = true
+            const worked = await change(
+              { action: 'restore' },
+              'Back in the pipeline',
+            )
+            if (!worked) requalified.current = false
+          }}
+        />
+      )}
       {emailing && (
         <EmailDialog
           application={application}
@@ -240,6 +286,104 @@ function Header({ application }: { application: ApplicationDetails }) {
         />
       )}
     </>
+  )
+}
+
+/** Says that someone was rejected and why, with a way to change either. */
+function RejectionBanner({
+  rejection: { reasonId, reason, details },
+  busy,
+  onReason,
+  onRequalify,
+}: {
+  rejection: ApplicationDetails['rejection']
+  busy: boolean
+  /** Empty for no reason. */
+  onReason: (reasonId: string) => void
+  onRequalify: () => void
+}) {
+  const { data: reasons, isError } = useQuery(rejectionReasonsQuery)
+  const [choosing, setChoosing] = useState(false)
+  const choices = [
+    { id: '', name: 'No reason' },
+    ...(reasons?.filter((row) => !row.archived) ?? []),
+  ]
+  // Not disabled while saving, which would lose the focus.
+  const whileBusy =
+    'transition aria-disabled:opacity-50 aria-disabled:delay-300'
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl bg-[#E9EDF1] px-5 py-3.5">
+      <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-3.5 gap-y-2">
+        <strong className="text-lg font-bold">Rejected</strong>
+        <DropdownMenu
+          modal={false}
+          open={choosing}
+          onOpenChange={(next) => setChoosing(next && !busy)}
+        >
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={reason ? `Rejection reason: ${reason}` : undefined}
+              aria-disabled={busy}
+              className={`h-auto min-h-11 max-w-full shrink rounded-3xl py-1.5 text-left whitespace-normal ${whileBusy}`}
+            >
+              <span className="min-w-0 wrap-anywhere">
+                {reason ?? 'Add reason'}
+              </span>
+              <ChevronDown aria-hidden className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            collisionPadding={8}
+            className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+          >
+            {choices.map(({ id, name }) => {
+              const current = id === (reasonId ?? '')
+              return (
+                <DropdownMenuItem
+                  key={id}
+                  onSelect={() => {
+                    if (!current) onReason(id)
+                  }}
+                >
+                  <span className="min-w-0 wrap-anywhere">{name}</span>
+                  {current && (
+                    <Check className="ml-auto" aria-label="Current" />
+                  )}
+                </DropdownMenuItem>
+              )
+            })}
+            {!reasons && (
+              <DropdownMenuItem
+                disabled
+                className="data-[disabled]:opacity-100"
+              >
+                {isError
+                  ? 'The reasons could not be loaded.'
+                  : 'Loading the reasons…'}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {details && (
+          <p className="min-w-0 leading-normal wrap-anywhere whitespace-pre-line">
+            {details}
+          </p>
+        )}
+      </div>
+      <Button
+        size="sm"
+        aria-disabled={busy}
+        className={whileBusy}
+        onClick={() => {
+          if (!busy) onRequalify()
+        }}
+      >
+        Re-qualify
+      </Button>
+    </div>
   )
 }
 
@@ -365,6 +509,7 @@ const activityIcons = {
   rejected: CircleX,
   withdrawn: LogOut,
   restored: Undo2,
+  reason_changed: Tag,
   note_added: NotebookPen,
   evaluated: Star,
   interview_scheduled: CalendarPlus,
@@ -456,6 +601,10 @@ function describe(
       return `${who} marked the application as withdrawn`
     case 'restored':
       return `${who} put ${candidate} back in the pipeline`
+    case 'reason_changed':
+      return data.reason
+        ? `${who} set the rejection reason to ${data.reason}`
+        : `${who} removed the rejection reason`
     case 'note_added':
       return `${who} added a note`
     case 'evaluated':

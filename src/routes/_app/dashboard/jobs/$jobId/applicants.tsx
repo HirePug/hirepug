@@ -1,12 +1,18 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  stripSearchParams,
+  useRouterState,
+} from '@tanstack/react-router'
+import { cn } from 'cn'
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import { CopyButton } from '#/components/actions.tsx'
 import { ApplicationTable } from '#/components/application-table.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
-import { EmptyState } from '#/components/page.tsx'
+import { EmptyState, Tabs, tabLink } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import { PipelineBoard } from '#/components/pipeline-board.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -17,7 +23,10 @@ import {
 } from '#/components/stage-change.tsx'
 import type { StageChange, StageChanges } from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { applicationFilterSchema } from '#/lib/application.ts'
+import {
+  applicationFilterSchema,
+  applicationTabSchema,
+} from '#/lib/application.ts'
 import {
   applicationsQuery,
   pipelineQuery,
@@ -27,7 +36,8 @@ import { keysOf } from '#/lib/jobs.ts'
 import { boardOrders, sortCards } from '#/lib/pipeline.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
-  validateSearch: applicationFilterSchema.extend({
+  validateSearch: applicationFilterSchema.pick({ q: true, page: true }).extend({
+    tab: applicationTabSchema.default('active').catch('active'),
     view: z.enum(['board', 'table']).default('board').catch('board'),
     order: z.enum(keysOf(boardOrders)).default('wait').catch('wait'),
   }),
@@ -35,8 +45,7 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     middlewares: [
       stripSearchParams({
         q: '',
-        stage: '',
-        status: '',
+        tab: 'active',
         page: 1,
         view: 'board',
         order: 'wait',
@@ -47,18 +56,43 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
   loader: async ({
     context: { queryClient },
     params: { jobId },
-    deps: { view, ...filter },
+    deps: { view, ...search },
   }) => {
     if (view === 'board') {
       await queryClient.ensureQueryData(pipelineQuery(jobId))
     } else {
-      await queryClient.ensureQueryData(
-        applicationsQuery({ ...filter, jobId, withIds: true }),
-      )
+      const { stages } = await queryClient.ensureQueryData(jobQuery(jobId))
+      await queryClient.ensureQueryData(tableQuery(jobId, stages, search))
     }
   },
+  // The search box, the tabs and their focus stay while other rows load.
+  pendingMs: Infinity,
   component: Applicants,
 })
+
+/** The people in the chosen tab, or in process if its stage is gone. */
+function tableQuery(
+  jobId: string,
+  stages: { id: string }[],
+  { q, page, tab }: { q: string; page: number; tab: string },
+) {
+  return applicationsQuery({
+    q,
+    page,
+    stage: '',
+    status: '',
+    tab: shownTab(tab, stages),
+    jobId,
+    withIds: true,
+  })
+}
+
+const shownTab = (tab: string, stages: { id: string }[]) =>
+  tab === 'rejected' ||
+  tab === 'withdrawn' ||
+  stages.some((stage) => stage.id === tab)
+    ? tab
+    : 'active'
 
 const views = [
   { value: 'board', label: 'Board' },
@@ -254,35 +288,67 @@ function Board({ onChange }: { onChange: (change: StageChange) => void }) {
 
 function ApplicantTable({ moves }: { moves: StageChanges }) {
   const { jobId } = Route.useParams()
-  const { view, order, ...filter } = Route.useSearch()
+  const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const { data: result, isFetching } = useQuery(
-    applicationsQuery({ ...filter, jobId, withIds: true }),
+    tableQuery(jobId, job.stages, search),
   )
+  const tab = shownTab(search.tab, job.stages)
+  // Where the browser is going, to mark a tab before its rows are there.
+  const next = useRouterState({
+    select: ({ location: { pathname, search: to } }) =>
+      pathname.endsWith('/applicants') ? (to.tab ?? 'active') : undefined,
+  })
+  const marked = shownTab(next ?? search.tab, job.stages)
+  if (!result) return null
   return (
-    result && (
-      <>
-        <ApplicationTable
-          filter={filter}
-          onFilter={(changes) =>
-            navigate({
-              search: (previous) => ({ ...previous, ...changes }),
-              replace: 'q' in changes,
-            })
-          }
-          result={result}
-          stageNames={[...new Set(job.stages.map((stage) => stage.name))]}
-          jobStages={job.stages}
-          jobId={jobId}
-          changes={moves}
-        />
-        <TableChangeNote
-          changes={moves}
-          rows={result.rows}
-          loading={isFetching}
-        />
-      </>
-    )
+    <>
+      <Tabs label="Candidates by stage">
+        {[
+          { id: 'active', name: 'In process' },
+          ...job.stages,
+          { id: 'rejected', name: 'Rejected' },
+          { id: 'withdrawn', name: 'Withdrawn' },
+        ].map(({ id, name }) => (
+          <Link
+            key={id}
+            from={Route.fullPath}
+            search={(previous) => ({ ...previous, tab: id, page: 1 })}
+            resetScroll={false}
+            // The router compares the whole address, also the page.
+            activeOptions={{ exact: true }}
+            aria-current={id === marked ? 'page' : undefined}
+            className={cn(
+              tabLink.className,
+              'gap-1.5 focus-visible:-outline-offset-3',
+              id === marked && tabLink.activeProps.className,
+            )}
+          >
+            {name}{' '}
+            <span>{(result.tabCounts?.[id] ?? 0).toLocaleString('en-US')}</span>
+          </Link>
+        ))}
+      </Tabs>
+      <ApplicationTable
+        filter={{ q: search.q, page: search.page, stage: '', status: '' }}
+        tab={tab}
+        onFilter={({ q = search.q, page = search.page }) =>
+          navigate({
+            search: (previous) => ({ ...previous, q, page }),
+            replace: q !== search.q,
+          })
+        }
+        result={result}
+        stages={job.stages}
+        jobId={jobId}
+        changes={moves}
+      />
+      <TableChangeNote
+        changes={moves}
+        rows={result.rows}
+        loading={isFetching}
+      />
+    </>
   )
 }

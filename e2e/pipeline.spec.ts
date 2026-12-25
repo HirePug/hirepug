@@ -107,6 +107,7 @@ test('the team moves candidates on the board and in the table', async ({
     .getByRole('button', { name: 'Reject', exact: true })
     .click()
   await expect(page.getByText('2 candidates rejected')).toBeVisible()
+  await page.getByRole('link', { name: 'Rejected 2' }).click()
   await expect(page.getByRole('cell', { name: 'Rejected' })).toHaveCount(2)
   await view('Board').click()
   await expect(column(page, 'Applied 0')).toContainText(
@@ -169,7 +170,7 @@ test('a rejected candidate is found again, and can come back', async ({
     page.getByRole('link', { name: 'wheat.example' }),
   ).toHaveAttribute('href', 'https://wheat.example')
   await page.getByRole('link', { name: 'Baker' }).click()
-  await page.getByRole('button', { name: 'Undo rejection' }).click()
+  await page.getByRole('button', { name: 'Re-qualify' }).click()
   await expect(page.getByRole('button', { name: 'Mark hired' })).toBeVisible()
   await expect(
     page.getByText('Owner put Wanda Wheat back in the pipeline'),

@@ -17,7 +17,7 @@ export function PersonHeader({
   /** A link back, with `backLinkClass`. */
   back: ReactNode
   candidateId: string
-  name: string
+  name: ReactNode
   meta?: ReactNode
   actions?: ReactNode
 }) {

@@ -100,8 +100,9 @@ test('a new reason is used, counted, archived and restored', async ({
   await expect(page.getByLabel('Details')).toHaveValue('Asked twice')
   await reject.click()
   await expect(
-    page.getByText('No work permit: Asked twice', { exact: true }),
+    page.getByRole('button', { name: 'Rejection reason: No work permit' }),
   ).toBeVisible()
+  await expect(page.getByText('Asked twice', { exact: true })).toBeVisible()
 
   // The other tab still thinks that nobody has this reason.
   await row(settings, 'No work permit')
@@ -122,13 +123,13 @@ test('a new reason is used, counted, archived and restored', async ({
   await expect(note(settings)).toContainText('is now called Visa.')
   await page.reload()
   await expect(
-    page.getByText('Visa: Asked twice', { exact: true }),
+    page.getByRole('button', { name: 'Rejection reason: Visa' }),
   ).toBeVisible()
   await expect(
     page.getByText('rejected Rosa Rye: No work permit: Asked twice'),
   ).toBeVisible()
 
-  await page.getByRole('button', { name: 'Undo rejection' }).click()
+  await page.getByRole('button', { name: 'Re-qualify' }).click()
   await expect(page.getByRole('button', { name: 'Reject…' })).toBeVisible()
   await settings.reload()
   await expect(row(settings, 'Visa')).toContainText('In use: 0')
@@ -356,7 +357,6 @@ test('rejecting works without any reasons, also in bulk', async ({ page }) => {
     .getByRole('group', { name: 'View' })
     .getByRole('button', { name: 'Table' })
     .click()
-  await page.getByLabel('Status').selectOption('Active')
   await expect(page.getByRole('row', { name: 'Rosa Rye' })).toHaveCount(0)
   await page.getByRole('checkbox', { name: 'Select all on this page' }).check()
   await page.getByRole('button', { name: 'Reject…' }).click()

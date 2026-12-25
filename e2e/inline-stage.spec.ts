@@ -11,6 +11,11 @@ import {
 const row = (page: Page, name: string) => page.getByRole('row', { name })
 const menu = (page: Page, name: string) =>
   page.getByRole('button', { name: `stage of ${name}` })
+/** A tab of a job's table. */
+const tab = (page: Page, name: string) =>
+  page
+    .getByRole('navigation', { name: 'Candidates by stage' })
+    .getByRole('link', { name })
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
 
 /** Opens the menu once React is ready. */
@@ -49,6 +54,7 @@ test('moves and undoes in both tables', async ({ page }) => {
   await setStatus(board, 'Dee Four', 'withdrawn')
 
   for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+    const inJob = table.startsWith(board)
     await page.goto(table)
     await choose(page, 'Ann One', 'Interview')
     await expect(menu(page, 'Ann One')).toHaveText('Interview')
@@ -67,9 +73,15 @@ test('moves and undoes in both tables', async ({ page }) => {
     await choose(page, 'Ben Two', 'Hired')
     await expect(page.getByText('Ben Two moved to Hired')).toBeVisible()
     await expect(page.getByText('is hired!')).toHaveCount(0)
-    await expect(
-      row(page, 'Ben Two').getByRole('cell', { name: 'Hired' }),
-    ).toContainText('HiredHired')
+    if (inJob) {
+      // Nobody in process any more.
+      await expect(row(page, 'Ben Two')).toHaveCount(0)
+      await expect(undo(page)).toBeFocused()
+    } else {
+      await expect(
+        row(page, 'Ben Two').getByRole('cell', { name: 'Hired' }),
+      ).toContainText('HiredHired')
+    }
     await undo(page).click()
     await expect(undo(page)).toHaveCount(0)
     await expect(menu(page, 'Ben Two')).toHaveText('Applied')
@@ -106,7 +118,7 @@ test('moves and undoes in both tables', async ({ page }) => {
 
     // The click that closes the menu does not open the row under it.
     await openMenu(page, 'Ann One')
-    const other = (await row(page, 'Dee Four').boundingBox())!
+    const other = (await row(page, 'Ben Two').boundingBox())!
     await page.mouse.click(other.x + 60, other.y + other.height / 2)
     await expect(page.getByRole('menu')).toHaveCount(0)
     await expect(menu(page, 'Ann One')).toBeFocused()
@@ -114,8 +126,10 @@ test('moves and undoes in both tables', async ({ page }) => {
     expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
     await expect(undo(page)).toBeVisible()
 
+    if (inJob) await tab(page, 'Rejected').click()
     await expect(row(page, 'Cas Three')).toContainText('AppliedRejected')
     await expect(menu(page, 'Cas Three')).toHaveCount(0)
+    if (inJob) await tab(page, 'Withdrawn').click()
     await expect(row(page, 'Dee Four')).toContainText('AppliedWithdrawn')
     await expect(menu(page, 'Dee Four')).toHaveCount(0)
     expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
@@ -146,10 +160,11 @@ test('keeps the note when the row leaves a filtered or long table', async ({
   })
   for (const table of [`${board}?view=table&`, '/dashboard/candidates?']) {
     await page.goto(`${table}stage=Offer`)
+    if (table.startsWith(board)) await tab(page, 'Offer').click()
     await choose(page, 'Zoe Offer', 'Interview')
     await expect(row(page, 'Zoe Offer')).toHaveCount(0)
     await expect(
-      page.getByText(/^No (candidates match|matches)$/),
+      page.getByText(/^(No candidates match|Nobody is in Offer)$/),
     ).toBeVisible()
     await expect(page.getByText('Zoe Offer moved to Interview')).toBeVisible()
     await expect(undo(page)).toBeFocused()
@@ -162,6 +177,10 @@ test('keeps the note when the row leaves a filtered or long table', async ({
   // The page stays where it is when a row leaves a long list.
   for (const table of [`${board}?view=table&`, '/dashboard/candidates?']) {
     await page.goto(`${table}stage=Applied`)
+    if (table.startsWith(board)) {
+      await tab(page, 'Applied').click()
+      await expect(row(page, 'Zoe Offer')).toHaveCount(0)
+    }
     await openMenu(page, 'Person 24')
     const scrolled = await page.evaluate(() => window.scrollY)
     await page.getByRole('menuitem', { name: 'Interview' }).click()
@@ -275,7 +294,11 @@ test('puts the row back when the change fails', async ({ page }) => {
     await expect(
       page.getByText('Someone else changed this application first.'),
     ).toBeVisible()
-    await expect(row(page, 'Ben Two')).toContainText('AppliedRejected')
+    if (table.startsWith(board)) {
+      await expect(row(page, 'Ben Two')).toHaveCount(0)
+    } else {
+      await expect(row(page, 'Ben Two')).toContainText('AppliedRejected')
+    }
     await expect(menu(page, 'Ben Two')).toHaveCount(0)
     await expect(undo(page)).toHaveCount(0)
     await setStatus(board, 'Ben Two', 'active')

@@ -6,6 +6,7 @@ import {
   PAGE_SIZE,
   addCandidateSchema,
   applicationFilterSchema,
+  applicationTabSchema,
   candidateSchema,
   evaluationSchema,
   noteSchema,
@@ -45,6 +46,7 @@ export const listApplications = createServerFn()
   .validator(
     applicationFilterSchema.extend({
       jobId: id.optional(),
+      tab: applicationTabSchema.optional(),
       size: z.int().min(1).max(MAX_SHOWN).optional(),
       sort: z
         .object({ by: z.enum(applicationSorts), dir: z.enum(['asc', 'desc']) })
@@ -62,16 +64,18 @@ export const applicationsQuery = ({
   status,
   page,
   jobId,
+  tab,
   size,
   sort,
   withIds,
 }: ApplicationFilter & {
   jobId?: string
+  tab?: string
   size?: number
   sort?: ApplicationSort
   withIds?: boolean
 }) => {
-  const filter = { q, stage, status, page, jobId, size, sort, withIds }
+  const filter = { q, stage, status, page, jobId, tab, size, sort, withIds }
   return queryOptions({
     queryKey: [...jobsKey, 'applications', filter],
     queryFn: () => listApplications({ data: filter }),
@@ -150,6 +154,9 @@ export const changeApplications = createServerFn({ method: 'POST' })
         }),
         z.object({ action: z.literal('withdraw') }),
         z.object({ action: z.literal('restore') }),
+        rejectSchema
+          .pick({ reasonId: true })
+          .extend({ action: z.literal('change_reason') }),
       ]),
     }),
   )
@@ -165,7 +172,9 @@ export const changeApplications = createServerFn({ method: 'POST' })
             details: change.details || undefined,
             email: change.email,
           }
-        : change,
+        : change.action === 'change_reason'
+          ? { ...change, reasonId: change.reasonId || undefined }
+          : change,
     ),
   )
 export type ApplicationChange = Parameters<

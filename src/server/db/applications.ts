@@ -177,6 +177,9 @@ export function createApplication(
   })
 }
 
+/** Rejected and withdrawn people keep their stage, but are not in it. */
+const inPipeline = inArray(application.status, ['active', 'hired'])
+
 /** Everyone in a job's pipeline. Rejected and withdrawn people are not. */
 export function listPipeline(orgId: string, jobId: string) {
   return getDb()
@@ -193,7 +196,7 @@ export function listPipeline(orgId: string, jobId: string) {
       and(
         eq(application.organizationId, orgId),
         eq(application.jobId, jobId),
-        inArray(application.status, ['active', 'hired']),
+        inPipeline,
       ),
     )
     .orderBy(desc(application.appliedAt), asc(application.id))
@@ -201,18 +204,25 @@ export function listPipeline(orgId: string, jobId: string) {
 
 export type ApplicationConditions = Omit<ApplicationFilter, 'page'> & {
   jobId?: string
+  /** A tab of the job's table, see `applicationTabSchema`. */
+  tab?: string
 }
 
 /** For queries that join the candidate and the stage of an application. */
 export const matchingApplications = (
   orgId: string,
-  { q, stage: stageName, status, jobId }: ApplicationConditions,
+  { q, stage: stageName, status, jobId, tab }: ApplicationConditions,
 ) =>
   and(
     eq(application.organizationId, orgId),
     jobId ? eq(application.jobId, jobId) : undefined,
     status ? eq(application.status, status) : undefined,
     stageName ? eq(stage.name, stageName) : undefined,
+    tab === 'active' || tab === 'rejected' || tab === 'withdrawn'
+      ? eq(application.status, tab)
+      : tab
+        ? and(eq(application.stageId, tab), inPipeline)
+        : undefined,
     q
       ? or(contains(candidate.fullName, q), contains(candidate.email, q))
       : undefined,
@@ -225,6 +235,32 @@ const sortColumns = {
   stage: stage.position,
   applied: application.appliedAt,
   source: sql`lower(${sourceName})`,
+}
+
+/** How many people each tab holds. Tabs without anyone are left out. */
+async function countTabs(orgId: string, conditions: ApplicationConditions) {
+  const groups = await getDb()
+    .select({
+      stageId: application.stageId,
+      status: application.status,
+      people: count(),
+    })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(stage, eq(stage.id, application.stageId))
+    .where(matchingApplications(orgId, { ...conditions, tab: undefined }))
+    .groupBy(application.stageId, application.status)
+  const counts: Record<string, number> = {}
+  for (const { stageId, status, people } of groups) {
+    const tabs =
+      status === 'active'
+        ? [status, stageId]
+        : status === 'hired'
+          ? [stageId]
+          : [status]
+    for (const tab of tabs) counts[tab] = (counts[tab] ?? 0) + people
+  }
+  return counts
 }
 
 /** One page of the applications that match a filter, newest first unless
@@ -286,6 +322,7 @@ export async function listApplications(
     people,
     page: current,
     pages,
+    tabCounts: conditions.tab ? await countTabs(orgId, conditions) : undefined,
   }
 }
 
@@ -395,6 +432,11 @@ export async function findApplication(orgId: string, applicationId: string) {
       id: application.id,
       status: application.status,
       rejectedReason,
+      rejection: {
+        reasonId: application.rejectedReasonId,
+        reason: rejectionReason.name,
+        details: application.rejectedDetails,
+      },
       source: sourceName,
       coverLetter: application.coverLetter,
       consentGivenAt: application.consentGivenAt,
@@ -581,6 +623,8 @@ export type ApplicationChange =
     }
   | { action: 'withdraw' }
   | { action: 'restore' }
+  /** Of people who are rejected already. */
+  | { action: 'change_reason'; reasonId?: string }
 
 /**
  * Changes one or more applications. Leaves out those that the change does not
@@ -622,6 +666,36 @@ export function changeApplications(
         (row) => isOpen(row) && row.stage.id !== target.id,
       )
       await moveApplications(tx, actorId, rows, target)
+      return rows.length
+    }
+
+    if (change.action === 'change_reason') {
+      const { reasonId } = change
+      const chosen = reasonId && (await lockReasonForUse(tx, orgId, reasonId))
+      const rows = await tx
+        .update(application)
+        .set({ rejectedReasonId: reasonId ?? null })
+        .where(
+          and(
+            inArray(
+              application.id,
+              found.map((row) => row.id),
+            ),
+            eq(application.status, 'rejected'),
+            sql`${application.rejectedReasonId} is distinct from ${reasonId ?? null}::uuid`,
+          ),
+        )
+        .returning({ id: application.id })
+      if (rows.length === 0) return 0
+      await tx.insert(activity).values(
+        rows.map((row) => ({
+          organizationId: orgId,
+          applicationId: row.id,
+          actorId,
+          type: 'reason_changed' as const,
+          data: chosen ? { reason: chosen.name } : {},
+        })),
+      )
       return rows.length
     }
 

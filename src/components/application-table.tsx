@@ -38,6 +38,7 @@ import type {
   listApplications,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { stageHint } from '#/lib/pipeline.ts'
 
 type Result = Awaited<ReturnType<typeof listApplications>>
 type Row = Result['rows'][number]
@@ -435,35 +436,53 @@ export function ApplicationRows({
   )
 }
 
-/** A job's applications with filters, pages and bulk actions. */
+/** What a tab without people says. */
+function emptyTab(tab: string, stage?: Stage): [string, string] {
+  if (stage) return [`Nobody is in ${stage.name}`, stageHint(stage)]
+  if (tab === 'rejected') {
+    return ['Nobody was rejected', 'People you reject for this job go here.']
+  }
+  if (tab === 'withdrawn') {
+    return ['Nobody withdrew', 'People you mark as withdrawn go here.']
+  }
+  return [
+    'Nobody is in process',
+    'New applicants show up here, until they are hired, rejected or withdrawn.',
+  ]
+}
+
+/** The people in a tab of a job's table, with a search, pages and bulk
+ * actions. */
 export function ApplicationTable({
   filter,
+  tab,
   onFilter,
   result: { rows, ids: steps, total, page, pages },
-  stageNames,
-  jobStages,
+  stages,
   jobId,
   changes,
-  children,
 }: {
   filter: ApplicationFilter
-  /** Going to another page aside, a new filter starts at the first one. */
+  tab: string
   onFilter: (changes: Partial<ApplicationFilter>) => void
   result: Result
-  stageNames: string[]
-  /** The stages when all rows are of one job. Turns on the bulk actions. */
-  jobStages?: Stage[]
-  /** The job that the rows are limited to, for the export. */
-  jobId?: string
+  /** The stages of the job. */
+  stages: Stage[]
+  jobId: string
   changes: StageChanges
-  /** More filters. */
-  children?: ReactNode
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  // Neither bulk action works on people who left the pipeline.
+  const bulk = tab !== 'rejected' && tab !== 'withdrawn'
   // Only rows that are still on the page.
-  const selected = rows.filter((row) => picked.has(row.id))
+  const selected = bulk ? rows.filter((row) => picked.has(row.id)) : []
   const first = (page - 1) * PAGE_SIZE
-  const filtered = Boolean(filter.q || filter.stage || filter.status)
+  const [emptyTitle, emptyText] = filter.q
+    ? ['No matches', 'Nobody in this tab matches your search.']
+    : emptyTab(
+        tab,
+        stages.find((stage) => stage.id === tab),
+      )
 
   function pick(ids: string[], on: boolean) {
     const next = new Set(picked)
@@ -476,28 +495,18 @@ export function ApplicationTable({
 
   return (
     <>
-      <div className="flex flex-wrap items-start gap-3">
-        {/* Its own row width, so the search box does not squeeze it. */}
-        <div className="min-w-0 flex-[1_1_320px]">
-          <ApplicationFilters
-            filter={filter}
-            onFilter={onFilter}
-            stageNames={stageNames}
-            onClear={
-              filtered
-                ? () => onFilter({ q: '', stage: '', status: '', page: 1 })
-                : undefined
-            }
-          >
-            {children}
-          </ApplicationFilters>
-        </div>
-        <ExportMenu filter={filter} jobId={jobId} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SearchBox
+          label="Search by name or email"
+          value={filter.q}
+          onSearch={(q) => onFilter({ q, page: 1 })}
+        />
+        <ExportMenu filter={filter} jobId={jobId} tab={tab} />
       </div>
-      {jobStages && selected.length > 0 && (
+      {selected.length > 0 && (
         <BulkActions
           ids={selected.map((row) => row.id)}
-          stages={jobStages}
+          stages={stages}
           // A move still being saved would bring its note back.
           disabled={changes.saving.length > 0}
           onChange={changes.clear}
@@ -505,17 +514,14 @@ export function ApplicationTable({
         />
       )}
       {rows.length === 0 ? (
-        <EmptyState title="No matches">
-          No applications match these filters.
-        </EmptyState>
+        <EmptyState title={emptyTitle}>{emptyText}</EmptyState>
       ) : (
         <ApplicationRows
           rows={rows}
           steps={steps}
-          allJobs={!jobStages}
-          picked={jobStages && picked}
+          picked={bulk ? picked : undefined}
           onPick={pick}
-          stagesOf={() => jobStages}
+          stagesOf={() => stages}
           changes={changes}
         />
       )}
