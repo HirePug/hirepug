@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import { exportApplications } from '#/server/db/exports.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
@@ -202,6 +203,71 @@ it('filters applications by name, email, stage, status and job', async () => {
   expect(await names({ jobId: other })).toEqual(['Grace Hopper, Cook'])
 })
 
+it('puts everyone of a job in the right tabs, and counts them', async () => {
+  const people = {
+    'Ann Active': 'Applied',
+    'Ina Interview': 'Interview',
+    'Han Hired': 'Hired',
+    'Rob Rejected': 'Interview',
+    'Will Withdrew': 'Offer',
+  }
+  const ids: Record<string, string> = {}
+  for (const [name, stageName] of Object.entries(people)) {
+    ids[name] = await apply(name)
+    if (stageName === 'Applied') continue
+    await change([ids[name]], { action: 'move', stageId: stage(stageName) })
+  }
+  await change([ids['Rob Rejected']!], { action: 'reject' })
+  await change([ids['Will Withdrew']!], { action: 'withdraw' })
+  const other = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  await apply('Ann Elsewhere', other)
+
+  const tabs = {
+    active: ['Ina Interview', 'Ann Active'],
+    [stage('Applied')]: ['Ann Active'],
+    [stage('Screening')]: [],
+    [stage('Interview')]: ['Ina Interview'],
+    [stage('Offer')]: [],
+    [stage('Hired')]: ['Han Hired'],
+    rejected: ['Rob Rejected'],
+    withdrawn: ['Will Withdrew'],
+  }
+  const list = (tab: string, q = '', orgId = orgA) =>
+    applications.listApplications(orgId, {
+      ...everything,
+      q,
+      jobId,
+      tab,
+      size: 1,
+      withIds: true,
+    })
+  for (const [tab, names] of Object.entries(tabs)) {
+    const { ids: found, total, tabCounts } = await list(tab)
+    expect(found).toEqual(names.map((name) => ids[name]))
+    expect(total).toBe(names.length)
+    expect(tabCounts?.[tab] ?? 0).toBe(names.length)
+    let csv = ''
+    for await (const part of exportApplications(orgA, {
+      ...everything,
+      jobId,
+      tab,
+    })) {
+      csv += part
+    }
+    expect(Object.keys(ids).filter((name) => csv.includes(name))).toEqual(
+      Object.keys(ids).filter((name) => names.includes(name)),
+    )
+  }
+  // The search counts in every tab.
+  const searched = await list('active', 'rob')
+  expect(searched).toMatchObject({ total: 0, tabCounts: { rejected: 1 } })
+  expect(Object.keys(searched.tabCounts!)).toEqual(['rejected'])
+  expect(await list('active', '', orgB)).toMatchObject({
+    total: 0,
+    tabCounts: {},
+  })
+})
+
 it('records who added a candidate, and refuses the same person twice', async () => {
   const id = await apply('Grace', jobId, ada)
   expect((await find(id)).timeline).toMatchObject([
@@ -397,6 +463,7 @@ it('another organization cannot read or change any of it', async () => {
         { action: 'reject' },
         { action: 'withdraw' },
         { action: 'restore' },
+        { action: 'change_reason' },
       ] as const
     ).map(
       (what) => () => applications.changeApplications(orgB, spy, [id], what),

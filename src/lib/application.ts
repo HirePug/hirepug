@@ -58,6 +58,7 @@ export const activityTypes = [
   'rejected',
   'withdrawn',
   'restored',
+  'reason_changed',
   'note_added',
   'evaluated',
   'interview_scheduled',
@@ -279,3 +280,10 @@ export const applicationFilterSchema = z.object({
   page: z.int().min(1).max(1_000_000).default(1).catch(1),
 })
 export type ApplicationFilter = z.output<typeof applicationFilterSchema>
+
+/** Whom a tab of a job's table shows: active people, those in the stage with
+ * this id, or those who left the pipeline. */
+export const applicationTabSchema = z.union([
+  z.enum(['active', 'rejected', 'withdrawn']),
+  z.uuid(),
+])

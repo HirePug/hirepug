@@ -281,3 +281,12 @@ export async function createBoard(
   await page.goto(board)
   return board
 }
+
+/** Changes the status of someone on a board, without the timeline. */
+export const setStatus = (board: string, name: string, status: string) =>
+  queryDatabase(
+    'open',
+    `update application set status = $3 from candidate
+     where candidate.id = candidate_id and job_id = $1 and full_name = $2`,
+    [board.split('/')[3]!, name, status],
+  )

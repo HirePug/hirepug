@@ -69,9 +69,7 @@ test('steps through the board, column by column', async ({ page }) => {
     .getByRole('dialog')
     .getByRole('button', { name: 'Reject', exact: true })
     .click()
-  await expect(
-    page.getByRole('button', { name: 'Undo rejection' }),
-  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Re-qualify' })).toBeVisible()
   await expectPerson(page, 'Cas Three', '3 of 4')
   await next(page).click()
   await expectPerson(page, 'Dee Four', '4 of 4')
@@ -118,12 +116,15 @@ test('reaches people behind Show more, and follows the table', async ({
   await expectPerson(page, 'Zoe Offer', '53 of 53')
 
   // The table shows the newest first, 50 on a page.
-  await page.goto(`${board}?view=table&stage=Applied`)
+  await page.goto(`${board}?view=table`)
+  await page.getByRole('link', { name: 'Applied 52' }).click()
+  await expect(page.getByRole('row', { name: 'Zoe Offer' })).toHaveCount(0)
+  const applied = page.url()
   await page.getByRole('link', { name: name(3) }).click()
   await expectPerson(page, name(3), '50 of 52')
   await next(page).click()
   await expectPerson(page, name(2), '51 of 52')
-  await page.goto(`${board}?view=table&stage=Applied&page=2`)
+  await page.goto(`${applied}&page=2`)
   await page.getByRole('link', { name: name(2) }).click()
   await expectPerson(page, name(2), '51 of 52')
 
@@ -133,7 +134,7 @@ test('reaches people behind Show more, and follows the table', async ({
   await next(page).click()
   await expectPerson(page, name(18), '2 of 10')
 
-  await page.goto(`${board}?view=table&q=zoe&status=active`)
+  await page.goto(`${board}?view=table&q=zoe`)
   await page.getByRole('link', { name: 'Zoe Offer' }).click()
   await expectPerson(page, 'Zoe Offer', '1 of 1')
   await expect(previous(page)).toBeDisabled()

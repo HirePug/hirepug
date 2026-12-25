@@ -165,7 +165,7 @@ test('the text on reports follows hires and rejections', async ({ page }) => {
   await expect(page.getByText(/^Owner rejected Rosa Rye/)).toBeVisible()
   await says('Nobody was hired. You rejected 1.')
   await page.goto(candidate)
-  await page.getByRole('button', { name: 'Undo rejection' }).click()
+  await page.getByRole('button', { name: 'Re-qualify' }).click()
   await expect(page.getByRole('button', { name: 'Mark hired' })).toBeVisible()
   await says(nothing)
 

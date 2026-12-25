@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { applicationStatuses } from '#/lib/application.ts'
+import { applicationStatuses, applicationTabSchema } from '#/lib/application.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -22,6 +22,7 @@ const filterSchema = z.object({
   stage: z.string().max(60).default(''),
   status: z.enum(['', ...keysOf(applicationStatuses)]).default(''),
   job: z.uuid().optional(),
+  tab: applicationTabSchema.optional(),
 })
 
 /** Sends text as it is made, and stops making it when the download stops. */
@@ -51,7 +52,8 @@ async function* withByteOrderMark(parts: AsyncGenerator<string>) {
   yield* parts
 }
 
-/** CSV files for owners and admins, with the filters of the candidates page. */
+/** CSV files for owners and admins, with the filters of the candidates page or
+ * a tab of a job's table. */
 export const Route = createFileRoute('/api/export/$kind')({
   server: {
     handlers: {

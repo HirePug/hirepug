@@ -65,6 +65,18 @@ export const tabLink = {
   },
 }
 
+/** In the place of a part of a page that loads. Not seen when that is quick. */
+export function LoadingPart() {
+  return (
+    <p
+      role="status"
+      className="animate-in fill-mode-both py-8 text-muted-foreground delay-300 fade-in-0"
+    >
+      Loading…
+    </p>
+  )
+}
+
 /** A cream panel with the pug, for when there is nothing to show. */
 export function EmptyState({
   title,
@@ -79,7 +91,7 @@ export function EmptyState({
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl bg-cream px-6 py-4">
       <img src="/pug.svg" alt="" className="h-[60px] w-[84px] shrink-0" />
       <div className="grid flex-[1_1_240px] justify-items-start gap-0.5">
-        <strong className="text-xl font-bold">{title}</strong>
+        <strong className="text-xl font-bold wrap-anywhere">{title}</strong>
         <p className="leading-normal">{children}</p>
         {action && <div className="pt-2">{action}</div>}
       </div>

@@ -9,6 +9,7 @@ import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import * as reasons from '#/server/db/rejection-reasons.ts'
+import { getReport } from '#/server/db/reports.ts'
 import {
   emailMessage,
   organization,
@@ -204,6 +205,70 @@ it('refuses to delete a reason in use, and archives it instead', async () => {
   expect((await reason('Other')).inUse).toBe(1)
   await deleteCandidateOf(alan)
   await reasons.deleteReason(orgA, reasonId)
+})
+
+it('changes only the reason of someone who is rejected', async () => {
+  const skills = await reason('Missing skills')
+  const other = await reason('Other')
+  const id = await apply('grace')
+  const set = (reasonId?: string) =>
+    applications.changeApplications(orgA, ada, [id], {
+      action: 'change_reason',
+      reasonId,
+    })
+  expect(await set(skills.id)).toBe(0)
+  await reject([id], skills.id, 'No sourdough')
+  const range = { from: '2000-01-01', to: '2100-01-01', step: 'month' } as const
+  const report = await getReport(orgA, range)
+
+  expect(await set(other.id)).toBe(1)
+  // Twice changes nothing.
+  expect(await set(other.id)).toBe(0)
+  expect((await find(id)).rejection).toEqual({
+    reasonId: other.id,
+    reason: 'Other',
+    details: 'No sourdough',
+  })
+  expect((await reason('Missing skills')).inUse).toBe(0)
+  expect((await reason('Other')).inUse).toBe(1)
+  expect(await set()).toBe(1)
+  expect(await find(id)).toMatchObject({
+    status: 'rejected',
+    rejectedReason: 'No sourdough',
+  })
+  expect(await set(skills.id)).toBe(1)
+
+  // None of these can be chosen.
+  await reasons.setReasonArchived(orgA, other.id, true)
+  const deleted = await reason('No response')
+  await reasons.deleteReason(orgA, deleted.id)
+  const foreign = await reason('Other', orgB)
+  for (const refused of [other, deleted, foreign]) {
+    await expect(set(refused.id)).rejects.toThrow('Choose another one')
+  }
+  const found = await find(id)
+  expect(found.rejectedReason).toBe('Missing skills: No sourdough')
+  expect(found.timeline.map(({ type, data }) => [type, data.reason])).toEqual([
+    ['reason_changed', 'Missing skills'],
+    ['reason_changed', undefined],
+    ['reason_changed', 'Other'],
+    ['rejected', 'Missing skills: No sourdough'],
+    ['applied', undefined],
+  ])
+  expect(await getDb().$count(emailMessage)).toBe(0)
+  const { numbers, stages } = await getReport(orgA, range)
+  expect({ numbers, stages }).toEqual({
+    numbers: report.numbers,
+    stages: report.stages,
+  })
+
+  await restore(id)
+  expect(await set(skills.id)).toBe(0)
+  expect((await find(id)).rejection).toEqual({
+    reasonId: null,
+    reason: null,
+    details: null,
+  })
 })
 
 describe('at the same moment', () => {

@@ -1,12 +1,18 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import {
+  Link,
+  createFileRoute,
+  stripSearchParams,
+  useRouter,
+} from '@tanstack/react-router'
+import { cn } from 'cn'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { CopyButton } from '#/components/actions.tsx'
 import { ApplicationTable } from '#/components/application-table.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
-import { EmptyState } from '#/components/page.tsx'
+import { EmptyState, LoadingPart, Tabs, tabLink } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import { PipelineBoard } from '#/components/pipeline-board.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -17,17 +23,21 @@ import {
 } from '#/components/stage-change.tsx'
 import type { StageChange, StageChanges } from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { applicationFilterSchema } from '#/lib/application.ts'
+import {
+  applicationFilterSchema,
+  applicationTabSchema,
+} from '#/lib/application.ts'
 import {
   applicationsQuery,
   pipelineQuery,
 } from '#/lib/functions/applications.ts'
-import { jobQuery } from '#/lib/functions/jobs.ts'
+import { jobQuery, jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { boardOrders, sortCards } from '#/lib/pipeline.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
-  validateSearch: applicationFilterSchema.extend({
+  validateSearch: applicationFilterSchema.pick({ q: true, page: true }).extend({
+    tab: applicationTabSchema.default('active').catch('active'),
     view: z.enum(['board', 'table']).default('board').catch('board'),
     order: z.enum(keysOf(boardOrders)).default('wait').catch('wait'),
   }),
@@ -35,8 +45,7 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     middlewares: [
       stripSearchParams({
         q: '',
-        stage: '',
-        status: '',
+        tab: 'active',
         page: 1,
         view: 'board',
         order: 'wait',
@@ -47,18 +56,60 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
   loader: async ({
     context: { queryClient },
     params: { jobId },
-    deps: { view, ...filter },
+    deps: { view, ...search },
+    cause,
   }) => {
-    if (view === 'board') {
-      await queryClient.ensureQueryData(pipelineQuery(jobId))
-    } else {
-      await queryClient.ensureQueryData(
-        applicationsQuery({ ...filter, jobId, withIds: true }),
-      )
+    // The page loads the rest itself. Waiting here would replace the search box
+    // and the tabs with "Loading…", and lose the focus.
+    if (cause === 'stay') {
+      // React Query does not try again by itself what sent someone to the page
+      // for errors.
+      queryClient.removeQueries({
+        queryKey: jobsKey,
+        predicate: ({ state }) =>
+          state.status === 'error' && state.data === undefined,
+      })
+      return
     }
+    const load = async () => {
+      if (view === 'board') {
+        await queryClient.ensureQueryData(pipelineQuery(jobId))
+      } else {
+        const { stages } = await queryClient.ensureQueryData(jobQuery(jobId))
+        await queryClient.ensureQueryData(tableQuery(jobId, stages, search))
+      }
+    }
+    // Resting on a link only starts it. A click would wait for this loader too,
+    // also on the page itself. What fails is tried again after the click.
+    if (cause === 'preload') void load().catch(() => {})
+    else await load()
   },
   component: Applicants,
 })
+
+/** The people in the chosen tab, or in process if its stage is gone. */
+function tableQuery(
+  jobId: string,
+  stages: { id: string }[],
+  { q, page, tab }: { q: string; page: number; tab: string },
+) {
+  return applicationsQuery({
+    q,
+    page,
+    stage: '',
+    status: '',
+    tab: shownTab(tab, stages),
+    jobId,
+    withIds: true,
+  })
+}
+
+const shownTab = (tab: string, stages: { id: string }[]) =>
+  tab === 'rejected' ||
+  tab === 'withdrawn' ||
+  stages.some((stage) => stage.id === tab)
+    ? tab
+    : 'active'
 
 const views = [
   { value: 'board', label: 'Board' },
@@ -156,9 +207,12 @@ function Applicants() {
         </EmptyState>
       )}
       {view === 'board' ? (
-        <Board onChange={moves.change} />
+        <Suspense fallback={<LoadingPart />}>
+          <Board onChange={moves.change} />
+        </Suspense>
       ) : (
-        <ApplicantTable moves={moves} />
+        // A new key, or another job's people would stay while this one loads.
+        <ApplicantTable key={jobId} moves={moves} />
       )}
       <JobStatusDialog
         open={closing}
@@ -254,35 +308,115 @@ function Board({ onChange }: { onChange: (change: StageChange) => void }) {
 
 function ApplicantTable({ moves }: { moves: StageChanges }) {
   const { jobId } = Route.useParams()
-  const { view, order, ...filter } = Route.useSearch()
+  const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
-  const { data: result, isFetching } = useQuery(
-    applicationsQuery({ ...filter, jobId, withIds: true }),
+  const {
+    data: result,
+    isFetching,
+    isPlaceholderData,
+  } = useQuery({
+    ...tableQuery(jobId, job.stages, search),
+    // The page for errors, unless there is something to show.
+    throwOnError: (_, query) => query.state.data === undefined,
+  })
+  const tab = shownTab(search.tab, job.stages)
+  const tabs = (
+    <StageTabs tab={tab} stages={job.stages} counts={result?.tabCounts} />
   )
-  return (
-    result && (
+  if (!result) {
+    return (
       <>
-        <ApplicationTable
-          filter={filter}
-          onFilter={(changes) =>
-            navigate({
-              search: (previous) => ({ ...previous, ...changes }),
-              replace: 'q' in changes,
-            })
-          }
-          result={result}
-          stageNames={[...new Set(job.stages.map((stage) => stage.name))]}
-          jobStages={job.stages}
-          jobId={jobId}
-          changes={moves}
-        />
-        <TableChangeNote
-          changes={moves}
-          rows={result.rows}
-          loading={isFetching}
-        />
+        {tabs}
+        <LoadingPart />
       </>
     )
+  }
+  return (
+    <>
+      {tabs}
+      <ApplicationTable
+        filter={{ q: search.q, page: search.page, stage: '', status: '' }}
+        tab={tab}
+        onFilter={(changes) =>
+          navigate({
+            search: (previous) => ({ ...previous, ...changes }),
+            replace: 'q' in changes,
+          })
+        }
+        result={result}
+        loading={isPlaceholderData}
+        stages={job.stages}
+        jobId={jobId}
+        changes={moves}
+      />
+      <TableChangeNote
+        changes={moves}
+        rows={result.rows}
+        loading={isFetching}
+      />
+    </>
+  )
+}
+
+function StageTabs({
+  tab,
+  stages,
+  counts,
+}: {
+  tab: string
+  stages: { id: string; name: string }[]
+  /** Undefined until they are there. */
+  counts?: Record<string, number>
+}) {
+  const chosen = useRef<HTMLAnchorElement>(null)
+  const router = useRouter()
+  // The counts make the tabs wider.
+  const counted = counts !== undefined
+  useEffect(() => {
+    // Only the row scrolls. scrollIntoView would also move the page.
+    const show = () => {
+      const row = chosen.current?.parentElement
+      if (!chosen.current || !row) return
+      const link = chosen.current.getBoundingClientRect()
+      const { left, right } = row.getBoundingClientRect()
+      if (link.left < left) row.scrollLeft += link.left - left
+      else if (link.right > right) {
+        // The start of a name that is longer than the row stays in view.
+        row.scrollLeft += Math.min(link.right - right, link.left - left)
+      }
+    }
+    show()
+    // Going back, the router first puts the row where it was.
+    return router.subscribe('onRendered', show)
+  }, [tab, counted, router])
+  return (
+    <Tabs label="Candidates by stage">
+      {[
+        { id: 'active', name: 'In process' },
+        ...stages,
+        { id: 'rejected', name: 'Rejected' },
+        { id: 'withdrawn', name: 'Withdrawn' },
+      ].map(({ id, name }) => (
+        <Link
+          key={id}
+          ref={id === tab ? chosen : undefined}
+          from={Route.fullPath}
+          search={(previous) => ({ ...previous, tab: id, page: 1 })}
+          resetScroll={false}
+          // The router compares the whole address, also the page.
+          activeOptions={{ exact: true }}
+          aria-current={id === tab ? 'page' : undefined}
+          className={cn(
+            tabLink.className,
+            'gap-1.5 focus-visible:-outline-offset-3',
+            id === tab && tabLink.activeProps.className,
+          )}
+        >
+          {name}{' '}
+          {counts && <span>{(counts[id] ?? 0).toLocaleString('en-US')}</span>}
+        </Link>
+      ))}
+    </Tabs>
   )
 }
