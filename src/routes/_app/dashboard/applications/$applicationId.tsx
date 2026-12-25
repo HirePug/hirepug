@@ -141,6 +141,7 @@ function Header({ application }: { application: ApplicationDetails }) {
             <CandidateStepper applicationId={id} />
           </div>
         }
+        candidateId={candidate.id}
         name={candidate.fullName}
         meta={
           <>

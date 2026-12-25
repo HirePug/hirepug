@@ -1,8 +1,10 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { z } from 'zod'
+import { CopyButton } from '#/components/actions.tsx'
 import { ApplicationTable } from '#/components/application-table.tsx'
+import { AddCandidateDialog } from '#/components/candidate-form.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { EmptyState } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
@@ -73,6 +75,8 @@ function Applicants() {
     enabled: view === 'board',
   })
   const [closing, setClosing] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
   const moves = useStageChanges(job.stages)
   const { last, undo } = moves
 
@@ -132,10 +136,23 @@ function Applicants() {
         </div>
       </div>
       {view === 'board' && cards?.length === 0 && (
-        <EmptyState title="No applicants yet">
+        <EmptyState
+          title="The board is empty"
+          action={
+            job.status === 'open' ? (
+              <CopyButton text={job.publicUrl} what="job link" />
+            ) : (
+              <Button ref={addButton} onClick={() => setAdding(true)}>
+                Add candidate
+              </Button>
+            )
+          }
+        >
           {job.status === 'open'
-            ? `People who apply appear here. Share the job post${job.visibility === 'unlisted' ? '' : ' or your careers page'} to get the first ones.`
-            : 'People who apply appear here once the job is published.'}
+            ? 'People who apply appear here. Share the job link to get the first ones.'
+            : job.status === 'draft'
+              ? 'People who apply appear here once the job is published. You can already add people yourself.'
+              : 'This job takes no new applications. You can still add people yourself.'}
         </EmptyState>
       )}
       {view === 'board' ? (
@@ -152,6 +169,13 @@ function Applicants() {
         onClose={() => setClosing(false)}
         onDone={moves.clear}
       />
+      {adding && (
+        <AddCandidateDialog
+          jobId={jobId}
+          returnFocus={addButton}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </>
   )
 }

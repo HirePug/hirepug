@@ -18,7 +18,8 @@ const picker = (page: Page) =>
 /** Opens the dialog on the open job's page, and fills in who it is. */
 async function startAdding(page: Page, name: string) {
   await page.getByRole('link', { name: 'Applicants', exact: true }).click()
-  await page.getByRole('button', { name: 'Add candidate' }).click()
+  // In the header. An empty board can have a second one.
+  await page.getByRole('button', { name: 'Add candidate' }).first().click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Full name').fill(name)
   await dialog.getByLabel('Email').fill(uniqueEmail('candidate'))

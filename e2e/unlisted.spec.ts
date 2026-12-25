@@ -115,9 +115,12 @@ test('an unlisted job works by its link and is in no public list', async ({
   ).not.toContainText('Unlisted')
   await page.getByRole('link', { name: 'Hidden Chef' }).click()
   await page.getByRole('link', { name: 'Applicants', exact: true }).click()
-  await expect(
-    page.getByText('Share the job post to get the first ones.'),
-  ).toBeVisible()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copy job link' }).click()
+  await expect(page.getByText('Copied the job link')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    address,
+  )
   await expect(badge(page)).toBeVisible()
   const dialog = page.getByRole('alertdialog')
   for (const [item, text] of [

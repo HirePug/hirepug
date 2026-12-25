@@ -54,6 +54,7 @@ function Candidate() {
             All candidates
           </Link>
         }
+        candidateId={candidate.id}
         name={candidate.fullName}
         meta={
           <>

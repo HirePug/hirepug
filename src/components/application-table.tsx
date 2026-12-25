@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
-import { Initials } from '#/components/initials.tsx'
+import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { EmptyState, Pages } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
@@ -363,7 +363,7 @@ export function ApplicationRows({
               )}
               <th scope="row" className="py-2.5 pr-3 text-left font-normal">
                 <div className="flex items-center gap-3.5">
-                  <Initials name={row.fullName} />
+                  <CandidateAvatar id={row.candidateId} />
                   <div className="grid min-w-0 gap-px">
                     <Link
                       {...(allJobs

@@ -35,6 +35,7 @@ import { Route as AppSettingsStagesRouteImport } from './routes/_app/settings/st
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
 import { Route as AuthInviteInvitationIdRouteImport } from './routes/_auth/invite.$invitationId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
+import { Route as ApiAvatarCandidateIdRouteImport } from './routes/api/avatar.$candidateId'
 import { Route as ApiBillingFakeCheckoutRouteImport } from './routes/api/billing/fake-checkout'
 import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
@@ -189,6 +190,11 @@ const AuthInviteInvitationIdRoute = AuthInviteInvitationIdRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAvatarCandidateIdRoute = ApiAvatarCandidateIdRouteImport.update({
+  id: '/api/avatar/$candidateId',
+  path: '/api/avatar/$candidateId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiBillingFakeCheckoutRoute = ApiBillingFakeCheckoutRouteImport.update({
@@ -353,6 +359,7 @@ export interface FileRoutesByFullPath {
   '/settings/team': typeof AppSettingsTeamRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
   '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
@@ -402,6 +409,7 @@ export interface FileRoutesByTo {
   '/settings/team': typeof AppSettingsTeamRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
   '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
@@ -455,6 +463,7 @@ export interface FileRoutesById {
   '/_app/settings/team': typeof AppSettingsTeamRoute
   '/_auth/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
   '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
@@ -508,6 +517,7 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/invite/$invitationId'
     | '/api/auth/$'
+    | '/api/avatar/$candidateId'
     | '/api/billing/fake-checkout'
     | '/api/export/$kind'
     | '/api/files/$fileId'
@@ -557,6 +567,7 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/invite/$invitationId'
     | '/api/auth/$'
+    | '/api/avatar/$candidateId'
     | '/api/billing/fake-checkout'
     | '/api/export/$kind'
     | '/api/files/$fileId'
@@ -609,6 +620,7 @@ export interface FileRouteTypes {
     | '/_app/settings/team'
     | '/_auth/invite/$invitationId'
     | '/api/auth/$'
+    | '/api/avatar/$candidateId'
     | '/api/billing/fake-checkout'
     | '/api/export/$kind'
     | '/api/files/$fileId'
@@ -646,6 +658,7 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   EmbedOrgSlugRoute: typeof EmbedOrgSlugRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiAvatarCandidateIdRoute: typeof ApiAvatarCandidateIdRoute
   ApiBillingFakeCheckoutRoute: typeof ApiBillingFakeCheckoutRoute
   ApiExportKindRoute: typeof ApiExportKindRoute
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
@@ -840,6 +853,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/avatar/$candidateId': {
+      id: '/api/avatar/$candidateId'
+      path: '/api/avatar/$candidateId'
+      fullPath: '/api/avatar/$candidateId'
+      preLoaderRoute: typeof ApiAvatarCandidateIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/billing/fake-checkout': {
@@ -1145,6 +1165,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   EmbedOrgSlugRoute: EmbedOrgSlugRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiAvatarCandidateIdRoute: ApiAvatarCandidateIdRoute,
   ApiBillingFakeCheckoutRoute: ApiBillingFakeCheckoutRoute,
   ApiExportKindRoute: ApiExportKindRoute,
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,

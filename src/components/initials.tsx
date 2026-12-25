@@ -7,17 +7,11 @@ export function initialsOf(name: string) {
 }
 
 /** A round badge with a person's initials. */
-export function Initials({
-  name,
-  className = 'size-10 bg-tint-strong text-sm text-link',
-}: {
-  name: string
-  className?: string
-}) {
+export function Initials({ name }: { name: string }) {
   return (
     <span
       aria-hidden
-      className={`grid shrink-0 place-items-center rounded-full font-bold ${className}`}
+      className="grid size-8 shrink-0 place-items-center rounded-full bg-tint-strong text-xs font-bold text-link"
     >
       {initialsOf(name)}
     </span>

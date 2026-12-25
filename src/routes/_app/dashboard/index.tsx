@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { PlaceIcon, VideoIcon, WarningIcon } from '#/components/icons.tsx'
-import { Initials } from '#/components/initials.tsx'
+import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { PageTitle } from '#/components/page.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { CopyButton } from '#/components/actions.tsx'
@@ -246,10 +246,7 @@ function NextUp({
       className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl bg-cream px-6 py-5"
     >
       <div className="flex items-center gap-[18px]">
-        <Initials
-          name={interview.candidate}
-          className="size-[60px] bg-peach text-[19px] text-foreground"
-        />
+        <CandidateAvatar id={interview.candidateId} className="size-[60px]" />
         <div className="flex flex-col gap-1">
           <h2 className="text-2xl leading-tight font-bold tracking-[-0.015em]">
             {soon ||
@@ -365,7 +362,7 @@ function Row({
         </span>
       </div>
       <div className="flex min-w-0 flex-[1_1_236px] items-center gap-3.5">
-        <Initials name={interview.candidate} />
+        <CandidateAvatar id={interview.candidateId} />
         <div className="flex min-w-0 flex-col gap-px">
           <Link
             {...profile}
