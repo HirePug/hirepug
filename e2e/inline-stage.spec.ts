@@ -1,0 +1,435 @@
+import AxeBuilder from '@axe-core/playwright'
+import type { Locator, Page } from '@playwright/test'
+import {
+  createBoard,
+  expect,
+  queryDatabase,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const row = (page: Page, name: string) => page.getByRole('row', { name })
+const menu = (page: Page, name: string) =>
+  page.getByRole('button', { name: `stage of ${name}` })
+const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
+
+/** Opens the menu once React is ready. */
+async function openMenu(page: Page, name: string) {
+  await expect(async () => {
+    await menu(page, name).click()
+    await expect(page.getByRole('menu')).toBeVisible({ timeout: 500 })
+  }).toPass()
+}
+
+async function choose(page: Page, name: string, stage: string) {
+  await openMenu(page, name)
+  await page.getByRole('menuitem', { name: stage }).click()
+  // While it fades out, a click on the same button only closes it.
+  await expect(page.getByRole('menu')).toHaveCount(0)
+}
+
+/** The id of the job in a board's address. */
+const jobOf = (board: string) => board.split('/')[3]!
+
+const setStatus = (board: string, name: string, status: string) =>
+  queryDatabase(
+    'open',
+    `update application set status = $3 from candidate
+     where candidate.id = candidate_id and job_id = $1 and full_name = $2`,
+    [jobOf(board), name, status],
+  )
+
+test('moves and undoes in both tables', async ({ page }) => {
+  test.setTimeout(90_000)
+  await signUpWithCompany(page, 'Olga Owner', 'Inline Works')
+  const board = await createBoard(page, 'Plumber', {
+    Applied: ['Ann One', 'Ben Two', 'Cas Three', 'Dee Four'],
+  })
+  await setStatus(board, 'Cas Three', 'rejected')
+  await setStatus(board, 'Dee Four', 'withdrawn')
+
+  for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+    await page.goto(table)
+    await choose(page, 'Ann One', 'Interview')
+    await expect(menu(page, 'Ann One')).toHaveText('Interview')
+    await expect(page.getByRole('status')).toContainText(
+      'Ann One moved to Interview',
+    )
+    await expect(menu(page, 'Ann One')).toBeFocused()
+    await page.reload()
+    await expect(menu(page, 'Ann One')).toHaveText('Interview')
+    await choose(page, 'Ann One', 'Applied')
+    await expect(page.getByText('Ann One moved to Applied')).toBeVisible()
+
+    // Only the latest of two moves is undone.
+    await choose(page, 'Ann One', 'Screening')
+    await expect(page.getByText('Ann One moved to Screening')).toBeVisible()
+    await choose(page, 'Ben Two', 'Hired')
+    await expect(page.getByText('Ben Two moved to Hired')).toBeVisible()
+    await expect(page.getByText('is hired!')).toHaveCount(0)
+    await expect(
+      row(page, 'Ben Two').getByRole('cell', { name: 'Hired' }),
+    ).toContainText('HiredHired')
+    await undo(page).click()
+    await expect(undo(page)).toHaveCount(0)
+    await expect(menu(page, 'Ben Two')).toHaveText('Applied')
+    await expect(menu(page, 'Ben Two')).toBeFocused()
+    await page.reload()
+    await expect(menu(page, 'Ben Two')).toHaveText('Applied')
+    await expect(row(page, 'Ben Two')).not.toContainText('Hired')
+    await expect(menu(page, 'Ann One')).toHaveText('Screening')
+
+    // Without a mouse.
+    await expect(async () => {
+      await menu(page, 'Ann One').focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('menu')).toBeVisible({ timeout: 500 })
+    }).toPass()
+    await expect(
+      page.getByRole('menuitem', { name: 'Screening Current' }),
+    ).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Applied' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('Ann One moved to Applied')).toBeVisible()
+    await expect(menu(page, 'Ann One')).toBeFocused()
+
+    // Choosing the same stage, or none, changes nothing.
+    await undo(page).click()
+    await expect(undo(page)).toHaveCount(0)
+    await choose(page, 'Ann One', 'Screening')
+    await menu(page, 'Ann One').click()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(undo(page)).toHaveCount(0)
+    await choose(page, 'Ann One', 'Applied')
+    await expect(undo(page)).toBeVisible()
+
+    // The click that closes the menu does not open the row under it.
+    await openMenu(page, 'Ann One')
+    const other = (await row(page, 'Dee Four').boundingBox())!
+    await page.mouse.click(other.x + 60, other.y + other.height / 2)
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(menu(page, 'Ann One')).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
+    await expect(undo(page)).toBeVisible()
+
+    await expect(row(page, 'Cas Three')).toContainText('AppliedRejected')
+    await expect(menu(page, 'Cas Three')).toHaveCount(0)
+    await expect(row(page, 'Dee Four')).toContainText('AppliedWithdrawn')
+    await expect(menu(page, 'Dee Four')).toHaveCount(0)
+    expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
+  }
+
+  // Forced, because the link covers the cell.
+  await row(page, 'Ben Two').getByText('Plumber').click({ force: true })
+  await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
+  await page.getByRole('link', { name: 'Plumber' }).click()
+  await expect(
+    page.getByText('Olga Owner moved Ben Two from Applied to Hired').first(),
+  ).toBeVisible()
+  await expect(
+    page.getByText('Olga Owner moved Ben Two from Hired to Applied').first(),
+  ).toBeVisible()
+})
+
+test('keeps the note when the row leaves a filtered or long table', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Long Lists')
+  const board = await createBoard(page, 'Cook', {
+    Applied: Array.from(
+      { length: 25 },
+      (_, index) => `Person ${String(index + 1).padStart(2, '0')}`,
+    ),
+    Offer: ['Zoe Offer'],
+  })
+  for (const table of [`${board}?view=table&`, '/dashboard/candidates?']) {
+    await page.goto(`${table}stage=Offer`)
+    await choose(page, 'Zoe Offer', 'Interview')
+    await expect(row(page, 'Zoe Offer')).toHaveCount(0)
+    await expect(
+      page.getByText(/^No (candidates match|matches)$/),
+    ).toBeVisible()
+    await expect(page.getByText('Zoe Offer moved to Interview')).toBeVisible()
+    await expect(undo(page)).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(menu(page, 'Zoe Offer')).toHaveText('Offer')
+    await expect(menu(page, 'Zoe Offer')).toBeFocused()
+    await expect(undo(page)).toHaveCount(0)
+  }
+
+  // The page stays where it is when a row leaves a long list.
+  for (const table of [`${board}?view=table&`, '/dashboard/candidates?']) {
+    await page.goto(`${table}stage=Applied`)
+    await openMenu(page, 'Person 24')
+    const scrolled = await page.evaluate(() => window.scrollY)
+    await page.getByRole('menuitem', { name: 'Interview' }).click()
+    await expect(row(page, 'Person 24')).toHaveCount(0)
+    await expect(undo(page)).toBeFocused()
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+    await undo(page).click()
+    await expect(menu(page, 'Person 24')).toHaveText('Applied')
+  }
+
+  await page.goto(`${board}?view=table`)
+  await page.getByLabel('Select Person 02').check()
+  // The last row.
+  await choose(page, 'Person 01', 'Screening')
+  await expect(undo(page)).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(undo(page)).toBeInViewport({ ratio: 1 })
+  await expect(page.getByLabel('Select Person 02')).toBeChecked()
+
+  // A bulk move could change the same person.
+  await page.getByRole('button', { name: 'Move to…' }).click()
+  await page.getByRole('menuitem', { name: 'Interview' }).click()
+  await expect(page.getByText('1 candidate moved to Interview')).toBeVisible()
+  await expect(undo(page)).toHaveCount(0)
+
+  await choose(page, 'Person 03', 'Screening')
+  await expect(undo(page)).toBeVisible()
+  await page.getByLabel('Select Person 03').check()
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Reject', exact: true })
+    .click()
+  await expect(page.getByText('1 candidate rejected')).toBeVisible()
+  await expect(undo(page)).toHaveCount(0)
+
+  // Nothing with the focus is under the note.
+  for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+    await page.goto(table)
+    await choose(page, 'Person 25', 'Interview')
+    await expect(undo(page)).toBeEnabled()
+    await expect(menu(page, 'Person 25')).toBeFocused()
+    const steps = await page
+      .getByRole('table')
+      .locator('a, button, input')
+      .count()
+    let reached = 0
+    for (let step = 0; step < steps; step++) {
+      await page.keyboard.press('Tab')
+      const [inTable, hidden] = await page.evaluate(() => {
+        const focused = document.activeElement!
+        const note = document.querySelector('[data-table-note]')!
+        return [
+          focused.closest('table') !== null,
+          focused.getBoundingClientRect().bottom >
+            note.getBoundingClientRect().top &&
+            focused.getBoundingClientRect().top <
+              note.getBoundingClientRect().bottom,
+        ]
+      })
+      if (!inTable) break
+      expect(hidden).toBe(false)
+      reached++
+    }
+    // Far past the fold.
+    expect(reached).toBeGreaterThan(35)
+    await undo(page).click()
+    await expect(undo(page)).toHaveCount(0)
+    await expect(menu(page, 'Person 25')).toHaveText('Applied')
+  }
+
+  // The focus follows a row to its new place.
+  await page.goto('/dashboard/candidates?sort=stage&dir=asc&shown=40')
+  await choose(page, 'Person 25', 'Offer')
+  await expect(page.getByRole('row').nth(1)).not.toContainText('Person 25')
+  await expect(menu(page, 'Person 25')).toBeFocused()
+  await expect(undo(page)).toBeInViewport({ ratio: 1 })
+})
+
+test('puts the row back when the change fails', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Bad Lines')
+  const board = await createBoard(page, 'Driver', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  const problem = page.locator('[data-sonner-toast][data-type="error"]')
+  for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+    await page.goto(table)
+    await expect(menu(page, 'Ann One')).toHaveText('Applied')
+    let fail = () => {}
+    const failing = new Promise<void>((resolve) => (fail = resolve))
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await failing
+      await route.abort()
+    })
+    await choose(page, 'Ann One', 'Offer')
+    // At once, before the server answers.
+    await expect(menu(page, 'Ann One')).toHaveText('Offer')
+    fail()
+    await expect(menu(page, 'Ann One')).toHaveText('Applied')
+    await expect(problem).toBeVisible()
+    await expect(undo(page)).toHaveCount(0)
+    await page.unroute('**/_serverFn/**')
+
+    await page.reload()
+    await openMenu(page, 'Ben Two')
+    // The menu is open, so this is news to the page.
+    await page.waitForLoadState('networkidle')
+    await setStatus(board, 'Ben Two', 'rejected')
+    await page.getByRole('menuitem', { name: 'Offer' }).click()
+    await expect(
+      page.getByText('Someone else changed this application first.'),
+    ).toBeVisible()
+    await expect(row(page, 'Ben Two')).toContainText('AppliedRejected')
+    await expect(menu(page, 'Ben Two')).toHaveCount(0)
+    await expect(undo(page)).toHaveCount(0)
+    await setStatus(board, 'Ben Two', 'active')
+  }
+})
+
+test('offers each job its own stages, also with equal names', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Two Jobs')
+  const cook = await createBoard(page, 'Cook', { Interview: ['Ann One'] })
+  const baker = await createBoard(page, 'Baker', {})
+  await queryDatabase(
+    'open',
+    `update stage set name = 'Interview' where job_id = $1 and name = 'Screening'`,
+    [jobOf(cook)],
+  )
+  await queryDatabase(
+    'open',
+    `insert into application
+       (organization_id, job_id, candidate_id, stage_id, source)
+     select stage.organization_id, stage.job_id, candidate_id, stage.id, 'manual'
+     from application join stage on stage.job_id = $2 and stage.kind = 'applied'
+     where application.job_id = $1`,
+    [jobOf(cook), jobOf(baker)],
+  )
+  await page.goto('/dashboard/candidates')
+  const inCook = menu(page, 'Ann One, Cook')
+  const inBaker = menu(page, 'Ann One, Baker')
+  const options = page.getByRole('menuitem')
+  const current = (option: Locator) => option.getByLabel('Current')
+
+  await choose(page, 'Ann One, Baker', 'Screening')
+  await expect(inBaker).toHaveText('Screening')
+  await expect(inCook).toHaveText('Interview')
+  await inBaker.click()
+  await expect(options).toHaveText([
+    'Applied',
+    'Screening',
+    'Interview',
+    'Offer',
+    'Hired',
+  ])
+  await page.keyboard.press('Escape')
+
+  await inCook.click()
+  await expect(options).toHaveText([
+    'Applied',
+    'Interview',
+    'Interview',
+    'Offer',
+    'Hired',
+  ])
+  await expect(current(options.nth(2))).toBeVisible()
+  await expect(current(options)).toHaveCount(1)
+  await options.nth(1).click()
+  await expect(page.getByText('Ann One moved to Interview')).toBeVisible()
+  await inCook.click()
+  await expect(current(options.nth(1))).toBeVisible()
+  await page.keyboard.press('Escape')
+  await undo(page).click()
+  await expect(undo(page)).toHaveCount(0)
+  await expect(inCook).toBeFocused()
+  await inCook.click()
+  await expect(current(options.nth(2))).toBeVisible()
+})
+
+test('fits a phone, and has no accessibility problems axe can find', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Small Tables')
+  const board = await createBoard(page, 'Senior Cook', {
+    Interview: ['Ann One'],
+    Applied: ['Ben Two'],
+  })
+  const long = 'Interview with everyone who works in the kitchen at night'
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 where job_id = $1 and name = 'Interview'`,
+    [jobOf(board), long],
+  )
+  const problems = async () =>
+    (
+      await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+    ).violations.map(({ id, nodes }) => [id, nodes.map((n) => n.html)])
+
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 700 })
+    for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+      await page.goto(table)
+      await choose(page, 'Ben Two', 'Offer')
+      await expect(undo(page)).toBeInViewport({ ratio: 1 })
+      const box = (await menu(page, 'Ann One').boundingBox())!
+      const applied = (await row(page, 'Ann One')
+        .getByRole('cell', { name: /ago|today|yesterday/i })
+        .boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.x + box.width).toBeLessThanOrEqual(applied.x)
+      expect(await problems()).toEqual([])
+
+      await menu(page, 'Ann One').click()
+      const option = page.getByRole('menuitem', { name: long })
+      await expect(option).toBeInViewport({ ratio: 1 })
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true)
+      expect(await problems()).toEqual([])
+      await page.keyboard.press('Escape')
+      await undo(page).click()
+      await expect(menu(page, 'Ben Two')).toHaveText('Applied')
+      await expect(undo(page)).toHaveCount(0)
+    }
+  }
+})
+
+test.describe('on a phone', () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 700 } })
+
+  test('a tap opens the menu, and a tap outside only closes it', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Touch Screens')
+    const board = await createBoard(page, 'Plumber', {
+      Applied: ['Ann One', 'Ben Two'],
+    })
+    for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+      await page.goto(table)
+      await page.waitForLoadState('networkidle')
+      await menu(page, 'Ann One').tap()
+      await page.getByRole('menuitem', { name: 'Interview' }).tap()
+      await expect(page.getByText('Ann One moved to Interview')).toBeVisible()
+      await expect(page.getByRole('menu')).toHaveCount(0)
+
+      await menu(page, 'Ann One').tap()
+      const items = page.getByRole('menuitem')
+      // Waits until the menu has stopped moving.
+      await items.first().tap({ trial: true })
+      const name = page.getByRole('link', { name: 'Ben Two' })
+      // Beside the menu, the table can be scrolled to the names.
+      await name.evaluate((link) => {
+        link.closest('[data-slot=table-container]')!.scrollLeft = 0
+      })
+      const { x, y } = (await name.boundingBox())!
+      await page.touchscreen.tap(x + 5, y + 5)
+      await expect(items).toHaveCount(0)
+      await page.waitForLoadState('networkidle')
+      expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
+      await undo(page).tap()
+      await expect(menu(page, 'Ann One')).toHaveText('Applied')
+    }
+  })
+})

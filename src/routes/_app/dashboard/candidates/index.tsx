@@ -8,6 +8,7 @@ import {
 } from '#/components/application-table.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { EmptyState, PageHeader } from '#/components/page.tsx'
+import { TableChangeNote, useStageChanges } from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { applicationFilterSchema } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
@@ -69,10 +70,16 @@ function Candidates() {
   const search = Route.useSearch()
   const { job, ...filter } = search
   const navigate = Route.useNavigate()
-  const { data: result } = useQuery(applicationsQuery(listOf(search)))
+  const { data: result, isFetching } = useQuery(
+    applicationsQuery(listOf(search)),
+  )
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
+  const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
+  const stagesOf = new Map(jobs.map(({ id, stages }) => [id, stages]))
   const stageNames = new Set(
-    jobs.flatMap(({ id, stages }) => (!job || id === job ? stages : [])),
+    jobs
+      .filter(({ id }) => !job || id === job)
+      .flatMap(({ stages }) => stages.map(({ name }) => name)),
   )
   const open = jobs.filter((row) => row.status === 'open').length
   const filtered = Boolean(job || filter.q || filter.stage || filter.status)
@@ -142,6 +149,8 @@ function Candidates() {
         <ApplicationRows
           rows={rows}
           allJobs
+          stagesOf={(row) => stagesOf.get(row.jobId)}
+          changes={moves}
           sort={{ by: search.sort, dir: search.dir }}
           onSort={({ by, dir }) => change({ sort: by, dir })}
         />
@@ -179,6 +188,7 @@ function Candidates() {
           </span>
         </div>
       )}
+      <TableChangeNote changes={moves} rows={rows} loading={isFetching} />
     </>
   )
 }

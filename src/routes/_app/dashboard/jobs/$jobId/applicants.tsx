@@ -6,9 +6,14 @@ import { ApplicationTable } from '#/components/application-table.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { EmptyState } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
-import { PipelineBoard, useBoardChange } from '#/components/pipeline-board.tsx'
-import type { BoardChange, Stage } from '#/components/pipeline-board.tsx'
+import { PipelineBoard } from '#/components/pipeline-board.tsx'
 import { Segmented } from '#/components/segmented.tsx'
+import {
+  ChangeNote,
+  TableChangeNote,
+  useStageChanges,
+} from '#/components/stage-change.tsx'
+import type { StageChange, StageChanges } from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { applicationFilterSchema } from '#/lib/application.ts'
 import {
@@ -58,9 +63,6 @@ const views = [
   { value: 'table', label: 'Table' },
 ] as const
 
-/** The last change on the board, which can be undone. */
-type Last = BoardChange & { from: Stage }
-
 function Applicants() {
   const { jobId } = Route.useParams()
   const { view, order } = Route.useSearch()
@@ -70,31 +72,12 @@ function Applicants() {
     ...pipelineQuery(jobId),
     enabled: view === 'board',
   })
-  const [last, setLast] = useState<Last>()
   const [closing, setClosing] = useState(false)
-  const { mutate } = useBoardChange(jobId, (change) => {
-    // An undo needs no undo of its own.
-    if (change.undo) return
-    const from = job.stages.find((stage) => stage.id === change.card.stageId)
-    setLast(from && { ...change, from })
-  })
-
-  function undo() {
-    if (!last) return
-    setLast(undefined)
-    if (last.to === 'reject') {
-      mutate({ card: last.card, to: 'restore', undo: true })
-    } else if (last.to !== 'restore') {
-      mutate({
-        card: { ...last.card, stageId: last.to.id },
-        to: last.from,
-        undo: true,
-      })
-    }
-  }
+  const moves = useStageChanges(job.stages)
+  const { last, undo } = moves
 
   const hired =
-    last && typeof last.to === 'object' && last.to.kind === 'hired'
+    view === 'board' && typeof last?.to === 'object' && last.to.kind === 'hired'
       ? last
       : undefined
 
@@ -104,6 +87,7 @@ function Applicants() {
         <HiredBanner
           name={hired.card.fullName}
           canClose={job.status === 'open'}
+          saving={moves.saving.length > 0}
           onUndo={undo}
           onClose={() => setClosing(true)}
         />
@@ -118,21 +102,11 @@ function Applicants() {
           }
         />
         <div className="flex flex-wrap items-center gap-y-3">
-          <div role="status">
-            {last && !hired && (
-              <div className="mr-3 flex min-h-12 items-center gap-2 rounded-full bg-tint py-0 pr-1 pl-[18px]">
-                <span className="font-semibold">
-                  {last.card.fullName}
-                  {typeof last.to === 'object'
-                    ? ` moved to ${last.to.name}`
-                    : ' rejected'}
-                </span>
-                <Button variant="secondary" size="sm" onClick={undo}>
-                  Undo
-                </Button>
-              </div>
-            )}
-          </div>
+          {view === 'board' && (
+            <div role="status" className="mr-3 empty:mr-0">
+              {!hired && <ChangeNote changes={moves} />}
+            </div>
+          )}
           {view === 'board' && (
             <select
               aria-label="Order"
@@ -164,7 +138,11 @@ function Applicants() {
             : 'People who apply appear here once the job is published.'}
         </EmptyState>
       )}
-      {view === 'board' ? <Board onChange={mutate} /> : <ApplicantTable />}
+      {view === 'board' ? (
+        <Board onChange={moves.change} />
+      ) : (
+        <ApplicantTable moves={moves} />
+      )}
       <JobStatusDialog
         open={closing}
         jobId={jobId}
@@ -172,7 +150,7 @@ function Applicants() {
         visibility={job.visibility}
         action="close"
         onClose={() => setClosing(false)}
-        onDone={() => setLast(undefined)}
+        onDone={moves.clear}
       />
     </>
   )
@@ -181,11 +159,13 @@ function Applicants() {
 function HiredBanner({
   name,
   canClose,
+  saving,
   onUndo,
   onClose,
 }: {
   name: string
   canClose: boolean
+  saving: boolean
   onUndo: () => void
   onClose: () => void
 }) {
@@ -213,7 +193,12 @@ function HiredBanner({
         </p>
       </div>
       <div className="flex flex-wrap gap-3">
-        <Button variant="ghost" className="px-3.5" onClick={onUndo}>
+        <Button
+          variant="ghost"
+          className="px-3.5"
+          disabled={saving}
+          onClick={onUndo}
+        >
           Undo
         </Button>
         {canClose && (
@@ -229,7 +214,7 @@ function HiredBanner({
   )
 }
 
-function Board({ onChange }: { onChange: (change: BoardChange) => void }) {
+function Board({ onChange }: { onChange: (change: StageChange) => void }) {
   const { jobId } = Route.useParams()
   const { order } = Route.useSearch()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
@@ -243,29 +228,37 @@ function Board({ onChange }: { onChange: (change: BoardChange) => void }) {
   )
 }
 
-function ApplicantTable() {
+function ApplicantTable({ moves }: { moves: StageChanges }) {
   const { jobId } = Route.useParams()
   const { view, order, ...filter } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
-  const { data: result } = useQuery(
+  const { data: result, isFetching } = useQuery(
     applicationsQuery({ ...filter, jobId, withIds: true }),
   )
   return (
     result && (
-      <ApplicationTable
-        filter={filter}
-        onFilter={(changes) =>
-          navigate({
-            search: (previous) => ({ ...previous, ...changes }),
-            replace: 'q' in changes,
-          })
-        }
-        result={result}
-        stageNames={[...new Set(job.stages.map((stage) => stage.name))]}
-        jobStages={job.stages}
-        jobId={jobId}
-      />
+      <>
+        <ApplicationTable
+          filter={filter}
+          onFilter={(changes) =>
+            navigate({
+              search: (previous) => ({ ...previous, ...changes }),
+              replace: 'q' in changes,
+            })
+          }
+          result={result}
+          stageNames={[...new Set(job.stages.map((stage) => stage.name))]}
+          jobStages={job.stages}
+          jobId={jobId}
+          changes={moves}
+        />
+        <TableChangeNote
+          changes={moves}
+          rows={result.rows}
+          loading={isFetching}
+        />
+      </>
     )
   )
 }

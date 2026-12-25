@@ -171,6 +171,7 @@ export function listPipeline(orgId: string, jobId: string) {
   return getDb()
     .select({
       id: application.id,
+      jobId: application.jobId,
       fullName: candidate.fullName,
       stageId: application.stageId,
       appliedAt: application.appliedAt,
@@ -295,7 +296,9 @@ const selectApplications = (
       candidateId: candidate.id,
       fullName: candidate.fullName,
       email: candidate.email,
+      jobId: job.id,
       jobTitle: job.title,
+      stageId: stage.id,
       stage: stage.name,
       stageKind: stage.kind,
       stagePosition: stage.position,
@@ -311,7 +314,7 @@ const selectApplications = (
     .where(condition)
     .orderBy(...order)
 
-/** The jobs and stages to filter by. */
+/** The jobs with their stages, to filter by and to move people to. */
 export function listJobStages(orgId: string) {
   return getDb()
     .select({
@@ -319,8 +322,8 @@ export function listJobStages(orgId: string) {
       title: job.title,
       status: job.status,
       stages: sql<
-        string[]
-      >`array_agg(${stage.name} order by ${stage.position})`,
+        Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>[]
+      >`json_agg(json_build_object('id', ${stage.id}, 'name', ${stage.name}, 'kind', ${stage.kind}) order by ${stage.position})`,
     })
     .from(job)
     .innerJoin(stage, eq(stage.jobId, job.id))

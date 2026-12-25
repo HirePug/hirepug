@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useState } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
@@ -9,6 +10,8 @@ import { Initials } from '#/components/initials.tsx'
 import { EmptyState, Pages } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
+import { stageMenuId } from '#/components/stage-change.tsx'
+import type { Stage, StageChanges } from '#/components/stage-change.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatAgo, formatDate } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -151,6 +154,93 @@ const columns = {
   source: 'Source',
 }
 
+/** Takes the click that closes a menu, which would open a row. A modal menu
+ * would too, but hides links from screen readers that keep the focus. */
+function MenuBackdrop({ onClose }: { onClose: () => void }) {
+  const pressed = useRef(false)
+  return (
+    <div
+      aria-hidden
+      className="fixed inset-0 z-40"
+      onPointerDown={() => {
+        pressed.current = true
+      }}
+      // On a touch screen, the tap that opens the menu ends here too.
+      onClick={() => {
+        if (pressed.current) onClose()
+      }}
+    />
+  )
+}
+
+/** The stage of someone in the pipeline, as a menu that moves them. */
+function StageMenu({
+  row,
+  who,
+  stages,
+  changes: { change, saving },
+}: {
+  row: Row
+  who: string
+  stages: Stage[]
+  changes: StageChanges
+}) {
+  const [open, setOpen] = useState(false)
+  const busy = saving.includes(row.id)
+  return (
+    <DropdownMenu
+      modal={false}
+      open={open}
+      onOpenChange={(next) => setOpen(next && !busy)}
+    >
+      {open && <MenuBackdrop onClose={() => setOpen(false)} />}
+      <DropdownMenuTrigger asChild>
+        <Button
+          id={stageMenuId(row.id)}
+          variant="ghost"
+          size="sm"
+          aria-label={`${row.stage}, stage of ${who}`}
+          // Not disabled, which would lose the focus.
+          aria-disabled={busy}
+          // Above the link that covers the row. Dimmed when saving takes long.
+          className="relative z-10 -ml-3.5 max-w-64 min-w-0 shrink px-3 text-base font-normal transition hover:bg-tint-strong aria-disabled:opacity-50 aria-disabled:delay-300"
+        >
+          <StageDot
+            kind={row.stageKind}
+            position={stages.findIndex((stage) => stage.id === row.stageId)}
+          />
+          <span className="truncate">{row.stage}</span>
+          <ChevronDown aria-hidden className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        collisionPadding={8}
+        // Not before the click, which would then reach the row.
+        onPointerDownOutside={(event) => event.preventDefault()}
+        className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+      >
+        {stages.map((stage, position) => (
+          <DropdownMenuItem
+            key={stage.id}
+            onSelect={() => {
+              if (stage.id !== row.stageId) change({ card: row, to: stage })
+            }}
+          >
+            <StageDot kind={stage.kind} position={position} />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {stage.name}
+            </span>
+            {stage.id === row.stageId && (
+              <Check className="ml-auto" aria-label="Current" />
+            )}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /** The rows of applications, of all jobs (with a Job column) or of one. */
 export function ApplicationRows({
   rows,
@@ -160,6 +250,8 @@ export function ApplicationRows({
   onSort,
   picked,
   onPick,
+  stagesOf,
+  changes,
 }: {
   rows: Row[]
   /** All matching applications, to step through on an application's page. */
@@ -173,12 +265,15 @@ export function ApplicationRows({
   /** Turns on the checkboxes. */
   picked?: ReadonlySet<string>
   onPick?: (ids: string[], on: boolean) => void
+  /** The stages of the row's job, in order. */
+  stagesOf: (row: Row) => Stage[] | undefined
+  changes: StageChanges
 }) {
   const shown = Object.entries(columns).filter(
     ([key]) => allJobs || key !== 'job',
   ) as [ApplicationSort['by'], string][]
   const widths = allJobs
-    ? { name: 'w-[33%]', job: 'w-[24%]', stage: 'w-[14%]', applied: 'w-[13%]' }
+    ? { name: 'w-[30%]', job: 'w-[22%]', stage: 'w-[20%]', applied: 'w-[13%]' }
     : {}
   return (
     <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[640px]'}>
@@ -247,74 +342,98 @@ export function ApplicationRows({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row) => (
-          <TableRow
-            key={row.id}
-            className="relative"
-            data-state={picked?.has(row.id) ? 'selected' : undefined}
-          >
-            {picked && onPick && (
-              <TableCell>
-                <input
-                  type="checkbox"
-                  aria-label={`Select ${row.fullName}`}
-                  // Above the link that covers the row.
-                  className="relative z-10 size-4 align-middle accent-primary"
-                  checked={picked.has(row.id)}
-                  onChange={(event) => onPick([row.id], event.target.checked)}
-                />
+        {rows.map((row) => {
+          const stages =
+            row.status === 'active' || row.status === 'hired'
+              ? stagesOf(row)
+              : undefined
+          return (
+            <TableRow
+              key={row.id}
+              className="relative"
+              data-state={picked?.has(row.id) ? 'selected' : undefined}
+            >
+              {picked && onPick && (
+                <TableCell>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${row.fullName}`}
+                    // Above the link that covers the row.
+                    className="relative z-10 size-4 align-middle accent-primary"
+                    checked={picked.has(row.id)}
+                    onChange={(event) => onPick([row.id], event.target.checked)}
+                  />
+                </TableCell>
+              )}
+              <th scope="row" className="py-2.5 pr-3 text-left font-normal">
+                <div className="flex items-center gap-3.5">
+                  <Initials name={row.fullName} />
+                  <div className="grid min-w-0 gap-px">
+                    <Link
+                      {...(allJobs
+                        ? {
+                            to: '/dashboard/candidates/$candidateId',
+                            params: { candidateId: row.candidateId },
+                          }
+                        : {
+                            to: '/dashboard/applications/$applicationId',
+                            params: { applicationId: row.id },
+                            state: { steps },
+                          })}
+                      className="text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
+                    >
+                      {row.fullName}
+                    </Link>
+                    <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                      {row.email}
+                    </span>
+                  </div>
+                </div>
+              </th>
+              {allJobs && (
+                <TableCell className="py-2.5 whitespace-normal">
+                  {row.jobTitle}
+                </TableCell>
+              )}
+              <TableCell className="py-2.5 whitespace-normal">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {stages ? (
+                    <StageMenu
+                      row={row}
+                      stages={stages}
+                      changes={changes}
+                      who={`${row.fullName}${allJobs ? `, ${row.jobTitle}` : ''}`}
+                    />
+                  ) : (
+                    <>
+                      <StageDot
+                        kind={row.stageKind}
+                        position={row.stagePosition}
+                      />
+                      {row.stage}
+                    </>
+                  )}
+                  {row.status !== 'active' && (
+                    <StatusBadge status={row.status} />
+                  )}
+                </div>
               </TableCell>
-            )}
-            <th scope="row" className="py-2.5 pr-3 text-left font-normal">
-              <div className="flex items-center gap-3.5">
-                <Initials name={row.fullName} />
-                <div className="grid min-w-0 gap-px">
-                  <Link
-                    {...(allJobs
-                      ? {
-                          to: '/dashboard/candidates/$candidateId',
-                          params: { candidateId: row.candidateId },
-                        }
-                      : {
-                          to: '/dashboard/applications/$applicationId',
-                          params: { applicationId: row.id },
-                          state: { steps },
-                        })}
-                    className="text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
-                  >
-                    {row.fullName}
-                  </Link>
-                  <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                    {row.email}
+              <TableCell className="py-2.5">
+                <div className="grid gap-px">
+                  <span suppressHydrationWarning>
+                    {formatAgo(row.appliedAt)}
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    {formatDate(row.appliedAt)}
                   </span>
                 </div>
-              </div>
-            </th>
-            {allJobs && (
-              <TableCell className="py-2.5 whitespace-normal">
-                {row.jobTitle}
               </TableCell>
-            )}
-            <TableCell className="py-2.5 whitespace-normal">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <StageDot kind={row.stageKind} position={row.stagePosition} />
-                {row.stage}
-                {row.status !== 'active' && <StatusBadge status={row.status} />}
-              </div>
-            </TableCell>
-            <TableCell className="py-2.5">
-              <div className="grid gap-px">
-                <span suppressHydrationWarning>{formatAgo(row.appliedAt)}</span>
-                <span className="text-sm text-muted-foreground">
-                  {formatDate(row.appliedAt)}
-                </span>
-              </div>
-            </TableCell>
-            <TableCell className="py-2.5 whitespace-normal text-muted-foreground">
-              {applicationSources[row.source]}
-            </TableCell>
-          </TableRow>
-        ))}
+              <TableCell className="py-2.5 whitespace-normal text-muted-foreground">
+                {applicationSources[row.source]}
+              </TableCell>
+            </TableRow>
+          )
+        })}
       </TableBody>
     </Table>
   )
@@ -328,6 +447,7 @@ export function ApplicationTable({
   stageNames,
   jobStages,
   jobId,
+  changes,
   children,
 }: {
   filter: ApplicationFilter
@@ -336,9 +456,10 @@ export function ApplicationTable({
   result: Result
   stageNames: string[]
   /** The stages when all rows are of one job. Turns on the bulk actions. */
-  jobStages?: { id: string; name: string }[]
+  jobStages?: Stage[]
   /** The job that the rows are limited to, for the export. */
   jobId?: string
+  changes: StageChanges
   /** More filters. */
   children?: ReactNode
 }) {
@@ -381,6 +502,9 @@ export function ApplicationTable({
         <BulkActions
           ids={selected.map((row) => row.id)}
           stages={jobStages}
+          // A move still being saved would bring its note back.
+          disabled={changes.saving.length > 0}
+          onChange={changes.clear}
           onDone={() => setPicked(new Set())}
         />
       )}
@@ -395,6 +519,8 @@ export function ApplicationTable({
           allJobs={!jobStages}
           picked={jobStages && picked}
           onPick={pick}
+          stagesOf={() => jobStages}
+          changes={changes}
         />
       )}
       <Pages
@@ -412,16 +538,22 @@ const people = (count: number) =>
 function BulkActions({
   ids,
   stages,
+  disabled,
+  onChange,
   onDone,
 }: {
   ids: string[]
-  stages: { id: string; name: string }[]
+  stages: Stage[]
+  disabled: boolean
+  onChange: () => void
   onDone: () => void
 }) {
   const run = useAction(jobsKey)
   const [rejecting, setRejecting] = useState(false)
 
   const change = async (what: ApplicationChange, done: string) => {
+    // Before too: undoing during the change could revert it.
+    onChange()
     const worked = await run(
       () => changeApplications({ data: { ids, change: what } }),
       (changed) =>
@@ -429,6 +561,7 @@ function BulkActions({
           ? `${people(changed)} ${done}`
           : `${changed} of ${people(ids.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
     )
+    onChange()
     if (worked) onDone()
     return worked
   }
@@ -442,7 +575,12 @@ function BulkActions({
       {people(ids.length)} selected
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="secondary" size="sm">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="disabled:delay-300"
+            disabled={disabled}
+          >
             Move to…
           </Button>
         </DropdownMenuTrigger>
@@ -465,6 +603,8 @@ function BulkActions({
       <Button
         variant="destructive-outline"
         size="sm"
+        className="transition disabled:delay-300"
+        disabled={disabled}
         onClick={() => setRejecting(true)}
       >
         Reject…
