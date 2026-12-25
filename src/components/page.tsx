@@ -34,6 +34,10 @@ export function PageHeader({
   )
 }
 
+/** One row that scrolls sideways on phones, so the line stays under every tab. */
+export const tabRow =
+  'flex gap-2 overflow-x-auto border-b border-input [scrollbar-width:none]'
+
 /** A row of tabs with a line under it. */
 export function Tabs({
   label,
@@ -45,11 +49,7 @@ export function Tabs({
   children: ReactNode
 }) {
   return (
-    <nav
-      aria-label={label}
-      // One row that scrolls sideways on phones, so the line stays under every tab.
-      className={`flex gap-2 overflow-x-auto border-b border-input [scrollbar-width:none] ${className}`}
-    >
+    <nav aria-label={label} className={`${tabRow} ${className}`}>
       {children}
     </nav>
   )

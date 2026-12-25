@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { createBoard, expect, signUpWithCompany, test } from './fixtures.ts'
+import {
+  createBoard,
+  expect,
+  openTab,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
 
 const next = (page: Page) =>
   page.getByRole('button', { name: 'Next candidate' })
@@ -83,7 +89,7 @@ test('steps through the board, column by column', async ({ page }) => {
   const copy = await page.context().newPage()
   await copy.goto(page.url())
   await expect(copy.getByRole('button', { name: 'Reject…' })).toBeEnabled()
-  await expect(copy.getByLabel('Add a note')).toBeVisible()
+  await expect(copy.getByRole('tab', { name: 'Notes' })).toBeVisible()
   await expect(stepper(copy)).toHaveCount(0)
   await copy.keyboard.press('ArrowRight')
   await expect(copy.getByRole('heading', { name: 'Ann One' })).toBeVisible()
@@ -151,6 +157,7 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   const heading = page.getByRole('heading', { level: 1 })
   const note = page.getByLabel('Add a note')
 
+  await openTab(page, 'Notes')
   await note.fill('Good questions')
   await page.keyboard.press('ArrowRight')
   await page.getByLabel('Stage').focus()
@@ -171,13 +178,16 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   await expect(page.getByRole('menu')).toHaveCount(0)
   expect(asked).toBe(0)
 
-  // Staying keeps the text.
+  // Staying keeps the text, also behind another tab.
+  await openTab(page, 'Activity')
   await next(page).click()
   expect(asked).toBe(1)
   await heading.click()
   await page.keyboard.press('ArrowRight')
   expect(asked).toBe(2)
   await expectPerson(page, 'Ann One', '1 of 4')
+  await expect(note).toBeHidden()
+  await openTab(page, 'Notes')
   await expect(note).toHaveValue('Good questions')
 
   // Nothing is asked after saving.
@@ -198,13 +208,19 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   await expectPerson(page, 'Ann One', '1 of 4')
 
   // A note being edited. Leaving empties the forms.
+  await openTab(page, 'Notes')
   await page.getByRole('button', { name: 'Edit note' }).click()
   const edit = page.getByRole('textbox', { name: 'Edit note' })
   await edit.fill('Changed')
+  await openTab(page, 'Activity')
+  await openTab(page, 'Notes')
+  await expect(edit).toHaveValue('Changed')
+  await openTab(page, 'Activity')
   leave = true
   await next(page).click()
   await expectPerson(page, 'Ben Two', '2 of 4')
   expect(asked).toBe(4)
+  await expect(page.getByRole('tab', { selected: true })).toHaveText('Activity')
   await expect(note).toHaveValue('')
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(0)
 })

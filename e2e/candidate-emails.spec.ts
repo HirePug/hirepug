@@ -3,6 +3,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  openTab,
   recordedEmails,
   signUpWithCompany,
   test,
@@ -51,11 +52,20 @@ test('the team edits templates, and writes to and rejects candidates', async ({
   await expect(entry).toContainText('Hi Petra, are you free?')
   // Without reloading the page.
   await expect(entry.getByText('Sending')).toHaveCount(0, { timeout: 10_000 })
+  await openTab(page, 'Emails')
+  await expect(entry).toBeVisible()
+  await entry.click()
+  await expect(entry).toContainText('Hi Petra, are you free?')
 
   await page.getByRole('button', { name: 'Reject…' }).click()
   await dialog.getByLabel('Send rejection email').check()
   await expect(message).toHaveValue(/^Dear \[first name\]/)
   await dialog.getByRole('button', { name: 'Reject and send' }).click()
+  // The tab stays open, and only has the emails.
+  const emails = page.getByRole('tabpanel', { name: 'Emails' })
+  await expect(emails.getByRole('listitem')).toHaveCount(2)
+  await expect(page.getByText('Olga Owner rejected Petra')).toHaveCount(0)
+  await openTab(page, 'Activity')
   await expect(page.getByText('Olga Owner rejected Petra')).toBeVisible()
   await expect(async () => {
     expect(await recordedEmails(email)).toMatchObject([
@@ -76,6 +86,7 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   await createDraft(page, 'Clerk', 'Sort')
   const candidate = await addCandidate(page, 'Carl Case')
 
+  await openTab(page, 'Notes')
   await page.getByLabel('Add a note').fill('What do you think?')
   await page.getByRole('button', { name: 'Mention' }).click()
   await page.getByRole('menuitem', { name: 'Mia Mate' }).click()
@@ -85,6 +96,7 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   await expect(page.getByLabel('Add a note')).toBeFocused()
   await page.getByRole('button', { name: 'Add note' }).click()
   await expect(page.getByText('Note saved')).toBeVisible()
+  await openTab(page, 'Emails')
 
   await page.getByRole('button', { name: 'Add interview' }).click()
   const dialog = page.getByRole('dialog')
@@ -109,6 +121,10 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   await expect(
     page.getByText('sent an email: Canceled: interview for Clerk'),
   ).toBeVisible()
+  // Not those to Mia.
+  await expect(
+    page.getByRole('tabpanel', { name: 'Emails' }).getByRole('listitem'),
+  ).toHaveCount(2)
 
   const subjects = async (to: string) =>
     (await recordedEmails(to)).map((row) => row.subject)

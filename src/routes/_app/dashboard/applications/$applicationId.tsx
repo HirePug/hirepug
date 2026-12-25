@@ -1,5 +1,20 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
+import {
+  ArrowRight,
+  CalendarCheck,
+  CalendarClock,
+  CalendarPlus,
+  CalendarX,
+  CircleX,
+  LogOut,
+  Mail,
+  NotebookPen,
+  Star,
+  Undo2,
+  UserPlus,
+} from 'lucide-react'
+import { Tabs } from 'radix-ui'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
@@ -9,7 +24,7 @@ import { CandidateStepper } from '#/components/candidate-stepper.tsx'
 import { EmailDialog } from '#/components/email-dialog.tsx'
 import { Evaluations, Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
-import { Section, TextOrLink } from '#/components/page.tsx'
+import { Section, TextOrLink, tabLink, tabRow } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
@@ -79,7 +94,6 @@ function Application() {
           </Section>
           <Answers application={application} />
           <Resume application={application} />
-          <Notes application={application} />
         </div>
         <div className="min-w-0 border-t-[1.5px] border-foreground xl:border-t-0">
           <Evaluations application={application} />
@@ -251,8 +265,8 @@ function Answers({
             : []),
         ].map(({ id, question, value }) => (
           <div key={id} className="grid gap-1">
-            <dt className="font-semibold">{question}</dt>
-            <dd className="leading-normal break-words whitespace-pre-line">
+            <dt className="font-semibold wrap-anywhere">{question}</dt>
+            <dd className="leading-normal wrap-anywhere whitespace-pre-line">
               <TextOrLink text={value} />
             </dd>
           </div>
@@ -273,7 +287,6 @@ function Resume({
         <>
           <a
             href={`/api/files/${resume.id}`}
-            aria-label={`Download the resume of ${candidate.fullName}`}
             className="flex items-center gap-2 self-start font-semibold break-all text-link hover:text-primary"
           >
             <DownloadIcon />
@@ -294,36 +307,102 @@ function Resume({
   )
 }
 
-function Timeline({
-  application: { timeline, emails, candidate },
-}: {
-  application: ApplicationDetails
-}) {
+const timelineTab = `${tabLink.className} focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
+
+function Timeline({ application }: { application: ApplicationDetails }) {
+  const { timeline, emails, candidate } = application
   const entries = [...timeline, ...emails].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
   )
   return (
     <Section title="Timeline">
-      <ol className="grid gap-5">
-        {entries.map((entry) => (
-          <li
-            key={entry.id}
-            className="relative grid gap-0.5 pl-6 before:absolute before:top-2 before:left-0.5 before:size-2.5 before:rounded-full before:bg-[#5694D6]"
-          >
-            {'subject' in entry ? (
-              <EmailEntry email={entry} />
-            ) : (
-              <p className="break-words">
-                {describe(entry, candidate.fullName)}
-              </p>
-            )}
-            <p className="text-sm text-muted-foreground">
-              <LocalTime at={entry.createdAt} />
-            </p>
-          </li>
-        ))}
-      </ol>
+      <Tabs.Root
+        defaultValue="activity"
+        // As tall as the screen where this is the end of the page. Otherwise
+        // opening a shorter tab moves the tabs.
+        className="grid content-start gap-5 max-xl:min-h-lvh"
+      >
+        <Tabs.List aria-label="Timeline" className={`font-heading ${tabRow}`}>
+          <Tabs.Trigger value="activity" className={timelineTab}>
+            Activity
+          </Tabs.Trigger>
+          <Tabs.Trigger value="notes" className={timelineTab}>
+            Notes
+          </Tabs.Trigger>
+          <Tabs.Trigger value="emails" className={timelineTab}>
+            Emails
+          </Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="activity">
+          <Entries entries={entries} candidate={candidate.fullName} />
+        </Tabs.Content>
+        {/* Always there, so that unsaved text survives. */}
+        <Tabs.Content
+          value="notes"
+          forceMount
+          className="data-[state=inactive]:hidden"
+        >
+          <Notes application={application} />
+        </Tabs.Content>
+        <Tabs.Content value="emails">
+          {emails.length > 0 ? (
+            <Entries entries={emails} candidate={candidate.fullName} />
+          ) : (
+            <p className="text-muted-foreground">No emails yet.</p>
+          )}
+        </Tabs.Content>
+      </Tabs.Root>
     </Section>
+  )
+}
+
+type Activity = ApplicationDetails['timeline'][number]
+type Email = ApplicationDetails['emails'][number]
+
+const activityIcons = {
+  applied: UserPlus,
+  moved: ArrowRight,
+  rejected: CircleX,
+  withdrawn: LogOut,
+  restored: Undo2,
+  note_added: NotebookPen,
+  evaluated: Star,
+  interview_scheduled: CalendarPlus,
+  interview_changed: CalendarClock,
+  interview_completed: CalendarCheck,
+  interview_canceled: CalendarX,
+} satisfies Record<Activity['type'], unknown>
+
+function Entries({
+  entries,
+  candidate,
+}: {
+  entries: (Activity | Email)[]
+  candidate: string
+}) {
+  return (
+    <ol className="grid gap-5">
+      {entries.map((entry) => {
+        const Icon = 'subject' in entry ? Mail : activityIcons[entry.type]
+        return (
+          <li key={entry.id} className="flex gap-3">
+            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-tint-strong text-link">
+              <Icon className="size-[18px]" />
+            </span>
+            <div className="grid min-w-0 grow gap-0.5 pt-1">
+              {'subject' in entry ? (
+                <EmailEntry email={entry} />
+              ) : (
+                <p className="wrap-anywhere">{describe(entry, candidate)}</p>
+              )}
+              <p className="text-sm text-muted-foreground">
+                <LocalTime at={entry.createdAt} />
+              </p>
+            </div>
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 
@@ -333,14 +412,10 @@ const emailStatuses = {
   replaced: 'Replaced by a newer email',
 }
 
-function EmailEntry({
-  email,
-}: {
-  email: ApplicationDetails['emails'][number]
-}) {
+function EmailEntry({ email }: { email: Email }) {
   return (
     <details>
-      <summary className="cursor-pointer break-words marker:text-link">
+      <summary className="cursor-pointer wrap-anywhere marker:text-link">
         {email.sender ? `${email.sender} sent an email` : 'Automatic email'}:{' '}
         {email.subject}{' '}
         {email.status !== 'sent' && (
@@ -352,7 +427,7 @@ function EmailEntry({
           </Badge>
         )}
       </summary>
-      <p className="my-2 rounded-xl bg-tint px-4 py-3 break-words whitespace-pre-line">
+      <p className="my-2 rounded-xl bg-tint px-4 py-3 wrap-anywhere whitespace-pre-line">
         {email.body}
       </p>
     </details>
@@ -361,7 +436,7 @@ function EmailEntry({
 
 /** What happened, as a sentence. */
 function describe(
-  { type, data, actor }: ApplicationDetails['timeline'][number],
+  { type, data, actor }: Activity,
   candidate: string,
 ): ReactNode {
   const who = personName(actor)
