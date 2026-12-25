@@ -4,6 +4,7 @@ import {
   createBoard,
   expect,
   queryDatabase,
+  setStatus,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -35,14 +36,6 @@ async function choose(page: Page, name: string, stage: string) {
 
 /** The id of the job in a board's address. */
 const jobOf = (board: string) => board.split('/')[3]!
-
-const setStatus = (board: string, name: string, status: string) =>
-  queryDatabase(
-    'open',
-    `update application set status = $3 from candidate
-     where candidate.id = candidate_id and job_id = $1 and full_name = $2`,
-    [jobOf(board), name, status],
-  )
 
 test('moves and undoes in both tables', async ({ page }) => {
   test.setTimeout(90_000)

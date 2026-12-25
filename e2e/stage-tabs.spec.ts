@@ -5,6 +5,7 @@ import {
   createBoard,
   expect,
   queryDatabase,
+  setStatus,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -22,14 +23,6 @@ const names = (page: Page) => page.getByRole('rowheader').getByRole('link')
 const view = (page: Page, name: string) =>
   page.getByRole('group', { name: 'View' }).getByRole('button', { name })
 const search = (page: Page) => page.getByLabel('Search by name or email')
-
-const setStatus = (board: string, name: string, status: string) =>
-  queryDatabase(
-    'open',
-    `update application set status = $3 from candidate
-     where candidate.id = candidate_id and job_id = $1 and full_name = $2`,
-    [board.split('/')[3]!, name, status],
-  )
 
 /** One of everything. The newest of a stage is the last one. */
 async function createTeam(page: Page) {
