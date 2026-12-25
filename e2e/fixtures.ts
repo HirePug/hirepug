@@ -245,6 +245,17 @@ export async function addCandidate(page: Page, name: string, pdf = false) {
   return email
 }
 
+/** The reason in the reject dialog. */
+export const reasonField = (page: Page) =>
+  page.getByRole('combobox', { name: 'Reason (optional)' })
+
+/** Chooses a reason in the open reject dialog. */
+export async function chooseReason(page: Page, name: string) {
+  await reasonField(page).click()
+  await page.getByRole('option', { name, exact: true }).click()
+  await expect(reasonField(page)).toHaveValue(name)
+}
+
 /** Opens a tab of the timeline on an application. */
 export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>
   page.getByRole('tab', { name }).click()

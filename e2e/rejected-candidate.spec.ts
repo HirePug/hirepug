@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import {
+  chooseReason,
   createBoard,
   expect,
   queryDatabase,
@@ -19,7 +20,7 @@ const struck = (page: Page) => heading(page).locator('s')
 async function reject(page: Page, reason?: string, details = '') {
   await page.getByRole('button', { name: 'Reject…' }).click()
   if (reason) {
-    await page.getByLabel('Reason (optional)').selectOption(reason)
+    await chooseReason(page, reason)
   }
   await page.getByLabel('Details').fill(details)
   await page.getByRole('button', { name: 'Reject', exact: true }).click()
