@@ -1,8 +1,6 @@
-import type { stageKinds } from '#/lib/jobs.ts'
+import type { StageKind } from '#/lib/jobs.ts'
 
 // How a job's stages and the people in them are shown on its pages.
-
-type StageKind = (typeof stageKinds)[number]
 
 const STEP_COLORS = ['#5694D6', '#C0814B', '#8064A2', '#2E8794', '#B4475F']
 

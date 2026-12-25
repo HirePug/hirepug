@@ -38,7 +38,13 @@ function OrganizationSettings() {
     <>
       <LogoSection />
       <DetailsSection />
-      {data.counts && <DeleteSection name={data.name} counts={data.counts} />}
+      {data.counts && (
+        <DeleteSection
+          name={data.name}
+          counts={data.counts}
+          plan={data.planToCancel}
+        />
+      )}
     </>
   )
 }
@@ -282,9 +288,12 @@ const count = (n: number, one: string, many: string) =>
 function DeleteSection({
   name,
   counts,
+  plan,
 }: {
   name: string
   counts: { jobs: number; candidates: number }
+  /** The running plan that ends with the organization. */
+  plan?: string | null
 }) {
   const [asking, setAsking] = useState(false)
   const [typed, setTyped] = useState('')
@@ -294,6 +303,7 @@ function DeleteSection({
 
   async function remove() {
     setPending(true)
+    setFailure(undefined)
     try {
       await deleteOrganization({ data: { name: typed } })
       goTo('/dashboard')
@@ -319,6 +329,12 @@ function DeleteSection({
               widgets stop working. You can't undo it.
             </p>
           </div>
+          {plan && (
+            <p className="leading-normal font-semibold">
+              Your {plan} plan is canceled right away, and no further payments
+              are taken. What you already paid is not refunded automatically.
+            </p>
+          )}
           <p className="leading-normal">
             Need the candidates later?{' '}
             <a
@@ -343,6 +359,9 @@ function DeleteSection({
               }}
             />
           </label>
+          <p role="status" className="empty:sr-only">
+            {pending && 'Deleting the organization… This can take a moment.'}
+          </p>
           {failure && (
             <p role="alert" className={noteClass(true)}>
               {failure}
@@ -351,9 +370,11 @@ function DeleteSection({
           <div className="flex flex-wrap justify-between gap-3">
             <Button
               variant="outline"
+              disabled={pending}
               onClick={() => {
                 setAsking(false)
                 setTyped('')
+                setFailure(undefined)
               }}
             >
               Keep organization

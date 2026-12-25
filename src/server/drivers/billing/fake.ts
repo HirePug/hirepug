@@ -21,6 +21,8 @@ export const fakeDriver: BillingDriver = {
     }
   },
 
+  async cancelSubscription() {},
+
   async getPortalUrl() {
     return `${getEnv().APP_URL}/settings/billing?portal=fake`
   },

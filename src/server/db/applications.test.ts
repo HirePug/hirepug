@@ -295,6 +295,31 @@ describe('listApplications', () => {
     expect(shown.rows.map((row) => row.fullName)).toEqual(['Ada', 'bob'])
   })
 
+  it('gives the ids of all matches, in the order of the pages', async () => {
+    const add = (orgId: string, job: string, fullName: string) =>
+      applications.createApplication(orgId, job, {
+        ...input,
+        fullName,
+        email: `${fullName}@example.com`,
+      })
+    const ann = await add(orgA.id, jobId, 'Ann')
+    const bea = await add(orgA.id, jobId, 'Bea')
+    const cas = await add(orgA.id, jobId, 'Cas')
+    // Someone in another job, and someone of another organization.
+    await add(orgA.id, await createJob(orgA.id), 'Ann')
+    await add(orgB.id, await createJob(orgB.id), 'Ann')
+
+    const second = await list(orgA.id, { withIds: true, size: 2, page: 2 })
+    expect(second.ids).toEqual([cas, bea, ann])
+    expect(second.rows.map((row) => row.id)).toEqual([ann])
+    expect(second.total).toBe(3)
+    expect((await list(orgA.id, { withIds: true, q: 'bea' })).ids).toEqual([
+      bea,
+    ])
+    expect((await list(orgB.id, { withIds: true })).ids).toEqual([])
+    expect((await list(orgA.id)).ids).toBeUndefined()
+  })
+
   it('counts a person who applied to two jobs once', async () => {
     await applications.createApplication(orgA.id, jobId, input)
     await applications.createApplication(

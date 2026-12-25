@@ -3,7 +3,6 @@ import { useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { DownIcon, DragIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
-import { jobsKey } from '#/lib/functions/jobs.ts'
 
 /** `ids` with the item at `index` moved one place up or down. */
 export function moved(ids: string[], index: number, by: 1 | -1): string[] {
@@ -190,9 +189,9 @@ type Note = { text: string; undo?: () => Promise<unknown> }
 
 /**
  * Runs changes to a list that save at once. What happened shows in a
- * note, with a way to undo it when that is possible.
+ * note, with a way to undo it when that is possible. `queryKey` is the list's.
  */
-export function useListChanges() {
+export function useListChanges(queryKey: string[]) {
   const queryClient = useQueryClient()
   const [note, setNote] = useState<Note>()
   const [busy, setBusy] = useState(false)
@@ -211,7 +210,7 @@ export function useListChanges() {
       failed = error ?? new Error()
     }
     // Reload first, so the note never appears next to outdated data.
-    await queryClient.invalidateQueries({ queryKey: jobsKey })
+    await queryClient.invalidateQueries({ queryKey })
     setBusy(false)
     if (failed && onError) {
       setNote(undefined)
@@ -227,7 +226,7 @@ export function useListChanges() {
     say: (text?: string) => setNote(text ? { text } : undefined),
     run,
     undo: async () => {
-      if (!note?.undo) return
+      if (busy || !note?.undo) return
       const { undo } = note
       if (await run(undo, '')) setNote(undefined)
     },
@@ -253,7 +252,7 @@ export function ListNote({
   return (
     <div
       role="status"
-      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pr-1 pl-[18px] ${note ? 'bg-tint' : ''} ${className}`}
+      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pr-1 pl-[18px] [overflow-wrap:anywhere] ${note ? 'bg-tint' : ''} ${className}`}
     >
       {note && <span className="py-1.5">{note.text}</span>}
       {note?.undo && canUndo && (

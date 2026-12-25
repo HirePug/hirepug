@@ -154,6 +154,7 @@ const columns = {
 /** The rows of applications, of all jobs (with a Job column) or of one. */
 export function ApplicationRows({
   rows,
+  steps,
   allJobs,
   sort,
   onSort,
@@ -161,6 +162,8 @@ export function ApplicationRows({
   onPick,
 }: {
   rows: Row[]
+  /** All matching applications, to step through on an application's page. */
+  steps?: string[]
   /** Shows the job, and links each name to the candidate, not to the
    * application. */
   allJobs?: boolean
@@ -275,6 +278,7 @@ export function ApplicationRows({
                       : {
                           to: '/dashboard/applications/$applicationId',
                           params: { applicationId: row.id },
+                          state: { steps },
                         })}
                     className="text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
                   >
@@ -320,7 +324,7 @@ export function ApplicationRows({
 export function ApplicationTable({
   filter,
   onFilter,
-  result: { rows, total, page, pages },
+  result: { rows, ids: steps, total, page, pages },
   stageNames,
   jobStages,
   jobId,
@@ -387,6 +391,7 @@ export function ApplicationTable({
       ) : (
         <ApplicationRows
           rows={rows}
+          steps={steps}
           allJobs={!jobStages}
           picked={jobStages && picked}
           onPick={pick}

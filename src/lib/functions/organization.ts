@@ -3,9 +3,11 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { detectImage } from '#/lib/image-type.ts'
+import { defaultStagesSchema } from '#/lib/jobs.ts'
 import { requireAdmin, requireUser } from '#/lib/middleware.ts'
 import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
-import { careersUrl } from '#/server/careers-url.ts'
+import { plans } from '#/server/billing/plans.ts'
+import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import { listOpenJobs } from '#/server/db/jobs.ts'
 import {
@@ -17,6 +19,7 @@ import {
   setEmbedOpen,
   setLogoKey,
   updateCareersSettings,
+  updateDefaultStages,
 } from '#/server/db/organizations.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
@@ -37,8 +40,15 @@ export const getOrganizationSettings = createServerFn()
     // What deleting the organization would remove, for owners only.
     ...(membership.role === 'owner' && {
       counts: await countOrganizationData(membership.orgId),
+      planToCancel: await runningPlan(membership.orgId),
     }),
   }))
+
+/** The name of the plan someone pays for, or null without one. */
+async function runningPlan(orgId: string) {
+  const billing = await getBilling(orgId)
+  return billing?.hasSubscription ? plans[billing.plan].name : null
+}
 
 export const organizationSettingsQuery = queryOptions({
   queryKey: ['organization-settings'],
@@ -52,8 +62,7 @@ export const getCareersSettings = createServerFn()
     return {
       slug: organization.slug,
       url: careersUrl(organization.slug),
-      // The version makes browsers fetch a new file for new snippets.
-      embedScript: `${getEnv().APP_URL}/embed.js?v=1`,
+      embedScript: embedScriptUrl(),
       jobsFeed: `${getEnv().APP_URL}/api/public/${organization.slug}/jobs.json`,
       careersIntro: organization.careersIntro,
       brandColor: organization.brandColor,
@@ -98,6 +107,35 @@ export const saveEmbedOpen = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
   .validator(z.object({ embedOpen: z.enum(['widget', 'page']) }))
   .handler(({ data, context }) => setEmbedOpen(context.orgId, data.embedOpen))
+
+export const getDefaultStages = createServerFn()
+  .middleware([requireAdmin])
+  .handler(
+    async ({ context }) =>
+      (await findOrganization(context.orgId))!.defaultStages,
+  )
+
+export const defaultStagesQuery = queryOptions({
+  queryKey: ['default-stages'],
+  queryFn: () => getDefaultStages(),
+})
+
+const defaultStagesChange = z.object({
+  stages: defaultStagesSchema,
+  original: defaultStagesSchema,
+})
+
+export const saveDefaultStages = createServerFn({ method: 'POST' })
+  .middleware([requireAdmin])
+  .validator((data: z.input<typeof defaultStagesChange>) => {
+    // Given the schema itself, Start would answer with all issues as JSON.
+    const { data: change, error } = defaultStagesChange.safeParse(data)
+    if (error) throw new Error(error.issues[0]!.message)
+    return change
+  })
+  .handler(({ data, context }) =>
+    updateDefaultStages(context.orgId, data.stages, data.original),
+  )
 
 export const getTeam = createServerFn()
   .middleware([requireAdmin])

@@ -45,7 +45,9 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     if (view === 'board') {
       await queryClient.ensureQueryData(pipelineQuery(jobId))
     } else {
-      await queryClient.ensureQueryData(applicationsQuery({ ...filter, jobId }))
+      await queryClient.ensureQueryData(
+        applicationsQuery({ ...filter, jobId, withIds: true }),
+      )
     }
   },
   component: Applicants,
@@ -158,7 +160,7 @@ function Applicants() {
       {view === 'board' && cards?.length === 0 && (
         <EmptyState title="No applicants yet">
           {job.status === 'open'
-            ? 'People who apply appear here. Share the job post or your careers page to get the first ones.'
+            ? `People who apply appear here. Share the job post${job.visibility === 'unlisted' ? '' : ' or your careers page'} to get the first ones.`
             : 'People who apply appear here once the job is published.'}
         </EmptyState>
       )}
@@ -167,6 +169,7 @@ function Applicants() {
         open={closing}
         jobId={jobId}
         status={job.status}
+        visibility={job.visibility}
         action="close"
         onClose={() => setClosing(false)}
         onDone={() => setLast(undefined)}
@@ -245,7 +248,9 @@ function ApplicantTable() {
   const { view, order, ...filter } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
-  const { data: result } = useQuery(applicationsQuery({ ...filter, jobId }))
+  const { data: result } = useQuery(
+    applicationsQuery({ ...filter, jobId, withIds: true }),
+  )
   return (
     result && (
       <ApplicationTable

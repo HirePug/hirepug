@@ -1,0 +1,155 @@
+import { useHydrated, useRouter, useRouterState } from '@tanstack/react-router'
+import { useEffect, useId, useRef } from 'react'
+import { NextIcon } from '#/components/icons.tsx'
+import { Button } from '#/components/ui/button.tsx'
+
+declare module '@tanstack/history' {
+  interface HistoryState {
+    /** The ids of the applications to step through, in order. Kept in the
+     * browser's history, so a reload and Back find the same list. */
+    steps?: string[]
+  }
+}
+
+type Step = -1 | 1
+
+/** The arrow that had the focus. The next page is a new one, so its arrow has
+ * to get the focus back. */
+let refocus: { applicationId: string; by: Step } | undefined
+
+/** "2 of 14" with arrows, when the application was opened from a list. */
+export function CandidateStepper({ applicationId }: { applicationId: string }) {
+  // The server does not know the browser's history.
+  const hydrated = useHydrated()
+  // Not `location`, which is already the next page while that one loads.
+  const steps = useRouterState({
+    select: (state) => state.resolvedLocation?.state.steps,
+  })
+  const at = steps?.indexOf(applicationId) ?? -1
+  if (!hydrated || !steps || at < 0) return null
+  return <Stepper {...{ applicationId, steps, at }} />
+}
+
+function Stepper({
+  applicationId,
+  steps,
+  at,
+}: {
+  applicationId: string
+  steps: string[]
+  at: number
+}) {
+  const router = useRouter()
+  const positionId = useId()
+  const group = useRef<HTMLDivElement>(null)
+  const previous = useRef<HTMLButtonElement>(null)
+  const next = useRef<HTMLButtonElement>(null)
+
+  function step(by: Step, keepFocus: boolean) {
+    // From where the browser is going, so quick presses add up.
+    const { pathname } = router.latestLocation
+    const from = steps.findIndex((id) => pathname.endsWith(id))
+    const to = from < 0 ? undefined : steps[from + by]
+    if (!to) return
+    if (
+      hasUnsavedText() &&
+      !window.confirm('You have unsaved changes. Leave without saving?')
+    ) {
+      return
+    }
+    refocus = keepFocus ? { applicationId: to, by } : undefined
+    void router.navigate({
+      to: '/dashboard/applications/$applicationId',
+      params: { applicationId: to },
+      state: { steps },
+    })
+  }
+
+  useEffect(() => {
+    if (refocus?.applicationId !== applicationId) return
+    const [same, other] = refocus.by === 1 ? [next, previous] : [previous, next]
+    refocus = undefined
+    const arrow = same.current?.disabled ? other : same
+    arrow.current?.focus({ preventScroll: true })
+  }, [applicationId])
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const by =
+        event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+      if (!by || event.repeat || event.defaultPrevented) return
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+        return
+      }
+      const { target } = event
+      if (!(target instanceof Element) || usesArrowKeys(target)) return
+      step(by, group.current?.contains(target) ?? false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  })
+
+  return (
+    <div
+      ref={group}
+      role="group"
+      aria-label="Step through candidates"
+      className="flex shrink-0 items-center"
+    >
+      <Button
+        ref={previous}
+        variant="ghost"
+        size="icon"
+        className="text-link"
+        aria-label="Previous candidate"
+        aria-describedby={positionId}
+        title="Previous candidate (← key)"
+        disabled={at === 0}
+        onClick={() => step(-1, true)}
+      >
+        <NextIcon className="rotate-180" />
+      </Button>
+      <span
+        id={positionId}
+        className="px-1 whitespace-nowrap text-muted-foreground tabular-nums"
+      >
+        {at + 1} of {steps.length}
+      </span>
+      <Button
+        ref={next}
+        variant="ghost"
+        size="icon"
+        className="text-link"
+        aria-label="Next candidate"
+        aria-describedby={positionId}
+        title="Next candidate (→ key)"
+        disabled={at === steps.length - 1}
+        onClick={() => step(1, true)}
+      >
+        <NextIcon />
+      </Button>
+    </div>
+  )
+}
+
+/** Whether the arrow keys belong to the focused control or an open layer. */
+const usesArrowKeys = (target: Element) =>
+  target.closest(
+    'input, textarea, select, [contenteditable], [role=combobox]',
+  ) !== null ||
+  document.querySelector(
+    '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]',
+  ) !== null
+
+/** Whether a form on the page differs from what is saved. React keeps the
+ * default values up to date after saving. */
+const hasUnsavedText = () =>
+  [
+    ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'main form :is(input, textarea)',
+    ),
+  ].some((field) =>
+    field instanceof HTMLInputElement && field.type === 'radio'
+      ? field.checked !== field.defaultChecked
+      : field.value.trim() !== field.defaultValue.trim(),
+  )

@@ -6,14 +6,13 @@ import { EmailNotSetUp } from '#/components/email-dialog.tsx'
 import {
   Field,
   FormError,
-  NativeSelectField,
   SubmitButton,
   TextareaField,
   useForm,
 } from '#/components/form.tsx'
 import { PlusIcon, VideoIcon } from '#/components/icons.tsx'
 import { Section, TextOrLink } from '#/components/page.tsx'
-import { LocalTime, TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
+import { LocalTime, TimeZoneField, TimeZoneNote } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -155,8 +154,7 @@ function InterviewDialog({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
-  const timeZone = interview?.timeZone ?? viewerTimeZone()
-  const start = interview && toZonedTime(interview.startsAt, timeZone)
+  const start = interview && toZonedTime(interview.startsAt, interview.timeZone)
   const chosen = interview?.interviewers.map((person) => person.id) ?? [
     viewerId,
   ]
@@ -217,25 +215,11 @@ function InterviewDialog({
               defaultValue={interview?.durationMinutes ?? 60}
               error={errors.durationMinutes}
             />
-            <NativeSelectField
-              label="Time zone"
+            <TimeZoneField
               name="timeZone"
-              defaultValue={timeZone}
+              timeZone={interview?.timeZone}
               error={errors.timeZone}
-            >
-              {/* Browsers leave out UTC, and some names of the same zone. */}
-              {[
-                ...new Set([
-                  timeZone,
-                  'UTC',
-                  ...Intl.supportedValuesOf('timeZone'),
-                ]),
-              ].map((zone) => (
-                <option key={zone} value={zone}>
-                  {zone.replaceAll('_', ' ')}
-                </option>
-              ))}
-            </NativeSelectField>
+            />
           </div>
           <fieldset>
             <legend className="mb-2 font-semibold">Interviewers</legend>

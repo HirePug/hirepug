@@ -39,6 +39,7 @@ const inRow = (id: string) => `${row(id)} :is([data-rename], ${nameInput})`
  * and delete, with a search. Changes are saved as they are made.
  */
 export function ManagedList({
+  queryKey,
   items,
   noun,
   placeholder,
@@ -50,6 +51,8 @@ export function ManagedList({
   archive,
   remove,
 }: {
+  /** What to load again after a change. */
+  queryKey: string[]
   /** In order, the archived ones last. */
   items: ManagedItem[]
   /** Such as "reason". */
@@ -71,7 +74,7 @@ export function ManagedList({
   archive: (id: string, archived: boolean, index?: number) => Promise<unknown>
   remove: (id: string) => Promise<unknown>
 }) {
-  const changes = useListChanges()
+  const changes = useListChanges(queryKey)
   const [mode, setMode] = useState<Mode>()
   const [draft, setDraft] = useState('')
   // What is wrong with the name being typed.

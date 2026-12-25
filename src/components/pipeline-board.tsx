@@ -114,6 +114,11 @@ export function PipelineBoard({
     color: colors[index]!,
   }))
 
+  // Down each column, one after the other.
+  const steps = stages.flatMap((stage) =>
+    cards.filter((card) => card.stageId === stage.id).map((card) => card.id),
+  )
+
   return (
     <div className="-mx-1 overflow-x-auto px-1 pb-1">
       <div
@@ -138,6 +143,7 @@ export function PipelineBoard({
               <CardItem
                 key={card.id}
                 card={card}
+                steps={steps}
                 targets={targets.filter((other) => other.id !== stage.id)}
                 next={targets[index + 1]?.id}
                 focused={focused}
@@ -241,6 +247,7 @@ function Column({
 
 function CardItem({
   card,
+  steps,
   targets,
   next,
   focused,
@@ -248,6 +255,8 @@ function CardItem({
   onChange,
 }: {
   card: Card
+  /** Everyone on the board, to step through on the application's page. */
+  steps: string[]
   targets: (Stage & { color: string })[]
   /** The stage after this card's one. */
   next?: string
@@ -278,6 +287,7 @@ function CardItem({
         <Link
           to="/dashboard/applications/$applicationId"
           params={{ applicationId: card.id }}
+          state={{ steps }}
           // Otherwise the browser drags the link instead of the card.
           draggable={false}
           className="leading-tight font-semibold break-words hover:text-primary"

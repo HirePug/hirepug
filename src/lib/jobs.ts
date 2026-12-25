@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  fromZonedTime,
+  interviewSchema,
+  toZonedTime,
+} from '#/lib/interviews.ts'
 
 // Choices and form rules for jobs, shared by the browser and the server.
 
@@ -27,6 +32,10 @@ export const jobStatuses = {
   closed: 'Closed',
   archived: 'Archived',
 }
+export const jobVisibilities = {
+  public: 'Public',
+  unlisted: 'Unlisted',
+}
 export const fieldSettings = {
   required: 'Required',
   optional: 'Optional',
@@ -41,12 +50,14 @@ export const questionTypes = {
 }
 
 export const stageKinds = ['applied', 'in_progress', 'offer', 'hired'] as const
+export type StageKind = (typeof stageKinds)[number]
 
 /** The keys of one of the lists above, in the form Zod and Drizzle expect. */
 export const keysOf = <T extends string>(choices: Record<T, unknown>) =>
   Object.keys(choices) as [T, ...T[]]
 
 export type JobStatus = keyof typeof jobStatuses
+export type JobVisibility = keyof typeof jobVisibilities
 
 /** Which statuses each action can start from, in the order of the buttons. */
 export const jobActions = {
@@ -97,6 +108,22 @@ export const jobSchema = z
         'Enter a currency code, such as USD.',
       ),
     salaryPeriod: z.enum(keysOf(salaryPeriods)),
+    visibility: z.enum(keysOf(jobVisibilities)),
+    // Without a date, the job has no closing date, whatever the other two say.
+    closingDate: z.union(
+      [
+        z.literal(''),
+        // Both abort, so that the rules below never see such a date.
+        z.iso.date({ abort: true }).refine(
+          // Year 10000, in some zone, is more than the database reads.
+          (date) => date < '9999',
+          { abort: true },
+        ),
+      ],
+      'Choose a date.',
+    ),
+    closingTime: z.string(),
+    closingTimeZone: z.string(),
   })
   .refine(
     ({ salaryMin, salaryMax }) =>
@@ -106,8 +133,57 @@ export const jobSchema = z
       error: 'The maximum must not be lower than the minimum.',
     },
   )
+  // These abort, because `closingMoment` needs a real time and zone.
+  .refine(
+    ({ closingDate, closingTime }) =>
+      !closingDate || interviewSchema.shape.time.safeParse(closingTime).success,
+    { path: ['closingTime'], error: 'Choose a time.', abort: true },
+  )
+  .refine(
+    ({ closingDate, closingTimeZone }) =>
+      !closingDate ||
+      interviewSchema.shape.timeZone.safeParse(closingTimeZone).success,
+    { path: ['closingTimeZone'], error: 'Choose a time zone.', abort: true },
+  )
 
 export type JobInput = z.output<typeof jobSchema>
+type ClosingFields = Pick<
+  JobInput,
+  'closingDate' | 'closingTime' | 'closingTimeZone'
+>
+
+/** The form shows the viewer's own zone instead of the empty one. */
+export const noClosingDate: ClosingFields = {
+  closingDate: '',
+  closingTime: '23:59',
+  closingTimeZone: '',
+}
+
+/** A stored closing date as the form's fields, in the zone it was entered in. */
+export const closingFields = (job: {
+  closesAt: Date | null
+  closesAtTimeZone: string | null
+}): ClosingFields => {
+  if (!job.closesAt || !job.closesAtTimeZone) return noClosingDate
+  const { date, time } = toZonedTime(job.closesAt, job.closesAtTimeZone)
+  return {
+    closingDate: date,
+    closingTime: time,
+    closingTimeZone: job.closesAtTimeZone,
+  }
+}
+
+/** The moment that the form's fields stand for. */
+export const closingMoment = (job: ClosingFields) =>
+  job.closingDate
+    ? fromZonedTime(job.closingDate, job.closingTime, job.closingTimeZone)
+    : null
+
+export const closingDateInPast = 'Choose a time in the future.'
+
+/** A closing date that has passed is fine only if it was already saved. */
+export const canCloseAt = (at: Date | null, saved: Date | null) =>
+  !at || at.getTime() === saved?.getTime() || at > new Date()
 
 export const formFields = {
   resumeField: 'Resume',
@@ -133,6 +209,61 @@ export const stageNameSchema = z.object({
     .min(1, 'Enter a name.')
     .max(60, 'Use at most 60 characters.'),
 })
+
+/** The stages that new jobs of an organization start with. */
+export const defaultStagesSchema = z
+  .array(stageNameSchema.extend({ kind: z.enum(stageKinds) }))
+  .max(100, 'Use at most 100 stages.')
+  .superRefine((stages, ctx) => {
+    const refuse = (message: string) =>
+      ctx.addIssue({ code: 'custom', message })
+    const between = stages.slice(1, -1)
+    if (
+      stages[0]?.kind !== 'applied' ||
+      stages.at(-1)?.kind !== 'hired' ||
+      between.some(({ kind }) => kind === 'applied' || kind === 'hired')
+    ) {
+      refuse('Applied must stay first and Hired last.')
+    }
+    if (between.filter(({ kind }) => kind === 'offer').length > 1) {
+      refuse('There can be only one offer stage.')
+    }
+    const names = new Set<string>()
+    for (const { name } of stages) {
+      if (names.has(name.toLowerCase())) {
+        refuse(`There is already a stage called ${name}.`)
+      }
+      names.add(name.toLowerCase())
+    }
+  })
+export type DefaultStages = z.output<typeof defaultStagesSchema>
+
+/** What every organization starts with. */
+export const initialStages: DefaultStages = [
+  { name: 'Applied', kind: 'applied' },
+  { name: 'Screening', kind: 'in_progress' },
+  { name: 'Interview', kind: 'in_progress' },
+  { name: 'Offer', kind: 'offer' },
+  { name: 'Hired', kind: 'hired' },
+]
+
+/**
+ * Default stages with one more, just above Hired. The name "Offer" brings back
+ * the real offer stage after that was deleted.
+ */
+export const withNewStage = (
+  stages: DefaultStages,
+  name: string,
+): DefaultStages => {
+  const isOffer =
+    name.toLowerCase() === 'offer' &&
+    !stages.some(({ kind }) => kind === 'offer')
+  return [
+    ...stages.slice(0, -1),
+    { name, kind: isOffer ? 'offer' : 'in_progress' },
+    ...stages.slice(-1),
+  ]
+}
 
 export const questionSchema = z
   .object({

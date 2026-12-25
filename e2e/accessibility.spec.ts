@@ -2,9 +2,10 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import {
   addCandidate,
+  createDraft,
   expect,
   newVisitor,
-  publishJob,
+  shareDialog,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -43,11 +44,24 @@ test('the main pages have no accessibility problems axe can find', async ({
   await signUpWithCompany(page, 'Owner', 'Accessible Co')
   found.push(...(await problems(page, 'home')))
 
-  const jobUrl = await publishJob(page, 'Gardener')
+  await createDraft(page, 'Gardener', 'Join us')
+  await page.getByRole('button', { name: 'Publish' }).click()
+  await expect(shareDialog(page)).toBeVisible()
+  found.push(...(await problems(page, 'share dialog')))
+  await page.keyboard.press('Escape')
+  const jobUrl = (await page
+    .getByRole('link', { name: 'View job post' })
+    .getAttribute('href'))!
   const jobPage = page.url()
   found.push(...(await problems(page, 'job details')))
   await addCandidate(page, 'Ada Lovelace')
   found.push(...(await problems(page, 'application')))
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
+  await expect(page.getByRole('listbox')).toBeVisible()
+  found.push(...(await problems(page, 'placeholders in a dialog')))
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   await page.getByRole('link', { name: /see all applications/ }).click()
   await expect(
     page.getByRole('button', { name: 'Copy email address' }),
@@ -65,6 +79,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/organization', 'Settings'],
     ['/settings/careers', 'Settings'],
     ['/settings/team', 'Settings'],
+    ['/settings/stages', 'Settings'],
     ['/settings/templates', 'Settings'],
     ['/settings/rejection-reasons', 'Settings'],
     ['/settings/privacy', 'Settings'],
@@ -76,6 +91,12 @@ test('the main pages have no accessibility problems axe can find', async ({
     ).toBeVisible()
     found.push(...(await problems(page, path)))
   }
+
+  await page.goto('/settings/templates')
+  await page.getByRole('link', { name: 'Edit Rejection' }).click()
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
+  await expect(page.getByRole('listbox')).toBeVisible()
+  found.push(...(await problems(page, 'placeholders in a template')))
 
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()

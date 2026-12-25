@@ -23,7 +23,11 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
       image: organization.logoUrl,
     })
     const { publishedAt } = job
-    if (job.status !== 'open' || !publishedAt) {
+    if (
+      job.status !== 'open' ||
+      job.visibility === 'unlisted' ||
+      !publishedAt
+    ) {
       return { links, meta: [...meta, { name: 'robots', content: 'noindex' }] }
     }
     const data = JSON.stringify(

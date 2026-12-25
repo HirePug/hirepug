@@ -78,8 +78,15 @@ async function publicJob({
   job,
   organization,
 }: NonNullable<Awaited<ReturnType<typeof findJobByAddress>>>) {
-  const { organizationId, createdBy, createdAt, updatedAt, slug, ...details } =
-    job
+  const {
+    organizationId,
+    createdBy,
+    createdAt,
+    updatedAt,
+    slug,
+    closesAtTimeZone,
+    ...details
+  } = job
   return {
     url: careersUrl(organization.slug, slug ?? job.id),
     organization: await publicOrganization(organization),

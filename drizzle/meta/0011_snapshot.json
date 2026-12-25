@@ -1,5 +1,5 @@
 {
-  "id": "3ef49b90-e864-4012-90c4-8f8aef36c397",
+  "id": "f0c88c37-84e3-4090-a57e-08b9eee27d7a",
   "prevId": "06824689-ace4-4081-8e61-c056e5e2f40f",
   "version": "7",
   "dialect": "postgresql",
@@ -306,14 +306,8 @@
           "notNull": true,
           "default": "'active'"
         },
-        "rejected_reason_id": {
-          "name": "rejected_reason_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rejected_details": {
-          "name": "rejected_details",
+        "rejected_reason": {
+          "name": "rejected_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -445,21 +439,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "application_rejected_reason_id_index": {
-          "name": "application_rejected_reason_id_index",
-          "columns": [
-            {
-              "expression": "rejected_reason_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -508,19 +487,6 @@
           "tableTo": "stage",
           "columnsFrom": [
             "stage_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "application_rejected_reason_id_rejection_reason_id_fk": {
-          "name": "application_rejected_reason_id_rejection_reason_id_fk",
-          "tableFrom": "application",
-          "tableTo": "rejection_reason",
-          "columnsFrom": [
-            "rejected_reason_id"
           ],
           "columnsTo": [
             "id"
@@ -2101,6 +2067,13 @@
           "notNull": true,
           "default": "'draft'"
         },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'public'"
+        },
         "published_at": {
           "name": "published_at",
           "type": "timestamp with time zone",
@@ -2694,13 +2667,6 @@
           "notNull": true,
           "default": false
         },
-        "rejection_reasons_added": {
-          "name": "rejection_reasons_added",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2728,101 +2694,6 @@
           ]
         }
       },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.rejection_reason": {
-      "name": "rejection_reason",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "archived": {
-          "name": "archived",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "rejection_reason_organization_id_name_index": {
-          "name": "rejection_reason_organization_id_name_index",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower(\"name\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "rejection_reason_organization_id_organization_id_fk": {
-          "name": "rejection_reason_organization_id_organization_id_fk",
-          "tableFrom": "rejection_reason",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

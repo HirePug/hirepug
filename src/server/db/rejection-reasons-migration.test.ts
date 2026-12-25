@@ -16,7 +16,7 @@ import {
 
 const url = databaseUrl(`${testDatabase}_migration`)
 const client = new Client({ connectionString: url })
-const migration = '0011_rejection_reasons'
+const migration = '0014_rejection_reasons'
 
 const apply = async (tag: string) => {
   const text = readFileSync(`drizzle/${tag}.sql`, 'utf8')
@@ -54,8 +54,8 @@ beforeAll(async () => {
     )
     if (company === 'empty') continue
     await client.query(
-      `insert into job (organization_id, title, workplace_type, employment_type, salary_currency, salary_period)
-       select id, 'Cook', 'remote', 'full_time', 'EUR', 'year' from organization where slug = $1`,
+      `insert into job (organization_id, title, workplace_type, employment_type, salary_currency, salary_period, visibility, closes_at, closes_at_time_zone)
+       select id, 'Cook', 'remote', 'full_time', 'EUR', 'year', 'unlisted', now(), 'Europe/Zurich' from organization where slug = $1`,
       [company],
     )
     await client.query(

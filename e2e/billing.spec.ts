@@ -3,8 +3,10 @@ import {
   createDraft,
   expect,
   newVisitor,
+  publishDraft,
   publishJob,
   queryDatabase,
+  shareDialog,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -58,6 +60,7 @@ test.describe('with billing on', () => {
     const fourth = page.url()
     await page.getByRole('button', { name: 'Publish' }).click()
     await expect(page.getByText(/Your plan allows 3 open jobs/)).toBeVisible()
+    await expect(shareDialog(page)).toHaveCount(0)
 
     await page.getByRole('link', { name: 'Choose a plan' }).click()
     await expect(page.getByText('Trial (Starter)')).toBeVisible()
@@ -67,8 +70,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText(/left in your trial/)).toBeHidden()
 
     await page.goto(fourth)
-    await page.getByRole('button', { name: 'Publish' }).click()
-    await expect(page.getByText('Job published')).toBeVisible()
+    await publishDraft(page)
   })
 
   test('a smaller plan waits until enough jobs are closed', async ({
@@ -144,6 +146,19 @@ test.describe('with billing on', () => {
       ),
     ).toBeVisible()
 
+    await page.goto('/settings/stages')
+    const remove = page.getByRole('button', { name: 'Delete Offer' })
+    // Does nothing until React is ready.
+    await expect(async () => {
+      await remove.click()
+      await expect(
+        page.getByText(
+          'This account is read-only until an owner chooses a plan.',
+        ),
+      ).toBeVisible({ timeout: 1000 })
+    }).toPass()
+    await expect(remove).toBeVisible()
+
     const visitor = await newVisitor(browser, baseURL)
     await visitor.goto(jobUrl)
     await expect(
@@ -211,6 +226,81 @@ test.describe('with billing on', () => {
     await choosePlan(page, 'Starter')
     await visitor.reload()
     await expect(poweredBy).toBeVisible()
+  })
+
+  test('deleting the company cancels its plan, and says so first', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Leaving Co')
+    await choosePlan(page, 'Growth')
+    const notice = page.getByText(
+      'Your Growth plan is canceled right away, and no further payments are taken. What you already paid is not refunded automatically.',
+    )
+    const open = async () => {
+      await page.goto('/settings/organization')
+      await page.getByRole('button', { name: 'Delete organization' }).click()
+      await expect(
+        page.getByRole('heading', { name: 'Delete Leaving Co?' }),
+      ).toBeVisible()
+    }
+    const setStatus = (status: string) =>
+      queryDatabase(
+        'billing',
+        `update subscription set status = $2 where organization_id = ${organizationOf}`,
+        ['leaving-co', status],
+      )
+    await setStatus('canceled')
+    await open()
+    await expect(notice).toHaveCount(0)
+    await setStatus('past_due')
+    await open()
+    await expect(notice).toBeVisible()
+    await setStatus('active')
+    await open()
+    await expect(notice).toBeVisible()
+
+    await page.getByLabel('Type "Leaving Co" to confirm').fill('Leaving Co')
+    const remove = page.getByRole('button', { name: 'Delete for good' })
+    // After a failure, the box stays open with the name.
+    await page.route('**/_serverFn/**', (route) => route.abort(), { times: 1 })
+    await remove.click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(remove).toBeEnabled()
+
+    let send = () => {}
+    const held = new Promise<void>((resolve) => (send = resolve))
+    await page.route('**/_serverFn/**', async (route) => {
+      await held
+      await route.continue()
+    })
+    await remove.click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByText('Deleting the organization…')).toBeVisible()
+    await expect(remove).toBeDisabled()
+    await expect(
+      page.getByRole('button', { name: 'Keep organization' }),
+    ).toBeDisabled()
+    send()
+    await expect(page).toHaveURL(/\/create-organization$/)
+    expect((await page.request.get('/jobs/leaving-co')).status()).toBe(404)
+  })
+
+  test('a read-only company without a plan can be deleted', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Lapsed Co')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = ${organizationOf}`,
+      ['lapsed-co'],
+    )
+    await page.goto('/settings/organization')
+    await page.getByRole('button', { name: 'Delete organization' }).click()
+    await page.getByLabel('Type "Lapsed Co" to confirm').fill('Lapsed Co')
+    await expect(page.getByText(/plan is canceled/)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Delete for good' }).click()
+    await expect(page).toHaveURL(/\/create-organization$/)
   })
 })
 

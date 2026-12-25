@@ -229,11 +229,14 @@ export async function listApplications(
     page,
     size = PAGE_SIZE,
     sort,
+    withIds,
     ...conditions
   }: ApplicationConditions & {
     page: number
     size?: number
     sort?: ApplicationSort
+    /** Adds the ids of all matches, on every page, in the same order. */
+    withIds?: boolean
   },
 ) {
   const matches = matchingApplications(orgId, conditions)
@@ -252,16 +255,40 @@ export async function listApplications(
   const pages = Math.max(1, Math.ceil(total / size))
   const current = Math.min(page, pages)
   const column = sort && sortColumns[sort.by]
-  const rows = await selectApplications(
-    matches,
-    column ? [sort.dir === 'asc' ? asc(column) : desc(column)] : [],
-  )
+  const order = [
+    ...(column ? [sort.dir === 'asc' ? asc(column) : desc(column)] : []),
+    ...newestFirst,
+  ]
+  const rows = await selectApplications(matches, order)
     .limit(size)
     .offset((current - 1) * size)
-  return { rows, total, people, page: current, pages }
+  const all = withIds
+    ? await getDb()
+        .select({ id: application.id })
+        .from(application)
+        .innerJoin(candidate, eq(candidate.id, application.candidateId))
+        .innerJoin(stage, eq(stage.id, application.stageId))
+        .innerJoin(job, eq(job.id, application.jobId))
+        .where(matches)
+        .orderBy(...order)
+    : undefined
+  return {
+    rows,
+    ids: all?.map((row) => row.id),
+    total,
+    people,
+    page: current,
+    pages,
+  }
 }
 
-const selectApplications = (condition: SQL | undefined, first: SQL[] = []) =>
+// Ties in the newest first, and pages that never share a row.
+const newestFirst = [desc(application.appliedAt), asc(application.id)]
+
+const selectApplications = (
+  condition: SQL | undefined,
+  order: SQL[] = newestFirst,
+) =>
   getDb()
     .select({
       id: application.id,
@@ -282,8 +309,7 @@ const selectApplications = (condition: SQL | undefined, first: SQL[] = []) =>
     .innerJoin(stage, eq(stage.id, application.stageId))
     .innerJoin(job, eq(job.id, application.jobId))
     .where(condition)
-    // Ties in the newest first, and pages that never share a row.
-    .orderBy(...first, desc(application.appliedAt), asc(application.id))
+    .orderBy(...order)
 
 /** The jobs and stages to filter by. */
 export function listJobStages(orgId: string) {

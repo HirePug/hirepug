@@ -31,6 +31,7 @@ import { Route as AppSettingsCareersRouteImport } from './routes/_app/settings/c
 import { Route as AppSettingsOrganizationRouteImport } from './routes/_app/settings/organization'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRejectionReasonsRouteImport } from './routes/_app/settings/rejection-reasons'
+import { Route as AppSettingsStagesRouteImport } from './routes/_app/settings/stages'
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
 import { Route as AuthInviteInvitationIdRouteImport } from './routes/_auth/invite.$invitationId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
@@ -170,6 +171,11 @@ const AppSettingsRejectionReasonsRoute =
     path: '/rejection-reasons',
     getParentRoute: () => AppSettingsRoute,
   } as any)
+const AppSettingsStagesRoute = AppSettingsStagesRouteImport.update({
+  id: '/stages',
+  path: '/stages',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsTeamRoute = AppSettingsTeamRouteImport.update({
   id: '/team',
   path: '/team',
@@ -343,6 +349,7 @@ export interface FileRoutesByFullPath {
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
+  '/settings/stages': typeof AppSettingsStagesRoute
   '/settings/team': typeof AppSettingsTeamRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -391,6 +398,7 @@ export interface FileRoutesByTo {
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
+  '/settings/stages': typeof AppSettingsStagesRoute
   '/settings/team': typeof AppSettingsTeamRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -443,6 +451,7 @@ export interface FileRoutesById {
   '/_app/settings/organization': typeof AppSettingsOrganizationRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
+  '/_app/settings/stages': typeof AppSettingsStagesRoute
   '/_app/settings/team': typeof AppSettingsTeamRoute
   '/_auth/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -495,6 +504,7 @@ export interface FileRouteTypes {
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/rejection-reasons'
+    | '/settings/stages'
     | '/settings/team'
     | '/invite/$invitationId'
     | '/api/auth/$'
@@ -543,6 +553,7 @@ export interface FileRouteTypes {
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/rejection-reasons'
+    | '/settings/stages'
     | '/settings/team'
     | '/invite/$invitationId'
     | '/api/auth/$'
@@ -594,6 +605,7 @@ export interface FileRouteTypes {
     | '/_app/settings/organization'
     | '/_app/settings/privacy'
     | '/_app/settings/rejection-reasons'
+    | '/_app/settings/stages'
     | '/_app/settings/team'
     | '/_auth/invite/$invitationId'
     | '/api/auth/$'
@@ -802,6 +814,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRejectionReasonsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/stages': {
+      id: '/_app/settings/stages'
+      path: '/stages'
+      fullPath: '/settings/stages'
+      preLoaderRoute: typeof AppSettingsStagesRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/team': {
       id: '/_app/settings/team'
       path: '/team'
@@ -1008,6 +1027,7 @@ interface AppSettingsRouteChildren {
   AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRejectionReasonsRoute: typeof AppSettingsRejectionReasonsRoute
+  AppSettingsStagesRoute: typeof AppSettingsStagesRoute
   AppSettingsTeamRoute: typeof AppSettingsTeamRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppSettingsTemplatesTemplateIdRoute: typeof AppSettingsTemplatesTemplateIdRoute
@@ -1021,6 +1041,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRejectionReasonsRoute: AppSettingsRejectionReasonsRoute,
+  AppSettingsStagesRoute: AppSettingsStagesRoute,
   AppSettingsTeamRoute: AppSettingsTeamRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppSettingsTemplatesTemplateIdRoute: AppSettingsTemplatesTemplateIdRoute,

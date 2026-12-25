@@ -87,10 +87,6 @@ export function RejectDialog({
                 body={template?.body}
                 errors={errors}
               />
-              <p className="text-[15px] text-muted-foreground">
-                HirePug replaces the words in {'{{brackets}}'} for each
-                candidate.
-              </p>
             </>
           )}
           <FormError>{formError}</FormError>

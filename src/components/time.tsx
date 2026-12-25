@@ -1,4 +1,5 @@
 import { useHydrated } from '@tanstack/react-router'
+import { NativeSelectField } from '#/components/form.tsx'
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
 
@@ -35,6 +36,44 @@ export function LocalTime({ at }: { at: Date }) {
 
 export const viewerTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone
+
+/** A menu of time zones. Without a `timeZone` it starts with the viewer's own. */
+export function TimeZoneField({
+  name,
+  timeZone,
+  error,
+}: {
+  name: string
+  timeZone?: string
+  error?: string
+}) {
+  const hydrated = useHydrated()
+  const chosen = timeZone || (hydrated ? viewerTimeZone() : 'UTC')
+  return (
+    <NativeSelectField
+      // Starts again in the browser, which knows the viewer's zone and has
+      // other names in its list than the server.
+      key={String(hydrated)}
+      label="Time zone"
+      name={name}
+      defaultValue={chosen}
+      error={error}
+    >
+      {/* Browsers leave out UTC, and some names of the same zone. */}
+      {[
+        ...new Set([
+          chosen,
+          'UTC',
+          ...(hydrated ? Intl.supportedValuesOf('timeZone') : []),
+        ]),
+      ].map((zone) => (
+        <option key={zone} value={zone}>
+          {zone.replaceAll('_', ' ')}
+        </option>
+      ))}
+    </NativeSelectField>
+  )
+}
 
 export function TimeZoneNote() {
   const hydrated = useHydrated()

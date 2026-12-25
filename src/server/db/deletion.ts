@@ -1,7 +1,9 @@
 import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { addAuditEntry } from '#/server/db/audit.ts'
+import { getBilling } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
+import { findOrganization } from '#/server/db/organizations.ts'
 import {
   activity,
   application,
@@ -9,7 +11,10 @@ import {
   emailMessage,
   file,
   organization,
+  subscription,
 } from '#/server/db/schema.ts'
+import { getBillingDriver } from '#/server/drivers/billing/index.ts'
+import { getEnv } from '#/server/env.ts'
 import { deleteFiles } from '#/server/jobs/files.ts'
 import {
   forgetEmails,
@@ -191,17 +196,53 @@ const deleteExpiredBatch = (orgId: string) =>
     return rows.length
   })
 
-/** Deletes an organization with all its data and files. */
-export function deleteOrganization(orgId: string, name: string) {
-  return getDb().transaction(async (tx) => {
+function checkName(org: { name: string } | undefined, typed: string) {
+  if (org?.name.toLowerCase() !== typed.trim().toLowerCase()) {
+    throw new Error('This is not the name of your organization.')
+  }
+}
+
+const planNotCanceled = () =>
+  new Error(
+    "We couldn't confirm that your plan is canceled, so nothing was deleted. Try again in a few minutes.",
+  )
+
+/** Ends the organization's subscription, if any, and returns its id. */
+async function cancelPlan(orgId: string) {
+  const id = (await getBilling(orgId))?.subscriptionId
+  if (!id) return null
+  try {
+    // Also when HirePug has it as canceled: it may be paused or expired.
+    await getBillingDriver().cancelSubscription(id)
+  } catch (error) {
+    logError('[billing] could not cancel a subscription:', error)
+    throw planNotCanceled()
+  }
+  return id
+}
+
+/** Deletes an organization with all its data and files, and ends its plan. */
+export async function deleteOrganization(orgId: string, name: string) {
+  checkName(await findOrganization(orgId), name)
+  // Before the transaction, which would block the whole team and its
+  // applicants while the payment provider answers.
+  const canceledId = await cancelPlan(orgId)
+  await getDb().transaction(async (tx) => {
     const [org] = await tx
       .select({ name: organization.name, logoKey: organization.logoKey })
       .from(organization)
       .where(eq(organization.id, orgId))
       // Nobody can add anything from here on.
       .for('update')
-    if (org?.name.toLowerCase() !== name.trim().toLowerCase()) {
-      throw new Error('This is not the name of your organization.')
+    checkName(org, name)
+    if (getEnv().BILLING_ENABLED) {
+      const [plan] = await tx
+        .select({ id: subscription.providerSubscriptionId })
+        .from(subscription)
+        .where(eq(subscription.organizationId, orgId))
+        .for('update')
+      // Someone paid for another one in the meantime.
+      if ((plan?.id ?? null) !== canceledId) throw planNotCanceled()
     }
     const files = await tx
       .select({ key: file.storageKey })
@@ -212,7 +253,7 @@ export function deleteOrganization(orgId: string, name: string) {
     await tx.delete(organization).where(eq(organization.id, orgId))
     await deleteFiles(tx, [
       ...files.map((row) => row.key),
-      ...(org.logoKey ? [org.logoKey] : []),
+      ...(org?.logoKey ? [org.logoKey] : []),
     ])
   })
 }

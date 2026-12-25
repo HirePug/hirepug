@@ -48,7 +48,13 @@ function Reports() {
     <>
       <PageHeader
         title="Reports"
-        description={summary(numbers.applications, when, sources)}
+        description={
+          // Asks for little width, so the menus stay beside the title, and
+          // then fills what they leave.
+          <span className="block w-60 min-w-full">
+            {summary(numbers, when, sources)}
+          </span>
+        }
         actions={<Filters filter={filter} />}
       />
       {filter.period === 'custom' && <Dates filter={filter} range={range} />}

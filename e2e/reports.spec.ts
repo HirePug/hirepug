@@ -82,7 +82,10 @@ test('reports and exports show what the filters choose', async ({
   await expect(tile('Applications')).toContainText('3')
   await expect(tile('Hires')).toContainText('1')
   await expect(
-    page.getByText('3 people applied in the last 30 days.'),
+    page.getByText(
+      '3 people applied in the last 30 days. All were added by your team. You hired 1. Nobody was rejected.',
+      { exact: true },
+    ),
   ).toBeVisible()
   await page.getByLabel('Job', { exact: true }).selectOption('Painter')
   await expect(tile('Applications')).toContainText('1')
@@ -128,6 +131,64 @@ test('reports and exports show what the filters choose', async ({
     const wrong = await page.request.get(`/api/export/applications?${filter}`)
     expect(wrong.status(), filter).toBe(400)
   }
+})
+
+test('the text on reports follows hires and rejections', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Second Thoughts')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  const candidate = page.url()
+  const says = async (outcome: string) => {
+    await page.getByRole('link', { name: 'Reports' }).click()
+    await expect(
+      page.getByText(`1 person applied in the last 30 days. ${outcome}`, {
+        exact: true,
+      }),
+    ).toBeVisible()
+  }
+  const nothing = 'Nobody was hired or rejected.'
+  await says(nothing)
+
+  await page.goto(candidate)
+  await page.getByRole('button', { name: 'Mark hired' }).click()
+  await expect(page.getByText('Moved to Hired')).toBeVisible()
+  await says('You hired 1. Nobody was rejected.')
+  await page.goto(candidate)
+  await page.getByRole('combobox', { name: 'Stage' }).click()
+  await page.getByRole('option', { name: 'Applied' }).click()
+  await expect(page.getByText('Moved to Applied')).toBeVisible()
+  await says(nothing)
+
+  await page.goto(candidate)
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByText(/^Owner rejected Rosa Rye/)).toBeVisible()
+  await says('Nobody was hired. You rejected 1.')
+  await page.goto(candidate)
+  await page.getByRole('button', { name: 'Undo rejection' }).click()
+  await expect(page.getByRole('button', { name: 'Mark hired' })).toBeVisible()
+  await says(nothing)
+
+  // A long text wraps beside the menus on a desktop, and on a phone.
+  const text = page.getByText(nothing)
+  await text.evaluate((element) => {
+    element.textContent =
+      '1,200 people applied in the last 30 days. More than half came from the widget on your website. You hired 1,200. You rejected 1,200.'
+  })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const box = async (name: string) =>
+    (await page.getByLabel(name, { exact: true }).boundingBox())!
+  const title = (await page
+    .getByRole('heading', { name: 'Reports', exact: true })
+    .boundingBox())!
+  for (const menu of [await box('Period'), await box('Job')]) {
+    expect(menu.x).toBeGreaterThan(title.x + title.width)
+    expect(menu.y).toBeLessThan(title.y + title.height)
+  }
+  await page.setViewportSize({ width: 400, height: 800 })
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(400)
 })
 
 test('exports need a session', async ({ request }) => {

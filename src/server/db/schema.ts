@@ -24,13 +24,16 @@ import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   employmentTypes,
   fieldSettings,
+  initialStages,
   jobStatuses,
+  jobVisibilities,
   keysOf,
   questionTypes,
   salaryPeriods,
   stageKinds,
   workplaceTypes,
 } from '#/lib/jobs.ts'
+import type { DefaultStages } from '#/lib/jobs.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
 // drizzle.config.ts). Table and property names must match Better Auth's.
@@ -76,6 +79,11 @@ export const organization = pgTable('organization', {
     .default('widget'),
   // Empty: candidates are kept until someone deletes them.
   candidateRetentionDays: integer(),
+  // Copied into every new job. Not declared to Better Auth either.
+  defaultStages: jsonb()
+    .$type<DefaultStages>()
+    .notNull()
+    .default(initialStages),
   // Hides "Powered by HirePug". Only some plans can, see billing/plans.ts.
   hideBranding: boolean().notNull().default(false),
   // Whether the default rejection reasons were added, so that a company that
@@ -208,7 +216,15 @@ export const job = pgTable(
     status: text({ enum: keysOf(jobStatuses) })
       .notNull()
       .default('draft'),
+    // An unlisted job works by its link, but is not in any public list.
+    visibility: text({ enum: keysOf(jobVisibilities) })
+      .notNull()
+      .default('public'),
     publishedAt: timestamp({ withTimezone: true }),
+    // When the job closes by itself, and the zone that was entered in. Both or
+    // neither.
+    closesAt: timestamp({ withTimezone: true }),
+    closesAtTimeZone: text(),
     createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     resumeField: fieldSetting().default('required'),
     phoneField: fieldSetting().default('optional'),

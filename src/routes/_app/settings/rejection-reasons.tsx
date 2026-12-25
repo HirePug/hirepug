@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ManagedList } from '#/components/managed-list.tsx'
 import { Section } from '#/components/page.tsx'
 import { reasonNameSchema } from '#/lib/application.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
 import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
 import {
   addRejectionReason,
@@ -49,6 +50,8 @@ function RejectionReasons() {
         description="Only your team sees these reasons. Changes are saved as you make them."
       >
         <ManagedList
+          // Applications show the names too.
+          queryKey={jobsKey}
           items={reasons}
           noun="reason"
           placeholder="For example, No work permit"

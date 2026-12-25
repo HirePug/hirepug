@@ -30,7 +30,7 @@ HirePug is configured with environment variables. The app checks them when it st
 
 The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
 
-If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
+If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run: no email is sent, and jobs stay open after their closing date. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
 
 ## Careers pages on their own hostname
 
@@ -81,6 +81,8 @@ People who choose one email a day get it at 07:00 UTC.
 This setting also makes people agree to HirePug Cloud's Terms of Service when they create an account. Those terms do not cover your own instance, so keep it off when you self-host.
 
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
+
+Deleting an organization first cancels its subscription in Creem, right away and without a refund. If Creem does not confirm that, nothing is deleted and the owner can try again.
 
 ## Google sign-in
 

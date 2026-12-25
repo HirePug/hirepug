@@ -1,5 +1,6 @@
 import { PgBoss } from 'pg-boss'
 import { getEnv } from '#/server/env.ts'
+import { registerClosingDates } from '#/server/jobs/closing-dates.ts'
 import { createEmailQueue, registerEmailWorker } from '#/server/jobs/email.ts'
 import { registerDailyEmails } from '#/server/jobs/daily-emails.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
@@ -33,6 +34,7 @@ export async function startBoss(): Promise<void> {
     await registerDailyEmails(boss)
     await registerFileWorker(boss)
     await registerRetention(boss)
+    await registerClosingDates(boss)
     runtime.workerRunning = true
   }
   console.log(`[worker] mode: ${WORKER_MODE}`)

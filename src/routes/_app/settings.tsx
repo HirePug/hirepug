@@ -22,6 +22,9 @@ function SettingsLayout() {
         <Link to="/settings/team" {...tabLink}>
           Team
         </Link>
+        <Link to="/settings/stages" {...tabLink}>
+          Default stages
+        </Link>
         <Link to="/settings/templates" {...tabLink}>
           Email templates
         </Link>

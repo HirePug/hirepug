@@ -21,7 +21,7 @@ export function PageHeader({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="grid gap-2">
+      <div className="grid grow gap-2">
         <PageTitle>{title}</PageTitle>
         {description && (
           <p aria-live="polite" className="leading-6 text-muted-foreground">
