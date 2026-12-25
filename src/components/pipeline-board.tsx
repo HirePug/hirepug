@@ -141,6 +141,7 @@ function Column({
         <Dot color={stage.color} />
         <h2
           id={headingId}
+          title={stage.name}
           className="min-w-0 flex-1 truncate text-base font-bold"
         >
           {stage.name}
@@ -151,6 +152,15 @@ function Column({
         >
           {cards.length}
         </span>
+        <Link
+          from="/dashboard/jobs/$jobId/applicants"
+          to="/dashboard/jobs/$jobId/stages"
+          search={{ stage: stage.id }}
+          aria-label={`Edit ${stage.name}`}
+          className="-mr-2 -ml-1 flex min-h-11 min-w-11 items-center justify-center rounded-lg font-semibold text-link -outline-offset-3 hover:text-primary"
+        >
+          Edit
+        </Link>
       </div>
       {cards.length === 0 ? (
         <p className="mx-2 my-1 text-[15px] leading-[1.4] text-muted-foreground">

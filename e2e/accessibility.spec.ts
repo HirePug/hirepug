@@ -92,6 +92,17 @@ test('the main pages have no accessibility problems axe can find', async ({
     found.push(...(await problems(page, path)))
   }
 
+  await page.goto(new URL(jobPage).pathname.replace(/[a-z]+$/, 'stages'))
+  const stages = page.getByRole('heading', { name: 'Pipeline stages' })
+  await expect(stages).toBeVisible()
+  found.push(...(await problems(page, 'stages')))
+  await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+  await page.getByRole('link', { name: 'Edit Interview' }).click()
+  await expect(
+    page.getByRole('button', { name: 'Rename Interview' }),
+  ).toBeFocused()
+  found.push(...(await problems(page, 'a highlighted stage')))
+
   await page.goto('/settings/templates')
   await page.getByRole('link', { name: 'Edit Rejection' }).click()
   await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { DownIcon, DragIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
@@ -63,6 +63,45 @@ export function MoveButtons({
   )
 }
 
+/** Finds a row by its `data-item`. */
+export const rowOf = (id: string) => `[data-item="${CSS.escape(id)}"]`
+
+/**
+ * Where the focus goes after `MoveButtons` in a `data-move` moved a row: the
+ * button for the same direction, unless the row is now the first or last.
+ */
+export const movedButton = (id: string, by: 1 | -1) =>
+  (by < 0 ? [1, 2] : [2, 1]).map(
+    (at) => `${rowOf(id)} [data-move] button:nth-of-type(${at}):enabled`,
+  )
+
+/** The query announces new data in a timeout, so wait until the page has it. */
+export const dataShown = () => new Promise((resolve) => setTimeout(resolve))
+
+/**
+ * Moves the focus after a change to a list in `root`: to the first of the
+ * selectors that is there, or else of `fallback`.
+ */
+export function useListFocus(...fallback: string[]) {
+  const root = useRef<HTMLDivElement>(null)
+  const [focus, setFocus] = useState<string[]>([])
+  useEffect(() => {
+    if (focus.length === 0) return
+    for (const selector of [...focus, ...fallback]) {
+      const found = root.current?.querySelector<HTMLElement>(selector)
+      if (found) return found.focus()
+    }
+  }, [focus])
+  return {
+    root,
+    setFocus,
+    focusOn: async (...next: string[]) => {
+      await dataShown()
+      setFocus(next)
+    },
+  }
+}
+
 type Drag = {
   id: string
   /** From the top of the row to where it was grabbed. */
@@ -71,6 +110,8 @@ type Drag = {
   offset: number
   /** The place it would get among the other rows. */
   to: number
+  /** Where the pointer was. */
+  y?: number
 }
 
 /**
@@ -86,6 +127,8 @@ export function useRowDrag(
   // The new order, until the saved one arrives.
   const [dropped, setDropped] = useState<string[]>()
   const rows = useRef(new Map<string, HTMLElement>())
+  // Not `drag`: a quick release comes before the last move is drawn.
+  const latest = useRef<Drag>(undefined)
   const order = dropped ?? ids
   const from = drag ? order.indexOf(drag.id) : -1
 
@@ -109,12 +152,14 @@ export function useRowDrag(
     }
     // Measured again, because the list may have scrolled.
     const place = row.getBoundingClientRect().top - drag.offset
-    return { ...drag, offset: top - place, to }
+    return { ...drag, offset: top - place, to, y: event.clientY }
   }
 
   async function drop(event: PointerEvent) {
-    // Not `drag`: a quick release comes before the last move is drawn.
-    const last = follow(event)
+    // The last move may have scrolled the list under the pointer. The row still
+    // lands where the line was.
+    const last =
+      latest.current?.y === event.clientY ? latest.current : follow(event)
     setDrag(undefined)
     if (!last || last.to === from) return
     const next = order.filter((id) => id !== last.id)
@@ -136,6 +181,7 @@ export function useRowDrag(
 
   return {
     order,
+    dragging: drag !== undefined,
     /** Props for the row. */
     row: (id: string) => ({
       ref: (element: HTMLElement | null) => {
@@ -157,9 +203,13 @@ export function useRowDrag(
         event.preventDefault()
         event.currentTarget.setPointerCapture(event.pointerId)
         const grabbed = event.clientY - row.getBoundingClientRect().top
+        latest.current = undefined
         setDrag({ id, grabbed, offset: 0, to: order.indexOf(id) })
       },
-      onPointerMove: (event: PointerEvent) => setDrag(follow(event)),
+      onPointerMove: (event: PointerEvent) => {
+        latest.current = follow(event)
+        setDrag(latest.current)
+      },
       onPointerUp: (event: PointerEvent) => void drop(event),
       onPointerCancel: () => setDrag(undefined),
     }),

@@ -1,0 +1,517 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  createBoard,
+  createDraft,
+  expect,
+  queryDatabase,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const button = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true })
+const row = (page: Page, name: string) =>
+  page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: button(page, `Rename ${name}`) })
+const handle = (page: Page, name: string) =>
+  row(page, name).getByTitle('Drag to reorder')
+const note = (page: Page) => page.getByRole('main').getByRole('status')
+const highlighted = (page: Page) =>
+  page.getByRole('main').locator('li > .bg-cream')
+
+const expectStages = (page: Page, names: string[]) =>
+  expect(
+    page.getByRole('main').getByRole('listitem').locator('span.font-semibold'),
+  ).toHaveText(names)
+
+const five = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired']
+
+const middle = async (locator: Locator) => {
+  const box = (await locator.boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+/** Drags the stage by its handle to just past the middle of another row. */
+async function drag(page: Page, name: string, to: string, past: number) {
+  const from = await middle(handle(page, name))
+  const end = await middle(row(page, to))
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x, end.y + past, { steps: 10 })
+  await page.mouse.up()
+}
+
+/** Opens the page once React is ready: the list reacts to clicks. */
+async function openStages(page: Page, path: string) {
+  await page.goto(path)
+  await expect(async () => {
+    await button(page, 'Add stage').click()
+    await expect(button(page, 'Cancel')).toBeVisible({ timeout: 500 })
+  }).toPass()
+  await button(page, 'Cancel').click()
+}
+
+/** Adds stages before Hired, without going through the page. */
+const addStages = (jobId: string, names: string[]) =>
+  queryDatabase(
+    'open',
+    `with moved as (
+       update stage set position = position + 100
+       where job_id = $1 and kind = 'hired'
+     )
+     insert into stage (organization_id, job_id, name, position, kind)
+     select job.organization_id, job.id, name, 10 + at, 'in_progress'
+     from job, unnest(string_to_array($2, ',')) with ordinality as t (name, at)
+     where job.id = $1`,
+    [jobId, names.join(',')],
+  )
+
+test('a stage is dragged over several places, and back with Undo', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Drag Along')
+  await createDraft(page, 'Gardener', 'Plants')
+  const job = new URL(page.url()).pathname.replace(/\/[a-z]+$/, '')
+  await openStages(page, `${job}/stages`)
+
+  await expect(page.getByTitle('Drag to reorder')).toHaveCount(3)
+  for (const name of ['Applied', 'Hired']) {
+    await expect(handle(page, name)).toHaveCount(0)
+  }
+
+  let sent = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent++
+  })
+  // In its own place, and past Applied where it already is.
+  await drag(page, 'Screening', 'Screening', 8)
+  await drag(page, 'Screening', 'Applied', -10)
+  await expect(note(page)).toBeEmpty()
+  await expectStages(page, five)
+  expect(sent).toBe(0)
+
+  // Every order the page shows on the way to the new one.
+  await page.evaluate(() => {
+    const seen: string[] = []
+    Object.assign(window, { seen })
+    new MutationObserver(() => {
+      seen.push(
+        [...document.querySelectorAll('main ol li span.font-semibold')]
+          .map((name) => name.textContent)
+          .join(),
+      )
+    }).observe(document.querySelector('main ol')!, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+    })
+  })
+  // Below Hired: it lands before it.
+  await drag(page, 'Screening', 'Hired', 40)
+  const last = ['Applied', 'Interview', 'Offer', 'Screening', 'Hired']
+  await expect(note(page)).toContainText('Screening moved down.')
+  await expectStages(page, last)
+  expect(sent).toBe(1)
+  const seen = await page.evaluate(() =>
+    String(Object.getOwnPropertyDescriptor(window, 'seen')?.value.join('|')),
+  )
+  expect([...new Set(seen.split('|'))]).toEqual([five.join(), last.join()])
+
+  await button(page, 'Undo').click()
+  await expectStages(page, five)
+  await expect(button(page, 'Rename Screening')).toBeFocused()
+
+  // Above Applied: it lands after it.
+  await drag(page, 'Offer', 'Applied', -20)
+  await expect(note(page)).toContainText('Offer moved up.')
+  const first = ['Applied', 'Offer', 'Screening', 'Interview', 'Hired']
+  await expectStages(page, first)
+  await page.reload()
+  await expectStages(page, first)
+  await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+  for (const [index, name] of first.entries()) {
+    await expect(
+      page.getByRole('main').getByRole('region').nth(index),
+    ).toHaveAccessibleName(`${name} 0`)
+  }
+
+  // Letting go right after the last move, before the page shows that move.
+  await openStages(page, `${job}/stages`)
+  const from = await middle(handle(page, 'Offer'))
+  const to = await middle(row(page, 'Interview'))
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x, from.y + 5)
+  await handle(page, 'Offer').evaluate((element, y) => {
+    for (const type of ['pointermove', 'pointerup']) {
+      element.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, isPrimary: true, clientY: y }),
+      )
+    }
+  }, to.y + 10)
+  await page.mouse.up()
+  await expectStages(page, five)
+
+  // The default stages are the same list.
+  await openStages(page, '/settings/stages')
+  await drag(page, 'Screening', 'Offer', 10)
+  await expect(note(page)).toContainText('Screening moved down.')
+  await page.reload()
+  await expectStages(page, last)
+})
+
+test('a stage is moved with the keyboard alone', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Only Keys')
+  await createDraft(page, 'Gardener', 'Plants')
+  await openStages(page, page.url().replace(/[a-z]+$/, 'stages'))
+  const up = button(page, 'Move Offer up')
+
+  // The handle is no stop on the way.
+  await button(page, 'Delete Interview').focus()
+  await page.keyboard.press('Tab')
+  await expect(up).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expectStages(page, [
+    'Applied',
+    'Screening',
+    'Offer',
+    'Interview',
+    'Hired',
+  ])
+  await expect(up).toBeFocused()
+  await page.keyboard.press('Enter')
+  const first = ['Applied', 'Offer', 'Screening', 'Interview', 'Hired']
+  await expectStages(page, first)
+  // It cannot go up any more.
+  await expect(button(page, 'Move Offer down')).toBeFocused()
+  await expect(note(page)).toContainText('Offer moved up.')
+
+  const undo = button(page, 'Undo')
+  for (let tabs = 0; tabs < 20; tabs++) {
+    if (await undo.evaluate((element) => element === document.activeElement))
+      break
+    await page.keyboard.press('Tab')
+  }
+  await page.keyboard.press('Enter')
+  await expectStages(page, [
+    'Applied',
+    'Screening',
+    'Offer',
+    'Interview',
+    'Hired',
+  ])
+  await expect(button(page, 'Rename Offer')).toBeFocused()
+
+  const down = button(page, 'Move Screening down')
+  await down.focus()
+  await page.keyboard.press('Enter')
+  await expectStages(page, first)
+  await expect(down).toBeFocused()
+
+  // With one stage left between the ends, nothing can move.
+  for (const name of ['Offer', 'Interview']) {
+    await button(page, `Delete ${name}`).click()
+    await expect(note(page)).toContainText(`${name} deleted.`)
+  }
+  await expect(button(page, 'Move Screening up')).toBeDisabled()
+  await expect(button(page, 'Move Screening down')).toBeDisabled()
+  await expect(page.getByTitle('Drag to reorder')).toHaveCount(0)
+})
+
+test('Undo leaves the focus in a name that is being typed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Slow Undo')
+  await createDraft(page, 'Gardener', 'Plants')
+  await openStages(page, page.url().replace(/[a-z]+$/, 'stages'))
+  await button(page, 'Move Offer up').click()
+  await expect(note(page)).toContainText('Offer moved up.')
+
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await page.route('**/*', async (route) => {
+    if (route.request().method() === 'POST') await promise
+    await route.continue()
+  })
+  await button(page, 'Undo').click()
+  await button(page, 'Rename Screening').click()
+  const name = page.getByLabel('Stage name')
+  await expect(name).toBeFocused()
+  resolve()
+  await expectStages(page, ['Applied', 'Interview', 'Offer', 'Hired'])
+  await expect(button(page, 'Delete Interview')).toBeEnabled()
+  // Later than the focus would move.
+  await page.waitForTimeout(300)
+  await expect(name).toBeFocused()
+})
+
+test('the note stays in sight, and never covers the focus', async ({
+  page,
+}) => {
+  test.slow()
+  await page.setViewportSize({ width: 375, height: 560 })
+  await signUpWithCompany(page, 'Owner', 'Long List')
+  await createDraft(page, 'Gardener', 'Plants')
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  const more = ['Call', 'Test task', 'Visit', 'References', 'Talk']
+  await addStages(jobId, more)
+  await openStages(page, `/dashboard/jobs/${jobId}/stages`)
+
+  const undo = button(page, 'Undo')
+  const clear = async (focused: Locator) => {
+    await expect(focused).toBeFocused()
+    await expect(focused).toBeInViewport({ ratio: 1 })
+    const box = (await focused.boundingBox())!
+    const { y } = (await note(page).boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(y)
+  }
+  // All the way down, so the row passes the bottom of the screen.
+  const down = button(page, 'Move Screening down')
+  await down.focus()
+  for (const name of ['Interview', 'Offer', ...more.slice(0, -1)]) {
+    await page.keyboard.press('Enter')
+    await expect(
+      page
+        .getByRole('listitem')
+        .filter({ has: down })
+        .locator('xpath=preceding-sibling::li[1]'),
+    ).toContainText(name)
+    await expect(undo).toBeInViewport({ ratio: 1 })
+    await clear(down)
+  }
+  await undo.click()
+  await expect(note(page)).toBeEmpty()
+  await expect(button(page, 'Rename Screening')).toBeFocused()
+  await expect(button(page, 'Rename Screening')).toBeInViewport({ ratio: 1 })
+
+  await handle(page, 'Interview').evaluate((element) =>
+    element.scrollIntoView({ block: 'center' }),
+  )
+  await drag(page, 'Interview', 'Offer', 20)
+  await expect(note(page)).toContainText('Interview moved down.')
+  await expect(undo).toBeInViewport({ ratio: 1 })
+})
+
+test('a quick drag near the bottom of the screen lands where it was let go', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await signUpWithCompany(page, 'Owner', 'Quick Hands')
+  await createDraft(page, 'Gardener', 'Plants')
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  await addStages(jobId, ['Call'])
+  await openStages(page, `/dashboard/jobs/${jobId}/stages`)
+  const scrolled = () => page.evaluate(() => window.scrollY)
+  /** Puts the bottom of the row this far above the bottom of the screen. */
+  const place = (name: string, above: number) =>
+    row(page, name).evaluate(
+      (element, distance) =>
+        window.scrollBy(
+          0,
+          element.getBoundingClientRect().bottom + distance - innerHeight,
+        ),
+      above,
+    )
+  const quick = async (name: string, to: string) => {
+    const from = await middle(handle(page, name))
+    const end = await middle(row(page, to))
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x, end.y + 20, { steps: 2 })
+    await page.mouse.up()
+  }
+
+  // With and without the note of the move before, the page stays still.
+  for (const [name, to, order] of [
+    ['Screening', 'Offer', ['Interview', 'Offer', 'Screening', 'Call']],
+    ['Interview', 'Screening', ['Offer', 'Screening', 'Interview', 'Call']],
+  ] as const) {
+    await place('Call', 10)
+    const before = await scrolled()
+    await quick(name, to)
+    await expect(note(page)).toContainText(`${name} moved down.`)
+    await expectStages(page, ['Applied', ...order, 'Hired'])
+    expect(await scrolled()).toBe(before)
+  }
+
+  // The row after the place is half below the screen, and scrolls into sight.
+  await place('Interview', -80)
+  const before = await scrolled()
+  await quick('Offer', 'Screening')
+  await expect(note(page)).toContainText('Offer moved down.')
+  expect(await scrolled()).toBeGreaterThan(before)
+  await expectStages(page, [
+    'Applied',
+    'Screening',
+    'Offer',
+    'Interview',
+    'Call',
+    'Hired',
+  ])
+})
+
+test('a refused order goes back to the saved one', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Two Orders')
+  await createDraft(page, 'Gardener', 'Plants')
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  await openStages(page, `/dashboard/jobs/${jobId}/stages`)
+  await addStages(jobId, ['Test task'])
+  await drag(page, 'Screening', 'Offer', 10)
+  await expect(note(page)).toContainText('Reload')
+  await expect(button(page, 'Undo')).toHaveCount(0)
+  await expectStages(page, [...five.slice(0, 4), 'Test task', 'Hired'])
+})
+
+test('Edit on a column opens the stage in the list', async ({ page }) => {
+  test.slow()
+  await page.setViewportSize({ width: 1000, height: 500 })
+  await signUpWithCompany(page, 'Owner', 'Edit Here')
+  const board = await createBoard(page, 'Gardener', {
+    Interview: ['Ada Lovelace'],
+  })
+  const jobId = board.split('/')[3]!
+  const long = 'A stage with quite a long name'
+  await addStages(jobId, ['Call', 'Test task', 'Visit', 'References', long])
+  await page.goto(`${board}?order=newest`)
+
+  const column = page.getByRole('region', { name: `${long} 0`, exact: true })
+  const box = (await column.boundingBox())!
+  expect(box.width).toBe(196)
+  for (const part of [
+    column.getByText('0', { exact: true }),
+    column.getByRole('link', { name: `Edit ${long}`, exact: true }),
+  ]) {
+    const { x, width } = (await part.boundingBox())!
+    expect(x).toBeGreaterThan(box.x)
+    expect(x + width).toBeLessThanOrEqual(box.x + box.width)
+  }
+
+  // The ring is drawn inside the link: the board cuts off what is outside.
+  const edit = column.getByRole('link')
+  await edit.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(edit).toBeFocused()
+  await expect(edit).toHaveCSS('outline-style', 'solid')
+  await expect(edit).toHaveCSS('outline-offset', '-3px')
+
+  // A card dropped on the header, right on Edit.
+  const target = page.getByRole('link', { name: 'Edit Offer', exact: true })
+  const card = page.getByRole('listitem').filter({ hasText: 'Ada Lovelace' })
+  await card.scrollIntoViewIfNeeded()
+  const from = (await card.boundingBox())!
+  await page.mouse.move(from.x + 20, from.y + 50)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 40, from.y + 55, { steps: 5 })
+  const to = await middle(target)
+  await page.mouse.move(to.x, to.y, { steps: 10 })
+  await page.mouse.up()
+  await expect(page.getByRole('region', { name: 'Offer 1' })).toContainText(
+    'Ada Lovelace',
+  )
+
+  const opened = async (name: string) => {
+    await expect(button(page, `Rename ${name}`)).toBeFocused()
+    await expect(button(page, `Rename ${name}`)).toBeInViewport({ ratio: 1 })
+    await expect(highlighted(page)).toHaveCount(1)
+    await expect(highlighted(page)).toContainText(name)
+  }
+  for (const name of ['Applied', long, 'Hired']) {
+    await page.getByRole('link', { name: `Edit ${name}`, exact: true }).click()
+    await opened(name)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.reload()
+    await opened(name)
+    await page.goBack()
+    await expect(page.getByLabel('Order')).toHaveValue('newest')
+  }
+
+  // Also in a new tab. The highlight goes away with the first edit.
+  const link = page.getByRole('link', { name: 'Edit Hired' })
+  const address = (await link.getAttribute('href'))!
+  await page.goto('/dashboard')
+  await page.goto(address)
+  await opened('Hired')
+  await expect(async () => {
+    await button(page, 'Rename Hired').click()
+    await expect(page.getByLabel('Stage name')).toBeVisible({ timeout: 500 })
+  }).toPass()
+  await expect(highlighted(page)).toHaveCount(0)
+
+  // The tab itself shows no stage in particular.
+  await page.goto(address)
+  await opened('Hired')
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(highlighted(page)).toHaveCount(0)
+
+  for (const stage of [crypto.randomUUID(), 'nonsense', '%22%5D', '7']) {
+    await page.goto(`/dashboard/jobs/${jobId}/stages?stage=${stage}`)
+    await expect(button(page, 'Rename Hired')).toBeVisible()
+    await expect(highlighted(page)).toHaveCount(0)
+    await expect(note(page)).toBeEmpty()
+  }
+
+  // Another company sees nothing with the same address.
+  await page.context().clearCookies()
+  await signUpWithCompany(page, 'Stranger', 'Not Yours')
+  await page.goto(address)
+  await expect(page.getByText(long)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Rename/ })).toHaveCount(0)
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 375, height: 700 }, hasTouch: true })
+
+  test('the list fits, and a finger drags only by the handle', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Small Screen')
+    await createDraft(page, 'Gardener', 'Plants')
+    await openStages(page, page.url().replace(/[a-z]+$/, 'stages'))
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+
+    const cdp = await page.context().newCDPSession(page)
+    const swipe = async (x: number, from: number, to: number) => {
+      for (let step = 0; step <= 10; step++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: step ? 'touchMove' : 'touchStart',
+          touchPoints: [{ x, y: from + ((to - from) * step) / 10 }],
+        })
+      }
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      })
+    }
+    const scrolled = () => page.evaluate(() => window.scrollY)
+
+    // A little above the row, so there is room to scroll down.
+    const place = () =>
+      row(page, 'Screening').evaluate((element) =>
+        window.scrollBy(0, element.getBoundingClientRect().top - 300),
+      )
+    await place()
+    const before = await scrolled()
+    const name = await middle(row(page, 'Screening').getByText('Screening'))
+    await swipe(name.x, name.y, name.y - 150)
+    await expect.poll(scrolled).toBeGreaterThan(before)
+    await expectStages(page, five)
+
+    await place()
+    const from = await middle(handle(page, 'Screening'))
+    const to = await middle(row(page, 'Interview'))
+    await swipe(from.x, from.y, to.y + 20)
+    await expect(note(page)).toContainText('Screening moved down.')
+    await expectStages(page, [
+      'Applied',
+      'Interview',
+      'Screening',
+      'Offer',
+      'Hired',
+    ])
+  })
+})
