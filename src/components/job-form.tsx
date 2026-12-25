@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useHydrated } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { DepartmentField } from '#/components/department-field.tsx'
 import {
   Field,
   NativeSelectField,
@@ -12,6 +13,7 @@ import { RichTextField } from '#/components/rich-text-editor.tsx'
 import { Segmented } from '#/components/segmented.tsx'
 import { TimeZoneField } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { jobSuggestionsQuery } from '#/lib/functions/job-suggestions.ts'
 import {
   canCloseAt,
@@ -30,7 +32,7 @@ import { readAmount, salaryNote } from '#/lib/salary.ts'
 
 export const newJob: JobInput = {
   title: '',
-  department: '',
+  departmentId: null,
   location: '',
   workplaceType: 'onsite',
   employmentType: 'full_time',
@@ -84,7 +86,6 @@ const serialize = (form: HTMLFormElement | null) =>
 /** The fields that React leaves alone when the page becomes ready. */
 const uncontrolled = [
   'title',
-  'department',
   'location',
   'employmentType',
   'closingDate',
@@ -93,10 +94,12 @@ const uncontrolled = [
 
 /**
  * A job's details in sections, with a bar at the bottom to save them.
- * `status` is missing for a job that is not saved yet.
+ * `status` and `department`, the name, are missing for a job that is not saved
+ * yet.
  */
 export function JobForm(props: {
   job: JobInput
+  department?: string
   status?: JobStatus
   submitLabel: string
   onSubmit: (job: JobInput) => Promise<void>
@@ -110,12 +113,14 @@ export function JobForm(props: {
 
 function Form({
   job,
+  department = '',
   status,
   submitLabel,
   onSubmit,
   onDiscard,
 }: {
   job: JobInput
+  department?: string
   status?: JobStatus
   submitLabel: string
   onSubmit: (job: JobInput) => Promise<void>
@@ -140,6 +145,8 @@ function Form({
   // After React has put the change into the fields.
   const check = () =>
     setTimeout(() => {
+      // Discarded while a department was being added.
+      if (!formRef.current) return
       setDirty(serialize(formRef.current) !== saved.current)
       if (dirty.current) {
         setJustSaved(false)
@@ -190,6 +197,17 @@ function Form({
       !window.confirm('You have unsaved changes. Leave without saving?'),
     enableBeforeUnload: () => dirty.current,
   })
+  const queryClient = useQueryClient()
+  const departmentRef = useRef<HTMLInputElement>(null)
+  const [addingDepartment, setAddingDepartment] = useState(false)
+  /** Whether someone removed the department. Its field then says so. */
+  const isGone = async (id: string | null) => {
+    if (!id || id === job.departmentId) return false
+    const departments = await queryClient
+      .fetchQuery({ ...departmentsQuery, networkMode: 'always' })
+      .catch(() => undefined)
+    return departments?.some((row) => row.id === id && !row.archived) === false
+  }
   const { form, errors, setErrors, formError, pending } = useForm(
     jobSchema.refine(
       (data) => canCloseAt(closingMoment(data), savedClosing.current),
@@ -206,7 +224,8 @@ function Form({
       } catch (error) {
         saved.current = before
         setDirty(true)
-        throw error
+        if (await isGone(data.departmentId)) departmentRef.current?.focus()
+        else throw error
       }
     },
   )
@@ -278,12 +297,19 @@ function Form({
         />
         <div className="flex flex-wrap gap-5">
           <div className="min-w-0 flex-[1_1_240px]">
-            <Field
-              label="Department"
-              name="department"
-              list="departments"
-              defaultValue={job.department}
-              error={errors.department}
+            <DepartmentField
+              ref={departmentRef}
+              saved={
+                job.departmentId
+                  ? { id: job.departmentId, name: department }
+                  : undefined
+              }
+              error={errors.departmentId}
+              onError={(message) =>
+                setErrors((all) => ({ ...all, departmentId: message }))
+              }
+              onChange={changed}
+              onAdding={setAddingDepartment}
             />
           </div>
           <div className="min-w-0 flex-[1_1_240px]">
@@ -295,11 +321,6 @@ function Form({
               error={errors.location}
             />
           </div>
-          <datalist id="departments">
-            {suggestions?.departments.map((value) => (
-              <option key={value} value={value} />
-            ))}
-          </datalist>
           <datalist id="locations">
             {suggestions?.locations.map((value) => (
               <option key={value} value={value} />
@@ -519,7 +540,7 @@ function Form({
           <SubmitButton
             pending={pending}
             // Also waits for the page to load: nothing counts as changed before.
-            disabled={pending || !isDirty}
+            disabled={pending || addingDepartment || !isDirty}
             className="px-6"
           >
             {submitLabel}

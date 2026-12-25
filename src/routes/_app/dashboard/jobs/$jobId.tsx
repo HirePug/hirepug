@@ -101,7 +101,7 @@ function JobLayout() {
                   Closes <LocalTime at={job.closesAt} />
                 </span>
               )}
-              {where && <span>{where}</span>}
+              {where && <span className="min-w-0 wrap-anywhere">{where}</span>}
             </div>
           </div>
           <div className="flex flex-wrap gap-3">

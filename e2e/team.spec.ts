@@ -52,6 +52,7 @@ test('a member cannot open settings', async ({ page, browser }) => {
     '/settings/organization',
     '/settings/careers',
     '/settings/templates',
+    '/settings/departments',
     '/settings/rejection-reasons',
     '/settings/sources',
     '/settings/stages',

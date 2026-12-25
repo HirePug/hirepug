@@ -136,7 +136,7 @@ describe('updateJob', () => {
     const theirs = { ...input, description: '<p>Rewritten</p>' }
     await jobs.updateJob(orgA, jobId, theirs, input)
     await expect(
-      jobs.updateJob(orgA, jobId, { ...input, department: 'Sales' }, input),
+      jobs.updateJob(orgA, jobId, { ...input, location: 'Rome' }, input),
     ).rejects.toThrow('Someone else changed')
     expect((await jobs.findJob(orgA, jobId))?.description).toBe(
       theirs.description,
@@ -546,16 +546,12 @@ it('deleting an organization removes its jobs', async () => {
   expect(await getDb().select().from(job)).toEqual([])
 })
 
-it('suggests the departments and locations already in use, per organization', async () => {
-  await jobs.createJob(orgA, userId, {
-    ...input,
-    department: 'Design',
-    location: 'Lisbon',
-  })
-  await jobs.createJob(orgA, userId, { ...input, department: 'Design' })
-  await jobs.createJob(orgB, userId, { ...input, department: 'Secret' })
+it('suggests the locations already in use, per organization', async () => {
+  await jobs.createJob(orgA, userId, { ...input, location: 'Lisbon' })
+  await jobs.createJob(orgA, userId, { ...input, location: 'Lisbon' })
+  await jobs.createJob(orgA, userId, input)
+  await jobs.createJob(orgB, userId, { ...input, location: 'Secret' })
   expect(await listJobSuggestions(orgA)).toEqual({
-    departments: ['Design'],
     locations: ['Lisbon'],
   })
 })

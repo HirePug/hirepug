@@ -194,6 +194,27 @@ const organizationId = () =>
     .notNull()
     .references(() => organization.id, { onDelete: 'cascade' })
 
+/** What the team can choose from for a job, and visitors filter jobs by. */
+export const department = pgTable(
+  'department',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    // Among the departments that are not archived.
+    position: integer().notNull(),
+    // Not offered any more, but still shown on the jobs that have it.
+    archived: boolean().notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('department_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
 const fieldSetting = () => text({ enum: keysOf(fieldSettings) }).notNull()
 
 export const job = pgTable(
@@ -204,7 +225,8 @@ export const job = pgTable(
     title: text().notNull(),
     // Set when the job is first published, then never changed.
     slug: text(),
-    department: text().notNull().default(''),
+    // No cascade: a department in use cannot be deleted, only archived.
+    departmentId: uuid().references(() => department.id),
     location: text().notNull().default(''),
     workplaceType: text({ enum: keysOf(workplaceTypes) }).notNull(),
     employmentType: text({ enum: keysOf(employmentTypes) }).notNull(),
@@ -233,7 +255,10 @@ export const job = pgTable(
     coverLetterField: fieldSetting().default('optional'),
     ...timestamps,
   },
-  (table) => [uniqueIndex().on(table.organizationId, table.slug)],
+  (table) => [
+    uniqueIndex().on(table.organizationId, table.slug),
+    index().on(table.departmentId),
+  ],
 )
 
 const jobId = () =>

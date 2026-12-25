@@ -3,24 +3,36 @@ import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { application } from '#/server/db/schema.ts'
-import type { rejectionReason, source } from '#/server/db/schema.ts'
+import type {
+  application,
+  department,
+  job,
+  rejectionReason,
+  source,
+} from '#/server/db/schema.ts'
 
 /**
  * Data access for a list that a company manages in the settings, and that its
- * applications point to. As everywhere, `orgId` never comes from client input.
+ * applications or jobs point to. As everywhere, `orgId` never comes from client
+ * input.
  */
 export function managedList({
   table,
+  usedIn,
   usedBy,
   noun,
   nameSchema,
   system,
   lock,
 }: {
-  table: typeof rejectionReason | typeof source
-  /** The column of an application that points to an item. */
-  usedBy: typeof application.rejectedReasonId | typeof application.sourceId
+  table: typeof rejectionReason | typeof source | typeof department
+  /** What has the items. */
+  usedIn: typeof application | typeof job
+  /** Its column that points to an item. */
+  usedBy:
+    | typeof application.rejectedReasonId
+    | typeof application.sourceId
+    | typeof job.departmentId
   /** Such as "reason". */
   noun: string
   nameSchema: z.ZodType<string>
@@ -50,12 +62,12 @@ export function managedList({
         name: table.name,
         archived: table.archived,
         system: system ?? sql<boolean>`false`,
-        inUse: count(application.id),
+        inUse: count(usedIn.id),
       })
       .from(table)
       .leftJoin(
-        application,
-        and(eq(usedBy, table.id), eq(application.organizationId, orgId)),
+        usedIn,
+        and(eq(usedBy, table.id), eq(usedIn.organizationId, orgId)),
       )
       .where(eq(table.organizationId, orgId))
       .groupBy(table.id)
@@ -67,7 +79,9 @@ export function managedList({
       )
   }
 
-  /** The item to give to an application. Archiving and deleting it wait. */
+  /**
+   * The item to give to an application or a job. Archiving and deleting it wait.
+   */
   async function lockForUse(tx: Tx, orgId: string, id: string) {
     const [item] = await tx
       .select({ id: table.id, name: table.name })
@@ -199,7 +213,7 @@ export function managedList({
     })
   }
 
-  /** Deletes an item that no application has. */
+  /** Deletes an item that nothing has. */
   function remove(orgId: string, id: string) {
     return getDb().transaction(async (tx) => {
       await lock(tx, orgId)
@@ -207,10 +221,10 @@ export function managedList({
         .select({ name: table.name, archived: table.archived })
         .from(table)
         .where(and(isItem(orgId, id), isOwn))
-        // Waits for an application with this item that is being saved.
+        // Waits for anything with this item that is being saved.
         .for('update')
       if (!item) throw gone()
-      if (await tx.$count(application, eq(usedBy, id))) {
+      if (await tx.$count(usedIn, eq(usedBy, id))) {
         throw new Error(
           `"${item.name}" is in use now, so it cannot be deleted.${item.archived ? '' : ' You can archive it instead.'}`,
         )

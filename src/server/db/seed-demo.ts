@@ -7,6 +7,7 @@ import { fillTemplate, firstName } from '#/lib/email-templates.ts'
 import type { questionTypes } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
+import { addDepartment } from '#/server/db/departments.ts'
 import { listTemplates } from '#/server/db/emails.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
 import { isSlugTaken } from '#/server/db/organizations.ts'
@@ -429,6 +430,11 @@ export async function seedDemo(login: { email: string; password: string }) {
       .values({ organizationId: orgId, userId: id, role: person.role })
     team.push(id)
   }
+  const departments = new Map<string, string>()
+  for (const { department: name } of JOBS) {
+    if (departments.has(name)) continue
+    departments.set(name, await addDepartment(orgId, { name }))
+  }
   const reasons = await listReasons(orgId)
   const sources = await listSources(orgId)
   const templates = await listTemplates(orgId)
@@ -469,7 +475,7 @@ export async function seedDemo(login: { email: string; password: string }) {
     const jobId = await createJob(orgId, r.pick(team), {
       ...newJob,
       title: spec.title,
-      department: spec.department,
+      departmentId: departments.get(spec.department)!,
       location: spec.location,
       workplaceType: spec.workplaceType,
       employmentType: spec.employmentType ?? 'full_time',

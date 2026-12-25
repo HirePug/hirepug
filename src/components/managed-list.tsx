@@ -25,7 +25,7 @@ export type ManagedItem = {
   archived: boolean
   /** One of HirePug's own, which can only be renamed. */
   system: boolean
-  /** How many applications have it. One in use cannot be deleted. */
+  /** How many applications or jobs have it. One in use cannot be deleted. */
   inUse: number
 }
 

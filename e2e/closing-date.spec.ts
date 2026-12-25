@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  chooseDepartment,
   createDraft,
   expect,
   newVisitor,
@@ -236,7 +237,7 @@ test('the background job closes a job after its closing date', async ({
   await expect(page.getByText('Closed', { exact: true })).toBeVisible()
   await expect(closes(page)).toHaveCount(0)
   await ready(page)
-  await page.getByLabel('Department').fill('Kitchen')
+  await chooseDepartment(page, 'Kitchen')
   await saveButton(page).click()
   await expect(page.getByText('Changes saved')).toBeVisible()
 
@@ -248,7 +249,7 @@ test('the background job closes a job after its closing date', async ({
     ),
   ).toBeVisible()
   await expect(fields(page).date).toHaveValue('')
-  await page.getByLabel('Department').fill('Bar')
+  await chooseDepartment(page, 'Bar')
   await saveButton(page).click()
   await expect(
     page.getByText('Saved. Your careers page is up to date.'),

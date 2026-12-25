@@ -145,7 +145,7 @@ function JobList() {
                 </Link>
               ))}
             </nav>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex max-w-full flex-wrap gap-3">
               {filtered && (
                 <Button
                   variant="link"

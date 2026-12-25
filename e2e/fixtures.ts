@@ -256,6 +256,18 @@ export async function chooseReason(page: Page, name: string) {
   await expect(reasonField(page)).toHaveValue(name)
 }
 
+/** The department in the job form. */
+export const departmentField = (page: Page) =>
+  page.getByRole('combobox', { name: 'Department' })
+
+/** Chooses a department in the job form, and adds it if it is new. */
+export async function chooseDepartment(page: Page, name: string) {
+  await departmentField(page).fill(name)
+  // The one with this name, or the choice to add it.
+  await page.getByRole('listbox').getByRole('option').last().click()
+  await expect(departmentField(page)).toHaveValue(name)
+}
+
 /** Opens a tab of the timeline on an application. */
 export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>
   page.getByRole('tab', { name }).click()

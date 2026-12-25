@@ -243,6 +243,7 @@ const itemName = (noun: string) =>
     .min(1, `Give the ${noun} a name.`)
     .max(60, 'Use at most 60 characters.')
 
+export const departmentNameSchema = itemName('department')
 export const reasonNameSchema = itemName('reason')
 export const sourceNameSchema = itemName('source').refine(
   (name) => name.toLowerCase() !== ADDED_BY_TEAM.toLowerCase(),

@@ -182,6 +182,7 @@ export function NativeSelectField({
  */
 export function useManagedChoice({
   items,
+  saved,
   noun,
   failed,
   error,
@@ -189,20 +190,26 @@ export function useManagedChoice({
 }: Pick<FieldProps, 'error' | 'hint'> & {
   /** Undefined until the list is there. */
   items?: { id: string; name: string }[]
+  /** The choice so far. It can stay, also when it is not in the list. */
+  saved?: { id: string; name: string }
   /** What one of them is called, such as "reason". */
   noun: string
   /** Says that the list could not be loaded, if so. */
   failed?: string | false
 }) {
-  const [chosen, setChosen] = useState<{ id: string; name: string }>()
-  const current = items?.find((item) => item.id === chosen?.id)
+  const [chosen, setChosen] = useState(saved)
+  const current = [...(items ?? []), ...(saved ? [saved] : [])].find(
+    (item) => item.id === chosen?.id,
+  )
   // Someone removed it. It stays chosen, so that nothing is saved without it by
   // accident.
   const gone = items && chosen && !current
   return {
     chosen: current ?? chosen,
     gone,
-    choose: (id: string) => setChosen(items?.find((item) => item.id === id)),
+    /** `from` is for a list that is newer than `items`. */
+    choose: (id: string, from = items) =>
+      setChosen(from?.find((item) => item.id === id)),
     error: gone
       ? `"${chosen.name}" is no longer in the list. Choose another ${noun}.`
       : (!items && failed) || error,

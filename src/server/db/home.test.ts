@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationStatus } from '#/lib/application.ts'
 import { getDb } from '#/server/db/client.ts'
+import { addDepartment } from '#/server/db/departments.ts'
 import { getJobsOverview } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
@@ -26,7 +27,7 @@ async function createOrg(slug: string) {
 /** A job with people in stages: `at` is each one's stage position. */
 async function jobWith(
   orgId: string,
-  details: { title: string; department?: string; location?: string },
+  details: { title: string; departmentId?: string; location?: string },
   people: { at: number; status?: ApplicationStatus }[],
   open = true,
 ) {
@@ -89,14 +90,16 @@ describe('listJobs', () => {
   })
 
   it('finds every word in the title, department or location', async () => {
+    const kitchen = await addDepartment(orgA, { name: 'Kitchen' })
+    const floor = await addDepartment(orgA, { name: 'Floor' })
     await jobWith(
       orgA,
-      { title: 'Cook', department: 'Kitchen', location: 'Berlin' },
+      { title: 'Cook', departmentId: kitchen, location: 'Berlin' },
       [],
     )
     await jobWith(
       orgA,
-      { title: 'Waiter', department: 'Floor', location: 'Lisbon' },
+      { title: 'Waiter', departmentId: floor, location: 'Lisbon' },
       [],
     )
     const titles = async (q: string, department?: string) =>
@@ -114,17 +117,20 @@ describe('listJobs', () => {
 
 describe('getJobsOverview', () => {
   it('counts who waits for a first look in open jobs only', async () => {
-    await jobWith(orgA, { title: 'Cook', department: 'Kitchen' }, [
+    const kitchen = await addDepartment(orgA, { name: 'Kitchen' })
+    const floor = await addDepartment(orgA, { name: 'Floor' })
+    await addDepartment(orgA, { name: 'Nobody has this' })
+    await jobWith(orgA, { title: 'Cook', departmentId: kitchen }, [
       { at: 0 },
       { at: 0 },
       { at: 0, status: 'rejected' },
       { at: 1 },
     ])
-    await jobWith(orgA, { title: 'Baker', department: 'Kitchen' }, [
+    await jobWith(orgA, { title: 'Baker', departmentId: kitchen }, [
       { at: 0 },
       { at: 0 },
     ])
-    await jobWith(orgA, { title: 'Waiter', department: 'Floor' }, [
+    await jobWith(orgA, { title: 'Waiter', departmentId: floor }, [
       { at: 0 },
       { at: 0 },
       { at: 0 },
@@ -135,7 +141,7 @@ describe('getJobsOverview', () => {
     expect(await getJobsOverview(orgA)).toEqual({
       jobs: 4,
       openJobs: 3,
-      departments: ['Floor', 'Kitchen'],
+      departments: ['Kitchen', 'Floor'],
       waiting: 7,
       jobsWaiting: 3,
       mostWaiting: { title: 'Waiter', count: 3 },

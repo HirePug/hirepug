@@ -9,7 +9,7 @@ import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
 import { plans } from '#/server/billing/plans.ts'
 import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
-import { listOpenJobs } from '#/server/db/jobs.ts'
+import { listOpenDepartments, listOpenJobs } from '#/server/db/jobs.ts'
 import {
   countOrganizationData,
   findOrganization,
@@ -72,6 +72,7 @@ export const getCareersSettings = createServerFn()
       branding: await brandingOf(organization),
       name: organization.name,
       logoUrl: logoUrl(organization.id, organization.logoKey),
+      departments: await listOpenDepartments(organization.id),
       // For the previews.
       jobs: (await listOpenJobs(organization.id)).map(
         ({ title, department, location, workplaceType, employmentType }) => ({

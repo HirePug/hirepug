@@ -106,16 +106,18 @@ export function CareersTitle({ children }: { children: ReactNode }) {
 
 type ListedJob = Pick<
   JobInput,
-  'department' | 'location' | 'workplaceType' | 'employmentType'
+  'location' | 'workplaceType' | 'employmentType'
 > & {
   slug: string
   title: string
+  department: string
   url: string
 }
 
 /** The jobs in a box: filters on top, one row per job, the count below. */
 export function JobList({
   jobs,
+  departments,
   filters,
   onFilter,
   renderLink,
@@ -123,6 +125,8 @@ export function JobList({
   footer,
 }: {
   jobs: ListedJob[]
+  /** Those of the jobs, in order. */
+  departments: string[]
   filters: Filters
   onFilter: (changes: Filters) => void
   /** Puts the link to a job around its title and facts. */
@@ -141,8 +145,13 @@ export function JobList({
       (!filters.location || job.location === filters.location),
   )
 
-  const menu = (key: keyof Filters, label: string, all: string) => {
-    const choices = new Set(jobs.map((job) => job[key]).filter(Boolean))
+  const menu = (
+    key: keyof Filters,
+    label: string,
+    all: string,
+    names: string[],
+  ) => {
+    const choices = new Set(names)
     if (choices.size < 2 && !filters[key]) return null
     // The address can name something that has no open jobs at the moment.
     if (filters[key]) choices.add(filters[key])
@@ -157,7 +166,7 @@ export function JobList({
         className={`flex-[1_1_200px] rounded-full ${nativeSelectClass}`}
       >
         <option value="">{all}</option>
-        {[...choices].sort().map((choice) => (
+        {[...choices].map((choice) => (
           // Without a value, the browser would merge double spaces.
           <option key={choice} value={choice}>
             {choice}
@@ -170,8 +179,16 @@ export function JobList({
   return (
     <div className="overflow-clip rounded-2xl border border-border">
       <div className="flex flex-wrap gap-3 border-b border-border px-4 py-4 empty:hidden sm:px-5">
-        {menu('department', 'Department', 'All departments')}
-        {menu('location', 'Location', 'All locations')}
+        {menu('department', 'Department', 'All departments', departments)}
+        {menu(
+          'location',
+          'Location',
+          'All locations',
+          jobs
+            .map((job) => job.location)
+            .filter(Boolean)
+            .sort(),
+        )}
       </div>
       {shown.length > 0 ? (
         <ul className="divide-y divide-border">
@@ -186,7 +203,7 @@ export function JobList({
                       <span className="text-[17px] font-semibold break-words">
                         {job.title}
                       </span>
-                      <span className="text-sm text-muted-foreground">
+                      <span className="text-sm wrap-anywhere text-muted-foreground">
                         {jobFacts(job)}
                       </span>
                     </span>
@@ -257,7 +274,7 @@ export function JobPage({
     <div className="grid gap-8">
       <div className="grid justify-items-start gap-3">
         <CareersTitle>{job.title}</CareersTitle>
-        <p className="text-[17px] text-muted-foreground">
+        <p className="text-[17px] wrap-anywhere text-muted-foreground">
           {jobFacts(job)}
           {salary && (
             <>

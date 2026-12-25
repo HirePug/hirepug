@@ -6,17 +6,21 @@ import { Input } from '#/components/ui/input.tsx'
 
 type Item = { id: string; name: string }
 
+/** In place of an id, for the choice that adds what is typed. */
+const ADD = 'add'
+
 /**
  * A menu that is searched by typing in it. What is typed is never a choice by
  * itself. The first choice is none of the items.
  */
 export function SearchSelect({
-  name,
+  name: fieldName,
   items,
   noun,
   none,
   chosen = { id: '', name: none },
   onChoose,
+  onAdd,
   ...input
 }: Pick<
   ComponentProps<'input'>,
@@ -30,6 +34,8 @@ export function SearchSelect({
   chosen?: Item
   /** Gets an empty id for none of them. */
   onChoose: (id: string) => void
+  /** Offers to add what is typed when no item has that name. */
+  onAdd?: (name: string) => void
 }) {
   const listId = useId()
   const list = useRef<HTMLDivElement>(null)
@@ -39,14 +45,22 @@ export function SearchSelect({
   const [typed, setTyped] = useState<string>()
   const [activeId, setActiveId] = useState('')
 
-  const search = typed?.trim().toLowerCase()
+  const name = typed?.trim() ?? ''
+  const search = name.toLowerCase()
   const matches = search
     ? items.filter((item) => item.name.toLowerCase().includes(search))
     : [{ id: '', name: none }, ...items]
+  if (
+    onAdd &&
+    search &&
+    !items.some((item) => item.name.toLowerCase() === search)
+  ) {
+    matches.push({ id: ADD, name: `Add "${name}"` })
+  }
   // The list can change while it is open.
   const active = matches.find((item) => item.id === activeId) ?? matches[0]
   const expanded = open && matches.length > 0
-  const noMatch = `No ${noun}s match "${typed?.trim()}"`
+  const noMatch = `No ${noun}s match "${name}"`
 
   const optionId = (id: string) => `${listId}-${id}`
   const scrollTo = (id = '') =>
@@ -61,7 +75,8 @@ export function SearchSelect({
     setTyped(undefined)
   }
   function choose(id: string) {
-    onChoose(id)
+    if (id === ADD) onAdd?.(name)
+    else onChoose(id)
     close()
   }
 
@@ -101,7 +116,7 @@ export function SearchSelect({
 
   return (
     <Popover.Root open={open} onOpenChange={close}>
-      <input type="hidden" name={name} value={chosen.id} />
+      <input type="hidden" name={fieldName} value={chosen.id} />
       <Popover.Anchor asChild>
         <div ref={anchor} className="relative">
           <Input

@@ -1,5 +1,17 @@
 import { isDeepStrictEqual } from 'node:util'
-import { and, asc, count, desc, eq, gte, like, lte, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  like,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
@@ -21,7 +33,12 @@ import { countOpenJobs } from '#/server/db/billing.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
+  departmentName,
+  lockDepartmentForUse,
+} from '#/server/db/departments.ts'
+import {
   application,
+  department,
   job,
   jobQuestion,
   organization,
@@ -67,7 +84,7 @@ export function listJobs(
     .select({
       id: job.id,
       title: job.title,
-      department: job.department,
+      department: departmentName,
       location: job.location,
       visibility: job.visibility,
       applied: inStages('applied'),
@@ -76,28 +93,33 @@ export function listJobs(
       applicants: count(application.id),
     })
     .from(job)
+    .leftJoin(department, eq(department.id, job.departmentId))
     .leftJoin(application, eq(application.jobId, job.id))
     .leftJoin(stage, eq(stage.id, application.stageId))
     .where(
       and(
         eq(job.organizationId, orgId),
         eq(job.status, filter.status),
-        filter.department ? eq(job.department, filter.department) : undefined,
+        filter.department ? eq(department.name, filter.department) : undefined,
         ...words.map((word) =>
           or(
             contains(job.title, word),
-            contains(job.department, word),
+            contains(department.name, word),
             contains(job.location, word),
           ),
         ),
       ),
     )
-    .groupBy(job.id)
+    .groupBy(job.id, department.id)
     .orderBy(desc(job.createdAt))
 }
 
 export async function findJob(orgId: string, jobId: string) {
-  const [row] = await getDb().select().from(job).where(isJob(orgId, jobId))
+  const [row] = await getDb()
+    .select({ ...getTableColumns(job), department: departmentName })
+    .from(job)
+    .leftJoin(department, eq(department.id, job.departmentId))
+    .where(isJob(orgId, jobId))
   return row
 }
 
@@ -121,6 +143,9 @@ export async function createJob(
   const columns = toColumns(input)
   if (!canCloseAt(columns.closesAt, null)) throw new Error(closingDateInPast)
   return getDb().transaction(async (tx) => {
+    if (columns.departmentId) {
+      await lockDepartmentForUse(tx, orgId, columns.departmentId)
+    }
     const [row] = await tx
       .insert(job)
       .values({ ...columns, organizationId: orgId, createdBy: userId })
@@ -169,6 +194,10 @@ export function updateJob(
     const columns = toColumns(input)
     if (!canCloseAt(columns.closesAt, current.closesAt)) {
       throw new Error(closingDateInPast)
+    }
+    // The one it already has can stay, also when it is archived.
+    if (columns.departmentId && columns.departmentId !== current.departmentId) {
+      await lockDepartmentForUse(tx, orgId, columns.departmentId)
     }
     await tx.update(job).set(columns).where(eq(job.id, jobId))
   })
@@ -520,13 +549,20 @@ export function reorder(
 
 // The functions below serve the public and take no orgId from a session.
 
+const isListed = (orgId: string) =>
+  and(
+    eq(job.organizationId, orgId),
+    eq(job.status, 'open'),
+    eq(job.visibility, 'public'),
+  )
+
 /** The open jobs to show in public lists, so without the unlisted ones. */
 export function listOpenJobs(orgId: string) {
   return getDb()
     .select({
       slug: sql<string>`${job.slug}`,
       title: job.title,
-      department: job.department,
+      department: departmentName,
       location: job.location,
       workplaceType: job.workplaceType,
       employmentType: job.employmentType,
@@ -534,21 +570,33 @@ export function listOpenJobs(orgId: string) {
       updatedAt: job.updatedAt,
     })
     .from(job)
-    .where(
-      and(
-        eq(job.organizationId, orgId),
-        eq(job.status, 'open'),
-        eq(job.visibility, 'public'),
-      ),
-    )
+    .leftJoin(department, eq(department.id, job.departmentId))
+    .where(isListed(orgId))
     .orderBy(desc(job.publishedAt))
+}
+
+/** The names of those jobs' departments, in the order of the settings. */
+export async function listOpenDepartments(orgId: string) {
+  const rows = await getDb()
+    .select({ name: department.name })
+    .from(department)
+    .innerJoin(job, eq(job.departmentId, department.id))
+    .where(isListed(orgId))
+    .groupBy(department.id)
+    .orderBy(
+      asc(department.archived),
+      asc(department.position),
+      asc(sql`lower(${department.name})`),
+    )
+  return rows.map((row) => row.name)
 }
 
 const findWithOrganization = async (condition: SQL | undefined) => {
   const [row] = await getDb()
-    .select({ job, organization })
+    .select({ job, organization, department: departmentName })
     .from(job)
     .innerJoin(organization, eq(organization.id, job.organizationId))
+    .leftJoin(department, eq(department.id, job.departmentId))
     .where(condition)
   return row
 }

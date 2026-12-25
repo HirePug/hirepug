@@ -53,6 +53,7 @@ async function lockSources(tx: Tx, orgId: string) {
 
 const sources = managedList({
   table: source,
+  usedIn: application,
   usedBy: application.sourceId,
   noun: 'source',
   nameSchema: sourceNameSchema,

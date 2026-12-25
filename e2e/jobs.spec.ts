@@ -1,8 +1,10 @@
 import type { Page } from '@playwright/test'
 import {
   addTeammate,
+  chooseDepartment,
   closeJob,
   createDraft,
+  departmentField,
   expect,
   newVisitor,
   publishDraft,
@@ -35,7 +37,7 @@ test('a job is created with a stage and questions, published, closed and duplica
   await page.getByRole('link', { name: 'New job' }).click()
   // Nothing to save until something changes.
   await expect(page.getByRole('button', { name: 'Save draft' })).toBeDisabled()
-  await page.getByLabel('Department').fill('Engineering')
+  await chooseDepartment(page, 'Engineering')
   await page.getByRole('button', { name: 'Save draft' }).click()
   await expect(page.getByText('Enter a job title.')).toBeVisible()
   await expect(page.getByText('Add a job title before you save.')).toBeVisible()
@@ -240,24 +242,24 @@ test("a teammate's edit is shown, and never overwritten", async ({
   await write(mate, 'Third')
   await save(mate)
   await expect(mate.getByRole('button', { name: 'Publish' })).toBeEnabled()
-  await page.getByLabel('Department').fill('Sales')
+  await chooseDepartment(page, 'Sales')
   await save(page)
   await expect(page.getByText(/Someone else changed this job/)).toBeVisible()
   await page.reload()
   await expect(description(page)).toHaveText('Third')
 
   // Saving twice, with a status change in between, is not a conflict.
-  await page.getByLabel('Department').fill('Sales')
+  await chooseDepartment(page, 'Sales')
   await save(page)
   await expect(page.getByText('Changes saved')).toBeVisible()
   await publishDraft(page)
-  await page.getByLabel('Department').fill('Marketing')
+  await chooseDepartment(page, 'Marketing')
   await save(page)
   await expect(
     page.getByRole('button', { name: 'Save changes' }),
   ).toBeDisabled()
   await page.reload()
-  await expect(page.getByLabel('Department')).toHaveValue('Marketing')
+  await expect(departmentField(page)).toHaveValue('Marketing')
 })
 
 test('a double click on Duplicate makes one copy', async ({ page }) => {
