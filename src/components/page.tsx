@@ -207,6 +207,8 @@ export function Pages({
   )
 }
 
+export const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text)
+
 /** A text from a person. It becomes a link if it is a web address. */
 export function TextOrLink({
   text,
@@ -215,7 +217,7 @@ export function TextOrLink({
   text: string
   label?: string
 }) {
-  if (!/^https?:\/\/\S+$/i.test(text)) return text
+  if (!isLink(text)) return text
   return (
     <a
       href={text}

@@ -43,15 +43,15 @@ export function describeDay(day: string, today: string) {
     (date.getTime() - Date.parse(`${today}T00:00Z`)) / DAY,
   )
   const name = ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : weekday
+  const near = ahead === 0 || ahead === 1
   return {
     name,
     // "Today" and "Tomorrow" do not say which weekday it is.
     date: ahead <= 1 ? `${weekday.slice(0, 3)} ${short}` : short,
     // For a sentence: "today", "tomorrow", "on Thursday", "on 2 Jan".
-    phrase:
-      ahead === 0 || ahead === 1
-        ? name.toLowerCase()
-        : `on ${ahead < 7 ? weekday : short}`,
+    phrase: near ? name.toLowerCase() : `on ${ahead < 7 ? weekday : short}`,
+    // Where there is little room: "today", "tomorrow", "24 Dec".
+    brief: near ? name.toLowerCase() : short,
   }
 }
 

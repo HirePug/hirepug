@@ -4,7 +4,7 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { PlaceIcon, VideoIcon, WarningIcon } from '#/components/icons.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
-import { PageTitle } from '#/components/page.tsx'
+import { PageTitle, isLink } from '#/components/page.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { CopyButton } from '#/components/actions.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -36,8 +36,6 @@ type Interview = Awaited<ReturnType<typeof listUpcomingInterviews>>[number]
 
 /** How many days show before "Show later interviews". */
 const FIRST_DAYS = 4
-
-const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text)
 
 /** The current time, updated every 30 seconds. */
 function useNow() {

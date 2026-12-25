@@ -23,15 +23,14 @@ export function formatAgo(date: Date, now = new Date()) {
   return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days} days ago`
 }
 
+/** In the viewer's time zone, so only once React is ready. */
+export const formatLocal = (at: Date) =>
+  at.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
 /** A moment in the viewer's time zone, which only the browser knows. */
 export function LocalTime({ at }: { at: Date }) {
   const hydrated = useHydrated()
-  return (
-    <time dateTime={at.toISOString()}>
-      {hydrated &&
-        at.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
-    </time>
-  )
+  return <time dateTime={at.toISOString()}>{hydrated && formatLocal(at)}</time>
 }
 
 export const viewerTimeZone = () =>

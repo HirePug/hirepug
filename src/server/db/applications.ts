@@ -34,6 +34,7 @@ import {
   emailMessage,
   evaluation,
   file,
+  interview,
   job,
   jobQuestion,
   member,
@@ -180,18 +181,45 @@ export function createApplication(
 /** Rejected and withdrawn people keep their stage, but are not in it. */
 const inPipeline = inArray(application.status, ['active', 'hired'])
 
-/** Everyone in a job's pipeline. Rejected and withdrawn people are not. */
+/** Until it ends, also when nobody marked it. */
+export const isNotOver = sql`${interview.startsAt} + make_interval(mins => ${interview.durationMinutes}) > now()`
+
+/** Everyone in a job's pipeline, with their next interview. Rejected and
+ * withdrawn people are not. */
 export function listPipeline(orgId: string, jobId: string) {
+  const next = getDb()
+    .select({
+      startsAt: interview.startsAt,
+      locationOrLink: interview.locationOrLink,
+    })
+    .from(interview)
+    .where(
+      and(
+        eq(interview.organizationId, orgId),
+        eq(interview.applicationId, application.id),
+        eq(interview.status, 'scheduled'),
+        isNotOver,
+      ),
+    )
+    .orderBy(asc(interview.startsAt), asc(interview.id))
+    .limit(1)
+    .as('next')
   return getDb()
     .select({
       id: application.id,
       jobId: application.jobId,
       fullName: candidate.fullName,
       stageId: application.stageId,
+      origin: application.origin,
       appliedAt: application.appliedAt,
+      interview: {
+        startsAt: next.startsAt,
+        locationOrLink: next.locationOrLink,
+      },
     })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .leftJoinLateral(next, sql`true`)
     .where(
       and(
         eq(application.organizationId, orgId),

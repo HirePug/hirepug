@@ -424,6 +424,63 @@ it('interviews are listed for their interviewers until they end', async () => {
   expect(await upcoming(bob)).toHaveLength(1)
 })
 
+it('puts the next interview of each application on its card', async () => {
+  const id = await apply('Grace', jobId, ada)
+  await apply('Alan')
+  const other = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  const elsewhere = await apply('Grace', other)
+  const minutes = (count: number) => new Date(Date.now() + count * 60_000)
+  const plan = async (
+    values: Partial<typeof interview.$inferInsert> & { startsAt: Date },
+  ) => {
+    const [row] = await getDb()
+      .insert(interview)
+      .values({
+        organizationId: orgA,
+        applicationId: id,
+        durationMinutes: 45,
+        timeZone: 'UTC',
+        ...values,
+      })
+      .returning({ id: interview.id })
+    return row!.id
+  }
+  const card = async (name: string, job = jobId) => {
+    const cards = await applications.listPipeline(orgA, job)
+    expect(cards).toHaveLength(job === jobId ? 2 : 1)
+    return cards.find((row) => row.fullName === name)
+  }
+
+  await plan({ startsAt: minutes(60), status: 'canceled' })
+  await plan({ startsAt: minutes(70), status: 'completed' })
+  await plan({ startsAt: minutes(-46) })
+  await plan({ applicationId: elsewhere, startsAt: minutes(80) })
+  expect(await card('Grace')).toMatchObject({
+    origin: 'sourced',
+    interview: null,
+  })
+  expect(await card('Alan')).toMatchObject({
+    origin: 'applied',
+    interview: null,
+  })
+
+  const later = minutes(200)
+  const sooner = minutes(100)
+  const now = minutes(-44)
+  await plan({ startsAt: later })
+  await plan({ startsAt: sooner, locationOrLink: 'Office' })
+  expect((await card('Grace'))!.interview).toEqual({
+    startsAt: sooner,
+    locationOrLink: 'Office',
+  })
+  const running = await plan({ startsAt: now })
+  expect((await card('Grace'))!.interview!.startsAt).toEqual(now)
+  await feedback.closeInterview(orgA, ada, id, running, 'completed')
+  expect((await card('Grace'))!.interview!.startsAt).toEqual(sooner)
+  expect((await card('Alan'))!.interview).toBeNull()
+  expect((await card('Grace', other))!.interview!.startsAt).not.toEqual(sooner)
+})
+
 it('lists the stages of each job in pipeline order', async () => {
   const [found] = await applications.listJobStages(orgA)
   expect(found!.stages).toEqual(
@@ -442,8 +499,13 @@ it('another organization cannot read or change any of it', async () => {
   const snapshot = async () => [
     await find(id),
     await feedback.listInterviews(orgA, id),
+    await applications.listPipeline(orgA, jobId),
   ]
   const before = await snapshot()
+  // There is something on the card that the other organization could see.
+  expect(before[2]).toMatchObject([
+    { origin: 'applied', interview: { locationOrLink: '' } },
+  ])
 
   expect(await applications.findApplication(orgB, id)).toBeUndefined()
   expect(await applications.findCandidate(orgB, candidate.id)).toBeUndefined()

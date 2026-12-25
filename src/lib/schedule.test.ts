@@ -75,8 +75,15 @@ describe('groupByDay', () => {
       name: 'Today',
       date: 'Mon 21 Dec',
       phrase: 'today',
+      brief: 'today',
     })
-    expect(describeDay('2026-12-24', '2026-12-21').phrase).toBe('on Thursday')
+    expect(describeDay('2026-12-22', '2026-12-21').brief).toBe('tomorrow')
+    expect(describeDay('2026-12-24', '2026-12-21')).toMatchObject({
+      phrase: 'on Thursday',
+      brief: '24 Dec',
+    })
+    // It started before midnight and is still going on.
+    expect(describeDay('2026-12-20', '2026-12-21').brief).toBe('20 Dec')
     expect(describeDay('2027-01-02', '2026-12-21')).toMatchObject({
       name: 'Saturday',
       date: '2 Jan',
