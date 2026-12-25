@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, notLike, sql } from 'drizzle-orm'
 import type { Column } from 'drizzle-orm'
 import type { z } from 'zod'
+import type { DefaultStages } from '#/lib/jobs.ts'
 import type { careersSettingsSchema } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
@@ -116,6 +117,29 @@ export async function setEmbedOpen(
     .update(organization)
     .set({ embedOpen })
     .where(eq(organization.id, orgId))
+}
+
+/**
+ * Replaces the default stages. `original` is the list that the change was made
+ * to: if another one is stored, someone else saved first.
+ */
+export async function updateDefaultStages(
+  orgId: string,
+  stages: DefaultStages,
+  original: DefaultStages,
+) {
+  const rows = await getDb()
+    .update(organization)
+    .set({ defaultStages: stages })
+    .where(
+      and(eq(organization.id, orgId), eq(organization.defaultStages, original)),
+    )
+    .returning({ id: organization.id })
+  if (rows.length === 0) {
+    throw new Error(
+      'Someone else changed these stages, so your change was not saved. The list now shows theirs.',
+    )
+  }
 }
 
 /** How many jobs and candidates an organization has. */

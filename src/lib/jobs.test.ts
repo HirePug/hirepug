@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest'
 import {
   closingFields,
   closingMoment,
+  defaultStagesSchema,
   formatSalary,
+  initialStages,
   jobSchema,
   questionSchema,
+  withNewStage,
 } from './jobs.ts'
+import type { DefaultStages } from './jobs.ts'
+
+type DefaultStage = DefaultStages[number]
 
 const form = {
   title: ' Engineer ',
@@ -121,4 +127,66 @@ it('formatSalary covers every combination', () => {
   expect(format(50000, 50000)).toBe('€50,000 per year')
   expect(format(50000, null)).toBe('From €50,000 per year')
   expect(format(null, 60000)).toBe('Up to €60,000 per year')
+})
+
+describe('default stages', () => {
+  const applied: DefaultStage = { name: 'Applied', kind: 'applied' }
+  const screening: DefaultStage = { name: 'Screening', kind: 'in_progress' }
+  const offer: DefaultStage = { name: 'Offer', kind: 'offer' }
+  const hired: DefaultStage = { name: 'Hired', kind: 'hired' }
+  const problem = (stages: DefaultStage[]) =>
+    defaultStagesSchema.safeParse(stages).error?.issues[0]?.message
+
+  it('start with Applied, end with Hired and have one of each', () => {
+    expect(problem(initialStages)).toBeUndefined()
+    expect(problem([applied, hired])).toBeUndefined()
+    const second = { ...applied, name: 'Again' }
+    for (const wrong of [
+      [],
+      [applied],
+      [hired],
+      [screening, hired],
+      [applied, screening],
+      [screening, applied, hired],
+      [applied, hired, screening],
+      [applied, second, hired],
+      [applied, { ...hired, name: 'Again' }, hired],
+    ]) {
+      expect(problem(wrong), JSON.stringify(wrong)).toBe(
+        'Applied must stay first and Hired last.',
+      )
+    }
+    expect(problem([applied, offer, { ...offer, name: 'B' }, hired])).toBe(
+      'There can be only one offer stage.',
+    )
+  })
+
+  it('refuse a name that is empty, too long or taken, and trim the others', () => {
+    const named = (name: string) => [applied, { ...screening, name }, hired]
+    expect(problem(named('  '))).toBe('Enter a name.')
+    expect(problem(named('x'.repeat(61)))).toBe('Use at most 60 characters.')
+    expect(problem(named(' aPPLIED '))).toBe(
+      'There is already a stage called aPPLIED.',
+    )
+    expect(defaultStagesSchema.parse(named(` ${'x'.repeat(60)} `))[1]).toEqual({
+      name: 'x'.repeat(60),
+      kind: 'in_progress',
+    })
+  })
+
+  it('get the real Offer back, but never a second one', () => {
+    expect(withNewStage([applied, hired], 'oFFer')).toEqual([
+      applied,
+      { name: 'oFFer', kind: 'offer' },
+      hired,
+    ])
+    const renamed = { ...offer, name: 'Contract' }
+    expect(withNewStage([applied, renamed, hired], 'Offer')).toEqual([
+      applied,
+      renamed,
+      { name: 'Offer', kind: 'in_progress' },
+      hired,
+    ])
+    expect(withNewStage([applied, hired], 'Call')[1]?.kind).toBe('in_progress')
+  })
 })

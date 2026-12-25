@@ -79,6 +79,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/organization', 'Settings'],
     ['/settings/careers', 'Settings'],
     ['/settings/team', 'Settings'],
+    ['/settings/stages', 'Settings'],
     ['/settings/templates', 'Settings'],
     ['/settings/privacy', 'Settings'],
   ] as const

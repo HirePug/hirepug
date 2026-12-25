@@ -1,0 +1,1 @@
+ALTER TABLE "organization" ADD COLUMN "default_stages" jsonb DEFAULT '[{"name":"Applied","kind":"applied"},{"name":"Screening","kind":"in_progress"},{"name":"Interview","kind":"in_progress"},{"name":"Offer","kind":"offer"},{"name":"Hired","kind":"hired"}]'::jsonb NOT NULL;

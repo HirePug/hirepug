@@ -1,10 +1,12 @@
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { initialStages } from '#/lib/jobs.ts'
 import { getAuth } from '#/server/auth.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
   findMembership,
+  findOrganization,
   listMembers,
   listPendingInvitations,
   listUserOrganizations,
@@ -197,6 +199,24 @@ describe('tenant isolation', () => {
       headers: team.owner.headers,
     })
     expect(await findMembership(person.id, team.orgId)).toBeUndefined()
+  })
+})
+
+it('the organization endpoints cannot set the default stages', async () => {
+  const owner = await signUp('sneaky')
+  const defaultStages = [{ name: 'Mine', kind: 'hired' }]
+  const extra = { defaultStages, default_stages: defaultStages }
+  const created = await api().createOrganization({
+    body: { name: 'Sneaky', slug: 'sneaky', ...extra },
+    headers: owner.headers,
+  })
+  await api().updateOrganization({
+    body: { organizationId: created.id, data: { name: 'Renamed', ...extra } },
+    headers: owner.headers,
+  })
+  expect(await findOrganization(created.id)).toMatchObject({
+    name: 'Renamed',
+    defaultStages: initialStages,
   })
 })
 

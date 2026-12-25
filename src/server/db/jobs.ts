@@ -31,14 +31,6 @@ import {
 // Data access for jobs, their stages and questions. As everywhere, `orgId`
 // comes from the caller's verified membership.
 
-const DEFAULT_STAGES = [
-  { name: 'Applied', kind: 'applied' },
-  { name: 'Screening', kind: 'in_progress' },
-  { name: 'Interview', kind: 'in_progress' },
-  { name: 'Offer', kind: 'offer' },
-  { name: 'Hired', kind: 'hired' },
-] as const
-
 const isJob = (orgId: string, jobId: string) =>
   and(eq(job.id, jobId), eq(job.organizationId, orgId))
 
@@ -120,6 +112,7 @@ function toColumns(input: JobInput) {
   }
 }
 
+/** Creates a draft with a copy of the organization's default stages. */
 export async function createJob(
   orgId: string,
   userId: string,
@@ -133,8 +126,12 @@ export async function createJob(
       .values({ ...columns, organizationId: orgId, createdBy: userId })
       .returning({ id: job.id })
     const jobId = row!.id
+    const [defaultsOf] = await tx
+      .select({ stages: organization.defaultStages })
+      .from(organization)
+      .where(eq(organization.id, orgId))
     await tx.insert(stage).values(
-      DEFAULT_STAGES.map((defaults, position) => ({
+      defaultsOf!.stages.map((defaults, position) => ({
         ...defaults,
         position,
         jobId,

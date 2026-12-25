@@ -146,6 +146,19 @@ test.describe('with billing on', () => {
       ),
     ).toBeVisible()
 
+    await page.goto('/settings/stages')
+    const remove = page.getByRole('button', { name: 'Delete Offer' })
+    // Does nothing until React is ready.
+    await expect(async () => {
+      await remove.click()
+      await expect(
+        page.getByText(
+          'This account is read-only until an owner chooses a plan.',
+        ),
+      ).toBeVisible({ timeout: 1000 })
+    }).toPass()
+    await expect(remove).toBeVisible()
+
     const visitor = await newVisitor(browser, baseURL)
     await visitor.goto(jobUrl)
     await expect(

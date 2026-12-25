@@ -24,6 +24,7 @@ import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   employmentTypes,
   fieldSettings,
+  initialStages,
   jobStatuses,
   jobVisibilities,
   keysOf,
@@ -32,6 +33,7 @@ import {
   stageKinds,
   workplaceTypes,
 } from '#/lib/jobs.ts'
+import type { DefaultStages } from '#/lib/jobs.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
 // drizzle.config.ts). Table and property names must match Better Auth's.
@@ -77,6 +79,11 @@ export const organization = pgTable('organization', {
     .default('widget'),
   // Empty: candidates are kept until someone deletes them.
   candidateRetentionDays: integer(),
+  // Copied into every new job. Not declared to Better Auth either.
+  defaultStages: jsonb()
+    .$type<DefaultStages>()
+    .notNull()
+    .default(initialStages),
   // Hides "Powered by HirePug". Only some plans can, see billing/plans.ts.
   hideBranding: boolean().notNull().default(false),
   ...timestamps,
