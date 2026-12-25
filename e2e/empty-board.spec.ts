@@ -87,11 +87,16 @@ test('the empty board of a draft adds someone', async ({ page }) => {
   await add(page).last().click()
   await dialog.getByLabel('Full name').fill('Rosa Rye')
   await dialog.getByLabel('Email').fill('rosa@example.com')
+  await dialog.getByLabel('Source', { exact: true }).selectOption('LinkedIn')
   await dialog.getByRole('button', { name: 'Add candidate' }).click()
   await expect(page.getByRole('heading', { name: 'Rosa Rye' })).toBeVisible()
   await page.getByRole('link', { name: 'Baker' }).click()
   await expect(page.getByRole('link', { name: 'Rosa Rye' })).toBeVisible()
   await expect(title(page)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Table', exact: true }).click()
+  const row = page.getByRole('row', { name: 'Rosa Rye' })
+  await expect(row).toContainText('LinkedIn')
+  await expect(row.locator('[data-slot=candidate-avatar]')).toBeVisible()
 })
 
 test('rejecting the last person empties the board, and Undo fills it', async ({
