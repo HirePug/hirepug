@@ -260,7 +260,7 @@ test('a menu that is still closing leaves the focus in the next field', async ({
   // As on a slow computer: the answer is there before the menu is gone.
   await page.addStyleTag({
     content:
-      '[role=menu][data-state=closed] { animation-duration: 3s !important }',
+      '[role=menu][data-state=closed] { animation-play-state: paused !important }',
   })
   await choose(page, 'Reopen job')
   await expect(page.getByText(/^Job reopened\./)).toBeVisible()
@@ -268,7 +268,9 @@ test('a menu that is still closing leaves the focus in the next field', async ({
   const department = departmentField(page)
   await department.fill('Bar')
   const menu = page.locator('[role=menu]')
-  await expect(menu).toBeAttached()
+  await menu.evaluate((element) =>
+    element.getAnimations().forEach((animation) => animation.finish()),
+  )
   await expect(menu).toHaveCount(0)
   // The focus comes back a moment after the menu is gone.
   await page.waitForTimeout(200)
