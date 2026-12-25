@@ -2,7 +2,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { DownIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
-import { jobsKey } from '#/lib/functions/jobs.ts'
 
 /** `ids` with the item at `index` moved one place up or down. */
 export function moved(ids: string[], index: number, by: 1 | -1): string[] {
@@ -67,9 +66,9 @@ type Note = { text: string; undo?: () => Promise<unknown> }
 
 /**
  * Runs changes to a list that save at once. What happened shows in a
- * note, with a way to undo it when that is possible.
+ * note, with a way to undo it when that is possible. `queryKey` is the list's.
  */
-export function useListChanges() {
+export function useListChanges(queryKey: string[]) {
   const queryClient = useQueryClient()
   const [note, setNote] = useState<Note>()
   const [busy, setBusy] = useState(false)
@@ -86,7 +85,7 @@ export function useListChanges() {
       failed = error ?? new Error()
     }
     // Reload first, so the note never appears next to outdated data.
-    await queryClient.invalidateQueries({ queryKey: jobsKey })
+    await queryClient.invalidateQueries({ queryKey })
     setBusy(false)
     setNote(failed ? { text: errorMessage(failed) } : { text, undo })
     return !failed
@@ -97,7 +96,7 @@ export function useListChanges() {
     say: (text?: string) => setNote(text ? { text } : undefined),
     run,
     undo: async () => {
-      if (!note?.undo) return
+      if (busy || !note?.undo) return
       const { undo } = note
       if (await run(undo, '')) setNote(undefined)
     },

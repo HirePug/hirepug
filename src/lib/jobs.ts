@@ -50,6 +50,7 @@ export const questionTypes = {
 }
 
 export const stageKinds = ['applied', 'in_progress', 'offer', 'hired'] as const
+export type StageKind = (typeof stageKinds)[number]
 
 /** The keys of one of the lists above, in the form Zod and Drizzle expect. */
 export const keysOf = <T extends string>(choices: Record<T, unknown>) =>
@@ -208,6 +209,61 @@ export const stageNameSchema = z.object({
     .min(1, 'Enter a name.')
     .max(60, 'Use at most 60 characters.'),
 })
+
+/** The stages that new jobs of an organization start with. */
+export const defaultStagesSchema = z
+  .array(stageNameSchema.extend({ kind: z.enum(stageKinds) }))
+  .max(100, 'Use at most 100 stages.')
+  .superRefine((stages, ctx) => {
+    const refuse = (message: string) =>
+      ctx.addIssue({ code: 'custom', message })
+    const between = stages.slice(1, -1)
+    if (
+      stages[0]?.kind !== 'applied' ||
+      stages.at(-1)?.kind !== 'hired' ||
+      between.some(({ kind }) => kind === 'applied' || kind === 'hired')
+    ) {
+      refuse('Applied must stay first and Hired last.')
+    }
+    if (between.filter(({ kind }) => kind === 'offer').length > 1) {
+      refuse('There can be only one offer stage.')
+    }
+    const names = new Set<string>()
+    for (const { name } of stages) {
+      if (names.has(name.toLowerCase())) {
+        refuse(`There is already a stage called ${name}.`)
+      }
+      names.add(name.toLowerCase())
+    }
+  })
+export type DefaultStages = z.output<typeof defaultStagesSchema>
+
+/** What every organization starts with. */
+export const initialStages: DefaultStages = [
+  { name: 'Applied', kind: 'applied' },
+  { name: 'Screening', kind: 'in_progress' },
+  { name: 'Interview', kind: 'in_progress' },
+  { name: 'Offer', kind: 'offer' },
+  { name: 'Hired', kind: 'hired' },
+]
+
+/**
+ * Default stages with one more, just above Hired. The name "Offer" brings back
+ * the real offer stage after that was deleted.
+ */
+export const withNewStage = (
+  stages: DefaultStages,
+  name: string,
+): DefaultStages => {
+  const isOffer =
+    name.toLowerCase() === 'offer' &&
+    !stages.some(({ kind }) => kind === 'offer')
+  return [
+    ...stages.slice(0, -1),
+    { name, kind: isOffer ? 'offer' : 'in_progress' },
+    ...stages.slice(-1),
+  ]
+}
 
 export const questionSchema = z
   .object({

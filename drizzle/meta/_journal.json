@@ -92,6 +92,13 @@
       "when": 1798153696434,
       "tag": "0012_job_closing_date",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798159165146,
+      "tag": "0013_default_stages",
+      "breakpoints": true
     }
   ]
 }
