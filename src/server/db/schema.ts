@@ -340,8 +340,12 @@ export const source = pgTable(
     organizationId: organizationId(),
     name: text().notNull(),
     // Set for the sources of the careers page and the widget, which the team
-    // cannot choose or delete.
+    // cannot choose, archive or delete.
     system: text({ enum: keysOf(systemSources) }),
+    // Among the active sources of the team, or among the system sources.
+    position: integer().notNull().default(0),
+    // Not offered any more, but still shown where it was used.
+    archived: boolean().notNull().default(false),
     ...timestamps,
   },
   (table) => [
@@ -376,7 +380,7 @@ export const application = pgTable(
     rejectedDetails: text(),
     origin: text({ enum: keysOf(applicationOrigins) }).notNull(),
     // Empty: added by the team, without saying where from. No cascade: a source
-    // in use cannot be deleted.
+    // in use cannot be deleted, only archived.
     sourceId: uuid().references(() => source.id),
     resumeFileId: uuid().references(() => file.id, { onDelete: 'set null' }),
     coverLetter: text(),

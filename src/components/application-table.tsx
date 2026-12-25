@@ -425,7 +425,7 @@ export function ApplicationRows({
                   </span>
                 </div>
               </TableCell>
-              <TableCell className="py-2.5 whitespace-normal text-muted-foreground">
+              <TableCell className="py-2.5 wrap-anywhere whitespace-normal text-muted-foreground">
                 {row.source}
               </TableCell>
             </TableRow>

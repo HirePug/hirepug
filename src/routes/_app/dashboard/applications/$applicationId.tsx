@@ -178,7 +178,7 @@ function Header({ application }: { application: ApplicationDetails }) {
               </span>
             )}
             {status !== 'rejected' && <StatusBadge status={status} />}
-            <span>
+            <span className="min-w-0 wrap-anywhere">
               Applied {formatDate(application.appliedAt)}, {application.source}
             </span>
           </>

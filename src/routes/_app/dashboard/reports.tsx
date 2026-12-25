@@ -52,7 +52,7 @@ function Reports() {
         description={
           // Asks for little width, so the menus stay beside the title, and
           // then fills what they leave.
-          <span className="block w-60 min-w-full">
+          <span className="block w-60 min-w-full wrap-anywhere">
             {summary(numbers, when, sources)}
           </span>
         }
@@ -489,7 +489,10 @@ function DataTable({
         {rows.map(([name, ...values], rowIndex) => (
           // Two stages can have the same name.
           <tr key={rowIndex}>
-            <th scope="row" className={`${cell} text-left font-medium`}>
+            <th
+              scope="row"
+              className={`${cell} text-left font-medium wrap-anywhere`}
+            >
               {name}
             </th>
             {values.map((value, index) => (

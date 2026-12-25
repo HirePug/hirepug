@@ -1,7 +1,7 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { ManagedList } from '#/components/managed-list.tsx'
-import { Section } from '#/components/page.tsx'
+import { Questions, Section } from '#/components/page.tsx'
 import { reasonNameSchema } from '#/lib/application.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
@@ -25,7 +25,7 @@ export const Route = createFileRoute('/_app/settings/rejection-reasons')({
   component: RejectionReasons,
 })
 
-const questions = [
+const questions: [string, string][] = [
   [
     'What happens when I rename a reason?',
     'The new name shows on every application that has the reason, older ones too, and in exports. The timeline of an application keeps the name used on the day.',
@@ -71,24 +71,7 @@ function RejectionReasons() {
           remove={(reasonId) => deleteRejectionReason({ data: { reasonId } })}
         />
       </Section>
-      <Section title="Questions">
-        <div className="border-t border-border">
-          {questions.map(([question, answer]) => (
-            <details
-              key={question}
-              name="questions"
-              className="border-b border-border"
-            >
-              <summary className="min-h-11 cursor-pointer py-3 font-semibold marker:text-link">
-                {question}
-              </summary>
-              <p className="max-w-[65ch] pb-4 leading-normal text-muted-foreground">
-                {answer}
-              </p>
-            </details>
-          ))}
-        </div>
-      </Section>
+      <Questions questions={questions} />
     </div>
   )
 }

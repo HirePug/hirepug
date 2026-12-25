@@ -23,6 +23,8 @@ export type ManagedItem = {
   id: string
   name: string
   archived: boolean
+  /** One of HirePug's own, which can only be renamed. */
+  system: boolean
   /** How many applications have it. One in use cannot be deleted. */
   inUse: number
 }
@@ -50,6 +52,7 @@ export function ManagedList({
   placeholder,
   nameSchema,
   empty,
+  system,
   add,
   rename,
   reorder,
@@ -58,7 +61,7 @@ export function ManagedList({
 }: {
   /** What to load again after a change. */
   queryKey: string[]
-  /** In order, the archived ones last. */
+  /** In order, the archived ones after the others. */
   items: ManagedItem[]
   /** Such as "reason". */
   noun: string
@@ -67,6 +70,8 @@ export function ManagedList({
   nameSchema: z.ZodType<string>
   /** Shown when nothing is active. */
   empty: { title: string; text: ReactNode }
+  /** What to say above the system items, if there are any. */
+  system?: { title: string; text: string }
   /** Adds to the end, unless undoing a deletion. Returns the id. */
   add: (item: {
     name: string
@@ -93,8 +98,8 @@ export function ManagedList({
   // The item that the note is about.
   const changed = useRef('')
 
-  const active = items.filter((item) => !item.archived)
-  const archived = items.filter((item) => item.archived)
+  const active = items.filter((item) => !item.system && !item.archived)
+  const archived = items.filter((item) => !item.system && item.archived)
   const ids = active.map((item) => item.id)
   const search = q.trim().toLowerCase()
   const matches = (item: ManagedItem) =>
@@ -170,6 +175,7 @@ export function ManagedList({
     .flatMap((id) => active.find((item) => item.id === id) ?? [])
     .filter(matches)
   const shownArchived = archived.filter(matches)
+  const shownSystem = items.filter((item) => item.system && matches(item))
 
   const move = (id: string, by: 1 | -1) => async () => {
     await saveOrder(moved(ids, ids.indexOf(id), by), id)
@@ -213,27 +219,29 @@ export function ManagedList({
         >
           Rename
         </Button>
-        {item.archived
-          ? button(
-              'Restore',
-              () =>
-                void act(
-                  () => archive(id, false),
-                  `${name} restored.`,
-                  () => archive(id, true),
-                ),
-              'text-link',
-            )
-          : button(
-              'Archive',
-              () =>
-                void act(
-                  () => archive(id, true),
-                  `${name} archived.`,
-                  () => archive(id, false, index),
-                ),
-            )}
-        {item.inUse === 0 &&
+        {!item.system &&
+          (item.archived
+            ? button(
+                'Restore',
+                () =>
+                  void act(
+                    () => archive(id, false),
+                    `${name} restored.`,
+                    () => archive(id, true),
+                  ),
+                'text-link',
+              )
+            : button(
+                'Archive',
+                () =>
+                  void act(
+                    () => archive(id, true),
+                    `${name} archived.`,
+                    () => archive(id, false, index),
+                  ),
+              ))}
+        {!item.system &&
+          item.inUse === 0 &&
           button(
             'Delete',
             () =>
@@ -308,6 +316,26 @@ export function ManagedList({
   const rowClass =
     'flex min-h-[68px] flex-wrap items-center gap-x-3 gap-y-1 py-1.5'
 
+  /** Items below the list, which have no order to change. */
+  const group = (title: string, text: string, rows: ManagedItem[]) =>
+    rows.length > 0 && (
+      <section aria-label={title}>
+        <h3 className="text-[17px] font-bold">{title}</h3>
+        <p className="pt-1 pb-3 text-[15px] text-muted-foreground">{text}</p>
+        <ul className="border-t border-border">
+          {rows.map((item) => (
+            <li
+              key={item.id}
+              data-item={item.id}
+              className={`border-b border-border ${rowClass}`}
+            >
+              {content(item)}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+
   const cancelAdd = () => stop(addButton)
   const adder =
     mode?.kind === 'add' ? (
@@ -363,24 +391,25 @@ export function ManagedList({
           )}
         </div>
       )}
-      {search && shown.length + shownArchived.length === 0 && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <p role="status" className="[overflow-wrap:anywhere]">
-            No {noun}s match "{q.trim()}"
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="px-3.5 text-link"
-            onClick={() => {
-              setQ('')
-              setFocus(['input[type=search]'])
-            }}
-          >
-            Clear search
-          </Button>
-        </div>
-      )}
+      {search &&
+        shown.length + shownArchived.length + shownSystem.length === 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p role="status" className="[overflow-wrap:anywhere]">
+              No {noun}s match "{q.trim()}"
+            </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-3.5 text-link"
+              onClick={() => {
+                setQ('')
+                setFocus(['input[type=search]'])
+              }}
+            >
+              Clear search
+            </Button>
+          </div>
+        )}
       {active.length === 0 && !search && (
         <EmptyState title={empty.title}>{empty.text}</EmptyState>
       )}
@@ -422,27 +451,12 @@ export function ManagedList({
         )}
         <div className="py-3">{adder}</div>
       </div>
-      {shownArchived.length > 0 && (
-        <section aria-labelledby="archived">
-          <h3 id="archived" className="text-[17px] font-bold">
-            Archived
-          </h3>
-          <p className="pt-1 pb-3 text-[15px] text-muted-foreground">
-            No longer offered, but still shown where they were used.
-          </p>
-          <ul className="border-t border-border">
-            {shownArchived.map((item) => (
-              <li
-                key={item.id}
-                data-item={item.id}
-                className={`border-b border-border ${rowClass}`}
-              >
-                {content(item)}
-              </li>
-            ))}
-          </ul>
-        </section>
+      {group(
+        'Archived',
+        'No longer offered, but still shown where they were used.',
+        shownArchived,
       )}
+      {system && group(system.title, system.text, shownSystem)}
       <div
         // In sight on a long list, and out of the way when it is empty.
         className={`flex flex-col self-start ${changes.note || lost ? 'sticky bottom-4 z-10' : ''}`}

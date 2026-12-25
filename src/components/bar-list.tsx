@@ -11,8 +11,8 @@ export function BarList({
         // Two stages can have the same name.
         <li key={index} className="flex flex-col gap-1.5">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="font-medium break-words">{label}</span>
-            <span className="font-bold">{text}</span>
+            <span className="min-w-0 font-medium wrap-anywhere">{label}</span>
+            <span className="shrink-0 font-bold">{text}</span>
           </div>
           <div aria-hidden className="h-3.5 rounded-r bg-[#EAF2FA]">
             <div

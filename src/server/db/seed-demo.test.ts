@@ -67,12 +67,12 @@ it('starts with the default rejection reasons, and uses them', async () => {
 it('starts with the default sources, and uses them', async () => {
   const sources = await listSources(orgId)
   expect(sources.map((row) => row.name)).toEqual([
-    'Careers page',
-    'Event',
+    'LinkedIn',
     'GitHub',
     'Indeed',
-    'LinkedIn',
     'Referral',
+    'Event',
+    'Careers page',
     'Widget',
   ])
   // Only people from the pages applied by themselves.

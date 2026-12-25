@@ -139,6 +139,30 @@ export function Section({
   )
 }
 
+/** The last part of a settings page: questions that open to show the answer. */
+export function Questions({ questions }: { questions: [string, string][] }) {
+  return (
+    <Section title="Questions">
+      <div className="border-t border-border">
+        {questions.map(([question, answer]) => (
+          <details
+            key={question}
+            name="questions"
+            className="border-b border-border"
+          >
+            <summary className="min-h-11 cursor-pointer py-3 font-semibold marker:text-link">
+              {question}
+            </summary>
+            <p className="max-w-[65ch] pb-4 leading-normal text-muted-foreground">
+              {answer}
+            </p>
+          </details>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
 /** Which rows of a long list are shown, with buttons for the others. */
 export function Pages({
   first,
