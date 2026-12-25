@@ -256,6 +256,7 @@ test('typing [ offers placeholders in emails to candidates', async ({
   await dialog.getByLabel('Details').pressSequentially('[')
   await expect(options(page)).toHaveCount(0)
   await dialog.getByLabel('Send rejection email').check()
+  await dialog.getByRole('button', { name: 'Next: write email' }).click()
   await expect(dialog).not.toContainText('{{')
   await checkField(page, 'Subject')
   await checkField(page, 'Message')
@@ -264,6 +265,7 @@ test('typing [ offers placeholders in emails to candidates', async ({
 
   await reject.click()
   await dialog.getByLabel('Send rejection email').check()
+  await dialog.getByRole('button', { name: 'Next: write email' }).click()
   await message.fill('')
   await message.pressSequentially('Sorry, [')
   await message.press('Enter')

@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  chooseReason,
   createDraft,
   expect,
   openTab,
@@ -125,7 +126,7 @@ test('a rejected candidate is found again, and can come back', async ({
   await addCandidate(page, 'Wanda Wheat')
 
   await page.getByRole('button', { name: 'Reject…' }).click()
-  await page.getByLabel('Reason').selectOption('Missing skills')
+  await chooseReason(page, 'Missing skills')
   await page.getByLabel('Details').fill('No sourdough')
   // Without a connection, nothing typed is lost.
   await page.route('**/_serverFn/**', (route) =>

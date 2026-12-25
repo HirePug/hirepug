@@ -1,14 +1,18 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import type { RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { EmailFields, EmailNotSetUp } from '#/components/email-dialog.tsx'
 import {
+  FieldShell,
   FormError,
-  ManagedSelectField,
   SubmitButton,
   TextareaField,
   useForm,
+  useManagedChoice,
 } from '#/components/form.tsx'
+import { SearchSelect } from '#/components/search-select.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
@@ -37,12 +41,34 @@ export function RejectDialog({
   onReject: (change: ApplicationChange) => Promise<boolean>
   onClose: () => void
 }) {
+  const queryClient = useQueryClient()
   const [sending, setSending] = useState(false)
+  // The second step, only with an email.
+  const [writing, setWriting] = useState(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  const reason = useRef<HTMLInputElement>(null)
   const { data } = useQuery(templatesQuery)
   const template = data?.templates.find((row) => row.kind === 'rejection')
+
+  function goTo(step: 'reason' | 'email') {
+    flushSync(() => setWriting(step === 'email'))
+    title.current?.focus()
+  }
+  /** Whether someone removed the reason. Its field then says so. */
+  const isGone = (reasonId: string) =>
+    reasonId !== '' &&
+    queryClient
+      .getQueryData(rejectionReasonsQuery.queryKey)
+      ?.some((row) => row.id === reasonId && !row.archived) === false
+
   const { form, errors, formError, pending } = useForm(
-    sending ? rejectSchema.extend(emailSchema.shape) : rejectSchema,
+    writing ? rejectSchema.extend(emailSchema.shape) : rejectSchema,
     async ({ reasonId, details, ...email }) => {
+      if (sending && !writing) {
+        if (isGone(reasonId)) reason.current?.focus()
+        else goTo('email')
+        return
+      }
       const change = {
         action: 'reject',
         reasonId,
@@ -50,54 +76,90 @@ export function RejectDialog({
         email: 'subject' in email ? emailSchema.parse(email) : undefined,
       } as const
       if (await onReject(change)) onClose()
+      else if (isGone(reasonId)) {
+        goTo('reason')
+        reason.current?.focus()
+      }
     },
   )
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="max-h-[90svh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Reject {who}?</DialogTitle>
+          <DialogTitle
+            ref={title}
+            tabIndex={-1}
+            className="pr-8 wrap-anywhere outline-none"
+          >
+            {writing ? `Write to ${who}` : `Reject ${who}?`}
+          </DialogTitle>
           <DialogDescription>
-            Only your team sees the reason. You can undo a rejection later, but
-            not an email.
+            You can re-qualify them later, but you cannot take back an email.
           </DialogDescription>
         </DialogHeader>
         <form {...form} className="grid gap-4">
-          <ReasonField error={errors.reasonId} />
-          <TextareaField
-            label="Details (optional)"
-            name="details"
-            error={errors.details}
-          />
-          <label className="flex min-h-11 items-center gap-2.5 font-semibold">
-            <input
-              type="checkbox"
-              className="size-4 accent-primary"
-              disabled={!template}
-              checked={sending}
-              onChange={(event) => setSending(event.target.checked)}
+          {/* Both steps stay in the form, so going back and forth keeps them. */}
+          <div hidden={writing} className="grid gap-4">
+            <ReasonField ref={reason} error={errors.reasonId} />
+            <TextareaField
+              label="Details (optional)"
+              name="details"
+              error={errors.details}
             />
-            Send rejection email
-          </label>
-          {sending && (
-            <>
+            <label className="flex min-h-11 items-center gap-2.5 font-semibold">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                disabled={!template}
+                checked={sending}
+                onChange={(event) => setSending(event.target.checked)}
+              />
+              Send rejection email
+            </label>
+          </div>
+          {template && (
+            <div hidden={!writing} className="grid gap-4">
               <EmailNotSetUp />
               <EmailFields
-                subject={template?.subject}
-                body={template?.body}
+                subject={template.subject}
+                body={template.body}
                 errors={errors}
               />
-            </>
+            </div>
           )}
           <FormError>{formError}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
+          <DialogFooter
+            // The buttons change in place. The second click of a double click
+            // must not reject anyone or close the dialog.
+            onClickCapture={(event) => {
+              if (event.detail > 1) event.preventDefault()
+            }}
+          >
+            {writing ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => goTo('reason')}
+              >
+                Back
               </Button>
-            </DialogClose>
-            <SubmitButton pending={pending} variant="destructive">
-              {sending ? 'Reject and send' : 'Reject'}
+            ) : (
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+            )}
+            <SubmitButton
+              pending={pending}
+              variant={sending && !writing ? 'default' : 'destructive'}
+            >
+              {writing
+                ? 'Reject and send'
+                : sending
+                  ? 'Next: write email'
+                  : 'Reject'}
             </SubmitButton>
           </DialogFooter>
         </form>
@@ -106,23 +168,40 @@ export function RejectDialog({
   )
 }
 
-function ReasonField({ error }: { error?: string }) {
+function ReasonField({
+  ref,
+  error,
+}: {
+  ref: RefObject<HTMLInputElement | null>
+  error?: string
+}) {
   const { data: viewer } = useQuery(viewerQuery)
   const { data, isError } = useQuery(rejectionReasonsQuery)
+  const items = data?.filter((reason) => !reason.archived)
+  const { chosen, choose, ...messages } = useManagedChoice({
+    items,
+    noun: 'reason',
+    failed:
+      isError &&
+      'The reasons could not be loaded. You can still reject without one.',
+    error,
+    hint: 'Never shown to the candidate',
+  })
   return (
     <div className="grid justify-items-start gap-1 *:w-full">
-      <ManagedSelectField
-        label="Reason (optional)"
-        name="reasonId"
-        noun="reason"
-        none="No reason"
-        items={data?.filter((reason) => !reason.archived)}
-        failed={
-          isError &&
-          'The reasons could not be loaded. You can still reject without one.'
-        }
-        error={error}
-      />
+      <FieldShell label="Reason (optional)" name="reasonId" {...messages}>
+        {(props) => (
+          <SearchSelect
+            {...props}
+            ref={ref}
+            items={items ?? []}
+            noun="reason"
+            none="No reason"
+            chosen={chosen}
+            onChoose={choose}
+          />
+        )}
+      </FieldShell>
       {viewer?.organization?.canManage && (
         <Link
           to="/settings/rejection-reasons"

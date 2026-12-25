@@ -2,8 +2,10 @@ import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  chooseReason,
   createDraft,
   expect,
+  reasonField,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -35,8 +37,14 @@ async function addReason(page: Page, name: string) {
 }
 
 /** The reasons the open reject dialog offers. */
-const offered = (page: Page) =>
-  page.getByLabel('Reason (optional)').locator('option').allTextContents()
+async function offered(page: Page) {
+  await reasonField(page).click()
+  await expect(page.getByRole('listbox')).toBeVisible()
+  const names = await page.getByRole('option').allTextContents()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  return names
+}
 
 const defaults = [
   'Not enough experience',
@@ -62,7 +70,7 @@ test('a new reason is used, counted, archived and restored', async ({
   await addCandidate(page, 'Rosa Rye')
   const application = page.url()
   await page.getByRole('button', { name: 'Reject…' }).click()
-  await page.getByLabel('Reason (optional)').selectOption('No work permit')
+  await chooseReason(page, 'No work permit')
   await page.getByLabel('Details').fill('Asked twice')
 
   // Changed in the tab that the link opens, while this dialog stays open.

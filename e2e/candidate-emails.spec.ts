@@ -59,6 +59,7 @@ test('the team edits templates, and writes to and rejects candidates', async ({
 
   await page.getByRole('button', { name: 'Reject…' }).click()
   await dialog.getByLabel('Send rejection email').check()
+  await dialog.getByRole('button', { name: 'Next: write email' }).click()
   await expect(message).toHaveValue(/^Dear \[first name\]/)
   await dialog.getByRole('button', { name: 'Reject and send' }).click()
   // The tab stays open, and only has the emails.
