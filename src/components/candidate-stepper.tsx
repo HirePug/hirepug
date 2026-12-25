@@ -135,7 +135,7 @@ function Stepper({
 /** Whether the arrow keys belong to the focused control or an open layer. */
 const usesArrowKeys = (target: Element) =>
   target.closest(
-    'input, textarea, select, [contenteditable], [role=combobox]',
+    'input, textarea, select, [contenteditable], [role=combobox], [role=tab]',
   ) !== null ||
   document.querySelector(
     '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]',

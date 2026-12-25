@@ -42,13 +42,16 @@ export function Notes({ application }: { application: ApplicationDetails }) {
   // A new key empties the form.
   const [added, setAdded] = useState(0)
   return (
-    <Section title="Notes" description="Only your team sees these.">
+    <div className="grid gap-5">
+      <p className="text-[15px] text-muted-foreground">
+        Only your team sees these.
+      </p>
       <NoteForm
         key={added}
         application={application}
         onSaved={() => setAdded(added + 1)}
       />
-      {application.notes.length > 0 && (
+      {application.notes.length > 0 ? (
         <ul className="grid gap-3">
           {application.notes.map((note) =>
             editing === note.id ? (
@@ -69,8 +72,10 @@ export function Notes({ application }: { application: ApplicationDetails }) {
             ),
           )}
         </ul>
+      ) : (
+        <p className="text-muted-foreground">No notes yet.</p>
       )}
-    </Section>
+    </div>
   )
 }
 
@@ -91,7 +96,9 @@ function NoteItem({
           name={personName(note.author)}
           className="size-8 bg-tint-strong text-xs text-link"
         />
-        <span className="font-semibold">{personName(note.author)}</span>
+        <span className="min-w-0 font-semibold wrap-anywhere">
+          {personName(note.author)}
+        </span>
         <span className="text-sm text-muted-foreground">
           <LocalTime at={note.createdAt} />
         </span>
@@ -120,7 +127,7 @@ function NoteItem({
           </span>
         )}
       </div>
-      <p className="break-words whitespace-pre-line">{note.body}</p>
+      <p className="wrap-anywhere whitespace-pre-line">{note.body}</p>
     </li>
   )
 }

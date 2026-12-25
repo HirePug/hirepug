@@ -4,6 +4,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  openTab,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -194,6 +195,7 @@ test.describe('two teammates', () => {
     await page.getByLabel('Comment').fill('Fair')
     await page.getByRole('button', { name: 'Save evaluation' }).click()
     await expect(page.getByText('1 × Strong yes')).toBeVisible()
+    await openTab(page, 'Notes')
     await page.getByLabel('Add a note').fill('First line\nSecond line')
     await page.getByRole('button', { name: 'Add note' }).click()
     await expect(page.getByText('First line')).toBeVisible()
@@ -204,7 +206,12 @@ test.describe('two teammates', () => {
     await expect(mate.getByText('Olga Owner: Strong yes')).toBeVisible()
     await expect(mate.getByRole('radio', { checked: true })).toHaveCount(0)
     await expect(mate.getByLabel('Comment')).toHaveValue('')
+    await openTab(mate, 'Notes')
+    await expect(mate.getByText('First line')).toBeVisible()
     await expect(mate.getByRole('button', { name: 'Edit note' })).toHaveCount(0)
+    await expect(mate.getByRole('button', { name: 'Delete note' })).toHaveCount(
+      0,
+    )
     await mate.getByRole('button', { name: 'Save evaluation' }).click()
     await expect(mate.getByText('Choose a rating.')).toBeVisible()
     await mate.getByLabel('No', { exact: true }).check()
@@ -217,6 +224,7 @@ test.describe('two teammates', () => {
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('First line')).toHaveCount(0)
     await expect(page.getByText('Changed')).toBeVisible()
+    await openTab(page, 'Activity')
 
     const tomorrow = new Date(Date.now() + 86_400_000)
     const date = tomorrow.toISOString().slice(0, 10)

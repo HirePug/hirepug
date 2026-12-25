@@ -244,6 +244,10 @@ export async function addCandidate(page: Page, name: string, pdf = false) {
   return email
 }
 
+/** Opens a tab of the timeline on an application. */
+export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>
+  page.getByRole('tab', { name }).click()
+
 /** Creates a job with people in its stages. The first of each stage waits the
  * longest. Returns the address of its board. */
 export async function createBoard(

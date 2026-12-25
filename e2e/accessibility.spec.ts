@@ -5,6 +5,7 @@ import {
   createDraft,
   expect,
   newVisitor,
+  openTab,
   shareDialog,
   signUpWithCompany,
   test,
@@ -56,6 +57,10 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(page, 'job details')))
   await addCandidate(page, 'Ada Lovelace')
   found.push(...(await problems(page, 'application')))
+  for (const tab of ['Notes', 'Emails'] as const) {
+    await openTab(page, tab)
+    found.push(...(await problems(page, `application, ${tab}`)))
+  }
   await page.getByRole('button', { name: 'Send email' }).click()
   await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
   await expect(page.getByRole('listbox')).toBeVisible()
