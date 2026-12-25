@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { test as base, expect } from '@playwright/test'
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import { Client } from 'pg'
 import { databaseUrl } from '../test/database.ts'
 
@@ -301,3 +301,19 @@ export const setStatus = (board: string, name: string, status: string) =>
      where candidate.id = candidate_id and job_id = $1 and full_name = $2`,
     [board.split('/')[3]!, name, status],
   )
+
+/** Drags like a person does. Playwright's dragTo jumps in one move, which
+ * starts no drag on this board. */
+export async function drag(page: Page, from: Locator, to: Locator) {
+  const start = (await from.boundingBox())!
+  const end = (await to.boundingBox())!
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(
+    start.x + start.width / 2 + 20,
+    start.y + start.height / 2 + 10,
+    { steps: 5 },
+  )
+  await page.mouse.move(end.x + end.width / 2, end.y + 100, { steps: 10 })
+  await page.mouse.up()
+}

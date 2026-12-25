@@ -37,16 +37,15 @@ describe('stageHint', () => {
 
 describe('appliedAgo', () => {
   const now = new Date('2026-12-21T08:00:00Z')
-  it('counts calendar days', () => {
-    expect(appliedAgo(new Date('2026-12-21T01:00:00Z'), now)).toBe(
-      'Applied today',
-    )
-    expect(appliedAgo(new Date('2026-12-20T23:00:00Z'), now)).toBe(
-      'Applied yesterday',
-    )
-    expect(appliedAgo(new Date('2026-12-14T12:00:00Z'), now)).toBe(
-      'Applied 7 days ago',
-    )
+  it.each([
+    ['applied', 'Applied'],
+    ['sourced', 'Added'],
+  ] as const)('counts calendar days for someone %s', (origin, verb) => {
+    const ago = (appliedAt: string) =>
+      appliedAgo({ origin, appliedAt: new Date(appliedAt) }, now)
+    expect(ago('2026-12-21T01:00:00Z')).toBe(`${verb} today`)
+    expect(ago('2026-12-20T23:00:00Z')).toBe(`${verb} yesterday`)
+    expect(ago('2026-12-14T12:00:00Z')).toBe(`${verb} 7 days ago`)
   })
 })
 

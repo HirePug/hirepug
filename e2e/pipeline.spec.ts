@@ -1,9 +1,10 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
   chooseReason,
   createDraft,
+  drag,
   expect,
   openTab,
   signUpWithCompany,
@@ -13,21 +14,6 @@ import {
 const column = (page: Page, name: string) => page.getByRole('region', { name })
 const card = (page: Page, name: string) =>
   page.getByRole('main').getByRole('listitem').filter({ hasText: name })
-/** Drags like a person does. Playwright's dragTo jumps in one move, which
- * starts no drag on this board. */
-async function drag(page: Page, from: Locator, to: Locator) {
-  const start = (await from.boundingBox())!
-  const end = (await to.boundingBox())!
-  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(
-    start.x + start.width / 2 + 20,
-    start.y + start.height / 2 + 10,
-    { steps: 5 },
-  )
-  await page.mouse.move(end.x + end.width / 2, end.y + 100, { steps: 10 })
-  await page.mouse.up()
-}
 const section = (page: Page, title: string) =>
   page
     .locator('section')

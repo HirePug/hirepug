@@ -1,14 +1,15 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { NextIcon } from '#/components/icons.tsx'
+import { NextIcon, VideoIcon } from '#/components/icons.tsx'
+import { isLink } from '#/components/page.tsx'
 import type {
-  Card,
+  BoardCard,
   Stage,
   StageChange,
   Target,
 } from '#/components/stage-change.tsx'
-import { formatDate } from '#/components/time.tsx'
+import { formatDate, formatLocal, viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -19,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
 import { appliedAgo, stageColors, stageHint } from '#/lib/pipeline.ts'
+import { dayIn, describeDay } from '#/lib/schedule.ts'
 
 // More cards at once make the page slow.
 const CARDS_SHOWN = 50
@@ -30,10 +32,10 @@ export function PipelineBoard({
 }: {
   stages: Stage[]
   /** In the order to show them. */
-  cards: Card[]
+  cards: BoardCard[]
   onChange: (change: StageChange) => void
 }) {
-  const [dragged, setDragged] = useState<Card>()
+  const [dragged, setDragged] = useState<BoardCard>()
   // The card moved with the menu. It keeps the focus in its new column.
   const focused = useRef<string>(undefined)
   const colors = stageColors(stages)
@@ -107,11 +109,11 @@ function Column({
   children,
 }: {
   stage: Stage & { color: string }
-  cards: Card[]
+  cards: BoardCard[]
   dragging: boolean
   /** Missing when the dragged card cannot go here. */
   onDrop?: () => void
-  children: (card: Card) => React.ReactNode
+  children: (card: BoardCard) => React.ReactNode
 }) {
   const [over, setOver] = useState(false)
   const [shown, setShown] = useState(CARDS_SHOWN)
@@ -167,7 +169,9 @@ function Column({
           {stageHint(stage)}
         </p>
       ) : (
-        <ul className="grid gap-2">{cards.slice(0, shown).map(children)}</ul>
+        <ul className="grid grid-cols-1 gap-2">
+          {cards.slice(0, shown).map(children)}
+        </ul>
       )}
       {cards.length > shown && (
         <Button
@@ -192,14 +196,14 @@ function CardItem({
   onDrag,
   onChange,
 }: {
-  card: Card
+  card: BoardCard
   /** Everyone on the board, to step through on the application's page. */
   steps: string[]
   targets: (Stage & { color: string })[]
   /** The stage after this card's one. */
   next?: string
   focused: RefObject<string | undefined>
-  onDrag: (card: Card | undefined) => void
+  onDrag: (card: BoardCard | undefined) => void
   onChange: (to: Target) => void
 }) {
   const menu = useRef<HTMLButtonElement>(null)
@@ -219,7 +223,7 @@ function CardItem({
         onDrag(card)
       }}
       onDragEnd={() => onDrag(undefined)}
-      className="flex min-h-[60px] cursor-grab items-center rounded-xl border border-sidebar-border bg-background py-1.5 pr-0.5 pl-[11px] active:cursor-grabbing"
+      className="flex min-h-[60px] cursor-grab flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pr-0.5 pl-[11px] active:cursor-grabbing"
     >
       <div className="flex min-w-0 flex-1 flex-col gap-px">
         <Link
@@ -234,11 +238,12 @@ function CardItem({
         </Link>
         <span
           title={formatDate(card.appliedAt)}
-          className="text-sm whitespace-nowrap text-muted-foreground"
+          className="text-sm text-muted-foreground"
         >
-          {appliedAgo(card.appliedAt)}
+          {appliedAgo(card)}
         </span>
       </div>
+      {card.interview && <NextInterview {...card.interview} />}
       {/* The way to move a card with a keyboard or on a phone. */}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -280,5 +285,32 @@ function CardItem({
         </DropdownMenuContent>
       </DropdownMenu>
     </li>
+  )
+}
+
+/** Under the name and the button, on a line wide enough for every day. So the
+ * card keeps its height when the browser fills in the day. */
+function NextInterview({
+  startsAt,
+  locationOrLink,
+}: NonNullable<BoardCard['interview']>) {
+  const hydrated = useHydrated()
+  const day = (at: Date) => dayIn(at, viewerTimeZone())
+  return (
+    <span
+      title={hydrated ? formatLocal(startsAt) : undefined}
+      className="order-last flex basis-full items-center gap-1 pb-0.5 text-sm"
+    >
+      Interview
+      {hydrated && ` ${describeDay(day(startsAt), day(new Date())).brief}`}
+      {isLink(locationOrLink) && (
+        <VideoIcon
+          role="img"
+          aria-hidden={undefined}
+          aria-label="Video call"
+          className="size-4 text-link"
+        />
+      )}
+    </span>
   )
 }

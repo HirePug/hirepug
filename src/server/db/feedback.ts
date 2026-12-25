@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { ActivityData, evaluationSchema } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
 import { fromZonedTime } from '#/lib/interviews.ts'
 import type { InterviewInput } from '#/lib/interviews.ts'
 import { renderCalendar } from '#/server/calendar.ts'
+import { isNotOver } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
@@ -231,11 +232,8 @@ export function listUpcomingInterviews(orgId: string, userId: string) {
         eq(interview.status, 'scheduled'),
         // Not for people who were rejected or withdrew.
         inArray(application.status, ['active', 'hired']),
-        // Until it ends, so the meeting link stays at hand.
-        gt(
-          sql`${interview.startsAt} + make_interval(mins => ${interview.durationMinutes})`,
-          sql`now()`,
-        ),
+        // So the meeting link stays at hand.
+        isNotOver,
       ),
     )
     .orderBy(asc(interview.startsAt))

@@ -1,3 +1,4 @@
+import type { ApplicationOrigin } from '#/lib/application.ts'
 import type { StageKind } from '#/lib/jobs.ts'
 
 // How a job's stages and the people in them are shown on its pages.
@@ -37,12 +38,16 @@ const utcDay = (date: Date) =>
       DAY,
   )
 
-/** "Applied 3 days ago", counted in whole calendar days. */
-export function appliedAgo(appliedAt: Date, now = new Date()) {
+/** "Applied 3 days ago", or "Added" by the team, in whole calendar days. */
+export function appliedAgo(
+  { origin, appliedAt }: { origin: ApplicationOrigin; appliedAt: Date },
+  now = new Date(),
+) {
+  const verb = origin === 'sourced' ? 'Added' : 'Applied'
   const days = utcDay(now) - utcDay(appliedAt)
-  if (days <= 0) return 'Applied today'
-  if (days === 1) return 'Applied yesterday'
-  return `Applied ${days} days ago`
+  if (days <= 0) return `${verb} today`
+  if (days === 1) return `${verb} yesterday`
+  return `${verb} ${days} days ago`
 }
 
 export const boardOrders = {

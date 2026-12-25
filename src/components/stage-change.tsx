@@ -8,7 +8,10 @@ import {
   changeApplication,
   pipelineQuery,
 } from '#/lib/functions/applications.ts'
-import type { listApplications } from '#/lib/functions/applications.ts'
+import type {
+  getPipeline,
+  listApplications,
+} from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import type { stageKinds } from '#/lib/jobs.ts'
 
@@ -25,6 +28,7 @@ export type Card = {
   stageId: string
   appliedAt: Date
 }
+export type BoardCard = Awaited<ReturnType<typeof getPipeline>>[number]
 /** Where a card goes: a stage, out of the pipeline, or back into it. */
 export type Target = Stage | 'reject' | 'restore'
 export type StageChange = { card: Card; to: Target; undo?: boolean }
@@ -48,7 +52,7 @@ export function useStageChanges(
   // The applications with a change on its way, the latest one at the end.
   const [saving, setSaving] = useState<string[]>([])
 
-  const update = (jobId: string, change: (cards: Card[]) => Card[]) =>
+  const update = (jobId: string, change: (cards: BoardCard[]) => BoardCard[]) =>
     queryClient.setQueryData(
       pipelineQuery(jobId).queryKey,
       (cards) => cards && change(cards),
@@ -104,9 +108,13 @@ export function useStageChanges(
         queryClient.cancelQueries({ queryKey: tablesKey, type: 'active' }),
       ])
       if (to === 'reject') {
+        const rejected = queryClient
+          .getQueryData(pipelineQuery(card.jobId).queryKey)
+          ?.find((other) => other.id === card.id)
         update(card.jobId, (cards) =>
           cards.filter((other) => other.id !== card.id),
         )
+        return rejected
       } else if (to !== 'restore') {
         place(card, to.id)
       }
@@ -117,13 +125,13 @@ export function useStageChanges(
       const from = stages.find((stage) => stage.id === done.card.stageId)
       setLast(from && { ...done, from })
     },
-    onError: (error, { card, to }) => {
-      if (to === 'reject') {
+    onError: (error, { card, to }, rejected) => {
+      if (rejected) {
         update(card.jobId, (cards) => [
           ...cards.filter((c) => c.id !== card.id),
-          card,
+          rejected,
         ])
-      } else if (to !== 'restore') {
+      } else if (typeof to === 'object') {
         place(card, card.stageId)
       }
       toast.error(errorMessage(error))
