@@ -7,7 +7,7 @@ import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
-import { EmptyState, Pages } from '#/components/page.tsx'
+import { EmptyState, LoadingPart, Pages } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
 import { stageMenuId } from '#/components/stage-change.tsx'
@@ -49,7 +49,7 @@ export function StatusBadge({ status }: { status: ApplicationStatus }) {
     <span
       className={cn(
         'rounded-xl px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap',
-        status === 'active' ? 'bg-tint-strong text-link' : 'bg-[#E9EDF1]',
+        status === 'active' ? 'bg-tint-strong text-link' : 'bg-ended',
       )}
     >
       {applicationStatuses[status]}
@@ -458,6 +458,7 @@ export function ApplicationTable({
   tab,
   onFilter,
   result: { rows, ids: steps, total, page, pages },
+  loading,
   stages,
   jobId,
   changes,
@@ -466,6 +467,8 @@ export function ApplicationTable({
   tab: string
   onFilter: (changes: { q?: string; page: number }) => void
   result: Result
+  /** The result is still that of the tab, search or page before. */
+  loading: boolean
   /** The stages of the job. */
   stages: Stage[]
   jobId: string
@@ -503,28 +506,40 @@ export function ApplicationTable({
         />
         <ExportMenu filter={filter} jobId={jobId} tab={tab} />
       </div>
-      {selected.length > 0 && (
-        <BulkActions
-          ids={selected.map((row) => row.id)}
-          stages={stages}
-          // A move still being saved would bring its note back.
-          disabled={changes.saving.length > 0}
-          onChange={changes.clear}
-          onDone={() => setPicked(new Set())}
-        />
-      )}
-      {rows.length === 0 ? (
-        <EmptyState title={emptyTitle}>{emptyText}</EmptyState>
-      ) : (
-        <ApplicationRows
-          rows={rows}
-          steps={steps}
-          picked={bulk ? picked : undefined}
-          onPick={pick}
-          stagesOf={() => stages}
-          changes={changes}
-        />
-      )}
+      <p aria-live="polite" className="sr-only">
+        {loading && 'Loading…'}
+      </p>
+      {/* Nobody can change people who are not in the chosen tab. */}
+      <div
+        inert={loading}
+        aria-busy={loading}
+        className="flex flex-col gap-6 transition-opacity aria-busy:opacity-50 aria-busy:delay-300"
+      >
+        {selected.length > 0 && (
+          <BulkActions
+            ids={selected.map((row) => row.id)}
+            stages={stages}
+            // A move still being saved would bring its note back.
+            disabled={changes.saving.length > 0}
+            onChange={changes.clear}
+            onDone={() => setPicked(new Set())}
+          />
+        )}
+        {rows.length === 0 && loading ? (
+          <LoadingPart />
+        ) : rows.length === 0 ? (
+          <EmptyState title={emptyTitle}>{emptyText}</EmptyState>
+        ) : (
+          <ApplicationRows
+            rows={rows}
+            steps={steps}
+            picked={bulk ? picked : undefined}
+            onPick={pick}
+            stagesOf={() => stages}
+            changes={changes}
+          />
+        )}
+      </div>
       <Pages
         {...{ first, total, page, pages }}
         shown={rows.length}

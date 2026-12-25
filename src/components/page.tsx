@@ -65,6 +65,18 @@ export const tabLink = {
   },
 }
 
+/** In the place of a part of a page that loads. Not seen when that is quick. */
+export function LoadingPart() {
+  return (
+    <p
+      role="status"
+      className="animate-in fill-mode-both py-8 text-muted-foreground delay-300 fade-in-0"
+    >
+      Loading…
+    </p>
+  )
+}
+
 /** A cream panel with the pug, for when there is nothing to show. */
 export function EmptyState({
   title,

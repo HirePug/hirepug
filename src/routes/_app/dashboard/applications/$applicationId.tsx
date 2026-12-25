@@ -312,7 +312,7 @@ function RejectionBanner({
   const whileBusy =
     'transition aria-disabled:opacity-50 aria-disabled:delay-300'
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl bg-[#E9EDF1] px-5 py-3.5">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl bg-ended px-5 py-3.5">
       <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-3.5 gap-y-2">
         <strong className="text-lg font-bold">Rejected</strong>
         <DropdownMenu

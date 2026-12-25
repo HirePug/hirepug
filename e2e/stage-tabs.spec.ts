@@ -171,6 +171,17 @@ test('each tab has its people, its count and its place in the address', async ({
   await page.reload()
   await expect(chosen(page)).toHaveText('Meeting 1')
   await expect(tabs(page).nth(1)).toHaveText('Meeting 1')
+
+  // A new stage.
+  await page.goto(board.replace('applicants', 'stages'))
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Add stage' }).click()
+    await page.getByLabel(/new stage/i).fill('Trial day', { timeout: 500 })
+  }).toPass()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Trial day').first()).toBeVisible()
+  await page.goto(`${board}?view=table`)
+  await expect(tab(page, 'Trial day')).toHaveText('Trial day 0')
 })
 
 test('every change in the table updates the counts', async ({ page }) => {
@@ -203,6 +214,14 @@ test('every change in the table updates the counts', async ({ page }) => {
   await expect(tab(page, 'In process')).toHaveText('In process 1')
 })
 
+/** Longer than it takes for "Loading…" to replace a page. */
+const slowDown = (page: Page) =>
+  page.route('**/_serverFn/**', async (route) => {
+    await new Promise((done) => setTimeout(done, 2500))
+    await route.continue()
+  })
+const loading = (page: Page) => page.getByText('Loading…')
+
 test('keeps the rows and the focus while a slow tab loads', async ({
   page,
 }) => {
@@ -210,21 +229,114 @@ test('keeps the rows and the focus while a slow tab loads', async ({
   const board = await createTeam(page)
   await page.goto(`${board}?view=table`)
   await page.waitForLoadState('networkidle')
-  // Longer than it takes for "Loading…" to replace a page.
-  await page.route('**/_serverFn/**', async (route) => {
-    await new Promise((done) => setTimeout(done, 2000))
-    await route.continue()
-  })
+  await slowDown(page)
   await tab(page, 'Applied').focus()
   await page.keyboard.press('Enter')
-  // Marked at once.
-  await expect(chosen(page)).toHaveText('Applied 2')
-  await page.waitForTimeout(1500)
-  await expect(names(page)).toHaveCount(3)
-  await expect(names(page)).toHaveCount(2)
-  await expect(chosen(page)).toHaveText('Applied 2')
+  // Marked at once. The old rows are dimmed, and cannot be used.
+  await expect(chosen(page)).toHaveText('Applied 2', { timeout: 1000 })
+  const rows = page.locator('[aria-busy]')
+  await expect(rows).toHaveAttribute('aria-busy', 'true')
+  await expect(rows).toHaveAttribute('inert')
+  await expect(rows).toHaveCSS('opacity', '0.5', { timeout: 1500 })
+  await expect(loading(page)).toHaveCount(1)
+  await expect(rows.getByText('Cas Three')).toBeVisible()
   await expect(tab(page, 'Applied')).toBeFocused()
+  await expect(names(page)).toHaveText(['Ben Two', 'Ann One'])
+  await expect(rows).toHaveCSS('opacity', '1')
+  await expect(loading(page)).toHaveCount(0)
+  await expect(tab(page, 'Applied')).toBeFocused()
+
+  await search(page).fill('ann')
+  await expect(rows).toHaveAttribute('aria-busy', 'true')
+  await expect(names(page)).toHaveText(['Ann One'])
+  await expect(search(page)).toBeFocused()
+  await expect(search(page)).toHaveValue('ann')
   await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+  // Rows that never come are not "Loading…" for ever.
+  await page.route('**/_serverFn/**', (route) => route.abort())
+  await tab(page, 'Offer').click()
+  await expect(
+    page.getByRole('heading', { name: 'You can’t open this page' }),
+  ).toBeVisible({ timeout: 15_000 })
+})
+
+test('says that a slow view loads, and keeps the note about a change', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Views')
+  await createTeam(page)
+  await page.getByRole('button', { name: 'Move Ann One' }).click()
+  await page.getByRole('menuitem', { name: 'Offer' }).click()
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeEnabled()
+  await page.waitForLoadState('networkidle')
+  await slowDown(page)
+  await view(page, 'Table').focus()
+  await page.keyboard.press('Enter')
+  await expect(view(page, 'Table')).toHaveAttribute('aria-pressed', 'true', {
+    timeout: 1000,
+  })
+  await expect(loading(page)).toBeVisible()
+  await expect(names(page)).toHaveCount(3)
+  await expect(view(page, 'Table')).toBeFocused()
+  await expect(undo).toBeVisible()
+
+  // From another part of the job.
+  await page.getByRole('link', { name: 'Details', exact: true }).click()
+  await expect(page.getByLabel('Job title')).toBeVisible({ timeout: 15_000 })
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+  await expect(loading(page)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Offer' })).toContainText(
+    'Ann One',
+  )
+
+  // The board, after opening the table by its address.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await view(page, 'Table').click()
+  await expect(names(page)).toHaveCount(3)
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await slowDown(page)
+  await view(page, 'Board').click()
+  await expect(view(page, 'Board')).toHaveAttribute('aria-pressed', 'true', {
+    timeout: 1000,
+  })
+  await expect(loading(page)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Offer' })).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the chosen tab is in view on a phone, and the page does not jump', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 900 })
+  await signUpWithCompany(page, 'Olga Owner', 'Far Tabs')
+  const board = await createTeam(page)
+  const seen = async (name: string) => {
+    await expect(chosen(page)).toContainText(name)
+    // Not 1, as widths have fractions of a pixel.
+    await expect(chosen(page)).toBeInViewport({ ratio: 0.99 })
+  }
+  await page.goto(`${board}?view=table&tab=withdrawn`)
+  await seen('Withdrawn')
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  await view(page, 'Board').click()
+  await expect(page.getByRole('region', { name: 'Interview' })).toBeVisible()
+  await view(page, 'Table').click()
+  await seen('Withdrawn')
+  await names(page).click()
+  await expect(
+    page.getByRole('button', { name: 'Undo withdrawal' }),
+  ).toBeVisible()
+  await page.goBack()
+  await seen('Withdrawn')
+  await tab(page, 'In process').click()
+  await seen('In process')
+  await page.goBack()
+  await seen('Withdrawn')
 })
 
 test('fits a phone, and has no accessibility problems axe can find', async ({

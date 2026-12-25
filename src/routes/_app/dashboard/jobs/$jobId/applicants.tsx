@@ -3,16 +3,16 @@ import {
   Link,
   createFileRoute,
   stripSearchParams,
-  useRouterState,
+  useRouter,
 } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { CopyButton } from '#/components/actions.tsx'
 import { ApplicationTable } from '#/components/application-table.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
-import { EmptyState, Tabs, tabLink } from '#/components/page.tsx'
+import { EmptyState, LoadingPart, Tabs, tabLink } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import { PipelineBoard } from '#/components/pipeline-board.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -57,7 +57,11 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     context: { queryClient },
     params: { jobId },
     deps: { view, ...search },
+    cause,
   }) => {
+    // The page loads the rest itself. Waiting here would replace the search box
+    // and the tabs with "Loading…", and lose the focus.
+    if (cause === 'stay') return
     if (view === 'board') {
       await queryClient.ensureQueryData(pipelineQuery(jobId))
     } else {
@@ -65,8 +69,6 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
       await queryClient.ensureQueryData(tableQuery(jobId, stages, search))
     }
   },
-  // The search box, the tabs and their focus stay while other rows load.
-  pendingMs: Infinity,
   component: Applicants,
 })
 
@@ -190,9 +192,12 @@ function Applicants() {
         </EmptyState>
       )}
       {view === 'board' ? (
-        <Board onChange={moves.change} />
+        <Suspense fallback={<LoadingPart />}>
+          <Board onChange={moves.change} />
+        </Suspense>
       ) : (
-        <ApplicantTable moves={moves} />
+        // A new key, or another job's people would stay while this one loads.
+        <ApplicantTable key={jobId} moves={moves} />
       )}
       <JobStatusDialog
         open={closing}
@@ -291,45 +296,20 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
-  const { data: result, isFetching } = useQuery(
-    tableQuery(jobId, job.stages, search),
-  )
-  const tab = shownTab(search.tab, job.stages)
-  // Where the browser is going, to mark a tab before its rows are there.
-  const next = useRouterState({
-    select: ({ location: { pathname, search: to } }) =>
-      pathname.endsWith('/applicants') ? (to.tab ?? 'active') : undefined,
+  const {
+    data: result,
+    isFetching,
+    isPlaceholderData,
+  } = useQuery({
+    ...tableQuery(jobId, job.stages, search),
+    // The page for errors, unless there is something to show.
+    throwOnError: (_, query) => query.state.data === undefined,
   })
-  const marked = shownTab(next ?? search.tab, job.stages)
-  if (!result) return null
+  const tab = shownTab(search.tab, job.stages)
+  if (!result) return <LoadingPart />
   return (
     <>
-      <Tabs label="Candidates by stage">
-        {[
-          { id: 'active', name: 'In process' },
-          ...job.stages,
-          { id: 'rejected', name: 'Rejected' },
-          { id: 'withdrawn', name: 'Withdrawn' },
-        ].map(({ id, name }) => (
-          <Link
-            key={id}
-            from={Route.fullPath}
-            search={(previous) => ({ ...previous, tab: id, page: 1 })}
-            resetScroll={false}
-            // The router compares the whole address, also the page.
-            activeOptions={{ exact: true }}
-            aria-current={id === marked ? 'page' : undefined}
-            className={cn(
-              tabLink.className,
-              'gap-1.5 focus-visible:-outline-offset-3',
-              id === marked && tabLink.activeProps.className,
-            )}
-          >
-            {name}{' '}
-            <span>{(result.tabCounts?.[id] ?? 0).toLocaleString('en-US')}</span>
-          </Link>
-        ))}
-      </Tabs>
+      <StageTabs tab={tab} stages={job.stages} counts={result.tabCounts} />
       <ApplicationTable
         filter={{ q: search.q, page: search.page, stage: '', status: '' }}
         tab={tab}
@@ -340,6 +320,7 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
           })
         }
         result={result}
+        loading={isPlaceholderData}
         stages={job.stages}
         jobId={jobId}
         changes={moves}
@@ -350,5 +331,63 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
         loading={isFetching}
       />
     </>
+  )
+}
+
+function StageTabs({
+  tab,
+  stages,
+  counts,
+}: {
+  tab: string
+  stages: { id: string; name: string }[]
+  counts?: Record<string, number>
+}) {
+  const chosen = useRef<HTMLAnchorElement>(null)
+  const router = useRouter()
+  useEffect(() => {
+    // Only the row scrolls. scrollIntoView would also move the page.
+    const show = () => {
+      const row = chosen.current?.parentElement
+      if (!chosen.current || !row) return
+      const link = chosen.current.getBoundingClientRect()
+      const { left, right } = row.getBoundingClientRect()
+      if (link.left < left) row.scrollLeft += link.left - left
+      else if (link.right > right) {
+        // The start of a name that is longer than the row stays in view.
+        row.scrollLeft += Math.min(link.right - right, link.left - left)
+      }
+    }
+    show()
+    // Going back, the router first puts the row where it was.
+    return router.subscribe('onRendered', show)
+  }, [tab, router])
+  return (
+    <Tabs label="Candidates by stage">
+      {[
+        { id: 'active', name: 'In process' },
+        ...stages,
+        { id: 'rejected', name: 'Rejected' },
+        { id: 'withdrawn', name: 'Withdrawn' },
+      ].map(({ id, name }) => (
+        <Link
+          key={id}
+          ref={id === tab ? chosen : undefined}
+          from={Route.fullPath}
+          search={(previous) => ({ ...previous, tab: id, page: 1 })}
+          resetScroll={false}
+          // The router compares the whole address, also the page.
+          activeOptions={{ exact: true }}
+          aria-current={id === tab ? 'page' : undefined}
+          className={cn(
+            tabLink.className,
+            'gap-1.5 focus-visible:-outline-offset-3',
+            id === tab && tabLink.activeProps.className,
+          )}
+        >
+          {name} <span>{(counts?.[id] ?? 0).toLocaleString('en-US')}</span>
+        </Link>
+      ))}
+    </Tabs>
   )
 }

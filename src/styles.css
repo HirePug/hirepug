@@ -45,6 +45,8 @@
   --idle: #e3eef9;
   --idle-icon: #b4c1ce;
   --skeleton: #e3edf7;
+  /* People who left the pipeline. */
+  --ended: #e9edf1;
   --cream: #fff0d9;
   --peach: #fed294;
   --tan: #c0814b;
@@ -109,6 +111,7 @@
   --color-tint-strong: var(--tint-strong);
   --color-idle: var(--idle);
   --color-skeleton: var(--skeleton);
+  --color-ended: var(--ended);
   --color-cream: var(--cream);
   --color-peach: var(--peach);
   --color-tan: var(--tan);
