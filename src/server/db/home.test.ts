@@ -51,7 +51,7 @@ async function jobWith(
       jobId,
       stageId: stages[at]!.id,
       candidateId: person!.id,
-      source: 'manual',
+      origin: 'sourced',
       status,
     })
   }

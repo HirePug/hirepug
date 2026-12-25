@@ -255,7 +255,7 @@ describe('the time limit', () => {
       phone: null,
       linkedinUrl: null,
       coverLetter: null,
-      source: 'manual',
+      source: {},
       consentGivenAt: null,
       resume: null,
       answers: [],

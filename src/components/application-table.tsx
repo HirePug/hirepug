@@ -29,11 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from '#/components/ui/table.tsx'
-import {
-  PAGE_SIZE,
-  applicationSources,
-  applicationStatuses,
-} from '#/lib/application.ts'
+import { PAGE_SIZE, applicationStatuses } from '#/lib/application.ts'
 import type { ApplicationFilter, ApplicationStatus } from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { changeApplications } from '#/lib/functions/applications.ts'
@@ -429,7 +425,7 @@ export function ApplicationRows({
                 </div>
               </TableCell>
               <TableCell className="py-2.5 whitespace-normal text-muted-foreground">
-                {applicationSources[row.source]}
+                {row.source}
               </TableCell>
             </TableRow>
           )

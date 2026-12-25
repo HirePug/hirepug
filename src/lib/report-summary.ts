@@ -1,4 +1,4 @@
-import type { applicationSources } from '#/lib/application.ts'
+import type { SystemSource } from '#/lib/application.ts'
 
 // Wording of the reports page that depends on the numbers.
 
@@ -19,17 +19,23 @@ export function dayRange(from: string, to: string) {
 export const percent = (part: number, whole: number) =>
   whole ? Math.round((part / whole) * 100) : 0
 
-const fromSource: Record<keyof typeof applicationSources, string> = {
+const fromSystem: Record<SystemSource, string> = {
   careers_page: 'came from your careers page',
   embed: 'came from the widget on your website',
-  referral: 'came from referrals',
-  manual: 'were added by your team',
 }
 
-type Sources = {
-  source: keyof typeof applicationSources
+type Source = {
+  name: string | null
+  system: SystemSource | null
   applications: number
-}[]
+}
+
+const cameFrom = ({ name, system }: Source) =>
+  system
+    ? fromSystem[system]
+    : name === null
+      ? 'were added by your team'
+      : `came from the source "${name}"`
 
 /**
  * The text under the title, such as "12 people applied in the last 30 days.
@@ -39,7 +45,7 @@ type Sources = {
 export function summary(
   numbers: { applications: number; hires: number; rejections: number },
   when: string,
-  sources: Sources,
+  sources: Source[],
 ) {
   return `${applied(numbers.applications, when, sources)} ${outcome(numbers.hires, numbers.rejections)}`
 }
@@ -55,7 +61,7 @@ function outcome(hires: number, rejections: number) {
   return `${hired} ${rejected}`
 }
 
-function applied(applications: number, when: string, sources: Sources) {
+function applied(applications: number, when: string, sources: Source[]) {
   const people =
     applications === 0
       ? 'Nobody'
@@ -76,5 +82,5 @@ function applied(applications: number, when: string, sources: Sources) {
           : share === 0.5
             ? 'Half'
             : `${percent(top.applications, applications)}%`
-  return `${first} ${amount} ${fromSource[top.source]}.`
+  return `${first} ${amount} ${cameFrom(top)}.`
 }

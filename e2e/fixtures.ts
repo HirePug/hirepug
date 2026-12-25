@@ -268,8 +268,8 @@ export async function createBoard(
          returning id, organization_id, full_name
        )
        insert into application
-         (organization_id, job_id, candidate_id, stage_id, source, applied_at)
-       select people.organization_id, stage.job_id, people.id, stage.id, 'manual',
+         (organization_id, job_id, candidate_id, stage_id, origin, applied_at)
+       select people.organization_id, stage.job_id, people.id, stage.id, 'sourced',
          now() - interval '9 days' + interval '1 minute'
            * array_position(string_to_array($2, ','), people.full_name)
        from people join stage on stage.job_id = $1 and stage.name = $3`,
