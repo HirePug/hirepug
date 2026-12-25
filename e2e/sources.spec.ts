@@ -187,6 +187,9 @@ test('a candidate can be added when the sources are gone or do not load', async 
   await expect(
     dialog.getByText(/^The sources could not be loaded\./),
   ).toBeVisible({ timeout: 20_000 })
+  // The message does not wait until the lists give up loading as well.
+  await add.click()
+  await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 3000 })
   await page.unroute('**/_serverFn/**')
   await add.click()
   await expect(page.getByText(/^Applied .*, Added by the team$/)).toBeVisible()

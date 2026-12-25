@@ -79,10 +79,13 @@ export function AddCandidateDialog({
     addCandidateSchema,
     async (_, raw) => {
       raw.set('jobId', jobId)
-      const applicationId = await addCandidate({ data: raw }).finally(() =>
-        // Also after a failure, which may be about a source that is gone.
-        queryClient.invalidateQueries({ queryKey: jobsKey }),
-      )
+      const reload = () => queryClient.invalidateQueries({ queryKey: jobsKey })
+      const applicationId = await addCandidate({ data: raw }).catch((error) => {
+        // The source may be gone. The message does not wait for the new list.
+        void reload()
+        throw error
+      })
+      await reload()
       toast.success('Candidate added')
       onClose()
       await navigate({
