@@ -433,19 +433,25 @@ export function StageList({
               )
             })}
           </ol>
-          <ListNote
-            note={changes.note}
-            canUndo={!mode}
-            onUndo={async () => {
-              const id = movedStage.current
-              await changes.undo()
-              // Unless a name is being typed by now.
-              if (id && !document.activeElement?.matches('input')) {
-                void focusOn(`${rowOf(id)} [data-rename]`)
-              }
-            }}
-            className="mt-4"
-          />
+          <div
+            // In sight on a long list, and never on top of what gets the focus.
+            data-table-note={changes.note ? '' : undefined}
+            className={`mt-4 flex flex-col ${changes.note ? 'sticky bottom-4 z-10 self-start' : ''}`}
+          >
+            <ListNote
+              note={changes.note}
+              canUndo={!mode}
+              onUndo={async () => {
+                const id = movedStage.current
+                await changes.undo()
+                // Unless a name is being typed by now.
+                if (id && !document.activeElement?.matches('input')) {
+                  void focusOn(`${rowOf(id)} [data-rename]`)
+                }
+              }}
+              className={changes.note ? 'shadow-md' : ''}
+            />
+          </div>
         </div>
       </Section>
     </div>

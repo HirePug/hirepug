@@ -141,6 +141,7 @@ function Column({
         <Dot color={stage.color} />
         <h2
           id={headingId}
+          title={stage.name}
           className="min-w-0 flex-1 truncate text-base font-bold"
         >
           {stage.name}
@@ -156,7 +157,7 @@ function Column({
           to="/dashboard/jobs/$jobId/stages"
           search={{ stage: stage.id }}
           aria-label={`Edit ${stage.name}`}
-          className="-mx-2 flex min-h-11 min-w-11 items-center justify-center font-semibold text-link hover:text-primary"
+          className="-mr-2 -ml-1 flex min-h-11 min-w-11 items-center justify-center rounded-lg font-semibold text-link -outline-offset-3 hover:text-primary"
         >
           Edit
         </Link>

@@ -205,6 +205,12 @@ test('a stage is moved with the keyboard alone', async ({ page }) => {
   ])
   await expect(button(page, 'Rename Offer')).toBeFocused()
 
+  const down = button(page, 'Move Screening down')
+  await down.focus()
+  await page.keyboard.press('Enter')
+  await expectStages(page, first)
+  await expect(down).toBeFocused()
+
   // With one stage left between the ends, nothing can move.
   for (const name of ['Offer', 'Interview']) {
     await button(page, `Delete ${name}`).click()
@@ -239,6 +245,53 @@ test('Undo leaves the focus in a name that is being typed', async ({
   // Later than the focus would move.
   await page.waitForTimeout(300)
   await expect(name).toBeFocused()
+})
+
+test('the note stays in sight, and never covers the focus', async ({
+  page,
+}) => {
+  test.slow()
+  await page.setViewportSize({ width: 375, height: 560 })
+  await signUpWithCompany(page, 'Owner', 'Long List')
+  await createDraft(page, 'Gardener', 'Plants')
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  const more = ['Call', 'Test task', 'Visit', 'References', 'Talk']
+  await addStages(jobId, more)
+  await openStages(page, `/dashboard/jobs/${jobId}/stages`)
+
+  const undo = button(page, 'Undo')
+  const clear = async (focused: Locator) => {
+    await expect(focused).toBeFocused()
+    await expect(focused).toBeInViewport({ ratio: 1 })
+    const box = (await focused.boundingBox())!
+    const { y } = (await note(page).boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(y)
+  }
+  // All the way down, so the row passes the bottom of the screen.
+  const down = button(page, 'Move Screening down')
+  await down.focus()
+  for (const name of ['Interview', 'Offer', ...more.slice(0, -1)]) {
+    await page.keyboard.press('Enter')
+    await expect(
+      page
+        .getByRole('listitem')
+        .filter({ has: down })
+        .locator('xpath=preceding-sibling::li[1]'),
+    ).toContainText(name)
+    await expect(undo).toBeInViewport({ ratio: 1 })
+    await clear(down)
+  }
+  await undo.click()
+  await expect(note(page)).toBeEmpty()
+  await expect(button(page, 'Rename Screening')).toBeFocused()
+  await expect(button(page, 'Rename Screening')).toBeInViewport({ ratio: 1 })
+
+  await handle(page, 'Interview').evaluate((element) =>
+    element.scrollIntoView({ block: 'center' }),
+  )
+  await drag(page, 'Interview', 'Offer', 20)
+  await expect(note(page)).toContainText('Interview moved down.')
+  await expect(undo).toBeInViewport({ ratio: 1 })
 })
 
 test('a refused order goes back to the saved one', async ({ page }) => {
@@ -276,6 +329,30 @@ test('Edit on a column opens the stage in the list', async ({ page }) => {
     expect(x).toBeGreaterThan(box.x)
     expect(x + width).toBeLessThanOrEqual(box.x + box.width)
   }
+
+  // The whole ring around a link with the focus is inside the board.
+  const edit = column.getByRole('link')
+  await edit.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(edit).toBeFocused()
+  await expect(edit).toHaveCSS('outline-style', 'solid')
+  await expect(edit).toHaveCSS('outline-offset', '-3px')
+
+  // A card dropped on the header, right on Edit.
+  const target = page.getByRole('link', { name: 'Edit Offer', exact: true })
+  const card = page.getByRole('listitem').filter({ hasText: 'Ada Lovelace' })
+  await card.scrollIntoViewIfNeeded()
+  const from = (await card.boundingBox())!
+  await page.mouse.move(from.x + 20, from.y + 50)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 40, from.y + 55, { steps: 5 })
+  const to = await middle(target)
+  await page.mouse.move(to.x, to.y, { steps: 10 })
+  await page.mouse.up()
+  await expect(page.getByRole('region', { name: 'Offer 1' })).toContainText(
+    'Ada Lovelace',
+  )
 
   const opened = async (name: string) => {
     await expect(button(page, `Rename ${name}`)).toBeFocused()
