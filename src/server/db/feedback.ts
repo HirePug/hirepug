@@ -212,6 +212,7 @@ export function listUpcomingInterviews(orgId: string, userId: string) {
       startsAt: interview.startsAt,
       durationMinutes: interview.durationMinutes,
       locationOrLink: interview.locationOrLink,
+      candidateId: candidate.id,
       candidate: candidate.fullName,
       job: job.title,
     })

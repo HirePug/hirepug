@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Initials } from '#/components/initials.tsx'
+import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { PageTitle } from '#/components/page.tsx'
 
 /** The look of the link back to a list, for a router `Link`. */
@@ -9,12 +9,14 @@ export const backLinkClass =
 /** The top of a candidate's or an application's page. */
 export function PersonHeader({
   back,
+  candidateId,
   name,
   meta,
   actions,
 }: {
   /** A link back, with `backLinkClass`. */
   back: ReactNode
+  candidateId: string
   name: string
   meta?: ReactNode
   actions?: ReactNode
@@ -24,10 +26,7 @@ export function PersonHeader({
       {back}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-4">
-          <Initials
-            name={name}
-            className="size-16 bg-tint-strong text-xl text-link max-sm:hidden"
-          />
+          <CandidateAvatar id={candidateId} className="size-16 max-sm:hidden" />
           <div className="flex min-w-0 flex-col gap-2.5">
             <PageTitle>
               <span className="break-words">{name}</span>
