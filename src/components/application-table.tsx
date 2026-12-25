@@ -464,7 +464,7 @@ export function ApplicationTable({
 }: {
   filter: ApplicationFilter
   tab: string
-  onFilter: (changes: Partial<ApplicationFilter>) => void
+  onFilter: (changes: { q?: string; page: number }) => void
   result: Result
   /** The stages of the job. */
   stages: Stage[]

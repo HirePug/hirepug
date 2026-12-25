@@ -333,10 +333,10 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
       <ApplicationTable
         filter={{ q: search.q, page: search.page, stage: '', status: '' }}
         tab={tab}
-        onFilter={({ q = search.q, page = search.page }) =>
+        onFilter={(changes) =>
           navigate({
-            search: (previous) => ({ ...previous, q, page }),
-            replace: q !== search.q,
+            search: (previous) => ({ ...previous, ...changes }),
+            replace: 'q' in changes,
           })
         }
         result={result}
