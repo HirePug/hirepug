@@ -107,16 +107,9 @@ export async function invite(page: Page, email: string) {
   return page.evaluate(() => navigator.clipboard.readText())
 }
 
-/**
- * Types a new job's title once the form counts it. Typed before React is
- * ready, the text shows but the form does not know it: Save stays disabled.
- */
+/** Types a new job's title. Fine before React is ready: the form counts it. */
 export async function fillJobTitle(page: Page, title: string) {
-  const save = page.getByRole('button', { name: 'Save draft' })
-  await expect(async () => {
-    await page.getByLabel('Job title').fill(title)
-    await expect(save).toBeEnabled({ timeout: 1000 })
-  }).toPass()
+  await page.getByLabel('Job title').fill(title)
 }
 
 /** Creates a draft from the jobs page. Ends on the job's details. */

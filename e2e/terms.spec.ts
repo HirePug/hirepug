@@ -35,6 +35,8 @@ test.describe('on HirePug Cloud', () => {
   test.use({ baseURL })
 
   test('an account needs agreement to the terms', async ({ page }) => {
+    // No colours halfway through a fade: the button fades in once React is ready.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/sign-up')
     await ready(page)
     await expect(checkbox(page)).not.toBeChecked()
