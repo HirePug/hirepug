@@ -2,7 +2,10 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  chooseDepartment,
+  closeJob,
   createDraft,
+  departmentField,
   expect,
   newVisitor,
   publishDraft,
@@ -185,6 +188,97 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
   expect((await visitor.goto(url))?.status()).toBe(200)
 })
 
+test('nothing typed is lost while a job is reopened', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Second Chance')
+  await publishJob(page, 'Baker')
+  await expire(jobIdOf(page))
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await page.reload()
+  await ready(page)
+
+  // Reopening takes long, and then starts the form again without the date.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    await held
+    await route.continue()
+  })
+  // Tall enough that the bar to save does not cover the description.
+  await page.setViewportSize({ width: 1280, height: 1200 })
+  const department = departmentField(page)
+  const description = page.getByRole('textbox', { name: 'Description' })
+  const places = [department, page.getByLabel('Location'), description]
+  const boxes = []
+  for (const place of places) boxes.push((await place.boundingBox())!)
+  await choose(page, 'Reopen job')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  // So until then, the form takes no text that would be gone after that.
+  for (const box of boxes) {
+    await page.mouse.click(box.x + 20, box.y + 20)
+    await page.keyboard.type('Bar')
+  }
+  await expect(page.locator('input[name=location]')).toHaveValue('')
+  await expect(page.locator('input[role=combobox]')).toHaveValue(
+    'No department',
+  )
+  await expect(page.locator('input[name=description]')).toHaveValue(
+    '<p>Join us</p>',
+  )
+  release()
+  await chooseDepartment(page, 'Bar')
+  await saveButton(page).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+})
+
+test('a menu that is still closing leaves the focus in the next field', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Slow Menus')
+  await publishJob(page, 'Baker')
+  await expire(jobIdOf(page))
+  const more = page.getByRole('button', { name: 'More' })
+
+  // Escape gives the focus back, and a dialog that an item opens keeps it.
+  await more.click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await choose(page, 'Close job')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const dialog = page.getByRole('alertdialog')
+  await expect(
+    dialog.getByRole('button', { name: 'Keep it open' }),
+  ).toBeFocused()
+  await dialog.getByRole('button', { name: 'Close job' }).click()
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await page.reload()
+  await ready(page)
+
+  // As on a slow computer: the answer is there before the menu is gone.
+  await page.addStyleTag({
+    content:
+      '[role=menu][data-state=closed] { animation-play-state: paused !important }',
+  })
+  await choose(page, 'Reopen job')
+  await expect(page.getByText(/^Job reopened\./)).toBeVisible()
+  await expect(fields(page).date).toHaveValue('')
+  const department = departmentField(page)
+  await department.fill('Bar')
+  const menu = page.locator('[role=menu]')
+  await menu.evaluate((element) =>
+    element.getAnimations().forEach((animation) => animation.finish()),
+  )
+  await expect(menu).toHaveCount(0)
+  // The focus comes back a moment after the menu is gone.
+  await page.waitForTimeout(200)
+  await expect(department).toBeFocused()
+  await expect(department).toHaveValue('Bar')
+  await expect(page.getByRole('option', { name: 'Add "Bar"' })).toBeVisible()
+})
+
 test('the background job closes a job after its closing date', async ({
   page,
   browser,
@@ -236,7 +330,7 @@ test('the background job closes a job after its closing date', async ({
   await expect(page.getByText('Closed', { exact: true })).toBeVisible()
   await expect(closes(page)).toHaveCount(0)
   await ready(page)
-  await page.getByLabel('Department').fill('Kitchen')
+  await chooseDepartment(page, 'Kitchen')
   await saveButton(page).click()
   await expect(page.getByText('Changes saved')).toBeVisible()
 
@@ -248,7 +342,7 @@ test('the background job closes a job after its closing date', async ({
     ),
   ).toBeVisible()
   await expect(fields(page).date).toHaveValue('')
-  await page.getByLabel('Department').fill('Bar')
+  await chooseDepartment(page, 'Bar')
   await saveButton(page).click()
   await expect(
     page.getByText('Saved. Your careers page is up to date.'),

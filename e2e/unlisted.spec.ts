@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+  chooseDepartment,
   closeJob,
   createDraft,
   emailedLink,
@@ -33,7 +34,7 @@ test('an unlisted job works by its link and is in no public list', async ({
 
   await createDraft(page, 'Hidden Chef', 'Cook in secret')
   await expect(visibility(page, 'Public')).toBeChecked()
-  await page.getByLabel('Department').fill('Secret Kitchen')
+  await chooseDepartment(page, 'Secret Kitchen')
   await page.getByLabel('Location').fill('Hidden Valley')
 
   // By keyboard, and Discard takes it back.
@@ -46,7 +47,7 @@ test('an unlisted job works by its link and is in no public list', async ({
   await expect(visibility(page, 'Public')).toBeChecked()
   await expect(save).toBeDisabled()
 
-  await page.getByLabel('Department').fill('Secret Kitchen')
+  await chooseDepartment(page, 'Secret Kitchen')
   await page.getByLabel('Location').fill('Hidden Valley')
   await visibility(page, 'Unlisted').check()
   await save.click()

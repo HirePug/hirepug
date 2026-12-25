@@ -1,5 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
+import { listDepartments } from '#/server/db/departments.ts'
 import {
   application,
   invitation,
@@ -15,11 +16,10 @@ import {
  * look (active applications in the first stage of open jobs).
  */
 export async function getJobsOverview(orgId: string) {
-  const rows = await getDb()
+  const jobRows = getDb()
     .select({
       title: job.title,
       status: job.status,
-      department: job.department,
       waiting:
         sql<number>`count(*) filter (where ${application.status} = 'active' and ${stage.kind} = 'applied')`.mapWith(
           Number,
@@ -30,6 +30,10 @@ export async function getJobsOverview(orgId: string) {
     .leftJoin(stage, eq(stage.id, application.stageId))
     .where(eq(job.organizationId, orgId))
     .groupBy(job.id)
+  const [rows, departments] = await Promise.all([
+    jobRows,
+    listDepartments(orgId),
+  ])
   const open = rows.filter((row) => row.status === 'open')
   const waiting = open
     .filter((row) => row.waiting > 0)
@@ -37,9 +41,9 @@ export async function getJobsOverview(orgId: string) {
   return {
     jobs: rows.length,
     openJobs: open.length,
-    departments: [
-      ...new Set(rows.map((row) => row.department).filter(Boolean)),
-    ].sort(),
+    departments: departments
+      .filter((row) => row.inUse > 0)
+      .map((row) => row.name),
     waiting: waiting.reduce((sum, row) => sum + row.waiting, 0),
     jobsWaiting: waiting.length,
     mostWaiting: waiting[0]

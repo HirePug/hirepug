@@ -145,7 +145,7 @@ function JobList() {
                 </Link>
               ))}
             </nav>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex max-w-full flex-wrap gap-3">
               {filtered && (
                 <Button
                   variant="link"
@@ -176,7 +176,10 @@ function JobList() {
                     ...(department ? [department] : []),
                   ]),
                 ].map((name) => (
-                  <option key={name}>{name}</option>
+                  // Without a value, the browser would merge double spaces.
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
                 ))}
               </select>
               <SearchBox
@@ -302,7 +305,7 @@ function JobTable({
                     </Badge>
                   )}
                 </div>
-                <span className="text-sm text-muted-foreground">
+                <span className="text-sm wrap-anywhere text-muted-foreground">
                   {[job.department, job.location].filter(Boolean).join(', ')}
                 </span>
               </div>

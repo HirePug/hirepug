@@ -92,7 +92,11 @@ const currencies = new Set(Intl.supportedValuesOf('currency'))
 export const jobSchema = z
   .object({
     title: shortText.min(1, 'Enter a job title.'),
-    department: shortText,
+    // Empty in the form, null everywhere else: no department.
+    departmentId: z.preprocess(
+      (value) => (value === '' ? null : value),
+      z.uuid().nullable(),
+    ),
     location: shortText,
     workplaceType: z.enum(keysOf(workplaceTypes)),
     employmentType: z.enum(keysOf(employmentTypes)),

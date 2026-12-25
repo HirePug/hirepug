@@ -2,34 +2,42 @@ import { Check, ChevronDown } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent } from 'react'
+import { PlusIcon } from '#/components/icons.tsx'
 import { Input } from '#/components/ui/input.tsx'
 
 type Item = { id: string; name: string }
+
+/** In place of an id, for the choice that adds what is typed. */
+const ADD = 'add'
 
 /**
  * A menu that is searched by typing in it. What is typed is never a choice by
  * itself. The first choice is none of the items.
  */
 export function SearchSelect({
-  name,
+  name: fieldName,
   items,
   noun,
   none,
   chosen = { id: '', name: none },
   onChoose,
+  onAdd,
   ...input
 }: Pick<
   ComponentProps<'input'>,
   'id' | 'ref' | 'aria-invalid' | 'aria-describedby'
 > & {
   name: string
-  items: Item[]
+  /** Undefined until the list is there. */
+  items?: Item[]
   /** What one of them is called, such as "reason". */
   noun: string
   none: string
   chosen?: Item
   /** Gets an empty id for none of them. */
   onChoose: (id: string) => void
+  /** Offers to add what is typed when no item has that name. */
+  onAdd?: (name: string) => void
 }) {
   const listId = useId()
   const list = useRef<HTMLDivElement>(null)
@@ -39,14 +47,28 @@ export function SearchSelect({
   const [typed, setTyped] = useState<string>()
   const [activeId, setActiveId] = useState('')
 
-  const search = typed?.trim().toLowerCase()
+  const name = typed?.trim() ?? ''
+  const search = name.toLowerCase()
+  const all = [{ id: '', name: none }, ...(items ?? [])]
+  const exact = all.filter((item) => item.name.toLowerCase() === search)
   const matches = search
-    ? items.filter((item) => item.name.toLowerCase().includes(search))
-    : [{ id: '', name: none }, ...items]
+    ? [
+        ...exact,
+        ...(items ?? []).filter(
+          (item) =>
+            !exact.includes(item) && item.name.toLowerCase().includes(search),
+        ),
+      ]
+    : all
+  if (onAdd && search && exact.length === 0) {
+    matches.push({ id: ADD, name: `Add "${name}"` })
+  }
   // The list can change while it is open.
   const active = matches.find((item) => item.id === activeId) ?? matches[0]
   const expanded = open && matches.length > 0
-  const noMatch = `No ${noun}s match "${typed?.trim()}"`
+  const noMatch = items
+    ? `No ${noun}s match "${name}"`
+    : `The ${noun}s are not loaded.`
 
   const optionId = (id: string) => `${listId}-${id}`
   const scrollTo = (id = '') =>
@@ -61,7 +83,8 @@ export function SearchSelect({
     setTyped(undefined)
   }
   function choose(id: string) {
-    onChoose(id)
+    if (id === ADD) onAdd?.(name)
+    else onChoose(id)
     close()
   }
 
@@ -101,7 +124,7 @@ export function SearchSelect({
 
   return (
     <Popover.Root open={open} onOpenChange={close}>
-      <input type="hidden" name={name} value={chosen.id} />
+      <input type="hidden" name={fieldName} value={chosen.id} />
       <Popover.Anchor asChild>
         <div ref={anchor} className="relative">
           <Input
@@ -193,7 +216,10 @@ export function SearchSelect({
                 onMouseMove={() => setActiveId(item.id)}
                 onClick={() => choose(item.id)}
               >
-                <span className="min-w-0 wrap-anywhere">{item.name}</span>
+                {item.id === ADD && <PlusIcon />}
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {item.name}
+                </span>
                 {item.id === chosen.id && (
                   <Check aria-hidden className="size-4 shrink-0" />
                 )}

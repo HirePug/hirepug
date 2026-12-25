@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test'
 import {
+  chooseDepartment,
+  closeJob,
   createDraft,
   emailedLink,
   expect,
@@ -10,7 +12,6 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
-  closeJob,
 } from './fixtures.ts'
 
 const pdf = {
@@ -288,7 +289,7 @@ test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
     ['Builder', '2024'],
   ] as const) {
     await createDraft(page, title, 'Text')
-    await page.getByLabel('Department').fill(department)
+    await chooseDepartment(page, department)
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
     await publishDraft(page)

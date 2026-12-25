@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   createDraft,
+  departmentField,
   expect,
   newVisitor,
   openTab,
@@ -55,6 +56,14 @@ test('the main pages have no accessibility problems axe can find', async ({
     .getAttribute('href'))!
   const jobPage = page.url()
   found.push(...(await problems(page, 'job details')))
+  await departmentField(page).fill('Garden')
+  const add = page.getByRole('option', { name: 'Add "Garden"' })
+  await expect(add).toBeVisible()
+  found.push(...(await problems(page, 'the department menu')))
+  await add.click()
+  await expect(departmentField(page)).toHaveValue('Garden')
+  found.push(...(await problems(page, 'a new department')))
+  await page.getByRole('button', { name: 'Discard' }).click()
   await page.getByRole('link', { name: 'Applicants', exact: true }).click()
   await expect(page.getByText('The board is empty')).toBeVisible()
   found.push(...(await problems(page, 'an empty board')))
@@ -92,6 +101,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/team', 'Settings'],
     ['/settings/stages', 'Settings'],
     ['/settings/templates', 'Settings'],
+    ['/settings/departments', 'Settings'],
     ['/settings/rejection-reasons', 'Settings'],
     ['/settings/sources', 'Settings'],
     ['/settings/privacy', 'Settings'],

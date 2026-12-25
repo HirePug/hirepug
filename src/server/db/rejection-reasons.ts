@@ -49,6 +49,7 @@ async function lockReasons(tx: Tx, orgId: string) {
 
 const reasons = managedList({
   table: rejectionReason,
+  usedIn: application,
   usedBy: application.rejectedReasonId,
   noun: 'reason',
   nameSchema: reasonNameSchema,

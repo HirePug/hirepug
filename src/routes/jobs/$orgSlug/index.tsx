@@ -21,7 +21,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/')({
 })
 
 function CareersPage() {
-  const { organization, intro, jobs } = Route.useLoaderData()
+  const { organization, intro, jobs, departments } = Route.useLoaderData()
   const navigate = Route.useNavigate()
   return (
     <CareersLayout organization={organization}>
@@ -34,6 +34,7 @@ function CareersPage() {
       <div className="mt-8">
         <JobList
           jobs={jobs}
+          departments={departments}
           apply
           filters={Route.useSearch()}
           onFilter={(changes) =>

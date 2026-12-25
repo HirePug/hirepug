@@ -101,7 +101,7 @@ const employmentCodes = {
 export function jobPosting(
   job: Omit<
     JobInput,
-    'department' | 'closingDate' | 'closingTime' | 'closingTimeZone'
+    'departmentId' | 'closingDate' | 'closingTime' | 'closingTimeZone'
   > & { id: string; publishedAt: Date; closesAt: Date | null },
   organization: {
     name: string

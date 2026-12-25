@@ -19,6 +19,7 @@ import { requestIp } from '#/server/client-ip.ts'
 import {
   findJobByAddress,
   findOpenJob,
+  listOpenDepartments,
   listOpenJobs,
   listQuestions,
 } from '#/server/db/jobs.ts'
@@ -62,11 +63,15 @@ export const getCareersPage = createServerFn()
   .handler(async ({ data: { orgSlug } }) => {
     const organization = await findOrganizationBySlug(orgSlug)
     if (!organization) throw notFound()
-    const jobs = await listOpenJobs(organization.id)
+    const [jobs, departments] = await Promise.all([
+      listOpenJobs(organization.id),
+      listOpenDepartments(organization.id),
+    ])
     return {
       url: careersUrl(organization.slug),
       organization: await publicOrganization(organization),
       intro: organization.careersIntro,
+      departments,
       jobs: jobs.map(({ updatedAt, ...job }) => ({
         ...job,
         url: careersUrl(organization.slug, job.slug),
@@ -77,6 +82,7 @@ export const getCareersPage = createServerFn()
 async function publicJob({
   job,
   organization,
+  department,
 }: NonNullable<Awaited<ReturnType<typeof findJobByAddress>>>) {
   const {
     organizationId,
@@ -85,12 +91,13 @@ async function publicJob({
     updatedAt,
     slug,
     closesAtTimeZone,
+    departmentId,
     ...details
   } = job
   return {
     url: careersUrl(organization.slug, slug ?? job.id),
     organization: await publicOrganization(organization),
-    job: details,
+    job: { ...details, department },
     questions: await listQuestions(organization.id, job.id),
     // Sent back with the form, see MIN_FILL_MS.
     openedAt: Date.now(),

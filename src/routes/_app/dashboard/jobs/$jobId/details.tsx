@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useRef } from 'react'
 import { toast } from 'sonner'
 import { JobForm } from '#/components/job-form.tsx'
+import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
 import type { JobInput } from '#/lib/jobs.ts'
 
@@ -12,7 +13,11 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/details')({
   loader: {
     staleReloadMode: 'blocking',
     handler: async ({ context, params }) => {
-      await context.queryClient.fetchQuery(jobQuery(params.jobId))
+      await Promise.all([
+        context.queryClient.fetchQuery(jobQuery(params.jobId)),
+        // The form works without them too.
+        context.queryClient.prefetchQuery(departmentsQuery),
+      ])
     },
   },
   component: JobDetails,
@@ -32,6 +37,7 @@ function DetailsForm({ jobId }: { jobId: string }) {
   return (
     <JobForm
       job={job}
+      department={job.department}
       status={job.status}
       submitLabel="Save changes"
       onSubmit={async (data) => {

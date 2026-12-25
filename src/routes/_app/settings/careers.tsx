@@ -316,7 +316,7 @@ function LookSection() {
 
 type PreviewJob = {
   title: string
-  department: string | null
+  department: string
   location: string | null
   workplaceType: keyof typeof workplaceTypes
   employmentType: keyof typeof employmentTypes
@@ -404,7 +404,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
   const [open, setOpen] = useState(data.embedOpen)
   const [first, setFirst] = useState({ department: '', location: '' })
   const [shown, setShown] = useState(first)
-  const departments = distinct(data.jobs.map((job) => job.department))
+  const { departments } = data
   const locations = distinct(data.jobs.map((job) => job.location))
 
   const code = embedSnippet(data.embedScript, {
@@ -459,7 +459,9 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
       >
         <option value="">{all}</option>
         {options.map((option) => (
-          <option key={option}>{option}</option>
+          <option key={option} value={option}>
+            {option}
+          </option>
         ))}
       </select>
     </label>
@@ -481,7 +483,9 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
     >
       <option value="">{all}</option>
       {options.map((option) => (
-        <option key={option}>{option}</option>
+        <option key={option} value={option}>
+          {option}
+        </option>
       ))}
     </select>
   )
@@ -596,7 +600,10 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
                 style={{ borderColor: t.line }}
               >
                 <span className="text-[17px] font-semibold">{job.title}</span>
-                <span className="text-sm" style={{ color: t.dim }}>
+                <span
+                  className="text-sm wrap-anywhere"
+                  style={{ color: t.dim }}
+                >
                   {jobMeta(job)}
                 </span>
               </div>

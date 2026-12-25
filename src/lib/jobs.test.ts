@@ -15,7 +15,7 @@ type DefaultStage = DefaultStages[number]
 
 const form = {
   title: ' Engineer ',
-  department: '',
+  departmentId: '',
   location: '',
   workplaceType: 'remote',
   employmentType: 'full_time',

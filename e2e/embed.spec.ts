@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net'
 import type { FrameLocator, Page } from '@playwright/test'
 import {
   addTeammate,
+  chooseDepartment,
+  closeJob,
   createDraft,
   expect,
   newVisitor,
@@ -12,7 +14,6 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
-  closeJob,
 } from './fixtures.ts'
 
 /** Serves one page of a company's own website, on another origin. */
@@ -142,7 +143,7 @@ test('the options choose the place, the jobs, the theme and the tab', async ({
     ['Waiter', 'Service'],
   ] as const) {
     await createDraft(page, title, 'Text')
-    await page.getByLabel('Department').fill(department)
+    await chooseDepartment(page, department)
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
     await publishDraft(page)

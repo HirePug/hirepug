@@ -4,9 +4,11 @@ import { toast } from 'sonner'
 import { BackIcon } from '#/components/icons.tsx'
 import { JobForm, newJob } from '#/components/job-form.tsx'
 import { PageTitle } from '#/components/page.tsx'
+import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { createJob, jobsKey } from '#/lib/functions/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/new')({
+  loader: ({ context }) => context.queryClient.prefetchQuery(departmentsQuery),
   head: () => ({ meta: [{ title: 'New job · HirePug' }] }),
   component: NewJob,
 })

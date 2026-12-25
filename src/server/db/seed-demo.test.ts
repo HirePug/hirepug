@@ -6,6 +6,7 @@ import { beforeAll, expect, it } from 'vitest'
 import { defaultRejectionReasons } from '#/lib/application.ts'
 import { getAuth } from '#/server/auth.ts'
 import { getDb } from '#/server/db/client.ts'
+import { listDepartments } from '#/server/db/departments.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, user } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
@@ -56,6 +57,19 @@ it('makes a believable company that follows HirePug’s rules', async () => {
       sql`select count(*) n from email_message where status <> 'sent'`,
     ),
   ).toBe(0)
+})
+
+it('has its departments in the list, once each, on its jobs', async () => {
+  expect(
+    (await listDepartments(orgId)).map((row) => [row.name, row.inUse]),
+  ).toEqual([
+    ['Engineering', 6],
+    ['Design', 2],
+    ['Support', 1],
+    ['Marketing', 2],
+    ['Operations', 2],
+    ['Sales', 1],
+  ])
 })
 
 it('starts with the default rejection reasons, and uses them', async () => {
