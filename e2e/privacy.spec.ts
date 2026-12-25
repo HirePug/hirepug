@@ -17,7 +17,7 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   await createDraft(page, 'Gardener', 'Plants')
   const email = await addCandidate(page, 'Flora Field', true)
   const resume = (await page
-    .getByRole('link', { name: /Download the resume/ })
+    .getByRole('link', { name: 'Download cv.pdf' })
     .getAttribute('href'))!
   await page.getByRole('link', { name: /see all applications/ }).click()
   await expect(page.getByText('Personal data')).toBeVisible()

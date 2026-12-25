@@ -99,7 +99,7 @@ test('a visitor finds a job and applies, and the team gets the resume', async ({
   expect(inline.headers()['content-security-policy']).toBe(
     "frame-ancestors 'self'",
   )
-  const link = page.getByRole('link', { name: /Download the resume/ })
+  const link = page.getByRole('link', { name: `Download ${pdf.name}` })
   const download = page.waitForEvent('download')
   await link.click()
   expect((await download).suggestedFilename()).toBe(pdf.name)

@@ -265,8 +265,8 @@ function Answers({
             : []),
         ].map(({ id, question, value }) => (
           <div key={id} className="grid gap-1">
-            <dt className="font-semibold">{question}</dt>
-            <dd className="leading-normal break-words whitespace-pre-line">
+            <dt className="font-semibold wrap-anywhere">{question}</dt>
+            <dd className="leading-normal wrap-anywhere whitespace-pre-line">
               <TextOrLink text={value} />
             </dd>
           </div>
@@ -287,7 +287,6 @@ function Resume({
         <>
           <a
             href={`/api/files/${resume.id}`}
-            aria-label={`Download the resume of ${candidate.fullName}`}
             className="flex items-center gap-2 self-start font-semibold break-all text-link hover:text-primary"
           >
             <DownloadIcon />
@@ -317,7 +316,12 @@ function Timeline({ application }: { application: ApplicationDetails }) {
   )
   return (
     <Section title="Timeline">
-      <Tabs.Root defaultValue="activity" className="grid gap-5">
+      <Tabs.Root
+        defaultValue="activity"
+        // As tall as the screen where this is the end of the page. Otherwise
+        // opening a shorter tab moves the tabs.
+        className="grid content-start gap-5 max-xl:min-h-lvh"
+      >
         <Tabs.List aria-label="Timeline" className={`font-heading ${tabRow}`}>
           <Tabs.Trigger value="activity" className={timelineTab}>
             Activity

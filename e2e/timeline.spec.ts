@@ -138,6 +138,37 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
   await emails.nth(0).getByRole('group').click()
   await expect(emails.nth(0).getByText('Hello Ann')).toBeVisible()
 
+  // A teammate with a long name, who wrote and planned everything.
+  await queryDatabase(
+    'open',
+    `with person as (
+       insert into "user" (name, email)
+       values ($2, gen_random_uuid() || '@example.com')
+       returning id
+     ), member as (
+       insert into member (organization_id, user_id, role)
+       select organization_id, person.id, 'member'
+       from application, person where application.id = $1
+     ), notes as (
+       update note set author_id = person.id from person
+       where application_id = $1
+     ), evaluations as (
+       insert into evaluation (organization_id, application_id, author_id, rating, comment)
+       select organization_id, application.id, person.id, 3, $2
+       from application, person where application.id = $1
+     ), planned as (
+       insert into interview (organization_id, application_id, starts_at,
+         duration_minutes, time_zone, location_or_link, notes)
+       select organization_id, id, '2099-01-05T10:00:00Z', 45, 'UTC', $2, $2
+       from application where id = $1
+       returning id, organization_id
+     )
+     insert into interview_interviewer (organization_id, interview_id, user_id)
+     select planned.organization_id, planned.id, person.id from planned, person`,
+    [id, long],
+  )
+  await page.reload()
+  await expect(page.getByText(`45 minutes with ${long}`)).toBeVisible()
   await page.setViewportSize({ width: 375, height: 700 })
   for (const name of ['Activity', 'Notes', 'Emails'] as const) {
     await openTab(page, name)
@@ -155,4 +186,20 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
       ),
     ).toBe(true)
   }
+
+  await openTab(page, 'Notes')
+  await page.getByRole('button', { name: 'Mention' }).click()
+  await expect(page.getByRole('menuitem', { name: long })).toBeInViewport({
+    ratio: 1,
+  })
+  await page.keyboard.press('Escape')
+
+  // The tabs stay where they are when a shorter one opens.
+  await openTab(page, 'Activity')
+  const tabs = page.getByRole('tablist')
+  await tabs.evaluate((element) => element.scrollIntoView())
+  const { y } = (await tabs.boundingBox())!
+  expect(y).toBeLessThan(100)
+  await openTab(page, 'Emails')
+  expect((await tabs.boundingBox())!.y).toBeCloseTo(y, 0)
 })

@@ -74,19 +74,19 @@ export function Interviews({
                     {interviewStatuses[interview.status]}
                   </Badge>
                 </div>
-                <p>
+                <p className="wrap-anywhere">
                   {interview.durationMinutes} minutes with{' '}
                   {interview.interviewers
                     .map((person) => person.name)
                     .join(', ') || 'nobody'}
                 </p>
                 {interview.locationOrLink && (
-                  <p className="break-words">
+                  <p className="wrap-anywhere">
                     <TextOrLink text={interview.locationOrLink} />
                   </p>
                 )}
                 {interview.notes && (
-                  <p className="break-words whitespace-pre-line text-muted-foreground">
+                  <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
                     {interview.notes}
                   </p>
                 )}

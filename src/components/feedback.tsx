@@ -191,6 +191,7 @@ function NoteForm({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
+            className="max-w-(--radix-dropdown-menu-content-available-width)"
             // Back to the text, not to the button.
             onCloseAutoFocus={(event) => {
               event.preventDefault()
@@ -200,6 +201,7 @@ function NoteForm({
             {team.map((person) => (
               <DropdownMenuItem
                 key={person.id}
+                className="wrap-anywhere"
                 onSelect={() => mention(person.name)}
               >
                 {person.name}
@@ -258,14 +260,14 @@ export function Evaluations({
                   className="size-8 bg-tint-strong text-xs text-link"
                 />
                 <div className="grid min-w-0 gap-0.5">
-                  <p>
+                  <p className="wrap-anywhere">
                     <span className="font-semibold">
                       {personName(row.author)}
                     </span>
                     : {ratings[row.rating as Rating]}
                   </p>
                   {row.comment && (
-                    <p className="break-words whitespace-pre-line text-muted-foreground">
+                    <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
                       {row.comment}
                     </p>
                   )}
