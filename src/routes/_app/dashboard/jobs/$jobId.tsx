@@ -232,7 +232,7 @@ function JobLayout() {
         </Link>
       </Tabs>
       <div
-        className="contents inert:*:opacity-50"
+        className="contents *:transition-opacity inert:*:opacity-50 inert:*:delay-300"
         inert={reopening && onDetails !== undefined}
       >
         <Outlet key={onDetails ? formVersion : 0} />
