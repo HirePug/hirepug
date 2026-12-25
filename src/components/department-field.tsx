@@ -67,8 +67,6 @@ export function DepartmentField({
         added,
       ]
       queryClient.setQueryData(departmentsQuery.queryKey, next)
-      // Only this list: the job on the screen has unsaved changes.
-      void queryClient.invalidateQueries(departmentsQuery)
       if (choice !== choices.current) return
       start()
       choose(id, next)
@@ -79,6 +77,10 @@ export function DepartmentField({
       start()
       setNews(errorMessage(problem))
       onError(errorMessage(problem))
+    } finally {
+      // Also when the name is taken, so that it can be chosen. Only this list:
+      // the job on the screen has unsaved changes.
+      void queryClient.invalidateQueries(departmentsQuery)
     }
   }
 

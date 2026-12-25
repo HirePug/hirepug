@@ -161,6 +161,16 @@ test('a refused name is explained at the field, and nothing is lost', async ({
     await expect(page.getByLabel('Location')).toHaveValue('Rome')
     await expect(save(page)).toBeEnabled()
   }
+  // A teammate added it a moment ago. It can be chosen after that.
+  await queryDatabase(
+    'open',
+    `insert into department (organization_id, name, position)
+       select id, 'Terrace', 1 from organization where name = $1`,
+    ['Refused Names'],
+  )
+  await refuse('terrace', 'There is already a department called "Terrace".')
+  await field.fill('terrace')
+  await expect(options(page)).toHaveText(['Terrace'])
   await refuse(
     'old',
     'There is already an archived department called "Old". You can restore it.',
