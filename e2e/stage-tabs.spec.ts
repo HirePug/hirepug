@@ -309,6 +309,30 @@ test('says that a slow view loads, and keeps the note about a change', async ({
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+test('a view that could not load is tried again the next time', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Lost Lines')
+  const board = await createTeam(page)
+  const failed = page.getByRole('heading', { name: 'You can’t open this page' })
+  const column = page.getByRole('region', { name: 'Offer' })
+  for (const [from, to, there, back] of [
+    ['board', 'Table', names(page).first(), column],
+    ['table', 'Board', column, names(page).first()],
+  ] as const) {
+    await page.goto(`${board}?view=${from}`)
+    await page.waitForLoadState('networkidle')
+    await page.route('**/_serverFn/**', (route) => route.abort())
+    await view(page, to).click()
+    await expect(failed).toBeVisible({ timeout: 15_000 })
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.goBack()
+    await expect(back).toBeVisible()
+    await view(page, to).click()
+    await expect(there).toBeVisible()
+  }
+})
+
 test('the chosen tab is in view on a phone, and the page does not jump', async ({
   page,
 }) => {

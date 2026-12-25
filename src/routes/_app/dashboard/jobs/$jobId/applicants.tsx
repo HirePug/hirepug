@@ -31,7 +31,7 @@ import {
   applicationsQuery,
   pipelineQuery,
 } from '#/lib/functions/applications.ts'
-import { jobQuery } from '#/lib/functions/jobs.ts'
+import { jobQuery, jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { boardOrders, sortCards } from '#/lib/pipeline.ts'
 
@@ -61,7 +61,16 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
   }) => {
     // The page loads the rest itself. Waiting here would replace the search box
     // and the tabs with "Loading…", and lose the focus.
-    if (cause === 'stay') return
+    if (cause === 'stay') {
+      // React Query does not try again by itself what sent someone to the page
+      // for errors.
+      queryClient.removeQueries({
+        queryKey: jobsKey,
+        predicate: ({ state }) =>
+          state.status === 'error' && state.data === undefined,
+      })
+      return
+    }
     if (view === 'board') {
       await queryClient.ensureQueryData(pipelineQuery(jobId))
     } else {
