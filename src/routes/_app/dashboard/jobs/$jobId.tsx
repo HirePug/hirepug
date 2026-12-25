@@ -54,6 +54,8 @@ function JobLayout() {
   const addButton = useRef<HTMLButtonElement>(null)
   const [adding, setAdding] = useState(false)
   const [formVersion, setFormVersion] = useState(0)
+  // This can start the form again, which would lose what is typed meanwhile.
+  const [reopening, setReopening] = useState(false)
   const onApplicants = useMatch({
     from: '/_app/dashboard/jobs/$jobId/applicants',
     shouldThrow: false,
@@ -138,8 +140,9 @@ function JobLayout() {
                 {can('reopen') && (
                   <DropdownMenuItem
                     disabled={disabled}
-                    onSelect={() =>
-                      run(
+                    onSelect={async () => {
+                      setReopening(true)
+                      await run(
                         () =>
                           changeJobStatus({
                             data: { jobId, action: 'reopen' },
@@ -151,7 +154,8 @@ function JobLayout() {
                           return 'Job reopened. Its closing date has passed, so it was removed.'
                         },
                       )
-                    }
+                      setReopening(false)
+                    }}
                   >
                     Reopen job
                   </DropdownMenuItem>
@@ -227,7 +231,12 @@ function JobLayout() {
           Application form
         </Link>
       </Tabs>
-      <Outlet key={onDetails ? formVersion : 0} />
+      <div
+        className="contents inert:*:opacity-50"
+        inert={reopening && onDetails !== undefined}
+      >
+        <Outlet key={onDetails ? formVersion : 0} />
+      </div>
       <JobStatusDialog
         open={asking}
         jobId={jobId}

@@ -3,7 +3,9 @@ import {
   addCandidate,
   addTeammate,
   chooseDepartment,
+  closeJob,
   createDraft,
+  departmentField,
   expect,
   newVisitor,
   publishDraft,
@@ -184,6 +186,49 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
   await expect(owner.getByText('Choose a time in the future.')).toBeVisible()
   const visitor = await newVisitor(browser, baseURL)
   expect((await visitor.goto(url))?.status()).toBe(200)
+})
+
+test('nothing typed is lost while a job is reopened', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Second Chance')
+  await publishJob(page, 'Baker')
+  await expire(jobIdOf(page))
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await page.reload()
+  await ready(page)
+
+  // Reopening takes long, and then starts the form again without the date.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    await held
+    await route.continue()
+  })
+  const department = departmentField(page)
+  const description = page.getByRole('textbox', { name: 'Description' })
+  const places = [department, page.getByLabel('Location'), description]
+  const boxes = []
+  for (const place of places) boxes.push((await place.boundingBox())!)
+  await choose(page, 'Reopen job')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  // So until then, the form takes no text that would be gone after that.
+  for (const box of boxes) {
+    await page.mouse.click(box.x + 20, box.y + 20)
+    await page.keyboard.type('Bar')
+  }
+  await expect(page.locator('input[name=location]')).toHaveValue('')
+  await expect(page.locator('input[role=combobox]')).toHaveValue(
+    'No department',
+  )
+  await expect(page.locator('input[name=description]')).toHaveValue(
+    '<p>Join us</p>',
+  )
+  release()
+  await chooseDepartment(page, 'Bar')
+  await saveButton(page).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
 })
 
 test('the background job closes a job after its closing date', async ({
