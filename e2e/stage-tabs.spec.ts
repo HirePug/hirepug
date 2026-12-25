@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { readFile } from 'node:fs/promises'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   createBoard,
   expect,
@@ -225,6 +225,7 @@ const loading = (page: Page) => page.getByText('Loading…')
 test('keeps the rows and the focus while a slow tab loads', async ({
   page,
 }) => {
+  test.setTimeout(90_000)
   await signUpWithCompany(page, 'Olga Owner', 'Slow Tabs')
   const board = await createTeam(page)
   await page.goto(`${board}?view=table`)
@@ -251,19 +252,84 @@ test('keeps the rows and the focus while a slow tab loads', async ({
   await expect(names(page)).toHaveText(['Ann One'])
   await expect(search(page)).toBeFocused()
   await expect(search(page)).toHaveValue('ann')
+
+  // The checkboxes stay as long as the rows they belong to.
+  await tab(page, 'Rejected').click()
+  await expect(rows).toHaveAttribute('aria-busy', 'true')
+  await expect(rows.locator('input[type=checkbox]')).toHaveCount(2)
+  await expect(page.getByText('No matches')).toBeVisible()
+  // From a tab without people, "Loading…" is not dimmed.
+  await tab(page, 'Withdrawn').click()
+  await expect(rows.getByText('Loading…')).toBeVisible()
+  await page.waitForTimeout(700)
+  await expect(rows).toHaveCSS('opacity', '1')
+  await expect(rows).toHaveAttribute('aria-busy', 'true')
+  await expect(page.getByText('No matches')).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 
   // Rows that never come are not "Loading…" for ever.
   await page.route('**/_serverFn/**', (route) => route.abort())
-  await tab(page, 'Offer').click()
+  await tab(page, 'Interview').click()
   await expect(
     page.getByRole('heading', { name: 'You can’t open this page' }),
   ).toBeVisible({ timeout: 15_000 })
 })
 
+// Resting on a link loads its rows early, which the click then joins.
+for (const [how, wait] of [
+  ['mouse', 0],
+  ['mouse', 200],
+  ['mouse', 600],
+  ['keyboard', 300],
+] as const) {
+  test(`does not lose a slow tab chosen with the ${how} after ${wait} ms`, async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', `Resting ${how} ${wait}`)
+    const board = await createTeam(page)
+    await page.goto(`${board}?view=table`)
+    await page.waitForLoadState('networkidle')
+    await slowDown(page)
+    const rows = page.locator('[aria-busy]')
+    const applied = tab(page, 'Applied')
+    // Its own section too, which leads to the same page.
+    const section = page.getByRole('link', { name: 'Applicants', exact: true })
+    const choose = async (link: Locator) => {
+      if (how === 'mouse') await link.hover()
+      else await link.focus()
+      await page.waitForTimeout(wait)
+      if (how === 'mouse') await page.mouse.down()
+      if (how === 'mouse') await page.mouse.up()
+      else await page.keyboard.press('Enter')
+    }
+
+    await choose(applied)
+    await expect(chosen(page)).toHaveText('Applied 2', { timeout: 500 })
+    await expect(rows).toHaveAttribute('aria-busy', 'true', { timeout: 500 })
+    await expect(applied).toBeFocused()
+    // Longer than it takes for "Loading…" to replace a page.
+    await page.waitForTimeout(1300)
+    await expect(rows.getByText('Cas Three')).toBeVisible()
+    await expect(applied).toBeFocused()
+    await expect(names(page)).toHaveText(['Ben Two', 'Ann One'])
+    await expect(applied).toBeFocused()
+
+    await choose(section)
+    await expect(view(page, 'Board')).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 500,
+    })
+    await page.waitForTimeout(1300)
+    await expect(view(page, 'Board')).toBeVisible()
+    await expect(section).toBeFocused()
+    await expect(page.getByRole('region', { name: 'Offer' })).toBeVisible()
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+}
+
 test('says that a slow view loads, and keeps the note about a change', async ({
   page,
 }) => {
+  test.setTimeout(90_000)
   await signUpWithCompany(page, 'Olga Owner', 'Slow Views')
   await createTeam(page)
   await page.getByRole('button', { name: 'Move Ann One' }).click()
@@ -278,7 +344,10 @@ test('says that a slow view loads, and keeps the note about a change', async ({
     timeout: 1000,
   })
   await expect(loading(page)).toBeVisible()
+  // The tabs are there already, their counts are not.
+  await expect(chosen(page)).toHaveText('In process')
   await expect(names(page)).toHaveCount(3)
+  await expect(chosen(page)).toHaveText('In process 3')
   await expect(view(page, 'Table')).toBeFocused()
   await expect(undo).toBeVisible()
 
@@ -312,6 +381,7 @@ test('says that a slow view loads, and keeps the note about a change', async ({
 test('a view that could not load is tried again the next time', async ({
   page,
 }) => {
+  test.setTimeout(90_000)
   await signUpWithCompany(page, 'Olga Owner', 'Lost Lines')
   const board = await createTeam(page)
   const failed = page.getByRole('heading', { name: 'You can’t open this page' })

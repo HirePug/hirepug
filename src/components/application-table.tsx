@@ -476,7 +476,10 @@ export function ApplicationTable({
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   // Neither bulk action works on people who left the pipeline.
-  const bulk = tab !== 'rejected' && tab !== 'withdrawn'
+  // Not by the tab, which changes before the rows do.
+  const bulk = rows.every(
+    ({ status }) => status === 'active' || status === 'hired',
+  )
   // Only rows that are still on the page.
   const selected = bulk ? rows.filter((row) => picked.has(row.id)) : []
   const first = (page - 1) * PAGE_SIZE
@@ -513,7 +516,11 @@ export function ApplicationTable({
       <div
         inert={loading}
         aria-busy={loading}
-        className="flex flex-col gap-6 transition-opacity aria-busy:opacity-50 aria-busy:delay-300"
+        className={cn(
+          'flex flex-col gap-6 transition-opacity',
+          // Not "Loading…" itself, which would be hard to read.
+          rows.length > 0 && 'aria-busy:opacity-50 aria-busy:delay-300',
+        )}
       >
         {selected.length > 0 && (
           <BulkActions

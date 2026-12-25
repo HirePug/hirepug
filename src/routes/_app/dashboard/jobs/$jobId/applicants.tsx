@@ -71,12 +71,18 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
       })
       return
     }
-    if (view === 'board') {
-      await queryClient.ensureQueryData(pipelineQuery(jobId))
-    } else {
-      const { stages } = await queryClient.ensureQueryData(jobQuery(jobId))
-      await queryClient.ensureQueryData(tableQuery(jobId, stages, search))
+    const load = async () => {
+      if (view === 'board') {
+        await queryClient.ensureQueryData(pipelineQuery(jobId))
+      } else {
+        const { stages } = await queryClient.ensureQueryData(jobQuery(jobId))
+        await queryClient.ensureQueryData(tableQuery(jobId, stages, search))
+      }
     }
+    // Resting on a link only starts it. A click would wait for this loader too,
+    // also on the page itself. What fails is tried again after the click.
+    if (cause === 'preload') void load().catch(() => {})
+    else await load()
   },
   component: Applicants,
 })
@@ -315,10 +321,20 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
     throwOnError: (_, query) => query.state.data === undefined,
   })
   const tab = shownTab(search.tab, job.stages)
-  if (!result) return <LoadingPart />
+  const tabs = (
+    <StageTabs tab={tab} stages={job.stages} counts={result?.tabCounts} />
+  )
+  if (!result) {
+    return (
+      <>
+        {tabs}
+        <LoadingPart />
+      </>
+    )
+  }
   return (
     <>
-      <StageTabs tab={tab} stages={job.stages} counts={result.tabCounts} />
+      {tabs}
       <ApplicationTable
         filter={{ q: search.q, page: search.page, stage: '', status: '' }}
         tab={tab}
@@ -350,10 +366,13 @@ function StageTabs({
 }: {
   tab: string
   stages: { id: string; name: string }[]
+  /** Undefined until they are there. */
   counts?: Record<string, number>
 }) {
   const chosen = useRef<HTMLAnchorElement>(null)
   const router = useRouter()
+  // The counts make the tabs wider.
+  const counted = counts !== undefined
   useEffect(() => {
     // Only the row scrolls. scrollIntoView would also move the page.
     const show = () => {
@@ -370,7 +389,7 @@ function StageTabs({
     show()
     // Going back, the router first puts the row where it was.
     return router.subscribe('onRendered', show)
-  }, [tab, router])
+  }, [tab, counted, router])
   return (
     <Tabs label="Candidates by stage">
       {[
@@ -394,7 +413,8 @@ function StageTabs({
             id === tab && tabLink.activeProps.className,
           )}
         >
-          {name} <span>{(counts?.[id] ?? 0).toLocaleString('en-US')}</span>
+          {name}{' '}
+          {counts && <span>{(counts[id] ?? 0).toLocaleString('en-US')}</span>}
         </Link>
       ))}
     </Tabs>
