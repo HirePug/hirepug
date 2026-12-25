@@ -439,7 +439,10 @@ export function StageList({
             onUndo={async () => {
               const id = movedStage.current
               await changes.undo()
-              if (id) void focusOn(`${rowOf(id)} [data-rename]`)
+              // Unless a name is being typed by now.
+              if (id && !document.activeElement?.matches('input')) {
+                void focusOn(`${rowOf(id)} [data-rename]`)
+              }
             }}
             className="mt-4"
           />

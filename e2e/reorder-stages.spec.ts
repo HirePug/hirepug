@@ -215,6 +215,32 @@ test('a stage is moved with the keyboard alone', async ({ page }) => {
   await expect(page.getByTitle('Drag to reorder')).toHaveCount(0)
 })
 
+test('Undo leaves the focus in a name that is being typed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Slow Undo')
+  await createDraft(page, 'Gardener', 'Plants')
+  await openStages(page, page.url().replace(/[a-z]+$/, 'stages'))
+  await button(page, 'Move Offer up').click()
+  await expect(note(page)).toContainText('Offer moved up.')
+
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await page.route('**/*', async (route) => {
+    if (route.request().method() === 'POST') await promise
+    await route.continue()
+  })
+  await button(page, 'Undo').click()
+  await button(page, 'Rename Screening').click()
+  const name = page.getByLabel('Stage name')
+  await expect(name).toBeFocused()
+  resolve()
+  await expectStages(page, ['Applied', 'Interview', 'Offer', 'Hired'])
+  await expect(button(page, 'Delete Interview')).toBeEnabled()
+  // Later than the focus would move.
+  await page.waitForTimeout(300)
+  await expect(name).toBeFocused()
+})
+
 test('a refused order goes back to the saved one', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Two Orders')
   await createDraft(page, 'Gardener', 'Plants')
