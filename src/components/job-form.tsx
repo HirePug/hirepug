@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useBlocker } from '@tanstack/react-router'
+import { useBlocker, useHydrated } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import {
   Field,
@@ -10,13 +10,18 @@ import {
 import { Section } from '#/components/page.tsx'
 import { RichTextField } from '#/components/rich-text-editor.tsx'
 import { Segmented } from '#/components/segmented.tsx'
+import { TimeZoneField } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { jobSuggestionsQuery } from '#/lib/functions/job-suggestions.ts'
 import {
+  canCloseAt,
+  closingDateInPast,
+  closingMoment,
   employmentTypes,
   jobSchema,
   jobVisibilities,
   keysOf,
+  noClosingDate,
   salaryPeriods,
   workplaceTypes,
 } from '#/lib/jobs.ts'
@@ -35,6 +40,7 @@ export const newJob: JobInput = {
   salaryCurrency: 'USD',
   salaryPeriod: 'year',
   visibility: 'public',
+  ...noClosingDate,
 }
 
 const visibilityHints = {
@@ -123,15 +129,44 @@ function Form({
   }
   // After React has put the change into the fields.
   const check = () =>
-    setTimeout(() => setDirty(serialize(formRef.current) !== saved.current))
+    setTimeout(() => {
+      setDirty(serialize(formRef.current) !== saved.current)
+      if (dirty.current) {
+        setJustSaved(false)
+      } else {
+        // Back to what was saved, so nothing is left to fix.
+        setTried(false)
+        setErrors({})
+      }
+    })
   const changed = () => {
     setJustSaved(false)
     setTried(false)
     check()
   }
+  // Browsers report a half-typed or impossible date as empty, which would
+  // remove the closing date. Every FormData of this form passes here.
+  const dateRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const element = formRef.current
+    const markBadDate = ({ formData }: FormDataEvent) => {
+      if (dateRef.current?.validity.badInput) {
+        formData.set('closingDate', 'incomplete')
+      }
+    }
+    element?.addEventListener('formdata', markBadDate)
+    return () => element?.removeEventListener('formdata', markBadDate)
+  }, [])
+  // Once more after hydration, which fills in the viewer's time zone.
+  const hydrated = useHydrated()
   useEffect(() => {
     saved.current = serialize(formRef.current)
-  }, [])
+  }, [hydrated])
+  // Like `saved`: what the form started from, not what a colleague saved since.
+  const savedClosing = useRef(closingMoment(job))
+  // A default that changes also changes a field nobody touched. Removing the
+  // date resets the stored time, which would then look like an unsaved change.
+  const [closing] = useState(job)
 
   useBlocker({
     shouldBlockFn: () =>
@@ -139,14 +174,18 @@ function Form({
       !window.confirm('You have unsaved changes. Leave without saving?'),
     enableBeforeUnload: () => dirty.current,
   })
-  const { form, errors, formError, pending } = useForm(
-    jobSchema,
+  const { form, errors, setErrors, formError, pending } = useForm(
+    jobSchema.refine(
+      (data) => canCloseAt(closingMoment(data), savedClosing.current),
+      { path: ['closingTime'], error: closingDateInPast },
+    ),
     async (data) => {
       const before = saved.current
       saved.current = serialize(formRef.current)
       setDirty(false)
       try {
         await onSubmit(data)
+        savedClosing.current = closingMoment(data)
         setJustSaved(true)
       } catch (error) {
         saved.current = before
@@ -167,6 +206,8 @@ function Form({
   const live = salaryNote(from, to, currency, salaryPeriods[period])
   const salaryError =
     errors.salaryMin ?? errors.salaryMax ?? errors.salaryCurrency
+  const closingError =
+    errors.closingDate ?? errors.closingTime ?? errors.closingTimeZone
   const pay =
     tried && salaryError && !live.problem
       ? { text: salaryError, problem: true }
@@ -177,23 +218,25 @@ function Form({
       ? 'Add a job title before you save.'
       : tried && (salaryError || live.problem)
         ? 'Fix the salary before you save.'
-        : formError
-          ? formError
-          : justSaved
-            ? open
-              ? visibility === 'unlisted'
-                ? 'Saved. Only people with the link can find this job.'
-                : 'Saved. Your careers page is up to date.'
-              : 'Saved.'
-            : isDirty
+        : tried && closingError
+          ? 'Fix the closing date before you save.'
+          : formError
+            ? formError
+            : justSaved
               ? open
-                ? "You have unsaved changes. This job is open, so they'll go live when you save."
-                : 'You have unsaved changes.'
-              : open
-                ? 'This job is open, so changes go live as soon as you save.'
-                : status === 'draft' || !status
-                  ? 'Nobody sees this job until you publish it.'
-                  : 'This job is not on your careers page, so only your team sees it.'
+                ? visibility === 'unlisted'
+                  ? 'Saved. Only people with the link can find this job.'
+                  : 'Saved. Your careers page is up to date.'
+                : 'Saved.'
+              : isDirty
+                ? open
+                  ? "You have unsaved changes. This job is open, so they'll go live when you save."
+                  : 'You have unsaved changes.'
+                : open
+                  ? 'This job is open, so changes go live as soon as you save.'
+                  : status === 'draft' || !status
+                    ? 'Nobody sees this job until you publish it.'
+                    : 'This job is not on your careers page, so only your team sees it.'
   const problem = Boolean(formError) || (tried && note.startsWith('Fix'))
 
   return (
@@ -400,6 +443,42 @@ function Form({
             </label>
           ))}
         </fieldset>
+      </Section>
+      <Section
+        title="Closing date"
+        description="Optional. The job closes by itself at this time. The people already in the running stay where they are."
+      >
+        <div className="flex flex-wrap gap-5">
+          <div className="min-w-0 flex-[1_1_160px]">
+            <Field
+              label="Date"
+              name="closingDate"
+              type="date"
+              ref={dateRef}
+              // Typing part of a date is no change event.
+              onKeyUp={check}
+              defaultValue={closing.closingDate}
+              error={errors.closingDate}
+            />
+          </div>
+          {/* Narrower, a phone cuts off "09:00 PM". */}
+          <div className="min-w-0 flex-[1_1_160px]">
+            <Field
+              label="Time"
+              name="closingTime"
+              type="time"
+              defaultValue={closing.closingTime}
+              error={errors.closingTime}
+            />
+          </div>
+          <div className="min-w-0 flex-[1_1_240px]">
+            <TimeZoneField
+              name="closingTimeZone"
+              timeZone={closing.closingTimeZone}
+              error={errors.closingTimeZone}
+            />
+          </div>
+        </div>
       </Section>
       <div className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5">
         <p

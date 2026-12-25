@@ -211,6 +211,10 @@ export const job = pgTable(
       .notNull()
       .default('public'),
     publishedAt: timestamp({ withTimezone: true }),
+    // When the job closes by itself, and the zone that was entered in. Both or
+    // neither.
+    closesAt: timestamp({ withTimezone: true }),
+    closesAtTimeZone: text(),
     createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     resumeField: fieldSetting().default('required'),
     phoneField: fieldSetting().default('optional'),

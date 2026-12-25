@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  fromZonedTime,
+  interviewSchema,
+  toZonedTime,
+} from '#/lib/interviews.ts'
 
 // Choices and form rules for jobs, shared by the browser and the server.
 
@@ -103,6 +108,21 @@ export const jobSchema = z
       ),
     salaryPeriod: z.enum(keysOf(salaryPeriods)),
     visibility: z.enum(keysOf(jobVisibilities)),
+    // Without a date, the job has no closing date, whatever the other two say.
+    closingDate: z.union(
+      [
+        z.literal(''),
+        // Both abort, so that the rules below never see such a date.
+        z.iso.date({ abort: true }).refine(
+          // Year 10000, in some zone, is more than the database reads.
+          (date) => date < '9999',
+          { abort: true },
+        ),
+      ],
+      'Choose a date.',
+    ),
+    closingTime: z.string(),
+    closingTimeZone: z.string(),
   })
   .refine(
     ({ salaryMin, salaryMax }) =>
@@ -112,8 +132,57 @@ export const jobSchema = z
       error: 'The maximum must not be lower than the minimum.',
     },
   )
+  // These abort, because `closingMoment` needs a real time and zone.
+  .refine(
+    ({ closingDate, closingTime }) =>
+      !closingDate || interviewSchema.shape.time.safeParse(closingTime).success,
+    { path: ['closingTime'], error: 'Choose a time.', abort: true },
+  )
+  .refine(
+    ({ closingDate, closingTimeZone }) =>
+      !closingDate ||
+      interviewSchema.shape.timeZone.safeParse(closingTimeZone).success,
+    { path: ['closingTimeZone'], error: 'Choose a time zone.', abort: true },
+  )
 
 export type JobInput = z.output<typeof jobSchema>
+type ClosingFields = Pick<
+  JobInput,
+  'closingDate' | 'closingTime' | 'closingTimeZone'
+>
+
+/** The form shows the viewer's own zone instead of the empty one. */
+export const noClosingDate: ClosingFields = {
+  closingDate: '',
+  closingTime: '23:59',
+  closingTimeZone: '',
+}
+
+/** A stored closing date as the form's fields, in the zone it was entered in. */
+export const closingFields = (job: {
+  closesAt: Date | null
+  closesAtTimeZone: string | null
+}): ClosingFields => {
+  if (!job.closesAt || !job.closesAtTimeZone) return noClosingDate
+  const { date, time } = toZonedTime(job.closesAt, job.closesAtTimeZone)
+  return {
+    closingDate: date,
+    closingTime: time,
+    closingTimeZone: job.closesAtTimeZone,
+  }
+}
+
+/** The moment that the form's fields stand for. */
+export const closingMoment = (job: ClosingFields) =>
+  job.closingDate
+    ? fromZonedTime(job.closingDate, job.closingTime, job.closingTimeZone)
+    : null
+
+export const closingDateInPast = 'Choose a time in the future.'
+
+/** A closing date that has passed is fine only if it was already saved. */
+export const canCloseAt = (at: Date | null, saved: Date | null) =>
+  !at || at.getTime() === saved?.getTime() || at > new Date()
 
 export const formFields = {
   resumeField: 'Resume',

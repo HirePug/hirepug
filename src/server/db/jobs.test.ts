@@ -4,11 +4,13 @@ import { newJob } from '#/components/job-form.tsx'
 import type { JobInput } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listJobSuggestions } from '#/server/db/job-suggestions.ts'
+import { changeApplications } from '#/server/db/applications.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
   application,
   candidate,
+  emailMessage,
   job,
   organization,
   user,
@@ -302,6 +304,170 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     { label: 'Pick', options: ['a', 'b'], required: true },
   ])
   expect((await jobs.findJob(orgA, jobId))?.status).toBe('open')
+})
+
+describe('the closing date', () => {
+  const later: JobInput = {
+    ...input,
+    closingDate: '2099-01-31',
+    closingTime: '23:59',
+    closingTimeZone: 'Asia/Kolkata',
+  }
+  const none = { closesAt: null, closesAtTimeZone: null }
+  const past = new Date('2020-01-01T10:00Z')
+  const passed: JobInput = {
+    ...input,
+    closingDate: '2020-01-01',
+    closingTime: '10:00',
+    closingTimeZone: 'UTC',
+  }
+  const find = async (jobId: string, orgId = orgA) =>
+    (await jobs.findJob(orgId, jobId))!
+
+  /** Sets a closing date in the past, as if time went by. */
+  const expire = (jobId: string) =>
+    getDb()
+      .update(job)
+      .set({ closesAt: past, closesAtTimeZone: 'UTC' })
+      .where(eq(job.id, jobId))
+
+  async function create(
+    actions: Parameters<typeof jobs.changeJobStatus>[2][],
+    expired = true,
+    orgId = orgA,
+  ) {
+    const jobId = await jobs.createJob(orgId, userId, input)
+    for (const action of actions) {
+      await jobs.changeJobStatus(orgId, jobId, action)
+    }
+    if (expired) await expire(jobId)
+    return jobId
+  }
+
+  it('is saved, changed and removed, and must be in the future', async () => {
+    expect(await find(await create([], false))).toMatchObject(none)
+    const jobId = await jobs.createJob(orgA, userId, later)
+    expect(await find(jobId)).toMatchObject({
+      closesAt: new Date('2099-01-31T18:29Z'),
+      closesAtTimeZone: 'Asia/Kolkata',
+    })
+    const future = 'Choose a time in the future.'
+    await expect(jobs.createJob(orgA, userId, passed)).rejects.toThrow(future)
+    await expect(jobs.updateJob(orgA, jobId, passed, later)).rejects.toThrow(
+      future,
+    )
+    // Someone who opened the job before it had a date.
+    await expect(
+      jobs.updateJob(orgA, jobId, { ...input, title: 'Late' }, input),
+    ).rejects.toThrow('Someone else changed')
+    await jobs.updateJob(orgA, jobId, { ...later, title: 'New' }, later)
+    await jobs.updateJob(orgA, jobId, input, { ...later, title: 'New' })
+    expect(await find(jobId)).toMatchObject(none)
+  })
+
+  it('may stay in the past while other details change', async () => {
+    const jobId = await create(['publish', 'close'])
+    await jobs.updateJob(orgA, jobId, { ...passed, title: 'New' }, passed)
+    expect(await find(jobId)).toMatchObject({ title: 'New', closesAt: past })
+    await expect(
+      jobs.updateJob(
+        orgA,
+        jobId,
+        { ...passed, closingTime: '11:00' },
+        { ...passed, title: 'New' },
+      ),
+    ).rejects.toThrow('Choose a time in the future.')
+  })
+
+  it('closes open jobs of every organization once it has passed', async () => {
+    const due = [
+      await create(['publish']),
+      await create(['publish'], true, orgB),
+    ]
+    const others = [
+      await create(['publish'], false),
+      await create([]),
+      await create(['publish', 'close']),
+      await create(['publish', 'archive']),
+    ]
+    const future = await create(['publish'], false)
+    await jobs.updateJob(orgA, future, later, input)
+    const before = await Promise.all([...others, future].map((id) => find(id)))
+
+    await jobs.closeExpiredJobs()
+    expect(await find(due[0]!)).toMatchObject({
+      status: 'closed',
+      closesAt: past,
+    })
+    expect((await find(due[1]!, orgB)).status).toBe('closed')
+    // What the public page and the application form look up.
+    expect(await jobs.findOpenJob(due[0]!)).toBeUndefined()
+    const rows = () => getDb().select().from(job).orderBy(job.id)
+    const after = await rows()
+    await jobs.closeExpiredJobs()
+    expect(await rows()).toEqual(after)
+    expect(
+      await Promise.all([...others, future].map((id) => find(id))),
+    ).toEqual(before)
+  })
+
+  it('leaves a job open whose date moves while the job is being closed', async () => {
+    const jobId = await create(['publish'])
+    let closing: Promise<void> | undefined
+    await getDb().transaction(async (tx) => {
+      await tx.update(job).set(none).where(eq(job.id, jobId))
+      closing = jobs.closeExpiredJobs()
+      // Long enough for it to reach the row, which is locked here.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    await closing
+    expect((await find(jobId)).status).toBe('open')
+  })
+
+  it('leaves the applications alone, and the team can go on', async () => {
+    const jobId = await create(['publish'])
+    const [applied, screening] = await jobs.listStages(orgA, jobId)
+    await apply(orgA, jobId, applied!.id)
+    const read = () => getDb().select().from(application)
+    const before = await read()
+    await jobs.closeExpiredJobs()
+    expect(await read()).toEqual(before)
+    expect(await getDb().select().from(emailMessage)).toEqual([])
+    await changeApplications(orgA, userId, [before[0]!.id], {
+      action: 'move',
+      stageId: screening!.id,
+    })
+    expect((await read())[0]?.stageId).toBe(screening!.id)
+  })
+
+  it('is removed by reopening after it, and kept before it', async () => {
+    for (const action of ['close', 'archive'] as const) {
+      const jobId = await create(['publish', action])
+      expect(await jobs.changeJobStatus(orgA, jobId, 'reopen')).toBe(true)
+      await jobs.closeExpiredJobs()
+      expect(await find(jobId)).toMatchObject({ status: 'open', ...none })
+    }
+    const jobId = await jobs.createJob(orgA, userId, later)
+    await jobs.changeJobStatus(orgA, jobId, 'publish')
+    await jobs.changeJobStatus(orgA, jobId, 'close')
+    expect(await jobs.changeJobStatus(orgA, jobId, 'reopen')).toBe(false)
+    expect((await find(jobId)).closesAt).not.toBeNull()
+  })
+
+  it('stops a draft from being published once it has passed', async () => {
+    const jobId = await create([])
+    await expect(jobs.changeJobStatus(orgA, jobId, 'publish')).rejects.toThrow(
+      'The closing date has passed. Change or remove it before you publish this job.',
+    )
+    await jobs.changeJobStatus(orgA, jobId, 'archive')
+    await jobs.changeJobStatus(orgA, jobId, 'reopen')
+    expect(await find(jobId)).toMatchObject({ status: 'draft', closesAt: past })
+  })
+
+  it('is not copied to a duplicate', async () => {
+    const copyId = await jobs.duplicateJob(orgA, userId, await create([]))
+    expect(await find(copyId)).toMatchObject(none)
+  })
 })
 
 describe('stages', () => {

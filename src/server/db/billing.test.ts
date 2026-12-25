@@ -200,6 +200,27 @@ describe('the open-job limit', () => {
     ).rejects.toThrow(/allows 3 open jobs/)
   })
 
+  it('gives back the place of a job that closed by itself', async () => {
+    await publishJobs(3, 3)
+    const [first] = await getDb().select().from(job).limit(1)
+    const closesAt = new Date(Date.now() - 1000)
+    await getDb()
+      .update(job)
+      .set({ closesAt, closesAtTimeZone: 'UTC' })
+      .where(eq(job.id, first!.id))
+    await jobs.closeExpiredJobs()
+    expect(await countOpenJobs(orgId)).toBe(2)
+    await publishJobs(1, 3)
+    // A refused reopening leaves the date alone.
+    await expect(
+      jobs.changeJobStatus(orgId, first!.id, 'reopen', 3),
+    ).rejects.toThrow(jobs.OpenJobLimitError)
+    expect(await jobs.findJob(orgId, first!.id)).toMatchObject({
+      status: 'closed',
+      closesAt,
+    })
+  })
+
   it('counts unlisted jobs too', async () => {
     await publishJobs(2, 3)
     const publishUnlisted = async () => {

@@ -8,6 +8,7 @@ import { UnsavedContext } from '#/components/job-form.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import { PageTitle, Tabs, tabLink } from '#/components/page.tsx'
 import { ShareJobDialog } from '#/components/share-job-dialog.tsx'
+import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -51,8 +52,13 @@ function JobLayout() {
   const [sharing, setSharing] = useState<string>()
   const viewLink = useRef<HTMLAnchorElement>(null)
   const [adding, setAdding] = useState(false)
+  const [formVersion, setFormVersion] = useState(0)
   const onApplicants = useMatch({
     from: '/_app/dashboard/jobs/$jobId/applicants',
+    shouldThrow: false,
+  })
+  const onDetails = useMatch({
+    from: '/_app/dashboard/jobs/$jobId/details',
     shouldThrow: false,
   })
   const run = async (...args: Parameters<typeof runAction>) => {
@@ -88,6 +94,11 @@ function JobLayout() {
               <Badge>{jobStatuses[job.status]}</Badge>
               {job.visibility === 'unlisted' && (
                 <Badge variant="secondary">{jobVisibilities.unlisted}</Badge>
+              )}
+              {job.status === 'open' && job.closesAt && (
+                <span>
+                  Closes <LocalTime at={job.closesAt} />
+                </span>
               )}
               {where && <span>{where}</span>}
             </div>
@@ -132,7 +143,12 @@ function JobLayout() {
                           changeJobStatus({
                             data: { jobId, action: 'reopen' },
                           }),
-                        jobActions.reopen.done,
+                        (removed) => {
+                          if (!removed) return jobActions.reopen.done
+                          // The details form still has the old date.
+                          setFormVersion((version) => version + 1)
+                          return 'Job reopened. Its closing date has passed, so it was removed.'
+                        },
                       )
                     }
                   >
@@ -210,7 +226,7 @@ function JobLayout() {
           Application form
         </Link>
       </Tabs>
-      <Outlet />
+      <Outlet key={onDetails ? formVersion : 0} />
       <JobStatusDialog
         open={asking}
         jobId={jobId}

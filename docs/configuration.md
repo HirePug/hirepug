@@ -30,7 +30,7 @@ HirePug is configured with environment variables. The app checks them when it st
 
 The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
 
-If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
+If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run: no email is sent, and jobs stay open after their closing date. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
 
 ## Careers pages on their own hostname
 

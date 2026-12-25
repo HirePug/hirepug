@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { formatSalary, jobSchema, questionSchema } from './jobs.ts'
+import {
+  closingFields,
+  closingMoment,
+  formatSalary,
+  jobSchema,
+  questionSchema,
+} from './jobs.ts'
 
 const form = {
   title: ' Engineer ',
@@ -13,6 +19,9 @@ const form = {
   salaryCurrency: 'eur',
   salaryPeriod: 'year',
   visibility: 'public',
+  closingDate: '',
+  closingTime: '23:59',
+  closingTimeZone: 'UTC',
 }
 const errorOn = (input: object) =>
   jobSchema.safeParse({ ...form, ...input }).error?.issues[0]?.path[0]
@@ -42,6 +51,43 @@ describe('jobSchema', () => {
     expect(errorOn({ salaryMin: '-1' })).toBe('salaryMin')
     expect(errorOn({ salaryCurrency: 'EURO' })).toBe('salaryCurrency')
   })
+
+  it('checks the closing date, but only if there is one', () => {
+    const closingDate = '2027-01-31'
+    expect(errorOn({ closingDate })).toBeUndefined()
+    for (const wrong of ['2027-02-30', '9999-12-31', 'incomplete']) {
+      const { error } = jobSchema.safeParse({ ...form, closingDate: wrong })
+      expect(error?.issues, wrong).toMatchObject([
+        { path: ['closingDate'], message: 'Choose a date.' },
+      ])
+    }
+    expect(errorOn({ closingDate, closingTime: '' })).toBe('closingTime')
+    expect(errorOn({ closingDate, closingTimeZone: 'Mars/Base' })).toBe(
+      'closingTimeZone',
+    )
+    expect(errorOn({ closingTime: '', closingTimeZone: '' })).toBeUndefined()
+    // A later rule never sees a time that cannot be read.
+    const later = jobSchema.refine((job) => closingMoment(job) !== null)
+    expect(
+      later
+        .safeParse({ ...form, closingDate, closingTime: '' })
+        .error?.issues.map((issue) => issue.message),
+    ).toEqual(['Choose a time.'])
+  })
+})
+
+it.each([
+  ['2027-01-31', '23:59', 'Asia/Kolkata', '2027-01-31T18:29'],
+  ['2027-07-01', '23:59', 'Europe/Berlin', '2027-07-01T21:59'],
+])('a job closing on %s at %s in %s', (date, time, zone, utc) => {
+  const fields = {
+    closingDate: date,
+    closingTime: time,
+    closingTimeZone: zone,
+  }
+  const closesAt = closingMoment(fields)
+  expect(closesAt?.toISOString()).toBe(`${utc}:00.000Z`)
+  expect(closingFields({ closesAt, closesAtTimeZone: zone })).toEqual(fields)
 })
 
 it('questionSchema reads options line by line and drops them for other types', () => {

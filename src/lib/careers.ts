@@ -99,7 +99,10 @@ const employmentCodes = {
 
 /** Structured data for job search, see https://schema.org/JobPosting. */
 export function jobPosting(
-  job: Omit<JobInput, 'department'> & { id: string; publishedAt: Date },
+  job: Omit<
+    JobInput,
+    'department' | 'closingDate' | 'closingTime' | 'closingTimeZone'
+  > & { id: string; publishedAt: Date; closesAt: Date | null },
   organization: {
     name: string
     website: string | null
@@ -119,6 +122,7 @@ export function jobPosting(
       value: job.id,
     },
     datePosted: job.publishedAt.toISOString(),
+    ...(job.closesAt && { validThrough: job.closesAt.toISOString() }),
     employmentType: employmentCodes[job.employmentType],
     directApply: true,
     hiringOrganization: {

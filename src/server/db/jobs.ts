@@ -1,7 +1,13 @@
-import { and, asc, count, desc, eq, gte, like, or, sql } from 'drizzle-orm'
+import { isDeepStrictEqual } from 'node:util'
+import { and, asc, count, desc, eq, gte, like, lte, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
-import { jobActions } from '#/lib/jobs.ts'
+import {
+  canCloseAt,
+  closingDateInPast,
+  closingMoment,
+  jobActions,
+} from '#/lib/jobs.ts'
 import type {
   JobAction,
   JobInput,
@@ -103,11 +109,28 @@ export async function findJob(orgId: string, jobId: string) {
   return row
 }
 
-export function createJob(orgId: string, userId: string, input: JobInput) {
+/** The form's fields as columns. */
+function toColumns(input: JobInput) {
+  const { closingDate, closingTime, closingTimeZone, ...columns } = input
+  const closesAt = closingMoment(input)
+  return {
+    ...columns,
+    closesAt,
+    closesAtTimeZone: closesAt && closingTimeZone,
+  }
+}
+
+export async function createJob(
+  orgId: string,
+  userId: string,
+  input: JobInput,
+) {
+  const columns = toColumns(input)
+  if (!canCloseAt(columns.closesAt, null)) throw new Error(closingDateInPast)
   return getDb().transaction(async (tx) => {
     const [row] = await tx
       .insert(job)
-      .values({ ...input, organizationId: orgId, createdBy: userId })
+      .values({ ...columns, organizationId: orgId, createdBy: userId })
       .returning({ id: job.id })
     const jobId = row!.id
     await tx.insert(stage).values(
@@ -134,8 +157,11 @@ export function updateJob(
 ) {
   return getDb().transaction(async (tx) => {
     const current = await lockJob(tx, orgId, jobId)
-    const fields = Object.keys(original) as (keyof JobInput)[]
-    if (fields.some((field) => current[field] !== original[field])) {
+    const before = toColumns(original)
+    const fields = Object.keys(before) as (keyof typeof before)[]
+    if (
+      fields.some((field) => !isDeepStrictEqual(current[field], before[field]))
+    ) {
       throw new Error(
         'Someone else changed this job after you opened it. Copy your changes, then reload the page.',
       )
@@ -143,7 +169,11 @@ export function updateJob(
     if (current.status === 'open' && !input.description) {
       throw new Error('A published job needs a description.')
     }
-    await tx.update(job).set(input).where(eq(job.id, jobId))
+    const columns = toColumns(input)
+    if (!canCloseAt(columns.closesAt, current.closesAt)) {
+      throw new Error(closingDateInPast)
+    }
+    await tx.update(job).set(columns).where(eq(job.id, jobId))
   })
 }
 
@@ -175,6 +205,8 @@ export function duplicateJob(orgId: string, userId: string, jobId: string) {
         slug: null,
         status: 'draft',
         publishedAt: null,
+        closesAt: null,
+        closesAtTimeZone: null,
         createdBy: userId,
       })
       .returning({ id: job.id })
@@ -200,13 +232,16 @@ export function duplicateJob(orgId: string, userId: string, jobId: string) {
 /** Publishing a job past the plan's open jobs. */
 export class OpenJobLimitError extends Error {}
 
-/** `openJobLimit` comes from the plan, see db/billing.ts. Null: no limit. */
+/**
+ * `openJobLimit` comes from the plan, see db/billing.ts. Null: no limit.
+ * Returns whether reopening removed a closing date that has passed.
+ */
 export function changeJobStatus(
   orgId: string,
   jobId: string,
   action: JobAction,
   openJobLimit: number | null = null,
-) {
+): Promise<boolean> {
   return getDb().transaction(async (tx) => {
     // One status change at a time per organization, so two jobs published
     // together cannot pick the same address.
@@ -224,12 +259,19 @@ export function changeJobStatus(
     if (action === 'close' || action === 'archive') {
       const status = action === 'close' ? 'closed' : 'archived'
       await tx.update(job).set({ status }).where(eq(job.id, jobId))
-      return
+      return false
     }
     // An archived draft was never public, so it goes back to being a draft.
     if (action === 'reopen' && !current.publishedAt) {
       await tx.update(job).set({ status: 'draft' }).where(eq(job.id, jobId))
-      return
+      return false
+    }
+    const closingDatePassed =
+      current.closesAt !== null && current.closesAt <= new Date()
+    if (action === 'publish' && closingDatePassed) {
+      throw new Error(
+        'The closing date has passed. Change or remove it before you publish this job.',
+      )
     }
     if (!current.description) {
       throw new Error('Write a description before publishing this job.')
@@ -249,9 +291,20 @@ export function changeJobStatus(
         status: 'open',
         slug: current.slug ?? (await freeSlug(tx, orgId, current.title)),
         publishedAt: current.publishedAt ?? new Date(),
+        // Or the job would close again at once.
+        ...(closingDatePassed && { closesAt: null, closesAtTimeZone: null }),
       })
       .where(eq(job.id, jobId))
+    return closingDatePassed
   })
+}
+
+/** Closes the open jobs of all organizations whose closing date has passed. */
+export async function closeExpiredJobs(): Promise<void> {
+  await getDb()
+    .update(job)
+    .set({ status: 'closed' })
+    .where(and(eq(job.status, 'open'), lte(job.closesAt, new Date())))
 }
 
 async function freeSlug(tx: Tx, orgId: string, title: string) {
