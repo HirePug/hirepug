@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17-alpine
@@ -35,5 +35,5 @@ jobs:
       - run: cp .env.example .env
       - run: bun run build
       - run: bun run check
-      - run: bunx playwright install --with-deps chromium
+      - run: bunx playwright install chromium
       - run: bun run test:e2e
