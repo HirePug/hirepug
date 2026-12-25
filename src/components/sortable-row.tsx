@@ -110,6 +110,8 @@ type Drag = {
   offset: number
   /** The place it would get among the other rows. */
   to: number
+  /** Where the pointer was. */
+  y?: number
 }
 
 /**
@@ -125,6 +127,8 @@ export function useRowDrag(
   // The new order, until the saved one arrives.
   const [dropped, setDropped] = useState<string[]>()
   const rows = useRef(new Map<string, HTMLElement>())
+  // Not `drag`: a quick release comes before the last move is drawn.
+  const latest = useRef<Drag>(undefined)
   const order = dropped ?? ids
   const from = drag ? order.indexOf(drag.id) : -1
 
@@ -148,12 +152,14 @@ export function useRowDrag(
     }
     // Measured again, because the list may have scrolled.
     const place = row.getBoundingClientRect().top - drag.offset
-    return { ...drag, offset: top - place, to }
+    return { ...drag, offset: top - place, to, y: event.clientY }
   }
 
   async function drop(event: PointerEvent) {
-    // Not `drag`: a quick release comes before the last move is drawn.
-    const last = follow(event)
+    // The last move may have scrolled the list under the pointer. The row still
+    // lands where the line was.
+    const last =
+      latest.current?.y === event.clientY ? latest.current : follow(event)
     setDrag(undefined)
     if (!last || last.to === from) return
     const next = order.filter((id) => id !== last.id)
@@ -175,6 +181,7 @@ export function useRowDrag(
 
   return {
     order,
+    dragging: drag !== undefined,
     /** Props for the row. */
     row: (id: string) => ({
       ref: (element: HTMLElement | null) => {
@@ -196,9 +203,13 @@ export function useRowDrag(
         event.preventDefault()
         event.currentTarget.setPointerCapture(event.pointerId)
         const grabbed = event.clientY - row.getBoundingClientRect().top
+        latest.current = undefined
         setDrag({ id, grabbed, offset: 0, to: order.indexOf(id) })
       },
-      onPointerMove: (event: PointerEvent) => setDrag(follow(event)),
+      onPointerMove: (event: PointerEvent) => {
+        latest.current = follow(event)
+        setDrag(latest.current)
+      },
       onPointerUp: (event: PointerEvent) => void drop(event),
       onPointerCancel: () => setDrag(undefined),
     }),

@@ -294,6 +294,64 @@ test('the note stays in sight, and never covers the focus', async ({
   await expect(undo).toBeInViewport({ ratio: 1 })
 })
 
+test('a quick drag near the bottom of the screen lands where it was let go', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await signUpWithCompany(page, 'Owner', 'Quick Hands')
+  await createDraft(page, 'Gardener', 'Plants')
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  await addStages(jobId, ['Call'])
+  await openStages(page, `/dashboard/jobs/${jobId}/stages`)
+  const scrolled = () => page.evaluate(() => window.scrollY)
+  /** Puts the bottom of the row this far above the bottom of the screen. */
+  const place = (name: string, above: number) =>
+    row(page, name).evaluate(
+      (element, distance) =>
+        window.scrollBy(
+          0,
+          element.getBoundingClientRect().bottom + distance - innerHeight,
+        ),
+      above,
+    )
+  const quick = async (name: string, to: string) => {
+    const from = await middle(handle(page, name))
+    const end = await middle(row(page, to))
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x, end.y + 20, { steps: 2 })
+    await page.mouse.up()
+  }
+
+  // With and without the note of the move before, the page stays still.
+  for (const [name, to, order] of [
+    ['Screening', 'Offer', ['Interview', 'Offer', 'Screening', 'Call']],
+    ['Interview', 'Screening', ['Offer', 'Screening', 'Interview', 'Call']],
+  ] as const) {
+    await place('Call', 10)
+    const before = await scrolled()
+    await quick(name, to)
+    await expect(note(page)).toContainText(`${name} moved down.`)
+    await expectStages(page, ['Applied', ...order, 'Hired'])
+    expect(await scrolled()).toBe(before)
+  }
+
+  // The row after the place is half below the screen, and scrolls into sight.
+  await place('Interview', -80)
+  const before = await scrolled()
+  await quick('Offer', 'Screening')
+  await expect(note(page)).toContainText('Offer moved down.')
+  expect(await scrolled()).toBeGreaterThan(before)
+  await expectStages(page, [
+    'Applied',
+    'Screening',
+    'Offer',
+    'Interview',
+    'Call',
+    'Hired',
+  ])
+})
+
 test('a refused order goes back to the saved one', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Two Orders')
   await createDraft(page, 'Gardener', 'Plants')
@@ -330,7 +388,7 @@ test('Edit on a column opens the stage in the list', async ({ page }) => {
     expect(x + width).toBeLessThanOrEqual(box.x + box.width)
   }
 
-  // The whole ring around a link with the focus is inside the board.
+  // The ring is drawn inside the link: the board cuts off what is outside.
   const edit = column.getByRole('link')
   await edit.focus()
   await page.keyboard.press('Shift+Tab')

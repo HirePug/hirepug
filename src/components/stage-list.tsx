@@ -93,6 +93,9 @@ export function StageList({
     ...drag.order.flatMap((id) => saved.find((stage) => stage.id === id) ?? []),
     saved.at(-1)!,
   ]
+  // The note is in sight on a long list, and never on top of what gets the
+  // focus. During a drag it would hide rows and make the page scroll too early.
+  const floating = changes.note && !drag.dragging
   // The stage that was moved last, while that can be undone.
   const movedStage = useRef<string>(undefined)
 
@@ -434,9 +437,8 @@ export function StageList({
             })}
           </ol>
           <div
-            // In sight on a long list, and never on top of what gets the focus.
-            data-table-note={changes.note ? '' : undefined}
-            className={`mt-4 flex flex-col ${changes.note ? 'sticky bottom-4 z-10 self-start' : ''}`}
+            data-table-note={floating ? '' : undefined}
+            className={`mt-4 flex flex-col ${floating ? 'sticky bottom-4 z-10 self-start' : ''}`}
           >
             <ListNote
               note={changes.note}
@@ -444,8 +446,8 @@ export function StageList({
               onUndo={async () => {
                 const id = movedStage.current
                 await changes.undo()
-                // Unless a name is being typed by now.
-                if (id && !document.activeElement?.matches('input')) {
+                // Unless something is being filled in by now.
+                if (id && !document.activeElement?.matches('input, select')) {
                   void focusOn(`${rowOf(id)} [data-rename]`)
                 }
               }}
