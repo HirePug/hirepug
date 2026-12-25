@@ -55,6 +55,9 @@ test('the main pages have no accessibility problems axe can find', async ({
     .getAttribute('href'))!
   const jobPage = page.url()
   found.push(...(await problems(page, 'job details')))
+  await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+  await expect(page.getByText('The board is empty')).toBeVisible()
+  found.push(...(await problems(page, 'an empty board')))
   await addCandidate(page, 'Ada Lovelace', true)
   await expect(
     page.getByRole('link', { name: 'Download cv.pdf' }),

@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { acceptedFiles } from '#/components/application-form.tsx'
 import {
@@ -66,9 +67,12 @@ function CandidateFields({
 
 export function AddCandidateDialog({
   jobId,
+  returnFocus,
   onClose,
 }: {
   jobId: string
+  /** The button that opened it. Gets the focus afterwards. */
+  returnFocus: RefObject<HTMLElement | null>
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
@@ -92,6 +96,10 @@ export function AddCandidateDialog({
       <DialogContent
         aria-describedby={undefined}
         className="max-h-[90svh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus.current?.focus()
+        }}
       >
         <DialogHeader>
           <DialogTitle>Add candidate</DialogTitle>

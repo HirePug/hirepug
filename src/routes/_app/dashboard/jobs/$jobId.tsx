@@ -51,6 +51,7 @@ function JobLayout() {
   // The id, because this page stays mounted when going from job to job.
   const [sharing, setSharing] = useState<string>()
   const viewLink = useRef<HTMLAnchorElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
   const [adding, setAdding] = useState(false)
   const [formVersion, setFormVersion] = useState(0)
   const onApplicants = useMatch({
@@ -187,7 +188,7 @@ function JobLayout() {
               </Button>
             )}
             {onApplicants && (
-              <Button onClick={() => setAdding(true)}>
+              <Button ref={addButton} onClick={() => setAdding(true)}>
                 <PlusIcon className="size-5" />
                 Add candidate
               </Button>
@@ -243,7 +244,11 @@ function JobLayout() {
         onClose={() => setSharing(undefined)}
       />
       {adding && (
-        <AddCandidateDialog jobId={jobId} onClose={() => setAdding(false)} />
+        <AddCandidateDialog
+          jobId={jobId}
+          returnFocus={addButton}
+          onClose={() => setAdding(false)}
+        />
       )}
     </UnsavedContext>
   )
