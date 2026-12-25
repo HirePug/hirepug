@@ -92,10 +92,7 @@ function NoteItem({
   return (
     <li className="grid gap-1.5 rounded-2xl bg-tint px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-2.5">
-        <Initials
-          name={personName(note.author)}
-          className="size-8 bg-tint-strong text-xs text-link"
-        />
+        <Initials name={personName(note.author)} />
         <span className="min-w-0 font-semibold wrap-anywhere">
           {personName(note.author)}
         </span>
@@ -255,10 +252,7 @@ export function Evaluations({
           <ul className="grid gap-4">
             {evaluations.map((row) => (
               <li key={row.id} className="flex gap-3">
-                <Initials
-                  name={personName(row.author)}
-                  className="size-8 bg-tint-strong text-xs text-link"
-                />
+                <Initials name={personName(row.author)} />
                 <div className="grid min-w-0 gap-0.5">
                   <p className="wrap-anywhere">
                     <span className="font-semibold">
