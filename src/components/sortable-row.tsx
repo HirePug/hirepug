@@ -244,7 +244,7 @@ export function ListNote({
   note?: Note
   /** False while something else is going on, such as an edit. */
   canUndo: boolean
-  onUndo: () => void
+  onUndo?: () => void
   /** A plain button instead of a blue pill, as on the application form. */
   quietUndo?: boolean
   className?: string

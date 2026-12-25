@@ -13,7 +13,10 @@ const row = (page: Page, name: string) =>
 const active = (page: Page) =>
   page.getByRole('main').locator('ol [data-item] > span:first-of-type')
 const problem = (page: Page) => page.getByRole('main').getByRole('alert')
-const note = (page: Page) => page.getByRole('main').getByRole('status')
+// The last one: before it are "No reasons match" and what a teammate did.
+const note = (page: Page) => page.getByRole('main').getByRole('status').last()
+const news = (page: Page) =>
+  page.getByRole('main').getByRole('status').filter({ hasText: 'Someone else' })
 
 async function openReasons(page: Page) {
   await page.goto('/settings/rejection-reasons')
@@ -401,63 +404,107 @@ test('a member uses the reasons but cannot change them', async ({
   }
 })
 
-test('a reason that a teammate deletes while it is renamed', async ({
+test('a teammate deletes a reason while it is renamed', async ({
   page,
   context,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Shared List')
-  const other = await context.newPage()
   await openReasons(page)
+  for (const name of ['A', 'B', 'C', 'D', 'E']) {
+    await addReason(page, `Extra ${name}`)
+    await expect(note(page)).toContainText(`Extra ${name} added.`)
+  }
+  const other = await context.newPage()
   await openReasons(other)
-  await page.getByRole('button', { name: 'Rename Other' }).click()
-  await page.getByLabel('New name for Other').fill('Something else')
-  await other.getByRole('button', { name: 'Delete Other' }).click()
-  await expect(note(other)).toContainText('Other deleted.')
-  await page.keyboard.press('Enter')
-  await expect(note(page)).toContainText('This reason does not exist any more.')
-  await expect(page.getByRole('button', { name: 'Add reason' })).toBeFocused()
-
-  // The old message does not hide what happens next.
-  await page.getByRole('button', { name: 'Archive Missing skills' }).click()
-  await expect(note(page)).toContainText('Missing skills archived.')
-  await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(active(page)).toHaveText(defaults.slice(0, -1))
-  await expect(note(page)).toBeEmpty()
-
-  // The list can also reload before the name is saved.
-  await page.getByRole('button', { name: 'Rename No response' }).click()
-  await other.getByRole('button', { name: 'Delete No response' }).click()
-  await expect(note(other)).toContainText('No response deleted.')
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  await expect(note(page)).toContainText('Someone else deleted this reason.')
-
-  // Without a reload in between, a change to another row brings the news. The
-  // note says what happened to that row, whether it worked or not.
-  const rename = async (name: string) => {
-    await page.getByRole('button', { name: `Rename ${name}` }).click()
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const field = page.getByLabel(/^New name for/)
+  const press = (name: string) =>
+    page.getByRole('button', { name, exact: true }).click()
+  const deleteElsewhere = async (name: string) => {
     await other.getByRole('button', { name: `Delete ${name}` }).click()
     await expect(note(other)).toContainText(`${name} deleted.`)
   }
-  await rename('Salary expectations')
-  await page.getByRole('button', { name: 'Archive Missing skills' }).click()
-  await expect(page.getByLabel('New name for Salary')).toHaveCount(0)
+  /** What the browser does when someone comes back to a tab. */
+  const comeBack = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  /** Both messages are there, whichever came first. */
+  const expectBoth = async (deleted: string, own: string) => {
+    await expect(news(page)).toHaveText(`Someone else deleted "${deleted}".`)
+    await expect(note(page)).toContainText(own)
+    await expect(field).toHaveCount(0)
+  }
+
+  // The new name is refused.
+  await press('Rename Extra A')
+  await field.fill('Something else')
+  await deleteElsewhere('Extra A')
+  await page.keyboard.press('Enter')
+  await expectBoth('Extra A', 'This reason does not exist any more.')
+  await expect(problem(page)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add reason' })).toBeFocused()
+  // Something new takes the old news away.
+  await press('Archive Missing skills')
   await expect(note(page)).toContainText('Missing skills archived.')
-  const undo = page.getByRole('button', { name: 'Undo' })
+  await expect(news(page)).toHaveCount(0)
+  await undo.click()
+  await expect(row(page, 'Missing skills')).toContainText('Archive')
+
+  // Another row is archived, which brings the news.
+  await press('Rename Extra B')
+  await deleteElsewhere('Extra B')
+  await press('Archive Missing skills')
+  await expectBoth('Extra B', 'Missing skills archived.')
   await expect(undo).toBeFocused()
   await undo.click()
-  await expect(active(page)).toHaveText([
-    'Not enough experience',
-    'Missing skills',
-    'Location or availability',
-    'Another candidate was chosen',
-  ])
+  await expect(news(page)).toHaveCount(0)
+  await expect(row(page, 'Missing skills')).toContainText('Archive')
 
-  await other.getByRole('button', { name: 'Delete Missing skills' }).click()
-  await expect(note(other)).toContainText('Missing skills deleted.')
-  await rename('Location or availability')
-  await page.getByRole('button', { name: 'Delete Missing skills' }).click()
-  await expect(page.getByLabel('New name for Location')).toHaveCount(0)
-  await expect(note(page)).toContainText('This reason does not exist any more.')
+  // The same with a deletion that is refused.
+  await press('Rename Extra C')
+  await deleteElsewhere('Extra C')
+  await deleteElsewhere('No response')
+  await press('Delete No response')
+  await expectBoth('Extra C', 'This reason does not exist any more.')
+  await expect(undo).toHaveCount(0)
+
+  // An old error about the name goes with its field.
+  await press('Rename Extra D')
+  await expect(news(page)).toHaveCount(0)
+  await field.fill('other')
+  await page.keyboard.press('Enter')
+  await expect(problem(page)).toContainText('already a reason called "Other"')
+  await deleteElsewhere('Extra D')
+  await press('Archive Missing skills')
+  await expectBoth('Extra D', 'Missing skills archived.')
+  await expect(page.getByText('already a reason called')).toHaveCount(0)
+  await expect(undo).toBeFocused()
+  await undo.click()
+  await expect(row(page, 'Missing skills')).toContainText('Archive')
+
+  // The news comes while the note of an earlier change is there.
+  await press('Rename Extra E')
+  await press('Archive Missing skills')
+  await expect(note(page)).toContainText('Missing skills archived.')
+  await expect(news(page)).toHaveCount(0)
+  await expect(field).toHaveValue('Extra E')
+  await deleteElsewhere('Extra E')
+  await comeBack()
+  await expectBoth('Extra E', 'Missing skills archived.')
+  await expect(undo).toBeFocused()
+  await undo.click()
+  await expect(row(page, 'Missing skills')).toContainText('Archive')
+
+  // And without any note.
+  await press('Rename Salary expectations')
+  await deleteElsewhere('Salary expectations')
+  await comeBack()
+  await expect(news(page)).toHaveText(
+    'Someone else deleted "Salary expectations".',
+  )
+  await expect(note(page)).toBeEmpty()
+  await expect(page.getByRole('button', { name: 'Add reason' })).toBeFocused()
+  await press('Add reason')
+  await expect(news(page)).toHaveCount(0)
 })
 
 test('rejecting works when the reasons cannot be loaded', async ({ page }) => {

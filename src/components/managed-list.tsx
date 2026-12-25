@@ -24,12 +24,14 @@ export type ManagedItem = {
 }
 
 /** What is being typed right now. */
-type Mode = { kind: 'add' } | { kind: 'rename'; id: string }
+type Mode = { kind: 'add' } | { kind: 'rename'; id: string; name: string }
 
 // Where the focus can go after a change.
 const addButton = '[data-add]'
 const undoButton = '[role=status] button'
 const nameInput = '[data-name]'
+/** The field for the name of a new item, or for a new name of the one with `id`. */
+const nameOf = (id = '') => `[data-name="${id}"]`
 const row = (id: string) => `[data-item="${id}"]`
 /** The start of a row's own controls, or of its name while it is typed. */
 const inRow = (id: string) => `${row(id)} :is([data-rename], ${nameInput})`
@@ -79,6 +81,9 @@ export function ManagedList({
   const [draft, setDraft] = useState('')
   // What is wrong with the name being typed.
   const [error, setError] = useState<string>()
+  // About a row that someone else deleted while its name was being typed. Not
+  // in the note, which is about the person's own changes.
+  const [lost, setLost] = useState<string>()
   const [q, setQ] = useState('')
   const root = useRef<HTMLDivElement>(null)
   // What gets the focus after a change: the first of these that is there, or
@@ -91,9 +96,10 @@ export function ManagedList({
       if (found) return found.focus()
     }
   }, [focus])
+  /** The query announces new data in a timeout, so wait until the page has it. */
+  const dataShown = () => new Promise((resolve) => setTimeout(resolve))
   const focusOn = async (...next: string[]) => {
-    // The query announces new data in a timeout, so wait until it is shown.
-    await new Promise((resolve) => setTimeout(resolve))
+    await dataShown()
     setFocus(next)
   }
   // The item that the note is about.
@@ -110,6 +116,7 @@ export function ManagedList({
     setMode(next)
     setDraft(text)
     setError(undefined)
+    setLost(undefined)
     changes.say()
   }
   const stop = (...next: string[]) => {
@@ -124,27 +131,35 @@ export function ManagedList({
       if (event.key === 'Escape') cancel()
     }
   /** The name typed, or nothing after saying what is wrong with it. */
-  const checkName = () => {
+  const checkName = (field: string) => {
     const parsed = nameSchema.safeParse(draft)
-    if (!parsed.success) refuse(parsed.error.issues[0]!.message)
+    if (!parsed.success) void refuse(field)(parsed.error.issues[0]!.message)
     return parsed.data
   }
-  const refuse = (message: string) => {
+  /** Says at the field why its name was refused, or in the note if the field
+   * is no longer there. */
+  const refuse = (field: string) => async (message: string) => {
+    await dataShown()
+    if (!root.current?.querySelector(field)) return changes.say(message)
     setError(message)
-    void focusOn(nameInput)
+    setFocus([field])
+  }
+  const run = (...change: Parameters<typeof changes.run>) => {
+    setLost(undefined)
+    return changes.run(...change)
   }
 
   async function saveNew() {
-    const name = checkName()
+    const name = checkName(nameOf())
     if (!name || changes.busy) return
     let id = ''
-    const done = await changes.run(
+    const done = await run(
       async () => {
         id = await add({ name })
       },
       `${name} added.`,
       () => remove(id),
-      refuse,
+      refuse(nameOf()),
     )
     if (!done) return
     changed.current = id
@@ -156,7 +171,7 @@ export function ManagedList({
   async function saveOrder(next: string[], id: string) {
     const { name } = active.find((item) => item.id === id)!
     changed.current = id
-    return changes.run(
+    return run(
       () => reorder(next),
       `${name} moved to place ${next.indexOf(id) + 1} of ${next.length}.`,
       () => reorder(ids),
@@ -195,9 +210,9 @@ export function ManagedList({
         {label}
       </Button>
     )
-    const run = async (...change: Parameters<typeof changes.run>) => {
+    const act = async (...change: Parameters<typeof run>) => {
       changed.current = id
-      const done = await changes.run(...change)
+      const done = await run(...change)
       // A name that is being typed in another row stays.
       void focusOn(...(done ? [undoButton] : []), inRow(id))
     }
@@ -209,7 +224,7 @@ export function ManagedList({
           size="sm"
           className="px-3.5 text-link"
           aria-label={`Rename ${name}`}
-          onClick={() => start({ kind: 'rename', id }, name)}
+          onClick={() => start({ kind: 'rename', id, name }, name)}
         >
           Rename
         </Button>
@@ -217,7 +232,7 @@ export function ManagedList({
           ? button(
               'Restore',
               () =>
-                void run(
+                void act(
                   () => archive(id, false),
                   `${name} restored.`,
                   () => archive(id, true),
@@ -227,7 +242,7 @@ export function ManagedList({
           : button(
               'Archive',
               () =>
-                void run(
+                void act(
                   () => archive(id, true),
                   `${name} archived.`,
                   () => archive(id, false, index),
@@ -237,7 +252,7 @@ export function ManagedList({
           button(
             'Delete',
             () =>
-              void run(
+              void act(
                 () => remove(id),
                 `${name} deleted.`,
                 async () => {
@@ -259,14 +274,14 @@ export function ManagedList({
     const { id, name } = item
     const close = () => stop(`${row(id)} [data-rename]`)
     async function save() {
-      const next = checkName()
+      const next = checkName(nameOf(id))
       if (!next || changes.busy) return
       if (next === name) return close()
-      const done = await changes.run(
+      const done = await run(
         () => rename(id, next),
         `${name} is now called ${next}.`,
         undefined,
-        refuse,
+        refuse(nameOf(id)),
       )
       if (!done) return
       if (!next.toLowerCase().includes(search)) setQ('')
@@ -275,6 +290,7 @@ export function ManagedList({
     if (mode?.kind === 'rename' && mode.id === id) {
       return (
         <NameInput
+          field={id}
           label={`New name for ${name}`}
           value={draft}
           onChange={setDraft}
@@ -345,17 +361,9 @@ export function ManagedList({
   // Someone else deleted the row being renamed, so its field is gone.
   if (mode?.kind === 'rename' && !items.some((item) => item.id === mode.id)) {
     setMode(undefined)
-    setFocus([undoButton])
-    // Renaming starts without a note, so one that is there is newer: it is
-    // about the change that loaded the list again.
-    if (!error && !changes.note) {
-      changes.say(`Someone else deleted this ${noun}.`)
-    }
-  }
-  // Without a field, what was wrong with the name belongs in the note.
-  if (error && !mode) {
     setError(undefined)
-    changes.say(error)
+    setLost(`Someone else deleted "${mode.name}".`)
+    setFocus([undoButton])
   }
 
   return (
@@ -450,21 +458,32 @@ export function ManagedList({
           </ul>
         </section>
       )}
-      <ListNote
-        note={changes.note}
-        canUndo={!changes.busy}
-        onUndo={async () => {
-          await changes.undo()
-          void focusOn(inRow(changed.current))
-        }}
+      <div
         // In sight on a long list, and out of the way when it is empty.
-        className={changes.note ? 'sticky bottom-4 z-10 shadow-md' : ''}
-      />
+        className={`flex flex-col self-start ${changes.note || lost ? 'sticky bottom-4 z-10' : ''}`}
+      >
+        <ListNote
+          note={lost ? { text: lost } : undefined}
+          canUndo={false}
+          className={lost ? 'mb-2 pr-[18px]! shadow-md' : 'min-h-0!'}
+        />
+        <ListNote
+          note={changes.note}
+          canUndo={!changes.busy}
+          onUndo={async () => {
+            setLost(undefined)
+            await changes.undo()
+            void focusOn(inRow(changed.current))
+          }}
+          className={changes.note ? 'shadow-md' : lost ? 'min-h-0!' : ''}
+        />
+      </div>
     </div>
   )
 }
 
 function NameInput({
+  field = '',
   label,
   placeholder,
   value,
@@ -473,6 +492,8 @@ function NameInput({
   error,
   children,
 }: {
+  /** The id of the item, or nothing for a new one. */
+  field?: string
   label: string
   placeholder?: string
   value: string
@@ -487,7 +508,7 @@ function NameInput({
     <div className="flex flex-[1_1_260px] flex-wrap items-start gap-2 py-2">
       <div className="grid max-w-80 flex-[1_1_200px] gap-1.5">
         <Input
-          data-name
+          data-name={field}
           aria-label={label}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
