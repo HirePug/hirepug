@@ -395,3 +395,41 @@ test('fits a phone, and has no accessibility problems axe can find', async ({
     }
   }
 })
+
+test.describe('on a phone', () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 700 } })
+
+  test('a tap opens the menu, and a tap outside only closes it', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Touch Screens')
+    const board = await createBoard(page, 'Plumber', {
+      Applied: ['Ann One', 'Ben Two'],
+    })
+    for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+      await page.goto(table)
+      await page.waitForLoadState('networkidle')
+      await menu(page, 'Ann One').tap()
+      await page.getByRole('menuitem', { name: 'Interview' }).tap()
+      await expect(page.getByText('Ann One moved to Interview')).toBeVisible()
+      await expect(page.getByRole('menu')).toHaveCount(0)
+
+      await menu(page, 'Ann One').tap()
+      const items = page.getByRole('menuitem')
+      // Waits until the menu has stopped moving.
+      await items.first().tap({ trial: true })
+      const name = page.getByRole('link', { name: 'Ben Two' })
+      // Beside the menu, the table can be scrolled to the names.
+      await name.evaluate((link) => {
+        link.closest('[data-slot=table-container]')!.scrollLeft = 0
+      })
+      const { x, y } = (await name.boundingBox())!
+      await page.touchscreen.tap(x + 5, y + 5)
+      await expect(items).toHaveCount(0)
+      await page.waitForLoadState('networkidle')
+      expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
+      await undo(page).tap()
+      await expect(menu(page, 'Ann One')).toHaveText('Applied')
+    }
+  })
+})

@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Check, ChevronDown } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
@@ -154,6 +154,25 @@ const columns = {
   source: 'Source',
 }
 
+/** Takes the click that closes a menu, which would open a row. A modal menu
+ * would too, but hides links from screen readers that keep the focus. */
+function MenuBackdrop({ onClose }: { onClose: () => void }) {
+  const pressed = useRef(false)
+  return (
+    <div
+      aria-hidden
+      className="fixed inset-0 z-40"
+      onPointerDown={() => {
+        pressed.current = true
+      }}
+      // On a touch screen, the tap that opens the menu ends here too.
+      onClick={() => {
+        if (pressed.current) onClose()
+      }}
+    />
+  )
+}
+
 /** The stage of someone in the pipeline, as a menu that moves them. */
 function StageMenu({
   row,
@@ -174,15 +193,7 @@ function StageMenu({
       open={open}
       onOpenChange={(next) => setOpen(next && !busy)}
     >
-      {/* Takes the click that closes the menu, which would open a row. A modal
-      menu would too, but hides links from screen readers that keep the focus. */}
-      {open && (
-        <div
-          aria-hidden
-          className="fixed inset-0 z-40"
-          onClick={() => setOpen(false)}
-        />
-      )}
+      {open && <MenuBackdrop onClose={() => setOpen(false)} />}
       <DropdownMenuTrigger asChild>
         <Button
           id={stageMenuId(row.id)}
