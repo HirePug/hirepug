@@ -25,6 +25,7 @@ export async function findMembership(userId: string, preferredId?: string) {
   const [row] = await getDb()
     .select({
       orgId: organization.id,
+      userId: member.userId,
       name: organization.name,
       slug: organization.slug,
       logoKey: organization.logoKey,

@@ -1,22 +1,31 @@
-import { sql } from 'drizzle-orm'
+import { and, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { ApplicationOrigin, SystemSource } from '#/lib/application.ts'
 import type { ReportRange } from '#/lib/reports.ts'
 import { getDb } from '#/server/db/client.ts'
+import { seesJob } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 
-// The figures of the reports page. As everywhere, `orgId` comes from the
+// The figures of the reports page. As everywhere, the viewer comes from the
 // caller's verified membership.
 
-type Scope = ReportRange & { orgId: string; jobId?: string }
+type Scope = ReportRange & { viewer: Viewer; jobId?: string }
 
 /** Whether a time is on one of the report's days. */
 const inRange = ({ from, to }: Scope, time: SQL) => sql`
   ${time} >= ${from}::date::timestamp at time zone 'UTC'
   and ${time} < (${to}::date + 1)::timestamp at time zone 'UTC'`
 
-/** Applications of the organization, and of the job if there is one. */
-const inScope = ({ orgId, jobId }: Scope) => sql`
-  a.organization_id = ${orgId} ${jobId ? sql`and a.job_id = ${jobId}` : sql``}`
+/** Rows of jobs that the viewer can see, and of the job if there is one. */
+const ofJobs = ({ viewer, jobId }: Scope, organizationId: SQL, id: SQL) =>
+  and(
+    sql`${organizationId} = ${viewer.orgId}`,
+    seesJob(viewer, id),
+    jobId ? sql`${id} = ${jobId}` : undefined,
+  )
+
+const inScope = (scope: Scope) =>
+  ofJobs(scope, sql`a.organization_id`, sql`a.job_id`)
 
 async function query<T extends Record<string, unknown>>(text: SQL) {
   return (await getDb().execute<T>(text)).rows
@@ -27,7 +36,6 @@ async function headline(scope: Scope) {
   const lastTime = (type: string, condition = sql``) => sql`(
     select max(e.created_at) from activity e
     where e.application_id = a.id and e.type = ${type} ${condition})`
-  const { orgId, jobId } = scope
   const [row] = await query<{
     openJobs: number
     applications: number
@@ -45,8 +53,8 @@ async function headline(scope: Scope) {
     )
     select
       (select count(*)::int from job j
-        where j.organization_id = ${orgId} and j.status = 'open'
-        ${jobId ? sql`and j.id = ${jobId}` : sql``}) as "openJobs",
+        where ${ofJobs(scope, sql`j.organization_id`, sql`j.id`)}
+          and j.status = 'open') as "openJobs",
       (select count(*)::int from application a
         where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}) as "applications",
       (select count(*)::int from hired where ${inRange(scope, sql`at`)}) as "hires",
@@ -100,7 +108,7 @@ const funnel = (scope: Scope) =>
         left join application a on a.job_id = s.job_id
           and ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
         left join stage current on current.id = a.stage_id
-        where s.organization_id = ${scope.orgId} and s.job_id = ${scope.jobId}
+        where ${ofJobs(scope, sql`s.organization_id`, sql`s.job_id`)}
         group by s.id order by s.position`
       : sql`
         select k.kind as stage,
@@ -190,11 +198,11 @@ const daysInStage = (scope: Scope) => {
 }
 
 export async function getReport(
-  orgId: string,
+  viewer: Viewer,
   range: ReportRange,
   jobId?: string,
 ) {
-  const scope = { ...range, orgId, jobId }
+  const scope = { ...range, viewer, jobId }
   const [numbers, overTime, stages, bySource, byOrigin, stageDays] =
     await Promise.all([
       headline(scope),

@@ -44,12 +44,13 @@ export async function seedLarge(): Promise<string> {
   const organizationId = org!.id
   await db.insert(member).values({ organizationId, userId, role: 'owner' })
 
+  const viewer = { orgId: organizationId, userId, role: 'owner' }
   const [page, widget] = (await listSources(organizationId)).filter(
     (row) => row.system,
   )
 
   for (let n = 0; n < JOBS; n++) {
-    const jobId = await createJob(organizationId, userId, {
+    const jobId = await createJob(viewer, {
       ...newJob,
       title: `Demo job ${n + 1}`,
       description: '<p>A job with many applicants.</p>',
@@ -62,7 +63,7 @@ export async function seedLarge(): Promise<string> {
         publishedAt: new Date(),
       })
       .where(eq(job.id, jobId))
-    const stages = await listStages(organizationId, jobId)
+    const stages = await listStages(viewer, jobId)
     const people = await db
       .insert(candidate)
       .values(

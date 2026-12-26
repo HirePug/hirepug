@@ -24,7 +24,7 @@ import { readResume, saveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
-import { listMembers } from '#/server/db/organizations.ts'
+import { listJobTeam } from '#/server/db/job-access.ts'
 
 const id = z.uuid()
 
@@ -32,7 +32,7 @@ export const getPipeline = createServerFn()
   .middleware([requireMember])
   .validator(z.object({ jobId: id }))
   .handler(({ data, context }) =>
-    applications.listPipeline(context.orgId, data.jobId),
+    applications.listPipeline(context.membership, data.jobId),
   )
 
 export const pipelineQuery = (jobId: string) =>
@@ -55,7 +55,7 @@ export const listApplications = createServerFn()
     }),
   )
   .handler(({ data, context }) =>
-    applications.listApplications(context.orgId, data),
+    applications.listApplications(context.membership, data),
   )
 
 export const applicationsQuery = ({
@@ -85,7 +85,7 @@ export const applicationsQuery = ({
 
 export const listJobStages = createServerFn()
   .middleware([requireMember])
-  .handler(({ context }) => applications.listJobStages(context.orgId))
+  .handler(({ context }) => applications.listJobStages(context.membership))
 
 export const jobStagesQuery = queryOptions({
   queryKey: [...jobsKey, 'stages'],
@@ -97,17 +97,17 @@ export const getApplication = createServerFn()
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data, context }) => {
     const application = isUuid(data.id)
-      ? await applications.findApplication(context.orgId, data.id)
+      ? await applications.findApplication(context.membership, data.id)
       : undefined
     if (!application) throw notFound()
-    const [interviews, members] = await Promise.all([
-      feedback.listInterviews(context.orgId, data.id),
-      listMembers(context.orgId),
+    const [interviews, team] = await Promise.all([
+      feedback.listInterviews(context.membership, data.id),
+      listJobTeam(context.orgId, application.job.id),
     ])
     return {
       ...application,
       interviews,
-      team: members.map(({ userId, name }) => ({ id: userId, name })),
+      team: team.map((person) => ({ id: person.id, name: person.name })),
       viewerId: context.user.id,
       company: context.membership.name,
     }
@@ -128,7 +128,7 @@ export const getCandidate = createServerFn()
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data, context }) => {
     const candidate = isUuid(data.id)
-      ? await applications.findCandidate(context.orgId, data.id)
+      ? await applications.findCandidate(context.membership, data.id)
       : undefined
     if (!candidate) throw notFound()
     return candidate
@@ -162,8 +162,7 @@ export const changeApplications = createServerFn({ method: 'POST' })
   )
   .handler(({ data: { ids, change }, context }) =>
     applications.changeApplications(
-      context.orgId,
-      context.user.id,
+      context.membership,
       ids,
       change.action === 'reject'
         ? {
@@ -212,7 +211,7 @@ export const addCandidate = createServerFn({ method: 'POST' })
       coverLetter: null,
       consentGivenAt: null,
       answers: [],
-      actorId: context.user.id,
+      addedBy: context.membership,
     }),
   )
 
@@ -220,19 +219,14 @@ export const updateCandidate = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(fromForm(candidateSchema.extend({ candidateId: id })))
   .handler(({ data: { candidateId, ...input }, context }) =>
-    applications.updateCandidate(context.orgId, candidateId, input),
+    applications.updateCandidate(context.membership, candidateId, input),
   )
 
 export const sendCandidateEmail = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(emailSchema.extend({ applicationId: id }))
   .handler(({ data: { applicationId, ...text }, context }) =>
-    emails.sendCandidateEmail(
-      context.orgId,
-      context.user.id,
-      applicationId,
-      text,
-    ),
+    emails.sendCandidateEmail(context.membership, applicationId, text),
   )
 
 /** Adds a note, or changes the one with `noteId`. */
@@ -241,27 +235,22 @@ export const saveNote = createServerFn({ method: 'POST' })
   .validator(noteSchema.extend({ applicationId: id, noteId: id.optional() }))
   .handler(({ data: { applicationId, noteId, body }, context }) =>
     noteId
-      ? feedback.updateNote(context.orgId, context.user.id, noteId, body)
-      : feedback.addNote(context.orgId, context.user.id, applicationId, body),
+      ? feedback.updateNote(context.membership, noteId, body)
+      : feedback.addNote(context.membership, applicationId, body),
   )
 
 export const deleteNote = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(z.object({ noteId: id }))
   .handler(({ data, context }) =>
-    feedback.deleteNote(context.orgId, context.user.id, data.noteId),
+    feedback.deleteNote(context.membership, data.noteId),
   )
 
 export const saveEvaluation = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(evaluationSchema.extend({ applicationId: id }))
   .handler(({ data: { applicationId, ...input }, context }) =>
-    feedback.saveEvaluation(
-      context.orgId,
-      context.user.id,
-      applicationId,
-      input,
-    ),
+    feedback.saveEvaluation(context.membership, applicationId, input),
   )
 
 /** Adds an interview, or changes the one with `interviewId`. */
@@ -277,8 +266,7 @@ export const saveInterview = createServerFn({ method: 'POST' })
   )
   .handler(({ data: { applicationId, interviewId, ...input }, context }) =>
     feedback.saveInterview(
-      context.orgId,
-      context.user.id,
+      context.membership,
       applicationId,
       interviewId,
       input,
@@ -296,8 +284,7 @@ export const closeInterview = createServerFn({ method: 'POST' })
   )
   .handler(({ data, context }) =>
     feedback.closeInterview(
-      context.orgId,
-      context.user.id,
+      context.membership,
       data.applicationId,
       data.interviewId,
       data.status,
@@ -306,9 +293,7 @@ export const closeInterview = createServerFn({ method: 'POST' })
 
 export const listUpcomingInterviews = createServerFn()
   .middleware([requireMember])
-  .handler(({ context }) =>
-    feedback.listUpcomingInterviews(context.orgId, context.user.id),
-  )
+  .handler(({ context }) => feedback.listUpcomingInterviews(context.membership))
 
 export const upcomingInterviewsQuery = queryOptions({
   queryKey: [...jobsKey, 'interviews'],

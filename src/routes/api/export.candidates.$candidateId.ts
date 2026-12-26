@@ -14,7 +14,7 @@ export const Route = createFileRoute('/api/export/candidates/$candidateId')({
         if (manager instanceof Response) return manager
         const { orgId, userId } = manager
         const file = isUuid(candidateId)
-          ? await exportCandidate(orgId, userId, candidateId)
+          ? await exportCandidate(manager, candidateId)
           : undefined
         if (!file) return new Response('Not found', { status: 404 })
         await addAuditEntry(getDb(), orgId, userId, 'candidate_exported')

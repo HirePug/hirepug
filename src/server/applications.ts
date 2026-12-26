@@ -4,7 +4,7 @@ import { createApplication } from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { emailCandidates, emailTeam } from '#/server/db/emails.ts'
-import { listMembers } from '#/server/db/organizations.ts'
+import { listJobTeam } from '#/server/db/job-access.ts'
 import type { job, organization } from '#/server/db/schema.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { logError } from '#/server/log-error.ts'
@@ -87,7 +87,7 @@ async function notify(
   application: { id: string; fullName: string },
 ) {
   const { title } = appliedTo
-  const members = await listMembers(org.id)
+  const team = await listJobTeam(org.id, appliedTo.id)
   await getDb().transaction(async (tx) => {
     // This goes to whatever address the visitor entered. Of their own words it
     // contains only the first name, see `firstName`.
@@ -108,7 +108,7 @@ async function notify(
       tx,
       org.id,
       application.id,
-      members.filter((member) => member.applicationEmails === 'immediate'),
+      team.filter((person) => person.applicationEmails === 'immediate'),
       {
         subject: `New application for ${title}`,
         body: `${application.fullName} applied for ${title}.`,

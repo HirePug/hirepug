@@ -17,6 +17,7 @@ import {
 } from '#/server/db/audit.ts'
 import { isReadOnly } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
+import { removeMember } from '#/server/db/job-access.ts'
 import {
   hasUsableInvitation,
   organizationExists,
@@ -83,6 +84,8 @@ function createAuth() {
       '/organization/list-user-invitations',
       // There is no profile page. Names are checked at sign-up only.
       '/update-user',
+      // Unused. Their jobs would lose their lead, see `removeMember`.
+      '/organization/leave',
       // Files and queued emails have to go too, see db/deletion.ts.
       '/organization/delete',
     ],
@@ -257,6 +260,9 @@ function createAuth() {
               'role_changed',
               { member: user.name, from: previousRole, to: member.role },
             ),
+          // Better Auth then finds nothing left to delete.
+          beforeRemoveMember: ({ user, organization: org }) =>
+            removeMember(org.id, user.id),
           afterRemoveMember: async ({ user, organization: org }) =>
             addAuditEntry(
               getDb(),

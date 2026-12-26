@@ -8,6 +8,7 @@ import {
   newVisitor,
   publishJob,
   queryDatabase,
+  shareJobs,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -506,6 +507,7 @@ test('a member uses the sources but cannot change them', async ({
   await expect(active(page)).toHaveText(defaults)
 
   await createDraft(page, 'Baker', 'Bread')
+  await shareJobs('Members Source')
   await member.goto(page.url())
   const dialog = await startAdding(member, 'Rosa Rye')
   await picker(member).selectOption('Referral')

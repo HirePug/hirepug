@@ -21,6 +21,7 @@ import {
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { seedLarge } from '#/server/db/seed.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 const everything = { q: '', stage: '', status: '' } as const
 const collect = async (parts: AsyncGenerator<string>) => {
@@ -86,9 +87,12 @@ describe('with the demo data', () => {
     'every figure of the last %s is right',
     async (period) => {
       const range = reportRange({ period, from: '', to: '' })
-      const [first] = await jobs.listJobs(orgId, { status: 'open', q: '1' })
+      const [first] = await jobs.listJobs(asOwner(orgId), {
+        status: 'open',
+        q: '1',
+      })
       for (const jobId of [undefined, first!.id]) {
-        const report = await getReport(orgId, range, jobId)
+        const report = await getReport(asOwner(orgId), range, jobId)
         const expected = await recompute(range.from, range.to, jobId)
         const { applied } = expected
         expect(applied.length).toBeGreaterThan(10)
@@ -137,12 +141,12 @@ describe('with the demo data', () => {
   )
 
   it('exports every row once, across batches', async () => {
-    const text = await collect(exportApplications(orgId, everything))
+    const text = await collect(exportApplications(asOwner(orgId), everything))
     const names = text.trim().split('\r\n').slice(1)
     expect(names).toHaveLength(5000)
     expect(new Set(names.map((line) => line.split(',')[1])).size).toBe(5000)
     const people = await collect(
-      exportCandidates(orgId, { ...everything, status: 'hired' }),
+      exportCandidates(asOwner(orgId), { ...everything, status: 'hired' }),
     )
     expect(people.trim().split('\r\n')).toHaveLength(1001)
   })
@@ -166,8 +170,11 @@ describe('with known dates', () => {
       .values({ name: 'A', slug: 'a' })
       .returning()
     orgId = org!.id
-    jobId = await jobs.createJob(orgId, userId, { ...newJob, title: 'Cook' })
-    stages = await jobs.listStages(orgId, jobId)
+    jobId = await jobs.createJob(asOwner(orgId, userId), {
+      ...newJob,
+      title: 'Cook',
+    })
+    stages = await jobs.listStages(asOwner(orgId), jobId)
   })
 
   const snapshot = (name: string) => {
@@ -269,7 +276,7 @@ describe('with known dates', () => {
       ],
       'active',
     )
-    const report = await getReport(orgId, january, jobId)
+    const report = await getReport(asOwner(orgId), january, jobId)
     expect(report.numbers).toMatchObject({
       hires: 1,
       daysToHire: 14,
@@ -282,7 +289,7 @@ describe('with known dates', () => {
       // "Back again" is still there.
       { stage: 'Interview', days: 7, people: 1 },
     ])
-    expect((await getReport(orgId, january)).stageDays).toEqual([
+    expect((await getReport(asOwner(orgId), january)).stageDays).toEqual([
       { stage: 'applied', days: 3, people: 2 },
       // Screening and Interview together: 12 days, for the one who left both.
       { stage: 'in_progress', days: 12, people: 1 },
@@ -300,14 +307,14 @@ describe('with known dates', () => {
       'rejected',
     )
     await add('New', [[4, 'applied']], 'active')
-    expect((await getReport(orgId, january, jobId)).stages).toEqual([
+    expect((await getReport(asOwner(orgId), january, jobId)).stages).toEqual([
       { stage: 'Applied', reached: 2, now: 1 },
       { stage: 'Screening', reached: 1, now: 0 },
       { stage: 'Interview', reached: 1, now: 0 },
       { stage: 'Offer', reached: 0, now: 0 },
       { stage: 'Hired', reached: 0, now: 0 },
     ])
-    expect((await getReport(orgId, january)).stages).toEqual([
+    expect((await getReport(asOwner(orgId), january)).stages).toEqual([
       { stage: 'applied', reached: 2, now: 1 },
       { stage: 'in_progress', reached: 1, now: 0 },
       { stage: 'offer', reached: 0, now: 0 },
@@ -316,7 +323,7 @@ describe('with known dates', () => {
   })
 
   it('counts origins and sources as separately written SQL does', async () => {
-    const other = await jobs.createJob(orgId, userId, {
+    const other = await jobs.createJob(asOwner(orgId, userId), {
       ...newJob,
       title: 'Baker',
     })
@@ -324,7 +331,7 @@ describe('with known dates', () => {
       .insert(organization)
       .values({ name: 'B', slug: 'b' })
       .returning()
-    const theirs = await jobs.createJob(org!.id, userId, newJob)
+    const theirs = await jobs.createJob(asOwner(org!.id, userId), newJob)
     const named = async (company: string, name: string) =>
       (await listSources(company)).find((row) => row.name === name)!
     const linkedIn = await named(orgId, 'LinkedIn')
@@ -370,7 +377,7 @@ describe('with known dates', () => {
     )
     for (const range of [january, custom]) {
       for (const job of [undefined, jobId, other]) {
-        const report = await getReport(orgId, range, job)
+        const report = await getReport(asOwner(orgId), range, job)
         const matches = sql`organization_id = ${orgId}
           and (applied_at at time zone 'UTC')::date between ${range.from} and ${range.to}
           and job_id = coalesce(${job ?? null}::uuid, job_id)`
@@ -398,7 +405,7 @@ describe('with known dates', () => {
       }
     }
     // The biggest first, and by hand.
-    const all = await getReport(orgId, january)
+    const all = await getReport(asOwner(orgId), january)
     expect(all.origins).toEqual({ applied: 3, sourced: 5 })
     expect(all.sources).toEqual([
       { name: 'LinkedIn', system: null, applications: 3 },
@@ -416,7 +423,7 @@ describe('with known dates', () => {
       .values({ name: 'B', slug: 'b' })
       .returning()
     for (const job of [undefined, jobId]) {
-      const report = await getReport(other!.id, january, job)
+      const report = await getReport(asOwner(other!.id), january, job)
       expect(report.numbers.applications).toBe(0)
       expect(report.sources).toEqual([])
       expect(report.origins).toEqual({ applied: 0, sourced: 0 })
@@ -426,8 +433,8 @@ describe('with known dates', () => {
     }
     const filter = { ...everything, jobId }
     for (const text of [
-      await collect(exportCandidates(other!.id, filter)),
-      await collect(exportApplications(other!.id, filter)),
+      await collect(exportCandidates(asOwner(other!.id), filter)),
+      await collect(exportApplications(asOwner(other!.id), filter)),
     ]) {
       expect(text.trim().split('\r\n')).toHaveLength(1)
     }
@@ -435,14 +442,14 @@ describe('with known dates', () => {
 
   it('exports the answers of one job, and names as text', async () => {
     for (const label of ['Why?', 'Salary']) {
-      await jobs.saveQuestion(orgId, jobId, undefined, {
+      await jobs.saveQuestion(asOwner(orgId), jobId, undefined, {
         label,
         type: 'short_text',
         options: [],
         required: false,
       })
     }
-    const [, salary] = await jobs.listQuestions(orgId, jobId)
+    const [, salary] = await jobs.listQuestions(asOwner(orgId), jobId)
     const id = await add('=HYPERLINK("x")', [[4, 'applied']], 'active')
     await getDb().insert(applicationAnswer).values({
       organizationId: orgId,
@@ -451,19 +458,19 @@ describe('with known dates', () => {
       value: '1,000',
     })
     const other = (await listReasons(orgId)).find((r) => r.name === 'Other')!
-    await applications.changeApplications(orgId, userId, [id], {
+    await applications.changeApplications(asOwner(orgId, userId), [id], {
       action: 'reject',
       reasonId: other.id,
     })
     const one = await collect(
-      exportApplications(orgId, { ...everything, jobId }),
+      exportApplications(asOwner(orgId), { ...everything, jobId }),
     )
     const [header, row] = one.split('\r\n')
     expect(header).toMatch(/Rejected at \(UTC\),Why\?,Salary$/)
     expect(row).toMatch(
       /^"'=HYPERLINK\(""x""\)",.*,Cook,Applied,Rejected,Other,Careers page,2027-01-04 12:00,,\d{4}-\d\d-\d\d \d\d:\d\d,,"1,000"$/,
     )
-    const all = await collect(exportApplications(orgId, everything))
+    const all = await collect(exportApplications(asOwner(orgId), everything))
     expect(all.split('\r\n')[0]).not.toContain('Salary')
     await getDb().delete(candidate).where(eq(candidate.organizationId, orgId))
   })

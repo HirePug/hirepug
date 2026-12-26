@@ -22,6 +22,12 @@ import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { emailCandidates } from '#/server/db/emails.ts'
 import {
+  memberSeesJob,
+  seesCandidate,
+  seesJob,
+} from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
+import {
   lockReasonForUse,
   rejectedReason,
   rejectionText,
@@ -61,7 +67,7 @@ export type NewApplication = {
   source: SystemSource | { id?: string }
   consentGivenAt: Date | null
   /** The team member who added the candidate. Empty when they applied. */
-  actorId?: string
+  addedBy?: Viewer
   resume: Pick<
     typeof file.$inferInsert,
     'storageKey' | 'originalName' | 'mimeType' | 'sizeBytes'
@@ -75,6 +81,8 @@ export function createApplication(
   jobId: string,
   input: NewApplication,
 ) {
+  const { fullName, email, phone, linkedinUrl, addedBy } = input
+  const actorId = addedBy?.userId
   return getDb().transaction(async (tx) => {
     const [applied] = await tx
       .select({ id: stage.id })
@@ -84,13 +92,13 @@ export function createApplication(
           eq(stage.organizationId, orgId),
           eq(stage.jobId, jobId),
           eq(stage.kind, 'applied'),
+          addedBy && seesJob(addedBy, stage.jobId),
         ),
       )
     if (!applied) throw new Error('This job does not exist.')
 
     const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
     const from = await findSourceForUse(tx, orgId, input.source)
-    const { fullName, email, phone, linkedinUrl, actorId } = input
     const { location = null, websiteUrl = null } = input
     const details = { phone, location, linkedinUrl, websiteUrl }
     await tx
@@ -186,7 +194,7 @@ export const isNotOver = sql`${interview.startsAt} + make_interval(mins => ${int
 
 /** Everyone in a job's pipeline, with their next interview. Rejected and
  * withdrawn people are not. */
-export function listPipeline(orgId: string, jobId: string) {
+export function listPipeline(viewer: Viewer, jobId: string) {
   const next = getDb()
     .select({
       startsAt: interview.startsAt,
@@ -195,7 +203,7 @@ export function listPipeline(orgId: string, jobId: string) {
     .from(interview)
     .where(
       and(
-        eq(interview.organizationId, orgId),
+        eq(interview.organizationId, viewer.orgId),
         eq(interview.applicationId, application.id),
         eq(interview.status, 'scheduled'),
         isNotOver,
@@ -222,8 +230,9 @@ export function listPipeline(orgId: string, jobId: string) {
     .leftJoinLateral(next, sql`true`)
     .where(
       and(
-        eq(application.organizationId, orgId),
+        eq(application.organizationId, viewer.orgId),
         eq(application.jobId, jobId),
+        seesJob(viewer, application.jobId),
         inPipeline,
       ),
     )
@@ -238,11 +247,12 @@ export type ApplicationConditions = Omit<ApplicationFilter, 'page'> & {
 
 /** For queries that join the candidate and the stage of an application. */
 export const matchingApplications = (
-  orgId: string,
+  viewer: Viewer,
   { q, stage: stageName, status, jobId, tab }: ApplicationConditions,
 ) =>
   and(
-    eq(application.organizationId, orgId),
+    eq(application.organizationId, viewer.orgId),
+    seesJob(viewer, application.jobId),
     jobId ? eq(application.jobId, jobId) : undefined,
     status ? eq(application.status, status) : undefined,
     stageName ? eq(stage.name, stageName) : undefined,
@@ -266,7 +276,7 @@ const sortColumns = {
 }
 
 /** How many people each tab holds. Tabs without anyone are left out. */
-async function countTabs(orgId: string, conditions: ApplicationConditions) {
+async function countTabs(viewer: Viewer, conditions: ApplicationConditions) {
   const groups = await getDb()
     .select({
       stageId: application.stageId,
@@ -276,7 +286,7 @@ async function countTabs(orgId: string, conditions: ApplicationConditions) {
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(stage, eq(stage.id, application.stageId))
-    .where(matchingApplications(orgId, { ...conditions, tab: undefined }))
+    .where(matchingApplications(viewer, { ...conditions, tab: undefined }))
     .groupBy(application.stageId, application.status)
   const counts: Record<string, number> = {}
   for (const { stageId, status, people } of groups) {
@@ -294,7 +304,7 @@ async function countTabs(orgId: string, conditions: ApplicationConditions) {
 /** One page of the applications that match a filter, newest first unless
  * sorted otherwise. */
 export async function listApplications(
-  orgId: string,
+  viewer: Viewer,
   {
     page,
     size = PAGE_SIZE,
@@ -309,7 +319,7 @@ export async function listApplications(
     withIds?: boolean
   },
 ) {
-  const matches = matchingApplications(orgId, conditions)
+  const matches = matchingApplications(viewer, conditions)
   const [counted] = await getDb()
     .select({
       total: count(),
@@ -350,7 +360,7 @@ export async function listApplications(
     people,
     page: current,
     pages,
-    tabCounts: conditions.tab ? await countTabs(orgId, conditions) : undefined,
+    tabCounts: conditions.tab ? await countTabs(viewer, conditions) : undefined,
   }
 }
 
@@ -387,7 +397,7 @@ const selectApplications = (
     .orderBy(...order)
 
 /** The jobs with their stages, to filter by and to move people to. */
-export function listJobStages(orgId: string) {
+export function listJobStages(viewer: Viewer) {
   return getDb()
     .select({
       id: job.id,
@@ -399,32 +409,38 @@ export function listJobStages(orgId: string) {
     })
     .from(job)
     .innerJoin(stage, eq(stage.jobId, job.id))
-    .where(eq(job.organizationId, orgId))
+    .where(and(eq(job.organizationId, viewer.orgId), seesJob(viewer, job.id)))
     .groupBy(job.id)
     .orderBy(asc(job.title), asc(job.id))
 }
 
-export async function findCandidate(orgId: string, candidateId: string) {
+const isCandidate = (viewer: Viewer, candidateId: string) =>
+  and(
+    eq(candidate.id, candidateId),
+    eq(candidate.organizationId, viewer.orgId),
+    seesCandidate(viewer, candidate.id),
+  )
+
+export async function findCandidate(viewer: Viewer, candidateId: string) {
   const [person] = await getDb()
     .select()
     .from(candidate)
-    .where(
-      and(eq(candidate.id, candidateId), eq(candidate.organizationId, orgId)),
-    )
+    .where(isCandidate(viewer, candidateId))
   if (!person) return undefined
   return {
     ...person,
     applications: await selectApplications(
       and(
-        eq(application.organizationId, orgId),
+        eq(application.organizationId, viewer.orgId),
         eq(application.candidateId, candidateId),
+        seesJob(viewer, application.jobId),
       ),
     ),
   }
 }
 
 export async function updateCandidate(
-  orgId: string,
+  viewer: Viewer,
   candidateId: string,
   input: z.output<typeof candidateSchema>,
 ) {
@@ -434,7 +450,7 @@ export async function updateCandidate(
       .from(candidate)
       .where(
         and(
-          eq(candidate.organizationId, orgId),
+          eq(candidate.organizationId, viewer.orgId),
           eq(sql`lower(${candidate.email})`, sql`lower(${input.email})`),
         ),
       )
@@ -444,16 +460,14 @@ export async function updateCandidate(
     const rows = await tx
       .update(candidate)
       .set(input)
-      .where(
-        and(eq(candidate.id, candidateId), eq(candidate.organizationId, orgId)),
-      )
+      .where(isCandidate(viewer, candidateId))
       .returning({ id: candidate.id })
     if (rows.length === 0) throw new Error('This candidate does not exist.')
   })
 }
 
 /** Everything the application page shows. */
-export async function findApplication(orgId: string, applicationId: string) {
+export async function findApplication(viewer: Viewer, applicationId: string) {
   const db = getDb()
   const [found] = await db
     .select({
@@ -490,7 +504,8 @@ export async function findApplication(orgId: string, applicationId: string) {
     .where(
       and(
         eq(application.id, applicationId),
-        eq(application.organizationId, orgId),
+        eq(application.organizationId, viewer.orgId),
+        seesJob(viewer, application.jobId),
       ),
     )
   if (!found) return undefined
@@ -659,15 +674,19 @@ export type ApplicationChange =
  * apply to, such as ones a teammate rejected first. Returns how many changed.
  */
 export function changeApplications(
-  orgId: string,
-  actorId: string,
+  viewer: Viewer,
   ids: string[],
   change: ApplicationChange,
 ): Promise<number> {
+  const actorId = viewer.userId
   return getDb().transaction(async (tx) => {
     const found = await lockApplications(
       tx,
-      and(eq(application.organizationId, orgId), inArray(application.id, ids)),
+      and(
+        eq(application.organizationId, viewer.orgId),
+        inArray(application.id, ids),
+        seesJob(viewer, application.jobId),
+      ),
     )
     if (found.length !== new Set(ids).size) {
       throw new Error('This application does not exist.')
@@ -685,7 +704,10 @@ export function changeApplications(
         })
         .from(stage)
         .where(
-          and(eq(stage.id, change.stageId), eq(stage.organizationId, orgId)),
+          and(
+            eq(stage.id, change.stageId),
+            eq(stage.organizationId, viewer.orgId),
+          ),
         )
       if (!target || found.some((row) => row.jobId !== target.jobId)) {
         throw new Error('This stage does not exist. Reload the page.')
@@ -699,7 +721,8 @@ export function changeApplications(
 
     if (change.action === 'change_reason') {
       const { reasonId } = change
-      const chosen = reasonId && (await lockReasonForUse(tx, orgId, reasonId))
+      const chosen =
+        reasonId && (await lockReasonForUse(tx, viewer.orgId, reasonId))
       const rows = await tx
         .update(application)
         .set({ rejectedReasonId: reasonId ?? null })
@@ -717,7 +740,7 @@ export function changeApplications(
       if (rows.length === 0) return 0
       await tx.insert(activity).values(
         rows.map((row) => ({
-          organizationId: orgId,
+          organizationId: viewer.orgId,
           applicationId: row.id,
           actorId,
           type: 'reason_changed' as const,
@@ -732,7 +755,8 @@ export function changeApplications(
     if (rows.length === 0) return 0
     const { reasonId, details }: { reasonId?: string; details?: string } =
       change.action === 'reject' ? change : {}
-    const chosen = reasonId && (await lockReasonForUse(tx, orgId, reasonId))
+    const chosen =
+      reasonId && (await lockReasonForUse(tx, viewer.orgId, reasonId))
     // The timeline keeps its own copy, because reasons can be renamed.
     const reason = rejectionText(chosen ? chosen.name : undefined, details)
     const [status, type] = (
@@ -766,7 +790,7 @@ export function changeApplications(
     }
     await tx.insert(activity).values(
       rows.map((row) => ({
-        organizationId: orgId,
+        organizationId: viewer.orgId,
         applicationId: row.id,
         actorId,
         type,
@@ -775,7 +799,7 @@ export function changeApplications(
     )
     if (change.action === 'reject' && change.email) {
       const rejected = rows.map((row) => row.id)
-      await emailCandidates(tx, orgId, rejected, change.email, {
+      await emailCandidates(tx, viewer.orgId, rejected, change.email, {
         senderId: actorId,
       })
     }
@@ -783,7 +807,7 @@ export function changeApplications(
   })
 }
 
-/** A file of any organization this user belongs to. */
+/** The resume of an application, in any organization this user belongs to. */
 export async function findFileForUser(userId: string, fileId: string) {
   const [row] = await getDb()
     .select({
@@ -793,6 +817,13 @@ export async function findFileForUser(userId: string, fileId: string) {
     })
     .from(file)
     .innerJoin(member, eq(member.organizationId, file.organizationId))
-    .where(and(eq(file.id, fileId), eq(member.userId, userId)))
+    .innerJoin(application, eq(application.resumeFileId, file.id))
+    .where(
+      and(
+        eq(file.id, fileId),
+        eq(member.userId, userId),
+        memberSeesJob(application.jobId),
+      ),
+    )
   return row
 }

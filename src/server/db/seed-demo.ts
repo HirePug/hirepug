@@ -28,6 +28,7 @@ import {
   interview,
   interviewInterviewer,
   job,
+  jobMember,
   jobQuestion,
   member,
   note,
@@ -495,7 +496,9 @@ export async function seedDemo(login: { email: string; password: string }) {
   }
 
   for (const spec of JOBS) {
-    const jobId = await createJob(orgId, r.pick(team), {
+    const lead = r.pick(team)
+    const viewer = { orgId, userId: lead, role: 'member' }
+    const jobId = await createJob(viewer, {
       ...newJob,
       title: spec.title,
       departmentId: departments.get(spec.department)!,
@@ -507,6 +510,16 @@ export async function seedDemo(login: { email: string; password: string }) {
       salaryMax: spec.salary?.[1] ?? null,
       salaryCurrency: 'EUR',
     })
+    await db.insert(jobMember).values(
+      team
+        .filter((userId) => userId !== lead)
+        .map((userId) => ({
+          organizationId: orgId,
+          jobId,
+          userId,
+          role: 'full_access' as const,
+        })),
+    )
     const published = spec.status !== 'draft'
     const publishedAt = daysAgo(spec.age)
     // Closed jobs stopped taking applications a while ago.
@@ -520,7 +533,7 @@ export async function seedDemo(login: { email: string; password: string }) {
         createdAt: daysAgo(spec.age + 3),
       })
       .where(eq(job.id, jobId))
-    const stages = await listStages(orgId, jobId)
+    const stages = await listStages(viewer, jobId)
     const questions = spec.questions.length
       ? await db
           .insert(jobQuestion)

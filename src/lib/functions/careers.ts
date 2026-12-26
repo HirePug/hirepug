@@ -18,12 +18,13 @@ import { getAuth } from '#/server/auth.ts'
 import { careersUrl } from '#/server/careers-url.ts'
 import { requestIp } from '#/server/client-ip.ts'
 import {
+  findJob,
   findJobByAddress,
   findOpenJob,
   listOpenDepartments,
   listOpenJobs,
   listOpenLocations,
-  listQuestions,
+  listPublicQuestions,
 } from '#/server/db/jobs.ts'
 import {
   findMembership,
@@ -104,7 +105,7 @@ async function publicJob({
     url: careersUrl(organization.slug, slug ?? job.id),
     organization: await publicOrganization(organization),
     job: { ...details, department, location },
-    questions: await listQuestions(organization.id, job.id),
+    questions: await listPublicQuestions(job.id),
     // Sent back with the form, see MIN_FILL_MS.
     openedAt: Date.now(),
   }
@@ -113,7 +114,8 @@ export type PublicJob = Awaited<ReturnType<typeof publicJob>>
 
 const jobAddress = z.object({ orgSlug: z.string(), jobSlug: z.string() })
 
-/** The public job page. Only team members can see jobs that are not open. */
+/** The public job page. Jobs that are not open are only for
+ * team members who can see them. */
 export const getPublicJob = createServerFn()
   .validator(jobAddress)
   .handler(async ({ data }) => {
@@ -126,7 +128,9 @@ export const getPublicJob = createServerFn()
       })
       const membership =
         session && (await findMembership(session.user.id, organization.id))
-      if (membership?.orgId !== organization.id) throw notFound()
+      // Also undefined when they are in another organization.
+      const visible = membership && (await findJob(membership, job.id))
+      if (!visible) throw notFound()
     }
     return { ...(await publicJob(found)), address: publicAddress(found) }
   })
@@ -189,9 +193,9 @@ export const submitApplication = createServerFn({ method: 'POST' })
     }
 
     const form = applicationSchema(job).safeParse(data)
-    const answers = answersSchema(
-      await listQuestions(organization.id, job.id),
-    ).safeParse(data)
+    const answers = answersSchema(await listPublicQuestions(job.id)).safeParse(
+      data,
+    )
     if (!form.success || !answers.success) {
       // The browser checks the same rules, so they must have changed.
       setResponseStatus(400)

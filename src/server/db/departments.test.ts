@@ -8,6 +8,7 @@ import * as departments from '#/server/db/departments.ts'
 import { getJobsOverview } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { department, job, organization, user } from '#/server/db/schema.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 let orgA: string
 let orgB: string
@@ -26,7 +27,7 @@ async function createOrg(slug: string) {
 }
 
 const create = (departmentId: string | null, orgId = orgA) =>
-  jobs.createJob(orgId, ada, { ...input, departmentId })
+  jobs.createJob(asOwner(orgId, ada), { ...input, departmentId })
 const names = async (orgId = orgA) =>
   (await listDepartments(orgId)).map((row) => row.name)
 
@@ -58,15 +59,15 @@ it('a company starts without departments, and adds them at the end', async () =>
 it('a new name shows everywhere, and is no conflict for an open form', async () => {
   const id = await addDepartment(orgA, { name: 'Kitchen' })
   const jobId = await create(id)
-  await jobs.changeJobStatus(orgA, jobId, 'publish')
+  await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
   await departments.renameDepartment(orgA, id, 'Food')
 
-  expect((await jobs.findJob(orgA, jobId))!.department).toBe('Food')
+  expect((await jobs.findJob(asOwner(orgA), jobId))!.department).toBe('Food')
   expect((await jobs.findOpenJob(jobId))!.department).toBe('Food')
   expect((await jobs.findJobByAddress('a', 'cook'))!.department).toBe('Food')
   expect(await jobs.listOpenJobs(orgA)).toMatchObject([{ department: 'Food' }])
   expect(
-    await jobs.listJobs(orgA, {
+    await jobs.listJobs(asOwner(orgA), {
       status: 'open',
       q: 'food',
       department: 'Food',
@@ -74,8 +75,16 @@ it('a new name shows everywhere, and is no conflict for an open form', async () 
   ).toMatchObject([{ department: 'Food' }])
 
   const original = { ...input, departmentId: id }
-  await jobs.updateJob(orgA, jobId, { ...original, title: 'Chef' }, original)
-  await jobs.updateJob(orgA, jobId, input, { ...original, title: 'Chef' })
+  await jobs.updateJob(
+    asOwner(orgA),
+    jobId,
+    { ...original, title: 'Chef' },
+    original,
+  )
+  await jobs.updateJob(asOwner(orgA), jobId, input, {
+    ...original,
+    title: 'Chef',
+  })
   expect(await jobs.listOpenJobs(orgA)).toMatchObject([{ department: '' }])
 })
 
@@ -84,18 +93,20 @@ it('filters follow the order, archived ones last, and public ones only have list
   for (const name of ['Draft', 'Closed', 'Hidden', 'Old', 'Zoo', 'Bar']) {
     ids[name] = await addDepartment(orgA, { name })
     if (name === 'Bar') await create(ids[name])
-    const jobId = await jobs.createJob(orgA, ada, {
+    const jobId = await jobs.createJob(asOwner(orgA, ada), {
       ...input,
       departmentId: ids[name],
       visibility: name === 'Hidden' ? 'unlisted' : 'public',
     })
-    if (name !== 'Draft') await jobs.changeJobStatus(orgA, jobId, 'publish')
-    if (name === 'Closed') await jobs.changeJobStatus(orgA, jobId, 'close')
+    if (name !== 'Draft')
+      await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
+    if (name === 'Closed')
+      await jobs.changeJobStatus(asOwner(orgA), jobId, 'close')
   }
   await addDepartment(orgA, { name: 'Unused' })
   await departments.setDepartmentArchived(orgA, ids.Old!, true)
   expect(await jobs.listOpenDepartments(orgA)).toEqual(['Zoo', 'Bar', 'Old'])
-  expect((await getJobsOverview(orgA)).departments).toEqual([
+  expect((await getJobsOverview(asOwner(orgA))).departments).toEqual([
     'Draft',
     'Closed',
     'Hidden',
@@ -119,18 +130,22 @@ it('an archived department stays on its jobs, and goes on no other', async () =>
   const other = await create(null)
   await departments.setDepartmentArchived(orgA, id, true)
 
-  await jobs.updateJob(orgA, jobId, { ...has, title: 'Chef' }, has)
-  const copy = await jobs.duplicateJob(orgA, ada, jobId)
-  expect(await jobs.findJob(orgA, copy)).toMatchObject({
+  await jobs.updateJob(asOwner(orgA), jobId, { ...has, title: 'Chef' }, has)
+  const copy = await jobs.duplicateJob(asOwner(orgA, ada), jobId)
+  expect(await jobs.findJob(asOwner(orgA), copy)).toMatchObject({
     department: 'Kitchen',
     title: 'Chef (copy)',
   })
   await expect(create(id)).rejects.toThrow(gone)
-  await expect(jobs.updateJob(orgA, other, has, input)).rejects.toThrow(gone)
+  await expect(
+    jobs.updateJob(asOwner(orgA), other, has, input),
+  ).rejects.toThrow(gone)
   // Once changed, it cannot come back.
   const chef = { ...has, title: 'Chef' }
-  await jobs.updateJob(orgA, jobId, input, chef)
-  await expect(jobs.updateJob(orgA, jobId, has, input)).rejects.toThrow(gone)
+  await jobs.updateJob(asOwner(orgA), jobId, input, chef)
+  await expect(
+    jobs.updateJob(asOwner(orgA), jobId, has, input),
+  ).rejects.toThrow(gone)
 })
 
 describe('refuses', () => {
@@ -188,7 +203,7 @@ it('at the same moment, a job gets a department or it is taken away', async () =
     const has = { ...input, departmentId: id }
     const jobId = await create(null)
     const [saved, created, removed] = await Promise.allSettled([
-      jobs.updateJob(orgA, jobId, has, input),
+      jobs.updateJob(asOwner(orgA), jobId, has, input),
       create(id),
       round % 2
         ? departments.deleteDepartment(orgA, id)
@@ -199,7 +214,7 @@ it('at the same moment, a job gets a department or it is taken away', async () =
         expect(result.reason).toHaveProperty('message', gone)
       }
     }
-    expect((await jobs.findJob(orgA, jobId))!.departmentId).toBe(
+    expect((await jobs.findJob(asOwner(orgA), jobId))!.departmentId).toBe(
       saved.status === 'fulfilled' ? id : null,
     )
     if (removed.status === 'rejected') {
@@ -219,13 +234,13 @@ it('another company cannot read, change, use or count the departments', async ()
   const id = await addDepartment(orgA, { name: 'Kitchen' })
   await addDepartment(orgA, { name: 'Bar' })
   const jobId = await create(id)
-  await jobs.changeJobStatus(orgA, jobId, 'publish')
+  await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
   const before = await listDepartments(orgA)
   const own = await create(null, orgB)
 
   expect(await listDepartments(orgB)).toEqual([])
   expect(await jobs.listOpenDepartments(orgB)).toEqual([])
-  expect((await getJobsOverview(orgB)).departments).toEqual([])
+  expect((await getJobsOverview(asOwner(orgB))).departments).toEqual([])
   const attempts = [
     () => departments.renameDepartment(orgB, id, 'x'),
     () => departments.setDepartmentArchived(orgB, id, true),
@@ -237,7 +252,8 @@ it('another company cannot read, change, use or count the departments', async ()
         before.map((row) => row.id),
       ),
     () => create(id, orgB),
-    () => jobs.updateJob(orgB, own, { ...input, departmentId: id }, input),
+    () =>
+      jobs.updateJob(asOwner(orgB), own, { ...input, departmentId: id }, input),
   ]
   for (const attempt of attempts) {
     await expect(attempt(), attempt.toString()).rejects.toThrow()

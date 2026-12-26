@@ -5,6 +5,7 @@ import {
   expect,
   openTab,
   recordedEmails,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -85,6 +86,7 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   await signUpWithCompany(page, 'Olga Owner', 'Busy Inbox')
   const mate = await addTeammate(page, browser, 'Mia Mate')
   await createDraft(page, 'Clerk', 'Sort')
+  await shareJobs('Busy Inbox')
   const candidate = await addCandidate(page, 'Carl Case')
 
   await openTab(page, 'Notes')

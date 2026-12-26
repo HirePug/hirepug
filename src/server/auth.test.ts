@@ -1,9 +1,11 @@
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
 import { initialStages } from '#/lib/jobs.ts'
 import { getAuth } from '#/server/auth.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
+import { createJob } from '#/server/db/jobs.ts'
 import {
   findMembership,
   findOrganization,
@@ -12,7 +14,13 @@ import {
   listUserOrganizations,
   setLogoKey,
 } from '#/server/db/organizations.ts'
-import { invitation, member, organization, user } from '#/server/db/schema.ts'
+import {
+  invitation,
+  jobMember,
+  member,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 import type { sendEmail } from '#/server/jobs/email.ts'
 
@@ -297,6 +305,61 @@ it('an owner can remove another owner, but not the last one', async () => {
   await expect(remove(team.owner.email)).rejects.toMatchObject({
     statusCode: 400,
   })
+})
+
+it('removing someone hands their jobs in this company to an owner', async () => {
+  const team = await createTeam('org-a')
+  const other = await createTeam('org-b')
+  const person = await join(team, 'leaver', 'member')
+  const elsewhere = await join(other, 'helper', 'admin')
+  // The same person is on both teams.
+  await getDb()
+    .insert(member)
+    .values({ organizationId: other.orgId, userId: person.id })
+  const lead = async (orgId: string) =>
+    createJob({ orgId, userId: person.id, role: 'member' }, newJob)
+  const jobId = await lead(team.orgId)
+  const otherJobId = await lead(other.orgId)
+
+  // Leaving by themselves is switched off.
+  const left = await getAuth().handler(
+    new Request(`${getEnv().APP_URL}/api/auth/organization/leave`, {
+      method: 'POST',
+      headers: {
+        cookie: person.headers.get('cookie')!,
+        origin: getEnv().APP_URL,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ organizationId: team.orgId }),
+    }),
+  )
+  expect(left.status).toBe(404)
+  // Someone from another company cannot take them off the jobs either.
+  await expect(
+    api().removeMember({
+      body: { memberIdOrEmail: person.email, organizationId: team.orgId },
+      headers: elsewhere.headers,
+    }),
+  ).rejects.toThrow()
+
+  await api().removeMember({
+    body: { memberIdOrEmail: person.email, organizationId: team.orgId },
+    headers: team.owner.headers,
+  })
+  expect(await findMembership(person.id)).toMatchObject({ orgId: other.orgId })
+  expect(
+    await getDb()
+      .select({
+        jobId: jobMember.jobId,
+        userId: jobMember.userId,
+        role: jobMember.role,
+      })
+      .from(jobMember)
+      .orderBy(jobMember.createdAt),
+  ).toEqual([
+    { jobId: otherJobId, userId: person.id, role: 'lead' },
+    { jobId, userId: team.owner.id, role: 'lead' },
+  ])
 })
 
 it('the audit log has sign-ins, role changes and removals', async () => {

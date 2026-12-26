@@ -26,6 +26,7 @@ import {
   employmentTypes,
   fieldSettings,
   initialStages,
+  jobRoles,
   jobStatuses,
   jobVisibilities,
   keysOf,
@@ -292,6 +293,29 @@ const jobId = () =>
   uuid()
     .notNull()
     .references(() => job.id, { onDelete: 'cascade' })
+
+/** The hiring team. Owners and admins see every job without being on it. */
+export const jobMember = pgTable(
+  'job_member',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    jobId: jobId(),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    role: text({ enum: jobRoles }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.jobId, table.userId),
+    uniqueIndex('job_member_lead_index')
+      .on(table.jobId)
+      .where(sql`${table.role} = 'lead'`),
+    index().on(table.organizationId, table.userId),
+    index().on(table.userId),
+  ],
+)
 
 export const stage = pgTable(
   'stage',

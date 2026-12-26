@@ -42,6 +42,7 @@ import { getEnv } from '#/server/env.ts'
 import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import { runtime } from '#/server/runtime.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 let boss: PgBoss
 let ada: string
@@ -82,7 +83,7 @@ beforeEach(async () => {
   await getDb().delete(user)
   ;[orgA, ada] = await createTeam('Acme')
   ;[orgB, spy] = await createTeam('Other')
-  jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  jobId = await jobs.createJob(asOwner(orgA, ada), { ...newJob, title: 'Cook' })
 })
 
 /** Someone with a resume. Returns ids and where the file is. */
@@ -102,7 +103,7 @@ async function apply(name: string) {
       type: { extension: 'pdf', mimeType: 'application/pdf' },
     },
   })
-  const found = (await applications.findApplication(orgA, id))!
+  const found = (await applications.findApplication(asOwner(orgA), id))!
   const [stored] = await getDb()
     .select({ key: file.storageKey })
     .from(file)
@@ -131,9 +132,12 @@ describe('deleteCandidate', () => {
     const grace = await apply('Grace')
     const linus = await apply('Linus')
     for (const { id } of [grace, linus]) {
-      await feedback.addNote(orgA, ada, id, 'Good with knives')
-      await feedback.saveEvaluation(orgA, ada, id, { rating: 4, comment: 'x' })
-      await feedback.saveInterview(orgA, ada, id, undefined, {
+      await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
+      await feedback.saveEvaluation(asOwner(orgA, ada), id, {
+        rating: 4,
+        comment: 'x',
+      })
+      await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
         date: '2099-01-02',
         time: '10:00',
         timeZone: 'Asia/Kolkata',
@@ -143,7 +147,7 @@ describe('deleteCandidate', () => {
         interviewerIds: [ada],
         sendEmail: true,
       })
-      await emails.sendCandidateEmail(orgA, ada, id, {
+      await emails.sendCandidateEmail(asOwner(orgA, ada), id, {
         subject: 'Hi [first name]',
         body: 'Hi',
       })
@@ -219,7 +223,7 @@ describe('the time limit', () => {
   /** Rejects someone who applied 200 days ago, as if that was `days` ago. */
   async function rejected(name: string, days: number) {
     const { id } = await apply(name)
-    await applications.changeApplications(orgA, ada, [id], {
+    await applications.changeApplications(asOwner(orgA, ada), [id], {
       action: 'reject',
     })
     await getDb()
@@ -245,7 +249,7 @@ describe('the time limit', () => {
     await rejected('Recent', 29)
     // Closed for one job, active for another.
     await rejected('Both', 31)
-    const otherJob = await jobs.createJob(orgA, ada, {
+    const otherJob = await jobs.createJob(asOwner(orgA, ada), {
       ...newJob,
       title: 'Waiter',
     })
@@ -262,7 +266,7 @@ describe('the time limit', () => {
     })
     // Rejected long ago, but considered again.
     const again = await rejected('Again', 100)
-    await applications.changeApplications(orgA, ada, [again.id], {
+    await applications.changeApplications(asOwner(orgA, ada), [again.id], {
       action: 'restore',
     })
 
@@ -303,8 +307,8 @@ describe('the time limit', () => {
 
   it('counts hired people from the day they were hired', async () => {
     const { id } = await apply('Hilde')
-    const stages = await jobs.listStages(orgA, jobId)
-    await applications.changeApplications(orgA, ada, [id], {
+    const stages = await jobs.listStages(asOwner(orgA), jobId)
+    await applications.changeApplications(asOwner(orgA, ada), [id], {
       action: 'move',
       stageId: stages.at(-1)!.id,
     })
@@ -465,7 +469,9 @@ describe('deleting an organization with a plan', () => {
         NOT_CANCELED,
       )
       expect(await exists(orgA)).toBe(true)
-      expect(await applications.findApplication(orgA, id)).toBeDefined()
+      expect(
+        await applications.findApplication(asOwner(orgA), id),
+      ).toBeDefined()
 
       creem(status('canceled'))
       await deletion.deleteOrganization(orgA, 'Acme')
@@ -561,12 +567,12 @@ describe('deleting an organization with a plan', () => {
 
 it('exportCandidate has the data and the resume, and only for the team', async () => {
   const { id, candidateId } = await apply('Grace')
-  await feedback.addNote(orgA, ada, id, 'Good with knives')
-  expect(await exportCandidate(orgB, spy, candidateId)).toBeUndefined()
+  await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
+  expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
   const path = join(folder, 'export.zip')
-  writeFileSync(path, (await exportCandidate(orgA, ada, candidateId))!)
+  writeFileSync(path, (await exportCandidate(asOwner(orgA, ada), candidateId))!)
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
   expect(data).toMatchObject({

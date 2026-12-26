@@ -8,7 +8,7 @@ import * as home from '#/server/db/home.ts'
 
 export const getJobsOverview = createServerFn()
   .middleware([requireMember])
-  .handler(({ context }) => home.getJobsOverview(context.orgId))
+  .handler(({ context }) => home.getJobsOverview(context.membership))
 
 export const jobsOverviewQuery = queryOptions({
   queryKey: [...jobsKey, 'overview'],
