@@ -65,7 +65,7 @@ export function StageList({
   onDelete: (stage: Stage, moveTo?: string) => Change
 }) {
   const router = useRouter()
-  const { root, focusOn } = useListFocus()
+  const { root, focusOn } = useListFocus(changes.busy)
   const [highlighted, setHighlighted] = useState(highlight)
   useLayoutEffect(() => {
     if (!highlight) return
@@ -446,10 +446,7 @@ export function StageList({
               onUndo={async () => {
                 const id = movedStage.current
                 await changes.undo()
-                // Unless something is being filled in by now.
-                if (id && !document.activeElement?.matches('input, select')) {
-                  void focusOn(`${rowOf(id)} [data-rename]`)
-                }
+                if (id) void focusOn(`${rowOf(id)} [data-rename]`)
               }}
               className={changes.note ? 'shadow-md' : ''}
             />

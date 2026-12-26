@@ -366,6 +366,24 @@ test('a new source is used, counted, renamed, archived and restored', async ({
   await expect(picker(other).locator('option').last()).toHaveText('Town board')
 })
 
+test('reports show the new name of a source', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Renamed Sources')
+  await createDraft(page, 'Baker', 'Bread')
+  const dialog = await startAdding(page, 'Rosa Rye')
+  await picker(page).selectOption('Event')
+  await dialog.getByRole('button', { name: 'Add candidate' }).click()
+  await expect(page.getByText(/^Applied .*, Event$/)).toBeVisible()
+  await openSources(page)
+  await renameSource(page, 'Event', 'Job fair')
+  await expect(note(page)).toContainText('Event is now called Job fair.')
+  await page.getByRole('link', { name: 'Reports' }).click()
+  const sources = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Sources', exact: true }),
+  })
+  await expect(sources.getByRole('listitem')).toHaveText([/^Job fair1/])
+  await expect(page.getByRole('main')).not.toContainText('Event')
+})
+
 test('the order of the sources is the order in "Add candidate"', async ({
   page,
 }) => {
