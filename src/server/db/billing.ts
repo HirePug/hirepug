@@ -6,6 +6,7 @@ import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
   billingEvent,
+  deletedOrganization,
   job,
   organization,
   subscription,
@@ -122,17 +123,37 @@ export async function saveSubscriptionState(
     .where(eq(subscription.organizationId, orgId))
 }
 
+/** So that a repeated delivery changes nothing. False if it was there. */
+export async function markHandled(
+  event: BillingEvent,
+  tx: Tx | ReturnType<typeof getDb> = getDb(),
+) {
+  const added = await tx
+    .insert(billingEvent)
+    .values({ id: event.id })
+    .onConflictDoNothing()
+    .returning({ id: billingEvent.id })
+  return added.length > 0
+}
+
+/** Whether an event is about one of our plans, for a deleted organization. */
+async function isPlanOfDeleted(tx: Tx, state: SubscriptionState) {
+  if (!state.organizationId || !planOfProduct(state.productId)) return false
+  const [found] = await tx
+    .select()
+    .from(deletedOrganization)
+    .where(eq(deletedOrganization.id, state.organizationId))
+  return Boolean(found)
+}
+
 /**
  * Applies a webhook event once. Returns what happened, for the log and tests.
+ * After `deleted`, the caller has to cancel the subscription and then call
+ * `markHandled`: until then the event does not count as handled.
  */
 export function applyBillingEvent(event: BillingEvent) {
   return getDb().transaction(async (tx) => {
-    const [fresh] = await tx
-      .insert(billingEvent)
-      .values({ id: event.id })
-      .onConflictDoNothing()
-      .returning({ id: billingEvent.id })
-    if (!fresh) return 'duplicate' as const
+    if (!(await markHandled(event, tx))) return 'duplicate' as const
 
     const { state } = event
     // The checkout's metadata names the organization. Later events may only
@@ -156,7 +177,11 @@ export function applyBillingEvent(event: BillingEvent) {
             .from(organization)
             .where(eq(organization.id, state.organizationId))
         : []
-      if (!org) return 'unknown' as const
+      if (!org) {
+        if (!(await isPlanOfDeleted(tx, state))) return 'unknown' as const
+        await tx.delete(billingEvent).where(eq(billingEvent.id, event.id))
+        return 'deleted' as const
+      }
       await tx.insert(subscription).values({
         organizationId: org.id,
         plan: TRIAL_PLAN,

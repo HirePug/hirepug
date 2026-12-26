@@ -141,6 +141,13 @@
       "when": 1798265523949,
       "tag": "0019_job_members",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798286500138,
+      "tag": "0020_deleted_organizations",
+      "breakpoints": true
     }
   ]
 }

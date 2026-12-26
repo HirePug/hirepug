@@ -84,6 +84,10 @@ In Creem, create a product for each plan and way of paying, and a webhook to `{A
 
 Deleting an organization first cancels its subscription in Creem, right away and without a refund. If Creem does not confirm that, nothing is deleted and the owner can try again.
 
+Someone can still pay in a checkout that was open when the organization was deleted. HirePug therefore keeps the bare ID of each organization deleted with billing on, and nothing else about it. When Creem sends an event about a subscription to one of the eight plan products, for one of those IDs, HirePug cancels that subscription right away. All other subscriptions of unknown organizations are left alone.
+
+There is no automatic refund: refund the customer in Creem if they ask for it. If Creem does not confirm the cancellation, HirePug logs the error with the subscription's ID and answers with an HTTP error, so that Creem sends the event again. Creem stops after a few tries. If all of them fail, the plan keeps renewing and the failure is only in the log, so look there for `could not cancel` and cancel it in Creem yourself.
+
 ## Google sign-in
 
 Create an OAuth client of type "Web application" in the Google Cloud console, and add `{APP_URL}/api/auth/callback/google` as an authorized redirect URI.
