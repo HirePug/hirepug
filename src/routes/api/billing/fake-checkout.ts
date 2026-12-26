@@ -3,7 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { getAuth } from '#/server/auth.ts'
 import { handleBillingWebhook } from '#/server/billing/webhook.ts'
 import { findMembership } from '#/server/db/organizations.ts'
-import { signCreemBody } from '#/server/drivers/billing/creem.ts'
+import {
+  organizationMetadata,
+  signCreemBody,
+} from '#/server/drivers/billing/creem.ts'
 import { getEnv } from '#/server/env.ts'
 
 // The fake driver's checkout, for tests: paying always works, and the payment
@@ -36,16 +39,17 @@ export const Route = createFileRoute('/api/billing/fake-checkout')({
           created_at: Date.now(),
           object: {
             object: 'checkout',
-            metadata: { organizationId },
+            metadata: organizationMetadata(organizationId),
             subscription: {
               id: `sub_fake_${randomUUID()}`,
               product,
               customer: `cust_fake_${organizationId}`,
               status: 'active',
+              created_at: new Date().toISOString(),
               current_period_end_date: new Date(
                 Date.now() + 30 * 86_400_000,
               ).toISOString(),
-              metadata: { organizationId },
+              metadata: organizationMetadata(organizationId),
             },
           },
         })

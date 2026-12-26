@@ -10,6 +10,7 @@ import {
   countOpenJobs,
   getBilling,
   jobsToCloseFor,
+  listReplacedPlans,
   saveSubscriptionState,
   setHideBranding,
 } from '#/server/db/billing.ts'
@@ -41,6 +42,11 @@ export const getBillingPage = createServerFn()
       canOpenPortal: Boolean(billing.customerId),
       openJobs: await countOpenJobs(orgId),
       openJobLimit: billing.openJobLimit,
+      replacedPlans: (await listReplacedPlans(orgId)).map((row) => ({
+        name: plans[row.plan].name,
+        interval: row.interval,
+        canceledAt: row.canceledAt?.toISOString() ?? null,
+      })),
       plans: planIds.map((id) => ({
         id,
         name: plans[id].name,

@@ -36,10 +36,14 @@ import {
   invitation,
   member,
   organization,
+  replacedSubscription,
   subscription,
   user,
 } from '#/server/db/schema.ts'
-import { signCreemBody } from '#/server/drivers/billing/creem.ts'
+import {
+  organizationMetadata,
+  signCreemBody,
+} from '#/server/drivers/billing/creem.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
@@ -427,6 +431,8 @@ describe('deleting an organization with a plan', () => {
     )
     for (const [from, to] of Object.entries({
       '{{org}}': orgA,
+      '{{signature}}': organizationMetadata(changes['{{org}}'] ?? orgA)
+        .organizationSignature,
       ...changes,
     })) {
       body = body.replaceAll(from, to)
@@ -577,6 +583,88 @@ describe('deleting an organization with a plan', () => {
     expect(await remembered()).toEqual([])
   })
 
+  describe('and an older one that Creem has not confirmed', () => {
+    beforeEach(async () => {
+      await subscribe(orgA, 'sub_a')
+      await getDb()
+        .insert(replacedSubscription)
+        .values(
+          [
+            { id: 'sub_old', organizationId: orgA, canceledAt: null },
+            { id: 'sub_done', organizationId: orgA, canceledAt: new Date() },
+            { id: 'sub_other', organizationId: orgB, canceledAt: null },
+          ].map((row) => ({
+            ...row,
+            plan: 'starter' as const,
+            interval: 'monthly' as const,
+            wasRunning: true,
+          })),
+        )
+    })
+
+    it('ends both, at the same time, and nothing else', async () => {
+      const asked: string[] = []
+      let answer = () => {}
+      const both = new Promise<void>((resolve) => (answer = resolve))
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(url.split('/').at(-2)!)
+        // Answers nobody until it was asked for both.
+        if (asked.length === 2) answer()
+        await both
+        return Response.json({ status: 'canceled' })
+      })
+      await deletion.deleteOrganization(orgA, 'Acme')
+      expect(asked.sort()).toEqual(['sub_a', 'sub_old'])
+      expect(await exists(orgA)).toBe(false)
+      expect(
+        (await getDb().select().from(replacedSubscription)).map((r) => r.id),
+      ).toEqual(['sub_other'])
+    })
+
+    it.each(['sub_a', 'sub_old'])(
+      'deletes nothing when %s is not confirmed, until a second try works',
+      async (id) => {
+        vi.stubGlobal('fetch', async (url: string) =>
+          url.includes(id) ? refused() : Response.json({ status: 'canceled' }),
+        )
+        await expect(deletion.deleteOrganization(orgA, 'Acme')).rejects.toThrow(
+          NOT_CANCELED,
+        )
+        expect(await exists(orgA)).toBe(true)
+        creem(status('canceled'))
+        await deletion.deleteOrganization(orgA, 'Acme')
+        expect(await exists(orgA)).toBe(false)
+      },
+    )
+
+    it('deletes nothing when Creem reports another payment meanwhile', async () => {
+      let paid: Promise<Response> | undefined
+      const asked = creem(async () => {
+        paid ??= deliver('subscription-paid')
+        return Response.json({ status: 'canceled' })
+      })
+      // The deletion is answered only after the new plan is there.
+      const answers = fetch
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const first = !paid
+        const response = await answers(url, init)
+        if (first) await paid
+        return response
+      })
+      await expect(deletion.deleteOrganization(orgA, 'Acme')).rejects.toThrow(
+        NOT_CANCELED,
+      )
+      expect(await exists(orgA)).toBe(true)
+      expect((await paid)!.status).toBe(200)
+      expect(asked).not.toContain(cancelOf(SUB))
+      const [plan] = await getDb()
+        .select()
+        .from(subscription)
+        .where(eq(subscription.organizationId, orgA))
+      expect(plan!.providerSubscriptionId).toBe(SUB)
+    })
+  })
+
   it('leaves Creem alone without a subscription, or with billing off', async () => {
     const asked = creem(refused)
     await subscribe(orgA, null, 'trialing')
@@ -655,6 +743,7 @@ describe('deleting an organization with a plan', () => {
       ['an unknown organization', { '{{org}}': crypto.randomUUID() }],
       ['an id that is not ours', { '{{org}}': 'customer-12' }],
       ['no organization', { organizationId: 'somethingElse' }],
+      ['an id without its signature', { '{{signature}}': 'a'.repeat(64) }],
       ['another product', { prod_growth_annual: 'prod_other' }],
     ])('leaves a plan of %s alone', async (_, changes) => {
       const asked = creem(status('canceled'))
@@ -665,7 +754,10 @@ describe('deleting an organization with a plan', () => {
     it('leaves the plan of an existing organization alone', async () => {
       const asked = creem(status('canceled'))
       for (const name of ['checkout-completed', 'subscription-canceled']) {
-        const response = await deliver(name, { '{{org}}': orgB })
+        const response = await deliver(name, {
+          '{{org}}': orgB,
+          [SUB]: 'sub_b',
+        })
         expect(await response.text()).toBe('applied')
       }
       expect(asked).toEqual([])

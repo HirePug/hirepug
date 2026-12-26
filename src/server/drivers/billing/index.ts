@@ -6,7 +6,7 @@ export { WebhookSignatureError } from '#/server/drivers/billing/creem.ts'
 
 /** A subscription as the payment provider describes it. */
 export type SubscriptionState = {
-  /** From the checkout's metadata. Missing on some events. */
+  /** From a checkout that HirePug made. Missing on some events. */
   organizationId?: string
   subscriptionId: string
   customerId?: string
@@ -19,6 +19,8 @@ export type SubscriptionState = {
 export type BillingEvent = {
   id: string
   at: Date
+  /** When the subscription was created, not the event. */
+  createdAt: Date
   state: SubscriptionState
 }
 
