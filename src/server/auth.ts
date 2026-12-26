@@ -198,6 +198,9 @@ function createAuth() {
               !(await hasUsableInvitation(user.email))
             ) {
               throw new APIError('FORBIDDEN', {
+                // With a code, Google sign-in goes back to the page it started
+                // from. Without one, the browser stays on this error as JSON.
+                code: 'INVITE_ONLY',
                 message: 'This instance is invite-only.',
               })
             }
