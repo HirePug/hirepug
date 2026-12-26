@@ -89,7 +89,10 @@ const list = (
   })
 
 const createJob = (orgId: string) =>
-  jobs.createJob(asOwner(orgId, userA), { ...newJob, title: 'Engineer' })
+  jobs.createJob(asOwner(orgId, orgId === orgA.id ? userA : userB), {
+    ...newJob,
+    title: 'Engineer',
+  })
 
 beforeEach(async () => {
   vi.clearAllMocks()

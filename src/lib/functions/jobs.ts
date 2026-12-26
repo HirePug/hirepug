@@ -8,16 +8,20 @@ import {
   closingFields,
   formSettingsSchema,
   jobActions,
+  jobRoleSchema,
   jobSchema,
   jobStatuses,
   keysOf,
+  newTeamMemberSchema,
   questionSchema,
   stageNameSchema,
 } from '#/lib/jobs.ts'
 import type { JobStatus } from '#/lib/jobs.ts'
 import { requireMember } from '#/lib/middleware.ts'
+import { canManage } from '#/lib/schemas.ts'
 import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
+import * as access from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { sanitizeDescription } from '#/server/sanitize.ts'
 
@@ -59,9 +63,10 @@ export const getJob = createServerFn()
       ? await jobs.findJob(membership, id)
       : undefined
     if (!job) throw notFound()
-    const [stages, questions] = await Promise.all([
+    const [stages, questions, team] = await Promise.all([
       jobs.listStages(membership, id),
       jobs.listQuestions(membership, id),
+      access.listHiringTeam(membership, id),
     ])
     const { organizationId, createdBy, ...details } = job
     return {
@@ -69,6 +74,7 @@ export const getJob = createServerFn()
       ...closingFields(job),
       stages,
       questions,
+      team,
       // Previews use the id and stay on this host, where people are signed in.
       publicUrl:
         job.status === 'open'
@@ -84,6 +90,49 @@ export const jobQuery = (id: string) =>
     queryKey: [...jobsKey, id],
     queryFn: () => getJob({ data: { id } }),
   })
+
+/** For the dialog. People to add, with their emails, only for who may do so. */
+export const getHiringTeam = createServerFn()
+  .middleware([requireMember])
+  .validator(z.object({ jobId }))
+  .handler(async ({ data, context: { membership } }) => ({
+    viewerId: membership.userId,
+    canInvite: canManage(membership.role),
+    ...(await access.getHiringTeam(membership, data.jobId)),
+  }))
+
+export const hiringTeamQuery = (id: string) =>
+  queryOptions({
+    queryKey: [...jobQuery(id).queryKey, 'team'],
+    queryFn: () => getHiringTeam({ data: { jobId: id } }),
+  })
+
+export const addToTeam = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(newTeamMemberSchema.extend({ jobId }))
+  .handler(({ data, context }) =>
+    access.addToTeam(context.membership, data.jobId, data.userId, data.role),
+  )
+
+/** The role Job lead goes from the lead until then to this person. */
+export const changeTeamRole = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(z.object({ jobId, userId: z.uuid(), role: jobRoleSchema }))
+  .handler(({ data, context }) =>
+    access.changeTeamRole(
+      context.membership,
+      data.jobId,
+      data.userId,
+      data.role,
+    ),
+  )
+
+export const removeFromTeam = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(z.object({ jobId, userId: z.uuid() }))
+  .handler(({ data, context }) =>
+    access.removeFromTeam(context.membership, data.jobId, data.userId),
+  )
 
 const withCleanDescription = (input: z.output<typeof jobSchema>) => ({
   ...input,

@@ -1,7 +1,8 @@
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import type { QuestionInput } from '#/lib/jobs.ts'
+import { newTeamMemberSchema } from '#/lib/jobs.ts'
+import type { JobRole, QuestionInput } from '#/lib/jobs.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { ApplicationChange } from '#/server/db/applications.ts'
@@ -10,7 +11,15 @@ import { addDepartment } from '#/server/db/departments.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { getJobsOverview } from '#/server/db/home.ts'
-import { listJobTeam, removeMember } from '#/server/db/job-access.ts'
+import {
+  addToTeam,
+  changeTeamRole,
+  getHiringTeam,
+  listHiringTeam,
+  listJobTeam,
+  removeFromTeam,
+  removeMember,
+} from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { findMembership } from '#/server/db/organizations.ts'
@@ -41,8 +50,6 @@ const queueEmail = vi.hoisted(() =>
 )
 vi.mock('#/server/jobs/email.ts', () => ({ queueEmail }))
 const emailed = () => queueEmail.mock.calls.map(([, , { to }]) => to).sort()
-
-type Role = (typeof jobMember.$inferInsert)['role']
 
 // Ada owns the company, Bea is an admin and Dan leads job B. Cem, a member, is
 // on job A only.
@@ -77,7 +84,7 @@ async function createOrg(slug: string) {
   return row!.id
 }
 
-const putOn = (jobId: string, { userId }: Viewer, role: Role) =>
+const putOn = (jobId: string, { userId }: Viewer, role: JobRole) =>
   getDb()
     .insert(jobMember)
     .values({ organizationId: orgId, jobId, userId, role })
@@ -636,5 +643,280 @@ describe('the lead of a job', () => {
     await expect(removeMember(orgId, dan.userId)).rejects.toThrow('an owner')
     expect(await teamOf(jobB)).toEqual({ Dan: 'lead' })
     expect(await findMembership(dan.userId)).toBeDefined()
+  })
+})
+
+describe('the hiring team', () => {
+  const onlySome =
+    'Only the job lead, people with full access, owners and admins can change the hiring team.'
+  const needsLead = 'Every job needs a lead. Choose another lead first.'
+  const setRole = (jobId: string, { userId }: Viewer, role: JobRole) =>
+    getDb()
+      .update(jobMember)
+      .set({ role })
+      .where(and(eq(jobMember.jobId, jobId), eq(jobMember.userId, userId)))
+
+  it('is changed by owners, admins, the lead and people with full access', async () => {
+    const eve = await join('Eve', 'member')
+    await putOn(jobB, cem, 'full_access')
+    // Ada and Bea are not on this job.
+    for (const viewer of [ada, bea, dan, cem]) {
+      expect(await getHiringTeam(viewer, jobB)).toMatchObject({
+        canChange: true,
+      })
+      await addToTeam(viewer, jobB, eve.userId, 'can_review')
+      await changeTeamRole(viewer, jobB, eve.userId, 'can_hire')
+      expect(await teamOf(jobB)).toMatchObject({ Eve: 'can_hire' })
+      await changeTeamRole(viewer, jobB, eve.userId, 'lead')
+      expect(await teamOf(jobB)).toEqual({
+        Eve: 'lead',
+        Dan: 'full_access',
+        Cem: 'full_access',
+      })
+      await changeTeamRole(viewer, jobB, dan.userId, 'lead')
+      await removeFromTeam(viewer, jobB, eve.userId)
+      expect(await teamOf(jobB)).toEqual({ Dan: 'lead', Cem: 'full_access' })
+    }
+  })
+
+  /** Every way to change the team of a job where Cem is and Dan is not. */
+  const attempts = (viewer: Viewer, jobId: string) => [
+    () => addToTeam(viewer, jobId, dan.userId, 'can_review'),
+    () => changeTeamRole(viewer, jobId, viewer.userId, 'full_access'),
+    () => changeTeamRole(viewer, jobId, viewer.userId, 'lead'),
+    () => removeFromTeam(viewer, jobId, viewer.userId),
+  ]
+
+  it.each(['can_hire', 'can_review', 'can_create'] as const)(
+    'is only read by someone with the role %s',
+    async (role) => {
+      await setRole(jobA, cem, role)
+      const before = await snapshot()
+      expect(await getHiringTeam(cem, jobA)).toMatchObject({
+        canChange: false,
+        team: [
+          { name: 'Ada', role: 'lead', companyRole: 'owner' },
+          { name: 'Cem', role, companyRole: 'member' },
+        ],
+        others: [],
+      })
+      for (const attempt of attempts(cem, jobA)) {
+        await expect(attempt(), attempt.toString()).rejects.toThrow(onlySome)
+      }
+      expect(await snapshot()).toEqual(before)
+    },
+  )
+
+  it('is hidden from a member who is not on it, and from another company', async () => {
+    const spy = await join('Spy', 'owner', await createOrg('other'))
+    const before = await snapshot()
+    for (const viewer of [cem, spy]) {
+      for (const jobId of [jobB, crypto.randomUUID()]) {
+        expect(await listHiringTeam(viewer, jobId)).toEqual([])
+        for (const attempt of [
+          () => getHiringTeam(viewer, jobId),
+          ...attempts(viewer, jobId),
+        ]) {
+          await expect(attempt(), attempt.toString()).rejects.toThrow(
+            'This job does not exist.',
+          )
+        }
+      }
+    }
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it('takes only people of the company, once and not as the lead', async () => {
+    const spy = await join('Spy', 'member', await createOrg('other'))
+    expect((await getHiringTeam(dan, jobB)).others).toEqual(
+      [ada, bea, cem].map(({ userId }, index) => {
+        const name = ['Ada', 'Bea', 'Cem'][index]
+        return { id: userId, name, email: `${name}@x.com` }
+      }),
+    )
+    for (const id of [spy.userId, crypto.randomUUID()]) {
+      await expect(addToTeam(ada, jobB, id, 'can_hire')).rejects.toThrow(
+        'Choose someone from your team.',
+      )
+      await expect(changeTeamRole(ada, jobB, id, 'lead')).rejects.toThrow(
+        'This person is not on the hiring team any more.',
+      )
+      await expect(removeFromTeam(ada, jobB, id)).rejects.toThrow(
+        'This person is not on the hiring team any more.',
+      )
+    }
+    const twice = await Promise.allSettled(
+      [1, 2].map(() => addToTeam(ada, jobB, cem.userId, 'can_hire')),
+    )
+    expect(twice.map((result) => result.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ])
+    await expect(
+      addToTeam(ada, jobB, cem.userId, 'full_access'),
+    ).rejects.toThrow('This person is already on the hiring team.')
+    expect(await teamOf(jobB)).toEqual({ Dan: 'lead', Cem: 'can_hire' })
+
+    const asLead = { userId: bea.userId, role: 'lead' }
+    expect(newTeamMemberSchema.safeParse(asLead).success).toBe(false)
+    expect(
+      newTeamMemberSchema.safeParse({ userId: '', role: 'can_hire' }).error
+        ?.issues,
+    ).toMatchObject([{ message: 'Choose a person.' }])
+  })
+
+  it('always keeps one lead', async () => {
+    await expect(removeFromTeam(ada, jobB, dan.userId)).rejects.toThrow(
+      needsLead,
+    )
+    await expect(
+      changeTeamRole(dan, jobB, dan.userId, 'can_hire'),
+    ).rejects.toThrow(needsLead)
+    // Fails without taking the job from its lead.
+    await expect(changeTeamRole(ada, jobB, cem.userId, 'lead')).rejects.toThrow(
+      'not on the hiring team any more',
+    )
+    expect(await teamOf(jobB)).toEqual({ Dan: 'lead' })
+
+    await changeTeamRole(ada, jobB, dan.userId, 'lead')
+    expect(await teamOf(jobB)).toEqual({ Dan: 'lead' })
+
+    await addToTeam(ada, jobB, cem.userId, 'can_hire')
+    await addToTeam(ada, jobB, bea.userId, 'can_hire')
+    await Promise.all(
+      [cem, bea].map(({ userId }) => changeTeamRole(ada, jobB, userId, 'lead')),
+    )
+    const team = await listHiringTeam(ada, jobB)
+    expect(team.map((person) => person.role).sort()).toEqual([
+      'full_access',
+      'full_access',
+      'lead',
+    ])
+    expect(team[0]!.role).toBe('lead')
+  })
+
+  it('decides from the next request who sees the job', async () => {
+    const names = async () =>
+      (await listJobTeam(orgId, jobB)).map((person) => person.name)
+    await addToTeam(dan, jobB, cem.userId, 'can_review')
+    expect(await read(cem, jobB, inB)).toMatchObject({
+      job: { title: 'B' },
+      applicants: [{ id: inB }],
+    })
+    expect(
+      await applications.findFileForUser(cem.userId, resumeB),
+    ).toBeDefined()
+    expect(await names()).toContain('Cem')
+    await feedback.addNote(cem, inB, 'From Cem')
+
+    await removeFromTeam(dan, jobB, cem.userId)
+    expect(await read(cem, jobB, inB)).toEqual(nothing)
+    expect(
+      await applications.findFileForUser(cem.userId, resumeB),
+    ).toBeUndefined()
+    expect(await names()).not.toContain('Cem')
+    expect(
+      (await applications.findApplication(dan, inB))!.notes.map(
+        (row) => row.body,
+      ),
+    ).toContain('From Cem')
+  })
+
+  it('counts the planned interviews that are still to come', async () => {
+    await putOn(jobB, cem, 'can_hire')
+    const plan = (id: string, date = meeting.date, people = [cem]) =>
+      feedback.saveInterview(ada, id, undefined, {
+        ...meeting,
+        date,
+        interviewerIds: people.map((person) => person.userId),
+      })
+    await plan(inB)
+    await plan(inB)
+    await plan(inB, '2020-01-02')
+    await plan(inA)
+    await plan(inB, meeting.date, [dan])
+    const [first] = (await feedback.listInterviews(ada, inB)).filter(
+      (row) =>
+        row.startsAt > new Date() &&
+        row.interviewers.some((person) => person.id === cem.userId),
+    )
+    const planned = async () =>
+      Object.fromEntries(
+        (await getHiringTeam(ada, jobB)).team.map((person) => [
+          person.name,
+          person.plannedInterviews,
+        ]),
+      )
+    // Dan has one from the start.
+    expect(await planned()).toEqual({ Dan: 2, Cem: 2 })
+    await feedback.closeInterview(ada, inB, first!.id, 'canceled')
+    expect(await planned()).toEqual({ Dan: 2, Cem: 1 })
+  })
+
+  describe('while someone leaves the company', () => {
+    /** Nobody from outside on a job, and one lead for each. */
+    async function expectSound() {
+      const members = await getDb().select().from(member)
+      const jobIds = (await getDb().select().from(job)).map((row) => row.id)
+      const places = await getDb().select().from(jobMember)
+      for (const { userId } of places) {
+        expect(members.map((row) => row.userId)).toContain(userId)
+      }
+      expect(
+        places
+          .filter((row) => row.role === 'lead')
+          .map((row) => row.jobId)
+          .sort(),
+      ).toEqual(jobIds.sort())
+    }
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['added', () => addToTeam(ada, jobB, cem.userId, 'can_hire')],
+      ['made the lead', () => changeTeamRole(ada, jobA, cem.userId, 'lead')],
+      ['creating a job', () => jobs.createJob(cem, { ...newJob, title: 'C' })],
+      ['duplicating a job', () => jobs.duplicateJob(cem, jobA)],
+    ])('%s: they get no place on a job', async (_, act) => {
+      // The removal has the lock and is not done yet.
+      let acting: Promise<unknown> | undefined
+      await getDb().transaction(async (tx) => {
+        await tx
+          .select()
+          .from(organization)
+          .where(eq(organization.id, orgId))
+          .for('no key update')
+        await tx.delete(member).where(eq(member.userId, cem.userId))
+        await tx.delete(jobMember).where(eq(jobMember.userId, cem.userId))
+        acting = expect(act()).rejects.toThrow(
+          /from your team|not on the hiring team|not a member/,
+        )
+        // Enough to reach the lock.
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      })
+      await acting
+      await expectSound()
+    })
+
+    it('in any order', async () => {
+      for (let round = 0; round < 5; round++) {
+        const eve = await join(`Eve${round}`, 'member')
+        await addToTeam(ada, jobA, eve.userId, 'can_hire')
+        await Promise.allSettled([
+          jobs.createJob(eve, { ...newJob, title: 'C' }),
+          jobs.duplicateJob(eve, jobA),
+          changeTeamRole(ada, jobA, eve.userId, 'lead'),
+          addToTeam(ada, jobB, eve.userId, 'can_hire'),
+          removeMember(orgId, eve.userId),
+        ])
+        await expectSound()
+      }
+      // The lead leaves while someone else becomes it.
+      await putOn(jobB, cem, 'can_hire')
+      await Promise.all([
+        removeMember(orgId, dan.userId),
+        changeTeamRole(bea, jobB, cem.userId, 'lead'),
+      ])
+      await expectSound()
+      expect(await teamOf(jobB)).toMatchObject({ Cem: 'lead' })
+    })
   })
 })
