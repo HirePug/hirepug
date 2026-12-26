@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { z } from 'zod'
 import { AddressForm } from '#/components/address-form.tsx'
@@ -97,14 +97,19 @@ export function ManagedList({
   const changes = useListChanges(queryKey)
   const [mode, setMode] = useState<Mode>()
   const [draft, setDraft] = useState('')
-  // What is wrong with the name being typed.
-  const [error, setError] = useState<string>()
+  // What is wrong with the name being typed. A new object each time, so that
+  // the same text scrolls into view again.
+  const [error, setError] = useState<{ text: string }>()
   // About a row that someone else deleted while it was being edited. Not
   // in the note, which is about the person's own changes.
   const [lost, setLost] = useState<string>()
   const [q, setQ] = useState('')
   // After a change, or else what stands at the end of the list.
-  const { root, setFocus, focusOn } = useListFocus(addButton, nameInput)
+  const { root, setFocus, focusOn } = useListFocus(
+    changes.busy,
+    addButton,
+    nameInput,
+  )
   // The item that the note is about.
   const changed = useRef('')
 
@@ -141,12 +146,17 @@ export function ManagedList({
     if (!parsed.success) void refuse(field)(parsed.error.issues[0]!.message)
     return parsed.data
   }
+  /** Says in the note why a change was refused, unless the news that someone
+   * else deleted the row says it already. */
+  const sayRefused = (message: string) => {
+    if (!root.current?.querySelector('[data-lost]')) changes.say(message)
+  }
   /** Says at the field why its name was refused, or in the note if the field
    * is no longer there. */
   const refuse = (field: string) => async (message: string) => {
     await dataShown()
-    if (!root.current?.querySelector(field)) return changes.say(message)
-    setError(message)
+    if (!root.current?.querySelector(field)) return sayRefused(message)
+    setError({ text: message })
     setFocus([field])
   }
   const run = (...change: Parameters<typeof changes.run>) => {
@@ -227,6 +237,7 @@ export function ManagedList({
           size="sm"
           className="px-3.5 text-link"
           aria-label={`Rename ${name}`}
+          disabled={changes.busy}
           onClick={() => start({ kind: 'rename', id, name }, name)}
         >
           Rename
@@ -238,6 +249,7 @@ export function ManagedList({
             size="sm"
             className="px-3.5 text-link"
             aria-label={`Edit address of ${name}`}
+            disabled={changes.busy}
             onClick={() => start({ kind: 'address', id, name })}
           >
             Edit address
@@ -350,7 +362,7 @@ export function ManagedList({
             const button = `${row} [type=submit]`
             // Someone else deleted the row.
             if (!root.current?.querySelector(button)) {
-              return changes.say(refused)
+              return sayRefused(refused)
             }
             // Its button could not keep the focus while it waited.
             if (!root.current.contains(document.activeElement)) {
@@ -438,12 +450,17 @@ export function ManagedList({
         data-add
         variant="secondary"
         size="sm"
+        disabled={changes.busy}
         onClick={() => start({ kind: 'add' })}
       >
         <PlusIcon />
         Add {noun}
       </Button>
     )
+
+  // In sight on a long list, and out of the way when it is empty or when it
+  // would hide rows during a drag.
+  const floating = (changes.note || lost) && !drag.dragging
 
   // Someone else deleted the row being edited, so its field is gone.
   if (
@@ -489,7 +506,11 @@ export function ManagedList({
           </div>
         )}
       {active.length === 0 && !search && (
-        <EmptyState title={empty.title}>{empty.text}</EmptyState>
+        <EmptyState
+          title={archived.length > 0 ? `No active ${noun}s` : empty.title}
+        >
+          {empty.text}
+        </EmptyState>
       )}
       <div>
         {shown.length > 0 && (
@@ -536,13 +557,15 @@ export function ManagedList({
       )}
       {system && group(system.title, system.text, shownSystem)}
       <div
-        // In sight on a long list, and out of the way when it is empty.
-        className={`flex flex-col self-start ${changes.note || lost ? 'sticky bottom-4 z-10' : ''}`}
+        data-table-note={floating ? '' : undefined}
+        data-lost={lost ? '' : undefined}
+        // Clicks go through the empty part, next to the shorter message.
+        className={`pointer-events-none flex flex-col self-start *:pointer-events-auto ${floating ? 'sticky bottom-4 z-10' : ''}`}
       >
         <ListNote
           note={lost ? { text: lost } : undefined}
           canUndo={false}
-          className={lost ? 'mb-2 pr-[18px]! shadow-md' : 'min-h-0!'}
+          className={lost ? 'mb-2 shadow-md' : 'min-h-0!'}
         />
         <ListNote
           note={changes.note}
@@ -576,11 +599,15 @@ function NameInput({
   value: string
   onChange: (value: string) => void
   onKeyDown: (event: KeyboardEvent) => void
-  error?: string
+  error?: { text: string }
   /** The buttons. */
   children: ReactNode
 }) {
   const errorId = useId()
+  const explanation = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) explanation.current?.scrollIntoView({ block: 'nearest' })
+  }, [error])
   return (
     <div className="flex flex-[1_1_260px] flex-wrap items-start gap-2 py-2">
       <div className="grid max-w-80 flex-[1_1_200px] gap-1.5">
@@ -597,11 +624,12 @@ function NameInput({
           onKeyDown={onKeyDown}
         />
         <p
+          ref={explanation}
           id={errorId}
           role="alert"
           className="text-[15px] leading-[1.45] font-semibold [overflow-wrap:anywhere] text-destructive empty:hidden"
         >
-          {error}
+          {error?.text}
         </p>
       </div>
       <div className="flex min-h-12 items-center gap-2">{children}</div>

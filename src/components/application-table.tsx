@@ -270,7 +270,7 @@ export function ApplicationRows({
     ([key]) => allJobs || key !== 'job',
   ) as [ApplicationSort['by'], string][]
   const widths = allJobs
-    ? { name: 'w-[30%]', job: 'w-[22%]', stage: 'w-[20%]', applied: 'w-[13%]' }
+    ? { name: 'w-[28%]', job: 'w-[22%]', stage: 'w-[20%]', applied: 'w-[13%]' }
     : {}
   return (
     <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[640px]'}>
@@ -425,7 +425,8 @@ export function ApplicationRows({
                   </span>
                 </div>
               </TableCell>
-              <TableCell className="py-2.5 wrap-anywhere whitespace-normal text-muted-foreground">
+              {/* Room for a long word. Only a longer one breaks. */}
+              <TableCell className="min-w-39 py-2.5 wrap-anywhere whitespace-normal text-muted-foreground">
                 {row.source}
               </TableCell>
             </TableRow>

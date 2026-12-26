@@ -334,6 +334,144 @@ test.describe('on a phone', () => {
   })
 })
 
+test('a slow save leaves the focus in a field that someone went to', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Line')
+  await openReasons(page)
+  /** Holds the next changes until the returned function is called. */
+  const hold = async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') await promise
+      await route.continue()
+    })
+    return resolve
+  }
+  await page.getByRole('button', { name: 'Rename Other' }).click()
+  const field = page.getByLabel('New name for Other')
+  let release = await hold()
+  await page.getByRole('button', { name: 'Archive No response' }).click()
+  await field.click()
+  await field.fill('Something else')
+  release()
+  await expect(note(page)).toContainText('No response archived.')
+  // Later than the focus would move.
+  await page.waitForTimeout(300)
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('Something else')
+
+  const search = page.getByLabel('Search reasons')
+  release = await hold()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await search.click()
+  release()
+  await expect(active(page)).toContainText(['No response'])
+  await page.waitForTimeout(300)
+  await expect(search).toBeFocused()
+
+  // The field that is saved passes on the focus, also when it was left.
+  release = await hold()
+  await page.getByRole('button', { name: 'Save name' }).click()
+  await field.click()
+  release()
+  await expect(
+    page.getByRole('button', { name: 'Rename Something else' }),
+  ).toBeFocused()
+
+  // After "Cancel" too, once the button works again.
+  await page.keyboard.press('Enter')
+  release = await hold()
+  await page.getByRole('button', { name: 'Archive No response' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  release()
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeFocused()
+})
+
+test.describe('in a small window', () => {
+  test.use({ viewport: { width: 375, height: 560 } })
+
+  test('the note makes room for a drag, and only a drop saves', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Steady Hands')
+    await openReasons(page)
+    await page.getByRole('button', { name: 'Archive Other' }).click()
+    const undo = page.getByRole('button', { name: 'Undo' })
+    await expect(undo).toBeFocused()
+    const middle = async (name: string) => {
+      const handle = row(page, name).getByTitle('Drag to reorder')
+      const box = (await handle.boundingBox())!
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    await row(page, defaults[0]!).evaluate((element) =>
+      element.scrollIntoView({ block: 'start' }),
+    )
+    await expect(undo).toBeInViewport({ ratio: 1 })
+    const from = await middle(defaults[0]!)
+    const to = await middle(defaults[1]!)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y + 10, { steps: 10 })
+    await expect(note(page)).toContainText('Other archived.')
+    await expect(note(page)).not.toBeInViewport()
+    await page.mouse.up()
+    await expect(note(page)).toContainText('moved to place 2 of 6.')
+    await expect(undo).toBeInViewport({ ratio: 1 })
+
+    let sent = 0
+    page.on('request', (request) => {
+      if (request.method() === 'POST') sent++
+    })
+    // Without moving the mouse, which is still where the row was dropped.
+    for (const button of ['right', 'middle'] as const) {
+      await page.mouse.down({ button })
+      await page.mouse.up({ button })
+      await page.waitForTimeout(300)
+    }
+    expect(sent).toBe(0)
+    await undo.click()
+    await expect(active(page)).toHaveText(defaults.slice(0, -1))
+  })
+
+  test('the focus and a refused name stay in sight', async ({ page }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Low Window')
+    await openReasons(page)
+    const atBottom = (locator: Locator) =>
+      locator.evaluate((element) =>
+        window.scrollBy(
+          0,
+          element.getBoundingClientRect().bottom + 8 - innerHeight,
+        ),
+      )
+    const add = page.getByRole('button', { name: 'Add reason' })
+    await addReason(page, 'No work permit')
+    await expect(add).toBeFocused()
+    await expect(add).toBeInViewport({ ratio: 1 })
+    const box = (await add.boundingBox())!
+    const { y } = (await note(page).boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(y)
+
+    await add.click()
+    const refused = async (field: Locator) => {
+      await field.fill('missing skills')
+      // Again with the same name, which gives the same message.
+      for (let time = 0; time < 2; time++) {
+        await atBottom(field)
+        await field.press('Enter')
+        await expect(problem(page)).toBeInViewport({ ratio: 1 })
+        await expect(problem(page)).toContainText('already a reason')
+        await expect(field).toBeFocused()
+        await expect(field).toHaveValue('missing skills')
+      }
+      await field.press('Escape')
+    }
+    await refused(page.getByLabel('Name of the new reason'))
+    await page.getByRole('button', { name: 'Rename Other' }).click()
+    await refused(page.getByLabel('New name for Other'))
+  })
+})
+
 test('rejecting works without any reasons, also in bulk', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'No Comment')
   await openReasons(page)
@@ -342,7 +480,7 @@ test('rejecting works without any reasons, also in bulk', async ({ page }) => {
     await expect(note(page)).toContainText(`${name} deleted.`)
   }
   await page.getByRole('button', { name: `Archive ${defaults[0]}` }).click()
-  await expect(page.getByText('No rejection reasons yet')).toBeVisible()
+  await expect(page.getByText('No active reasons')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Archived' })).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(active(page)).toHaveText([defaults[0]!])
@@ -449,7 +587,9 @@ test('a teammate deletes a reason while it is renamed', async ({
   await field.fill('Something else')
   await deleteElsewhere('Extra A')
   await page.keyboard.press('Enter')
-  await expectBoth('Extra A', 'This reason does not exist any more.')
+  await expect(news(page)).toHaveText('Someone else deleted "Extra A".')
+  await expect(note(page)).toBeEmpty()
+  await expect(field).toHaveCount(0)
   await expect(problem(page)).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Add reason' })).toBeFocused()
   // Something new takes the old news away.

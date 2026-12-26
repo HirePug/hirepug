@@ -140,6 +140,10 @@
   html:has([data-table-note]:not(:empty)) {
     scroll-padding-bottom: 8rem;
   }
+  /* There can be two of them then. */
+  html:has([data-table-note][data-lost]) {
+    scroll-padding-bottom: 14rem;
+  }
   /* The widget shows the website behind it. */
   body:has([data-embed]) {
     @apply bg-transparent;
