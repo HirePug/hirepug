@@ -93,13 +93,21 @@ const eventSubscriptionSchema = subscriptionSchema.extend({
   created_at: z.string().pipe(z.coerce.date()),
 })
 
-/** Creem's statuses, as far as HirePug cares. */
-function statusOf(status: string): SubscriptionState['status'] {
-  if (['past_due', 'unpaid'].includes(status)) return 'past_due'
-  if (['canceled', 'expired', 'paused'].includes(status)) return 'canceled'
-  // active, trialing, and scheduled_cancel: paid until the period ends.
-  return 'active'
-}
+/**
+ * Creem's statuses, as far as HirePug cares. The rest, such as `incomplete`, do
+ * not say whether it was paid for.
+ */
+const statuses = new Map<string, SubscriptionState['status']>([
+  ['active', 'active'],
+  ['trialing', 'active'],
+  // Paid until the period ends.
+  ['scheduled_cancel', 'active'],
+  ['past_due', 'past_due'],
+  ['unpaid', 'past_due'],
+  ['canceled', 'canceled'],
+  ['expired', 'canceled'],
+  ['paused', 'canceled'],
+])
 
 function stateOf(
   subscription: z.infer<typeof subscriptionSchema>,
@@ -110,7 +118,7 @@ function stateOf(
     subscriptionId: subscription.id,
     customerId: id(subscription.customer),
     productId: id(subscription.product),
-    status: statusOf(subscription.status),
+    status: statuses.get(subscription.status) ?? 'active',
     currentPeriodEnd: subscription.current_period_end_date
       ? new Date(subscription.current_period_end_date)
       : null,
@@ -141,18 +149,6 @@ const subscriptionEvents = [
   'subscription.canceled',
   'subscription.expired',
   'subscription.paused',
-]
-
-/** The rest, such as `incomplete`, do not say whether it was paid for. */
-const knownStatuses = [
-  'active',
-  'trialing',
-  'scheduled_cancel',
-  'past_due',
-  'unpaid',
-  'canceled',
-  'expired',
-  'paused',
 ]
 
 export const signCreemBody = hmac
@@ -187,7 +183,7 @@ export function parseCreemWebhook(
     ['subscription.canceled', 'subscription.expired'].includes(event.eventType)
   ) {
     state.status = 'canceled'
-  } else if (!knownStatuses.includes(subscription.status)) {
+  } else if (!statuses.has(subscription.status)) {
     console.warn(
       `[billing] ignored event ${event.id} with status ${subscription.status}`,
     )
