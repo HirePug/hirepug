@@ -112,6 +112,44 @@ for (const { where, server, port } of servers) {
       })
     }
 
+    test('a new attempt at sign-in clears the old errors', async ({ page }) => {
+      const message = page.getByRole('alert').filter({ hasText: /./ })
+      const attempt = async () => {
+        const answer = Promise.withResolvers<void>()
+        await page.route(socialPath, async (route) => {
+          await answer.promise
+          await route.abort()
+        })
+        await google(page).click()
+        await expect(opening(page)).toBeDisabled()
+        await expect(message).toHaveCount(0)
+        answer.resolve()
+        await expect(message).toHaveText(couldNotOpen)
+        await page.unroute(socialPath)
+      }
+      const create = page.getByRole('link', { name: 'Create an account' })
+
+      await page.goto('/sign-in?error=access_denied')
+      await expect(message).toHaveText(
+        'That did not work. Please sign in again.',
+      )
+      await attempt()
+
+      const wrongPassword = async () => {
+        await page.getByLabel('Email').fill(uniqueEmail('nobody'))
+        await page.getByLabel('Password').fill(password)
+        await page.getByRole('button', { name: 'Sign in' }).click()
+      }
+      await page.goto('/sign-in?error=signup_disabled')
+      await expect(message).toContainText('There is no account')
+      await wrongPassword()
+      await expect(message).toHaveCount(2)
+      await expect(create).toHaveCount(1)
+      await attempt()
+      await expect(create).toHaveCount(1)
+      await expect(page.getByText('New to HirePug?')).toBeVisible()
+    })
+
     test('failing at sign-in keeps the invitation', async ({ page }) => {
       const email = uniqueEmail('member')
       const signUp = await page.request.post('/api/auth/sign-up/email', {
@@ -173,6 +211,19 @@ test.describe('failing at sign-up', () => {
     await fillSignUp(visitor, 'Invited')
     await visitor.getByRole('button', { name: 'Accept invitation' }).click()
     await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+  })
+
+  test('without the terms, only the message about them shows', async ({
+    page,
+  }) => {
+    const message = page.getByRole('alert').filter({ hasText: /./ })
+    await page.goto('/sign-up?error=access_denied')
+    await expect(message).toHaveText(didNotWork)
+    await google(page).click()
+    await expect(message).toHaveText(
+      'Agree to the Terms of Service to create an account.',
+    )
+    await expect(page.getByRole('checkbox')).toBeFocused()
   })
 
   test('says what went wrong, never in words from the address', async ({

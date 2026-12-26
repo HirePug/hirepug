@@ -218,3 +218,54 @@ test('with only unlisted jobs, the public lists are empty', async ({
   ).text()
   expect(sitemap.match(/<loc>/g)).toHaveLength(1)
 })
+
+test('the job form fits any visibility, also on a keyboard', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Quiet Keys')
+  const text = page.getByText('The first things people see about this job.')
+  await page.goto('/dashboard/jobs/new')
+  await expect(text).toBeVisible()
+  await publishJob(page, 'Night Baker')
+  const save = page.getByRole('button', { name: 'Save changes' })
+
+  for (const [start, end, key] of [
+    ['Public', 'Unlisted', 'ArrowDown'],
+    ['Unlisted', 'Public', 'ArrowUp'],
+  ] as const) {
+    for (const [width, height] of [
+      [1280, 720],
+      [375, 667],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await page.reload()
+      await expect(visibility(page, start)).toBeChecked()
+      await expect(
+        page.getByLabel('Time zone').getByRole('option').nth(5),
+      ).toBeAttached()
+      await expect(text).toBeVisible()
+      const expectAbove = async (name: typeof start) => {
+        await expect(visibility(page, name)).toBeFocused()
+        const label = visibility(page, name).locator('..')
+        const bar = save.locator('../..')
+        await expect(async () => {
+          const box = (await label.boundingBox())!
+          expect(box.y).toBeGreaterThanOrEqual(0)
+          expect(box.y + box.height).toBeLessThanOrEqual(
+            (await bar.boundingBox())!.y,
+          )
+        }).toPass({ timeout: 2000 })
+      }
+      await page.evaluate(() => scrollTo(0, 0))
+      await page.getByLabel('Period').focus()
+      await page.evaluate(() => scrollTo(0, 0))
+      await page.keyboard.press('Tab')
+      await expectAbove(start)
+      await page.keyboard.press(key)
+      await expect(page.getByText(/^You have unsaved changes/)).toBeVisible()
+      await expectAbove(end)
+    }
+    await save.click()
+    await expect(page.getByText('Changes saved')).toBeVisible()
+  }
+})
