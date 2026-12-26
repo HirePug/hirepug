@@ -23,10 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '#/components/ui/table.tsx'
-import {
-  candidateQuery,
-  retryUnlessGone,
-} from '#/lib/functions/applications.ts'
+import { candidateQuery } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { deleteCandidate } from '#/lib/functions/privacy.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
@@ -45,10 +42,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
 
 function Candidate() {
   const { candidateId } = Route.useParams()
-  const { data: candidate } = useSuspenseQuery({
-    ...candidateQuery(candidateId),
-    retry: retryUnlessGone,
-  })
+  const { data: candidate } = useSuspenseQuery(candidateQuery(candidateId))
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const [editing, setEditing] = useState(false)
   const count = candidate.applications.length

@@ -15,7 +15,7 @@ import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
 import { UnsavedContext } from '#/components/job-form.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
-import { PageTitle, Tabs, tabLink } from '#/components/page.tsx'
+import { NotFoundPart, PageTitle, Tabs, tabLink } from '#/components/page.tsx'
 import { ShareJobDialog } from '#/components/share-job-dialog.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -81,12 +81,20 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId')({
     const to = otherTab(matches, rights)
     if (to) throw redirect({ to, params })
   },
-  loader: ({ context, params }) =>
-    context.queryClient.ensureQueryData(jobQuery(params.jobId)),
+  // Also when going from tab to tab, which keeps this route.
+  shouldReload: ({ cause }) => cause === 'stay' || undefined,
+  loader: ({ context: { queryClient }, params, cause }) => {
+    const query = jobQuery(params.jobId)
+    // The viewer may be taken off the job by now, or have another role. The page
+    // does not wait for it.
+    if (cause === 'stay') void queryClient.prefetchQuery(query)
+    return queryClient.ensureQueryData(query)
+  },
   head: ({ loaderData }) => ({
     meta: [{ title: `${loaderData?.title ?? 'Job'} · HirePug` }],
   }),
   component: JobLayout,
+  notFoundComponent: NotFoundPart,
 })
 
 function JobLayout() {

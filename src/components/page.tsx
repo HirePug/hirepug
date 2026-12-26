@@ -1,10 +1,22 @@
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useEffect, useRef } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 
-export function PageTitle({ children }: { children: ReactNode }) {
+export function PageTitle({
+  children,
+  ref,
+}: {
+  children: ReactNode
+  /** To give it the focus. */
+  ref?: Ref<HTMLHeadingElement>
+}) {
   return (
-    <h1 className="text-[44px] leading-none font-bold tracking-[-0.035em] text-balance">
+    <h1
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
+      className="text-[44px] leading-none font-bold tracking-[-0.035em] text-balance outline-none"
+    >
       {children}
     </h1>
   )
@@ -101,12 +113,19 @@ export function EmptyState({
 /** In place of what the viewer cannot see, or not any more. The sidebar and the
  * messages stay. */
 export function NotFoundPart() {
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    // What had the focus went away with the page.
+    if (document.activeElement === document.body) title.current?.focus()
+  }, [])
   return (
     <>
-      <PageHeader
-        title="Page not found"
-        description="Check the address. The page may have moved or been removed."
-      />
+      <div className="grid gap-2">
+        <PageTitle ref={title}>Page not found</PageTitle>
+        <p className="leading-6 text-muted-foreground">
+          Check the address. The page may have moved or been removed.
+        </p>
+      </div>
       <Button asChild variant="outline" className="self-start">
         <Link to="/dashboard/jobs">Go to Jobs</Link>
       </Button>

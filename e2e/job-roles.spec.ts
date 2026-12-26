@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
@@ -345,6 +345,10 @@ test('Can create edits and publishes the post, without candidates', async ({
   expect(
     (await mia.goto(board.replace('applicants', 'nothing')))?.status(),
   ).toBe(404)
+  await expect(
+    mia.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await expect(mia.getByRole('heading', { name: 'Chef' })).toHaveCount(0)
 })
 
 test('lowering your own role ends on a tab that you still have', async ({
@@ -407,9 +411,9 @@ test('an open application goes away when the role no longer shows candidates', a
     message = `This ${what} does not exist.`,
   ) => {
     // Beside each other: the page does not take the message with it.
-    await expect(
-      mia.getByRole('heading', { name: 'Page not found' }),
-    ).toBeVisible()
+    const title = mia.getByRole('heading', { name: 'Page not found' })
+    await expect(title).toBeVisible()
+    await expect(title).toBeFocused()
     await expect(
       mia.locator('[data-sonner-toast]').getByText(message),
     ).toBeVisible()
@@ -486,4 +490,266 @@ test('an open application goes away when the role no longer shows candidates', a
   await setRole('Eyes Shut', 'can_create')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await gone('candidate')
+})
+
+test('an open job goes away for someone who was taken off it', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180_000)
+  await signUpWithCompany(page, 'Olga Owner', 'Off Board')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await publishDraft(page)
+  await page.goto(board.replace('applicants', 'form'))
+  for (const question of ['Why us?', 'Why now?']) {
+    await page.getByRole('button', { name: 'Add question' }).click()
+    await page.getByLabel('Question', { exact: true }).fill(question)
+    await page.getByRole('button', { name: 'Add question' }).click()
+    await expect(page.getByText('Question added.')).toBeVisible()
+  }
+  const draft = await createBoard(page, 'Waiter', { Applied: ['Cam Three'] })
+  const closed = await createBoard(page, 'Runner', { Applied: ['Dan Four'] })
+  await queryDatabase(
+    'open',
+    `update job set status = 'closed' where id = $1`,
+    [closed.split('/')[3]!],
+  )
+  const takeOff = () =>
+    queryDatabase(
+      'open',
+      `delete from job_member using "user"
+       where "user".id = user_id and name = 'Mia Mate' and organization_id =
+         (select id from organization where name = 'Off Board')`,
+      [],
+    )
+
+  // Without the mouse: resting on a link can already reload the job.
+  const follow = (link: Locator) => link.press('Enter')
+  const button = (name: string | RegExp) => () =>
+    mia.getByRole('button', { name }).first().click()
+  const item = (name: string) => () =>
+    mia.getByRole('menuitem', { name }).click()
+  const inDialog = (name: string) => () =>
+    mia
+      .getByRole('dialog')
+      .or(mia.getByRole('alertdialog'))
+      .getByRole('button', { name, exact: true })
+      .click()
+  const fill = (label: string, text: string) => () =>
+    mia.getByLabel(label, { exact: true }).fill(text)
+  const noJob = 'This job does not exist.'
+  const noPerson = 'This application does not exist.'
+  type Case = {
+    what: string
+    at: string
+    before?: (() => Promise<unknown>)[]
+    act: () => Promise<unknown>
+    message?: string
+  }
+  const table = `${board}?view=table`
+  const details = board.replace('applicants', 'details')
+  const stages = board.replace('applicants', 'stages')
+  const form = board.replace('applicants', 'form')
+  const cases: Case[] = [
+    {
+      what: 'coming back to the browser tab',
+      at: board,
+      act: () =>
+        mia.evaluate(() => window.dispatchEvent(new Event('visibilitychange'))),
+    },
+    {
+      what: 'move a card',
+      at: board,
+      before: [button('Move Ann One')],
+      act: item('Screening'),
+      message: noPerson,
+    },
+    {
+      what: 'reject from a card',
+      at: board,
+      before: [button('Move Ann One')],
+      act: item('Reject'),
+      message: noPerson,
+    },
+    { what: 'show the table', at: board, act: button('Table') },
+    {
+      what: 'edit a stage from the board',
+      at: board,
+      act: () => follow(mia.getByRole('link', { name: 'Edit Screening' })),
+    },
+    {
+      what: 'open another stage in the table',
+      at: table,
+      act: () => follow(mia.getByRole('link', { name: /^Screening/ })),
+    },
+    {
+      what: 'search in the table',
+      at: table,
+      act: fill('Search by name or email', 'Ann'),
+    },
+    {
+      what: 'move from a row',
+      at: table,
+      before: [button(/stage of Ann One/i)],
+      act: item('Screening'),
+      message: noPerson,
+    },
+    {
+      what: 'move several people',
+      at: table,
+      before: [
+        () => mia.getByRole('checkbox', { name: /Ann One/ }).check(),
+        button('Move to…'),
+      ],
+      act: item('Screening'),
+      message: noPerson,
+    },
+    {
+      what: 'add a candidate',
+      at: board,
+      before: [
+        button('Add candidate'),
+        fill('Full name', 'Dee Four'),
+        fill('Email', 'dee@example.com'),
+      ],
+      act: inDialog('Add candidate'),
+      message: noJob,
+    },
+    { what: 'open the team', at: board, act: button(/^Hiring team of /) },
+    {
+      what: 'change the team',
+      at: board,
+      before: [
+        button(/^Hiring team of /),
+        () => mia.getByRole('combobox', { name: 'Role of Mia Mate' }).click(),
+      ],
+      act: () => mia.getByRole('option', { name: 'Can hire' }).click(),
+      message: noJob,
+    },
+    {
+      what: 'duplicate',
+      at: board,
+      before: [button('More')],
+      act: item('Duplicate job'),
+      message: noJob,
+    },
+    ...['Close job', 'Archive job'].map((name) => ({
+      what: name,
+      at: board,
+      before: [button('More'), item(name)],
+      act: inDialog(name),
+      message: noJob,
+    })),
+    {
+      what: 'reopen',
+      at: closed,
+      before: [button('More')],
+      act: item('Reopen job'),
+      message: noJob,
+    },
+    { what: 'publish', at: draft, act: button('Publish job'), message: noJob },
+    {
+      what: 'save the details',
+      at: details,
+      before: [fill('Job title', 'Chef')],
+      act: button('Save changes'),
+      message: noJob,
+    },
+    {
+      what: 'open another tab',
+      at: details,
+      act: () => follow(tabLinks(mia).last()),
+    },
+    {
+      what: 'add a stage',
+      at: stages,
+      before: [button('Add stage'), fill('Name of the new stage', 'Test')],
+      act: button('Add stage'),
+      message: noJob,
+    },
+    {
+      what: 'rename a stage',
+      at: stages,
+      before: [button('Rename Screening'), fill('Stage name', 'Test')],
+      act: button('Save name'),
+      message: 'This stage does not exist.',
+    },
+    {
+      what: 'move a stage',
+      at: stages,
+      act: button('Move Screening down'),
+      message: noJob,
+    },
+    {
+      what: 'delete a stage',
+      at: stages,
+      act: button('Delete Screening'),
+      message: noJob,
+    },
+    {
+      what: 'change a standard field',
+      at: form,
+      act: () =>
+        mia
+          .getByRole('radiogroup', { name: 'Phone' })
+          .or(mia.getByRole('group', { name: 'Phone' }))
+          .getByText('Required')
+          .click(),
+      message: noJob,
+    },
+    {
+      what: 'add a question',
+      at: form,
+      before: [button('Add question'), fill('Question', 'Why not?')],
+      act: button('Add question'),
+      message: noJob,
+    },
+    {
+      what: 'change a question',
+      at: form,
+      before: [button('Edit: Why us?'), fill('Question', 'Why not?')],
+      act: button('Save question'),
+      message: noJob,
+    },
+    {
+      what: 'move a question',
+      at: form,
+      act: button('Move down: Why us?'),
+      message: noJob,
+    },
+    {
+      what: 'delete a question',
+      at: form,
+      before: [button('Delete: Why us?')],
+      act: inDialog('Delete'),
+    },
+  ]
+  for (const { what, at, before = [], act, message } of cases) {
+    await test.step(what, async () => {
+      await shareJobs('Off Board')
+      // Then nothing but the action itself can reload the job.
+      await mia.goto(at, { waitUntil: 'networkidle' })
+      await expect(
+        mia.getByRole('heading', { name: /^(Cook|Waiter|Runner)$/ }),
+      ).toBeVisible()
+      for (const step of before) await step()
+      await takeOff()
+      await act()
+      const title = mia.getByRole('heading', { name: 'Page not found' })
+      // Within a moment, not after trying again for seconds.
+      await expect(title).toBeVisible({ timeout: 3000 })
+      await expect(title).toBeFocused()
+      await expect(mia.getByRole('navigation', { name: 'Main' })).toBeVisible()
+      await expect(mia.getByRole('heading', { name: 'Cook' })).toHaveCount(0)
+      await expect(mia.getByText('The board is empty')).toHaveCount(0)
+      if (message) {
+        await expect(
+          mia.locator('[data-sonner-toast]').getByText(message),
+        ).toBeVisible()
+      }
+    })
+  }
 })

@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { isNotFound } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { toast } from 'sonner'
@@ -272,13 +273,18 @@ export function useListChanges(queryKey: string[]) {
     // Reload first, so the note never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey })
     setBusy(false)
-    // The list and its note are gone by now.
-    if (failed && errorMessage(failed) === roleRefused) toast.error(roleRefused)
+    // The list and its note go away when the viewer may not see or change it.
+    const gone = queryClient
+      .getQueryCache()
+      .findAll({ queryKey, type: 'active' })
+      .some(({ state }) => isNotFound(state.error))
+    const message = errorMessage(failed)
+    if (failed && (gone || message === roleRefused)) toast.error(message)
     if (failed && onError) {
       setNote(undefined)
-      onError(errorMessage(failed))
+      onError(message)
     } else {
-      setNote(failed ? { text: errorMessage(failed) } : { text, undo })
+      setNote(failed ? { text: message } : { text, undo })
     }
     return !failed
   }

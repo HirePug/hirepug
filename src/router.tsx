@@ -60,6 +60,8 @@ export function getRouter() {
       if (stay) document.dispatchEvent(new Event('scroll'))
       return !stay
     },
+    // An address that is no page is not a missing job or person above it.
+    notFoundMode: 'root',
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
     // Shown when a page takes more than a second to load its data.

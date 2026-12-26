@@ -58,7 +58,6 @@ import { arrival, resumeTypes } from '#/lib/application.ts'
 import {
   applicationQuery,
   changeApplication,
-  retryUnlessGone,
 } from '#/lib/functions/applications.ts'
 import type {
   ApplicationChange,
@@ -87,10 +86,9 @@ export const Route = createFileRoute(
 
 function Application() {
   const { applicationId } = Route.useParams()
-  const { data: application } = useSuspenseQuery({
-    ...applicationQuery(applicationId),
-    retry: retryUnlessGone,
-  })
+  const { data: application } = useSuspenseQuery(
+    applicationQuery(applicationId),
+  )
   return (
     // A new key empties the forms when going to another application.
     <div key={applicationId} className="flex flex-col gap-6">

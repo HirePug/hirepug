@@ -98,11 +98,14 @@ export const jobQuery = (id: string) =>
 export const getHiringTeam = createServerFn()
   .middleware([requireMember])
   .validator(z.object({ jobId }))
-  .handler(async ({ data, context: { membership } }) => ({
-    viewerId: membership.userId,
-    canInvite: canManage(membership.role),
-    ...(await access.getHiringTeam(membership, data.jobId)),
-  }))
+  .handler(async ({ data, context: { membership } }) => {
+    if (!(await jobs.findJob(membership, data.jobId))) throw notFound()
+    return {
+      viewerId: membership.userId,
+      canInvite: canManage(membership.role),
+      ...(await access.getHiringTeam(membership, data.jobId)),
+    }
+  })
 
 export const hiringTeamQuery = (id: string) =>
   queryOptions({

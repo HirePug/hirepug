@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, isNotFound, useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
@@ -97,7 +97,11 @@ function Team({
   jobId: string
   focusTitle: () => void
 }) {
-  const { data, error, refetch } = useQuery(hiringTeamQuery(jobId))
+  const { data, error, refetch } = useQuery({
+    ...hiringTeamQuery(jobId),
+    // The whole page goes away when they were taken off the job.
+    throwOnError: (failure) => isNotFound(failure),
+  })
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const run = useAction(jobsKey)

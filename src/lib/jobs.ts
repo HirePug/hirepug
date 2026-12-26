@@ -88,10 +88,11 @@ export const rolesWith: Record<JobRight, JobRole[]> = {
 export const roleRefused = 'Your role on this job does not allow this.'
 
 /** Whether an error says that the viewer may not do something, or not see the
- * person that it is about. */
+ * job or person that it is about. */
 export const isRefusal = (message: string) =>
   [
     roleRefused,
+    'This job does not exist.',
     'This application does not exist.',
     'This candidate does not exist.',
     'You can only edit your own notes.',
