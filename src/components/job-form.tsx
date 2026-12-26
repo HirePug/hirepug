@@ -8,6 +8,7 @@ import {
   useForm,
 } from '#/components/form.tsx'
 import { ManagedChoiceField } from '#/components/managed-choice-field.tsx'
+import type { ManagedListQuery } from '#/components/managed-choice-field.tsx'
 import { Section } from '#/components/page.tsx'
 import { RichTextField } from '#/components/rich-text-editor.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -215,10 +216,12 @@ function Form({
   const isGone = async (
     id: string | null,
     before: string | null,
-    load: () => Promise<{ id: string; archived: boolean }[]>,
+    query: ManagedListQuery,
   ) => {
     if (!id || id === before) return false
-    const items = await load().catch(() => undefined)
+    const items = await queryClient
+      .fetchQuery({ ...query, networkMode: 'always' })
+      .catch(() => undefined)
     return items?.some((row) => row.id === id && !row.archived) === false
   }
   const { form, errors, setErrors, formError, pending } = useForm(
@@ -238,18 +241,8 @@ function Form({
         saved.current = before
         setDirty(true)
         const [noDepartment, noLocation] = await Promise.all([
-          isGone(data.departmentId, job.departmentId, () =>
-            queryClient.fetchQuery({
-              ...departmentsQuery,
-              networkMode: 'always',
-            }),
-          ),
-          isGone(data.locationId, job.locationId, () =>
-            queryClient.fetchQuery({
-              ...locationsQuery,
-              networkMode: 'always',
-            }),
-          ),
+          isGone(data.departmentId, job.departmentId, departmentsQuery),
+          isGone(data.locationId, job.locationId, locationsQuery),
         ])
         if (!noDepartment && !noLocation) throw error
         const { current } = noDepartment ? departmentRef : locationRef

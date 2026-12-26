@@ -10,6 +10,11 @@ import {
 import type { ManagedItem } from '#/components/managed-list.tsx'
 import { SearchSelect } from '#/components/search-select.tsx'
 
+export type ManagedListQuery = Pick<
+  UseQueryOptions<ManagedItem[], Error, ManagedItem[], string[]>,
+  'queryKey' | 'queryFn' | 'retry'
+>
+
 /**
  * What a job has from a managed list, such as its department. One that is not
  * in the list yet can be added.
@@ -33,10 +38,7 @@ export function ManagedChoiceField({
   /** What one of them is called, such as "department". */
   noun: string
   /** The list. */
-  query: Pick<
-    UseQueryOptions<ManagedItem[], Error, ManagedItem[], string[]>,
-    'queryKey' | 'queryFn' | 'retry'
-  >
+  query: ManagedListQuery
   /** Adds to the end of the list. Returns the id. */
   addItem: (item: { data: { name: string } }) => Promise<string>
   /** The one the job has, which can be archived. */
