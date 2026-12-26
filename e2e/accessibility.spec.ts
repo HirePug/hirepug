@@ -113,6 +113,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/rejection-reasons', 'Settings'],
     ['/settings/sources', 'Settings'],
     ['/settings/privacy', 'Settings'],
+    ['/settings/audit', 'Settings'],
   ] as const
   for (const [path, heading] of pages) {
     await page.goto(path)
@@ -147,6 +148,14 @@ test('the main pages have no accessibility problems axe can find', async ({
   await expect(page.getByRole('listbox')).toBeVisible()
   found.push(...(await problems(page, 'placeholders in a template')))
 
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.goto('/settings/organization')
+  await page
+    .getByRole('button', { name: 'Organization, settings menu' })
+    .click()
+  await expect(page.getByRole('menu')).toBeVisible()
+  found.push(...(await problems(page, 'the settings menu on a phone')))
+
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()
   found.push(...(await problems(visitor, 'job page')))
@@ -154,4 +163,18 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(visitor, 'careers page')))
 
   expect(found).toEqual([])
+})
+
+test.describe('with billing on', () => {
+  test.use({ baseURL: 'http://localhost:3105' })
+
+  test('the plans have no accessibility problems axe can find', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await signUpWithCompany(page, 'Owner', 'Accessible Plans')
+    await page.goto('/settings/billing')
+    await expect(page.getByRole('heading', { name: 'Plans' })).toBeVisible()
+    expect(await problems(page, 'billing')).toEqual([])
+  })
 })

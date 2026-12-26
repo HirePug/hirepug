@@ -176,7 +176,7 @@ function MembersSection() {
               !isViewer && (viewerIsOwner || member.role !== 'owner')
             return (
               <TableRow key={member.id}>
-                <TableCell>
+                <TableCell className="min-w-48 wrap-anywhere whitespace-normal">
                   <div className="font-semibold">
                     {member.name}
                     {isViewer && ' (you)'}
@@ -268,11 +268,11 @@ function InvitationsSection() {
         <TableBody>
           {team.invitations.map(({ id, email, role, expired, url }) => (
             <TableRow key={id}>
-              <TableCell className="font-semibold">
+              <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
                 {email} {expired && <Badge variant="secondary">Expired</Badge>}
               </TableCell>
               <TableCell>{labelFor(role)}</TableCell>
-              <TableCell className="text-right">
+              <TableCell className="text-right whitespace-normal">
                 {!expired && (
                   <CopyButton
                     text={url}
