@@ -5,6 +5,7 @@ import {
   setResponseStatus,
 } from '@tanstack/react-start/server'
 import { z } from 'zod'
+import { noAddress } from '#/lib/address.ts'
 import {
   TRAP_FIELD,
   answersSchema,
@@ -21,6 +22,7 @@ import {
   findOpenJob,
   listOpenDepartments,
   listOpenJobs,
+  listOpenLocations,
   listQuestions,
 } from '#/server/db/jobs.ts'
 import {
@@ -63,15 +65,17 @@ export const getCareersPage = createServerFn()
   .handler(async ({ data: { orgSlug } }) => {
     const organization = await findOrganizationBySlug(orgSlug)
     if (!organization) throw notFound()
-    const [jobs, departments] = await Promise.all([
+    const [jobs, departments, locations] = await Promise.all([
       listOpenJobs(organization.id),
       listOpenDepartments(organization.id),
+      listOpenLocations(organization.id),
     ])
     return {
       url: careersUrl(organization.slug),
       organization: await publicOrganization(organization),
       intro: organization.careersIntro,
       departments,
+      locations,
       jobs: jobs.map(({ updatedAt, ...job }) => ({
         ...job,
         url: careersUrl(organization.slug, job.slug),
@@ -83,6 +87,7 @@ async function publicJob({
   job,
   organization,
   department,
+  location,
 }: NonNullable<Awaited<ReturnType<typeof findJobByAddress>>>) {
   const {
     organizationId,
@@ -92,12 +97,13 @@ async function publicJob({
     slug,
     closesAtTimeZone,
     departmentId,
+    locationId,
     ...details
   } = job
   return {
     url: careersUrl(organization.slug, slug ?? job.id),
     organization: await publicOrganization(organization),
-    job: { ...details, department },
+    job: { ...details, department, location },
     questions: await listQuestions(organization.id, job.id),
     // Sent back with the form, see MIN_FILL_MS.
     openedAt: Date.now(),
@@ -122,8 +128,22 @@ export const getPublicJob = createServerFn()
         session && (await findMembership(session.user.id, organization.id))
       if (membership?.orgId !== organization.id) throw notFound()
     }
-    return publicJob(found)
+    return { ...(await publicJob(found)), address: publicAddress(found) }
   })
+
+/**
+ * The address for search engines, if the job is in public lists. For a remote
+ * job only the country, because nobody works at the rest.
+ */
+function publicAddress({
+  job,
+  address,
+}: NonNullable<Awaited<ReturnType<typeof findJobByAddress>>>) {
+  if (job.status !== 'open' || job.visibility !== 'public' || !address) return
+  return job.workplaceType === 'remote'
+    ? { ...noAddress, countryCode: address.countryCode }
+    : address
+}
 
 /** The same for the widget, which never reads the session. */
 export const getEmbeddedJob = createServerFn()

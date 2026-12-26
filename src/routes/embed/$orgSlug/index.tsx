@@ -19,7 +19,7 @@ export const Route = createFileRoute('/embed/$orgSlug/')({
 })
 
 function EmbeddedList() {
-  const { organization, jobs, departments } = Route.useLoaderData()
+  const { organization, jobs, departments, locations } = Route.useLoaderData()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
@@ -28,6 +28,7 @@ function EmbeddedList() {
       <JobList
         jobs={jobs}
         departments={departments}
+        locations={locations}
         filters={search}
         footer={organization.showPoweredBy && <PoweredBy />}
         onFilter={(changes) =>

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { Address } from '#/lib/address.ts'
+import { countries } from '#/lib/countries.ts'
 import type { JobInput } from '#/lib/jobs.ts'
 
 // What visitors and search engines see of a company and its jobs.
@@ -101,16 +103,28 @@ const employmentCodes = {
 export function jobPosting(
   job: Omit<
     JobInput,
-    'departmentId' | 'closingDate' | 'closingTime' | 'closingTimeZone'
-  > & { id: string; publishedAt: Date; closesAt: Date | null },
+    | 'departmentId'
+    | 'locationId'
+    | 'closingDate'
+    | 'closingTime'
+    | 'closingTimeZone'
+  > & {
+    id: string
+    publishedAt: Date
+    closesAt: Date | null
+    /** The name of the location. */
+    location: string
+    address?: Address
+  },
   organization: {
     name: string
     website: string | null
     logoUrl: string | null
   },
 ) {
-  const { location, salaryMin, salaryMax } = job
+  const { location, address, salaryMin, salaryMax } = job
   const remote = job.workplaceType === 'remote'
+  const country = countries[address?.countryCode ?? '']
   return {
     '@context': 'https://schema.org',
     '@type': 'JobPosting',
@@ -137,14 +151,22 @@ export function jobPosting(
       (remote
         ? {
             applicantLocationRequirements: {
-              '@type': 'AdministrativeArea',
-              name: location,
+              '@type': country ? 'Country' : 'AdministrativeArea',
+              name: country ?? location,
             },
           }
         : {
             jobLocation: {
               '@type': 'Place',
-              address: { '@type': 'PostalAddress', addressLocality: location },
+              // JSON leaves out what is undefined.
+              address: {
+                '@type': 'PostalAddress',
+                streetAddress: address?.address || undefined,
+                postalCode: address?.postalCode || undefined,
+                addressLocality: address?.city || location,
+                addressRegion: address?.region || undefined,
+                addressCountry: address?.countryCode || undefined,
+              },
             },
           })),
     ...((salaryMin !== null || salaryMax !== null) && {

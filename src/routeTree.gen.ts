@@ -29,6 +29,7 @@ import { Route as AppSettingsAuditRouteImport } from './routes/_app/settings/aud
 import { Route as AppSettingsBillingRouteImport } from './routes/_app/settings/billing'
 import { Route as AppSettingsCareersRouteImport } from './routes/_app/settings/careers'
 import { Route as AppSettingsDepartmentsRouteImport } from './routes/_app/settings/departments'
+import { Route as AppSettingsLocationsRouteImport } from './routes/_app/settings/locations'
 import { Route as AppSettingsOrganizationRouteImport } from './routes/_app/settings/organization'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRejectionReasonsRouteImport } from './routes/_app/settings/rejection-reasons'
@@ -161,6 +162,11 @@ const AppSettingsCareersRoute = AppSettingsCareersRouteImport.update({
 const AppSettingsDepartmentsRoute = AppSettingsDepartmentsRouteImport.update({
   id: '/departments',
   path: '/departments',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsLocationsRoute = AppSettingsLocationsRouteImport.update({
+  id: '/locations',
+  path: '/locations',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const AppSettingsOrganizationRoute = AppSettingsOrganizationRouteImport.update({
@@ -365,6 +371,7 @@ export interface FileRoutesByFullPath {
   '/settings/billing': typeof AppSettingsBillingRoute
   '/settings/careers': typeof AppSettingsCareersRoute
   '/settings/departments': typeof AppSettingsDepartmentsRoute
+  '/settings/locations': typeof AppSettingsLocationsRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
@@ -417,6 +424,7 @@ export interface FileRoutesByTo {
   '/settings/billing': typeof AppSettingsBillingRoute
   '/settings/careers': typeof AppSettingsCareersRoute
   '/settings/departments': typeof AppSettingsDepartmentsRoute
+  '/settings/locations': typeof AppSettingsLocationsRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
@@ -473,6 +481,7 @@ export interface FileRoutesById {
   '/_app/settings/billing': typeof AppSettingsBillingRoute
   '/_app/settings/careers': typeof AppSettingsCareersRoute
   '/_app/settings/departments': typeof AppSettingsDepartmentsRoute
+  '/_app/settings/locations': typeof AppSettingsLocationsRoute
   '/_app/settings/organization': typeof AppSettingsOrganizationRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
@@ -529,6 +538,7 @@ export interface FileRouteTypes {
     | '/settings/billing'
     | '/settings/careers'
     | '/settings/departments'
+    | '/settings/locations'
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/rejection-reasons'
@@ -581,6 +591,7 @@ export interface FileRouteTypes {
     | '/settings/billing'
     | '/settings/careers'
     | '/settings/departments'
+    | '/settings/locations'
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/rejection-reasons'
@@ -636,6 +647,7 @@ export interface FileRouteTypes {
     | '/_app/settings/billing'
     | '/_app/settings/careers'
     | '/_app/settings/departments'
+    | '/_app/settings/locations'
     | '/_app/settings/organization'
     | '/_app/settings/privacy'
     | '/_app/settings/rejection-reasons'
@@ -835,6 +847,13 @@ declare module '@tanstack/react-router' {
       path: '/departments'
       fullPath: '/settings/departments'
       preLoaderRoute: typeof AppSettingsDepartmentsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/locations': {
+      id: '/_app/settings/locations'
+      path: '/locations'
+      fullPath: '/settings/locations'
+      preLoaderRoute: typeof AppSettingsLocationsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/organization': {
@@ -1083,6 +1102,7 @@ interface AppSettingsRouteChildren {
   AppSettingsBillingRoute: typeof AppSettingsBillingRoute
   AppSettingsCareersRoute: typeof AppSettingsCareersRoute
   AppSettingsDepartmentsRoute: typeof AppSettingsDepartmentsRoute
+  AppSettingsLocationsRoute: typeof AppSettingsLocationsRoute
   AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRejectionReasonsRoute: typeof AppSettingsRejectionReasonsRoute
@@ -1099,6 +1119,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsBillingRoute: AppSettingsBillingRoute,
   AppSettingsCareersRoute: AppSettingsCareersRoute,
   AppSettingsDepartmentsRoute: AppSettingsDepartmentsRoute,
+  AppSettingsLocationsRoute: AppSettingsLocationsRoute,
   AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRejectionReasonsRoute: AppSettingsRejectionReasonsRoute,

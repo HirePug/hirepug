@@ -5,6 +5,7 @@ import { getDb } from '#/server/db/client.ts'
 import { addDepartment } from '#/server/db/departments.ts'
 import { getJobsOverview } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { addLocation } from '#/server/db/locations.ts'
 import {
   application,
   candidate,
@@ -27,7 +28,7 @@ async function createOrg(slug: string) {
 /** A job with people in stages: `at` is each one's stage position. */
 async function jobWith(
   orgId: string,
-  details: { title: string; departmentId?: string; location?: string },
+  details: { title: string; departmentId?: string; locationId?: string },
   people: { at: number; status?: ApplicationStatus }[],
   open = true,
 ) {
@@ -92,14 +93,16 @@ describe('listJobs', () => {
   it('finds every word in the title, department or location', async () => {
     const kitchen = await addDepartment(orgA, { name: 'Kitchen' })
     const floor = await addDepartment(orgA, { name: 'Floor' })
+    const berlin = await addLocation(orgA, { name: 'Berlin' })
+    const lisbon = await addLocation(orgA, { name: 'Lisbon' })
     await jobWith(
       orgA,
-      { title: 'Cook', departmentId: kitchen, location: 'Berlin' },
+      { title: 'Cook', departmentId: kitchen, locationId: berlin },
       [],
     )
     await jobWith(
       orgA,
-      { title: 'Waiter', departmentId: floor, location: 'Lisbon' },
+      { title: 'Waiter', departmentId: floor, locationId: lisbon },
       [],
     )
     const titles = async (q: string, department?: string) =>
@@ -108,6 +111,7 @@ describe('listJobs', () => {
       )
     expect(await titles('berlin')).toEqual(['Cook'])
     expect(await titles('kitchen  cook')).toEqual(['Cook'])
+    expect(await titles('cook berl KITCHEN')).toEqual(['Cook'])
     expect(await titles('cook lisbon')).toEqual([])
     expect(await titles('', 'Floor')).toEqual(['Waiter'])
     expect(await titles('cook', 'Floor')).toEqual([])

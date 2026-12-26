@@ -6,9 +6,14 @@ import { JobForm, newJob } from '#/components/job-form.tsx'
 import { PageTitle } from '#/components/page.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { createJob, jobsKey } from '#/lib/functions/jobs.ts'
+import { locationsQuery } from '#/lib/functions/locations.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/new')({
-  loader: ({ context }) => context.queryClient.prefetchQuery(departmentsQuery),
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(departmentsQuery),
+      context.queryClient.prefetchQuery(locationsQuery),
+    ]),
   head: () => ({ meta: [{ title: 'New job · HirePug' }] }),
   component: NewJob,
 })

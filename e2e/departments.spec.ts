@@ -2,9 +2,11 @@ import type { Page } from '@playwright/test'
 import {
   addTeammate,
   chooseDepartment,
+  chooseLocation,
   createDraft,
   departmentField,
   expect,
+  locationField,
   newVisitor,
   publishDraft,
   queryDatabase,
@@ -81,7 +83,7 @@ test('a department is added in the job form by keyboard, and counted', async ({
   await page.goto('/dashboard/jobs')
   await page.getByRole('link', { name: 'New job' }).click()
   await page.getByLabel('Job title').fill('Cook')
-  await page.getByLabel('Location').fill('Rome')
+  await chooseLocation(page, 'Rome')
   const field = departmentField(page)
   await expect(field).toHaveValue('No department')
   await field.focus()
@@ -95,7 +97,7 @@ test('a department is added in the job form by keyboard, and counted', async ({
   ).toBeAttached()
   // Everything else that was typed is still there.
   await expect(page.getByLabel('Job title')).toHaveValue('Cook')
-  await expect(page.getByLabel('Location')).toHaveValue('Rome')
+  await expect(locationField(page)).toHaveValue('Rome')
   await save(page).click()
   await expect(page.getByRole('heading', { name: 'Cook' })).toBeVisible()
   await expect(page.getByText('Kitchen, Rome')).toBeVisible()
@@ -141,7 +143,7 @@ test('a department is added in the job form by keyboard, and counted', async ({
 
   // Typing alone chooses nothing.
   await field.fill('Terrace')
-  await page.getByLabel('Location').fill('Milan')
+  await chooseLocation(page, 'Milan')
   await expect(field).toHaveValue('Kitchen')
   await saved(page)
   await reload(page)
@@ -164,7 +166,7 @@ test('a refused name is explained at the field, and nothing is lost', async ({
   await expect(listNote(page)).toContainText('Old archived.')
   await createDraft(page, 'Cook', 'Food')
   await chooseDepartment(page, 'Kitchen')
-  await page.getByLabel('Location').fill('Rome')
+  await chooseLocation(page, 'Rome')
 
   const field = departmentField(page)
   const refuse = async (name: string, message: string | RegExp) => {
@@ -172,7 +174,7 @@ test('a refused name is explained at the field, and nothing is lost', async ({
     await options(page).last().click()
     await expect(field).toHaveAccessibleDescription(message)
     await expect(field).toHaveValue('Kitchen')
-    await expect(page.getByLabel('Location')).toHaveValue('Rome')
+    await expect(locationField(page)).toHaveValue('Rome')
     await expect(save(page)).toBeEnabled()
   }
   // A teammate added it a moment ago. It can be chosen after that.
@@ -213,14 +215,14 @@ test('a department that is archived or deleted meanwhile is asked again', async 
     ['Bar', 'delete from department'],
   ] as const) {
     await chooseDepartment(page, name)
-    await page.getByLabel('Location').fill(`Near the ${name}`)
+    await chooseLocation(page, `Near the ${name}`)
     await change(company, name, what)
     await save(page).click()
     await expect(field).toHaveAccessibleDescription(
       `"${name}" is no longer in the list. Choose another department.`,
     )
     await expect(field).toBeFocused()
-    await expect(page.getByLabel('Location')).toHaveValue(`Near the ${name}`)
+    await expect(locationField(page)).toHaveValue(`Near the ${name}`)
     await expect(formNote(page)).toBeVisible()
   }
   await chooseDepartment(page, 'Terrace')
@@ -232,7 +234,7 @@ test('a department that is archived or deleted meanwhile is asked again', async 
   await reload(page)
   await expect(field).toHaveValue('Terrace')
   await expect(field).toHaveAccessibleDescription('')
-  await page.getByLabel('Location').fill('Outside')
+  await chooseLocation(page, 'Outside')
   await saved(page)
   await field.click()
   await expect(options(page)).toHaveText(['No department'])
@@ -270,9 +272,10 @@ test('a job can be saved when the departments cannot be loaded', async ({
   await expect(
     page.getByText('The departments are not loaded.').last(),
   ).toBeVisible()
-  await page.getByLabel('Location').fill('Rome')
+  await page.getByLabel('Job title').fill('Chef')
   await saved(page)
-  await expect(page.getByText('Kitchen, Rome')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Chef' })).toBeVisible()
+  await expect(page.getByText('Kitchen', { exact: true })).toBeVisible()
 })
 
 test('the list is managed in the settings, by mouse and keyboard', async ({
@@ -360,7 +363,7 @@ test('filters follow the saved order, and a new name shows everywhere', async ({
   const other = await page.context().newPage()
   await other.goto(details)
   await reload(other)
-  await other.getByLabel('Location').fill('Rome')
+  await chooseLocation(other, 'Rome')
   await press(page, 'Rename Middle')
   await page.getByLabel('New name for Middle').fill('New  Centre')
   await page.keyboard.press('Enter')

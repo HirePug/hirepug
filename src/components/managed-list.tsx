@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { z } from 'zod'
+import { AddressForm } from '#/components/address-form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { EmptyState } from '#/components/page.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
@@ -18,6 +19,8 @@ import {
 } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
+import { formatAddress } from '#/lib/address.ts'
+import type { Address } from '#/lib/address.ts'
 
 export type ManagedItem = {
   id: string
@@ -27,10 +30,13 @@ export type ManagedItem = {
   system: boolean
   /** How many applications or jobs have it. One in use cannot be deleted. */
   inUse: number
+  /** Only locations have one. */
+  address?: Address
 }
 
 /** What is being typed right now. */
-type Mode = { kind: 'add' } | { kind: 'rename'; id: string; name: string }
+type Mode =
+  { kind: 'add' } | { kind: 'rename' | 'address'; id: string; name: string }
 
 // Where the focus can go after a change.
 const addButton = '[data-add]'
@@ -55,6 +61,7 @@ export function ManagedList({
   system,
   add,
   rename,
+  saveAddress,
   reorder,
   archive,
   remove,
@@ -77,8 +84,11 @@ export function ManagedList({
     name: string
     index?: number
     archived?: boolean
+    address?: Address
   }) => Promise<string>
   rename: (id: string, name: string) => Promise<unknown>
+  /** For locations: each item then shows its address, and a way to edit it. */
+  saveAddress?: (id: string, address: Address) => Promise<unknown>
   reorder: (ids: string[]) => Promise<unknown>
   /** Archives, or restores to the end or to `index`. */
   archive: (id: string, archived: boolean, index?: number) => Promise<unknown>
@@ -89,7 +99,7 @@ export function ManagedList({
   const [draft, setDraft] = useState('')
   // What is wrong with the name being typed.
   const [error, setError] = useState<string>()
-  // About a row that someone else deleted while its name was being typed. Not
+  // About a row that someone else deleted while it was being edited. Not
   // in the note, which is about the person's own changes.
   const [lost, setLost] = useState<string>()
   const [q, setQ] = useState('')
@@ -219,6 +229,18 @@ export function ManagedList({
         >
           Rename
         </Button>
+        {saveAddress && (
+          <Button
+            data-address
+            variant="ghost"
+            size="sm"
+            className="px-3.5 text-link"
+            aria-label={`Edit address of ${name}`}
+            onClick={() => start({ kind: 'address', id, name })}
+          >
+            Edit address
+          </Button>
+        )}
         {!item.system &&
           (item.archived
             ? button(
@@ -254,6 +276,7 @@ export function ManagedList({
                     name,
                     index,
                     archived: item.archived,
+                    address: item.address,
                   })
                 },
               ),
@@ -299,15 +322,60 @@ export function ManagedList({
         </NameInput>
       )
     }
+    if (saveAddress && mode?.kind === 'address' && mode.id === id) {
+      const row = rowOf(id)
+      const closeAddress = () => stop(`${row} [data-address]`)
+      return (
+        <AddressForm
+          name={name}
+          address={item.address}
+          busy={changes.busy}
+          onCancel={closeAddress}
+          onSave={async (address) => {
+            let refused = ''
+            const done = await run(
+              () => saveAddress(id, address),
+              `Address of ${name} saved.`,
+              undefined,
+              (message) => (refused = message),
+            )
+            if (done) return closeAddress()
+            await dataShown()
+            const button = `${row} [type=submit]`
+            // Someone else deleted the row.
+            if (!root.current?.querySelector(button)) {
+              return changes.say(refused)
+            }
+            // Its button could not keep the focus while it waited.
+            if (!root.current.contains(document.activeElement)) {
+              setFocus([button])
+            }
+            throw new Error(refused)
+          }}
+        />
+      )
+    }
     return (
       <>
         <span className="min-w-0 flex-[1_1_120px] text-[17px] font-semibold [overflow-wrap:anywhere]">
           {name}
+          {saveAddress && (
+            <span className="block text-[15px] font-normal text-muted-foreground">
+              {(item.address && formatAddress(item.address)) || 'No address'}
+            </span>
+          )}
         </span>
         <span className="text-muted-foreground whitespace-nowrap sm:min-w-20 sm:text-right">
           In use: {item.inUse}
         </span>
-        <div className="-ml-3.5 flex flex-wrap sm:ml-0 sm:flex-[0_0_256px]">
+        <div
+          className={`-ml-3.5 flex flex-wrap ${
+            saveAddress
+              ? // One more button, so on a line of their own, below the name.
+                `basis-full ${item.archived ? '' : 'sm:pl-[148px]'}`
+              : 'sm:ml-0 sm:flex-[0_0_256px]'
+          }`}
+        >
           {actions(item)}
         </div>
       </>
@@ -371,8 +439,12 @@ export function ManagedList({
       </Button>
     )
 
-  // Someone else deleted the row being renamed, so its field is gone.
-  if (mode?.kind === 'rename' && !items.some((item) => item.id === mode.id)) {
+  // Someone else deleted the row being edited, so its field is gone.
+  if (
+    mode &&
+    mode.kind !== 'add' &&
+    !items.some((item) => item.id === mode.id)
+  ) {
     setMode(undefined)
     setError(undefined)
     setLost(`Someone else deleted "${mode.name}".`)
