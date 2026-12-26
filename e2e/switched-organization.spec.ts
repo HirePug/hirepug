@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+  addTeammate,
   expect,
   invite,
   queryDatabase,
@@ -114,10 +115,90 @@ test('a page keeps its organization and what was typed after a switch in another
   expect(await introOf('Tab Two')).toBe('Written for two')
 })
 
-test('changes through the sign-in library are refused the same way', async ({
+test('two tabs of the same organization both save', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Same Company')
+  const other = await page.context().newPage()
+  await page.goto('/settings/careers')
+  await other.goto('/settings/organization')
+
+  await page.getByLabel('Intro text').fill('From one tab')
+  await button(page, 'Save changes').click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  await other.getByLabel('Company name').fill('Same Renamed')
+  await button(other, 'Save changes').click()
+  await expect(other.getByText('Saved', { exact: true })).toBeVisible()
+  await page.getByLabel('Intro text').fill('From one tab again')
+  await button(page, 'Save changes').click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  expect(await introOf('Same Renamed')).toBe('From one tab again')
+})
+
+test('a time limit for candidates says why it is refused, and then saves', async ({
   page,
 }) => {
+  const other = await ownTwo(page, 'Limit One', 'Limit Two')
+  const limits = () =>
+    queryDatabase(
+      'open',
+      `select candidate_retention_days as days from organization
+       where name in ('Limit One', 'Limit Two') order by name`,
+      [],
+    )
+  const saved = page.getByText('Saved. Automatic deletion is on.')
+  await page.goto('/settings/privacy')
+  await page.getByLabel('Delete them automatically').check()
+  await button(page, '90 days').click()
+  await expect(button(page, 'Save changes')).toBeEnabled()
+
+  await switchTo(other, 'Limit Two')
+  await button(page, 'Save changes').click()
+  await expectRefusal(page)
+  expect(await limits()).toEqual([{ days: null }, { days: null }])
+  await switchTo(other, 'Limit One')
+  await button(page, 'Save changes').click()
+  await expect(saved).toBeVisible()
+  await expect(page.getByText(message)).toHaveCount(0)
+
+  // Another limit is counted first, and that is refused already.
+  await switchTo(other, 'Limit Two')
+  await button(page, '6 months').click()
+  await expectRefusal(page)
+  await expect(button(page, 'Save changes')).toBeDisabled()
+  await switchTo(other, 'Limit One')
+  await button(page, 'Try again').click()
+  await button(page, 'Save changes').click()
+  await expect(saved).toBeVisible()
+  expect(await limits()).toEqual([{ days: 180 }, { days: null }])
+})
+
+test('a filter that is not in the address is refused with the message', async ({
+  page,
+}) => {
+  const other = await ownTwo(page, 'Audit One', 'Audit Two')
+  await page.goto('/settings/audit', { waitUntil: 'networkidle' })
+  await switchTo(other, 'Audit Two')
+  await page
+    .getByRole('group', { name: 'Show' })
+    .getByRole('button')
+    .last()
+    .click()
+  await expectRefusal(page)
+  await expect(
+    page.getByRole('link', { name: 'Go to the dashboard' }),
+  ).toBeVisible()
+})
+
+test('changes through the sign-in library are refused the same way', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
   const other = await ownTwo(page, 'Team One', 'Team Two')
+  await addTeammate(page, browser, 'Helper')
   const invited = uniqueEmail('invited')
   await invite(page, invited)
   const details = await page.context().newPage()
@@ -131,6 +212,28 @@ test('changes through the sign-in library are refused the same way', async ({
   await button(page, 'Revoke').click()
   await expect(page.getByText(message)).toHaveCount(2, { timeout: 2000 })
 
+  // Without the messages of before.
+  await switchTo(other, 'Team One')
+  await page.reload()
+  await switchTo(other, 'Team Two')
+  const role = page.getByRole('combobox', { name: 'Role of Helper' })
+  await role.click()
+  await page.getByRole('option', { name: 'Admin' }).click()
+  await expectRefusal(page)
+  await expect(role).toHaveText('Member')
+  await button(page, 'Remove Helper').click()
+  await button(page, 'Remove').click()
+  await expect(page.getByText(message)).toHaveCount(2, { timeout: 2000 })
+  expect(
+    await queryDatabase(
+      'open',
+      `select role from member join organization
+         on organization.id = organization_id
+       where name = 'Team One' order by role`,
+      [],
+    ),
+  ).toEqual([{ role: 'member' }, { role: 'owner' }])
+
   const second = uniqueEmail('second')
   await page.getByLabel('Email').fill(second)
   await button(page, 'Send invitation').click()
@@ -141,7 +244,7 @@ test('changes through the sign-in library are refused the same way', async ({
       'open',
       `select email, status from invitation join organization
          on organization.id = organization_id
-       where name in ('Team One', 'Team Two')`,
+       where name in ('Team One', 'Team Two') and status = 'pending'`,
       [],
     ),
   ).toEqual([{ email: invited, status: 'pending' }])

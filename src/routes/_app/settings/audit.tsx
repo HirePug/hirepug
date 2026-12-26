@@ -54,9 +54,11 @@ function AuditLog() {
   const [actor, setActor] = useState('')
   const [limit, setLimit] = useState(PAGE)
   const hydrated = useHydrated()
-  const { data } = useQuery(
-    auditLogQuery({ group, actor: actor || undefined, limit }),
-  )
+  const { data } = useQuery({
+    ...auditLogQuery({ group, actor: actor || undefined, limit }),
+    // The page for errors, unless there is something to show.
+    throwOnError: (_, query) => query.state.data === undefined,
+  })
   if (!data) return null
   const filtered = group !== undefined || actor !== ''
   const empty = !filtered && data.rows.length === 0
