@@ -493,6 +493,8 @@ describe('a member who is not on a job', () => {
     await apply(jobB, 'Gus')
     await emails.sendDailyEmails()
     expect(queueEmail).not.toHaveBeenCalled()
+    // Being on the job from now on does not bring what came before.
+    await putOn(jobB, cem, 'can_review')
     await apply(jobA, 'Hal')
     await emails.sendDailyEmails()
     const [, , message] = queueEmail.mock.calls[0]!

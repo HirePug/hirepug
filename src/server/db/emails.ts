@@ -390,11 +390,12 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
       ),
     )
     .orderBy(asc(job.title), asc(application.createdAt))
-  if (rows.length === 0) return
+  // Also without any, or someone who gets on a job would get its old ones.
   await tx
     .update(member)
     .set({ digestedAt: sql`now()` })
     .where(eq(member.id, memberId))
+  if (rows.length === 0) return
 
   const count =
     rows.length === 1 ? '1 new application' : `${rows.length} new applications`
