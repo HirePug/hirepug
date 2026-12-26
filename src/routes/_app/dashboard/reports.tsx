@@ -128,7 +128,7 @@ function Dates({
   const dateField = (name: 'from' | 'to', label: string) => (
     <Field
       // Dates out of range are corrected, which the field must show.
-      key={range[name] + filter[name]}
+      key={name + range[name] + filter[name]}
       label={label}
       name={name}
       type="date"
@@ -294,7 +294,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
     <>
       <ChartSection
         title="Candidates per stage"
-        description="How far people who applied in this period have got."
+        description="How far the applications in this period have got."
         empty={first === 0}
         table={
           <DataTable
@@ -319,7 +319,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
       </ChartSection>
       <ChartSection
         title="Average time in each stage"
-        description="For people who applied in this period and have left the stage."
+        description="For applications in this period that have left the stage."
         empty={stageDays.length === 0}
         table={
           <DataTable

@@ -1,10 +1,12 @@
 import {
   addTeammate,
   expect,
+  fillSignUp,
   invite,
   publishJob,
   signUpWithCompany,
   test,
+  uniqueEmail,
 } from './fixtures.ts'
 
 test('a new company is guided through its first steps', async ({ page }) => {
@@ -35,4 +37,45 @@ test('members do not see the list', async ({ page, browser }) => {
   await expect(member.getByRole('region', { name: 'Get started' })).toHaveCount(
     0,
   )
+})
+
+test('the card for a new company has the same space on both sides', async ({
+  page,
+}) => {
+  await page.goto('/sign-up')
+  await fillSignUp(page, 'Owner', uniqueEmail('owner'))
+  const next = page.getByRole('button', { name: 'Continue' })
+  await expect(next).toBeEnabled()
+  const address = page.getByRole('textbox', { name: 'Careers page address' })
+  const fields = [
+    page.getByLabel('Company name'),
+    // With the fixed part of the address in front of it.
+    address.locator('..'),
+    next,
+  ]
+  const expectEven = async () => {
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      const card = (await page
+        .getByRole('heading', { name: 'Set up your company' })
+        .locator('../..')
+        .boundingBox())!
+      for (const field of fields) {
+        const box = (await field.boundingBox())!
+        const left = box.x - card.x
+        const right = card.x + card.width - box.x - box.width
+        expect(left).toBeGreaterThan(20)
+        expect(Math.abs(left - right), `${width}`).toBeLessThanOrEqual(1)
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width)
+    }
+  }
+  await expectEven()
+  await address.locator('..').evaluate((box) => {
+    box.querySelector('span')!.textContent =
+      `careers.${'a-very-long-company-name.'.repeat(3)}example.com/jobs/`
+  })
+  await expectEven()
 })
