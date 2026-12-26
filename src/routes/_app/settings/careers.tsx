@@ -151,6 +151,7 @@ function LookSection() {
 
   async function save() {
     setPending(true)
+    setFailure(undefined)
     try {
       await saveCareersSettings({
         data: {

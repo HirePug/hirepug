@@ -32,19 +32,51 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
-import { viewerQuery } from '#/lib/functions/session.ts'
+import { getViewer, viewerQuery } from '#/lib/functions/session.ts'
+import {
+  isOutdatedError,
+  setPageOrganization,
+} from '#/lib/page-organization.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
 export const Route = createFileRoute('/_app')({
+  // Unlike beforeLoad, this also runs in the browser for the page it opened.
+  context: ({ context: { queryClient } }) => {
+    const viewer = queryClient.getQueryData(viewerQuery.queryKey)
+    setPageOrganization(viewer?.organization?.id)
+    const { queries, ...options } = queryClient.getDefaultOptions()
+    queryClient.setDefaultOptions({
+      ...options,
+      queries: {
+        ...queries,
+        // Not `retry`: setting that makes loaders try again too. The other
+        // delays are the default ones.
+        retryDelay: (failures, error) =>
+          isOutdatedError(error) ? 0 : Math.min(1000 * 2 ** failures, 30_000),
+      },
+    })
+  },
   beforeLoad: async ({ context, location }) => {
     const viewer = await context.queryClient.ensureQueryData(viewerQuery)
     if (!viewer) {
       throw redirect({ to: '/sign-in', search: { redirect: location.href } })
     }
     if (!viewer.organization) throw redirect({ to: '/create-organization' })
+    setPageOrganization(viewer.organization.id)
   },
-  // Never fails: without the list, the pages still work.
-  loader: ({ context }) => context.queryClient.prefetchQuery(yourJobsQuery),
+  // Also when another page opens, which can come from memory.
+  shouldReload: ({ cause }) => cause === 'stay' || undefined,
+  loader: async ({ context: { queryClient }, cause }) => {
+    // Never fails: without the list, the pages still work.
+    await queryClient.prefetchQuery(yourJobsQuery)
+    if (cause !== 'stay') return
+    try {
+      await getViewer()
+    } catch (error) {
+      // Without a connection, pages in memory still open.
+      if (isOutdatedError(error)) throw error
+    }
+  },
   component: AppLayout,
   errorComponent: AppError,
 })
