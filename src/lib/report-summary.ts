@@ -38,7 +38,7 @@ const cameFrom = ({ name, system }: Source) =>
       : `came from the source "${name}"`
 
 /**
- * The text under the title, such as "12 people applied in the last 30 days.
+ * The text under the title, such as "12 applications in the last 30 days.
  * Most came from your careers page. You hired 1. Nobody was rejected."
  * `sources` are sorted, the biggest first.
  */
@@ -47,7 +47,7 @@ export function summary(
   when: string,
   sources: Source[],
 ) {
-  return `${applied(numbers.applications, when, sources)} ${outcome(numbers.hires, numbers.rejections)}`
+  return `${arrived(numbers.applications, when, sources)} ${outcome(numbers.hires, numbers.rejections)}`
 }
 
 function outcome(hires: number, rejections: number) {
@@ -61,14 +61,9 @@ function outcome(hires: number, rejections: number) {
   return `${hired} ${rejected}`
 }
 
-function applied(applications: number, when: string, sources: Source[]) {
-  const people =
-    applications === 0
-      ? 'Nobody'
-      : applications === 1
-        ? '1 person'
-        : `${applications.toLocaleString('en-US')} people`
-  const first = `${people} applied ${when}.`
+function arrived(applications: number, when: string, sources: Source[]) {
+  const count = applications ? applications.toLocaleString('en-US') : 'No'
+  const first = `${count} ${applications === 1 ? 'application' : 'applications'} ${when}.`
   const top = sources[0]
   if (!top || applications < 2) return first
   const share = top.applications / applications

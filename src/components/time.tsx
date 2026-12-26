@@ -50,9 +50,9 @@ export function TimeZoneField({
   const chosen = timeZone || (hydrated ? viewerTimeZone() : 'UTC')
   return (
     <NativeSelectField
-      // Starts again in the browser, which knows the viewer's zone and has
-      // other names in its list than the server.
-      key={String(hydrated)}
+      // Starts again when the browser fills in the viewer's zone. A given zone
+      // stays, and so does what someone chose before the page was ready.
+      key={chosen}
       label="Time zone"
       name={name}
       defaultValue={chosen}

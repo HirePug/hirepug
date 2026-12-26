@@ -37,18 +37,28 @@ const careersRewrite: LocationRewrite = {
 
 export function getRouter() {
   const queryClient = new QueryClient()
+  let opening: string | undefined
   const router = createRouter({
     routeTree,
     context: { queryClient },
     rewrite: onCareersHost() ? careersRewrite : undefined,
     ssr: scriptNonce(),
-    scrollRestoration: true,
+    // The page that the browser opened is in its place before it is ready, and
+    // someone may have scrolled since. So the router then leaves it there.
+    scrollRestoration: ({ location }) => {
+      const stay = location.pathname === opening
+      opening = undefined
+      // Makes the router remember that place, for Back and a reload.
+      if (stay) document.dispatchEvent(new Event('scroll'))
+      return !stay
+    },
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
     // Shown when a page takes more than a second to load its data.
     defaultPendingComponent: Loading,
   })
   setupRouterSsrQueryIntegration({ router, queryClient })
+  if (typeof document !== 'undefined') opening = router.latestLocation.pathname
   return router
 }
 

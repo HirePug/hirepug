@@ -53,7 +53,7 @@ function SignUp() {
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
   const terms = useRef<HTMLInputElement>(null)
-  const { form, errors, setErrors, formError, pending } = useForm(
+  const { form, errors, setErrors, formError, clearErrors, pending } = useForm(
     config.mustAgreeToTerms ? cloudSignUpSchema : signUpSchema,
     async (data) => {
       const result = await unwrap(
@@ -180,6 +180,7 @@ function SignUp() {
               (googleErrors.get(search.error.toLowerCase()) ??
                 'That did not work. Please try again.')
             }
+            onAttempt={clearErrors}
             checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
           />
         )}

@@ -1,4 +1,5 @@
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
+import { useState } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
@@ -45,10 +46,12 @@ function SignIn() {
   const config = Route.useLoaderData()
   const search = Route.useSearch()
   const next = search.redirect ?? '/dashboard'
+  // Goes away when someone tries Google again.
+  const [error, setError] = useState(search.error)
   // On HirePug Cloud, Google here only signs in to accounts that exist.
-  const noAccount = search.error === 'signup_disabled'
+  const noAccount = error === 'signup_disabled'
   const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
-  const { form, errors, formError, pending } = useForm(
+  const { form, errors, formError, clearErrors, pending } = useForm(
     signInSchema,
     async (data) => {
       await unwrap(authClient.signIn.email({ ...data, callbackURL: next }))
@@ -67,6 +70,10 @@ function SignIn() {
                 ? `/sign-in?redirect=${encodeURIComponent(search.redirect)}`
                 : '/sign-in'
             }
+            onAttempt={() => {
+              setError(undefined)
+              clearErrors()
+            }}
           />
         )}
         <form {...form} className="grid gap-5">
@@ -95,9 +102,9 @@ function SignIn() {
           )}
           <FormError>
             {formError ??
-              (search.error &&
+              (error &&
                 !noAccount &&
-                (errorTexts.get(search.error.toLowerCase()) ??
+                (errorTexts.get(error.toLowerCase()) ??
                   'That did not work. Please sign in again.'))}
           </FormError>
           <SubmitButton pending={pending}>Sign in</SubmitButton>

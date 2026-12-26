@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { JobInput } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -8,6 +8,7 @@ import * as departments from '#/server/db/departments.ts'
 import { getJobsOverview } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { department, job, organization, user } from '#/server/db/schema.ts'
+import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let orgA: string
@@ -31,6 +32,7 @@ const create = (departmentId: string | null, orgId = orgA) =>
 const names = async (orgId = orgA) =>
   (await listDepartments(orgId)).map((row) => row.name)
 
+beforeAll(createQueueTables)
 beforeEach(async () => {
   await getDb().delete(organization)
   await getDb().delete(user)
