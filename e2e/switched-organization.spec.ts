@@ -179,6 +179,13 @@ test('a filter that is not in the address is refused with the message', async ({
   page,
 }) => {
   const other = await ownTwo(page, 'Audit One', 'Audit Two')
+  // Without anything in it, the log has no filters.
+  await queryDatabase(
+    'open',
+    `insert into audit_log (organization_id, type)
+     select id, 'csv_exported' from organization where name = $1`,
+    ['Audit One'],
+  )
   await page.goto('/settings/audit', { waitUntil: 'networkidle' })
   await switchTo(other, 'Audit Two')
   await page
