@@ -86,7 +86,7 @@ const records = () =>
     .from(user)
     .orderBy(user.email)
 
-const agreed = { email, at: expect.any(Date), version: '2026-12-24' }
+const agreed = { email, at: expect.any(Date), version: '2026-12-26' }
 const noRecord = { email, at: null, version: null }
 
 const cloud = { BILLING_ENABLED: true }

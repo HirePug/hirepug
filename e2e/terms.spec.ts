@@ -73,7 +73,7 @@ test.describe('on HirePug Cloud', () => {
     await page.getByLabel('Password').press('Enter')
     await expect(page).toHaveURL('/create-organization')
     expect(await recordOf(email)).toEqual([
-      { version: '2026-12-24', recent: true },
+      { version: '2026-12-26', recent: true },
     ])
   })
 
@@ -142,7 +142,7 @@ test.describe('on HirePug Cloud', () => {
     await visitor.getByRole('button', { name: 'Accept invitation' }).click()
     await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
     expect(await recordOf(email)).toEqual([
-      { version: '2026-12-24', recent: true },
+      { version: '2026-12-26', recent: true },
     ])
   })
 })

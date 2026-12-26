@@ -29,7 +29,7 @@ import { sendEmail } from '#/server/jobs/email.ts'
 
 // The "Last updated" date of https://hirepug.com/terms. Change it whenever that
 // date changes, or new accounts are recorded with the wrong version.
-const TERMS_VERSION = '2026-12-24'
+const TERMS_VERSION = '2026-12-26'
 
 /** False on a single-organization instance once that organization exists. */
 export async function canCreateOrganization(): Promise<boolean> {
