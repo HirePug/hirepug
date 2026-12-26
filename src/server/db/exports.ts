@@ -6,6 +6,7 @@ import type { CsvValue } from '#/server/csv.ts'
 import { matchingApplications } from '#/server/db/applications.ts'
 import type { ApplicationConditions } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import { listQuestions } from '#/server/db/jobs.ts'
 import { rejectedReason } from '#/server/db/rejection-reasons.ts'
 import {
@@ -21,7 +22,7 @@ import {
 import { sourceName } from '#/server/db/sources.ts'
 
 // CSV files, made in pieces so that large ones need little memory. As
-// everywhere, `orgId` comes from the caller's verified membership.
+// everywhere, the viewer comes from the caller's verified membership.
 
 const BATCH = 500
 
@@ -42,7 +43,7 @@ const before = (time: SQL, id: SQL, row?: { position: string; id: string }) =>
   row && sql`(${time}, ${id}) < (${row.position}::timestamptz, ${row.id}::uuid)`
 
 export async function* exportCandidates(
-  orgId: string,
+  viewer: Viewer,
   filter: ApplicationConditions,
 ) {
   yield csvLine([
@@ -60,7 +61,7 @@ export async function* exportCandidates(
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(stage, eq(stage.id, application.stageId))
-    .where(matchingApplications(orgId, filter))
+    .where(matchingApplications(viewer, filter))
   const batches = inBatches<
     typeof candidate.$inferSelect & { applications: number; position: string }
   >(async (last) => {
@@ -74,7 +75,7 @@ export async function* exportCandidates(
       .innerJoin(application, eq(application.candidateId, candidate.id))
       .where(
         and(
-          eq(candidate.organizationId, orgId),
+          eq(candidate.organizationId, viewer.orgId),
           inArray(candidate.id, matching),
           before(sql`${candidate.createdAt}`, sql`${candidate.id}`, last),
         ),
@@ -121,10 +122,12 @@ const happenedAt = (
 
 /** The export of a single job also has a column for each of its questions. */
 export async function* exportApplications(
-  orgId: string,
+  viewer: Viewer,
   filter: ApplicationConditions,
 ) {
-  const questions = filter.jobId ? await listQuestions(orgId, filter.jobId) : []
+  const questions = filter.jobId
+    ? await listQuestions(viewer, filter.jobId)
+    : []
   yield csvLine([
     'Name',
     'Email',
@@ -169,7 +172,7 @@ export async function* exportApplications(
       )
       .where(
         and(
-          matchingApplications(orgId, filter),
+          matchingApplications(viewer, filter),
           before(sql`${application.appliedAt}`, sql`${application.id}`, last),
         ),
       )

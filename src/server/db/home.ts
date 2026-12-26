@@ -1,6 +1,8 @@
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
+import { seesJob } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import {
   application,
   invitation,
@@ -11,15 +13,16 @@ import {
 } from '#/server/db/schema.ts'
 
 /**
- * What Home and the Jobs list say about all of an organization's jobs: how
+ * What Home and the Jobs list say about the jobs that the viewer can see: how
  * many there are, the departments to filter by, and who is waiting for a first
  * look (active applications in the first stage of open jobs).
  */
-export async function getJobsOverview(orgId: string) {
+export async function getJobsOverview(viewer: Viewer) {
   const jobRows = getDb()
     .select({
       title: job.title,
       status: job.status,
+      departmentId: job.departmentId,
       waiting:
         sql<number>`count(*) filter (where ${application.status} = 'active' and ${stage.kind} = 'applied')`.mapWith(
           Number,
@@ -28,11 +31,11 @@ export async function getJobsOverview(orgId: string) {
     .from(job)
     .leftJoin(application, eq(application.jobId, job.id))
     .leftJoin(stage, eq(stage.id, application.stageId))
-    .where(eq(job.organizationId, orgId))
+    .where(and(eq(job.organizationId, viewer.orgId), seesJob(viewer, job.id)))
     .groupBy(job.id)
   const [rows, departments] = await Promise.all([
     jobRows,
-    listDepartments(orgId),
+    listDepartments(viewer.orgId),
   ])
   const open = rows.filter((row) => row.status === 'open')
   const waiting = open
@@ -42,7 +45,7 @@ export async function getJobsOverview(orgId: string) {
     jobs: rows.length,
     openJobs: open.length,
     departments: departments
-      .filter((row) => row.inUse > 0)
+      .filter(({ id }) => rows.some((row) => row.departmentId === id))
       .map((row) => row.name),
     waiting: waiting.reduce((sum, row) => sum + row.waiting, 0),
     jobsWaiting: waiting.length,

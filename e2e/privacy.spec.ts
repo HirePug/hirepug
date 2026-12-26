@@ -4,6 +4,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -32,6 +33,7 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   expect(zip).toContain('resumes/1 cv.pdf%PDF-1.7')
 
   const teammate = await addTeammate(page, browser, 'Mia Member')
+  await shareJobs('Forget Me')
   await teammate.goto(candidate)
   await expect(
     teammate.getByRole('heading', { name: 'Flora Field' }),

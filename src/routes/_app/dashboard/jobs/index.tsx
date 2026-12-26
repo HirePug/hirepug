@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import {
   Link,
   createFileRoute,
@@ -24,6 +24,7 @@ import {
 import { jobsOverviewQuery } from '#/lib/functions/home.ts'
 import { jobsQuery } from '#/lib/functions/jobs.ts'
 import type { listJobs } from '#/lib/functions/jobs.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 import { jobStatuses, jobVisibilities, keysOf } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/')({
@@ -83,6 +84,8 @@ function JobList() {
   const navigate = Route.useNavigate()
   const { data: jobs } = useQuery(jobsQuery(search))
   const { data: overview } = useQuery(jobsOverviewQuery)
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const seesAll = viewer?.organization?.canManage
   const [sort, setSort] = useState<{ by: SortKey; dir: 1 | -1 }>({
     by: 'applied',
     dir: -1,
@@ -96,7 +99,9 @@ function JobList() {
   const summary = !overview
     ? 'Loading your jobs'
     : first
-      ? 'You have no jobs yet.'
+      ? seesAll
+        ? 'You have no jobs yet.'
+        : "You're not on any jobs yet."
       : overview.waiting > 0
         ? `${overview.waiting === 1 ? '1 person is' : `${overview.waiting} people are`} waiting for a first look, across ${plural(overview.jobsWaiting, 'job')}.`
         : `${plural(overview.openJobs, 'open job')}`
@@ -123,7 +128,11 @@ function JobList() {
         </EmptyState>
       )}
       {first ? (
-        <FirstJob action={newJob} />
+        seesAll ? (
+          <FirstJob action={newJob} />
+        ) : (
+          <NoJobs action={newJob} />
+        )
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -422,6 +431,42 @@ function Skeleton() {
   )
 }
 
+function FirstStep({
+  title,
+  action,
+  children,
+}: {
+  title: string
+  action: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-9 gap-y-6">
+      <img src="/pug.svg" alt="" className="h-[140px] w-[196px] shrink-0" />
+      <div className="flex flex-[1_1_340px] flex-col items-start gap-2.5">
+        <h2 className="text-[32px] leading-[1.15] font-bold tracking-[-0.025em]">
+          {title}
+        </h2>
+        <p className="max-w-[52ch] text-[17px] leading-normal text-muted-foreground">
+          {children}
+        </p>
+        <div className="pt-2.5">{action}</div>
+      </div>
+    </div>
+  )
+}
+
+/** For members who are on no job. Does not say whether there are others. */
+function NoJobs({ action }: { action: ReactNode }) {
+  return (
+    <div className="py-7">
+      <FirstStep title="No jobs to show yet" action={action}>
+        You see the jobs you create, and the jobs whose hiring team you are on.
+      </FirstStep>
+    </div>
+  )
+}
+
 function FirstJob({ action }: { action: ReactNode }) {
   const steps = [
     [
@@ -439,18 +484,9 @@ function FirstJob({ action }: { action: ReactNode }) {
   ]
   return (
     <div className="flex flex-col gap-10 py-7">
-      <div className="flex flex-wrap items-center gap-x-9 gap-y-6">
-        <img src="/pug.svg" alt="" className="h-[140px] w-[196px] shrink-0" />
-        <div className="flex flex-[1_1_340px] flex-col items-start gap-2.5">
-          <h2 className="text-[32px] leading-[1.15] font-bold tracking-[-0.025em]">
-            Post your first job
-          </h2>
-          <p className="max-w-[52ch] text-[17px] leading-normal text-muted-foreground">
-            It takes three steps, and nobody sees the job until you open it.
-          </p>
-          <div className="pt-2.5">{action}</div>
-        </div>
-      </div>
+      <FirstStep title="Post your first job" action={action}>
+        It takes three steps, and nobody sees the job until you open it.
+      </FirstStep>
       <ol className="flex flex-wrap gap-x-8 gap-y-6">
         {steps.map(([title, text]) => (
           <li

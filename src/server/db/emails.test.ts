@@ -26,6 +26,7 @@ import {
 } from '#/server/jobs/email.ts'
 import { logError } from '#/server/log-error.ts'
 import { runtime } from '#/server/runtime.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 const driver = vi.hoisted(() => ({ send: vi.fn(async () => {}) }))
 vi.mock('#/server/drivers/email/index.ts', () => ({
@@ -50,7 +51,7 @@ async function createUser(name: string, orgId: string) {
     .returning()
   await getDb()
     .insert(member)
-    .values({ userId: row!.id, organizationId: orgId })
+    .values({ userId: row!.id, organizationId: orgId, role: 'owner' })
   return row!.id
 }
 
@@ -78,7 +79,7 @@ const apply = (
     answers: [],
   })
 const find = async (id: string) =>
-  (await applications.findApplication(orgA, id))!
+  (await applications.findApplication(asOwner(orgA), id))!
 
 beforeEach(async () => {
   vi.clearAllMocks()
@@ -91,7 +92,7 @@ beforeEach(async () => {
   ada = await createUser('Ada Boss', orgA)
   bob = await createUser('Bob Ray', orgA)
   spy = await createUser('Spy', orgB)
-  jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  jobId = await jobs.createJob(asOwner(orgA, ada), { ...newJob, title: 'Cook' })
 })
 
 describe('templates', () => {
@@ -131,10 +132,10 @@ describe('templates', () => {
 describe('emailing candidates', () => {
   it('fills in the placeholders for everyone who is rejected', async () => {
     const ids = [await apply('Grace Hopper'), await apply('Alan Turing')]
-    await applications.changeApplications(orgA, ada, [ids[1]!], {
+    await applications.changeApplications(asOwner(orgA, ada), [ids[1]!], {
       action: 'withdraw',
     })
-    await applications.changeApplications(orgA, ada, ids, {
+    await applications.changeApplications(asOwner(orgA, ada), ids, {
       action: 'reject',
       email: { subject: '[job title]', body: 'Hi [first name]' },
     })
@@ -152,7 +153,7 @@ describe('emailing candidates', () => {
   it('escapes what people typed', async () => {
     const id = await apply('Grace')
     const text = { subject: 'a\nb', body: '<b>\nx' }
-    await emails.sendCandidateEmail(orgA, ada, id, text)
+    await emails.sendCandidateEmail(asOwner(orgA, ada), id, text)
     expect(queued()[0]).toMatchObject({ subject: 'a b' })
     expect(queued()[0]!.html).toContain('&lt;b&gt;<br>\nx')
   })
@@ -160,7 +161,10 @@ describe('emailing candidates', () => {
   it('is impossible for another organization', async () => {
     const id = await apply('Grace')
     await expect(
-      emails.sendCandidateEmail(orgB, spy, id, { subject: 'x', body: 'x' }),
+      emails.sendCandidateEmail(asOwner(orgB, spy), id, {
+        subject: 'x',
+        body: 'x',
+      }),
     ).rejects.toThrow('does not exist')
     expect(queue).not.toHaveBeenCalled()
   })
@@ -169,7 +173,10 @@ describe('emailing candidates', () => {
 describe('deliver', () => {
   const record = async () => {
     const id = await apply('Grace')
-    await emails.sendCandidateEmail(orgA, ada, id, { subject: 'x', body: 'x' })
+    await emails.sendCandidateEmail(asOwner(orgA, ada), id, {
+      subject: 'x',
+      body: 'x',
+    })
     const status = async () => (await find(id)).emails[0]!.status
     return { id, job: queued()[0]!, status }
   }
@@ -213,7 +220,10 @@ async function startQueue() {
 it('the worker knows which attempt is the last', async () => {
   const ids = [await apply('Last'), await apply('Again')]
   for (const id of ids) {
-    await emails.sendCandidateEmail(orgA, ada, id, { subject: 'x', body: 'x' })
+    await emails.sendCandidateEmail(asOwner(orgA, ada), id, {
+      subject: 'x',
+      body: 'x',
+    })
   }
   const [last, again] = queued()
   driver.send.mockRejectedValue(new Error('refused'))
@@ -312,7 +322,11 @@ describe('daily email', () => {
 describe('mentions', () => {
   it('email each teammate once, and nobody outside the team', async () => {
     const id = await apply('Grace')
-    await feedback.addNote(orgA, ada, id, 'Hi @Bob and @Ada Boss and @Spy')
+    await feedback.addNote(
+      asOwner(orgA, ada),
+      id,
+      'Hi @Bob and @Ada Boss and @Spy',
+    )
     expect(queued()).toMatchObject([
       {
         to: 'bob@x.com',
@@ -320,7 +334,7 @@ describe('mentions', () => {
       },
     ])
     const noteId = (await find(id)).notes[0]!.id
-    await feedback.updateNote(orgA, ada, noteId, 'Hello @Bob Ray')
+    await feedback.updateNote(asOwner(orgA, ada), noteId, 'Hello @Bob Ray')
     expect(queue).toHaveBeenCalledTimes(1)
     // Emails to the team are not on the timeline.
     expect((await find(id)).emails).toEqual([])
@@ -351,7 +365,7 @@ describe('interview invitations', () => {
   it('follow the interview until it is canceled', async () => {
     const id = await apply('Grace Hopper')
     const save = (interviewId?: string, changes = {}) =>
-      feedback.saveInterview(orgA, ada, id, interviewId, {
+      feedback.saveInterview(asOwner(orgA, ada), id, interviewId, {
         ...input,
         interviewerIds: [ada, bob],
         ...changes,
@@ -379,7 +393,7 @@ describe('interview invitations', () => {
     expect(first[1]!.text).toContain('gap')
 
     const [{ id: interviewId, invited } = { id: '', invited: false }] =
-      await feedback.listInterviews(orgA, id)
+      await feedback.listInterviews(asOwner(orgA), id)
     expect(invited).toBe(true)
     queue.mockClear()
     await save(interviewId, { time: '15:00', interviewerIds: [ada] })
@@ -397,7 +411,12 @@ describe('interview invitations', () => {
     expect(parse(queued()[0]!)).toMatchObject({ uid, sequence: 1 })
 
     queue.mockClear()
-    await feedback.closeInterview(orgA, ada, id, interviewId, 'canceled')
+    await feedback.closeInterview(
+      asOwner(orgA, ada),
+      id,
+      interviewId,
+      'canceled',
+    )
     expect(
       queued().map((message) => [message.to, parse(message).sequence]),
     ).toEqual([
@@ -419,12 +438,12 @@ describe('interview invitations', () => {
   it('greet a new interviewer without "Changed"', async () => {
     const id = await apply('Grace')
     const save = (interviewId: string | undefined, interviewerIds: string[]) =>
-      feedback.saveInterview(orgA, ada, id, interviewId, {
+      feedback.saveInterview(asOwner(orgA, ada), id, interviewId, {
         ...input,
         interviewerIds,
       })
     await save(undefined, [ada])
-    const [row] = await feedback.listInterviews(orgA, id)
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
     queue.mockClear()
     await save(row!.id, [ada, bob])
     expect(queued().slice(1)).toMatchObject([
@@ -435,26 +454,26 @@ describe('interview invitations', () => {
 
   it('are not sent unless asked, also not when canceling', async () => {
     const id = await apply('Grace')
-    await feedback.saveInterview(orgA, ada, id, undefined, {
+    await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
       ...input,
       sendEmail: false,
       interviewerIds: [ada],
     })
-    const [row] = await feedback.listInterviews(orgA, id)
-    await feedback.closeInterview(orgA, ada, id, row!.id, 'canceled')
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
+    await feedback.closeInterview(asOwner(orgA, ada), id, row!.id, 'canceled')
     expect(queue).not.toHaveBeenCalled()
   })
 
   it('are not sent to people who left the team', async () => {
     const id = await apply('Grace')
-    await feedback.saveInterview(orgA, ada, id, undefined, {
+    await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
       ...input,
       interviewerIds: [ada, bob],
     })
-    const [row] = await feedback.listInterviews(orgA, id)
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
     await getDb().delete(member).where(eq(member.userId, bob))
     queue.mockClear()
-    await feedback.closeInterview(orgA, ada, id, row!.id, 'canceled')
+    await feedback.closeInterview(asOwner(orgA, ada), id, row!.id, 'canceled')
     expect(queued().map((message) => message.to)).toEqual([
       'grace@example.com',
       'ada@x.com',

@@ -6,6 +6,7 @@ import {
   createDraft,
   expect,
   reasonField,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -399,6 +400,7 @@ test('a member uses the reasons but cannot change them', async ({
 
   await createDraft(page, 'Baker', 'Bread')
   await addCandidate(page, 'Rosa Rye')
+  await shareJobs('Members Reject')
   await member.goto(page.url())
   for (const [person, links] of [
     [page, 1],

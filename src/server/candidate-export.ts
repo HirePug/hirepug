@@ -6,29 +6,26 @@ import {
   findFileForUser,
 } from '#/server/db/applications.ts'
 import { listInterviews } from '#/server/db/feedback.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { zip } from '#/server/zip.ts'
 
 /** Everything about a candidate: a JSON file and their resumes, as a zip. */
-export async function exportCandidate(
-  orgId: string,
-  userId: string,
-  candidateId: string,
-) {
-  const person = await findCandidate(orgId, candidateId)
+export async function exportCandidate(viewer: Viewer, candidateId: string) {
+  const person = await findCandidate(viewer, candidateId)
   if (!person) return undefined
   const { fullName, email, phone, location, linkedinUrl, websiteUrl } = person
 
   const resumes: { name: string; content: Uint8Array }[] = []
   const applications = []
   for (const { id, stage } of person.applications) {
-    const found = await findApplication(orgId, id)
+    const found = await findApplication(viewer, id)
     if (!found) continue
     const { resume } = found
     // Stays null if the storage has lost the file.
     let resumeFile: string | null = null
     if (resume) {
-      const file = await findFileForUser(userId, resume.id)
+      const file = await findFileForUser(viewer.userId, resume.id)
       const content = file && (await getStorageDriver().get(file.storageKey))
       if (content) {
         // Candidates choose the names, which must stay inside the folder.
@@ -61,7 +58,7 @@ export async function exportCandidate(
         rating: ratings[rating as Rating],
         comment,
       })),
-      interviews: (await listInterviews(orgId, id)).map(
+      interviews: (await listInterviews(viewer, id)).map(
         ({ id: _, invited: __, interviewers, ...interview }) => ({
           ...interview,
           interviewers: interviewers.map(({ name }) => name),

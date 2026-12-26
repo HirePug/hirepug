@@ -147,7 +147,7 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
        returning id
      ), member as (
        insert into member (organization_id, user_id, role)
-       select organization_id, person.id, 'member'
+       select organization_id, person.id, 'admin'
        from application, person where application.id = $1
      ), notes as (
        update note set author_id = person.id from person

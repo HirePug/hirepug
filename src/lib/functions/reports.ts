@@ -15,7 +15,11 @@ export const getReport = createServerFn()
       range,
       // The page leaves today out of the chart until the day is over.
       today: new Date().toISOString().slice(0, 10),
-      ...(await reports.getReport(context.orgId, range, data.job || undefined)),
+      ...(await reports.getReport(
+        context.membership,
+        range,
+        data.job || undefined,
+      )),
     }
   })
 
