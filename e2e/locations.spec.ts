@@ -318,6 +318,9 @@ test('an address is entered, changed and cleared by keyboard', async ({
   await edit.focus()
   await page.keyboard.press('Enter')
   await expect(street).toBeFocused()
+  await expect(
+    page.getByRole('form', { name: 'Address of Office' }),
+  ).toHaveAccessibleDescription(/^Search engines and job sites can see this/)
   await expect(page.getByLabel('City')).toHaveAccessibleDescription(
     /the name of the location as the city/,
   )
@@ -346,6 +349,11 @@ test('an address is entered, changed and cleared by keyboard', async ({
   await edit.press('Enter')
   await expect(street).toHaveValue('Main Street 1')
   await street.fill('Elsewhere')
+  // A search does not take away what is typed.
+  await page.getByLabel('Search locations').fill('depot')
+  await expect(row(page, 'Depot')).toBeVisible()
+  await expect(street).toHaveValue('Elsewhere')
+  await page.getByLabel('Search locations').fill('')
   await press(page, 'Cancel')
   await expect(edit).toBeFocused()
   await expect(row(page, 'Office')).toContainText(full)

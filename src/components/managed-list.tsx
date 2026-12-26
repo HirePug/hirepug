@@ -113,7 +113,9 @@ export function ManagedList({
   const ids = active.map((item) => item.id)
   const search = q.trim().toLowerCase()
   const matches = (item: ManagedItem) =>
-    item.name.toLowerCase().includes(search)
+    item.name.toLowerCase().includes(search) ||
+    // Otherwise the address being typed would be gone.
+    (mode?.kind === 'address' && mode.id === item.id)
 
   const start = (next: Mode, text = '') => {
     setMode(next)
