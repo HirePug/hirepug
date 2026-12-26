@@ -31,7 +31,7 @@ export function JobStatusDialog({
   visibility: JobVisibility
   action: 'close' | 'archive'
   /** The button that opens it. */
-  returnFocus?: RefObject<HTMLElement | null>
+  returnFocus: RefObject<HTMLElement | null>
   onClose: () => void
   onDone?: () => void
 }) {
@@ -44,7 +44,7 @@ export function JobStatusDialog({
       <AlertDialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          returnFocus?.current?.focus()
+          returnFocus.current?.focus()
         }}
       >
         <AlertDialogHeader>

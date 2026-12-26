@@ -166,6 +166,34 @@ test('the first click beside a button menu only closes it', async ({
   await expect(page.getByLabel('Name of the new department')).toHaveCount(0)
 })
 
+test('a menu opens again while it is still fading out', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Quick Clicks')
+  await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  // As on a slow computer.
+  const slow = '[role=menu][data-state=closed] { animation-duration: 1s }'
+  await page.addStyleTag({ content: slow })
+  const more = button(page, 'More')
+  await open(page, more)
+  await page.keyboard.press('Escape')
+  await expect(menu(page)).toHaveAttribute('data-state', 'closed')
+  await more.click()
+  await expect(menu(page)).toHaveAttribute('data-state', 'open')
+
+  await page.goto('/dashboard/candidates')
+  await page.addStyleTag({ content: slow })
+  const stage = page.getByRole('button', { name: 'stage of Rosa Rye' })
+  await open(page, stage)
+  await page.getByRole('menuitem', { name: 'Screening' }).click()
+  // The button does nothing while the change is saved.
+  await expect(stage).toHaveAttribute('aria-disabled', 'false')
+  await expect(menu(page)).toHaveAttribute('data-state', 'closed')
+  await stage.click()
+  await expect(
+    page.getByRole('menuitem', { name: 'Screening Current' }),
+  ).toBeVisible()
+  await expect(menu(page)).toHaveAttribute('data-state', 'open')
+})
+
 test('a click beside a list in a dialog or a form only closes the list', async ({
   page,
 }) => {
@@ -351,4 +379,18 @@ test('the focus goes back after not closing a job', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(close).toBeFocused()
+
+  // The same from the menu, with the button and with Escape.
+  const more = button(page, 'More')
+  for (const action of ['Close job', 'Archive job']) {
+    for (const cancel of ['button', 'key']) {
+      await open(page, more)
+      await page.getByRole('menuitem', { name: action }).click()
+      await expect(dialog).toBeVisible()
+      if (cancel === 'key') await page.keyboard.press('Escape')
+      else await dialog.getByRole('button', { name: 'Keep it open' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(more).toBeFocused()
+    }
+  }
 })
