@@ -70,8 +70,11 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   await expect(page.getByText('Flora')).toHaveCount(0)
 })
 
-test('a time limit warns before it deletes anyone', async ({ page }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Short Memory')
+test('a time limit warns before it deletes anyone', async ({ page }, {
+  repeatEachIndex,
+}) => {
+  // Another company each time with --repeat-each.
+  await signUpWithCompany(page, 'Olga Owner', `Short Memory ${repeatEachIndex}`)
   await createDraft(page, 'Archivist', 'Files')
   await addCandidate(page, 'Rita Record')
   await page.getByRole('button', { name: 'Reject…' }).click()
