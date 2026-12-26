@@ -3,6 +3,7 @@ import { Link, Outlet, createFileRoute, useMatch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
+import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
 import { UnsavedContext } from '#/components/job-form.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
@@ -104,6 +105,12 @@ function JobLayout() {
                 </span>
               )}
               {where && <span className="min-w-0 wrap-anywhere">{where}</span>}
+              <HiringTeamDialog
+                key={jobId}
+                jobId={jobId}
+                people={job.team}
+                disabled={disabled}
+              />
             </div>
           </div>
           <div className="flex flex-wrap gap-3">

@@ -24,7 +24,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import { runtime } from '#/server/runtime.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 const send = vi.fn(async () => 'id')
 
@@ -71,6 +71,7 @@ beforeEach(async () => {
   orgB = await createOrg('Other')
   ada = await createUser('Ada')
   bob = await createUser('Bob')
+  await joinAsOwner(ada, orgA, orgB)
 })
 
 describe('audit log filters', () => {

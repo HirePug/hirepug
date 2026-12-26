@@ -21,7 +21,7 @@ import {
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { seedLarge } from '#/server/db/seed.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 const everything = { q: '', stage: '', status: '' } as const
 const collect = async (parts: AsyncGenerator<string>) => {
@@ -170,6 +170,7 @@ describe('with known dates', () => {
       .values({ name: 'A', slug: 'a' })
       .returning()
     orgId = org!.id
+    await joinAsOwner(userId, orgId)
     jobId = await jobs.createJob(asOwner(orgId, userId), {
       ...newJob,
       title: 'Cook',
@@ -331,6 +332,7 @@ describe('with known dates', () => {
       .insert(organization)
       .values({ name: 'B', slug: 'b' })
       .returning()
+    await joinAsOwner(userId, org!.id)
     const theirs = await jobs.createJob(asOwner(org!.id, userId), newJob)
     const named = async (company: string, name: string) =>
       (await listSources(company)).find((row) => row.name === name)!

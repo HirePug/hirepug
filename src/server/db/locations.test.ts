@@ -9,7 +9,7 @@ import { addDepartment } from '#/server/db/departments.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import * as locations from '#/server/db/locations.ts'
 import { job, location, organization, user } from '#/server/db/schema.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // What locations share with departments is mostly tested there.
 
@@ -49,6 +49,7 @@ beforeEach(async () => {
     .values({ name: 'Ada', email: 'ada@example.com' })
     .returning()
   ada = row!.id
+  await joinAsOwner(ada, orgA, orgB)
 })
 
 it('a company starts without locations, and adds them without an address', async () => {

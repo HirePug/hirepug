@@ -224,7 +224,7 @@ export async function addTeammate(
   return teammate
 }
 
-/** Puts everyone in a company on all its jobs, until there is a page for it. */
+/** Puts everyone in a company on all its jobs, without the dialog for it. */
 export const shareJobs = (company: string) =>
   queryDatabase(
     'open',
