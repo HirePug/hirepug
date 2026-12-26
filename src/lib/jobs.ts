@@ -87,6 +87,15 @@ export const rolesWith: Record<JobRight, JobRole[]> = {
 
 export const roleRefused = 'Your role on this job does not allow this.'
 
+/** Whether an error says that the viewer may not do something, or not see the
+ * person that it is about. */
+export const isRefusal = (message: string) =>
+  [
+    roleRefused,
+    'This application does not exist.',
+    'This candidate does not exist.',
+  ].includes(message)
+
 export const jobRoleSchema = z.enum(keysOf(jobRoles))
 
 /** Someone new on a hiring team. They can become the lead after that. */

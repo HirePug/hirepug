@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 
@@ -82,7 +83,7 @@ export function EmptyState({
   action,
 }: {
   title: string
-  children: ReactNode
+  children?: ReactNode
   action?: ReactNode
 }) {
   return (
@@ -90,10 +91,26 @@ export function EmptyState({
       <img src="/pug.svg" alt="" className="h-[60px] w-[84px] shrink-0" />
       <div className="grid flex-[1_1_240px] justify-items-start gap-0.5">
         <strong className="text-xl font-bold wrap-anywhere">{title}</strong>
-        <p className="leading-normal">{children}</p>
+        {children && <p className="leading-normal">{children}</p>}
         {action && <div className="pt-2">{action}</div>}
       </div>
     </div>
+  )
+}
+
+/** In place of what the viewer cannot see, or not any more. The sidebar and the
+ * messages stay. */
+export function NotFoundPart() {
+  return (
+    <>
+      <PageHeader
+        title="Page not found"
+        description="Check the address. The page may have moved or been removed."
+      />
+      <Button asChild variant="outline" className="self-start">
+        <Link to="/dashboard/jobs">Go to Jobs</Link>
+      </Button>
+    </>
   )
 }
 

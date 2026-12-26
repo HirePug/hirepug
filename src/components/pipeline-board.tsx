@@ -68,6 +68,7 @@ export function PipelineBoard({
             key={stage.id}
             stage={stage}
             canEdit={canEdit}
+            canMove={canMove}
             dragging={dragged !== undefined}
             cards={cards.filter((card) => card.stageId === stage.id)}
             onDrop={
@@ -113,6 +114,7 @@ function Column({
   stage,
   cards,
   canEdit,
+  canMove,
   dragging,
   onDrop,
   children,
@@ -120,6 +122,7 @@ function Column({
   stage: Stage & { color: string }
   cards: BoardCard[]
   canEdit: boolean
+  canMove: boolean
   dragging: boolean
   /** Missing when the dragged card cannot go here. */
   onDrop?: () => void
@@ -128,6 +131,7 @@ function Column({
   const [over, setOver] = useState(false)
   const [shown, setShown] = useState(CARDS_SHOWN)
   const headingId = `stage-${stage.id}`
+  const hint = stageHint(stage, canMove)
   return (
     <section
       aria-labelledby={`${headingId} ${headingId}-count`}
@@ -177,9 +181,11 @@ function Column({
         )}
       </div>
       {cards.length === 0 ? (
-        <p className="mx-2 my-1 text-[15px] leading-[1.4] text-muted-foreground">
-          {stageHint(stage)}
-        </p>
+        hint && (
+          <p className="mx-2 my-1 text-[15px] leading-[1.4] text-muted-foreground">
+            {hint}
+          </p>
+        )
       ) : (
         <ul className="grid grid-cols-1 gap-2">
           {cards.slice(0, shown).map(children)}
@@ -230,14 +236,19 @@ function CardItem({
   return (
     <li
       draggable={canMove}
-      onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = 'move'
-        // Firefox starts dragging only when there is data.
-        event.dataTransfer.setData('text/plain', card.fullName)
-        onDrag(card)
-      }}
+      // Selected text can be dragged on any card.
+      onDragStart={
+        canMove
+          ? (event) => {
+              event.dataTransfer.effectAllowed = 'move'
+              // Firefox starts dragging only when there is data.
+              event.dataTransfer.setData('text/plain', card.fullName)
+              onDrag(card)
+            }
+          : undefined
+      }
       onDragEnd={() => onDrag(undefined)}
-      className={`flex min-h-[60px] flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pr-0.5 pl-[11px] ${canMove ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      className={`flex min-h-[60px] flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pl-[11px] ${canMove ? 'cursor-grab pr-0.5 active:cursor-grabbing' : 'pr-[11px]'}`}
     >
       <div
         // Without the button, all of the line, so that the interview wraps.

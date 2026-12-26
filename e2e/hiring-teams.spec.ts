@@ -365,7 +365,16 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
       'Mia Mate now has the role Can create. They are still an interviewer in 2 planned interviews, and will not hear about changes to them.',
     ),
   ).toBeVisible()
+  // The message goes away, the warning stays with the person.
+  const warning = teamDialog(page)
+    .getByRole('listitem')
+    .getByText(
+      'They are still an interviewer in 2 planned interviews, and will not hear about changes to them.',
+      { exact: true },
+    )
+  await expect(warning).toBeVisible()
   await setRole(page, 'Mia Mate', 'Full access')
+  await expect(warning).toHaveCount(0)
   await expect(
     page.getByText('Mia Mate now has the role Full access'),
   ).toBeVisible()

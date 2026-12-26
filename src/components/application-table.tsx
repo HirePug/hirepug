@@ -417,13 +417,17 @@ export function ApplicationRows({
 }
 
 /** What a tab without people says. */
-function emptyTab(tab: string, stage?: Stage): [string, string] {
-  if (stage) return [`Nobody is in ${stage.name}`, stageHint(stage)]
+function emptyTab(
+  tab: string,
+  canWork: boolean,
+  stage?: Stage,
+): [string, string?] {
+  if (stage) return [`Nobody is in ${stage.name}`, stageHint(stage, canWork)]
   if (tab === 'rejected') {
-    return ['Nobody was rejected', 'People you reject for this job go here.']
+    return ['Nobody was rejected', 'Rejected people go here.']
   }
   if (tab === 'withdrawn') {
-    return ['Nobody withdrew', 'People you mark as withdrawn go here.']
+    return ['Nobody withdrew', 'Withdrawn people go here.']
   }
   return [
     'Nobody is in process',
@@ -470,6 +474,7 @@ export function ApplicationTable({
     ? ['No matches', 'Nobody in this tab matches your search.']
     : emptyTab(
         tab,
+        canWork,
         stages.find((stage) => stage.id === tab),
       )
 

@@ -9,6 +9,7 @@ import {
   errorMessage,
   useForm,
 } from '#/components/form.tsx'
+import { WarningIcon } from '#/components/icons.tsx'
 import { Initials, InitialsRow } from '#/components/initials.tsx'
 import { LoadingPart } from '#/components/page.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -154,7 +155,6 @@ function Team({
         : [
             `${person.name} now has the role ${jobRoles[role]}`,
             role === 'can_create' &&
-              !canManage(person.companyRole) &&
               interviewsLeft(person, person.id === viewerId),
           ]
             .filter(Boolean)
@@ -196,60 +196,71 @@ function Team({
           </p>
         ))}
       <ul aria-label="People on this team" className="border-t border-border">
-        {team.map((person) => (
-          <li
-            key={person.id}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
-          >
-            <div className="flex min-w-0 flex-[1_1_200px] items-center gap-3">
-              <Initials name={person.name} />
-              <div className="min-w-0">
-                <div className="font-semibold wrap-anywhere">
-                  {person.name}
-                  {person.id === viewerId && ' (you)'}
-                </div>
-                {canManage(person.companyRole) && (
-                  <div className="text-[15px] text-muted-foreground">
-                    {person.companyRole === 'owner' ? 'Owner' : 'Admin'}
+        {team.map((person) => {
+          const warning =
+            person.role === 'can_create' &&
+            interviewsLeft(person, person.id === viewerId)
+          return (
+            <li
+              key={person.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
+            >
+              <div className="flex min-w-0 flex-[1_1_200px] items-center gap-3">
+                <Initials name={person.name} />
+                <div className="min-w-0">
+                  <div className="font-semibold wrap-anywhere">
+                    {person.name}
+                    {person.id === viewerId && ' (you)'}
                   </div>
+                  {canManage(person.companyRole) && (
+                    <div className="text-[15px] text-muted-foreground">
+                      {person.companyRole === 'owner' ? 'Owner' : 'Admin'}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex min-h-11 flex-wrap items-center gap-2 sm:w-62">
+                {canChange && person.role !== 'lead' ? (
+                  <>
+                    <Select
+                      value={person.role}
+                      onValueChange={(value) => setRole(person, value)}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        data-role-of={person.id}
+                        aria-label={`Role of ${person.name}`}
+                        className="w-36"
+                        savesAtOnce
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(jobRoles).map(([role, label]) => (
+                          <SelectItem key={role} value={role}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <ConfirmButton
+                      {...removalText(person, person.id === viewerId)}
+                      onConfirm={() => remove(person)}
+                    />
+                  </>
+                ) : (
+                  jobRoles[person.role]
                 )}
               </div>
-            </div>
-            <div className="flex min-h-11 flex-wrap items-center gap-2 sm:w-62">
-              {canChange && person.role !== 'lead' ? (
-                <>
-                  <Select
-                    value={person.role}
-                    onValueChange={(value) => setRole(person, value)}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      data-role-of={person.id}
-                      aria-label={`Role of ${person.name}`}
-                      className="w-36"
-                      savesAtOnce
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(jobRoles).map(([role, label]) => (
-                        <SelectItem key={role} value={role}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <ConfirmButton
-                    {...removalText(person, person.id === viewerId)}
-                    onConfirm={() => remove(person)}
-                  />
-                </>
-              ) : (
-                jobRoles[person.role]
+              {warning && (
+                <p className="flex basis-full items-start gap-1.5 text-sm font-semibold text-destructive">
+                  <WarningIcon className="mt-0.5 size-4 shrink-0" />
+                  {warning}
+                </p>
               )}
-            </div>
-          </li>
-        ))}
+            </li>
+          )
+        })}
       </ul>
       <div className="grid gap-2 text-[15px] leading-[1.45] text-muted-foreground">
         <dl className="grid gap-1">
@@ -280,11 +291,12 @@ const roleTexts = [
 ] as const
 
 /** A warning about planned interviews for someone who stops seeing the
- * candidates. False without any. */
+ * candidates. False without any, and for owners and admins, who always do. */
 const interviewsLeft = (person: Person, isViewer: boolean, of = '') => {
   const planned = person.plannedInterviews ?? 0
   return (
     planned > 0 &&
+    !canManage(person.companyRole) &&
     `${isViewer ? 'You' : 'They'} are still an interviewer in ${planned} planned ${planned === 1 ? 'interview' : 'interviews'}${of}, and will not hear about changes to ${planned === 1 ? 'it' : 'them'}.`
   )
 }

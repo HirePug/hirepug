@@ -71,8 +71,7 @@ function Home() {
               No interviews coming up
             </h2>
             <p className="max-w-[56ch] leading-normal">
-              When you set up an interview with a candidate, you'll see the time
-              and the call link here.
+              Your interviews show up here, with the time and the call link.
             </p>
             <Button
               asChild

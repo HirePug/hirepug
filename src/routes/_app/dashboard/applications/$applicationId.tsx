@@ -27,7 +27,13 @@ import { CandidateStepper } from '#/components/candidate-stepper.tsx'
 import { EmailDialog } from '#/components/email-dialog.tsx'
 import { Evaluations, Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
-import { Section, TextOrLink, tabLink, tabRow } from '#/components/page.tsx'
+import {
+  NotFoundPart,
+  Section,
+  TextOrLink,
+  tabLink,
+  tabRow,
+} from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
@@ -52,6 +58,7 @@ import { arrival, resumeTypes } from '#/lib/application.ts'
 import {
   applicationQuery,
   changeApplication,
+  retryUnlessGone,
 } from '#/lib/functions/applications.ts'
 import type {
   ApplicationChange,
@@ -75,13 +82,15 @@ export const Route = createFileRoute(
     ],
   }),
   component: Application,
+  notFoundComponent: NotFoundPart,
 })
 
 function Application() {
   const { applicationId } = Route.useParams()
-  const { data: application } = useSuspenseQuery(
-    applicationQuery(applicationId),
-  )
+  const { data: application } = useSuspenseQuery({
+    ...applicationQuery(applicationId),
+    retry: retryUnlessGone,
+  })
   return (
     // A new key empties the forms when going to another application.
     <div key={applicationId} className="flex flex-col gap-6">
@@ -183,7 +192,7 @@ function Header({ application }: { application: ApplicationDetails }) {
               <span className="flex min-w-0 items-center gap-2 text-foreground">
                 <StageDot kind={current.kind} position={at} />
                 <span className="min-w-0 wrap-anywhere">
-                  {!open && 'Was in '}
+                  {open ? <span className="sr-only">Stage: </span> : 'Was in '}
                   {current.name}
                 </span>
               </span>

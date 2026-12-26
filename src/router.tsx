@@ -1,5 +1,5 @@
-import { QueryClient } from '@tanstack/react-query'
-import { createRouter } from '@tanstack/react-router'
+import { QueryCache, QueryClient } from '@tanstack/react-query'
+import { createRouter, isNotFound } from '@tanstack/react-router'
 import type { LocationRewrite } from '@tanstack/react-router'
 import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
 import { createIsomorphicFn } from '@tanstack/react-start'
@@ -36,7 +36,15 @@ const careersRewrite: LocationRewrite = {
 }
 
 export function getRouter() {
-  const queryClient = new QueryClient()
+  const queryClient = new QueryClient({
+    queryCache: new QueryCache({
+      // What the viewer could see before, but not any more, such as after their
+      // role changed. Without its data, a page that shows it says so.
+      onError: (error, query) => {
+        if (isNotFound(error)) query.setState({ data: undefined })
+      },
+    }),
+  })
   let opening: string | undefined
   const router = createRouter({
     routeTree,

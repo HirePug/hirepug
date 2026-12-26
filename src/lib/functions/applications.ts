@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { notFound } from '@tanstack/react-router'
+import { isNotFound, notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
@@ -139,6 +139,11 @@ export const candidateQuery = (candidateId: string) =>
     queryKey: [...jobsKey, 'candidate', candidateId],
     queryFn: () => getCandidate({ data: { id: candidateId } }),
   })
+
+/** For a page with one of the two above: asks again after an error, but not
+ * when the viewer cannot see it any more. */
+export const retryUnlessGone = (failures: number, error: Error) =>
+  !isNotFound(error) && failures < 3
 
 /** Changes one or more applications. Returns how many really changed. */
 export const changeApplications = createServerFn({ method: 'POST' })

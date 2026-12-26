@@ -16,7 +16,7 @@ import {
 } from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { jobsKey } from '#/lib/functions/jobs.ts'
-import { roleRefused } from '#/lib/jobs.ts'
+import { isRefusal } from '#/lib/jobs.ts'
 
 /**
  * Runs a change, then reloads the affected data and reports the outcome.
@@ -52,8 +52,8 @@ export function useRefusalToast() {
   const queryClient = useQueryClient()
   return <T,>(change: Promise<T>) =>
     change.catch((error: unknown) => {
-      if (errorMessage(error) === roleRefused) {
-        toast.error(roleRefused)
+      if (isRefusal(errorMessage(error))) {
+        toast.error(errorMessage(error))
         void queryClient.invalidateQueries({ queryKey: jobsKey })
       }
       throw error

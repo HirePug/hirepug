@@ -78,11 +78,22 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await drag(mia, mia.getByRole('listitem').filter({ hasText: 'Ann' }), column)
   await expect(column).toBeVisible()
   await expect(mia.getByText('moved to')).toHaveCount(0)
+  await expect(mia.getByText('Move people here')).toHaveCount(0)
+  // Selected text can be dragged from any card, but moves nobody.
+  const changes: string[] = []
+  mia.on('request', (request) => {
+    if (request.method() === 'POST') changes.push(request.url())
+  })
+  const text = mia.getByText(/^Added \d+ days ago$/).first()
+  const dataTransfer = await mia.evaluateHandle(() => new DataTransfer())
+  await text.dispatchEvent('dragstart', { dataTransfer })
+  await column.dispatchEvent('drop', { dataTransfer })
 
   await mia.getByRole('button', { name: 'Table' }).click()
   await expect(mia.getByRole('row', { name: /Ann One/ })).toContainText(
     'Applied',
   )
+  expect(changes).toEqual([])
   await expect(mia.getByRole('checkbox')).toHaveCount(0)
   await expect(mia.getByRole('button', { name: /stage of/ })).toHaveCount(0)
   await mia.getByRole('link', { name: /^Rejected/ }).click()
@@ -111,6 +122,7 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await mia.goto(board)
   await mia.getByRole('link', { name: 'Ann One' }).click()
   await expect(mia.getByText('60 minutes with Olga Owner')).toBeVisible()
+  await expect(mia.getByText('Stage: Applied')).toBeVisible()
   await expectNone()
   await mia.getByText('Strong yes', { exact: true }).click()
   await mia.getByRole('button', { name: 'Save evaluation' }).click()
@@ -298,6 +310,11 @@ test('Can create edits and publishes the post, without candidates', async ({
   expect((await mia.request.get(resume)).status()).toBe(404)
   await mia.goto('/dashboard/candidates')
   await expect(mia.getByText('No candidates yet')).toBeVisible()
+  await expect(
+    mia.getByText(
+      'You see the people who apply to a job when your role on it includes candidates.',
+    ),
+  ).toBeVisible()
   await mia.goto('/dashboard/reports')
   await expect(mia.getByRole('option', { name: 'Chef' })).toHaveCount(0)
   await expect(
@@ -374,4 +391,89 @@ test('lowering your own role ends on a tab that you still have', async ({
   await expect(refusal(mia)).toBeVisible()
   await expect(mia).toHaveURL(new RegExp(`${board}$`))
   await expect(mia.getByRole('heading', { name: 'Cook' })).toBeVisible()
+})
+
+test('an open application goes away when the role no longer shows candidates', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Eyes Shut')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await shareJobs('Eyes Shut')
+  const gone = async (what: string) => {
+    // Beside each other: the page does not take the message with it.
+    await expect(
+      mia.getByRole('heading', { name: 'Page not found' }),
+    ).toBeVisible()
+    await expect(
+      mia
+        .locator('[data-sonner-toast]')
+        .getByText(`This ${what} does not exist.`),
+    ).toBeVisible()
+    await expect(mia.getByRole('dialog')).toHaveCount(0)
+    await expect(
+      mia.getByRole('main').getByText('Ann One', { exact: true }),
+    ).toHaveCount(0)
+    await expect(mia.getByRole('navigation', { name: 'Main' })).toBeVisible()
+  }
+  const open = async () => {
+    await setRole('Eyes Shut', 'can_hire')
+    await mia.goto(board)
+    await mia.getByRole('link', { name: 'Ann One' }).click()
+    await expect(mia.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  }
+
+  // A button, a form on the page, and one in a dialog.
+  await open()
+  await setRole('Eyes Shut', 'can_create')
+  await mia.getByRole('button', { name: 'Mark withdrawn' }).click()
+  await gone('application')
+
+  await open()
+  await mia.getByText('Strong yes', { exact: true }).click()
+  await setRole('Eyes Shut', 'can_create')
+  await mia.getByRole('button', { name: 'Save evaluation' }).click()
+  await gone('application')
+
+  await open()
+  await openTab(mia, 'Notes')
+  await mia.getByLabel('Add a note').fill('Looks good')
+  await setRole('Eyes Shut', 'can_create')
+  await mia.getByRole('button', { name: 'Add note' }).click()
+  await gone('application')
+
+  await open()
+  await mia.getByRole('button', { name: 'Send email' }).click()
+  const dialog = mia.getByRole('dialog')
+  await dialog.getByLabel('Subject').fill('Hi')
+  await dialog.getByLabel('Message').fill('Hello')
+  await setRole('Eyes Shut', 'can_create')
+  await dialog.getByRole('button', { name: 'Send email' }).click()
+  await gone('application')
+
+  // The browser keeps nothing of them, and shows them again with the role.
+  await mia.getByRole('link', { name: 'Go to Jobs' }).click()
+  await expect(
+    mia.getByRole('heading', { name: 'Jobs', exact: true }),
+  ).toBeVisible()
+  await mia.goBack()
+  await expect(
+    mia.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await mia.getByRole('link', { name: 'Go to Jobs' }).click()
+  await expect(
+    mia.getByRole('heading', { name: 'Jobs', exact: true }),
+  ).toBeVisible()
+  await setRole('Eyes Shut', 'can_hire')
+  await mia.goBack()
+  await expect(mia.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+
+  await mia.getByRole('link', { name: /see all applications/ }).click()
+  await mia.getByRole('button', { name: 'Edit details' }).click()
+  await dialog.getByLabel('Phone').fill('123')
+  await setRole('Eyes Shut', 'can_create')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await gone('candidate')
 })

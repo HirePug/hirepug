@@ -16,6 +16,7 @@ import {
   applicationsQuery,
   jobStagesQuery,
 } from '#/lib/functions/applications.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 
 /** How many rows come first, and how many more each "Show more" adds. */
 const STEP = 20
@@ -74,6 +75,7 @@ function Candidates() {
     applicationsQuery(listOf(search)),
   )
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
   const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
   const stagesOf = new Map(
     jobs.filter((row) => row.canMove).map(({ id, stages }) => [id, stages]),
@@ -101,7 +103,9 @@ function Candidates() {
       <>
         <PageHeader title="Candidates" />
         <EmptyState title="No candidates yet">
-          People who apply to your jobs will appear here.
+          {jobs.length > 0 || viewer?.organization?.canManage
+            ? 'People who apply to your jobs will appear here.'
+            : 'You see the people who apply to a job when your role on it includes candidates.'}
         </EmptyState>
       </>
     )
