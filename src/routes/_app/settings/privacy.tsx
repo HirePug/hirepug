@@ -27,6 +27,7 @@ import {
   privacySettingsQuery,
   saveRetention,
 } from '#/lib/functions/privacy.ts'
+import { isOutdatedError, outdatedMessage } from '#/lib/page-organization.ts'
 import { daysOf } from '#/lib/settings.ts'
 
 export const Route = createFileRoute('/_app/settings/privacy')({
@@ -117,6 +118,7 @@ function PrivacySettings() {
   async function store() {
     setAsking(false)
     setPending(true)
+    setFailure(undefined)
     try {
       await saveRetention({ data: { days } })
       await queryClient.invalidateQueries(privacySettingsQuery)
@@ -133,7 +135,9 @@ function PrivacySettings() {
       : { text: 'Enter how many days to keep them.' }
     : failed
       ? {
-          text: `Could not count who would be deleted tonight${dirty ? ', so this cannot be saved yet' : ''}.`,
+          text: isOutdatedError(count.error)
+            ? outdatedMessage
+            : `Could not count who would be deleted tonight${dirty ? ', so this cannot be saved yet' : ''}.`,
           loud: true,
         }
       : {

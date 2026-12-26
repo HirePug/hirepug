@@ -4,6 +4,10 @@ import {
   getRequestHeaders,
   setResponseStatus,
 } from '@tanstack/react-start/server'
+import {
+  pageOrganizationHeaders,
+  refuseOtherOrganization,
+} from '#/lib/page-organization.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getAuth } from '#/server/auth.ts'
 import { isReadOnly } from '#/server/db/billing.ts'
@@ -12,8 +16,14 @@ import { findMembership } from '#/server/db/organizations.ts'
 // Every server function that touches private data uses one of these. Route
 // guards only decide what the browser shows.
 
-export const requireUser = createMiddleware({ type: 'function' }).server(
-  async ({ next }) => {
+/** Tells the server which organization the page was opened for. */
+export const sendPageOrganization = createMiddleware({
+  type: 'function',
+}).client(({ next }) => next({ headers: pageOrganizationHeaders() }))
+
+export const requireUser = createMiddleware({ type: 'function' })
+  .middleware([sendPageOrganization])
+  .server(async ({ next }) => {
     const session = await getAuth().api.getSession({
       headers: getRequestHeaders(),
     })
@@ -27,13 +37,13 @@ export const requireUser = createMiddleware({ type: 'function' }).server(
         preferredOrgId: session.session.activeOrganizationId ?? undefined,
       },
     })
-  },
-)
+  })
 
 /**
- * The member's organization. With HirePug Cloud, a lapsed plan makes it
- * read-only: changes (POST) are refused, except where `whenReadOnly` allows
- * them, such as deleting data or choosing a plan.
+ * The member's organization. Refuses a page that was opened for another one.
+ * With HirePug Cloud, a lapsed plan makes it read-only: changes (POST) are
+ * refused, except where `whenReadOnly` allows them, such as deleting data or
+ * choosing a plan.
  */
 const member = (whenReadOnly: 'refuse' | 'allow') =>
   createMiddleware({ type: 'function' })
@@ -47,6 +57,7 @@ const member = (whenReadOnly: 'refuse' | 'allow') =>
         setResponseStatus(403)
         throw new Error('You are not a member of an organization.')
       }
+      refuseOtherOrganization(membership.orgId)
       if (
         whenReadOnly === 'refuse' &&
         getRequest().method === 'POST' &&

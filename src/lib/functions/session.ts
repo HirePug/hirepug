@@ -2,6 +2,8 @@ import { queryOptions } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
+import { sendPageOrganization } from '#/lib/middleware.ts'
+import { refuseOtherOrganization } from '#/lib/page-organization.ts'
 import { canManage, isUuid } from '#/lib/schemas.ts'
 import { canCreateOrganization, getAuth } from '#/server/auth.ts'
 import { careersUrl } from '#/server/careers-url.ts'
@@ -14,43 +16,46 @@ import {
 import { getEnv } from '#/server/env.ts'
 
 /** The signed-in user and their current organization. Null when signed out. */
-export const getViewer = createServerFn().handler(async () => {
-  const session = await getAuth().api.getSession({
-    headers: getRequestHeaders(),
-  })
-  if (!session) return null
+export const getViewer = createServerFn()
+  .middleware([sendPageOrganization])
+  .handler(async () => {
+    const session = await getAuth().api.getSession({
+      headers: getRequestHeaders(),
+    })
+    if (!session) return null
 
-  const [membership, organizations] = await Promise.all([
-    findMembership(
-      session.user.id,
-      session.session.activeOrganizationId ?? undefined,
-    ),
-    listUserOrganizations(session.user.id),
-  ])
-  const billing = membership ? await getBilling(membership.orgId) : null
-  return {
-    user: {
-      id: session.user.id,
-      name: session.user.name,
-      email: session.user.email,
-    },
-    organizations,
-    organization: membership
-      ? {
-          id: membership.orgId,
-          name: membership.name,
-          logoUrl: logoUrl(membership.orgId, membership.logoKey),
-          canManage: canManage(membership.role),
-          isOwner: membership.role === 'owner',
-        }
-      : null,
-    // Null when billing is off, as for every self-hosted instance.
-    billing: billing && {
-      trialDaysLeft: billing.trialDaysLeft,
-      readOnly: billing.readOnly,
-    },
-  }
-})
+    const [membership, organizations] = await Promise.all([
+      findMembership(
+        session.user.id,
+        session.session.activeOrganizationId ?? undefined,
+      ),
+      listUserOrganizations(session.user.id),
+    ])
+    if (membership) refuseOtherOrganization(membership.orgId)
+    const billing = membership ? await getBilling(membership.orgId) : null
+    return {
+      user: {
+        id: session.user.id,
+        name: session.user.name,
+        email: session.user.email,
+      },
+      organizations,
+      organization: membership
+        ? {
+            id: membership.orgId,
+            name: membership.name,
+            logoUrl: logoUrl(membership.orgId, membership.logoKey),
+            canManage: canManage(membership.role),
+            isOwner: membership.role === 'owner',
+          }
+        : null,
+      // Null when billing is off, as for every self-hosted instance.
+      billing: billing && {
+        trialDaysLeft: billing.trialDaysLeft,
+        readOnly: billing.readOnly,
+      },
+    }
+  })
 
 /** The key changes with every upload, so browsers can cache logos for good. */
 export function logoUrl(orgId: string, logoKey: string | null) {
