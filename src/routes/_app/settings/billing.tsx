@@ -25,8 +25,10 @@ export const Route = createFileRoute('/_app/settings/billing')({
   component: Billing,
 })
 
+// In a fixed zone, because the server does not know the viewer's.
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', {
+    timeZone: 'UTC',
     day: 'numeric',
     month: 'long',
     year: 'numeric',

@@ -205,6 +205,38 @@ test.describe('with billing on', () => {
     await expect(message).toHaveCount(0)
   })
 
+  test.describe('far from the server', () => {
+    test.use({ timezoneId: 'Pacific/Kiritimati' })
+
+    test('the day a plan was canceled is the same on the server and in the browser', async ({
+      page,
+    }) => {
+      await signUpWithCompany(page, 'Owner', 'Far Co')
+      await queryDatabase(
+        'billing',
+        `insert into replaced_subscription
+           (id, organization_id, plan, interval, was_running, canceled_at)
+         select 'sub_far', ${organizationOf}, 'starter', 'monthly', true,
+           date_trunc('day', now(), 'UTC') - interval '12 hours'`,
+        ['far-co'],
+      )
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      await page.goto('/settings/billing')
+      // Answers only once React is ready.
+      await expect(async () => {
+        await page
+          .getByRole('button', { name: 'Yearly: 2 months free' })
+          .click()
+        await expect(page.getByText('a year').first()).toBeVisible({
+          timeout: 500,
+        })
+      }).toPass()
+      await expect(page.getByText('We canceled Starter')).toBeVisible()
+      expect(errors).toEqual([])
+    })
+  })
+
   test('after the trial, nothing changes and no one can apply until a plan is chosen', async ({
     page,
     browser,
