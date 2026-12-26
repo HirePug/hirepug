@@ -7,6 +7,7 @@ import { defaultRejectionReasons } from '#/lib/application.ts'
 import { getAuth } from '#/server/auth.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
+import { listLocations } from '#/server/db/locations.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, user } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
@@ -69,6 +70,24 @@ it('has its departments in the list, once each, on its jobs', async () => {
     ['Marketing', 2],
     ['Operations', 2],
     ['Sales', 1],
+  ])
+})
+
+it('has its locations in the list, once each, and the cities with a country', async () => {
+  expect(
+    (await listLocations(orgId)).map(({ name, inUse, address }) => [
+      name,
+      inUse,
+      address.city,
+      address.countryCode,
+    ]),
+  ).toEqual([
+    ['Berlin', 3, 'Berlin', 'DE'],
+    ['Remote, Europe', 3, '', ''],
+    ['Lisbon', 2, 'Lisbon', 'PT'],
+    ['Remote', 3, '', ''],
+    ['London', 2, 'London', 'GB'],
+    ['Amsterdam', 1, 'Amsterdam', 'NL'],
   ])
 })
 

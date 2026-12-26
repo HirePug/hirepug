@@ -1,15 +1,26 @@
 import { and, asc, count, eq, ne, not, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
+import type { Address } from '#/lib/address.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
+import { organization } from '#/server/db/schema.ts'
 import type {
   application,
   department,
   job,
+  location,
   rejectionReason,
   source,
 } from '#/server/db/schema.ts'
+
+async function lockOrganization(tx: Tx, orgId: string) {
+  await tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    .for('no key update')
+}
 
 /**
  * Data access for a list that a company manages in the settings, and that its
@@ -23,9 +34,10 @@ export function managedList({
   noun,
   nameSchema,
   system,
-  lock,
+  lock = lockOrganization,
 }: {
-  table: typeof rejectionReason | typeof source | typeof department
+  table:
+    typeof rejectionReason | typeof source | typeof department | typeof location
   /** What has the items. */
   usedIn: typeof application | typeof job
   /** Its column that points to an item. */
@@ -33,16 +45,17 @@ export function managedList({
     | typeof application.rejectedReasonId
     | typeof application.sourceId
     | typeof job.departmentId
+    | typeof job.locationId
   /** Such as "reason". */
   noun: string
   nameSchema: z.ZodType<string>
   /** Which items are HirePug's own. The team can only rename those. */
   system?: SQL<boolean>
   /**
-   * Makes other changes to the list wait. The first call for an organization
-   * adds the default items.
+   * Makes other changes to the list wait. For a list with default items, the
+   * first call for an organization adds them.
    */
-  lock: (tx: Tx, orgId: string) => Promise<void>
+  lock?: (tx: Tx, orgId: string) => Promise<void>
 }) {
   const isItem = (orgId: string, id: string) =>
     and(eq(table.id, id), eq(table.organizationId, orgId))
@@ -147,7 +160,13 @@ export function managedList({
   /** Adds an item at the end. Undoing a deletion says where it was instead. */
   function add(
     orgId: string,
-    input: { name: string; index?: number; archived?: boolean },
+    input: {
+      name: string
+      index?: number
+      archived?: boolean
+      /** Only for a location. */
+      address?: Address
+    },
   ) {
     return getDb().transaction(async (tx) => {
       await lock(tx, orgId)
@@ -158,6 +177,7 @@ export function managedList({
           name: await checkName(tx, orgId, input.name),
           position: 0,
           archived: input.archived,
+          ...input.address,
         })
         .returning({ id: table.id })
       if (!input.archived) await place(tx, orgId, row!.id, input.index)

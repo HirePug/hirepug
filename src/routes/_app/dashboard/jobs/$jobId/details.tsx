@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import { toast } from 'sonner'
 import { JobForm } from '#/components/job-form.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
+import { locationsQuery } from '#/lib/functions/locations.ts'
 import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
 import type { JobInput } from '#/lib/jobs.ts'
 
@@ -17,6 +18,7 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/details')({
         context.queryClient.fetchQuery(jobQuery(params.jobId)),
         // The form works without them too.
         context.queryClient.prefetchQuery(departmentsQuery),
+        context.queryClient.prefetchQuery(locationsQuery),
       ])
     },
   },
@@ -38,6 +40,7 @@ function DetailsForm({ jobId }: { jobId: string }) {
     <JobForm
       job={job}
       department={job.department}
+      location={job.location}
       status={job.status}
       submitLabel="Save changes"
       onSubmit={async (data) => {

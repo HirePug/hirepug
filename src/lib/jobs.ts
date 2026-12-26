@@ -87,17 +87,19 @@ const amount = z.preprocess(
   ),
 )
 
+/** Empty in the form, null everywhere else: none. */
+const optionalId = z.preprocess(
+  (value) => (value === '' ? null : value),
+  z.uuid().nullable(),
+)
+
 const currencies = new Set(Intl.supportedValuesOf('currency'))
 
 export const jobSchema = z
   .object({
     title: shortText.min(1, 'Enter a job title.'),
-    // Empty in the form, null everywhere else: no department.
-    departmentId: z.preprocess(
-      (value) => (value === '' ? null : value),
-      z.uuid().nullable(),
-    ),
-    location: shortText,
+    departmentId: optionalId,
+    locationId: optionalId,
     workplaceType: z.enum(keysOf(workplaceTypes)),
     employmentType: z.enum(keysOf(employmentTypes)),
     description: z.string().max(100_000, 'This description is too long.'),

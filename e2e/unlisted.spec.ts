@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import {
   chooseDepartment,
+  chooseLocation,
   closeJob,
   createDraft,
   emailedLink,
@@ -35,7 +36,7 @@ test('an unlisted job works by its link and is in no public list', async ({
   await createDraft(page, 'Hidden Chef', 'Cook in secret')
   await expect(visibility(page, 'Public')).toBeChecked()
   await chooseDepartment(page, 'Secret Kitchen')
-  await page.getByLabel('Location').fill('Hidden Valley')
+  await chooseLocation(page, 'Hidden Valley')
 
   // By keyboard, and Discard takes it back.
   const save = page.getByRole('button', { name: 'Save changes' })
@@ -48,7 +49,7 @@ test('an unlisted job works by its link and is in no public list', async ({
   await expect(save).toBeDisabled()
 
   await chooseDepartment(page, 'Secret Kitchen')
-  await page.getByLabel('Location').fill('Hidden Valley')
+  await chooseLocation(page, 'Hidden Valley')
   await visibility(page, 'Unlisted').check()
   await save.click()
   await expect(page.getByText('Changes saved')).toBeVisible()
@@ -104,7 +105,9 @@ test('an unlisted job works by its link and is in no public list', async ({
   // The previews in the settings show what visitors see.
   await page.goto('/settings/careers')
   await expect(page.getByText('Public Cook').first()).toBeVisible()
-  await expect(page.getByText(/Hidden Chef|Secret Kitchen/)).toHaveCount(0)
+  await expect(
+    page.getByText(/Hidden Chef|Secret Kitchen|Hidden Valley/),
+  ).toHaveCount(0)
 
   // The team sees which job it is, and texts that fit it.
   await page.goto('/dashboard/jobs')

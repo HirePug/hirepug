@@ -1,6 +1,8 @@
 import { hashPassword } from 'better-auth/crypto'
 import { eq } from 'drizzle-orm'
 import { newJob } from '#/components/job-form.tsx'
+import { noAddress } from '#/lib/address.ts'
+import type { Address } from '#/lib/address.ts'
 import { ADDED_BY_TEAM } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
 import { fillTemplate, firstName } from '#/lib/email-templates.ts'
@@ -10,6 +12,7 @@ import { getDb } from '#/server/db/client.ts'
 import { addDepartment } from '#/server/db/departments.ts'
 import { listTemplates } from '#/server/db/emails.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
+import { addLocation } from '#/server/db/locations.ts'
 import { isSlugTaken } from '#/server/db/organizations.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { listSources } from '#/server/db/sources.ts'
@@ -295,6 +298,20 @@ const JOBS: Job[] = [
   },
 ]
 
+/** Of the locations that are a city. */
+const ADDRESSES: Record<string, Address | undefined> = {
+  Berlin: {
+    address: 'Musterstraße 12',
+    postalCode: '10115',
+    city: 'Berlin',
+    region: '',
+    countryCode: 'DE',
+  },
+  Lisbon: { ...noAddress, city: 'Lisbon', countryCode: 'PT' },
+  London: { ...noAddress, city: 'London', countryCode: 'GB' },
+  Amsterdam: { ...noAddress, city: 'Amsterdam', countryCode: 'NL' },
+}
+
 const description = ({ title, department, location }: Job) =>
   sanitizeDescription(`
   <p>Copperleaf Studio builds tools that help small businesses run their day. We are a team of 40, and our ${department} team is looking for a ${title} in ${location}.</p>
@@ -435,6 +452,12 @@ export async function seedDemo(login: { email: string; password: string }) {
     if (departments.has(name)) continue
     departments.set(name, await addDepartment(orgId, { name }))
   }
+  const locations = new Map<string, string>()
+  for (const { location: name } of JOBS) {
+    if (locations.has(name)) continue
+    const address = ADDRESSES[name]
+    locations.set(name, await addLocation(orgId, { name, address }))
+  }
   const reasons = await listReasons(orgId)
   const sources = await listSources(orgId)
   const templates = await listTemplates(orgId)
@@ -476,7 +499,7 @@ export async function seedDemo(login: { email: string; password: string }) {
       ...newJob,
       title: spec.title,
       departmentId: departments.get(spec.department)!,
-      location: spec.location,
+      locationId: locations.get(spec.location)!,
       workplaceType: spec.workplaceType,
       employmentType: spec.employmentType ?? 'full_time',
       description: description(spec),

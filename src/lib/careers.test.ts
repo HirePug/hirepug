@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import { noAddress } from '#/lib/address.ts'
+import type { Address } from '#/lib/address.ts'
 import {
   embedSnippet,
   jobPosting,
@@ -54,6 +56,78 @@ it('jobPosting describes the location and salary', () => {
     baseSalary: { value: { minValue: 10, unitText: 'HOUR' } },
   })
   expect(remote).not.toHaveProperty('jobLocation')
+})
+
+it('jobPosting has the address, and only the country of a remote job', () => {
+  const place = (
+    workplaceType: 'onsite' | 'hybrid' | 'remote',
+    location: string,
+    address?: Partial<Address>,
+  ) => {
+    const { jobLocationType, jobLocation, applicantLocationRequirements } =
+      jobPosting(
+        {
+          ...newJob,
+          id: '1',
+          title: 'Engineer',
+          publishedAt: new Date(0),
+          closesAt: null,
+          workplaceType,
+          location,
+          address: address && { ...noAddress, ...address },
+        },
+        { name: 'Acme', website: null, logoUrl: null },
+      ) as Record<string, unknown>
+    // As in the page, where nothing is left of what is undefined.
+    return JSON.parse(
+      JSON.stringify({
+        jobLocationType,
+        jobLocation,
+        applicantLocationRequirements,
+      }),
+    ) as unknown
+  }
+  const at = (address: object) => ({
+    jobLocation: {
+      '@type': 'Place',
+      address: { '@type': 'PostalAddress', ...address },
+    },
+  })
+  const from = (type: string, name: string) => ({
+    jobLocationType: 'TELECOMMUTE',
+    applicantLocationRequirements: { '@type': type, name },
+  })
+  const full = {
+    address: 'Main Street 1',
+    postalCode: '10115',
+    city: 'Berlin',
+    region: 'BE',
+    countryCode: 'DE',
+  }
+  for (const type of ['onsite', 'hybrid'] as const) {
+    expect(place(type, 'Head office', full)).toEqual(
+      at({
+        streetAddress: 'Main Street 1',
+        postalCode: '10115',
+        addressLocality: 'Berlin',
+        addressRegion: 'BE',
+        addressCountry: 'DE',
+      }),
+    )
+    expect(place(type, 'Bonn', { countryCode: 'DE' })).toEqual(
+      at({ addressLocality: 'Bonn', addressCountry: 'DE' }),
+    )
+    expect(place(type, 'Bonn', {})).toEqual(at({ addressLocality: 'Bonn' }))
+    expect(place(type, 'Bonn')).toEqual(at({ addressLocality: 'Bonn' }))
+    expect(place(type, '')).toEqual({})
+  }
+  expect(place('remote', 'Head office', full)).toEqual(
+    from('Country', 'Germany'),
+  )
+  expect(place('remote', 'Europe', { city: 'Berlin' })).toEqual(
+    from('AdministrativeArea', 'Europe'),
+  )
+  expect(place('remote', '')).toEqual({ jobLocationType: 'TELECOMMUTE' })
 })
 
 it('embedSnippet lists only the chosen options, escaped', () => {

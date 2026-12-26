@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { JobInput } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
-import { listJobSuggestions } from '#/server/db/job-suggestions.ts'
 import { changeApplications } from '#/server/db/applications.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
@@ -136,7 +135,7 @@ describe('updateJob', () => {
     const theirs = { ...input, description: '<p>Rewritten</p>' }
     await jobs.updateJob(orgA, jobId, theirs, input)
     await expect(
-      jobs.updateJob(orgA, jobId, { ...input, location: 'Rome' }, input),
+      jobs.updateJob(orgA, jobId, { ...input, title: 'Chef' }, input),
     ).rejects.toThrow('Someone else changed')
     expect((await jobs.findJob(orgA, jobId))?.description).toBe(
       theirs.description,
@@ -544,16 +543,6 @@ it('deleting an organization removes its jobs', async () => {
   await apply(orgA, jobId, applied!.id)
   await getDb().delete(organization).where(eq(organization.id, orgA))
   expect(await getDb().select().from(job)).toEqual([])
-})
-
-it('suggests the locations already in use, per organization', async () => {
-  await jobs.createJob(orgA, userId, { ...input, location: 'Lisbon' })
-  await jobs.createJob(orgA, userId, { ...input, location: 'Lisbon' })
-  await jobs.createJob(orgA, userId, input)
-  await jobs.createJob(orgB, userId, { ...input, location: 'Secret' })
-  expect(await listJobSuggestions(orgA)).toEqual({
-    locations: ['Lisbon'],
-  })
 })
 
 it('returns the id of a question it adds or saves', async () => {

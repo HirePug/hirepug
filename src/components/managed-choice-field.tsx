@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { UseQueryOptions } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import type { Ref } from 'react'
 import {
@@ -6,15 +7,25 @@ import {
   errorMessage,
   useManagedChoice,
 } from '#/components/form.tsx'
+import type { ManagedItem } from '#/components/managed-list.tsx'
 import { SearchSelect } from '#/components/search-select.tsx'
-import {
-  addDepartmentForJob,
-  departmentsQuery,
-} from '#/lib/functions/departments.ts'
 
-/** The department of a job. One that is not in the list yet can be added. */
-export function DepartmentField({
+export type ManagedListQuery = Pick<
+  UseQueryOptions<ManagedItem[], Error, ManagedItem[], string[]>,
+  'queryKey' | 'queryFn' | 'retry'
+>
+
+/**
+ * What a job has from a managed list, such as its department. One that is not
+ * in the list yet can be added.
+ */
+export function ManagedChoiceField({
   ref,
+  label,
+  name: fieldName,
+  noun,
+  query,
+  addItem,
   saved,
   error,
   onError,
@@ -22,6 +33,14 @@ export function DepartmentField({
   onAdding,
 }: {
   ref: Ref<HTMLInputElement>
+  label: string
+  name: string
+  /** What one of them is called, such as "department". */
+  noun: string
+  /** The list. */
+  query: ManagedListQuery
+  /** Adds to the end of the list. Returns the id. */
+  addItem: (item: { data: { name: string } }) => Promise<string>
   /** The one the job has, which can be archived. */
   saved?: { id: string; name: string }
   error?: string
@@ -32,20 +51,20 @@ export function DepartmentField({
   onAdding: (adding: boolean) => void
 }) {
   const queryClient = useQueryClient()
-  const { data, isError } = useQuery(departmentsQuery)
-  const items = data?.filter((department) => !department.archived)
+  const { data, isError } = useQuery(query)
+  const items = data?.filter((item) => !item.archived)
   const [adding, setAdding] = useState<string>()
   // What screen readers hear about adding.
   const [news, setNews] = useState('')
-  // Counts the choices: one made while a department is added wins.
+  // Counts the choices: one made while another is added wins.
   const choices = useRef(0)
   const { chosen, choose, ...messages } = useManagedChoice({
     items,
     saved,
-    noun: 'department',
+    noun,
     failed:
       isError &&
-      'The departments could not be loaded. You can still save the job.',
+      `The ${noun}s could not be loaded. You can still save the job.`,
     error,
     hint: adding && `Adding "${adding}"…`,
   })
@@ -60,13 +79,13 @@ export function DepartmentField({
   async function add(name: string) {
     const choice = start(name)
     try {
-      const id = await addDepartmentForJob({ data: { name } })
+      const id = await addItem({ data: { name } })
       const added = { id, name, archived: false, system: false, inUse: 0 }
       const next = [
-        ...(queryClient.getQueryData(departmentsQuery.queryKey) ?? []),
+        ...(queryClient.getQueryData<ManagedItem[]>(query.queryKey) ?? []),
         added,
       ]
-      queryClient.setQueryData(departmentsQuery.queryKey, next)
+      queryClient.setQueryData(query.queryKey, next)
       if (choice !== choices.current) return
       start()
       choose(id, next)
@@ -80,20 +99,20 @@ export function DepartmentField({
     } finally {
       // Also when the name is taken, so that it can be chosen. Only this list:
       // the job on the screen has unsaved changes.
-      void queryClient.invalidateQueries(departmentsQuery)
+      void queryClient.invalidateQueries({ queryKey: query.queryKey })
     }
   }
 
   return (
     <>
-      <FieldShell label="Department" name="departmentId" {...messages}>
+      <FieldShell label={label} name={fieldName} {...messages}>
         {(props) => (
           <SearchSelect
             {...props}
             ref={ref}
             items={items}
-            noun="department"
-            none="No department"
+            noun={noun}
+            none={`No ${noun}`}
             chosen={chosen}
             onChoose={(id) => {
               start()

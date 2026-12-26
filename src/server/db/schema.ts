@@ -215,6 +215,32 @@ export const department = pgTable(
   ],
 )
 
+/** Where jobs can be. Like `department`, with an address for search engines. */
+export const location = pgTable(
+  'location',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    position: integer().notNull(),
+    archived: boolean().notNull().default(false),
+    // Street and number.
+    address: text().notNull().default(''),
+    postalCode: text().notNull().default(''),
+    city: text().notNull().default(''),
+    region: text().notNull().default(''),
+    // ISO 3166, see lib/countries.ts.
+    countryCode: text().notNull().default(''),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('location_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
 const fieldSetting = () => text({ enum: keysOf(fieldSettings) }).notNull()
 
 export const job = pgTable(
@@ -225,9 +251,9 @@ export const job = pgTable(
     title: text().notNull(),
     // Set when the job is first published, then never changed.
     slug: text(),
-    // No cascade: a department in use cannot be deleted, only archived.
+    // No cascade: one in use cannot be deleted, only archived.
     departmentId: uuid().references(() => department.id),
-    location: text().notNull().default(''),
+    locationId: uuid().references(() => location.id),
     workplaceType: text({ enum: keysOf(workplaceTypes) }).notNull(),
     employmentType: text({ enum: keysOf(employmentTypes) }).notNull(),
     // Sanitised HTML, see server/sanitize.ts.
@@ -258,6 +284,7 @@ export const job = pgTable(
   (table) => [
     uniqueIndex().on(table.organizationId, table.slug),
     index().on(table.departmentId),
+    index().on(table.locationId),
   ],
 )
 

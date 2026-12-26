@@ -104,13 +104,11 @@ export function CareersTitle({ children }: { children: ReactNode }) {
   return <h1 className={titleClass}>{children}</h1>
 }
 
-type ListedJob = Pick<
-  JobInput,
-  'location' | 'workplaceType' | 'employmentType'
-> & {
+type ListedJob = Pick<JobInput, 'workplaceType' | 'employmentType'> & {
   slug: string
   title: string
   department: string
+  location: string
   url: string
 }
 
@@ -118,6 +116,7 @@ type ListedJob = Pick<
 export function JobList({
   jobs,
   departments,
+  locations,
   filters,
   onFilter,
   renderLink,
@@ -127,6 +126,7 @@ export function JobList({
   jobs: ListedJob[]
   /** Those of the jobs, in order. */
   departments: string[]
+  locations: string[]
   filters: Filters
   onFilter: (changes: Filters) => void
   /** Puts the link to a job around its title and facts. */
@@ -180,15 +180,7 @@ export function JobList({
     <div className="overflow-clip rounded-2xl border border-border">
       <div className="flex flex-wrap gap-3 border-b border-border px-4 py-4 empty:hidden sm:px-5">
         {menu('department', 'Department', 'All departments', departments)}
-        {menu(
-          'location',
-          'Location',
-          'All locations',
-          jobs
-            .map((job) => job.location)
-            .filter(Boolean)
-            .sort(),
-        )}
+        {menu('location', 'Location', 'All locations', locations)}
       </div>
       {shown.length > 0 ? (
         <ul className="divide-y divide-border">

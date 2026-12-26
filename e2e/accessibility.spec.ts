@@ -5,6 +5,7 @@ import {
   createDraft,
   departmentField,
   expect,
+  locationField,
   newVisitor,
   openTab,
   shareDialog,
@@ -63,6 +64,12 @@ test('the main pages have no accessibility problems axe can find', async ({
   await add.click()
   await expect(departmentField(page)).toHaveValue('Garden')
   found.push(...(await problems(page, 'a new department')))
+  await locationField(page).fill('Greenhouse')
+  const addLocation = page.getByRole('option', { name: 'Add "Greenhouse"' })
+  await expect(addLocation).toBeVisible()
+  found.push(...(await problems(page, 'the location menu')))
+  await addLocation.click()
+  await expect(locationField(page)).toHaveValue('Greenhouse')
   await page.getByRole('button', { name: 'Discard' }).click()
   await page.getByRole('link', { name: 'Applicants', exact: true }).click()
   await expect(page.getByText('The board is empty')).toBeVisible()
@@ -102,6 +109,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/stages', 'Settings'],
     ['/settings/templates', 'Settings'],
     ['/settings/departments', 'Settings'],
+    ['/settings/locations', 'Settings'],
     ['/settings/rejection-reasons', 'Settings'],
     ['/settings/sources', 'Settings'],
     ['/settings/privacy', 'Settings'],
@@ -124,6 +132,14 @@ test('the main pages have no accessibility problems axe can find', async ({
     page.getByRole('button', { name: 'Rename Interview' }),
   ).toBeFocused()
   found.push(...(await problems(page, 'a highlighted stage')))
+
+  await page.goto('/settings/locations')
+  await page.getByRole('button', { name: 'Edit address of Greenhouse' }).click()
+  await expect(page.getByLabel('Street and number')).toBeFocused()
+  await page.getByLabel('Postal code').fill('1'.repeat(21))
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Use at most 20 characters.')).toBeVisible()
+  found.push(...(await problems(page, 'the address of a location')))
 
   await page.goto('/settings/templates')
   await page.getByRole('link', { name: 'Edit Rejection' }).click()

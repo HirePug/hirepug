@@ -7,6 +7,7 @@ import {
   createDraft,
   departmentField,
   expect,
+  locationField,
   newVisitor,
   publishDraft,
   publishJob,
@@ -208,7 +209,7 @@ test('nothing typed is lost while a job is reopened', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1200 })
   const department = departmentField(page)
   const description = page.getByRole('textbox', { name: 'Description' })
-  const places = [department, page.getByLabel('Location'), description]
+  const places = [department, locationField(page), description]
   const boxes = []
   for (const place of places) boxes.push((await place.boundingBox())!)
   await choose(page, 'Reopen job')
@@ -218,10 +219,10 @@ test('nothing typed is lost while a job is reopened', async ({ page }) => {
     await page.mouse.click(box.x + 20, box.y + 20)
     await page.keyboard.type('Bar')
   }
-  await expect(page.locator('input[name=location]')).toHaveValue('')
-  await expect(page.locator('input[role=combobox]')).toHaveValue(
-    'No department',
-  )
+  // Not by role, because the fields are out of reach until then.
+  const menus = page.locator('input[role=combobox]')
+  await expect(menus.first()).toHaveValue('No department')
+  await expect(menus.last()).toHaveValue('No location')
   await expect(page.locator('input[name=description]')).toHaveValue(
     '<p>Join us</p>',
   )
