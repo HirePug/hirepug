@@ -19,7 +19,8 @@ export function SearchBox({
 
   // The address changed by itself, such as through the menu or the back button.
   useEffect(() => {
-    if (value === applied.current) return
+    // What someone is typing right now stays.
+    if (value === applied.current || timer.current) return
     applied.current = value
     setText(value)
   }, [value])
@@ -29,6 +30,7 @@ export function SearchBox({
     setText(next)
     clearTimeout(timer.current)
     timer.current = setTimeout(() => {
+      timer.current = undefined
       applied.current = next
       onSearch(next)
     }, 250)

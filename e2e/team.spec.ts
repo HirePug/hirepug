@@ -97,9 +97,19 @@ test('an owner changes a role, resends, revokes and removes', async ({
   await page.reload()
   await page.getByRole('combobox', { name: 'Role of Helper' }).click()
   await page.getByRole('option', { name: 'Admin' }).click()
-  await expect(page.getByText('Helper is now Admin')).toBeVisible()
+  await expect(
+    page.getByText('Helper is now Admin', { exact: true }),
+  ).toBeVisible()
   await helper.goto('/settings/team')
   await expect(helper.getByText('Invite a teammate')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Role of Helper' }).click()
+  await page.getByRole('option', { name: 'Member' }).click()
+  await expect(
+    page.getByText(
+      'Helper is now Member. They now see only the jobs they are on.',
+      { exact: true },
+    ),
+  ).toBeVisible()
 
   const pending = uniqueEmail('pending')
   const pendingLink = await invite(page, pending)
@@ -129,6 +139,46 @@ test('an owner changes a role, resends, revokes and removes', async ({
   await expect(page.getByText('Helper was removed')).toBeVisible()
   await helper.goto('/dashboard')
   await expect(helper).toHaveURL('/create-organization')
+})
+
+test('a letter on a closed menu of roles changes nobody', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Stray Keys')
+  await addTeammate(page, browser, 'Helper')
+  await page.reload()
+  const role = page.getByRole('combobox', { name: 'Role of Helper' })
+  // Works once React is ready.
+  await expect(async () => {
+    await role.press('Enter')
+    await expect(page.getByRole('option')).toHaveCount(3, { timeout: 1000 })
+  }).toPass()
+  await page.keyboard.press('Escape')
+  await expect(role).toBeFocused()
+  let sent = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent++
+  })
+  await page.keyboard.press('a')
+  await expect(role).toHaveText('Member')
+  await page.waitForTimeout(300)
+  expect(sent).toBe(0)
+  await page.reload()
+  await expect(role).toHaveText('Member')
+
+  // Typing chooses in the open menu, and in a form that is not sent yet.
+  await expect(async () => {
+    await role.press('Enter')
+    await expect(page.getByRole('option')).toHaveCount(3, { timeout: 1000 })
+  }).toPass()
+  await page.keyboard.press('a')
+  await expect(page.getByRole('option', { name: 'Admin' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Helper is now Admin')).toBeVisible()
+  const invited = page.getByRole('combobox', { name: 'Role', exact: true })
+  await invited.press('a')
+  await expect(invited).toHaveText('Admin')
 })
 
 test('signing out and in again returns to the requested page', async ({

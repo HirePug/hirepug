@@ -100,9 +100,7 @@ export async function invite(page: Page, email: string) {
     .getByRole('button', { name: 'Send invitation', exact: true })
     .click()
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page
-    .getByRole('button', { name: `Copy invitation link for ${email}` })
-    .click()
+  await page.getByRole('button', { name: `Copy link for ${email}` }).click()
   await expect(page.getByText('Copied the link')).toBeVisible()
   return page.evaluate(() => navigator.clipboard.readText())
 }

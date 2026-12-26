@@ -282,6 +282,28 @@ test('search engines get the full page without JavaScript', async ({
   expect((await request.get('/jobs/nobody')).status()).toBe(404)
 })
 
+test('visitors get no link into the app when a page is not found', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Dead Ends')
+  const closed = await publishJob(page, 'Gone')
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  const visitor = await newVisitor(browser, baseURL)
+  for (const path of ['/jobs/nobody', closed, '/nothing']) {
+    // Finds out who is signed in, after the page is there.
+    const viewer = visitor.waitForResponse(/\/_serverFn\//)
+    expect((await visitor.goto(path))?.status(), path).toBe(404)
+    await (await viewer).finished()
+    await expect(
+      visitor.getByRole('heading', { name: 'Page not found' }),
+    ).toBeVisible()
+    await expect(visitor.getByRole('main').getByRole('link')).toHaveCount(0)
+  }
+})
+
 test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
   await signUpWithCompany(page, 'Owner', 'Two Teams')
   for (const [title, department] of [
@@ -334,6 +356,14 @@ test.describe('with careers pages on their own hostname', () => {
     await expect(
       shareDialog(page).getByText(address, { exact: true }),
     ).toBeVisible()
+
+    // No link to the app, which is not there, also for someone signed in.
+    expect((await page.goto(`${careers}/nobody`))?.status()).toBe(404)
+    await page.waitForLoadState('networkidle')
+    await expect(
+      page.getByRole('heading', { name: 'Page not found' }),
+    ).toBeVisible()
+    await expect(page.getByRole('link')).toHaveCount(0)
 
     const visitor = await newVisitor(browser, baseURL)
     const status = async (url: string) => (await visitor.goto(url))?.status()

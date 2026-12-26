@@ -29,9 +29,7 @@ test('inviting someone works without HTTPS', async ({ page, browser }) => {
 
   // Browsers do not let a page copy without HTTPS, so it shows the link.
   const prompt = page.waitForEvent('dialog')
-  void page
-    .getByRole('button', { name: `Copy invitation link for ${email}` })
-    .click()
+  void page.getByRole('button', { name: `Copy link for ${email}` }).click()
   const dialog = await prompt
   expect(dialog.defaultValue()).toBe(link)
   await dialog.dismiss()

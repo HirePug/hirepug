@@ -5,9 +5,11 @@ import {
   createDraft,
   departmentField,
   expect,
+  invite,
   locationField,
   newVisitor,
   openTab,
+  queryDatabase,
   shareDialog,
   signUpWithCompany,
   test,
@@ -19,12 +21,25 @@ const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 
 /** The page's violations, one line each. */
 async function problems(page: Page, label: string) {
-  const { violations } = await new AxeBuilder({ page }).withTags(tags).analyze()
+  const { violations } = await new AxeBuilder({ page })
+    // Off by default, as axe calls it experimental.
+    .options({ rules: { 'label-content-name-mismatch': { enabled: true } } })
+    .withTags(tags)
+    .analyze()
   return violations.map(
     (v) =>
       `${label}: ${v.id} (${v.impact}) ${v.help}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
   )
 }
+
+const addAuditEntry = (company: string) =>
+  queryDatabase(
+    'open',
+    `insert into audit_log (organization_id, type, data)
+     select id, 'sign_in_failed', jsonb_build_object('member', 'Someone')
+     from organization where name = $1`,
+    [company],
+  )
 
 test('the main pages have no accessibility problems axe can find', async ({
   page,
@@ -95,6 +110,8 @@ test('the main pages have no accessibility problems axe can find', async ({
   ).toBeVisible()
   found.push(...(await problems(page, 'candidate')))
 
+  await invite(page, 'someone.with.a.long.name@subsidiary.example.com')
+  await addAuditEntry('Accessible Co')
   const pages = [
     ['/dashboard/jobs', 'Jobs'],
     [
@@ -156,6 +173,18 @@ test('the main pages have no accessibility problems axe can find', async ({
   await expect(page.getByRole('menu')).toBeVisible()
   found.push(...(await problems(page, 'the settings menu on a phone')))
 
+  for (const [path, width] of [
+    ['/settings/team', 375],
+    ['/settings/audit', 375],
+    ['/settings/audit', 768],
+  ] as const) {
+    await page.setViewportSize({ width, height: 667 })
+    await page.goto(path)
+    const name = path === '/settings/team' ? 'Pending invitations' : 'Audit log'
+    await expect(page.getByRole('region', { name })).toBeVisible()
+    found.push(...(await problems(page, `${path} at ${width}`)))
+  }
+
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()
   found.push(...(await problems(visitor, 'job page')))
@@ -163,6 +192,43 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(visitor, 'careers page')))
 
   expect(found).toEqual([])
+})
+
+test('a table that is too wide is scrolled with the keyboard', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Wide Tables')
+  await addAuditEntry('Wide Tables')
+  await page.setViewportSize({ width: 768, height: 800 })
+  await page.goto('/settings/audit')
+  const table = page.getByRole('region', { name: 'Audit log' })
+  await expect(table).toBeVisible()
+  await page.getByLabel('Person').focus()
+  await page.keyboard.press('Tab')
+  await expect(table).toBeFocused()
+  await expect(table).toHaveCSS('outline-style', 'solid')
+  const last = page.getByRole('columnheader', { name: 'Type' })
+  await expect(last).not.toBeInViewport({ ratio: 1 })
+  for (let time = 0; time < 12; time++) await page.keyboard.press('ArrowRight')
+  // The last pixel may be rounded.
+  await expect(last).toBeInViewport({ ratio: 0.99 })
+
+  // No extra stop when it fits.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(table).toHaveCount(0)
+  await page.getByLabel('Person').focus()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('[data-slot=table-container]')).not.toBeFocused()
+
+  await invite(page, 'someone.with.a.long.name@subsidiary.example.com')
+  await page.setViewportSize({ width: 320, height: 667 })
+  for (const name of ['Members', 'Pending invitations']) {
+    const box = page.locator('[data-slot=table-container]', {
+      has: page.getByRole('table', { name }),
+    })
+    const wide = await box.evaluate((e) => e.scrollWidth > e.clientWidth)
+    await expect(page.getByRole('region', { name })).toHaveCount(wide ? 1 : 0)
+  }
 })
 
 test.describe('with billing on', () => {

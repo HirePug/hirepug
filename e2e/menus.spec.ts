@@ -28,6 +28,14 @@ const button = (page: Page, name: string) =>
 async function clickAt(page: Page, target: Locator, touch = false) {
   const box = (await target.boundingBox())!
   const at = [box.x + 8, box.y + box.height / 2] as const
+  // A click on the open menu itself would test something else.
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        document.elementFromPoint(x, y)?.closest('[role=menu], [role=listbox]'),
+      at,
+    ),
+  ).toBeFalsy()
   if (touch) await page.touchscreen.tap(...at)
   else await page.mouse.click(...at)
 }
@@ -160,10 +168,11 @@ test('the first click beside a button menu only closes it', async ({
   await page.goto('/settings/departments')
   const settings = page.getByRole('button', { name: /, settings menu$/ })
   await open(page, settings)
-  await clickAt(page, button(page, 'Add department'))
+  // Not "Add department": the menu lies over it.
+  await clickAt(page, page.getByRole('link', { name: 'Candidates' }))
   await expect(menu(page)).toHaveCount(0)
   await expect(settings).toBeFocused()
-  await expect(page.getByLabel('Name of the new department')).toHaveCount(0)
+  await expect(page).toHaveURL('/settings/departments')
 })
 
 test('a menu opens again while it is still fading out', async ({ page }) => {
@@ -318,6 +327,28 @@ test('one item in a menu is clearly marked', async ({ page }) => {
   await expect(options(page)).toHaveCount(4)
   await expect.poll(() => marked(options(page))).toEqual([`First name ${blue}`])
   expect(await axeProblems(page)).toEqual([])
+})
+
+test('a letter on the closed menu of stages moves nobody', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Stray Letters')
+  await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  await page.getByRole('link', { name: 'Rosa Rye' }).click()
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  await stage.focus()
+  let sent = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent++
+  })
+  await page.keyboard.press('s')
+  await page.waitForTimeout(300)
+  await expect(stage).toHaveText('Applied')
+  expect(sent).toBe(0)
+  await page.keyboard.press('ArrowDown')
+  await expect(options(page).first()).toBeFocused()
+  await page.keyboard.press('s')
+  await expect(options(page).filter({ hasText: 'Screening' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Moved to Screening')).toBeVisible()
 })
 
 test('typing after adding a department or location starts a new search', async ({
