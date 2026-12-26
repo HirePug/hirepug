@@ -178,6 +178,30 @@ test('a time limit cannot be saved while it is being counted', async ({
   expect(saves).toBe(0)
 })
 
+test('a choice made during a save does not count as saved', async ({
+  page,
+}) => {
+  await openTimeLimit(page, 'Second Thoughts')
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await promise
+    await route.continue()
+  })
+  await saveButton(page).click()
+  await page.getByRole('button', { name: '1 year' }).click()
+  await expect(nobody(page)).toBeVisible()
+  await expect(saveButton(page)).toBeDisabled()
+  resolve()
+  await expect(saveButton(page)).toBeEnabled()
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible()
+  await expect(page.getByText(/^Saved\./)).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '90 days' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+})
+
 test('a time limit cannot be saved when the count fails', async ({ page }) => {
   test.slow()
   await openTimeLimit(page, 'Failed Count')
@@ -210,6 +234,13 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
   await saveButton(page).click()
   await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
   await fail()
+  // Nothing is changed yet, so there is nothing to save.
+  await page.reload()
+  await expect(
+    page.getByText('Could not count who would be deleted tonight.', {
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 15_000 })
   await choose(page, '1')
   await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
   await page.unroute('**/_serverFn/**')

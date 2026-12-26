@@ -73,7 +73,8 @@ function PrivacySettings() {
   const queryClient = useQueryClient()
   const hydrated = useHydrated()
   const [form, setForm] = useState(() => formFor(data.days))
-  const [done, setDone] = useState(false)
+  // The days that were saved, if nothing was changed since.
+  const [done, setDone] = useState<number | null>()
   const [asking, setAsking] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
@@ -109,7 +110,7 @@ function PrivacySettings() {
 
   const put = (changes: Partial<typeof form>) => {
     setForm({ ...form, ...changes })
-    setDone(false)
+    setDone(undefined)
     setFailure(undefined)
   }
 
@@ -119,7 +120,7 @@ function PrivacySettings() {
     try {
       await saveRetention({ data: { days } })
       await queryClient.invalidateQueries(privacySettingsQuery)
-      setDone(true)
+      setDone(days)
     } catch (error) {
       setFailure(errorMessage(error))
     }
@@ -132,7 +133,7 @@ function PrivacySettings() {
       : { text: 'Enter how many days to keep them.' }
     : failed
       ? {
-          text: 'Could not count who would be deleted tonight, so this cannot be saved yet.',
+          text: `Could not count who would be deleted tonight${dirty ? ', so this cannot be saved yet' : ''}.`,
           loud: true,
         }
       : {
@@ -251,16 +252,16 @@ function PrivacySettings() {
           onSave={() => (tonight ? setAsking(true) : store())}
           onDiscard={() => {
             setForm(formFor(data.days))
-            setDone(false)
+            setDone(undefined)
             setFailure(undefined)
           }}
           note={
             failure
               ? { text: failure, loud: true }
-              : done
+              : done === days && !bad
                 ? {
                     text:
-                      data.days !== null
+                      days !== null
                         ? 'Saved. Automatic deletion is on.'
                         : 'Saved. Nothing will be deleted on its own.',
                   }
