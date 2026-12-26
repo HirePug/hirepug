@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import { newTeamMemberSchema } from '#/lib/jobs.ts'
+import { jobRoles, keysOf, newTeamMemberSchema } from '#/lib/jobs.ts'
 import type { JobRole, QuestionInput } from '#/lib/jobs.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -467,47 +467,164 @@ describe('a member who is not on a job', () => {
     await feedback.closeInterview(ada, inB, planned.id, 'canceled')
     expect(emailed()).toEqual(['Bob@example.com', 'Dan@x.com'])
   })
+})
 
-  it('gets no email about its new applications', async () => {
-    const receive = (id: string, title: string, fullName: string) =>
-      receiveApplication(
-        { id: orgId, name: 'acme', slug: 'acme' },
-        { id, title, slug: title },
-        {
-          fullName,
-          email: 'new@example.com',
-          phone: null,
-          linkedinUrl: null,
-          coverLetter: null,
-          source: 'careers_page',
-          consentGivenAt: new Date(),
-          resume: null,
-          answers: [],
-        },
-      )
-    await receive(jobB, 'B', 'Eve')
-    expect(emailed()).not.toContain('Cem@x.com')
-    expect(emailed()).toEqual(
-      expect.arrayContaining(['Ada@x.com', 'Bea@x.com', 'Dan@x.com']),
+describe('emails about new applications', () => {
+  /** Applies as a visitor does. Returns who is emailed. */
+  const receive = async (jobId: string, title: string, fullName: string) => {
+    queueEmail.mockClear()
+    await receiveApplication(
+      { id: orgId, name: 'acme', slug: 'acme' },
+      { id: jobId, title, slug: title },
+      {
+        fullName,
+        email: `${fullName}@example.com`,
+        phone: null,
+        linkedinUrl: null,
+        coverLetter: null,
+        source: 'careers_page',
+        consentGivenAt: new Date(),
+        resume: null,
+        answers: [],
+      },
     )
+    return emailed()
+  }
+  const choose = (
+    { userId }: Viewer,
+    setting: Parameters<typeof emails.saveNotificationSetting>[2],
+  ) => emails.saveNotificationSetting(orgId, userId, setting)
+  const daily = async () => {
     queueEmail.mockClear()
-    await receive(jobA, 'A', 'Fay')
-    expect(emailed()).toContain('Cem@x.com')
-    expect(emailed()).not.toContain('Dan@x.com')
-
-    await emails.saveNotificationSetting(orgId, cem.userId, 'daily')
-    queueEmail.mockClear()
-    await apply(jobB, 'Gus')
     await emails.sendDailyEmails()
-    expect(queueEmail).not.toHaveBeenCalled()
+    return Object.fromEntries(
+      queueEmail.mock.calls.map(([, , { to, text }]) => [to, text]),
+    )
+  }
+
+  it('go to the hiring team only, also not to other owners and admins', async () => {
+    expect(await receive(jobB, 'B', 'Eve')).toEqual([
+      'Dan@x.com',
+      'Eve@example.com',
+    ])
+    expect(await receive(jobA, 'A', 'Fay')).toEqual([
+      'Ada@x.com',
+      'Cem@x.com',
+      'Fay@example.com',
+    ])
+
+    await addToTeam(dan, jobB, bea.userId, 'can_review')
+    expect(await receive(jobB, 'B', 'Gus')).toEqual([
+      'Bea@x.com',
+      'Dan@x.com',
+      'Gus@example.com',
+    ])
+    await removeFromTeam(dan, jobB, bea.userId)
+    expect(await receive(jobB, 'B', 'Hal')).toEqual([
+      'Dan@x.com',
+      'Hal@example.com',
+    ])
+
+    // They still see the job, and can be mentioned and invited.
+    for (const viewer of [ada, bea]) {
+      expect(await read(viewer, jobB, inB)).toMatchObject({
+        job: { title: 'B' },
+        applicants: expect.arrayContaining([
+          expect.objectContaining({ id: inB }),
+        ]),
+      })
+    }
+    queueEmail.mockClear()
+    await feedback.addNote(dan, inB, 'Hi @Bea')
+    expect(emailed()).toEqual(['Bea@x.com'])
+    queueEmail.mockClear()
+    await feedback.saveInterview(dan, inB, undefined, {
+      ...meeting,
+      interviewerIds: [bea.userId],
+    })
+    expect(emailed()).toEqual(['Bea@x.com', 'Bob@example.com'])
+  })
+
+  it.each(keysOf(jobRoles).filter((role) => role !== 'lead'))(
+    'go to someone with the role %s as to the lead',
+    async (role) => {
+      await putOn(jobB, bea, role)
+      expect(await receive(jobB, 'B', 'Eve')).toEqual([
+        'Bea@x.com',
+        'Dan@x.com',
+        'Eve@example.com',
+      ])
+      await choose(bea, 'daily')
+      await choose(dan, 'daily')
+      await apply(jobB, 'Gus')
+      const sent = await daily()
+      expect(Object.keys(sent).sort()).toEqual(['Bea@x.com', 'Dan@x.com'])
+      expect(sent['Bea@x.com']).toBe(sent['Dan@x.com'])
+    },
+  )
+
+  it('come at once only to those who chose that', async () => {
+    await choose(ada, 'daily')
+    await choose(cem, 'off')
+    expect(await receive(jobA, 'A', 'Eve')).toEqual(['Eve@example.com'])
+    await apply(jobA, 'Fay')
+    expect(Object.keys(await daily())).toEqual(['Ada@x.com'])
+  })
+
+  it('list once a day only the jobs someone is on', async () => {
+    for (const viewer of [ada, bea, cem]) await choose(viewer, 'daily')
+    await apply(jobB, 'Gus')
+    expect(await daily()).toEqual({})
+
     // Being on the job from now on does not bring what came before.
     await putOn(jobB, cem, 'can_review')
     await apply(jobA, 'Hal')
-    await emails.sendDailyEmails()
-    const [, , message] = queueEmail.mock.calls[0]!
-    expect(emailed()).toEqual(['Cem@x.com'])
-    expect(message.text).toContain('Hal')
-    expect(message.text).not.toContain('Gus')
+    const sent = await daily()
+    expect(Object.keys(sent).sort()).toEqual(['Ada@x.com', 'Cem@x.com'])
+    for (const text of Object.values(sent)) {
+      expect(text).toContain('Hal')
+      expect(text).not.toContain('Gus')
+    }
+
+    // Who is on the job when the email goes out counts.
+    await apply(jobB, 'Ivy')
+    await putOn(jobB, bea, 'can_review')
+    await removeFromTeam(dan, jobB, cem.userId)
+    expect(await daily()).toEqual({
+      'Bea@x.com': expect.stringContaining('Ivy'),
+    })
+  })
+
+  it('go out early only for the jobs someone is on', async () => {
+    await choose(ada, 'daily')
+    await choose(bea, 'daily')
+    await apply(jobA, 'Hal')
+    await apply(jobB, 'Gus')
+    await choose(ada, 'immediate')
+    await choose(bea, 'immediate')
+    expect(emailed()).toEqual(['Ada@x.com'])
+    const [, , { text }] = queueEmail.mock.calls[0]!
+    expect(text).toContain('Hal')
+    expect(text).not.toContain('Gus')
+  })
+
+  it('do not go to someone of another company', async () => {
+    const other = await createOrg('other')
+    const spy = await join('Spy', 'owner', other)
+    await putOn(jobB, spy, 'full_access')
+    for (const organizationId of [orgId, other]) {
+      await getDb()
+        .update(jobMember)
+        .set({ organizationId })
+        .where(eq(jobMember.userId, spy.userId))
+      await emails.saveNotificationSetting(other, spy.userId, 'immediate')
+      expect(await receive(jobB, 'B', organizationId)).toEqual(
+        ['Dan@x.com', `${organizationId}@example.com`].sort(),
+      )
+      await emails.saveNotificationSetting(other, spy.userId, 'daily')
+      await apply(jobB, `Gus ${organizationId}`)
+      expect(await daily()).toEqual({})
+    }
   })
 })
 
