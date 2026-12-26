@@ -204,9 +204,12 @@ export function useManagedChoice({
   // Someone removed it. It stays chosen, so that nothing is saved without it by
   // accident.
   const gone = items && chosen && !current
+  const missing = items ? undefined : failed || `Loading the ${noun}s…`
   return {
     chosen: current ?? chosen,
     gone,
+    /** Why the list is not there. */
+    missing,
     /** `from` is for a list that is newer than `items`. */
     choose: (id: string, from = items) =>
       setChosen(from?.find((item) => item.id === id)),
@@ -218,7 +221,7 @@ export function useManagedChoice({
         hint
       ) : (
         <>
-          Loading the {noun}s… {hint}
+          {missing} {hint}
         </>
       ),
   }
@@ -237,7 +240,7 @@ export function ManagedSelectField({
   FieldProps & {
     none: string
   }) {
-  const { chosen, gone, choose, ...messages } = useManagedChoice({
+  const { chosen, gone, missing, choose, ...messages } = useManagedChoice({
     items,
     noun,
     failed,

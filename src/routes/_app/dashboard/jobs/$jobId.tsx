@@ -51,6 +51,7 @@ function JobLayout() {
   }
   // The id, because this page stays mounted when going from job to job.
   const [sharing, setSharing] = useState<string>()
+  const moreButton = useRef<HTMLButtonElement>(null)
   const viewLink = useRef<HTMLAnchorElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const [adding, setAdding] = useState(false)
@@ -116,7 +117,7 @@ function JobLayout() {
           <div className="flex flex-wrap gap-3">
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline">
+                <Button ref={moreButton} variant="outline">
                   More
                   <ChevronDownIcon />
                 </Button>
@@ -250,6 +251,7 @@ function JobLayout() {
         status={job.status}
         visibility={job.visibility}
         action={statusAction}
+        returnFocus={moreButton}
         onClose={() => setAsking(false)}
       />
       <ShareJobDialog

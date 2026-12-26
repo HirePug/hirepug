@@ -1,11 +1,12 @@
 import { Popover } from 'radix-ui'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type {
   ComponentProps,
   KeyboardEvent,
   InputEvent as ReactInputEvent,
   ReactNode,
 } from 'react'
+import { useClickBeside } from '#/components/click-beside.ts'
 import { Input } from '#/components/ui/input.tsx'
 import { Textarea } from '#/components/ui/textarea.tsx'
 import { matchingPlaceholders } from '#/lib/email-templates.ts'
@@ -64,6 +65,8 @@ function PlaceholderPicker({
   children: (aria: FieldAria) => ReactNode
 }) {
   const listId = useId()
+  const area = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   // What is being typed: from the "[" at `start` up to the cursor.
   const [typing, setTyping] = useState<{
     field: TextField
@@ -79,6 +82,12 @@ function PlaceholderPicker({
     []
   const open = matches.length > 0
   const close = () => setTyping(undefined)
+  useClickBeside({
+    open,
+    isInside: (target) =>
+      [area, list].some(({ current }) => current?.contains(target)),
+    onClose: close,
+  })
   const optionId = (index: number) => `${listId}-${index}`
   const highlight = (index: number) => {
     setActive(index)
@@ -142,6 +151,7 @@ function PlaceholderPicker({
   return (
     <Popover.Root open={open} onOpenChange={close}>
       <div
+        ref={area}
         className="relative grid"
         onInput={onInput}
         onKeyDown={onKeyDown}
@@ -186,6 +196,7 @@ function PlaceholderPicker({
       </div>
       <Popover.Portal>
         <Popover.Content
+          ref={list}
           role="listbox"
           id={listId}
           aria-label="Details to add to the email"
@@ -203,7 +214,7 @@ function PlaceholderPicker({
               id={optionId(index)}
               role="option"
               aria-selected={index === active}
-              className="flex min-h-11 cursor-default items-center rounded-[10px] px-3 text-base font-medium select-none aria-selected:bg-accent aria-selected:text-accent-foreground"
+              className="flex min-h-11 cursor-default items-center rounded-[10px] px-3 text-base font-medium select-none aria-selected:bg-accent aria-selected:outline-marked aria-selected:text-accent-foreground"
               onMouseMove={() => setActive(index)}
               onClick={() => choose(name)}
             >

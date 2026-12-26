@@ -58,7 +58,7 @@ export function ManagedChoiceField({
   const [news, setNews] = useState('')
   // Counts the choices: one made while another is added wins.
   const choices = useRef(0)
-  const { chosen, choose, ...messages } = useManagedChoice({
+  const { chosen, missing, choose, ...messages } = useManagedChoice({
     items,
     saved,
     noun,
@@ -111,6 +111,7 @@ export function ManagedChoiceField({
             {...props}
             ref={ref}
             items={items}
+            missing={missing}
             noun={noun}
             none={`No ${noun}`}
             chosen={chosen}

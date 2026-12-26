@@ -274,7 +274,7 @@ function CardItem({
               )}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuSeparator className="mx-0 mt-1.5 mb-0 bg-sidebar-border" />
+          <DropdownMenuSeparator className="mx-0 my-1.5 bg-sidebar-border" />
           <DropdownMenuItem
             variant="destructive"
             className="font-semibold"

@@ -2,6 +2,7 @@ import { Check, ChevronDown } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent } from 'react'
+import { useClickBeside } from '#/components/click-beside.ts'
 import { PlusIcon } from '#/components/icons.tsx'
 import { Input } from '#/components/ui/input.tsx'
 
@@ -17,6 +18,7 @@ const ADD = 'add'
 export function SearchSelect({
   name: fieldName,
   items,
+  missing,
   noun,
   none,
   chosen = { id: '', name: none },
@@ -30,6 +32,8 @@ export function SearchSelect({
   name: string
   /** Undefined until the list is there. */
   items?: Item[]
+  /** Says why the list is not there. */
+  missing?: string
   /** What one of them is called, such as "reason". */
   noun: string
   none: string
@@ -64,11 +68,13 @@ export function SearchSelect({
     matches.push({ id: ADD, name: `Add "${name}"` })
   }
   // The list can change while it is open.
-  const active = matches.find((item) => item.id === activeId) ?? matches[0]
+  // Without a search, nothing is marked when the choice is not in it: Enter would
+  // replace what nobody can see.
+  const active =
+    matches.find((item) => item.id === activeId) ??
+    (search ? matches[0] : undefined)
   const expanded = open && matches.length > 0
-  const noMatch = items
-    ? `No ${noun}s match "${name}"`
-    : `The ${noun}s are not loaded.`
+  const noMatch = missing ?? `No ${noun}s match "${name}"`
 
   const optionId = (id: string) => `${listId}-${id}`
   const scrollTo = (id = '') =>
@@ -88,11 +94,18 @@ export function SearchSelect({
     close()
   }
 
+  useClickBeside({
+    open,
+    isInside: (target) =>
+      [anchor, list].some(({ current }) => current?.contains(target)),
+    onClose: close,
+  })
+
   // Other matches start at the top again.
   useEffect(() => {
     list.current?.scrollTo(0, 0)
   }, [search])
-  // The name is there again, and typing replaces it.
+  // The name is there again, or a new one, and typing replaces it.
   useEffect(() => {
     const field = document.activeElement
     if (
@@ -101,7 +114,7 @@ export function SearchSelect({
       anchor.current?.contains(field)
     )
       field.select()
-  }, [open])
+  }, [open, chosen.name])
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.nativeEvent.isComposing) return
@@ -109,12 +122,13 @@ export function SearchSelect({
       // Never submits the form, also not right after choosing.
       if (!open) show()
       else if (active) choose(active.id)
+      else if (!search) close()
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!open) show()
-      else if (active) {
-        const step = event.key === 'ArrowDown' ? 1 : matches.length - 1
-        const { id } =
-          matches[(matches.indexOf(active) + step) % matches.length]!
+      else if (matches.length > 0) {
+        const down = event.key === 'ArrowDown'
+        const from = active ? matches.indexOf(active) : down ? -1 : 0
+        const { id } = matches.at((from + (down ? 1 : -1)) % matches.length)!
         setActiveId(id)
         scrollTo(id)
       }
@@ -147,16 +161,18 @@ export function SearchSelect({
             }}
             onFocus={(event) => event.target.select()}
             onMouseDown={(event) => {
-              if (open) return
+              if (search) return
               // Otherwise the browser puts the cursor there after the click,
               // and typing adds to the name instead of replacing it.
               event.preventDefault()
               event.currentTarget.focus()
             }}
             onClick={(event) => {
-              if (open) return
+              // Only moves the cursor in what is typed.
+              if (search) return
               event.currentTarget.select()
-              show()
+              if (open) close()
+              else show()
             }}
             onKeyDown={onKeyDown}
             onBlur={close}
@@ -182,7 +198,8 @@ export function SearchSelect({
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 max-h-[min(20rem,var(--radix-popover-content-available-height,20rem))] w-(--radix-popover-trigger-width) overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+          // Rounded to end halfway a row, which shows that there is more.
+          className="z-50 max-h-[calc(round(down,min(21.0625rem,var(--radix-popover-content-available-height,21.0625rem))-1.8125rem,2.75rem)+1.8125rem)] w-(--radix-popover-trigger-width) overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
           // The focus stays in the field, so typing goes on there.
           onOpenAutoFocus={(event) => {
             event.preventDefault()
@@ -212,7 +229,7 @@ export function SearchSelect({
                 role="option"
                 aria-selected={item.id === chosen.id}
                 data-active={item === active || undefined}
-                className="flex min-h-11 cursor-default items-center justify-between gap-2 rounded-[10px] px-3 py-1.5 text-base select-none data-active:bg-accent data-active:text-accent-foreground"
+                className="flex min-h-11 cursor-default items-center justify-between gap-2 rounded-[10px] px-3 py-1.5 text-base select-none data-active:bg-accent data-active:outline-marked data-active:text-accent-foreground"
                 onMouseMove={() => setActiveId(item.id)}
                 onClick={() => choose(item.id)}
               >
