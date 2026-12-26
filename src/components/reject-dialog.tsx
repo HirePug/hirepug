@@ -90,6 +90,15 @@ export function RejectDialog({
             ref={title}
             tabIndex={-1}
             className="pr-8 wrap-anywhere outline-none"
+            // From here, the browser would leave the dialog, which it cannot.
+            onKeyDown={(event) => {
+              if (event.key !== 'Tab' || !event.shiftKey) return
+              event.preventDefault()
+              const buttons = event.currentTarget
+                .closest('[role=dialog]')
+                ?.querySelectorAll('button')
+              buttons?.[buttons.length - 1]?.focus()
+            }}
           >
             {writing ? `Write to ${who}` : `Reject ${who}?`}
           </DialogTitle>
@@ -178,7 +187,7 @@ function ReasonField({
   const { data: viewer } = useQuery(viewerQuery)
   const { data, isError } = useQuery(rejectionReasonsQuery)
   const items = data?.filter((reason) => !reason.archived)
-  const { chosen, choose, ...messages } = useManagedChoice({
+  const { chosen, missing, choose, ...messages } = useManagedChoice({
     items,
     noun: 'reason',
     failed:
@@ -195,6 +204,7 @@ function ReasonField({
             {...props}
             ref={ref}
             items={items}
+            missing={missing}
             noun="reason"
             none="No reason"
             chosen={chosen}

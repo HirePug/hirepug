@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addCandidate,
   chooseReason,
@@ -89,9 +89,16 @@ test('a reason is found by typing, and typing alone chooses nothing', async ({
   // Moving the cursor keeps the search.
   await reason.click()
   await expect(reason).toHaveValue('xyz')
+  await expect(none.last()).toBeVisible()
   await details(page).click()
   await expect(none).toHaveCount(0)
   await expect(reason).toHaveValue('Missing skills')
+  // Without a search, a second click on the field closes the list.
+  await reason.click()
+  await expect(options(page)).toHaveCount(8)
+  await reason.click()
+  await expect(options(page)).toHaveCount(0)
+  await expect(reason).toBeFocused()
 
   await button(page, 'Reject').click()
   await expect(
@@ -187,10 +194,26 @@ test('the email is written in a second step', async ({ page }) => {
   await expect(page.getByText('Write a message.')).toBeVisible()
   await expect(field(page, 'Subject')).toBeFocused()
   await field(page, 'Subject').fill('About bread')
+  // The first click beside the list of placeholders only closes it.
+  await field(page, 'Message').fill('')
+  await field(page, 'Message').pressSequentially('Sorry, [')
+  await expect(options(page)).toHaveCount(4)
+  await button(page, 'Reject and send').click({ force: true })
+  await expect(options(page)).toHaveCount(0)
+  await expect(field(page, 'Message')).toBeFocused()
+  await expect(field(page, 'Message')).toHaveValue('Sorry, [')
+  await expectNothingHappened(email)
   await field(page, 'Message').fill('Sorry, [first name]')
 
   await button(page, 'Back').click()
   await expect(title(page, 'Reject Rosa Rye?')).toBeFocused()
+  const goesRound = async (first: Locator) => {
+    await page.keyboard.press('Shift+Tab')
+    await expect(button(page, 'Close')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(first).toBeFocused()
+  }
+  await goesRound(reasonField(page))
   await expect(reasonField(page)).toHaveValue('Missing skills')
   await expect(details(page)).toHaveValue('No sourdough')
   await expect(sendEmail(page)).toBeChecked()
@@ -199,6 +222,7 @@ test('the email is written in a second step', async ({ page }) => {
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
   await expect(title(page, 'Write to Rosa Rye')).toBeFocused()
+  await goesRound(field(page, 'Subject'))
   await expect(field(page, 'Subject')).toHaveValue('About bread')
   await expect(field(page, 'Message')).toHaveValue('Sorry, [first name]')
   await expectNothingHappened(email)
@@ -310,6 +334,128 @@ test('several people are rejected with a reason and their own email', async ({
     expect(await recordedEmails(email)).toMatchObject([
       { body: `Sorry, ${name}` },
     ])
+  }
+})
+
+/** Changes the answer with the reasons, the only one with "inUse". */
+const onReasons = (page: Page, answer: (route: Route) => Promise<void>) =>
+  page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') return route.continue()
+    const response = await route.fetch()
+    if ((await response.text()).includes('inUse')) await answer(route)
+    else await route.fulfill({ response })
+  })
+
+/** Rejects with an email and no reason, from the open dialog. */
+async function rejectWithEmail(page: Page, email: string) {
+  await sendEmail(page).check()
+  await button(page, 'Next: write email').click()
+  await button(page, 'Reject and send').click()
+  await expect(page.getByText('Olga Owner rejected Rosa Rye')).toBeVisible()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await rejections(email)).toEqual([
+    { status: 'rejected', details: null },
+  ])
+  expect(await recordedEmails(email)).toHaveLength(1)
+}
+
+test('a search says why the reasons are not there, and rejecting still works', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Lost Reasons')
+  await createDraft(page, 'Baker', 'Bread')
+  const email = await addCandidate(page, 'Rosa Rye')
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await onReasons(page, async (route) => {
+    await held
+    await route.abort()
+  })
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  const status = dialog(page).getByRole('status')
+  await reasonField(page).fill('xyz')
+  await expect(status).toHaveText('Loading the reasons…')
+  await expect(page.getByText('Loading the reasons…').last()).toBeVisible()
+  release()
+  await expect(status).toHaveText(
+    'The reasons could not be loaded. You can still reject without one.',
+    { timeout: 20_000 },
+  )
+  await expect(page.getByText(/^No reasons match/)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await rejectWithEmail(page, email)
+})
+
+test('rejecting with an email works without any reasons', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'No Reasons')
+  await createDraft(page, 'Baker', 'Bread')
+  const email = await addCandidate(page, 'Rosa Rye')
+  await queryDatabase(
+    'open',
+    // Otherwise it gets the standard reasons.
+    'update organization set rejection_reasons_added = true where name = $1',
+    ['No Reasons'],
+  )
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await reasonField(page).click()
+  await expect(options(page)).toHaveText(['No reason'])
+  await page.keyboard.press('Escape')
+  await rejectWithEmail(page, email)
+})
+
+test('the dialog closes once the rejection is saved', async ({ page }) => {
+  const email = await openDialog(page, 'Slow Pages')
+  await sendEmail(page).check()
+  await button(page, 'Next: write email').click()
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') await held
+    await route.continue()
+  })
+  await button(page, 'Reject and send').click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await rejections(email)).toEqual([
+    { status: 'rejected', details: null },
+  ])
+  // The page still has the old data.
+  await expect(
+    page.getByRole('button', { name: 'Mark withdrawn' }),
+  ).toBeDisabled()
+  const done = page.locator('[data-sonner-toast]', { hasText: 'Rejected' })
+  await expect(done).toHaveCount(0)
+  release()
+  await expect(done).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Re-qualify' })).toBeVisible()
+})
+
+/** The list ends about halfway a row, so that people see there is more. */
+async function expectCutRow(page: Page) {
+  await reasonField(page).click()
+  await expect(options(page)).toHaveCount(8)
+  const cut = await page.getByRole('listbox').evaluate((list) => {
+    const { bottom } = list.getBoundingClientRect()
+    return [...list.children]
+      .map((row) => row.getBoundingClientRect())
+      .filter((row) => row.top < bottom && row.bottom > bottom)
+      .map((row) => (bottom - row.top) / row.height)
+  })
+  expect(cut).toHaveLength(1)
+  expect(cut[0]).toBeGreaterThan(0.3)
+  expect(cut[0]).toBeLessThan(0.7)
+  await page.keyboard.press('Escape')
+}
+
+test('the list of reasons shows that there is more', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openDialog(page, 'Half Rows')
+  for (const [width, height] of [
+    [1280, 800],
+    [375, 667],
+    [375, 560],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await expectCutRow(page)
   }
 })
 

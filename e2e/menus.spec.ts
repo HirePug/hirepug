@@ -1,0 +1,340 @@
+import AxeBuilder from '@axe-core/playwright'
+import type { Locator, Page } from '@playwright/test'
+import {
+  addCandidate,
+  createBoard,
+  createDraft,
+  departmentField,
+  expect,
+  locationField,
+  openTab,
+  publishDraft,
+  reasonField,
+  recordedEmails,
+  setStatus,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const menu = (page: Page) => page.getByRole('menu')
+const options = (page: Page) => page.getByRole('listbox').getByRole('option')
+const cardMenu = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Move ${name} to another stage` })
+const button = (page: Page, name: string) =>
+  // A select hides the rest of the page from screen readers.
+  page.getByRole('button', { name, exact: true, includeHidden: true })
+
+/** Clicks where something is, whatever is in front of it. */
+async function clickAt(page: Page, target: Locator, touch = false) {
+  const box = (await target.boundingBox())!
+  const at = [box.x + 8, box.y + box.height / 2] as const
+  if (touch) await page.touchscreen.tap(...at)
+  else await page.mouse.click(...at)
+}
+
+/** Opens a menu, once React is ready. */
+const open = (page: Page, trigger: Locator) =>
+  expect(async () => {
+    await trigger.click()
+    await expect(menu(page)).toBeVisible({ timeout: 1000 })
+  }).toPass()
+
+const axeProblems = async (page: Page, ...without: string[]) =>
+  (
+    await new AxeBuilder({ page })
+      .disableRules(without)
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+  ).violations.map(({ id, nodes }) => [id, nodes.map((node) => node.html)])
+
+/** The line around each item that has one, such as "Offer rgb(29, 91, 208)". */
+const marked = (items: Locator) =>
+  items.evaluateAll((all) =>
+    all
+      .map((item) => ({ item, style: getComputedStyle(item) }))
+      .filter(({ style }) => style.outlineStyle !== 'none')
+      .map(
+        ({ item, style }) =>
+          `${item.textContent} ${style.outlineWidth} ${style.outlineColor}`,
+      ),
+  )
+const blue = '2px rgb(29, 91, 208)'
+const red = '2px rgb(168, 56, 15)'
+
+for (const touch of [false, true]) {
+  test.describe(touch ? 'on a phone' : 'on a computer', () => {
+    if (touch) {
+      test.use({ viewport: { width: 375, height: 667 }, hasTouch: true })
+    }
+
+    test('a click beside the menu of a card opens no other card', async ({
+      page,
+    }) => {
+      await signUpWithCompany(page, 'Olga Owner', `Beside ${touch}`)
+      const board = await createBoard(page, 'Baker', {
+        // Wanda is below the menu of Rosa.
+        Applied: ['Rosa Rye', ...'BCDEFG', 'Wanda Wheat'],
+      })
+      const other = page.getByRole('link', { name: 'Wanda Wheat' })
+      await cardMenu(page, 'Rosa Rye').evaluate((element) =>
+        element.scrollIntoView(),
+      )
+      await open(page, cardMenu(page, 'Rosa Rye'))
+      // Another card's own menu does not open either.
+      for (const beside of [cardMenu(page, 'Wanda Wheat'), other]) {
+        if ((await menu(page).count()) === 0) {
+          await open(page, cardMenu(page, 'Rosa Rye'))
+        }
+        await clickAt(page, beside, touch)
+        await expect(menu(page)).toHaveCount(0)
+        await expect(cardMenu(page, 'Rosa Rye')).toBeFocused()
+        expect(new URL(page.url()).pathname).toBe(board)
+      }
+      await clickAt(page, other, touch)
+      await expect(
+        page.getByRole('heading', { name: 'Wanda Wheat' }),
+      ).toBeVisible()
+    })
+  })
+}
+
+test('the first click beside a button menu only closes it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Beside Buttons')
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Rosa Rye', 'Wanda Wheat'],
+  })
+  const more = button(page, 'More')
+  await open(page, more)
+  await clickAt(page, button(page, 'Publish job'))
+  await expect(menu(page)).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await expect(page.getByText('Draft', { exact: true })).toBeVisible()
+  // Its own button closes it too.
+  await open(page, more)
+  await clickAt(page, more)
+  await expect(menu(page)).toHaveCount(0)
+  // A key works right after a press that is no click.
+  await open(page, more)
+  const publish = (await button(page, 'Publish job').boundingBox())!
+  await page.mouse.move(publish.x + 9, publish.y + 9)
+  await page.mouse.down()
+  await expect(menu(page)).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(menu(page)).toBeVisible()
+  await page.mouse.up()
+  await expect(menu(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // The stage of a person, a select.
+  await page.getByRole('link', { name: 'Wanda Wheat' }).click()
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  await stage.click()
+  await expect(options(page).first()).toBeFocused()
+  // Radix listens for clicks a moment after it opens.
+  await expect(async () => {
+    await clickAt(page, button(page, 'Mark withdrawn'))
+    await expect(options(page)).toHaveCount(0, { timeout: 500 })
+  }).toPass()
+  await expect(stage).toBeFocused()
+  await expect(button(page, 'Mark withdrawn')).toBeEnabled()
+  // Someone can go on writing after closing "Mention".
+  await openTab(page, 'Notes')
+  await open(page, button(page, 'Mention'))
+  await clickAt(page, button(page, 'Mark withdrawn'))
+  await expect(menu(page)).toHaveCount(0)
+  await expect(page.getByLabel('Add a note')).toBeFocused()
+  await expect(button(page, 'Mark withdrawn')).toBeEnabled()
+
+  await setStatus(board, 'Rosa Rye', 'rejected')
+  await page.goto(`${board}?view=table&tab=rejected`)
+  await page.getByRole('link', { name: 'Rosa Rye' }).click()
+  await open(page, button(page, 'Add reason'))
+  await clickAt(page, button(page, 'Re-qualify'))
+  await expect(menu(page)).toHaveCount(0)
+  await expect(button(page, 'Add reason')).toBeFocused()
+  await expect(button(page, 'Re-qualify')).toBeVisible()
+
+  await page.setViewportSize({ width: 800, height: 900 })
+  await page.goto('/settings/departments')
+  const settings = page.getByRole('button', { name: /, settings menu$/ })
+  await open(page, settings)
+  await clickAt(page, button(page, 'Add department'))
+  await expect(menu(page)).toHaveCount(0)
+  await expect(settings).toBeFocused()
+  await expect(page.getByLabel('Name of the new department')).toHaveCount(0)
+})
+
+test('a click beside a list in a dialog or a form only closes the list', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Beside Lists')
+  await createDraft(page, 'Baker', 'Bread')
+  const details = page.url()
+  const save = button(page, 'Save changes')
+  await page.getByLabel('Job title').fill('Head baker')
+  await departmentField(page).fill('Kit')
+  await expect(options(page)).toHaveCount(1)
+  await clickAt(page, save)
+  await expect(options(page)).toHaveCount(0)
+  await expect(departmentField(page)).toBeFocused()
+  await expect(departmentField(page)).toHaveValue('No department')
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible()
+  await clickAt(page, save)
+  await expect(page.getByText('Changes saved')).toBeVisible()
+  expect(page.url()).toBe(details)
+
+  const email = await addCandidate(page, 'Rosa Rye')
+  const dialog = page.getByRole('dialog')
+  await button(page, 'Reject…').click()
+  await page.getByLabel('Details (optional)').fill('No sourdough')
+  const beside = [
+    button(page, 'Reject'),
+    // Outside the dialog.
+    page.locator('html'),
+  ]
+  for (const target of beside) {
+    await reasonField(page).click()
+    await expect(options(page)).toHaveCount(8)
+    await clickAt(page, target)
+    await expect(options(page)).toHaveCount(0)
+    await expect(reasonField(page)).toBeFocused()
+    await expect(page.getByLabel('Details (optional)')).toHaveValue(
+      'No sourdough',
+    )
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  await button(page, 'Send email').click()
+  const message = page.getByRole('textbox', { name: 'Message' })
+  const send = dialog.getByRole('button', { name: 'Send email' })
+  await page.getByRole('textbox', { name: 'Subject' }).fill('Hello')
+  await message.fill('A long line of text. '.repeat(90))
+  for (const target of [send, page.locator('html')]) {
+    await message.pressSequentially('[')
+    await expect(options(page)).toHaveCount(4)
+    // A long message still scrolls.
+    const top = await dialog.evaluate((element) => element.scrollTop)
+    expect(top).toBeGreaterThan(0)
+    const { x, y } = (await dialog.boundingBox())!
+    await page.mouse.move(x + 40, y + 40)
+    await page.mouse.wheel(0, -40)
+    await expect
+      .poll(() => dialog.evaluate((element) => element.scrollTop))
+      .toBeLessThan(top)
+    await clickAt(page, target)
+    await expect(options(page)).toHaveCount(0)
+    await expect(message).toBeFocused()
+    await expect(message).toHaveValue(/\[$/)
+  }
+  await message.fill('Bye')
+  expect(await recordedEmails(email)).toEqual([])
+  await clickAt(page, send)
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(() => recordedEmails(email))
+    .toMatchObject([{ subject: 'Hello', body: 'Bye' }])
+})
+
+test('one item in a menu is clearly marked', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Clear Marks')
+  await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  const items = page.getByRole('menuitem')
+  await open(page, cardMenu(page, 'Rosa Rye'))
+  await page.keyboard.press('ArrowDown')
+  // It is also the next stage.
+  expect(await marked(items)).toEqual([`ScreeningNext ${blue}`])
+  await items.filter({ hasText: 'Offer' }).hover()
+  expect(await marked(items)).toEqual([`Offer ${blue}`])
+  await page.keyboard.press('End')
+  expect(await marked(items)).toEqual([`Reject ${red}`])
+  expect(await axeProblems(page)).toEqual([])
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('link', { name: 'Rosa Rye' }).click()
+  await page.getByRole('combobox', { name: 'Stage' }).click()
+  expect(await marked(options(page))).toEqual([`Applied ${blue}`])
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(() => marked(options(page))).toEqual([`Screening ${blue}`])
+  // Radix hides the page behind a select, but keeps the focus in the select.
+  expect(await axeProblems(page, 'aria-hidden-focus')).toEqual([])
+  await page.keyboard.press('Escape')
+
+  await button(page, 'Reject…').click()
+  await reasonField(page).click()
+  await page.keyboard.press('ArrowDown')
+  expect(await marked(options(page))).toEqual([`Not enough experience ${blue}`])
+  expect(await axeProblems(page)).toEqual([])
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+
+  await button(page, 'Send email').click()
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
+  await expect(options(page)).toHaveCount(4)
+  expect(await marked(options(page))).toEqual([`First name ${blue}`])
+  expect(await axeProblems(page)).toEqual([])
+})
+
+test('typing after adding a department or location starts a new search', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'New Names')
+  await createDraft(page, 'Cook', 'Food')
+  for (const [field, name] of [
+    [departmentField(page), 'Kitchen'],
+    [locationField(page), 'Rome'],
+  ] as const) {
+    await field.focus()
+    await page.keyboard.type(name)
+    await expect(options(page)).toHaveText([`Add "${name}"`])
+    await page.keyboard.press('Enter')
+    await expect(field).toHaveValue(name)
+    await page.keyboard.type('Sup')
+    await expect(field).toHaveValue('Sup')
+    await expect(options(page)).toHaveText(['Add "Sup"'])
+    await page.keyboard.press('Escape')
+    await expect(field).toHaveValue(name)
+  }
+
+  // Not when someone goes on before it is added.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await held
+    await route.continue()
+  })
+  const title = page.getByLabel('Job title')
+  await departmentField(page).fill('Bar')
+  await page.keyboard.press('Enter')
+  await title.focus()
+  await page.keyboard.press('End')
+  release()
+  await expect(departmentField(page)).toHaveValue('Bar')
+  await page.keyboard.type('s')
+  await expect(title).toHaveValue('Cooks')
+})
+
+test('the focus goes back after not closing a job', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Second Thoughts')
+  await createBoard(page, 'Baker', { Offer: ['Rosa Rye'] })
+  await publishDraft(page)
+  await open(page, cardMenu(page, 'Rosa Rye'))
+  await page.getByRole('menuitem', { name: 'Hired' }).click()
+  const close = page.getByRole('main').getByRole('button', {
+    name: 'Close job',
+    exact: true,
+  })
+  const dialog = page.getByRole('alertdialog')
+  await close.click()
+  await dialog.getByRole('button', { name: 'Keep it open' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(close).toBeFocused()
+})

@@ -125,9 +125,17 @@ function Header({ application }: { application: ApplicationDetails }) {
   const at = stages.findIndex((stage) => stage.id === stageId)
   const current = stages[at]
 
-  const change = async (what: ApplicationChange, done: string) => {
+  const change = async (
+    what: ApplicationChange,
+    done: string,
+    /** Runs before the page has reloaded. */
+    onSaved?: () => void,
+  ) => {
     setBusy(true)
-    const worked = await run(() => changeApplication(id, what), done)
+    const worked = await run(async () => {
+      await changeApplication(id, what)
+      onSaved?.()
+    }, done)
     setBusy(false)
     return worked
   }
@@ -281,7 +289,9 @@ function Header({ application }: { application: ApplicationDetails }) {
       {rejecting && (
         <RejectDialog
           who={candidate.fullName}
-          onReject={(what) => change(what, 'Rejected')}
+          onReject={(what) =>
+            change(what, 'Rejected', () => setRejecting(false))
+          }
           onClose={() => setRejecting(false)}
         />
       )}

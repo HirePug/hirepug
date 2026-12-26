@@ -146,6 +146,13 @@
   }
 }
 
+/* The item in a menu that Enter or a click would choose. Inside its edge, or a
+   list that scrolls cuts it off. */
+@utility outline-marked {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 /* Job descriptions, in the editor and on the public page. */
 @layer components {
   .rich-text {

@@ -236,9 +236,19 @@ test('a department that is archived or deleted meanwhile is asked again', async 
   await expect(field).toHaveAccessibleDescription('')
   await chooseLocation(page, 'Outside')
   await saved(page)
-  await field.click()
+  // Enter chooses nothing when nothing is marked.
+  await field.focus()
+  await page.keyboard.press('Enter')
   await expect(options(page)).toHaveText(['No department'])
-  await options(page).click()
+  await expect(field).not.toHaveAttribute('aria-activedescendant')
+  await page.keyboard.press('Enter')
+  await expect(options(page)).toHaveCount(0)
+  await expect(field).toHaveValue('Terrace')
+  await expect(save(page)).toBeDisabled()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowDown')
+  await expect(field).toHaveAttribute('aria-activedescendant')
+  await page.keyboard.press('Enter')
   await expect(field).toHaveValue('No department')
   await field.click()
   await expect(options(page)).toHaveText(['No department'])
@@ -269,9 +279,19 @@ test('a job can be saved when the departments cannot be loaded', async ({
     { timeout: 20_000 },
   )
   await field.fill('Bar')
+  // In the list too.
   await expect(
-    page.getByText('The departments are not loaded.').last(),
-  ).toBeVisible()
+    page.getByText(
+      'The departments could not be loaded. You can still save the job.',
+    ),
+  ).toHaveCount(3)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Enter')
+  await expect(options(page)).toHaveText(['No department'])
+  await page.keyboard.press('Enter')
+  await expect(options(page)).toHaveCount(0)
+  await expect(field).toHaveValue('Kitchen')
+  await expect(save(page)).toBeDisabled()
   await page.getByLabel('Job title').fill('Chef')
   await saved(page)
   await expect(page.getByRole('heading', { name: 'Chef' })).toBeVisible()
