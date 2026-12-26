@@ -246,6 +246,11 @@ test('Can create edits and publishes the post, without candidates', async ({
   }
   await expect(tabLinks(mia)).toHaveText(['Details', 'Application form'])
   await expect(header(mia, 'Add candidate')).toHaveCount(0)
+  // A preview is for everyone on the job, whatever their role.
+  const preview = await mia
+    .getByRole('link', { name: 'Preview job post' })
+    .getAttribute('href')
+  expect((await mia.request.get(preview!)).status()).toBe(200)
   await mia.getByLabel('Job title').fill('Chef')
   await mia.getByRole('button', { name: 'Save changes' }).click()
   await expect(mia.getByText('Changes saved')).toBeVisible()
