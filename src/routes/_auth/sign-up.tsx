@@ -7,6 +7,7 @@ import {
   GoogleButton,
   authLink,
   goTo,
+  googleErrors,
 } from '#/components/auth-page.tsx'
 import {
   Field,
@@ -24,7 +25,11 @@ import {
 import { cloudSignUpSchema, signUpSchema, termsMessage } from '#/lib/schemas.ts'
 
 export const Route = createFileRoute('/_auth/sign-up')({
-  validateSearch: z.object({ invite: z.uuid().optional().catch(undefined) }),
+  validateSearch: z.object({
+    invite: z.uuid().optional().catch(undefined),
+    // Set by Better Auth when Google sign-up fails.
+    error: z.string().optional().catch(undefined),
+  }),
   beforeLoad: async ({ context }) => {
     if (await context.queryClient.ensureQueryData(viewerQuery)) {
       throw redirect({ to: '/dashboard' })
@@ -44,6 +49,7 @@ export const Route = createFileRoute('/_auth/sign-up')({
 
 function SignUp() {
   const { config, invitation } = Route.useLoaderData()
+  const search = Route.useSearch()
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
   const terms = useRef<HTMLInputElement>(null)
@@ -166,6 +172,14 @@ function SignUp() {
         {config.google && (
           <GoogleButton
             callbackURL={next}
+            errorCallbackURL={
+              search.invite ? `/sign-up?invite=${search.invite}` : '/sign-up'
+            }
+            error={
+              search.error &&
+              (googleErrors.get(search.error.toLowerCase()) ??
+                'That did not work. Please try again.')
+            }
             checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
           />
         )}

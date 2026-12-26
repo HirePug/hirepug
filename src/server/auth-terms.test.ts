@@ -262,4 +262,22 @@ describe('self-hosted', () => {
     expect((await google()).location).toBe('/dashboard')
     expect(await records()).toEqual([noRecord])
   })
+
+  it.each(['/sign-in?redirect=%2Finvite%2F1', '/sign-up?invite=1'])(
+    'invite-only: Google with an address that was not invited goes back to %s',
+    async (errorCallbackURL) => {
+      const { request, google } = await startServer({ SIGNUP_MODE: 'single' })
+      await getDb().insert(organization).values({ name: 'Team', slug: 'team' })
+      const { location, cookie } = await google({ errorCallbackURL })
+      expect(location).toContain(`${errorCallbackURL}&error=INVITE_ONLY`)
+      expect(cookie).not.toContain('session_token')
+
+      const direct = await request('/sign-up/email', signUpBody)
+      expect(direct.status).toBe(403)
+      expect(await direct.json()).toMatchObject({
+        message: 'This instance is invite-only.',
+      })
+      expect(await records()).toEqual([])
+    },
+  )
 })
