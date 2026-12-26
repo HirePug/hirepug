@@ -205,6 +205,7 @@ function Header({ application }: { application: ApplicationDetails }) {
                   ref={stageMenu}
                   aria-label="Stage"
                   className="min-w-44 rounded-full font-semibold"
+                  savesAtOnce
                 >
                   <SelectValue />
                 </SelectTrigger>

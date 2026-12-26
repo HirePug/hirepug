@@ -1,16 +1,38 @@
 'use client'
 
-import type * as React from 'react'
+import * as React from 'react'
 import { cn } from 'cn'
 
-function Table({ className, ...props }: React.ComponentProps<'table'>) {
+/** With an `aria-label`, the keyboard can scroll it when it is too wide. */
+function Table({
+  className,
+  'aria-label': label,
+  ...props
+}: React.ComponentProps<'table'>) {
+  const box = React.useRef<HTMLDivElement>(null)
+  const table = React.useRef<HTMLTableElement>(null)
+  const [scrolls, setScrolls] = React.useState(false)
+  React.useEffect(() => {
+    if (!label || !box.current || !table.current) return
+    const { current: outer } = box
+    const observer = new ResizeObserver(() =>
+      setScrolls(outer.scrollWidth > outer.clientWidth),
+    )
+    observer.observe(outer)
+    observer.observe(table.current)
+    return () => observer.disconnect()
+  }, [label])
   return (
     <div
+      ref={box}
       data-slot="table-container"
       className="relative w-full overflow-x-auto"
+      {...(scrolls && { role: 'region', 'aria-label': label, tabIndex: 0 })}
     >
       <table
+        ref={table}
         data-slot="table"
+        aria-label={label}
         className={cn('w-full caption-bottom text-base', className)}
         {...props}
       />

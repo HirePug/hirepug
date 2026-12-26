@@ -320,6 +320,28 @@ test('one item in a menu is clearly marked', async ({ page }) => {
   expect(await axeProblems(page)).toEqual([])
 })
 
+test('a letter on the closed menu of stages moves nobody', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Stray Letters')
+  await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  await page.getByRole('link', { name: 'Rosa Rye' }).click()
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  await stage.focus()
+  let sent = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent++
+  })
+  await page.keyboard.press('s')
+  await page.waitForTimeout(300)
+  await expect(stage).toHaveText('Applied')
+  expect(sent).toBe(0)
+  await page.keyboard.press('ArrowDown')
+  await expect(options(page).first()).toBeFocused()
+  await page.keyboard.press('s')
+  await expect(options(page).filter({ hasText: 'Screening' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Moved to Screening')).toBeVisible()
+})
+
 test('typing after adding a department or location starts a new search', async ({
   page,
 }) => {

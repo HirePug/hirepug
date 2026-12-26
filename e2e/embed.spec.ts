@@ -269,7 +269,16 @@ test('only the widget can be framed, and it never shows drafts', async ({
   await createDraft(page, 'Secret', 'Draft')
   const id = page.url().split('/').at(-2)!
   expect((await page.goto(`/jobs/frame-shop/${id}`))?.status()).toBe(200)
-  expect((await page.goto(`/embed/frame-shop/${id}`))?.status()).toBe(404)
+  let asked = 0
+  page.on('request', (request) => {
+    if (request.url().includes('/_serverFn/')) asked++
+  })
+  for (const path of [`/embed/frame-shop/${id}`, '/embed/nobody']) {
+    expect((await page.goto(path))?.status(), path).toBe(404)
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByRole('link', { name: 'Go to Jobs' })).toHaveCount(0)
+  }
+  expect(asked).toBe(0)
 
   // A website that tries to frame a hosted page gets nothing.
   using site = await website(`<iframe src="${address}"></iframe>`)

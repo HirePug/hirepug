@@ -157,6 +157,26 @@
   outline-offset: -2px;
 }
 
+/* A shadow at the top or bottom of a menu while more is hidden there. The
+   first two layers scroll along, and cover the shadow at the end. */
+@utility scroll-edges {
+  background-image:
+    linear-gradient(var(--popover) 18px, transparent),
+    linear-gradient(transparent, var(--popover) calc(100% - 18px)),
+    linear-gradient(rgb(20 50 90 / 0.35), transparent),
+    linear-gradient(transparent, rgb(20 50 90 / 0.35));
+  background-position: top, bottom, top, bottom;
+  background-repeat: no-repeat;
+  background-size:
+    100% 36px,
+    100% 36px,
+    100% 16px,
+    100% 16px;
+  background-attachment: local, local, scroll, scroll;
+  /* The item with the focus does not hide the shadow. */
+  scroll-padding-block: 16px;
+}
+
 /* Job descriptions, in the editor and on the public page. */
 @layer components {
   .rich-text {

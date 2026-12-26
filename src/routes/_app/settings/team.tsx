@@ -75,7 +75,12 @@ function RoleSelect({
       {...select}
       onValueChange={(value) => onValueChange?.(value as Role)}
     >
-      <SelectTrigger id={id} aria-label={ariaLabel} className="w-32">
+      <SelectTrigger
+        id={id}
+        aria-label={ariaLabel}
+        className="w-32"
+        savesAtOnce={Boolean(onValueChange)}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -159,7 +164,7 @@ function MembersSection() {
 
   return (
     <Section title="Members">
-      <Table>
+      <Table aria-label="Members">
         <TableHeader>
           <TableRow>
             <TableHead>Name</TableHead>
@@ -199,7 +204,7 @@ function MembersSection() {
                                 role,
                               }),
                             ),
-                          `${member.name} is now ${labelFor(role)}`,
+                          `${member.name} is now ${labelFor(role)}${role === 'member' ? '. They now see only the jobs they are on.' : ''}`,
                         )
                       }
                     />
@@ -255,7 +260,7 @@ function InvitationsSection() {
           : 'This instance does not send email yet. Copy each link and share it yourself.'
       }
     >
-      <Table>
+      <Table aria-label="Pending invitations">
         <TableHeader>
           <TableRow>
             <TableHead>Email</TableHead>
@@ -278,7 +283,7 @@ function InvitationsSection() {
                     text={url}
                     variant="ghost"
                     size="sm"
-                    aria-label={`Copy invitation link for ${email}`}
+                    aria-label={`Copy link for ${email}`}
                   />
                 )}
                 <Button
