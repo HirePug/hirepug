@@ -6,6 +6,7 @@ import {
   GoogleButton,
   authLink,
   goTo,
+  googleErrors,
 } from '#/components/auth-page.tsx'
 import {
   Field,
@@ -34,12 +35,11 @@ export const Route = createFileRoute('/_auth/sign-in')({
   component: SignIn,
 })
 
-const linkErrors: Record<string, string> = {
-  account_not_linked:
-    'An account with this email already exists. Sign in with your password.',
-  token_expired: 'This link has expired. Sign in to get a new one.',
-  invalid_token: 'This link is not valid. Sign in to get a new one.',
-}
+const errorTexts = new Map([
+  ...googleErrors,
+  ['token_expired', 'This link has expired. Sign in to get a new one.'],
+  ['invalid_token', 'This link is not valid. Sign in to get a new one.'],
+])
 
 function SignIn() {
   const config = Route.useLoaderData()
@@ -63,9 +63,9 @@ function SignIn() {
           <GoogleButton
             callbackURL={next}
             errorCallbackURL={
-              config.mustAgreeToTerms && search.redirect
+              search.redirect
                 ? `/sign-in?redirect=${encodeURIComponent(search.redirect)}`
-                : undefined
+                : '/sign-in'
             }
           />
         )}
@@ -97,7 +97,7 @@ function SignIn() {
             {formError ??
               (search.error &&
                 !noAccount &&
-                (linkErrors[search.error.toLowerCase()] ??
+                (errorTexts.get(search.error.toLowerCase()) ??
                   'That did not work. Please sign in again.'))}
           </FormError>
           <SubmitButton pending={pending}>Sign in</SubmitButton>
@@ -112,7 +112,7 @@ function SignIn() {
       {config.canCreateOrganization && !noAccount && (
         <AuthNote>
           New to HirePug?{' '}
-          <Link to="/sign-up" className={authLink}>
+          <Link to="/sign-up" search={{ invite }} className={authLink}>
             Create an account
           </Link>
         </AuthNote>
