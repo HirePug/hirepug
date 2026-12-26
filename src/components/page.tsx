@@ -41,15 +41,13 @@ export const tabRow =
 /** A row of tabs with a line under it. */
 export function Tabs({
   label,
-  className = '',
   children,
 }: {
   label: string
-  className?: string
   children: ReactNode
 }) {
   return (
-    <nav aria-label={label} className={`${tabRow} ${className}`}>
+    <nav aria-label={label} className={tabRow}>
       {children}
     </nav>
   )

@@ -134,7 +134,7 @@ function Billing() {
             { value: 'annual', label: 'Yearly: 2 months free' },
           ]}
         />
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <ul className="grid gap-4 sm:grid-cols-2">
           {data.plans.map((plan) => {
             const isCurrent =
               data.hasSubscription &&
