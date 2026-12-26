@@ -507,6 +507,16 @@ describe('more than one paid plan', () => {
     },
   )
 
+  it('keeps a canceled plan until a newer one is paid for', async () => {
+    await send('sub_a')
+    await send('sub_a', 'subscription.canceled', { state: 'canceled' })
+    const before = await row()
+    await send('sub_b', 'subscription.expired', { state: 'expired' })
+    expect(await row()).toEqual(before)
+    expect(asked).toEqual([cancelOf('sub_b')])
+    expect(await isReadOnly(orgId)).toBe(false)
+  })
+
   it.each(['incomplete', 'past_due', 'unpaid'])(
     'waits for the payment of a newer plan that is %s',
     async (state) => {

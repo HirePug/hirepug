@@ -284,9 +284,10 @@ async function applyState(
       const newer = !row.providerCreatedAt || createdAt > row.providerCreatedAt
       // Not proven to be paid for. A payment sends another event.
       if (newer && state.status === 'past_due') return 'ignored'
-      const isRunning = row.status !== 'canceled'
       const wouldRun = state.status !== 'canceled'
-      if (!newer || (isRunning && !wouldRun)) {
+      // A paused plan can be resumed, and a canceled one works until its end.
+      // So only one that runs may take its place.
+      if (!newer || !wouldRun) {
         await tx.insert(replacedSubscription).values({
           id: state.subscriptionId,
           organizationId,
@@ -300,7 +301,7 @@ async function applyState(
         organizationId,
         plan: row.plan,
         interval: row.interval,
-        wasRunning: isRunning,
+        wasRunning: row.status !== 'canceled',
       })
     }
   }
