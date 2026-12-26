@@ -197,6 +197,7 @@ function DetailsSection() {
 
   async function save() {
     setPending(true)
+    setFailure(undefined)
     try {
       await unwrap(
         authClient.organization.update({
