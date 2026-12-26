@@ -19,7 +19,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import * as sources from '#/server/db/sources.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let orgA: string
 let orgB: string
@@ -79,6 +79,7 @@ beforeEach(async () => {
     .values({ name: 'Ada', email: 'ada@example.com' })
     .returning()
   ada = row!.id
+  await joinAsOwner(ada, orgA, orgB)
   jobId = await jobs.createJob(asOwner(orgA, ada), { ...newJob, title: 'Cook' })
 })
 

@@ -57,13 +57,21 @@ export const keysOf = <T extends string>(choices: Record<T, unknown>) =>
   Object.keys(choices) as [T, ...T[]]
 
 /** What someone can be on a job. Every job has exactly one lead. */
-export const jobRoles = [
-  'lead',
-  'full_access',
-  'can_hire',
-  'can_review',
-  'can_create',
-] as const
+export const jobRoles = {
+  lead: 'Job lead',
+  full_access: 'Full access',
+  can_hire: 'Can hire',
+  can_review: 'Can review',
+  can_create: 'Can create',
+}
+export type JobRole = keyof typeof jobRoles
+export const jobRoleSchema = z.enum(keysOf(jobRoles))
+
+/** Someone new on a hiring team. They can become the lead after that. */
+export const newTeamMemberSchema = z.object({
+  userId: z.uuid('Choose a person.'),
+  role: jobRoleSchema.exclude(['lead']),
+})
 
 export type JobStatus = keyof typeof jobStatuses
 export type JobVisibility = keyof typeof jobVisibilities

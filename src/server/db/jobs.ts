@@ -36,7 +36,7 @@ import {
   departmentName,
   lockDepartmentForUse,
 } from '#/server/db/departments.ts'
-import { seesJob } from '#/server/db/job-access.ts'
+import { holdMember, seesJob } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
   addressColumns,
@@ -156,10 +156,14 @@ function toColumns(input: JobInput) {
 }
 
 /** Whoever makes a job leads it. */
-const addLead = (tx: Tx, { orgId, userId }: Viewer, jobId: string) =>
-  tx
+async function addLead(tx: Tx, { orgId, userId }: Viewer, jobId: string) {
+  if (!(await holdMember(tx, orgId, userId))) {
+    throw new Error('You are not a member of this organization any more.')
+  }
+  await tx
     .insert(jobMember)
     .values({ organizationId: orgId, jobId, userId, role: 'lead' })
+}
 
 /** Creates a draft with a copy of the organization's default stages. */
 export async function createJob(viewer: Viewer, input: JobInput) {

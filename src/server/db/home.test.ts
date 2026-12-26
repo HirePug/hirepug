@@ -12,7 +12,7 @@ import {
   organization,
   user,
 } from '#/server/db/schema.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let userId: string
 let orgA: string
@@ -71,6 +71,7 @@ beforeEach(async () => {
   userId = person!.id
   orgA = await createOrg('org-a')
   orgB = await createOrg('org-b')
+  await joinAsOwner(userId, orgA, orgB)
 })
 
 describe('listJobs', () => {
