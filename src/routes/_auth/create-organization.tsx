@@ -61,7 +61,7 @@ function CreateOrganization() {
         title="Set up your company"
         description="You can change both of these later."
       >
-        <form {...form} className="grid gap-5">
+        <form {...form} className="grid min-w-0 gap-5">
           <Field
             label="Company name"
             name="name"

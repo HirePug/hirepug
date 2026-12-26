@@ -64,12 +64,15 @@ export const googleErrors = new Map([
 export function GoogleButton({
   callbackURL,
   errorCallbackURL,
+  onAttempt,
   checkAgreed,
   error,
 }: {
   callbackURL: string
   /** This page, with what it needs to go on after Google failed. */
   errorCallbackURL: string
+  /** Clears what the page says about earlier attempts. */
+  onAttempt: () => void
   /** Set where people must agree to the terms first. False stops the button. */
   checkAgreed?: () => boolean
   /** Why the last attempt failed. Goes away on the next one. */
@@ -88,8 +91,9 @@ export function GoogleButton({
   }, [])
 
   async function openGoogle() {
-    if (checkAgreed && !checkAgreed()) return
     setMessage(undefined)
+    onAttempt()
+    if (checkAgreed && !checkAgreed()) return
     setPending(true)
     try {
       // Stays pending when this works: the browser is on its way to Google.
