@@ -96,7 +96,9 @@ function Application() {
                 params={{ candidateId: application.candidate.id }}
                 className="font-semibold text-link hover:text-primary"
               >
-                Edit details and see all applications
+                {application.canWork
+                  ? 'Edit details and see all applications'
+                  : 'See all applications'}
               </Link>
             }
           >
@@ -116,7 +118,7 @@ function Application() {
 }
 
 function Header({ application }: { application: ApplicationDetails }) {
-  const { id, candidate, job, stages, status, stageId } = application
+  const { id, candidate, job, stages, status, stageId, canWork } = application
   const run = useAction(jobsKey)
   const [rejecting, setRejecting] = useState(false)
   const [emailing, setEmailing] = useState(false)
@@ -177,11 +179,12 @@ function Header({ application }: { application: ApplicationDetails }) {
         }
         meta={
           <>
-            {!open && current && (
+            {(!open || !canWork) && current && (
               <span className="flex min-w-0 items-center gap-2 text-foreground">
                 <StageDot kind={current.kind} position={at} />
                 <span className="min-w-0 wrap-anywhere">
-                  Was in {current.name}
+                  {!open && 'Was in '}
+                  {current.name}
                 </span>
               </span>
             )}
@@ -192,78 +195,81 @@ function Header({ application }: { application: ApplicationDetails }) {
           </>
         }
         actions={
-          <>
-            {open && (
-              <Select
-                value={stageId}
-                onValueChange={(value) => {
-                  const stage = stages.find((row) => row.id === value)
-                  if (stage && !busy) void moveTo(stage)
-                }}
-              >
-                <SelectTrigger
-                  ref={stageMenu}
-                  aria-label="Stage"
-                  className="min-w-44 rounded-full font-semibold"
-                  savesAtOnce
+          canWork && (
+            <>
+              {open && (
+                <Select
+                  value={stageId}
+                  onValueChange={(value) => {
+                    const stage = stages.find((row) => row.id === value)
+                    if (stage && !busy) void moveTo(stage)
+                  }}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {stages.map((stage, position) => (
-                    <SelectItem key={stage.id} value={stage.id}>
-                      <StageDot kind={stage.kind} position={position} />
-                      {stage.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            <Button variant="outline" onClick={() => setEmailing(true)}>
-              Send email
-            </Button>
-            {open ? (
-              <>
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    change({ action: 'withdraw' }, 'Marked as withdrawn')
-                  }
-                >
-                  Mark withdrawn
-                </Button>
-                <Button
-                  variant="destructive-outline"
-                  disabled={busy}
-                  onClick={() => setRejecting(true)}
-                >
-                  Reject…
-                </Button>
-                {hired && status === 'active' && (
-                  <Button disabled={busy} onClick={() => moveTo(hired)}>
-                    Mark hired
+                  <SelectTrigger
+                    ref={stageMenu}
+                    aria-label="Stage"
+                    className="min-w-44 rounded-full font-semibold"
+                    savesAtOnce
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {stages.map((stage, position) => (
+                      <SelectItem key={stage.id} value={stage.id}>
+                        <StageDot kind={stage.kind} position={position} />
+                        {stage.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <Button variant="outline" onClick={() => setEmailing(true)}>
+                Send email
+              </Button>
+              {open ? (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      change({ action: 'withdraw' }, 'Marked as withdrawn')
+                    }
+                  >
+                    Mark withdrawn
                   </Button>
-                )}
-              </>
-            ) : (
-              status === 'withdrawn' && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    change({ action: 'restore' }, 'Back in the pipeline')
-                  }
-                >
-                  Undo withdrawal
-                </Button>
-              )
-            )}
-          </>
+                  <Button
+                    variant="destructive-outline"
+                    disabled={busy}
+                    onClick={() => setRejecting(true)}
+                  >
+                    Reject…
+                  </Button>
+                  {hired && status === 'active' && (
+                    <Button disabled={busy} onClick={() => moveTo(hired)}>
+                      Mark hired
+                    </Button>
+                  )}
+                </>
+              ) : (
+                status === 'withdrawn' && (
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      change({ action: 'restore' }, 'Back in the pipeline')
+                    }
+                  >
+                    Undo withdrawal
+                  </Button>
+                )
+              )}
+            </>
+          )
         }
       />
       {status === 'rejected' && (
         <RejectionBanner
           rejection={application.rejection}
+          canChange={canWork}
           busy={busy}
           onReason={(reasonId) =>
             change(
@@ -281,13 +287,13 @@ function Header({ application }: { application: ApplicationDetails }) {
           }}
         />
       )}
-      {emailing && (
+      {canWork && emailing && (
         <EmailDialog
           application={application}
           onClose={() => setEmailing(false)}
         />
       )}
-      {rejecting && (
+      {canWork && rejecting && (
         <RejectDialog
           who={candidate.fullName}
           onReject={(what) =>
@@ -300,14 +306,17 @@ function Header({ application }: { application: ApplicationDetails }) {
   )
 }
 
-/** Says that someone was rejected and why, with a way to change either. */
+/** Says that someone was rejected and why, with a way to change either for who
+ * may do that. */
 function RejectionBanner({
   rejection: { reasonId, reason, details },
+  canChange,
   busy,
   onReason,
   onRequalify,
 }: {
   rejection: ApplicationDetails['rejection']
+  canChange: boolean
   busy: boolean
   /** Empty for no reason. */
   onReason: (reasonId: string) => void
@@ -326,74 +335,80 @@ function RejectionBanner({
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl bg-ended px-5 py-3.5">
       <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-3.5 gap-y-2">
         <strong className="text-lg font-bold">Rejected</strong>
-        <DropdownMenu
-          modal={false}
-          open={choosing}
-          onOpenChange={(next) => setChoosing(next && !busy)}
-        >
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={reason ? `Rejection reason: ${reason}` : undefined}
-              aria-disabled={busy}
-              className={`h-auto min-h-11 max-w-full shrink rounded-3xl py-1.5 text-left whitespace-normal ${whileBusy}`}
-            >
-              <span className="min-w-0 wrap-anywhere">
-                {reason ?? 'Add reason'}
-              </span>
-              <ChevronDown aria-hidden className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            collisionPadding={8}
-            className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+        {canChange ? (
+          <DropdownMenu
+            modal={false}
+            open={choosing}
+            onOpenChange={(next) => setChoosing(next && !busy)}
           >
-            {choices.map(({ id, name }) => {
-              const current = id === (reasonId ?? '')
-              return (
-                <DropdownMenuItem
-                  key={id}
-                  onSelect={() => {
-                    if (!current) onReason(id)
-                  }}
-                >
-                  <span className="min-w-0 wrap-anywhere">{name}</span>
-                  {current && (
-                    <Check className="ml-auto" aria-label="Current" />
-                  )}
-                </DropdownMenuItem>
-              )
-            })}
-            {!reasons && (
-              <DropdownMenuItem
-                disabled
-                className="data-[disabled]:opacity-100"
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={reason ? `Rejection reason: ${reason}` : undefined}
+                aria-disabled={busy}
+                className={`h-auto min-h-11 max-w-full shrink rounded-3xl py-1.5 text-left whitespace-normal ${whileBusy}`}
               >
-                {isError
-                  ? 'The reasons could not be loaded.'
-                  : 'Loading the reasons…'}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <span className="min-w-0 wrap-anywhere">
+                  {reason ?? 'Add reason'}
+                </span>
+                <ChevronDown aria-hidden className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              collisionPadding={8}
+              className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+            >
+              {choices.map(({ id, name }) => {
+                const current = id === (reasonId ?? '')
+                return (
+                  <DropdownMenuItem
+                    key={id}
+                    onSelect={() => {
+                      if (!current) onReason(id)
+                    }}
+                  >
+                    <span className="min-w-0 wrap-anywhere">{name}</span>
+                    {current && (
+                      <Check className="ml-auto" aria-label="Current" />
+                    )}
+                  </DropdownMenuItem>
+                )
+              })}
+              {!reasons && (
+                <DropdownMenuItem
+                  disabled
+                  className="data-[disabled]:opacity-100"
+                >
+                  {isError
+                    ? 'The reasons could not be loaded.'
+                    : 'Loading the reasons…'}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          reason && <span className="min-w-0 wrap-anywhere">{reason}</span>
+        )}
         {details && (
           <p className="min-w-0 leading-normal wrap-anywhere whitespace-pre-line">
             {details}
           </p>
         )}
       </div>
-      <Button
-        size="sm"
-        aria-disabled={busy}
-        className={whileBusy}
-        onClick={() => {
-          if (!busy) onRequalify()
-        }}
-      >
-        Re-qualify
-      </Button>
+      {canChange && (
+        <Button
+          size="sm"
+          aria-disabled={busy}
+          className={whileBusy}
+          onClick={() => {
+            if (!busy) onRequalify()
+          }}
+        >
+          Re-qualify
+        </Button>
+      )}
     </div>
   )
 }

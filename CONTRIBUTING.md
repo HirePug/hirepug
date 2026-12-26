@@ -27,7 +27,7 @@ The tests create their own databases (`hirepug_test` and `hirepug_e2e_*`) on the
 
 - `src/routes`: pages and API routes (TanStack Start file routes).
 - `src/lib/functions`: server functions. Every one that touches private data uses a middleware from `src/lib/middleware.ts`.
-- `src/server/db`: the data-access layer. Its functions take the organization's id from the signed-in member, never from the browser. Those about jobs and applications take the whole `Viewer`, because members see only the jobs they are on: see `src/server/db/job-access.ts`.
+- `src/server/db`: the data-access layer. Its functions take the organization's id from the signed-in member, never from the browser. Those about jobs and applications take the whole `Viewer`, because members see only the jobs they are on, and their role on a job decides what they can do there: see `src/server/db/job-access.ts`, and `rolesWith` in `src/lib/jobs.ts`. A new one must check a right, such as `seeCandidates`.
 - `src/server/drivers`: storage, email and billing, each chosen with a setting.
 - `drizzle/`: SQL migrations. After changing `src/server/db/schema.ts`, run `bun run db:generate --name <what-changed>` and commit the result.
 

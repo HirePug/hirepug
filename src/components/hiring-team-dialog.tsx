@@ -79,7 +79,8 @@ export function HiringTeamDialog({
             Hiring team
           </DialogTitle>
           <DialogDescription>
-            Owners and admins see every job, also when they are not on its team.
+            Owners and admins can do everything on every job, also when they are
+            not on its team.
           </DialogDescription>
         </DialogHeader>
         <Team jobId={jobId} focusTitle={() => title.current?.focus()} />
@@ -150,7 +151,14 @@ function Team({
       () => changeTeamRole({ data: { jobId, userId: person.id, role } }),
       role === 'lead'
         ? `${person.name} is now the job lead. ${lead?.name} has full access.`
-        : `${person.name} now has the role ${jobRoles[role]}`,
+        : [
+            `${person.name} now has the role ${jobRoles[role]}`,
+            role === 'can_create' &&
+              !canManage(person.companyRole) &&
+              interviewsLeft(person, person.id === viewerId),
+          ]
+            .filter(Boolean)
+            .join('. '),
     )
   }
 
@@ -244,17 +252,40 @@ function Team({
         ))}
       </ul>
       <div className="grid gap-2 text-[15px] leading-[1.45] text-muted-foreground">
+        <dl className="grid gap-1">
+          {roleTexts.map(([who, text]) => (
+            <div key={who}>
+              <dt className="inline font-semibold text-foreground">{who}:</dt>{' '}
+              <dd className="inline">{text}</dd>
+            </div>
+          ))}
+        </dl>
         <p>
-          Every job needs a lead. To change it, choose Job lead for someone
-          else.
-        </p>
-        <p>
-          For now, everyone on the team can see and work on this job, whatever
-          their role. Only the job lead, people with full access, owners and
-          admins can change the team.
+          Every job needs a lead.
+          {canChange && ' To change it, choose Job lead for someone else.'}
         </p>
       </div>
     </div>
+  )
+}
+
+const roleTexts = [
+  ['Job lead and Full access', 'can do everything on this job.'],
+  ['Can hire', 'works with the candidates, but cannot change the job.'],
+  ['Can review', 'sees the candidates, and adds notes and evaluations.'],
+  [
+    'Can create',
+    'edits and publishes the job post and its form, but does not see candidates.',
+  ],
+] as const
+
+/** A warning about planned interviews for someone who stops seeing the
+ * candidates. False without any. */
+const interviewsLeft = (person: Person, isViewer: boolean, of = '') => {
+  const planned = person.plannedInterviews ?? 0
+  return (
+    planned > 0 &&
+    `${isViewer ? 'You' : 'They'} are still an interviewer in ${planned} planned ${planned === 1 ? 'interview' : 'interviews'}${of}, and will not hear about changes to ${planned === 1 ? 'it' : 'them'}.`
   )
 }
 
@@ -277,15 +308,13 @@ function removalText(person: Person, isViewer: boolean) {
       description: `${who} can still see this job, because owners and admins see every job. ${who} will no longer get emails about its new applications.`,
     }
   }
-  const planned = person.plannedInterviews
-  const warning =
-    planned > 0 &&
-    `${who} are still an interviewer in ${planned} planned ${planned === 1 ? 'interview' : 'interviews'} for this job, and will not hear about changes to ${planned === 1 ? 'it' : 'them'}. Choose someone else for ${planned === 1 ? 'that one' : 'those'} first.`
+  const warning = interviewsLeft(person, isViewer, ' for this job')
   return {
     ...texts,
     description: [
       `${who} lose access to this job right away. ${isViewer ? 'Your' : 'Their'} notes and activity stay.`,
-      warning,
+      warning &&
+        `${warning} Choose someone else for ${person.plannedInterviews === 1 ? 'that one' : 'those'} first.`,
     ]
       .filter(Boolean)
       .join(' '),

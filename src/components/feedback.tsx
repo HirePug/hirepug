@@ -44,7 +44,7 @@ export function Notes({ application }: { application: ApplicationDetails }) {
   return (
     <div className="grid gap-5">
       <p className="text-[15px] text-muted-foreground">
-        Only this job's hiring team, owners and admins see these.
+        Only people who can see this application see these.
       </p>
       <NoteForm
         key={added}

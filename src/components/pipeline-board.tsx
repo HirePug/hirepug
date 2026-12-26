@@ -28,11 +28,17 @@ const CARDS_SHOWN = 50
 export function PipelineBoard({
   stages,
   cards,
+  canEdit,
+  canMove,
   onChange,
 }: {
   stages: Stage[]
   /** In the order to show them. */
   cards: BoardCard[]
+  /** Whether the viewer may change the stages. */
+  canEdit: boolean
+  /** Whether they may move and reject people. */
+  canMove: boolean
   onChange: (change: StageChange) => void
 }) {
   const [dragged, setDragged] = useState<BoardCard>()
@@ -61,6 +67,7 @@ export function PipelineBoard({
           <Column
             key={stage.id}
             stage={stage}
+            canEdit={canEdit}
             dragging={dragged !== undefined}
             cards={cards.filter((card) => card.stageId === stage.id)}
             onDrop={
@@ -74,6 +81,7 @@ export function PipelineBoard({
                 key={card.id}
                 card={card}
                 steps={steps}
+                canMove={canMove}
                 targets={targets.filter((other) => other.id !== stage.id)}
                 next={targets[index + 1]?.id}
                 focused={focused}
@@ -104,12 +112,14 @@ function Dot({ color }: { color: string }) {
 function Column({
   stage,
   cards,
+  canEdit,
   dragging,
   onDrop,
   children,
 }: {
   stage: Stage & { color: string }
   cards: BoardCard[]
+  canEdit: boolean
   dragging: boolean
   /** Missing when the dragged card cannot go here. */
   onDrop?: () => void
@@ -154,15 +164,17 @@ function Column({
         >
           {cards.length}
         </span>
-        <Link
-          from="/dashboard/jobs/$jobId/applicants"
-          to="/dashboard/jobs/$jobId/stages"
-          search={{ stage: stage.id }}
-          aria-label={`Edit ${stage.name}`}
-          className="-mr-2 -ml-1 flex min-h-11 min-w-11 items-center justify-center rounded-lg font-semibold text-link -outline-offset-3 hover:text-primary"
-        >
-          Edit
-        </Link>
+        {canEdit && (
+          <Link
+            from="/dashboard/jobs/$jobId/applicants"
+            to="/dashboard/jobs/$jobId/stages"
+            search={{ stage: stage.id }}
+            aria-label={`Edit ${stage.name}`}
+            className="-mr-2 -ml-1 flex min-h-11 min-w-11 items-center justify-center rounded-lg font-semibold text-link -outline-offset-3 hover:text-primary"
+          >
+            Edit
+          </Link>
+        )}
       </div>
       {cards.length === 0 ? (
         <p className="mx-2 my-1 text-[15px] leading-[1.4] text-muted-foreground">
@@ -190,6 +202,7 @@ function Column({
 function CardItem({
   card,
   steps,
+  canMove,
   targets,
   next,
   focused,
@@ -199,6 +212,7 @@ function CardItem({
   card: BoardCard
   /** Everyone on the board, to step through on the application's page. */
   steps: string[]
+  canMove: boolean
   targets: (Stage & { color: string })[]
   /** The stage after this card's one. */
   next?: string
@@ -215,7 +229,7 @@ function CardItem({
 
   return (
     <li
-      draggable
+      draggable={canMove}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move'
         // Firefox starts dragging only when there is data.
@@ -223,9 +237,12 @@ function CardItem({
         onDrag(card)
       }}
       onDragEnd={() => onDrag(undefined)}
-      className="flex min-h-[60px] cursor-grab flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pr-0.5 pl-[11px] active:cursor-grabbing"
+      className={`flex min-h-[60px] flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pr-0.5 pl-[11px] ${canMove ? 'cursor-grab active:cursor-grabbing' : ''}`}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-px">
+      <div
+        // Without the button, all of the line, so that the interview wraps.
+        className={`flex min-w-0 flex-col gap-px ${canMove ? 'flex-1' : 'basis-full'}`}
+      >
         <Link
           to="/dashboard/applications/$applicationId"
           params={{ applicationId: card.id }}
@@ -245,45 +262,47 @@ function CardItem({
       </div>
       {card.interview && <NextInterview {...card.interview} />}
       {/* The way to move a card with a keyboard or on a phone. */}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            ref={menu}
-            variant="ghost"
-            size="icon"
-            className="text-link hover:bg-tint-strong"
-            aria-label={`Move ${card.fullName} to another stage`}
-          >
-            <NextIcon />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-46">
-          <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">
-            Move to
-          </DropdownMenuLabel>
-          {targets.map((stage) => (
-            <DropdownMenuItem
-              key={stage.id}
-              className={`gap-2.5 whitespace-nowrap focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
-              onSelect={() => onChange(stage)}
+      {canMove && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={menu}
+              variant="ghost"
+              size="icon"
+              className="text-link hover:bg-tint-strong"
+              aria-label={`Move ${card.fullName} to another stage`}
             >
-              <Dot color={stage.color} />
-              <span className="flex-1">{stage.name}</span>
-              {stage.id === next && (
-                <span className="text-sm text-link">Next</span>
-              )}
+              <NextIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-46">
+            <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">
+              Move to
+            </DropdownMenuLabel>
+            {targets.map((stage) => (
+              <DropdownMenuItem
+                key={stage.id}
+                className={`gap-2.5 whitespace-nowrap focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
+                onSelect={() => onChange(stage)}
+              >
+                <Dot color={stage.color} />
+                <span className="flex-1">{stage.name}</span>
+                {stage.id === next && (
+                  <span className="text-sm text-link">Next</span>
+                )}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator className="mx-0 my-1.5 bg-sidebar-border" />
+            <DropdownMenuItem
+              variant="destructive"
+              className="font-semibold"
+              onSelect={() => onChange('reject')}
+            >
+              Reject
             </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator className="mx-0 my-1.5 bg-sidebar-border" />
-          <DropdownMenuItem
-            variant="destructive"
-            className="font-semibold"
-            onSelect={() => onChange('reject')}
-          >
-            Reject
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </li>
   )
 }

@@ -68,9 +68,11 @@ function Candidate() {
           </>
         }
         actions={
-          <Button variant="outline" onClick={() => setEditing(true)}>
-            Edit details
-          </Button>
+          candidate.canEdit && (
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              Edit details
+            </Button>
+          )
         }
       />
       <div>
@@ -123,7 +125,7 @@ function Candidate() {
           <PersonalData id={candidateId} name={candidate.fullName} />
         )}
       </div>
-      {editing && (
+      {candidate.canEdit && editing && (
         <EditCandidateDialog
           candidate={candidate}
           onClose={() => setEditing(false)}

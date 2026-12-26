@@ -128,7 +128,7 @@ test('an owner changes a role, resends, revokes and removes', async ({
 
   await expect(
     page.getByText(
-      'Members see and work on the jobs they are on. Admins see every job, and also manage the team and settings.',
+      'Members see the jobs they are on, and their role on each job decides what they can do. Admins can do everything on every job, and also manage the team and settings.',
     ),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Remove Helper' }).click()

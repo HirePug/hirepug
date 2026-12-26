@@ -1,5 +1,13 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { Link, Outlet, createFileRoute, useMatch } from '@tanstack/react-router'
+import {
+  Link,
+  Navigate,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useMatch,
+  useMatches,
+} from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
@@ -25,8 +33,54 @@ import {
   jobsKey,
 } from '#/lib/functions/jobs.ts'
 import { jobActions, jobStatuses, jobVisibilities } from '#/lib/jobs.ts'
+import type { JobRight } from '#/lib/jobs.ts'
+
+/** The tabs of a job, each with the right that it needs. */
+const tabs = [
+  {
+    to: '/dashboard/jobs/$jobId/applicants',
+    label: 'Applicants',
+    right: 'seeCandidates',
+  },
+  {
+    to: '/dashboard/jobs/$jobId/details',
+    label: 'Details',
+    right: 'editPost',
+  },
+  {
+    to: '/dashboard/jobs/$jobId/stages',
+    label: 'Stages',
+    right: 'manageJob',
+  },
+  {
+    to: '/dashboard/jobs/$jobId/form',
+    label: 'Application form',
+    right: 'editPost',
+  },
+] as const
+
+type Rights = Record<JobRight, boolean>
+
+/** Where to go from a page of the job that the viewer has no right to, and from
+ * the job's own address, which has no page. Undefined to stay. */
+function otherTab(matches: { fullPath: string }[], rights: Rights) {
+  const tab = tabs.find(({ to }) =>
+    matches.some(({ fullPath }) => fullPath === to),
+  )
+  if (tab && rights[tab.right]) return undefined
+  return rights.editPost
+    ? '/dashboard/jobs/$jobId/details'
+    : '/dashboard/jobs/$jobId/applicants'
+}
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId')({
+  beforeLoad: async ({ context, params, matches }) => {
+    const { rights } = await context.queryClient.ensureQueryData(
+      jobQuery(params.jobId),
+    )
+    const to = otherTab(matches, rights)
+    if (to) throw redirect({ to, params })
+  },
   loader: ({ context, params }) =>
     context.queryClient.ensureQueryData(jobQuery(params.jobId)),
   head: ({ loaderData }) => ({
@@ -74,8 +128,13 @@ function JobLayout() {
     setBusy(false)
     return done
   }
+  const { rights } = job
+  // Their role can change while the page is open.
+  const leaveTo = useMatches({ select: (matches) => otherTab(matches, rights) })
   const can = (action: keyof typeof jobActions) =>
+    rights[jobActions[action].right] &&
     (jobActions[action].from as string[]).includes(job.status)
+  const shownTabs = tabs.filter(({ right }) => rights[right])
   const disabled = unsaved || busy
   const where = [job.department, job.location].filter(Boolean).join(', ')
 
@@ -115,69 +174,72 @@ function JobLayout() {
             </div>
           </div>
           <div className="flex flex-wrap gap-3">
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button ref={moreButton} variant="outline">
-                  More
-                  <ChevronDownIcon />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-50">
-                <DropdownMenuItem
-                  disabled={disabled}
-                  onSelect={() =>
-                    run(async () => {
-                      const copyId = await duplicateJob({ data: { jobId } })
-                      await navigate({
-                        to: '/dashboard/jobs/$jobId/details',
-                        params: { jobId: copyId },
-                      })
-                    }, 'Copied to a new draft')
-                  }
-                >
-                  Duplicate job
-                </DropdownMenuItem>
-                {can('close') && (
+            {/* Everyone who manages the job can duplicate it too. */}
+            {rights.editPost && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button ref={moreButton} variant="outline">
+                    More
+                    <ChevronDownIcon />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-50">
                   <DropdownMenuItem
                     disabled={disabled}
-                    onSelect={() => ask('close')}
+                    onSelect={() =>
+                      run(async () => {
+                        const copyId = await duplicateJob({ data: { jobId } })
+                        await navigate({
+                          to: '/dashboard/jobs/$jobId/details',
+                          params: { jobId: copyId },
+                        })
+                      }, 'Copied to a new draft')
+                    }
                   >
-                    Close job
+                    Duplicate job
                   </DropdownMenuItem>
-                )}
-                {can('reopen') && (
-                  <DropdownMenuItem
-                    disabled={disabled}
-                    onSelect={async () => {
-                      setReopening(true)
-                      await run(
-                        () =>
-                          changeJobStatus({
-                            data: { jobId, action: 'reopen' },
-                          }),
-                        (removed) => {
-                          if (!removed) return jobActions.reopen.done
-                          // The details form still has the old date.
-                          setFormVersion((version) => version + 1)
-                          return 'Job reopened. Its closing date has passed, so it was removed.'
-                        },
-                      )
-                      setReopening(false)
-                    }}
-                  >
-                    Reopen job
-                  </DropdownMenuItem>
-                )}
-                {can('archive') && (
-                  <DropdownMenuItem
-                    disabled={disabled}
-                    onSelect={() => ask('archive')}
-                  >
-                    Archive job
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  {can('close') && (
+                    <DropdownMenuItem
+                      disabled={disabled}
+                      onSelect={() => ask('close')}
+                    >
+                      Close job
+                    </DropdownMenuItem>
+                  )}
+                  {can('reopen') && (
+                    <DropdownMenuItem
+                      disabled={disabled}
+                      onSelect={async () => {
+                        setReopening(true)
+                        await run(
+                          () =>
+                            changeJobStatus({
+                              data: { jobId, action: 'reopen' },
+                            }),
+                          (removed) => {
+                            if (!removed) return jobActions.reopen.done
+                            // The details form still has the old date.
+                            setFormVersion((version) => version + 1)
+                            return 'Job reopened. Its closing date has passed, so it was removed.'
+                          },
+                        )
+                        setReopening(false)
+                      }}
+                    >
+                      Reopen job
+                    </DropdownMenuItem>
+                  )}
+                  {can('archive') && (
+                    <DropdownMenuItem
+                      disabled={disabled}
+                      onSelect={() => ask('archive')}
+                    >
+                      Archive job
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             <Button asChild variant="outline">
               <a ref={viewLink} href={job.publicUrl} target="_blank">
                 {job.status === 'open' ? 'View job post' : 'Preview job post'}
@@ -199,7 +261,7 @@ function JobLayout() {
                 Publish job
               </Button>
             )}
-            {onApplicants && (
+            {onApplicants && rights.workWithCandidates && (
               <Button ref={addButton} onClick={() => setAdding(true)}>
                 <PlusIcon className="size-5" />
                 Add candidate
@@ -213,37 +275,25 @@ function JobLayout() {
           </p>
         )}
       </div>
-      <Tabs label="Job sections">
-        <Link
-          to="/dashboard/jobs/$jobId/applicants"
-          params={{ jobId }}
-          {...tabLink}
-        >
-          Applicants
-        </Link>
-        <Link
-          to="/dashboard/jobs/$jobId/details"
-          params={{ jobId }}
-          {...tabLink}
-        >
-          Details
-        </Link>
-        <Link
-          to="/dashboard/jobs/$jobId/stages"
-          params={{ jobId }}
-          {...tabLink}
-        >
-          Stages
-        </Link>
-        <Link to="/dashboard/jobs/$jobId/form" params={{ jobId }} {...tabLink}>
-          Application form
-        </Link>
-      </Tabs>
+      {shownTabs.length > 1 && (
+        <Tabs label="Job sections">
+          {shownTabs.map(({ to, label }) => (
+            <Link key={to} to={to} params={{ jobId }} {...tabLink}>
+              {label}
+            </Link>
+          ))}
+        </Tabs>
+      )}
       <div
         className="contents *:transition-opacity inert:*:opacity-50 inert:*:delay-300"
         inert={reopening && onDetails !== undefined}
       >
-        <Outlet key={onDetails ? formVersion : 0} />
+        {leaveTo ? (
+          // Without asking about unsaved changes, which nobody could save.
+          <Navigate to={leaveTo} params={{ jobId }} replace ignoreBlocker />
+        ) : (
+          <Outlet key={onDetails ? formVersion : 0} />
+        )}
       </div>
       <JobStatusDialog
         open={asking}
@@ -261,7 +311,7 @@ function JobLayout() {
         returnFocus={viewLink}
         onClose={() => setSharing(undefined)}
       />
-      {adding && (
+      {adding && rights.workWithCandidates && (
         <AddCandidateDialog
           jobId={jobId}
           returnFocus={addButton}

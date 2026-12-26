@@ -378,7 +378,7 @@ function Row({
               <WarningIcon className="size-4" />
               Overlaps with {overlap.with.join(', ')}
             </span>
-            {overlap.later && (
+            {overlap.later && interview.canChange && (
               <Link
                 {...profile}
                 hash="interviews"

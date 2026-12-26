@@ -1,8 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
+import { toast } from 'sonner'
 import { errorMessage } from '#/components/form.tsx'
 import { DownIcon, DragIcon, LockIcon, UpIcon } from '#/components/icons.tsx'
+import { roleRefused } from '#/lib/jobs.ts'
 
 /** `ids` with the item at `index` moved one place up or down. */
 export function moved(ids: string[], index: number, by: 1 | -1): string[] {
@@ -270,6 +272,8 @@ export function useListChanges(queryKey: string[]) {
     // Reload first, so the note never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey })
     setBusy(false)
+    // The list and its note are gone by now.
+    if (failed && errorMessage(failed) === roleRefused) toast.error(roleRefused)
     if (failed && onError) {
       setNote(undefined)
       onError(errorMessage(failed))

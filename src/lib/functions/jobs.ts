@@ -63,7 +63,8 @@ export const getJob = createServerFn()
       ? await jobs.findJob(membership, id)
       : undefined
     if (!job) throw notFound()
-    const [stages, questions, team] = await Promise.all([
+    const [rights, stages, questions, team] = await Promise.all([
+      access.getRights(membership, id),
       jobs.listStages(membership, id),
       jobs.listQuestions(membership, id),
       access.listHiringTeam(membership, id),
@@ -72,6 +73,8 @@ export const getJob = createServerFn()
     return {
       ...details,
       ...closingFields(job),
+      /** What the viewer may do. The server checks it again with each change. */
+      rights,
       stages,
       questions,
       team,

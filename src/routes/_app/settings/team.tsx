@@ -123,7 +123,7 @@ function InviteSection() {
   return (
     <Section
       title="Invite a teammate"
-      description="Members see and work on the jobs they are on. Admins see every job, and also manage the team and settings."
+      description="Members see the jobs they are on, and their role on each job decides what they can do. Admins can do everything on every job, and also manage the team and settings."
     >
       <form
         key={formKey}

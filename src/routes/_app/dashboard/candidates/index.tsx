@@ -75,7 +75,9 @@ function Candidates() {
   )
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
   const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
-  const stagesOf = new Map(jobs.map(({ id, stages }) => [id, stages]))
+  const stagesOf = new Map(
+    jobs.filter((row) => row.canMove).map(({ id, stages }) => [id, stages]),
+  )
   const stageNames = new Set(
     jobs
       .filter(({ id }) => !job || id === job)
