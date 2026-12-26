@@ -87,9 +87,6 @@ export const UnsavedContext = createContext<(unsaved: boolean) => void>(
 const serialize = (form: HTMLFormElement | null) =>
   form ? JSON.stringify([...new FormData(form)]) : ''
 
-const pick = <T extends string>(choices: Record<T, string>, value: unknown) =>
-  keysOf(choices).find((choice) => choice === value)
-
 /** The fields that React leaves alone when the page becomes ready. */
 const uncontrolled = [
   'title',
@@ -213,8 +210,8 @@ function Form({
     setFrom(String(early.salaryMin))
     setTo(String(early.salaryMax))
     setCurrency(String(early.salaryCurrency))
-    setPeriod((now) => pick(salaryPeriods, early.salaryPeriod) ?? now)
-    setVisibility((now) => pick(jobVisibilities, early.visibility) ?? now)
+    setPeriod(early.salaryPeriod as keyof typeof salaryPeriods)
+    setVisibility(early.visibility as keyof typeof jobVisibilities)
     for (const name of uncontrolled) {
       fields.set(name, String(initial[name] ?? ''))
     }
@@ -522,8 +519,8 @@ function Form({
                 defaultChecked={initial.visibility === value}
                 onChange={() => setVisibility(value)}
                 // Keeps the explanation above the save bar, which grows with the
-                // choice, when this gets the focus.
-                className="mt-px size-[22px] flex-none scroll-mb-64 accent-primary"
+                // choice, on a keyboard. A click must not move the page that far.
+                className="mt-px size-[22px] flex-none accent-primary focus-visible:scroll-mb-64"
               />
               <span className="flex flex-col gap-0.5">
                 <span className="text-[17px] font-semibold">
