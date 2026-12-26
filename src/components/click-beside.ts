@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useLayoutEffect } from 'react'
 
 /**
  * While something is open, the first click or tap beside it only closes it.
@@ -13,7 +13,8 @@ export function useClickBeside({
   isInside: (target: Element) => boolean
   onClose: () => void
 }) {
-  useEffect(() => {
+  // Not useEffect, which can still listen for a moment after it has closed.
+  useLayoutEffect(() => {
     if (!open) return
     // On the window, to be the first one that gets it.
     const listener = new AbortController()
