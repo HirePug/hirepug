@@ -96,23 +96,24 @@ export async function checkApplication(
   return row.jobId
 }
 
-/** For queries with `member`: whether that person can see a job. */
-export const memberSeesJob = (jobId: Column | string) =>
-  or(
-    inArray(member.role, roles.filter(canManage)),
-    exists(
-      getDb()
-        .select({ id: jobMember.id })
-        .from(jobMember)
-        .where(
-          and(
-            eq(jobMember.organizationId, member.organizationId),
-            eq(jobMember.userId, member.userId),
-            eq(jobMember.jobId, jobId),
-          ),
+/** For queries with `member`: whether that person is on a job's hiring team. */
+export const memberIsOnJob = (jobId: Column | string) =>
+  exists(
+    getDb()
+      .select({ id: jobMember.id })
+      .from(jobMember)
+      .where(
+        and(
+          eq(jobMember.organizationId, member.organizationId),
+          eq(jobMember.userId, member.userId),
+          eq(jobMember.jobId, jobId),
         ),
-    ),
+      ),
   )
+
+/** The same for whether they can see it. */
+export const memberSeesJob = (jobId: Column | string) =>
+  or(inArray(member.role, roles.filter(canManage)), memberIsOnJob(jobId))
 
 /** Everyone who can see a job of this organization. */
 export const listJobTeam = (
@@ -121,16 +122,25 @@ export const listJobTeam = (
   db: Tx | ReturnType<typeof getDb> = getDb(),
 ) =>
   db
-    .select({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      applicationEmails: member.applicationEmails,
-    })
+    .select({ id: user.id, name: user.name, email: user.email })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .where(and(eq(member.organizationId, orgId), memberSeesJob(jobId)))
     .orderBy(asc(member.createdAt))
+
+/** Who gets an email at once about a new application for a job. */
+export const listApplicationRecipients = (orgId: string, jobId: string) =>
+  getDb()
+    .select({ name: user.name, email: user.email })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        eq(member.organizationId, orgId),
+        eq(member.applicationEmails, 'immediate'),
+        memberIsOnJob(jobId),
+      ),
+    )
 
 /** Everyone on a job, the lead first. */
 export const listHiringTeam = (viewer: Viewer, jobId: string) =>
