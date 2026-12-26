@@ -2,7 +2,7 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { ManagedList } from '#/components/managed-list.tsx'
 import { Questions, Section } from '#/components/page.tsx'
-import { sourceNameSchema, systemSources } from '#/lib/application.ts'
+import { sourceNameSchema } from '#/lib/application.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
 import {
@@ -35,7 +35,7 @@ const questions: [string, string][] = [
     'An archived source is no longer offered when you add a candidate, but stays on the applications that have it and in reports. You can restore it at any time. Deleting removes a source for good, so it only works when no application has it.',
   ],
   [
-    `Why can I not archive or delete "${systemSources.careers_page}" and "${systemSources.embed}"?`,
+    'Why can I not archive or delete the sources set by HirePug?',
     'HirePug sets them when someone applies on your careers page or in the widget on your website, so they always have to be there. You can rename them.',
   ],
 ]
@@ -62,7 +62,7 @@ function Sources() {
           }}
           system={{
             title: 'Set by HirePug',
-            text: 'Applicants get these by themselves. Your team cannot choose them.',
+            text: 'HirePug sets these when someone applies. Your team cannot choose them.',
           }}
           add={(data) => addSource({ data })}
           rename={(sourceId, name) =>

@@ -80,18 +80,24 @@ export const dataShown = () => new Promise((resolve) => setTimeout(resolve))
 
 /**
  * Moves the focus after a change to a list in `root`: to the first of the
- * selectors that is there, or else of `fallback`.
+ * selectors that is there, or else of `fallback`. Not while the list is `busy`,
+ * when its buttons are disabled, and never out of a field someone is using.
  */
-export function useListFocus(...fallback: string[]) {
+export function useListFocus(busy: boolean, ...fallback: string[]) {
   const root = useRef<HTMLDivElement>(null)
   const [focus, setFocus] = useState<string[]>([])
   useEffect(() => {
-    if (focus.length === 0) return
+    if (busy || focus.length === 0) return
+    setFocus([])
+    if (document.activeElement?.matches('input, select')) return
     for (const selector of [...focus, ...fallback]) {
       const found = root.current?.querySelector<HTMLElement>(selector)
-      if (found) return found.focus()
+      if (!found) continue
+      // The note is in sight already. Scrolling to it would go down the page.
+      const preventScroll = found.closest('[data-table-note]') !== null
+      return found.focus({ preventScroll })
     }
-  }, [focus])
+  }, [busy, focus])
   return {
     root,
     setFocus,
@@ -156,6 +162,8 @@ export function useRowDrag(
   }
 
   async function drop(event: PointerEvent) {
+    // Another mouse button, after the drop.
+    if (!drag) return
     // The last move may have scrolled the list under the pointer. The row still
     // lands where the line was.
     const last =
@@ -299,13 +307,14 @@ export function ListNote({
   quietUndo?: boolean
   className?: string
 }) {
+  const undo = canUndo && note?.undo
   return (
     <div
       role="status"
-      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pr-1 pl-[18px] [overflow-wrap:anywhere] ${note ? 'bg-tint' : ''} ${className}`}
+      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pl-[18px] [overflow-wrap:anywhere] ${undo ? 'pr-1' : 'pr-[18px]'} ${note ? 'bg-tint' : ''} ${className}`}
     >
       {note && <span className="py-1.5">{note.text}</span>}
-      {note?.undo && canUndo && (
+      {undo && (
         <button
           type="button"
           onClick={onUndo}
