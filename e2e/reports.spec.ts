@@ -84,11 +84,14 @@ test('reports and exports show what the filters choose', async ({
   await expect(tile('Hires')).toContainText('1')
   await expect(
     page.getByText(
-      '3 people applied in the last 30 days. All were added by your team. You hired 1. Nobody was rejected.',
+      '3 applications in the last 30 days. All were added by your team. You hired 1. Nobody was rejected.',
       { exact: true },
     ),
   ).toBeVisible()
   await page.getByLabel('Job', { exact: true }).selectOption('Painter')
+  await expect(
+    page.getByText('1 application in the last 30 days.'),
+  ).toBeVisible()
   await expect(tile('Applications')).toContainText('1')
   await expect(tile('Hires')).toContainText('0')
   const funnel = page.locator('section').filter({
@@ -105,6 +108,9 @@ test('reports and exports show what the filters choose', async ({
   await page.getByLabel('To', { exact: true }).fill('2020-03-01')
   await page.getByRole('button', { name: 'Apply' }).click()
   await expect(tile('Applications')).toContainText('0')
+  await expect(
+    page.getByText('No applications from 1 Jan to 1 Mar 2020.'),
+  ).toBeVisible()
   await page.reload()
   await expect(page.getByText('from 1 Jan to 1 Mar 2020').first()).toBeVisible()
   // A day that has not come yet becomes today, also in the field.
@@ -113,6 +119,38 @@ test('reports and exports show what the filters choose', async ({
   await expect(page.getByLabel('To', { exact: true })).toHaveValue(
     new Date().toISOString().slice(0, 10),
   )
+
+  // The same day in both fields, and then another one.
+  const today = new Date().toISOString().slice(0, 10)
+  const problems: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(message.text())
+  })
+  const [from, to] = [
+    page.getByLabel('From'),
+    page.getByLabel('To', { exact: true }),
+  ]
+  for (const day of ['2026-03-01', '2026-03-02', '2999-01-01']) {
+    await from.fill(day)
+    await to.fill(day)
+    await page.getByRole('button', { name: 'Apply' }).click()
+    const shown = day === '2999-01-01' ? today : day
+    // The fields are only replaced once the report of that day is there.
+    const name = `${Number(shown.slice(8))} ${new Date(shown).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })}`
+    await expect(
+      page.getByText(`from ${name} to ${name} ${shown.slice(0, 4)}.`).first(),
+    ).toBeVisible()
+    await expect(from).toHaveValue(shown)
+    await expect(to).toHaveValue(shown)
+    await expect(page.locator('main input[type=date]')).toHaveCount(2)
+  }
+  expect(problems).toEqual([])
+  await expect(
+    page.getByText('How far the applications in this period have got.'),
+  ).toBeVisible()
+  await expect(
+    page.getByText('For applications in this period that have left the stage.'),
+  ).toBeVisible()
 
   // Members see reports, but cannot take the data out.
   const member = await addTeammate(page, browser, 'Mia Member')
@@ -143,7 +181,7 @@ test('the text on reports follows hires and rejections', async ({ page }) => {
   const says = async (outcome: string) => {
     await page.getByRole('link', { name: 'Reports' }).click()
     await expect(
-      page.getByText(`1 person applied in the last 30 days. ${outcome}`, {
+      page.getByText(`1 application in the last 30 days. ${outcome}`, {
         exact: true,
       }),
     ).toBeVisible()
@@ -175,7 +213,7 @@ test('the text on reports follows hires and rejections', async ({ page }) => {
   const text = page.getByText(nothing)
   await text.evaluate((element) => {
     element.textContent =
-      '1,200 people applied in the last 30 days. More than half came from the widget on your website. You hired 1,200. You rejected 1,200.'
+      '1,200 applications in the last 30 days. More than half came from the widget on your website. You hired 1,200. You rejected 1,200.'
   })
   await page.setViewportSize({ width: 1280, height: 800 })
   const box = async (name: string) =>

@@ -64,7 +64,7 @@ export function SlugField({
             text: `Candidates will find your jobs at ${host}/${value || 'your-company'}.`,
           }))
   return (
-    <div className="flex max-w-[520px] flex-col gap-1.5">
+    <div className="flex max-w-[520px] min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="text-[15px] font-semibold">
         Careers page address
       </label>

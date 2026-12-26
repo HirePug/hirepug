@@ -10,7 +10,7 @@ const numbers = (applications: number, hires = 0, rejections = 0) => ({
   rejections,
 })
 
-it('says how many applied and where most came from', () => {
+it('says how many applications came in and where most came from', () => {
   const careers = (applications: number) => [
     { name: 'Careers page', system: 'careers_page' as const, applications },
   ]
@@ -20,17 +20,22 @@ it('says how many applied and where most came from', () => {
       { name: 'Widget', system: 'embed', applications: 58 },
     ]),
   ).toBe(
-    '261 people applied in the last 30 days. More than half came from your careers page. ' +
+    '261 applications in the last 30 days. More than half came from your careers page. ' +
       none,
   )
   expect(summary(numbers(0), when, [])).toBe(
-    'Nobody applied in the last 30 days. Nobody was hired or rejected.',
+    'No applications in the last 30 days. Nobody was hired or rejected.',
   )
   expect(summary(numbers(1), when, careers(1))).toBe(
-    '1 person applied in the last 30 days. ' + none,
+    '1 application in the last 30 days. ' + none,
+  )
+  expect(
+    summary(numbers(3), when, [{ name: null, system: null, applications: 3 }]),
+  ).toBe(
+    '3 applications in the last 30 days. All were added by your team. ' + none,
   )
   expect(summary(numbers(1200), when, careers(1200))).toBe(
-    '1,200 people applied in the last 30 days. All came from your careers page. ' +
+    '1,200 applications in the last 30 days. All came from your careers page. ' +
       none,
   )
   expect(summary(numbers(4), when, careers(3))).toMatch(/Most came from/)
@@ -54,7 +59,7 @@ it('says how many were hired and rejected', () => {
       { name: 'Careers page', system: 'careers_page', applications: 9 },
     ])
   const first =
-    '12 people applied in the last 30 days. Most came from your careers page.'
+    '12 applications in the last 30 days. Most came from your careers page.'
   expect(text(2, 5)).toBe(`${first} You hired 2. You rejected 5.`)
   expect(text(1, 0)).toBe(`${first} You hired 1. Nobody was rejected.`)
   expect(text(0, 5)).toBe(`${first} Nobody was hired. You rejected 5.`)
@@ -62,7 +67,7 @@ it('says how many were hired and rejected', () => {
   expect(text(1200, 1200)).toBe(`${first} You hired 1,200. You rejected 1,200.`)
   // Hired in this period, but applied before it.
   expect(summary(numbers(0, 1), when, [])).toBe(
-    'Nobody applied in the last 30 days. You hired 1. Nobody was rejected.',
+    'No applications in the last 30 days. You hired 1. Nobody was rejected.',
   )
 })
 
