@@ -1,11 +1,10 @@
 import {
-  keepPreviousData,
   useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
 import { Chip, SaveBar } from '#/components/save-bar.tsx'
@@ -21,6 +20,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '#/components/ui/alert-dialog.tsx'
+import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import {
   countExpired,
@@ -84,15 +84,28 @@ function PrivacySettings() {
       ? daysOf(form.custom)
       : CHOICES.find(([name]) => name === form.pick)![1]
   const bad = form.on && (days === null || days < 1 || days > 3650)
-  const { data: due = 0 } = useQuery({
+  const needsCount = days !== null && !bad
+  const count = useQuery({
     queryKey: ['expired-count', days],
     queryFn: () => countExpired({ data: { days } }),
-    enabled: days !== null && !bad,
-    placeholderData: keepPreviousData,
+    enabled: needsCount,
+    // Without a connection it fails, instead of waiting for one.
+    networkMode: 'always',
+    // The number must not change while someone is about to save.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
-  const tonight = days !== null && !bad ? due : 0
+  const counting = count.fetchStatus !== 'idle'
+  // A count from an earlier visit to the same number is old: it is counted
+  // again, and that can fail.
+  const due =
+    needsCount && count.isSuccess && !counting ? count.data : undefined
+  const failed = needsCount && count.isError && !counting
+  const tonight = due ?? 0
   const dirty = form.on !== (data.days !== null) || days !== data.days
-  const ready = dirty && !bad
+  // Never without knowing who would be deleted.
+  const ready = dirty && !bad && (days === null || due !== undefined)
+  const status = useRef<HTMLParagraphElement>(null)
 
   const put = (changes: Partial<typeof form>) => {
     setForm({ ...form, ...changes })
@@ -117,10 +130,19 @@ function PrivacySettings() {
     ? form.custom.trim()
       ? { text: 'Enter a number of days from 1 to 3,650.', loud: true }
       : { text: 'Enter how many days to keep them.' }
-    : {
-        text: `${hydrated ? `Someone rejected today would be deleted on ${dayIn(days ?? 0)}. ` : ''}${tonight ? `${people(tonight)} would be deleted tonight.` : 'Nobody would be deleted tonight.'}`,
-        loud: tonight > 0,
-      }
+    : failed
+      ? {
+          text: 'Could not count who would be deleted tonight, so this cannot be saved yet.',
+          loud: true,
+        }
+      : {
+          text: `${hydrated ? `Someone rejected today would be deleted on ${dayIn(days ?? 0)}. ` : ''}${
+            due === undefined
+              ? 'Counting who would be deleted tonight…'
+              : `${due ? people(due) : 'Nobody'} would be deleted tonight.`
+          }`,
+          loud: tonight > 0,
+        }
 
   const radio = (on: boolean, title: string, text: string) => (
     <label className="flex cursor-pointer items-start gap-3.5 py-4">
@@ -197,11 +219,27 @@ function PrivacySettings() {
                   </label>
                 )}
                 <p
+                  ref={status}
                   role="status"
+                  tabIndex={-1}
                   className={`leading-normal ${tell.loud ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
                 >
                   {tell.text}
                 </p>
+                {failed && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    onClick={() => {
+                      // This button goes away.
+                      status.current?.focus()
+                      void count.refetch()
+                    }}
+                  >
+                    Try again
+                  </Button>
+                )}
               </div>
             )}
           </div>

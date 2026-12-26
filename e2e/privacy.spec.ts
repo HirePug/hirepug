@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import type { Page, Route } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
@@ -112,6 +113,122 @@ test('a time limit warns before it deletes anyone', async ({ page }) => {
   await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
   await page.reload()
   await expect(days).toHaveValue('1')
+})
+
+/** Opens the settings of a new company with someone who was rejected today. */
+async function openTimeLimit(page: Page, company: string) {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createDraft(page, 'Archivist', 'Files')
+  await addCandidate(page, 'Rita Record')
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Reject' }).click()
+  await expect(page.getByText('Olga Owner rejected Rita')).toBeVisible()
+  await page.goto('/settings/privacy')
+  await page.getByLabel('Delete them automatically').check()
+  await page.getByRole('button', { name: '90 days' }).click()
+  await expect(nobody(page)).toBeVisible()
+}
+
+const nobody = (page: Page) => page.getByText(/Nobody would be deleted tonight/)
+const counting = (page: Page) =>
+  page.getByText(/Counting who would be deleted tonight…/)
+const notCounted = (page: Page) =>
+  page.getByText(
+    'Could not count who would be deleted tonight, so this cannot be saved yet.',
+  )
+const saveButton = (page: Page) =>
+  page.getByRole('button', { name: 'Save changes' })
+
+async function choose(page: Page, days: string) {
+  await page.getByRole('button', { name: 'Other' }).click()
+  await page.getByRole('textbox', { name: 'Delete after' }).fill(days)
+}
+
+/** Handles only the counting, which is all this page loads by itself. */
+const onCount = (page: Page, handle: (route: Route) => unknown) =>
+  page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? handle(route) : route.continue(),
+  )
+
+test('a time limit cannot be saved while it is being counted', async ({
+  page,
+}) => {
+  await openTimeLimit(page, 'Slow Count')
+  let saves = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') saves++
+  })
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await onCount(page, async (route) => {
+    await promise
+    await route.continue()
+  })
+  await choose(page, '1')
+  await expect(counting(page)).toBeVisible()
+  await expect(nobody(page)).toHaveCount(0)
+  await expect(saveButton(page)).toBeDisabled()
+  resolve()
+  await saveButton(page).click()
+  await expect(page.getByRole('alertdialog')).toContainText(
+    'Delete 1 candidate tonight?',
+  )
+  expect(saves).toBe(0)
+})
+
+test('a time limit cannot be saved when the count fails', async ({ page }) => {
+  test.slow()
+  await openTimeLimit(page, 'Failed Count')
+  const again = page.getByRole('button', { name: 'Try again' })
+  const fail = () => onCount(page, (route) => route.abort())
+  await fail()
+  await choose(page, '1')
+  // After a few more attempts.
+  await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
+  await expect(nobody(page)).toHaveCount(0)
+  await expect(saveButton(page)).toBeDisabled()
+
+  // It was counted before, but that number is old.
+  await page.getByRole('button', { name: '90 days' }).click()
+  await expect(counting(page)).toBeVisible()
+  await expect(saveButton(page)).toBeDisabled()
+  await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
+  await expect(nobody(page)).toHaveCount(0)
+  await expect(saveButton(page)).toBeDisabled()
+
+  await page.getByRole('button', { name: 'Discard' }).click()
+  const keep = page.getByLabel('Keep them until I delete them')
+  await expect(keep).toBeChecked()
+  await page.reload()
+  await expect(keep).toBeChecked()
+
+  await page.unroute('**/_serverFn/**')
+  await page.getByLabel('Delete them automatically').check()
+  await page.getByRole('button', { name: '90 days' }).click()
+  await saveButton(page).click()
+  await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
+  await fail()
+  await choose(page, '1')
+  await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
+  await page.unroute('**/_serverFn/**')
+  await again.click()
+  await expect(again).toHaveCount(0)
+  await saveButton(page).click()
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('Delete 1 candidate tonight?')
+  await warning.getByRole('button', { name: 'Go back' }).click()
+
+  // Keeping everyone needs no count.
+  await fail()
+  await choose(page, '2')
+  await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
+  await keep.check()
+  await expect(saveButton(page)).toBeEnabled()
+  // The page loads its settings again after saving.
+  await page.unroute('**/_serverFn/**')
+  await saveButton(page).click()
+  await expect(
+    page.getByText('Saved. Nothing will be deleted on its own.'),
+  ).toBeVisible()
 })
 
 test('an owner deletes the organization after typing its name, an admin cannot', async ({
