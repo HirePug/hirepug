@@ -692,6 +692,15 @@ export const subscription = pgTable('subscription', {
   ...timestamps,
 })
 
+/**
+ * Organizations deleted with BILLING_ENABLED, so that a plan that is paid for
+ * afterwards can be canceled. Only the id, and no reference: the organization
+ * is gone.
+ */
+export const deletedOrganization = pgTable('deleted_organization', {
+  id: uuid().primaryKey(),
+})
+
 /** Webhook events already handled, so a repeated delivery changes nothing. */
 export const billingEvent = pgTable('billing_event', {
   id: text().primaryKey(),

@@ -45,8 +45,9 @@ const idOf = z.union([z.string(), z.object({ id: z.string() })])
 const id = (value: z.infer<typeof idOf>) =>
   typeof value === 'string' ? value : value.id
 
+// Other products in the same Creem account can have an id that is not ours.
 const metadata = z
-  .object({ organizationId: z.string().optional() })
+  .object({ organizationId: z.uuid().optional() })
   .nullish()
   .catch(null)
 
