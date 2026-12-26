@@ -169,6 +169,7 @@ test('the first click beside a button menu only closes it', async ({
 test('a click beside a list in a dialog or a form only closes the list', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await signUpWithCompany(page, 'Olga Owner', 'Beside Lists')
   await createDraft(page, 'Baker', 'Bread')
   const details = page.url()
@@ -189,23 +190,32 @@ test('a click beside a list in a dialog or a form only closes the list', async (
   const dialog = page.getByRole('dialog')
   await button(page, 'Reject…').click()
   await page.getByLabel('Details (optional)').fill('No sourdough')
-  const beside = [
-    button(page, 'Reject'),
-    // Outside the dialog.
-    page.locator('html'),
-  ]
-  for (const target of beside) {
+  for (const outside of [false, true]) {
     await reasonField(page).click()
     await expect(options(page)).toHaveCount(8)
-    await clickAt(page, target)
+    const reject = (await button(page, 'Reject').boundingBox())!
+    // The list covers the rest of the button.
+    const [x, y] = outside
+      ? [8, 300]
+      : [reject.x + reject.width / 2, reject.y + reject.height - 3]
+    expect(
+      await page.evaluate(
+        ([left, top]) =>
+          document.elementFromPoint(left, top)?.closest('[role=listbox]'),
+        [x, y] as const,
+      ),
+    ).toBeNull()
+    await page.mouse.click(x, y)
     await expect(options(page)).toHaveCount(0)
     await expect(reasonField(page)).toBeFocused()
+    await expect(reasonField(page)).toHaveValue('No reason')
     await expect(page.getByLabel('Details (optional)')).toHaveValue(
       'No sourdough',
     )
   }
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
+  await expect(button(page, 'Mark withdrawn')).toBeEnabled()
 
   await button(page, 'Send email').click()
   const message = page.getByRole('textbox', { name: 'Message' })
@@ -318,7 +328,7 @@ test('typing after adding a department or location starts a new search', async (
 })
 
 test('the focus goes back after not closing a job', async ({ page }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Second Thoughts')
+  await signUpWithCompany(page, 'Olga Owner', 'Kept Open')
   await createBoard(page, 'Baker', { Offer: ['Rosa Rye'] })
   await publishDraft(page)
   await open(page, cardMenu(page, 'Rosa Rye'))

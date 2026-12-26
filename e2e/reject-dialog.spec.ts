@@ -387,14 +387,14 @@ test('a search says why the reasons are not there, and rejecting still works', a
 })
 
 test('rejecting with an email works without any reasons', async ({ page }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'No Reasons')
+  await signUpWithCompany(page, 'Olga Owner', 'Without Reasons')
   await createDraft(page, 'Baker', 'Bread')
   const email = await addCandidate(page, 'Rosa Rye')
   await queryDatabase(
     'open',
     // Otherwise it gets the standard reasons.
     'update organization set rejection_reasons_added = true where name = $1',
-    ['No Reasons'],
+    ['Without Reasons'],
   )
   await page.getByRole('button', { name: 'Reject…' }).click()
   await reasonField(page).click()
