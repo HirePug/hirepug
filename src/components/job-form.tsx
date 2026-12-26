@@ -87,10 +87,18 @@ export const UnsavedContext = createContext<(unsaved: boolean) => void>(
 const serialize = (form: HTMLFormElement | null) =>
   form ? JSON.stringify([...new FormData(form)]) : ''
 
+const pick = <T extends string>(choices: Record<T, string>, value: unknown) =>
+  keysOf(choices).find((choice) => choice === value)
+
 /** The fields that React leaves alone when the page becomes ready. */
 const uncontrolled = [
   'title',
   'employmentType',
+  'salaryMin',
+  'salaryMax',
+  'salaryCurrency',
+  'salaryPeriod',
+  'visibility',
   'closingDate',
   'closingTime',
 ] as const
@@ -171,18 +179,23 @@ function Form({
     setTried(false)
     check()
   }
-  // Browsers report a half-typed or impossible date as empty, which would
-  // remove the closing date. Every FormData of this form passes here.
+  // Every FormData of this form passes here.
   const dateRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const element = formRef.current
-    const markBadDate = ({ formData }: FormDataEvent) => {
+    const tidy = ({ formData }: FormDataEvent) => {
+      // Browsers report a half-typed or impossible date as empty, which would
+      // remove the closing date.
       if (dateRef.current?.validity.badInput) {
         formData.set('closingDate', 'incomplete')
       }
+      for (const name of ['salaryMin', 'salaryMax']) {
+        const text = String(formData.get(name))
+        formData.set(name, String(readAmount(text) ?? text))
+      }
     }
-    element?.addEventListener('formdata', markBadDate)
-    return () => element?.removeEventListener('formdata', markBadDate)
+    element?.addEventListener('formdata', tidy)
+    return () => element?.removeEventListener('formdata', tidy)
   }, [])
   // Like `saved`: what the form started from, not what a colleague saved since.
   const savedClosing = useRef(closingMoment(job))
@@ -196,7 +209,19 @@ function Form({
     const fields = new FormData(formRef.current)
     // These keep what someone typed before the page was ready, so what they
     // hold now can be an unsaved change.
-    for (const name of uncontrolled) fields.set(name, initial[name])
+    const early = Object.fromEntries(fields)
+    setFrom(String(early.salaryMin))
+    setTo(String(early.salaryMax))
+    setCurrency(String(early.salaryCurrency))
+    setPeriod((now) => pick(salaryPeriods, early.salaryPeriod) ?? now)
+    setVisibility((now) => pick(jobVisibilities, early.visibility) ?? now)
+    for (const name of uncontrolled) {
+      fields.set(name, String(initial[name] ?? ''))
+    }
+    // Without a saved zone it starts with the viewer's own.
+    if (initial.closingTimeZone) {
+      fields.set('closingTimeZone', initial.closingTimeZone)
+    }
     saved.current = JSON.stringify([...fields])
     setDirty(serialize(formRef.current) !== saved.current)
   }, [hydrated])
@@ -252,8 +277,9 @@ function Form({
   )
 
   const [workplace, setWorkplace] = useState(job.workplaceType)
-  const [from, setFrom] = useState(job.salaryMin?.toLocaleString('en') ?? '')
-  const [to, setTo] = useState(job.salaryMax?.toLocaleString('en') ?? '')
+  // What the texts below say about these fields, which hold their own values.
+  const [from, setFrom] = useState(String(job.salaryMin ?? ''))
+  const [to, setTo] = useState(String(job.salaryMax ?? ''))
   const [currency, setCurrency] = useState(job.salaryCurrency)
   const [period, setPeriod] = useState(job.salaryPeriod)
   const [visibility, setVisibility] = useState(job.visibility)
@@ -307,7 +333,7 @@ function Form({
     >
       <Section
         title="The basics"
-        description="The first things people see on your careers page."
+        description="The first things people see about this job."
       >
         <Field
           label="Job title"
@@ -415,19 +441,13 @@ function Form({
         description="Optional. Leave it empty if you'd rather not show it."
       >
         <div className="flex flex-wrap gap-5">
-          <input
-            type="hidden"
-            name="salaryMin"
-            value={readAmount(from) ?? from}
-          />
-          <input type="hidden" name="salaryMax" value={readAmount(to) ?? to} />
           <div className="min-w-0 flex-[1_1_120px]">
             <Field
               label="From"
-              name=""
+              name="salaryMin"
               inputMode="decimal"
               placeholder="28,000"
-              value={from}
+              defaultValue={initial.salaryMin?.toLocaleString('en')}
               aria-invalid={(tried && Boolean(errors.salaryMin)) || undefined}
               onChange={(event) => setFrom(event.target.value)}
             />
@@ -435,10 +455,10 @@ function Form({
           <div className="min-w-0 flex-[1_1_120px]">
             <Field
               label="To"
-              name=""
+              name="salaryMax"
               inputMode="decimal"
               placeholder="32,000"
-              value={to}
+              defaultValue={initial.salaryMax?.toLocaleString('en')}
               aria-invalid={(tried && Boolean(errors.salaryMax)) || undefined}
               onChange={(event) => setTo(event.target.value)}
             />
@@ -447,11 +467,13 @@ function Form({
             <NativeSelectField
               label="Currency"
               name="salaryCurrency"
-              value={currency}
+              defaultValue={initial.salaryCurrency}
               onChange={(event) => setCurrency(event.target.value)}
             >
               {[
-                ...(CURRENCIES.includes(currency) ? [] : [currency]),
+                ...(CURRENCIES.includes(initial.salaryCurrency)
+                  ? []
+                  : [initial.salaryCurrency]),
                 ...CURRENCIES,
               ].map((code) => (
                 <option key={code}>{code}</option>
@@ -462,7 +484,7 @@ function Form({
             <NativeSelectField
               label="Period"
               name="salaryPeriod"
-              value={period}
+              defaultValue={initial.salaryPeriod}
               onChange={(event) =>
                 setPeriod(event.target.value as keyof typeof salaryPeriods)
               }
@@ -497,9 +519,11 @@ function Form({
                 type="radio"
                 name="visibility"
                 value={value}
-                checked={visibility === value}
+                defaultChecked={initial.visibility === value}
                 onChange={() => setVisibility(value)}
-                className="mt-px size-[22px] flex-none accent-primary"
+                // Keeps the explanation above the save bar, which grows with the
+                // choice, when this gets the focus.
+                className="mt-px size-[22px] flex-none scroll-mb-64 accent-primary"
               />
               <span className="flex flex-col gap-0.5">
                 <span className="text-[17px] font-semibold">
