@@ -41,15 +41,13 @@ export const tabRow =
 /** A row of tabs with a line under it. */
 export function Tabs({
   label,
-  className = '',
   children,
 }: {
   label: string
-  className?: string
   children: ReactNode
 }) {
   return (
-    <nav aria-label={label} className={`${tabRow} ${className}`}>
+    <nav aria-label={label} className={tabRow}>
       {children}
     </nav>
   )
@@ -132,7 +130,7 @@ export function Section({
         )}
         {action && <div className="pt-2">{action}</div>}
       </div>
-      <div className="flex min-w-0 flex-[4_1_560px] flex-col gap-5">
+      <div className="flex min-w-0 flex-[4_1_var(--section-content,560px)] flex-col gap-5">
         {children}
       </div>
     </section>

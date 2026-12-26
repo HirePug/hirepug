@@ -145,7 +145,7 @@ function AuditLog() {
           </div>
           {data.rows.length > 0 ? (
             <>
-              <Table className="min-w-[760px] [&_tbody_tr:last-child]:border-b-0">
+              <Table className="max-lg:min-w-[760px] [&_tbody_tr:last-child]:border-b-0">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-[20%]">When</TableHead>
@@ -170,13 +170,13 @@ function AuditLog() {
                             </span>
                           </time>
                         </TableCell>
-                        <TableCell className="py-[11px] pr-3 font-semibold">
+                        <TableCell className="py-[11px] pr-3 font-semibold wrap-anywhere whitespace-normal">
                           {row.type === 'sign_in_failed'
                             ? 'Unknown person'
                             : (row.actor ?? 'HirePug')}
                         </TableCell>
                         <TableCell
-                          className={`py-[11px] pr-3 whitespace-normal ${row.type === 'sign_in_failed' ? 'font-semibold text-destructive' : ''}`}
+                          className={`py-[11px] pr-3 wrap-anywhere whitespace-normal ${row.type === 'sign_in_failed' ? 'font-semibold text-destructive' : ''}`}
                         >
                           {describeAudit(row.type, row.data)}
                         </TableCell>
