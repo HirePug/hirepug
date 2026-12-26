@@ -402,15 +402,16 @@ test('an open application goes away when the role no longer shows candidates', a
   const mia = await addTeammate(page, browser, 'Mia Mate')
   const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
   await shareJobs('Eyes Shut')
-  const gone = async (what: string) => {
+  const gone = async (
+    what: string,
+    message = `This ${what} does not exist.`,
+  ) => {
     // Beside each other: the page does not take the message with it.
     await expect(
       mia.getByRole('heading', { name: 'Page not found' }),
     ).toBeVisible()
     await expect(
-      mia
-        .locator('[data-sonner-toast]')
-        .getByText(`This ${what} does not exist.`),
+      mia.locator('[data-sonner-toast]').getByText(message),
     ).toBeVisible()
     await expect(mia.getByRole('dialog')).toHaveCount(0)
     await expect(
@@ -443,6 +444,15 @@ test('an open application goes away when the role no longer shows candidates', a
   await setRole('Eyes Shut', 'can_create')
   await mia.getByRole('button', { name: 'Add note' }).click()
   await gone('application')
+
+  await open()
+  await openTab(mia, 'Notes')
+  await mia.getByLabel('Add a note').fill('Looks good')
+  await mia.getByRole('button', { name: 'Add note' }).click()
+  await mia.getByRole('button', { name: 'Edit note' }).click()
+  await setRole('Eyes Shut', 'can_create')
+  await mia.getByRole('button', { name: 'Save', exact: true }).click()
+  await gone('application', 'You can only edit your own notes.')
 
   await open()
   await mia.getByRole('button', { name: 'Send email' }).click()

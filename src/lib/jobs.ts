@@ -94,6 +94,7 @@ export const isRefusal = (message: string) =>
     roleRefused,
     'This application does not exist.',
     'This candidate does not exist.',
+    'You can only edit your own notes.',
   ].includes(message)
 
 export const jobRoleSchema = z.enum(keysOf(jobRoles))
