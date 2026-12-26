@@ -42,6 +42,17 @@ const rejections = (email: string) =>
     [email],
   )
 
+/** Lets the page save, but load nothing until the function it returns runs. */
+async function holdReload(page: Page) {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') await held
+    await route.continue()
+  })
+  return () => release()
+}
+
 async function expectNothingHappened(email: string) {
   expect(await rejections(email)).toEqual([{ status: 'active', details: null }])
   expect(await recordedEmails(email)).toEqual([])
@@ -322,8 +333,18 @@ test('several people are rejected with a reason and their own email', async ({
   await button(page, 'Next: write email').click()
   await expect(title(page, 'Write to 2 candidates')).toBeFocused()
   await field(page, 'Message').fill('Sorry, [full name]')
+  // The dialog does not wait until the table has loaded again.
+  const release = await holdReload(page)
   await button(page, 'Reject and send').click()
+  await expect(dialog(page)).toHaveCount(0)
+  const selected = page.getByRole('group', { name: 'Selected candidates' })
+  for (const name of ['Move to…', 'Reject…']) {
+    await expect(selected.getByRole('button', { name })).toBeDisabled()
+  }
+  await expect(page.getByText('2 candidates rejected')).toHaveCount(0)
+  release()
   await expect(page.getByText('2 candidates rejected')).toBeVisible()
+  await expect(selected).toHaveCount(0)
   for (const [email, name] of [
     [rosa, 'Rosa Rye'],
     [wanda, 'Wanda Wheat'],
@@ -407,12 +428,7 @@ test('the dialog closes once the rejection is saved', async ({ page }) => {
   const email = await openDialog(page, 'Slow Pages')
   await sendEmail(page).check()
   await button(page, 'Next: write email').click()
-  let release = () => {}
-  const held = new Promise<void>((resolve) => (release = resolve))
-  await page.route('**/_serverFn/**', async (route) => {
-    if (route.request().method() === 'GET') await held
-    await route.continue()
-  })
+  const release = await holdReload(page)
   await button(page, 'Reject and send').click()
   await expect(dialog(page)).toHaveCount(0)
   expect(await rejections(email)).toEqual([
