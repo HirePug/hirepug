@@ -304,7 +304,7 @@ export const jobMember = pgTable(
     userId: uuid()
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
-    role: text({ enum: jobRoles }).notNull(),
+    role: text({ enum: keysOf(jobRoles) }).notNull(),
     ...timestamps,
   },
   (table) => [

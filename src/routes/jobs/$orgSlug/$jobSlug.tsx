@@ -60,7 +60,7 @@ function PublicJob() {
       {!open && (
         <p className="bg-cream px-4 py-2.5 text-center text-[15px] text-foreground">
           Preview. This job is {status === 'draft' ? 'a draft' : status}, so
-          only your team can see this page.
+          only its hiring team, owners and admins can see this page.
         </p>
       )}
       <CareersLayout organization={page.organization}>

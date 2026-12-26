@@ -26,7 +26,7 @@ import {
   getBillingDriver,
 } from '#/server/drivers/billing/index.ts'
 import { getEnv } from '#/server/env.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 const SECRET = 'whsec_test'
 const env = getEnv()
@@ -72,6 +72,7 @@ beforeEach(async () => {
     .values({ name: 'Acme', slug: 'acme' })
     .returning()
   orgId = org!.id
+  await joinAsOwner(userId, orgId)
 })
 
 /** A recorded Creem event, for this test's organization. */

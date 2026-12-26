@@ -462,6 +462,7 @@ function NoJobs({ action }: { action: ReactNode }) {
     <div className="py-7">
       <FirstStep title="No jobs to show yet" action={action}>
         You see the jobs you create, and the jobs whose hiring team you are on.
+        Ask an owner or admin to add you.
       </FirstStep>
     </div>
   )
