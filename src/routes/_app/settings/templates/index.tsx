@@ -152,7 +152,7 @@ function Group({
           {description}
         </p>
       </div>
-      <div className="min-w-0 flex-[4_1_560px]">
+      <div className="min-w-0 flex-[4_1_var(--section-content,560px)]">
         <ul className="border-t-[1.5px] border-foreground">{children}</ul>
         {footer}
       </div>

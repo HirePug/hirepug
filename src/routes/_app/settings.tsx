@@ -141,7 +141,9 @@ function SettingsLayout() {
             </DropdownMenuContent>
           </DropdownMenu>
         </nav>
-        <div className="min-w-0 flex-1">
+        {/* Titles go beside the content only where a row of a managed list
+            still fits on one line. */}
+        <div className="min-w-0 flex-1 [--section-content:640px]">
           <Outlet />
         </div>
       </div>

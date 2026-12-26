@@ -130,7 +130,7 @@ export function Section({
         )}
         {action && <div className="pt-2">{action}</div>}
       </div>
-      <div className="flex min-w-0 flex-[4_1_560px] flex-col gap-5">
+      <div className="flex min-w-0 flex-[4_1_var(--section-content,560px)] flex-col gap-5">
         {children}
       </div>
     </section>

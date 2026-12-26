@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   addTeammate,
   expect,
+  invite,
   queryDatabase,
   signUpWithCompany,
   test,
@@ -134,13 +135,20 @@ test.describe('with billing on', () => {
 
   test('no settings page is wider than the screen or cut off', async ({
     page,
+    browser,
   }) => {
     test.setTimeout(120_000)
     await signUpWithCompany(page, 'Owner', 'Every Width')
+    await addTeammate(page, browser, 'Teammate')
+    await invite(page, 'someone.with.a.long.name@subsidiary.example.com')
     const long = 'Research and development of sustainable packaging'
     for (const insert of [
       `insert into audit_log (organization_id, type, data)
        select id, 'sign_in_failed', jsonb_build_object('member', $2::text)`,
+      `insert into audit_log (organization_id, type, actor_id, data)
+       select id, 'role_changed',
+         (select user_id from member where organization_id = organization.id and role = 'owner'),
+         jsonb_build_object('member', $2::text, 'to', 'admin')`,
       `insert into department (organization_id, name, position) select id, $2, 0`,
       `insert into location (organization_id, name, position) select id, $2, 0`,
     ]) {
@@ -157,21 +165,27 @@ test.describe('with billing on', () => {
     const found: string[] = []
     for (const path of [...pages.map(([, to]) => to), template]) {
       await page.goto(path)
-      await expect(
-        page.getByRole('main').getByRole('heading', { level: 2 }).last(),
-      ).toBeAttached()
+      // Not a heading of the menu.
+      await expect(page.locator('main h2:not(nav h2)').last()).toBeAttached()
       for (const width of [375, 768, 1024, 1280, 1440]) {
         await resize(page, width)
         const problems = await page.evaluate(() => {
           const wide = document.documentElement
           const main = document.querySelector('main')!
           const edge = main.getBoundingClientRect().right
-          // Tables scroll sideways by themselves.
+          // Tables scroll sideways by themselves, but only on small screens.
           const own = '[data-slot=table-container], .sr-only'
           return [
             ...(wide.scrollWidth > wide.clientWidth
               ? ['the page scrolls']
               : []),
+            ...[...main.querySelectorAll('[data-slot=table-container]')]
+              .filter(
+                (table) =>
+                  window.innerWidth >= 1024 &&
+                  table.scrollWidth > table.clientWidth,
+              )
+              .map((table) => `a table scrolls: ${table.textContent}`),
             ...[...main.querySelectorAll('*')]
               .filter((part) => !part.closest(own) && part.checkVisibility())
               .filter(
@@ -190,6 +204,18 @@ test.describe('with billing on', () => {
       }
     }
     expect(found).toEqual([])
+  })
+
+  test('a row of a managed list stays on one line on a laptop', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'One Line')
+    await page.goto('/settings/sources')
+    const row = page.getByRole('listitem').filter({ hasText: 'LinkedIn' })
+    for (const width of [1280, 1366, 1440, 1456, 1512]) {
+      await resize(page, width)
+      expect((await row.boundingBox())!.height, `at ${width}`).toBeLessThan(80)
+    }
   })
 })
 
