@@ -1,20 +1,24 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useHydrated } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { DepartmentField } from '#/components/department-field.tsx'
 import {
   Field,
   NativeSelectField,
   SubmitButton,
   useForm,
 } from '#/components/form.tsx'
+import { ManagedChoiceField } from '#/components/managed-choice-field.tsx'
+import type { ManagedListQuery } from '#/components/managed-choice-field.tsx'
 import { Section } from '#/components/page.tsx'
 import { RichTextField } from '#/components/rich-text-editor.tsx'
 import { Segmented } from '#/components/segmented.tsx'
 import { TimeZoneField } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { departmentsQuery } from '#/lib/functions/departments.ts'
-import { jobSuggestionsQuery } from '#/lib/functions/job-suggestions.ts'
+import {
+  addDepartmentForJob,
+  departmentsQuery,
+} from '#/lib/functions/departments.ts'
+import { addLocationForJob, locationsQuery } from '#/lib/functions/locations.ts'
 import {
   canCloseAt,
   closingDateInPast,
@@ -33,7 +37,7 @@ import { readAmount, salaryNote } from '#/lib/salary.ts'
 export const newJob: JobInput = {
   title: '',
   departmentId: null,
-  location: '',
+  locationId: null,
   workplaceType: 'onsite',
   employmentType: 'full_time',
   description: '',
@@ -86,7 +90,6 @@ const serialize = (form: HTMLFormElement | null) =>
 /** The fields that React leaves alone when the page becomes ready. */
 const uncontrolled = [
   'title',
-  'location',
   'employmentType',
   'closingDate',
   'closingTime',
@@ -94,12 +97,13 @@ const uncontrolled = [
 
 /**
  * A job's details in sections, with a bar at the bottom to save them.
- * `status` and `department`, the name, are missing for a job that is not saved
- * yet.
+ * `status` and the names `department` and `location` are missing for a job that
+ * is not saved yet.
  */
 export function JobForm(props: {
   job: JobInput
   department?: string
+  location?: string
   status?: JobStatus
   submitLabel: string
   onSubmit: (job: JobInput) => Promise<void>
@@ -114,6 +118,7 @@ export function JobForm(props: {
 function Form({
   job,
   department = '',
+  location = '',
   status,
   submitLabel,
   onSubmit,
@@ -121,6 +126,7 @@ function Form({
 }: {
   job: JobInput
   department?: string
+  location?: string
   status?: JobStatus
   submitLabel: string
   onSubmit: (job: JobInput) => Promise<void>
@@ -145,15 +151,19 @@ function Form({
   // After React has put the change into the fields.
   const check = () =>
     setTimeout(() => {
-      // Discarded while a department was being added.
+      // Discarded while a department or location was being added.
       if (!formRef.current) return
       setDirty(serialize(formRef.current) !== saved.current)
       if (dirty.current) {
         setJustSaved(false)
       } else {
-        // Back to what was saved, so nothing is left to fix.
+        // Back to what was saved, so nothing is left to fix. Why a new name was
+        // refused goes away with the next choice in that field.
         setTried(false)
-        setErrors({})
+        setErrors(({ departmentId, locationId }) => ({
+          departmentId,
+          locationId,
+        }))
       }
     })
   const changed = () => {
@@ -199,14 +209,20 @@ function Form({
   })
   const queryClient = useQueryClient()
   const departmentRef = useRef<HTMLInputElement>(null)
+  const locationRef = useRef<HTMLInputElement>(null)
   const [addingDepartment, setAddingDepartment] = useState(false)
-  /** Whether someone removed the department. Its field then says so. */
-  const isGone = async (id: string | null) => {
-    if (!id || id === job.departmentId) return false
-    const departments = await queryClient
-      .fetchQuery({ ...departmentsQuery, networkMode: 'always' })
+  const [addingLocation, setAddingLocation] = useState(false)
+  /** Whether someone removed this choice. Its field then says so. */
+  const isGone = async (
+    id: string | null,
+    before: string | null,
+    query: ManagedListQuery,
+  ) => {
+    if (!id || id === before) return false
+    const items = await queryClient
+      .fetchQuery({ ...query, networkMode: 'always' })
       .catch(() => undefined)
-    return departments?.some((row) => row.id === id && !row.archived) === false
+    return items?.some((row) => row.id === id && !row.archived) === false
   }
   const { form, errors, setErrors, formError, pending } = useForm(
     jobSchema.refine(
@@ -224,8 +240,13 @@ function Form({
       } catch (error) {
         saved.current = before
         setDirty(true)
-        if (await isGone(data.departmentId)) departmentRef.current?.focus()
-        else throw error
+        const [noDepartment, noLocation] = await Promise.all([
+          isGone(data.departmentId, job.departmentId, departmentsQuery),
+          isGone(data.locationId, job.locationId, locationsQuery),
+        ])
+        if (!noDepartment && !noLocation) throw error
+        const { current } = noDepartment ? departmentRef : locationRef
+        current?.focus()
       }
     },
   )
@@ -236,7 +257,6 @@ function Form({
   const [currency, setCurrency] = useState(job.salaryCurrency)
   const [period, setPeriod] = useState(job.salaryPeriod)
   const [visibility, setVisibility] = useState(job.visibility)
-  const { data: suggestions } = useQuery(jobSuggestionsQuery)
 
   const live = salaryNote(from, to, currency, salaryPeriods[period])
   const salaryError =
@@ -297,8 +317,13 @@ function Form({
         />
         <div className="flex flex-wrap gap-5">
           <div className="min-w-0 flex-[1_1_240px]">
-            <DepartmentField
+            <ManagedChoiceField
               ref={departmentRef}
+              label="Department"
+              name="departmentId"
+              noun="department"
+              query={departmentsQuery}
+              addItem={addDepartmentForJob}
               saved={
                 job.departmentId
                   ? { id: job.departmentId, name: department }
@@ -313,19 +338,26 @@ function Form({
             />
           </div>
           <div className="min-w-0 flex-[1_1_240px]">
-            <Field
+            <ManagedChoiceField
+              ref={locationRef}
               label="Location"
-              name="location"
-              list="locations"
-              defaultValue={job.location}
-              error={errors.location}
+              name="locationId"
+              noun="location"
+              query={locationsQuery}
+              addItem={addLocationForJob}
+              saved={
+                job.locationId
+                  ? { id: job.locationId, name: location }
+                  : undefined
+              }
+              error={errors.locationId}
+              onError={(message) =>
+                setErrors((all) => ({ ...all, locationId: message }))
+              }
+              onChange={changed}
+              onAdding={setAddingLocation}
             />
           </div>
-          <datalist id="locations">
-            {suggestions?.locations.map((value) => (
-              <option key={value} value={value} />
-            ))}
-          </datalist>
         </div>
         <div className="flex flex-wrap gap-5">
           <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
@@ -540,7 +572,7 @@ function Form({
           <SubmitButton
             pending={pending}
             // Also waits for the page to load: nothing counts as changed before.
-            disabled={pending || addingDepartment || !isDirty}
+            disabled={pending || addingDepartment || addingLocation || !isDirty}
             className="px-6"
           >
             {submitLabel}

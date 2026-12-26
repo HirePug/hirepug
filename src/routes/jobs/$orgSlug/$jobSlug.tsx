@@ -14,7 +14,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   loader: ({ params }) => getPublicJob({ data: params }),
   head: ({ loaderData }) => {
     if (!loaderData) return { meta: [{ title: 'Job not found' }] }
-    const { job, organization, url } = loaderData
+    const { job, organization, address, url } = loaderData
     const { meta, links } = pageHead({
       title: `${job.title} · ${organization.name}`,
       description: summarize(job.description),
@@ -31,7 +31,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
       return { links, meta: [...meta, { name: 'robots', content: 'noindex' }] }
     }
     const data = JSON.stringify(
-      jobPosting({ ...job, publishedAt }, organization),
+      jobPosting({ ...job, publishedAt, address }, organization),
     )
     return {
       links,

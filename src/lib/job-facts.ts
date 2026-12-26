@@ -3,9 +3,9 @@ import type { JobInput } from '#/lib/jobs.ts'
 
 /** A job's facts in one line, such as "Design, Lisbon, on-site, internship". */
 export function jobFacts(
-  job: { department: string } & Pick<
+  job: { department: string; location: string } & Pick<
     JobInput,
-    'location' | 'workplaceType' | 'employmentType'
+    'workplaceType' | 'employmentType'
   >,
 ): string {
   // "Remote, remote" says nothing new.

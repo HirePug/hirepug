@@ -260,13 +260,24 @@ export async function chooseReason(page: Page, name: string) {
 export const departmentField = (page: Page) =>
   page.getByRole('combobox', { name: 'Department' })
 
-/** Chooses a department in the job form, and adds it if it is new. */
-export async function chooseDepartment(page: Page, name: string) {
-  await departmentField(page).fill(name)
+/** The location in the job form. */
+export const locationField = (page: Page) =>
+  page.getByRole('combobox', { name: 'Location' })
+
+async function chooseIn(field: Locator, name: string) {
+  await field.fill(name)
   // The one with this name, or the choice to add it.
-  await page.getByRole('listbox').getByRole('option').last().click()
-  await expect(departmentField(page)).toHaveValue(name)
+  await field.page().getByRole('listbox').getByRole('option').last().click()
+  await expect(field).toHaveValue(name)
 }
+
+/** Chooses a department in the job form, and adds it if it is new. */
+export const chooseDepartment = (page: Page, name: string) =>
+  chooseIn(departmentField(page), name)
+
+/** The same for a location. */
+export const chooseLocation = (page: Page, name: string) =>
+  chooseIn(locationField(page), name)
 
 /** Opens a tab of the timeline on an application. */
 export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>

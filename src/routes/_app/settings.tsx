@@ -32,6 +32,9 @@ function SettingsLayout() {
         <Link to="/settings/departments" {...tabLink}>
           Departments
         </Link>
+        <Link to="/settings/locations" {...tabLink}>
+          Locations
+        </Link>
         <Link to="/settings/rejection-reasons" {...tabLink}>
           Rejection reasons
         </Link>

@@ -37,10 +37,16 @@ import {
   lockDepartmentForUse,
 } from '#/server/db/departments.ts'
 import {
+  addressColumns,
+  locationName,
+  lockLocationForUse,
+} from '#/server/db/locations.ts'
+import {
   application,
   department,
   job,
   jobQuestion,
+  location,
   organization,
   stage,
 } from '#/server/db/schema.ts'
@@ -85,7 +91,7 @@ export function listJobs(
       id: job.id,
       title: job.title,
       department: departmentName,
-      location: job.location,
+      location: locationName,
       visibility: job.visibility,
       applied: inStages('applied'),
       inProgress: inStages('in_progress'),
@@ -94,6 +100,7 @@ export function listJobs(
     })
     .from(job)
     .leftJoin(department, eq(department.id, job.departmentId))
+    .leftJoin(location, eq(location.id, job.locationId))
     .leftJoin(application, eq(application.jobId, job.id))
     .leftJoin(stage, eq(stage.id, application.stageId))
     .where(
@@ -105,20 +112,25 @@ export function listJobs(
           or(
             contains(job.title, word),
             contains(department.name, word),
-            contains(job.location, word),
+            contains(location.name, word),
           ),
         ),
       ),
     )
-    .groupBy(job.id, department.id)
+    .groupBy(job.id, department.id, location.id)
     .orderBy(desc(job.createdAt))
 }
 
 export async function findJob(orgId: string, jobId: string) {
   const [row] = await getDb()
-    .select({ ...getTableColumns(job), department: departmentName })
+    .select({
+      ...getTableColumns(job),
+      department: departmentName,
+      location: locationName,
+    })
     .from(job)
     .leftJoin(department, eq(department.id, job.departmentId))
+    .leftJoin(location, eq(location.id, job.locationId))
     .where(isJob(orgId, jobId))
   return row
 }
@@ -145,6 +157,9 @@ export async function createJob(
   return getDb().transaction(async (tx) => {
     if (columns.departmentId) {
       await lockDepartmentForUse(tx, orgId, columns.departmentId)
+    }
+    if (columns.locationId) {
+      await lockLocationForUse(tx, orgId, columns.locationId)
     }
     const [row] = await tx
       .insert(job)
@@ -195,9 +210,12 @@ export function updateJob(
     if (!canCloseAt(columns.closesAt, current.closesAt)) {
       throw new Error(closingDateInPast)
     }
-    // The one it already has can stay, also when it is archived.
+    // Those it already has can stay, also when they are archived.
     if (columns.departmentId && columns.departmentId !== current.departmentId) {
       await lockDepartmentForUse(tx, orgId, columns.departmentId)
+    }
+    if (columns.locationId && columns.locationId !== current.locationId) {
+      await lockLocationForUse(tx, orgId, columns.locationId)
     }
     await tx.update(job).set(columns).where(eq(job.id, jobId))
   })
@@ -563,7 +581,7 @@ export function listOpenJobs(orgId: string) {
       slug: sql<string>`${job.slug}`,
       title: job.title,
       department: departmentName,
-      location: job.location,
+      location: locationName,
       workplaceType: job.workplaceType,
       employmentType: job.employmentType,
       publishedAt: job.publishedAt,
@@ -571,32 +589,50 @@ export function listOpenJobs(orgId: string) {
     })
     .from(job)
     .leftJoin(department, eq(department.id, job.departmentId))
+    .leftJoin(location, eq(location.id, job.locationId))
     .where(isListed(orgId))
     .orderBy(desc(job.publishedAt))
 }
 
-/** The names of those jobs' departments, in the order of the settings. */
-export async function listOpenDepartments(orgId: string) {
+/** The names that those jobs have from a list, in the order of the settings. */
+async function listOpenNames(
+  orgId: string,
+  table: typeof department | typeof location,
+  usedBy: typeof job.departmentId | typeof job.locationId,
+) {
   const rows = await getDb()
-    .select({ name: department.name })
-    .from(department)
-    .innerJoin(job, eq(job.departmentId, department.id))
+    .select({ name: table.name })
+    .from(table)
+    .innerJoin(job, eq(usedBy, table.id))
     .where(isListed(orgId))
-    .groupBy(department.id)
+    .groupBy(table.id)
     .orderBy(
-      asc(department.archived),
-      asc(department.position),
-      asc(sql`lower(${department.name})`),
+      asc(table.archived),
+      asc(table.position),
+      asc(sql`lower(${table.name})`),
     )
   return rows.map((row) => row.name)
 }
 
+export const listOpenDepartments = (orgId: string) =>
+  listOpenNames(orgId, department, job.departmentId)
+
+export const listOpenLocations = (orgId: string) =>
+  listOpenNames(orgId, location, job.locationId)
+
 const findWithOrganization = async (condition: SQL | undefined) => {
   const [row] = await getDb()
-    .select({ job, organization, department: departmentName })
+    .select({
+      job,
+      organization,
+      department: departmentName,
+      location: locationName,
+      address: addressColumns,
+    })
     .from(job)
     .innerJoin(organization, eq(organization.id, job.organizationId))
     .leftJoin(department, eq(department.id, job.departmentId))
+    .leftJoin(location, eq(location.id, job.locationId))
     .where(condition)
   return row
 }

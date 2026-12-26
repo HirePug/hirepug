@@ -335,11 +335,6 @@ function jobMeta(job: PreviewJob) {
     .join(', ')
 }
 
-const distinct = (values: (string | null)[]) =>
-  [...new Set(values.filter((value): value is string => Boolean(value)))].sort(
-    (a, b) => a.localeCompare(b),
-  )
-
 const THEMES = {
   light: { bg: '#FFFFFF', fg: '#222222', dim: '#5A5A5A', line: '#D5D9DE' },
   dark: { bg: '#1E2329', fg: '#F2F4F6', dim: '#B4BDC7', line: '#46505B' },
@@ -404,8 +399,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
   const [open, setOpen] = useState(data.embedOpen)
   const [first, setFirst] = useState({ department: '', location: '' })
   const [shown, setShown] = useState(first)
-  const { departments } = data
-  const locations = distinct(data.jobs.map((job) => job.location))
+  const { departments, locations } = data
 
   const code = embedSnippet(data.embedScript, {
     org: data.slug,
