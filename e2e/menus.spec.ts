@@ -169,8 +169,8 @@ test('the first click beside a button menu only closes it', async ({
 test('a menu opens again while it is still fading out', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Quick Clicks')
   await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
-  // As on a slow computer.
-  const slow = '[role=menu][data-state=closed] { animation-duration: 1s }'
+  // Longer than any click or change here takes.
+  const slow = '[role=menu][data-state=closed] { animation-duration: 10s }'
   await page.addStyleTag({ content: slow })
   const more = button(page, 'More')
   await open(page, more)
