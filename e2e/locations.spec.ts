@@ -402,10 +402,46 @@ test('an address is entered, changed and cleared by keyboard', async ({
   await change(company, 'Office', 'delete from location')
   await page.keyboard.press('Enter')
   await expect(page.getByText('Someone else deleted "Office".')).toBeVisible()
-  await expect(listNote(page)).toContainText(
-    'This location does not exist any more.',
-  )
+  await expect(listNote(page)).toBeEmpty()
   await expect(street).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add location' })).toBeFocused()
+})
+
+test('nothing can be opened while a change is being saved', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Places')
+  await addLocations(page, 'Berlin', 'Bonn', 'Rome')
+  await press(page, 'Archive Rome')
+  await expect(listNote(page)).toContainText('Rome archived.')
+  const openers = main(page).getByRole('button', {
+    name: /^(Rename|Edit address|Add location)/,
+  })
+  await expect(openers).toHaveCount(7)
+  for (const fails of [true, false]) {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await promise
+      await (fails ? route.abort() : route.continue())
+    })
+    await press(page, 'Move Bonn up')
+    for (const opener of await openers.all())
+      await expect(opener).toBeDisabled()
+    resolve()
+    for (const opener of await openers.all()) await expect(opener).toBeEnabled()
+    await page.unroute('**/_serverFn/**')
+  }
+  await expect(listNote(page)).toContainText('Bonn moved to place 1 of 2.')
+
+  for (const name of ['Berlin', 'Bonn']) await press(page, `Archive ${name}`)
+  await expect(page.getByText('No active locations')).toBeVisible()
+  await expect(page.getByText('No locations yet')).toHaveCount(0)
+  for (const name of ['Berlin', 'Bonn', 'Rome']) {
+    await press(page, `Delete ${name}`)
+  }
+  await expect(page.getByText('No locations yet')).toBeVisible()
+  await expect(page.getByText('No active locations')).toHaveCount(0)
 })
 
 test('filters follow the saved order, and only search engines get the address', async ({
