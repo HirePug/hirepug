@@ -15,6 +15,8 @@ import {
   AlertDialogTrigger,
 } from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { jobsKey } from '#/lib/functions/jobs.ts'
+import { isRefusal } from '#/lib/jobs.ts'
 
 /**
  * Runs a change, then reloads the affected data and reports the outcome.
@@ -39,6 +41,23 @@ export function useAction(queryKey: QueryKey) {
       return false
     }
   }
+}
+
+/**
+ * For forms that go away once the role of the viewer has changed: waits for a
+ * change, and if it is refused for that reason, shows the message on the page
+ * and reloads.
+ */
+export function useRefusalToast() {
+  const queryClient = useQueryClient()
+  return <T,>(change: Promise<T>) =>
+    change.catch((error: unknown) => {
+      if (isRefusal(errorMessage(error))) {
+        toast.error(errorMessage(error))
+        void queryClient.invalidateQueries({ queryKey: jobsKey })
+      }
+      throw error
+    })
 }
 
 export function ConfirmButton({

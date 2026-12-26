@@ -240,7 +240,8 @@ export function ApplicationRows({
   /** Turns on the checkboxes. */
   picked?: ReadonlySet<string>
   onPick?: (ids: string[], on: boolean) => void
-  /** The stages of the row's job, in order. */
+  /** The stages of the row's job, in order. Undefined where the viewer may not
+   * move people. */
   stagesOf: (row: Row) => Stage[] | undefined
   changes: StageChanges
 }) {
@@ -416,13 +417,17 @@ export function ApplicationRows({
 }
 
 /** What a tab without people says. */
-function emptyTab(tab: string, stage?: Stage): [string, string] {
-  if (stage) return [`Nobody is in ${stage.name}`, stageHint(stage)]
+function emptyTab(
+  tab: string,
+  canWork: boolean,
+  stage?: Stage,
+): [string, string?] {
+  if (stage) return [`Nobody is in ${stage.name}`, stageHint(stage, canWork)]
   if (tab === 'rejected') {
-    return ['Nobody was rejected', 'People you reject for this job go here.']
+    return ['Nobody was rejected', 'Rejected people go here.']
   }
   if (tab === 'withdrawn') {
-    return ['Nobody withdrew', 'People you mark as withdrawn go here.']
+    return ['Nobody withdrew', 'Withdrawn people go here.']
   }
   return [
     'Nobody is in process',
@@ -439,6 +444,7 @@ export function ApplicationTable({
   result: { rows, ids: steps, total, page, pages },
   loading,
   stages,
+  canWork,
   jobId,
   changes,
 }: {
@@ -450,15 +456,17 @@ export function ApplicationTable({
   loading: boolean
   /** The stages of the job. */
   stages: Stage[]
+  /** Whether the viewer may move and reject people. */
+  canWork: boolean
   jobId: string
   changes: StageChanges
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   // Neither bulk action works on people who left the pipeline.
   // Not by the tab, which changes before the rows do.
-  const bulk = rows.every(
-    ({ status }) => status === 'active' || status === 'hired',
-  )
+  const bulk =
+    canWork &&
+    rows.every(({ status }) => status === 'active' || status === 'hired')
   // Only rows that are still on the page.
   const selected = bulk ? rows.filter((row) => picked.has(row.id)) : []
   const first = (page - 1) * PAGE_SIZE
@@ -466,6 +474,7 @@ export function ApplicationTable({
     ? ['No matches', 'Nobody in this tab matches your search.']
     : emptyTab(
         tab,
+        canWork,
         stages.find((stage) => stage.id === tab),
       )
 
@@ -521,7 +530,7 @@ export function ApplicationTable({
             steps={steps}
             picked={bulk ? picked : undefined}
             onPick={pick}
-            stagesOf={() => stages}
+            stagesOf={() => (canWork ? stages : undefined)}
             changes={changes}
           />
         )}

@@ -2,7 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { cn } from 'cn'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton, useAction } from '#/components/actions.tsx'
+import {
+  ConfirmButton,
+  useAction,
+  useRefusalToast,
+} from '#/components/actions.tsx'
 import {
   FormError,
   SubmitButton,
@@ -44,7 +48,7 @@ export function Notes({ application }: { application: ApplicationDetails }) {
   return (
     <div className="grid gap-5">
       <p className="text-[15px] text-muted-foreground">
-        Only this job's hiring team, owners and admins see these.
+        Only people who can see this application see these.
       </p>
       <NoteForm
         key={added}
@@ -140,6 +144,7 @@ function NoteForm({
   onSaved: () => void
 }) {
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
   const textarea = useRef<HTMLTextAreaElement>(null)
   function mention(name: string) {
     const field = textarea.current!
@@ -150,7 +155,9 @@ function NoteForm({
   const { form, errors, formError, pending } = useForm(
     noteSchema,
     async ({ body }) => {
-      await saveNote({ data: { applicationId, noteId: note?.id, body } })
+      await orRefused(
+        saveNote({ data: { applicationId, noteId: note?.id, body } }),
+      )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Note saved')
       onSaved()
@@ -227,11 +234,12 @@ export function Evaluations({
   application: ApplicationDetails
 }) {
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
   const own = evaluations.find((row) => row.authorId === viewerId)
   const { form, errors, formError, pending } = useForm(
     evaluationSchema,
     async (input) => {
-      await saveEvaluation({ data: { applicationId: id, ...input } })
+      await orRefused(saveEvaluation({ data: { applicationId: id, ...input } }))
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Evaluation saved')
     },

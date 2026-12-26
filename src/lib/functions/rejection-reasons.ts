@@ -3,6 +3,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { requireAdmin, requireMember } from '#/lib/middleware.ts'
+import { forRole } from '#/server/db/managed-list.ts'
 import * as reasons from '#/server/db/rejection-reasons.ts'
 
 const reasonId = z.uuid()
@@ -11,7 +12,9 @@ const index = z.int().min(0).optional()
 /** Everyone can reject candidates, so everyone can read the reasons. */
 export const listRejectionReasons = createServerFn()
   .middleware([requireMember])
-  .handler(({ context }) => reasons.listReasons(context.orgId))
+  .handler(async ({ context }) =>
+    forRole(context.membership.role, await reasons.listReasons(context.orgId)),
+  )
 
 export const rejectionReasonsQuery = queryOptions({
   // Rejecting changes the counts, and renaming changes what applications show.

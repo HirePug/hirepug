@@ -3,6 +3,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { requireAdmin, requireMember } from '#/lib/middleware.ts'
+import { forRole } from '#/server/db/managed-list.ts'
 import * as sources from '#/server/db/sources.ts'
 
 const sourceId = z.uuid()
@@ -11,7 +12,9 @@ const index = z.int().min(0).optional()
 /** Everyone can add candidates, so everyone can read the sources. */
 export const listSources = createServerFn()
   .middleware([requireMember])
-  .handler(({ context }) => sources.listSources(context.orgId))
+  .handler(async ({ context }) =>
+    forRole(context.membership.role, await sources.listSources(context.orgId)),
+  )
 
 export const sourcesQuery = queryOptions({
   // Adding candidates changes the counts, and renaming what applications show.

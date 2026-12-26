@@ -94,7 +94,10 @@ describe('listJobs', () => {
     expect(
       await jobs.listJobs(asOwner(orgA), { status: 'open', q: '' }),
     ).toMatchObject([
-      { title: 'Cook', applied: 2, inProgress: 2, offer: 1, applicants: 8 },
+      {
+        title: 'Cook',
+        people: { applied: 2, inProgress: 2, offer: 1, applicants: 8 },
+      },
     ])
   })
 
@@ -153,6 +156,7 @@ describe('getJobsOverview', () => {
     expect(await getJobsOverview(asOwner(orgA))).toEqual({
       jobs: 4,
       openJobs: 3,
+      seesPeople: true,
       departments: ['Kitchen', 'Floor'],
       waiting: 7,
       jobsWaiting: 3,
@@ -165,12 +169,14 @@ describe('getJobsOverview', () => {
     expect(await getJobsOverview(asOwner(orgA))).toMatchObject({
       jobs: 1,
       openJobs: 1,
+      seesPeople: true,
       waiting: 0,
       jobsWaiting: 0,
       mostWaiting: null,
     })
     expect(await getJobsOverview(asOwner(orgB))).toMatchObject({
       jobs: 0,
+      seesPeople: false,
       waiting: 0,
     })
   })

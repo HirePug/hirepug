@@ -10,7 +10,7 @@ import {
 } from '#/components/candidate-form.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
-import { Section } from '#/components/page.tsx'
+import { NotFoundPart, Section } from '#/components/page.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatDate } from '#/components/time.tsx'
@@ -36,6 +36,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
       meta: [{ title: `${loaderData?.fullName ?? 'Candidate'} · HirePug` }],
     }),
     component: Candidate,
+    notFoundComponent: NotFoundPart,
   },
 )
 
@@ -68,9 +69,11 @@ function Candidate() {
           </>
         }
         actions={
-          <Button variant="outline" onClick={() => setEditing(true)}>
-            Edit details
-          </Button>
+          candidate.canEdit && (
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              Edit details
+            </Button>
+          )
         }
       />
       <div>
@@ -123,7 +126,7 @@ function Candidate() {
           <PersonalData id={candidateId} name={candidate.fullName} />
         )}
       </div>
-      {editing && (
+      {candidate.canEdit && editing && (
         <EditCandidateDialog
           candidate={candidate}
           onClose={() => setEditing(false)}

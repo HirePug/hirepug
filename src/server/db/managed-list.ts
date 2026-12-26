@@ -2,6 +2,7 @@ import { and, asc, count, eq, ne, not, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Address } from '#/lib/address.ts'
+import { canManage } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { organization } from '#/server/db/schema.ts'
@@ -21,6 +22,20 @@ async function lockOrganization(tx: Tx, orgId: string) {
     .where(eq(organization.id, orgId))
     .for('no key update')
 }
+
+/**
+ * A list for a member of the team with this role in the company. How many
+ * applications have an item includes those for jobs whose candidates a member
+ * cannot see, so it is null for them.
+ */
+export const forRole = <T extends { inUse: number }>(
+  role: string,
+  items: T[],
+) =>
+  items.map((item) => ({
+    ...item,
+    inUse: canManage(role) ? item.inUse : null,
+  }))
 
 /**
  * Data access for a list that a company manages in the settings, and that its

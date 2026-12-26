@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, isNotFound, useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
@@ -9,6 +9,7 @@ import {
   errorMessage,
   useForm,
 } from '#/components/form.tsx'
+import { WarningIcon } from '#/components/icons.tsx'
 import { Initials, InitialsRow } from '#/components/initials.tsx'
 import { LoadingPart } from '#/components/page.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -79,7 +80,8 @@ export function HiringTeamDialog({
             Hiring team
           </DialogTitle>
           <DialogDescription>
-            Owners and admins see every job, also when they are not on its team.
+            Owners and admins can do everything on every job, also when they are
+            not on its team.
           </DialogDescription>
         </DialogHeader>
         <Team jobId={jobId} focusTitle={() => title.current?.focus()} />
@@ -95,7 +97,11 @@ function Team({
   jobId: string
   focusTitle: () => void
 }) {
-  const { data, error, refetch } = useQuery(hiringTeamQuery(jobId))
+  const { data, error, refetch } = useQuery({
+    ...hiringTeamQuery(jobId),
+    // The whole page goes away when they were taken off the job.
+    throwOnError: (failure) => isNotFound(failure),
+  })
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const run = useAction(jobsKey)
@@ -150,7 +156,13 @@ function Team({
       () => changeTeamRole({ data: { jobId, userId: person.id, role } }),
       role === 'lead'
         ? `${person.name} is now the job lead. ${lead?.name} has full access.`
-        : `${person.name} now has the role ${jobRoles[role]}`,
+        : [
+            `${person.name} now has the role ${jobRoles[role]}`,
+            role === 'can_create' &&
+              interviewsLeft(person, person.id === viewerId),
+          ]
+            .filter(Boolean)
+            .join('. '),
     )
   }
 
@@ -188,73 +200,108 @@ function Team({
           </p>
         ))}
       <ul aria-label="People on this team" className="border-t border-border">
-        {team.map((person) => (
-          <li
-            key={person.id}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
-          >
-            <div className="flex min-w-0 flex-[1_1_200px] items-center gap-3">
-              <Initials name={person.name} />
-              <div className="min-w-0">
-                <div className="font-semibold wrap-anywhere">
-                  {person.name}
-                  {person.id === viewerId && ' (you)'}
-                </div>
-                {canManage(person.companyRole) && (
-                  <div className="text-[15px] text-muted-foreground">
-                    {person.companyRole === 'owner' ? 'Owner' : 'Admin'}
+        {team.map((person) => {
+          const warning =
+            person.role === 'can_create' &&
+            interviewsLeft(person, person.id === viewerId)
+          return (
+            <li
+              key={person.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
+            >
+              <div className="flex min-w-0 flex-[1_1_200px] items-center gap-3">
+                <Initials name={person.name} />
+                <div className="min-w-0">
+                  <div className="font-semibold wrap-anywhere">
+                    {person.name}
+                    {person.id === viewerId && ' (you)'}
                   </div>
+                  {canManage(person.companyRole) && (
+                    <div className="text-[15px] text-muted-foreground">
+                      {person.companyRole === 'owner' ? 'Owner' : 'Admin'}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex min-h-11 flex-wrap items-center gap-2 sm:w-62">
+                {canChange && person.role !== 'lead' ? (
+                  <>
+                    <Select
+                      value={person.role}
+                      onValueChange={(value) => setRole(person, value)}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        data-role-of={person.id}
+                        aria-label={`Role of ${person.name}`}
+                        className="w-36"
+                        savesAtOnce
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(jobRoles).map(([role, label]) => (
+                          <SelectItem key={role} value={role}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <ConfirmButton
+                      {...removalText(person, person.id === viewerId)}
+                      onConfirm={() => remove(person)}
+                    />
+                  </>
+                ) : (
+                  jobRoles[person.role]
                 )}
               </div>
-            </div>
-            <div className="flex min-h-11 flex-wrap items-center gap-2 sm:w-62">
-              {canChange && person.role !== 'lead' ? (
-                <>
-                  <Select
-                    value={person.role}
-                    onValueChange={(value) => setRole(person, value)}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      data-role-of={person.id}
-                      aria-label={`Role of ${person.name}`}
-                      className="w-36"
-                      savesAtOnce
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(jobRoles).map(([role, label]) => (
-                        <SelectItem key={role} value={role}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <ConfirmButton
-                    {...removalText(person, person.id === viewerId)}
-                    onConfirm={() => remove(person)}
-                  />
-                </>
-              ) : (
-                jobRoles[person.role]
+              {warning && (
+                <p className="flex basis-full items-start gap-1.5 text-sm font-semibold text-destructive">
+                  <WarningIcon className="mt-0.5 size-4 shrink-0" />
+                  {warning}
+                </p>
               )}
-            </div>
-          </li>
-        ))}
+            </li>
+          )
+        })}
       </ul>
       <div className="grid gap-2 text-[15px] leading-[1.45] text-muted-foreground">
+        <dl className="grid gap-1">
+          {roleTexts.map(([who, text]) => (
+            <div key={who}>
+              <dt className="inline font-semibold text-foreground">{who}:</dt>{' '}
+              <dd className="inline">{text}</dd>
+            </div>
+          ))}
+        </dl>
         <p>
-          Every job needs a lead. To change it, choose Job lead for someone
-          else.
-        </p>
-        <p>
-          For now, everyone on the team can see and work on this job, whatever
-          their role. Only the job lead, people with full access, owners and
-          admins can change the team.
+          Every job needs a lead.
+          {canChange && ' To change it, choose Job lead for someone else.'}
         </p>
       </div>
     </div>
+  )
+}
+
+const roleTexts = [
+  ['Job lead and Full access', 'can do everything on this job.'],
+  ['Can hire', 'works with the candidates, but cannot change the job.'],
+  ['Can review', 'sees the candidates, and adds notes and evaluations.'],
+  [
+    'Can create',
+    'edits and publishes the job post and its form, but does not see candidates.',
+  ],
+] as const
+
+/** A warning about planned interviews for someone who stops seeing the
+ * candidates. False without any, and for owners and admins, who always do. */
+const interviewsLeft = (person: Person, isViewer: boolean, of = '') => {
+  const planned = person.plannedInterviews ?? 0
+  return (
+    planned > 0 &&
+    !canManage(person.companyRole) &&
+    `${isViewer ? 'You' : 'They'} are still an interviewer in ${planned} planned ${planned === 1 ? 'interview' : 'interviews'}${of}, and will not hear about changes to ${planned === 1 ? 'it' : 'them'}.`
   )
 }
 
@@ -277,15 +324,13 @@ function removalText(person: Person, isViewer: boolean) {
       description: `${who} can still see this job, because owners and admins see every job. ${who} will no longer get emails about its new applications.`,
     }
   }
-  const planned = person.plannedInterviews
-  const warning =
-    planned > 0 &&
-    `${who} are still an interviewer in ${planned} planned ${planned === 1 ? 'interview' : 'interviews'} for this job, and will not hear about changes to ${planned === 1 ? 'it' : 'them'}. Choose someone else for ${planned === 1 ? 'that one' : 'those'} first.`
+  const warning = interviewsLeft(person, isViewer, ' for this job')
   return {
     ...texts,
     description: [
       `${who} lose access to this job right away. ${isViewer ? 'Your' : 'Their'} notes and activity stay.`,
-      warning,
+      warning &&
+        `${warning} Choose someone else for ${person.plannedInterviews === 1 ? 'that one' : 'those'} first.`,
     ]
       .filter(Boolean)
       .join(' '),

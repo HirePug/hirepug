@@ -3,7 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import type { ApplicationOrigin, SystemSource } from '#/lib/application.ts'
 import type { ReportRange } from '#/lib/reports.ts'
 import { getDb } from '#/server/db/client.ts'
-import { seesJob } from '#/server/db/job-access.ts'
+import { hasRight } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 
 // The figures of the reports page. As everywhere, the viewer comes from the
@@ -16,11 +16,11 @@ const inRange = ({ from, to }: Scope, time: SQL) => sql`
   ${time} >= ${from}::date::timestamp at time zone 'UTC'
   and ${time} < (${to}::date + 1)::timestamp at time zone 'UTC'`
 
-/** Rows of jobs that the viewer can see, and of the job if there is one. */
+/** Rows of jobs whose candidates the viewer can see, and of the job if there is one. */
 const ofJobs = ({ viewer, jobId }: Scope, organizationId: SQL, id: SQL) =>
   and(
     sql`${organizationId} = ${viewer.orgId}`,
-    seesJob(viewer, id),
+    hasRight(viewer, 'seeCandidates', id),
     jobId ? sql`${id} = ${jobId}` : undefined,
   )
 

@@ -3,6 +3,7 @@ import {
   Link,
   Outlet,
   createFileRoute,
+  isNotFound,
   linkOptions,
   redirect,
   useParams,
@@ -52,7 +53,9 @@ export const Route = createFileRoute('/_app')({
         // Not `retry`: setting that makes loaders try again too. The other
         // delays are the default ones.
         retryDelay: (failures, error) =>
-          isOutdatedError(error) ? 0 : Math.min(1000 * 2 ** failures, 30_000),
+          isOutdatedError(error) || isNotFound(error)
+            ? 0
+            : Math.min(1000 * 2 ** failures, 30_000),
       },
     })
   },
