@@ -284,7 +284,9 @@ test('the jobs list filters by status and title', async ({ page }) => {
   await publishDraft(page)
 
   await page.goto('/dashboard/jobs')
-  await expect(page.getByRole('link', { name: 'Developer' })).toBeVisible()
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Developer' }),
+  ).toBeVisible()
   await expect(page.getByRole('link', { name: 'Designer' })).toHaveCount(0)
   await page.getByRole('link', { name: 'Draft' }).click()
   await expect(page.getByRole('link', { name: 'Designer' })).toBeVisible()
@@ -296,7 +298,9 @@ test('the jobs list filters by status and title', async ({ page }) => {
   await page.getByLabel('Search title or location').fill('dev')
   await expect(page.getByText('No draft jobs match')).toBeVisible()
   await page.getByRole('link', { name: 'Open (1)', exact: true }).click()
-  await expect(page.getByRole('link', { name: 'Developer' })).toBeVisible()
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Developer' }),
+  ).toBeVisible()
 
   // The menu clears the search, and it stays cleared.
   const search = page.getByLabel('Search title or location')

@@ -571,8 +571,12 @@ test('filters follow the saved order, and only search engines get the address', 
     page.getByRole('region', { name: 'Jobs in the preview' }).getByText('Host'),
   ).toBeVisible()
   await page.goto('/dashboard/jobs?q=centre%20hall%20host')
-  await expect(page.getByRole('link', { name: 'Host' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Waiter' })).toHaveCount(0)
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Host' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Waiter' }),
+  ).toHaveCount(0)
 
   // Not for a job that is unlisted, or that only the team can see.
   await reload(other)
