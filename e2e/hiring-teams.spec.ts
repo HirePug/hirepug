@@ -275,7 +275,7 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await expect(
     member.getByText('Olga Owner is now the job lead. Mia Mate has full'),
   ).toBeVisible()
-  await member.getByRole('button', { name: 'Remove Mia Mate' }).click()
+  await member.getByRole('button', { name: 'Leave this hiring team' }).click()
   const leaving = member.getByRole('alertdialog')
   await expect(leaving).toContainText('Leave this hiring team?')
   await expect(leaving).toContainText(
@@ -314,8 +314,8 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   )
   await question.getByRole('button', { name: 'Cancel' }).click()
 
-  await member.getByRole('button', { name: 'Remove Mia Mate' }).click()
-  await leaving.getByRole('button', { name: 'Remove' }).click()
+  await member.getByRole('button', { name: 'Leave this hiring team' }).click()
+  await leaving.getByRole('button', { name: 'Leave' }).click()
   await expect(member).toHaveURL(/\/dashboard\/jobs(\?|$)/)
   await expect(
     member.getByText('Mia Mate was removed from the hiring team'),
@@ -393,9 +393,13 @@ test('the dialog works with the keyboard and on a phone', async ({ page }) => {
   expect(box.x + box.width).toBeLessThanOrEqual(375)
   expect(box.y).toBeGreaterThanOrEqual(0)
   expect(box.y + box.height).toBeLessThanOrEqual(667)
-  expect(
-    await dialog.evaluate((node) => node.scrollWidth - node.clientWidth),
-  ).toBe(0)
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 667 })
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth - node.clientWidth),
+      `${width}px`,
+    ).toBe(0)
+  }
 
   // Adds, changes and removes someone without the mouse.
   await dialog.getByLabel('Person', { exact: true }).focus()
@@ -407,6 +411,9 @@ test('the dialog works with the keyboard and on a phone', async ({ page }) => {
   await expect(dialog.getByRole('listitem')).toHaveCount(14)
   const role = dialog.getByRole('combobox', { name: 'Role of Person 10' })
   await role.focus()
+  // A letter alone does not make them the lead.
+  await page.keyboard.press('j')
+  await expect(role).toHaveText('Can review')
   await page.keyboard.press('Enter')
   await page.getByRole('option', { name: 'Can create' }).press('Enter')
   await expect(role).toHaveText('Can create')

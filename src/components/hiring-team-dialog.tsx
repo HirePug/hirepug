@@ -61,7 +61,7 @@ export function HiringTeamDialog({
         <Button
           variant="ghost"
           size="sm"
-          className="-mx-2 px-2"
+          className="group -mx-2 px-2"
           disabled={disabled}
         >
           <InitialsRow people={people} />
@@ -207,7 +207,7 @@ function Team({
                 )}
               </div>
             </div>
-            <div className="flex min-h-11 items-center gap-1 max-sm:pl-11">
+            <div className="flex min-h-11 flex-wrap items-center gap-2 sm:w-62">
               {canChange && person.role !== 'lead' ? (
                 <>
                   <Select
@@ -219,6 +219,15 @@ function Team({
                       data-role-of={person.id}
                       aria-label={`Role of ${person.name}`}
                       className="w-36"
+                      onKeyDown={(event) => {
+                        // A letter would choose a role without opening the
+                        // menu. Shortcuts of the browser still work.
+                        if (
+                          /^\S$/.test(event.key) &&
+                          !(event.ctrlKey || event.metaKey || event.altKey)
+                        )
+                          event.preventDefault()
+                      }}
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -231,8 +240,6 @@ function Team({
                     </SelectContent>
                   </Select>
                   <ConfirmButton
-                    label="Remove"
-                    ariaLabel={`Remove ${person.name}`}
                     {...removalText(person, person.id === viewerId)}
                     onConfirm={() => remove(person)}
                   />
@@ -260,13 +267,21 @@ function Team({
 }
 
 function removalText(person: Person, isViewer: boolean) {
-  const title = isViewer
-    ? 'Leave this hiring team?'
-    : `Remove ${person.name} from this hiring team?`
+  const texts = isViewer
+    ? {
+        label: 'Leave',
+        ariaLabel: 'Leave this hiring team',
+        title: 'Leave this hiring team?',
+      }
+    : {
+        label: 'Remove',
+        ariaLabel: `Remove ${person.name}`,
+        title: `Remove ${person.name} from this hiring team?`,
+      }
   const who = isViewer ? 'You' : 'They'
   if (canManage(person.companyRole)) {
     return {
-      title,
+      ...texts,
       description: `${who} can still see this job, because owners and admins see every job.`,
     }
   }
@@ -275,7 +290,7 @@ function removalText(person: Person, isViewer: boolean) {
     planned > 0 &&
     `${who} are still an interviewer in ${planned} planned ${planned === 1 ? 'interview' : 'interviews'} for this job, and will not hear about changes to ${planned === 1 ? 'it' : 'them'}. Choose someone else for ${planned === 1 ? 'that one' : 'those'} first.`
   return {
-    title,
+    ...texts,
     description: [
       `${who} lose access to this job right away. ${isViewer ? 'Your' : 'Their'} notes and activity stay.`,
       warning,

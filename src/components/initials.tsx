@@ -29,7 +29,7 @@ export function InitialsRow({
   people: { id: string; name: string }[]
 }) {
   return (
-    <span className="flex -space-x-1 *:ring-2 *:ring-background">
+    <span className="flex -space-x-1 *:ring-2 *:ring-background group-hover:*:ring-tint">
       {people.slice(0, 4).map(({ id, name }) => (
         <Initials key={id} name={name} />
       ))}
