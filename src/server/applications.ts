@@ -4,7 +4,7 @@ import { createApplication } from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { emailCandidates, emailTeam } from '#/server/db/emails.ts'
-import { listJobTeam } from '#/server/db/job-access.ts'
+import { listApplicationRecipients } from '#/server/db/job-access.ts'
 import type { job, organization } from '#/server/db/schema.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { logError } from '#/server/log-error.ts'
@@ -87,7 +87,7 @@ async function notify(
   application: { id: string; fullName: string },
 ) {
   const { title } = appliedTo
-  const team = await listJobTeam(org.id, appliedTo.id)
+  const recipients = await listApplicationRecipients(org.id, appliedTo.id)
   await getDb().transaction(async (tx) => {
     // This goes to whatever address the visitor entered. Of their own words it
     // contains only the first name, see `firstName`.
@@ -104,15 +104,9 @@ async function notify(
         footer: 'If you did not apply for this job, you can ignore this email.',
       },
     )
-    await emailTeam(
-      tx,
-      org.id,
-      application.id,
-      team.filter((person) => person.applicationEmails === 'immediate'),
-      {
-        subject: `New application for ${title}`,
-        body: `${application.fullName} applied for ${title}.`,
-      },
-    )
+    await emailTeam(tx, org.id, application.id, recipients, {
+      subject: `New application for ${title}`,
+      body: `${application.fullName} applied for ${title}.`,
+    })
   })
 }

@@ -12,7 +12,7 @@ import type {
 } from '#/lib/email-templates.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { checkApplication, memberSeesJob } from '#/server/db/job-access.ts'
+import { checkApplication, memberIsOnJob } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { isMember } from '#/server/db/organizations.ts'
 import {
@@ -383,7 +383,7 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
     .where(
       and(
         eq(member.id, memberId),
-        memberSeesJob(application.jobId),
+        memberIsOnJob(application.jobId),
         // As with emails at once, not people the team added itself.
         eq(application.origin, 'applied'),
         sql`${application.createdAt} > ${member.digestedAt}`,

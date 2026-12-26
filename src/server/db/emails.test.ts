@@ -8,6 +8,7 @@ import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
+import { addToTeam } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   application,
@@ -282,6 +283,8 @@ it('queues nothing when the transaction fails', async () => {
 })
 
 describe('daily email', () => {
+  beforeEach(() => addToTeam(asOwner(orgA, ada), jobId, bob, 'can_review'))
+
   it('lists the applications since the last one, once', async () => {
     await apply('Early Bird')
     await emails.saveNotificationSetting(orgA, bob, 'daily')
