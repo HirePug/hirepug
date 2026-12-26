@@ -299,6 +299,8 @@ async function applyState(
       const newer = !row.providerCreatedAt || createdAt > row.providerCreatedAt
       // Not known to be paid for. A payment sends another event.
       const isUnpaid = newer && state.status === 'past_due'
+      // shortcut: this forgets it, so an older "active" that arrives after its
+      // end counts as new. Remember ignored ones if that ever happens.
       if (!runs && (!row.hasRun || isUnpaid)) return 'ignored'
       // A paused plan can be resumed, and a canceled one works until its end.
       // So only one that runs may take its place.
