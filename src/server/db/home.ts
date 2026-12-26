@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
 import { seesJob } from '#/server/db/job-access.ts'
@@ -7,6 +7,7 @@ import {
   application,
   invitation,
   job,
+  jobMember,
   member,
   organization,
   stage,
@@ -54,6 +55,21 @@ export async function getJobsOverview(viewer: Viewer) {
       : null,
   }
 }
+
+/** The open jobs that the viewer is on. Not all that owners and admins see. */
+export const listYourJobs = (viewer: Viewer) =>
+  getDb()
+    .select({ id: job.id, title: job.title })
+    .from(job)
+    .innerJoin(jobMember, eq(jobMember.jobId, job.id))
+    .where(
+      and(
+        eq(job.organizationId, viewer.orgId),
+        eq(jobMember.userId, viewer.userId),
+        eq(job.status, 'open'),
+      ),
+    )
+    .orderBy(asc(sql`lower(${job.title})`), desc(job.createdAt))
 
 /**
  * The first steps for a new organization, as Home's checklist shows them. A

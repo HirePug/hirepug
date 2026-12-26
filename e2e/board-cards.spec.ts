@@ -62,7 +62,7 @@ test('cards tell people who applied from those the team added', async ({
   await signUpWithCompany(page, 'Olga Owner', 'Card Words')
   const address = await publishJob(page, 'Plumber')
   await addCandidate(page, 'Ada Added')
-  await page.getByRole('link', { name: 'Plumber' }).click()
+  await page.getByRole('main').getByRole('link', { name: 'Plumber' }).click()
   await page.getByRole('button', { name: 'Add candidate' }).first().click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Full name').fill('Lin Linked')
@@ -88,7 +88,7 @@ test('cards tell people who applied from those the team added', async ({
     visitor.getByRole('heading', { name: 'Thank you for applying' }),
   ).toBeVisible()
 
-  await page.getByRole('link', { name: 'Plumber' }).click()
+  await page.getByRole('main').getByRole('link', { name: 'Plumber' }).click()
   await page.reload()
   await expect(card(page, 'Ada Added')).toContainText('Added today')
   await expect(card(page, 'Lin Linked')).toContainText('Added today')

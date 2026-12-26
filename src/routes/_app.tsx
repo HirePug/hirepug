@@ -1,12 +1,14 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import {
   Link,
   Outlet,
   createFileRoute,
   linkOptions,
   redirect,
+  useParams,
 } from '@tanstack/react-router'
 import type { ErrorComponentProps } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { goTo, signOut } from '#/components/auth-page.tsx'
@@ -29,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
 import { authClient } from '#/lib/auth-client.ts'
+import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
@@ -40,6 +43,8 @@ export const Route = createFileRoute('/_app')({
     }
     if (!viewer.organization) throw redirect({ to: '/create-organization' })
   },
+  // Never fails: without the list, the pages still work.
+  loader: ({ context }) => context.queryClient.prefetchQuery(yourJobsQuery),
   component: AppLayout,
   errorComponent: AppError,
 })
@@ -69,8 +74,8 @@ function AppLayout() {
 
   return (
     <div className="flex min-h-svh flex-col gap-3 bg-sky p-3 text-foreground md:flex-row">
-      <aside className="flex shrink-0 flex-col gap-3 px-1 md:sticky md:top-3 md:h-[calc(100svh-24px)] md:w-[216px] md:justify-between md:gap-8 md:py-3">
-        <div className="flex flex-col gap-3 md:gap-7">
+      <aside className="flex shrink-0 flex-col gap-3 px-1 md:sticky md:top-3 md:-mx-1 md:h-[calc(100svh-24px)] md:w-[224px] md:justify-between md:gap-5 md:overflow-y-auto md:px-2 md:py-3">
+        <div className="flex shrink-0 flex-col gap-3 md:gap-7">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-3 md:flex-col md:items-stretch md:gap-5">
             <Link
               to="/dashboard"
@@ -108,7 +113,8 @@ function AppLayout() {
             )}
           </nav>
         </div>
-        <div className="flex flex-col gap-2 max-md:hidden">
+        <YourJobs />
+        <div className="flex shrink-0 flex-col gap-2 max-md:hidden">
           <AccountMenu name={viewer.user.name} email={viewer.user.email} />
           <a
             href={releaseUrl}
@@ -129,6 +135,46 @@ function AppLayout() {
       {/* At the top: the bottom right is where the pages keep Save buttons. */}
       <Toaster position="top-center" />
     </div>
+  )
+}
+
+/** The open jobs the viewer is on. They scroll by themselves when they do not
+ * fit. In a very low window, the whole sidebar scrolls. */
+function YourJobs() {
+  const { data: jobs } = useQuery(yourJobsQuery)
+  const { jobId } = useParams({ strict: false })
+  if (!jobs?.length) return null
+  return (
+    <nav
+      aria-labelledby="your-jobs"
+      className="flex min-h-28 flex-1 flex-col gap-1 max-md:hidden"
+    >
+      <h2
+        id="your-jobs"
+        className="px-3.5 text-sm font-semibold text-muted-foreground"
+      >
+        Your jobs
+      </h2>
+      <ul className="overflow-y-auto">
+        {jobs.map(({ id, title }) => (
+          <li key={id}>
+            <Link
+              to="/dashboard/jobs/$jobId/applicants"
+              params={{ jobId: id }}
+              title={title}
+              // On the job's other tabs too.
+              aria-current={id === jobId ? 'page' : undefined}
+              className={cn(
+                'block truncate rounded-full px-3.5 py-2 text-[15px] font-medium hover:bg-tint-strong/60 focus-visible:-outline-offset-3',
+                id === jobId && 'bg-cream hover:bg-cream',
+              )}
+            >
+              {title}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
   )
 }
 

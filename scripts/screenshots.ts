@@ -53,7 +53,7 @@ try {
   await shot('home')
 
   await page.goto(`${url}/dashboard/jobs`)
-  await page.getByRole('heading', { name: 'Jobs' }).waitFor()
+  await page.getByRole('heading', { name: 'Jobs', exact: true }).waitFor()
   await shot('jobs')
 
   const job = await page

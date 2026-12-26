@@ -15,6 +15,18 @@ export const jobsOverviewQuery = queryOptions({
   queryFn: () => getJobsOverview(),
 })
 
+export const getYourJobs = createServerFn()
+  .middleware([requireMember])
+  .handler(({ context }) => home.listYourJobs(context.membership))
+
+export const yourJobsQuery = queryOptions({
+  queryKey: [...jobsKey, 'yours'],
+  queryFn: () => getYourJobs(),
+  staleTime: 60_000,
+  // Every change to a job waits for this list to reload.
+  retry: false,
+})
+
 /** Home's checklist for owners and admins. Null for members, who cannot do
  * most of its steps. */
 export const getOnboarding = createServerFn()

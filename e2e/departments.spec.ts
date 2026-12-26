@@ -429,7 +429,9 @@ test('filters follow the saved order, and a new name shows everywhere', async ({
     page.getByRole('region', { name: 'Jobs in the preview' }).getByText('Host'),
   ).toBeVisible()
   await page.goto('/dashboard/jobs')
-  await expect(page.getByRole('link', { name: 'Host' })).toBeVisible()
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Host' }),
+  ).toBeVisible()
   expect(await filterNames(page, 'Department')).toEqual([
     'New  Centre',
     'Alpha',
@@ -438,8 +440,12 @@ test('filters follow the saved order, and a new name shows everywhere', async ({
   ])
   await page.getByLabel('Department').selectOption('New  Centre')
   await page.getByLabel('Search title or location').fill('centre')
-  await expect(page.getByRole('link', { name: 'Host' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Waiter' })).toHaveCount(0)
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Host' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Waiter' }),
+  ).toHaveCount(0)
   await page.getByRole('link', { name: 'Draft' }).click()
   await expect(page.getByText('No draft jobs match')).toBeVisible()
 })
