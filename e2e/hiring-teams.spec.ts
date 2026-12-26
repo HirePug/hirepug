@@ -45,13 +45,19 @@ test('a member sees only the jobs they are on', async ({ page, browser }) => {
   const preview = `/jobs/quiet-search/${jobId}`
   const board = `/dashboard/jobs/${jobId}/applicants`
   const pages = [job, board, application, candidate]
-  for (const path of [...pages, preview]) {
+  for (const path of [...pages, preview, '/dashboard/does-not-exist']) {
     const response = await member.goto(path)
     expect(response?.status(), path).toBe(404)
     await expect(
       member.getByRole('heading', { name: 'Page not found' }),
     ).toBeVisible()
+    await expect(goToJobs(member)).toBeVisible()
   }
+  await goToJobs(member).click()
+  await expect(member).toHaveURL(/\/dashboard\/jobs(\?|$)/)
+  await expect(
+    member.getByRole('heading', { name: 'No jobs to show yet' }),
+  ).toBeVisible()
   expect((await member.request.get(resume)).status()).toBe(404)
   expect((await page.request.get(resume)).status()).toBe(200)
 
@@ -122,6 +128,7 @@ test('an open job stays public, also for a member who is not on it', async ({
   ).toBeVisible()
 })
 
+const goToJobs = (page: Page) => page.getByRole('link', { name: 'Go to Jobs' })
 const teamButton = (page: Page) =>
   page.getByRole('button', { name: /^Hiring team of / })
 const teamDialog = (page: Page) =>
@@ -280,13 +287,18 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await page.getByRole('button', { name: 'Remove Adam Min' }).click()
   const question = page.getByRole('alertdialog')
   await expect(question).toContainText(
-    'Remove Adam Min from this hiring team?They can still see this job, because owners and admins see every job.',
+    'Remove Adam Min from this hiring team?They can still see this job, because owners and admins see every job. They will no longer get emails about its new applications.',
   )
   await question.getByRole('button', { name: 'Remove' }).click()
   await expect(
     page.getByText('Adam Min was removed from the hiring team'),
   ).toBeVisible()
   await expect(rowOf(page, 'Adam Min')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Leave this hiring team' }).click()
+  await expect(question).toContainText(
+    'You can still see this job, because owners and admins see every job. You will no longer get emails about its new applications.',
+  )
+  await question.getByRole('button', { name: 'Cancel' }).click()
 
   // The lead gives the job back, and is warned about interviews when leaving.
   await member.reload()
@@ -354,6 +366,10 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await member.goBack()
   await expect(
     member.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await goToJobs(member).click()
+  await expect(
+    member.getByRole('heading', { name: 'No jobs to show yet' }),
   ).toBeVisible()
 
   // The owner still has the row, until they try to change it.

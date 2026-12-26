@@ -145,7 +145,10 @@ function AuditLog() {
           </div>
           {data.rows.length > 0 ? (
             <>
-              <Table className="max-lg:min-w-[760px] [&_tbody_tr:last-child]:border-b-0">
+              <Table
+                aria-label="Audit log"
+                className="max-lg:min-w-[760px] [&_tbody_tr:last-child]:border-b-0"
+              >
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-[20%]">When</TableHead>

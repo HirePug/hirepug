@@ -54,6 +54,26 @@ const openMenu = (page: Page) =>
     await expect(menu(page)).toBeVisible({ timeout: 1000 })
   }).toPass()
 
+/** At which ends the open menu has a shadow, next to its items. */
+async function shadows(page: Page) {
+  const box = (await menu(page).boundingBox())!
+  const image = await page.screenshot({
+    clip: { x: box.x + 4, y: box.y, width: 1, height: box.height },
+  })
+  return page.evaluate(
+    async (bytes) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]))
+      const context = new OffscreenCanvas(1, bitmap.height).getContext('2d')!
+      context.drawImage(bitmap, 0, 0)
+      // Below the round corner and the border.
+      const isDark = (y: number) =>
+        context.getImageData(0, y, 1, 1).data[0]! < 245
+      return { top: isDark(6), bottom: isDark(bitmap.height - 7) }
+    },
+    [...image],
+  )
+}
+
 const expectCurrent = async (page: Page, name: string) => {
   const marked = nav(page).locator('[aria-current=page]')
   await expect(marked).toHaveCount(1)
@@ -131,6 +151,34 @@ test.describe('with billing on', () => {
     await expectCurrent(page, 'Audit log')
     await page.goBack()
     await expectCurrent(page, 'Privacy')
+  })
+
+  test('the menu shows that it scrolls', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await signUpWithCompany(page, 'Owner', 'Short Phone')
+    await resize(page, 375, 667)
+    await page.goto('/settings/organization')
+    await expect(page.getByText(/left in your trial/)).toBeVisible()
+    await openMenu(page)
+    const edges = () => shadows(page)
+    await expect.poll(edges).toEqual({ top: false, bottom: true })
+    await menu(page).evaluate((element) => element.scrollTo(0, 60))
+    await expect.poll(edges).toEqual({ top: true, bottom: true })
+    await page.keyboard.press('End')
+    const last = menu(page).getByRole('menuitem', { name: 'Audit log' })
+    await expect(last).toBeInViewport({ ratio: 1 })
+    await expect.poll(edges).toEqual({ top: true, bottom: false })
+    // The item with the focus does not cover it either.
+    for (const [name] of pages.slice(4, -1).reverse()) {
+      await page.keyboard.press('ArrowUp')
+      await expect(menu(page).getByRole('menuitem', { name })).toBeFocused()
+    }
+    await expect.poll(edges).toEqual({ top: true, bottom: true })
+
+    await page.keyboard.press('Escape')
+    await resize(page, 375, 1400)
+    await openMenu(page)
+    await expect.poll(edges).toEqual({ top: false, bottom: false })
   })
 
   test('no settings page is wider than the screen or cut off', async ({

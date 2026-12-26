@@ -116,7 +116,14 @@ export function ManagedList({
   const active = items.filter((item) => !item.system && !item.archived)
   const archived = items.filter((item) => !item.system && item.archived)
   const ids = active.map((item) => item.id)
+  // What Undo finds when the list was loaded again after the change.
+  const latestIds = useRef(ids)
+  useEffect(() => {
+    latestIds.current = ids
+  })
   const search = q.trim().toLowerCase()
+  /** After a save. Not what someone typed in the search meanwhile. */
+  const clearSearch = () => setQ((now) => (now === q ? '' : now))
   const matches = (item: ManagedItem) =>
     item.name.toLowerCase().includes(search) ||
     // Otherwise the address being typed would be gone.
@@ -179,7 +186,7 @@ export function ManagedList({
     if (!done) return
     changed.current = id
     // It may not match the search.
-    setQ('')
+    clearSearch()
     stop(addButton)
   }
 
@@ -206,7 +213,13 @@ export function ManagedList({
 
   const actions = (item: ManagedItem) => {
     const { id, name } = item
-    const index = item.archived ? undefined : ids.indexOf(id)
+    /** Its old place: after the nearest one above it that is still there. */
+    const index = () => {
+      const above = ids.slice(0, ids.indexOf(id))
+      const now = latestIds.current
+      const nearest = above.filter((other) => now.includes(other)).at(-1)
+      return nearest ? now.indexOf(nearest) + 1 : 0
+    }
     const button = (
       label: string,
       onClick: () => void,
@@ -273,7 +286,7 @@ export function ManagedList({
                   void act(
                     () => archive(id, true),
                     `${name} archived.`,
-                    () => archive(id, false, index),
+                    () => archive(id, false, index()),
                   ),
               ))}
         {!item.system &&
@@ -288,7 +301,7 @@ export function ManagedList({
                   // It gets a new id.
                   changed.current = await add({
                     name,
-                    index,
+                    index: index(),
                     archived: item.archived,
                     address: item.address,
                   })
@@ -314,7 +327,7 @@ export function ManagedList({
         refuse(nameOf(id)),
       )
       if (!done) return
-      if (!next.toLowerCase().includes(search)) setQ('')
+      if (!next.toLowerCase().includes(search)) clearSearch()
       close()
     }
     if (mode?.kind === 'rename' && mode.id === id) {
@@ -340,7 +353,7 @@ export function ManagedList({
       const row = rowOf(id)
       const closeAddress = () => {
         // Otherwise the row would be gone, and the focus with it.
-        if (!name.toLowerCase().includes(search)) setQ('')
+        if (!name.toLowerCase().includes(search)) clearSearch()
         stop(`${row} [data-address]`)
       }
       return (

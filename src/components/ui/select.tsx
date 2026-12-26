@@ -23,18 +23,32 @@ function SelectValue({
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
+/** A letter would choose something without opening the menu. Shortcuts of the
+ * browser still work. */
+function ignoreTyping(event: React.KeyboardEvent) {
+  if (
+    /^\S$/.test(event.key) &&
+    !(event.ctrlKey || event.metaKey || event.altKey)
+  )
+    event.preventDefault()
+}
+
 function SelectTrigger({
   className,
   size = 'default',
+  savesAtOnce,
   children,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: 'sm' | 'default'
+  /** Not for a menu in a form with its own button. */
+  savesAtOnce?: boolean
 }) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       data-size={size}
+      onKeyDown={savesAtOnce ? ignoreTyping : undefined}
       className={cn(
         "flex w-fit items-center justify-between gap-2 rounded-[14px] border border-input bg-background px-3.5 text-base whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-2 aria-invalid:border-destructive data-[placeholder]:text-muted-foreground data-[size=default]:h-12 data-[size=sm]:h-11 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,

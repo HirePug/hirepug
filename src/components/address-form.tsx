@@ -47,7 +47,6 @@ export function AddressForm({
         // In the menu, Escape closes the menu.
         if (
           event.key === 'Escape' &&
-          !busy &&
           !event.nativeEvent.isComposing &&
           !(event.target instanceof HTMLSelectElement)
         ) {
@@ -95,7 +94,6 @@ export function AddressForm({
           variant="ghost"
           size="sm"
           className="px-3.5"
-          disabled={busy}
           onClick={onCancel}
         >
           Cancel

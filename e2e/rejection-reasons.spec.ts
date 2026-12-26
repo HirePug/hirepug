@@ -657,6 +657,92 @@ test('a teammate deletes a reason while it is renamed', async ({
   await expect(news(page)).toHaveCount(0)
 })
 
+test('Undo finds the old place in a list that a teammate changed', async ({
+  page,
+  context,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Old Places')
+  const other = await context.newPage()
+  await openReasons(other)
+  for (const [action, gone] of [
+    ['Archive', 'Missing skills'],
+    ['Delete', 'Not enough experience'],
+  ] as const) {
+    await openReasons(page)
+    const press = (tab: Page, name: string) =>
+      tab.getByRole('button', { name, exact: true }).click()
+    await press(other, `Delete ${gone}`)
+    await expect(note(other)).toContainText(`${gone} deleted.`)
+    const left = (await active(other).allTextContents()).map((name) =>
+      name.trim(),
+    )
+    // The first time the row above is gone, then every row above it.
+    const name = action === 'Archive' ? 'Salary expectations' : left[0]!
+    await expect(row(page, gone)).toBeVisible()
+    await press(page, `${action} ${name}`)
+    await expect(row(page, gone)).toHaveCount(0)
+    await press(page, 'Undo')
+    await expect(active(page)).toHaveText(left)
+    await page.reload()
+    await expect(active(page)).toHaveText(left)
+  }
+})
+
+test('a search typed during a save stays', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Search')
+  await openReasons(page)
+  const search = page.getByLabel('Search reasons')
+  const hold = async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') await promise
+      await route.continue()
+    })
+    return resolve
+  }
+  const searchSalary = async () => {
+    await search.fill('salary')
+    await expect(active(page)).toHaveText(['Salary expectations'])
+  }
+  const expectKept = async (message: string) => {
+    await expect(note(page)).toContainText(message)
+    // Later than the focus would move.
+    await page.waitForTimeout(300)
+    await expect(search).toHaveValue('skills')
+    await expect(search).toBeFocused()
+    await expect(active(page)).toHaveText(['Missing skills'])
+  }
+  for (const cancels of [true, false]) {
+    const name = `Extra ${cancels}`
+    // One that was there before is cleared, as the new reason would not show.
+    await searchSalary()
+    let release = await hold()
+    await addReason(page, name)
+    release()
+    await expect(note(page)).toContainText(`${name} added.`)
+    await expect(search).toHaveValue('')
+
+    await searchSalary()
+    release = await hold()
+    await addReason(page, `${name} too`)
+    if (cancels) await page.getByRole('button', { name: 'Cancel' }).click()
+    await search.fill('skills')
+    release()
+    await expectKept(`${name} too added.`)
+
+    await search.fill('')
+    await page.getByRole('button', { name: `Rename ${name} too` }).click()
+    await page.getByLabel(`New name for ${name} too`).fill(`${name} new`)
+    release = await hold()
+    await page.keyboard.press('Enter')
+    if (cancels) await page.getByRole('button', { name: 'Cancel' }).click()
+    await search.fill('skills')
+    release()
+    await expectKept(`is now called ${name} new.`)
+    await page.unroute('**/_serverFn/**')
+  }
+})
+
 test('rejecting works when the reasons cannot be loaded', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Bad Line')
   await createDraft(page, 'Baker', 'Bread')

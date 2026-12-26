@@ -219,15 +219,7 @@ function Team({
                       data-role-of={person.id}
                       aria-label={`Role of ${person.name}`}
                       className="w-36"
-                      onKeyDown={(event) => {
-                        // A letter would choose a role without opening the
-                        // menu. Shortcuts of the browser still work.
-                        if (
-                          /^\S$/.test(event.key) &&
-                          !(event.ctrlKey || event.metaKey || event.altKey)
-                        )
-                          event.preventDefault()
-                      }}
+                      savesAtOnce
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -282,7 +274,7 @@ function removalText(person: Person, isViewer: boolean) {
   if (canManage(person.companyRole)) {
     return {
       ...texts,
-      description: `${who} can still see this job, because owners and admins see every job.`,
+      description: `${who} can still see this job, because owners and admins see every job. ${who} will no longer get emails about its new applications.`,
     }
   }
   const planned = person.plannedInterviews

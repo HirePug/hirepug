@@ -176,7 +176,7 @@ export const templateSchema = (kind: TemplateKind) =>
 
 /** Whether someone hears about new applications at once, once a day or never. */
 export const notificationSettings = {
-  immediate: 'At once, for every application',
+  immediate: 'At once, for each new application to your jobs',
   daily: 'Once a day, in one email',
   off: 'Never',
 }
