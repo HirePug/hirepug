@@ -25,23 +25,35 @@ export const Route = createFileRoute('/_app/settings/billing')({
   component: Billing,
 })
 
+// In a fixed zone, because the server does not know the viewer's.
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', {
+    timeZone: 'UTC',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   })
 
+const paid = (interval: Interval) =>
+  `paid ${interval === 'annual' ? 'yearly' : 'monthly'}`
+
 const jobs = (n: number | null) =>
   n === null ? 'Unlimited open jobs' : `${n} open ${n === 1 ? 'job' : 'jobs'}`
 
+/** How long to look for a payment that another plan hides. */
+const LOOK_FOR = 120_000
+
 function Billing() {
   const { checkout } = Route.useSearch()
+  const [openedAt] = useState(Date.now)
   const { data } = useQuery({
     ...billingPageQuery,
     // The provider tells HirePug about a payment a moment after it happens.
     refetchInterval: (query) =>
-      checkout && !query.state.data?.hasSubscription ? 3000 : false,
+      checkout &&
+      (!query.state.data?.hasSubscription || Date.now() - openedAt < LOOK_FOR)
+        ? 3000
+        : false,
   })
   const [interval, setPayEvery] = useState<Interval>(
     data?.hasSubscription ? data.interval : 'monthly',
@@ -95,18 +107,24 @@ function Billing() {
           )
         }
       >
-        {checkout && !data.hasSubscription && (
-          <p role="status" className="font-semibold">
-            Thank you. Your plan appears here as soon as the payment is
-            confirmed.
-          </p>
-        )}
+        {/* Always there, so that screen readers announce what appears in it. */}
+        <div role="status" className="grid gap-3 empty:-mb-5">
+          {checkout && !data.hasSubscription && (
+            <p className="font-semibold">
+              Thank you. Your plan appears here as soon as the payment is
+              confirmed.
+            </p>
+          )}
+          {data.replacedPlans.map((plan, index) => (
+            <ReplacedPlan key={index} {...plan} />
+          ))}
+        </div>
         <dl className="grid gap-x-8 gap-y-3 text-[17px] sm:grid-cols-[auto_1fr]">
           <dt className="text-muted-foreground">Plan</dt>
           <dd className="font-semibold">
             {data.status === 'trialing'
               ? `Trial (${current.name})`
-              : `${current.name}, paid ${data.interval === 'annual' ? 'yearly' : 'monthly'}`}
+              : `${current.name}, ${paid(data.interval)}`}
           </dd>
           <dt className="text-muted-foreground">Status</dt>
           <dd>
@@ -181,6 +199,43 @@ function Billing() {
         </ul>
       </Section>
     </>
+  )
+}
+
+/** A plan that was paid for next to the one that stays. */
+function ReplacedPlan({
+  name,
+  interval,
+  canceledAt,
+}: {
+  name: string
+  interval: Interval
+  canceledAt: string | null
+}) {
+  const email = (
+    <a
+      href="mailto:mohit@hirepug.com"
+      className="font-semibold text-link underline underline-offset-2"
+    >
+      mohit@hirepug.com
+    </a>
+  )
+  return (
+    <p className="rounded-2xl bg-tint px-4 py-3">
+      <strong>You paid for more than one plan.</strong>{' '}
+      {canceledAt ? (
+        <>
+          We canceled {name}, {paid(interval)}, on {day(canceledAt)}. That
+          payment is not refunded automatically. If you want to ask for it back,
+          email {email}.
+        </>
+      ) : (
+        <>
+          We are still canceling {name}, {paid(interval)}, so it may renew. If
+          this message is still here tomorrow, email {email}.
+        </>
+      )}
+    </p>
   )
 }
 

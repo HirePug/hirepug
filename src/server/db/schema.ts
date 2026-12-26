@@ -686,11 +686,37 @@ export const subscription = pgTable('subscription', {
   provider: text({ enum: ['creem', 'fake'] }),
   providerCustomerId: text(),
   providerSubscriptionId: text().unique(),
+  // When the provider created it. The newest one that was paid for is the plan.
+  providerCreatedAt: timestamp({ withTimezone: true }),
+  // Whether an event ever said that it runs, which proves that it was paid for.
+  hasRun: boolean().notNull().default(false),
   // When the newest event that changed this row happened, so an older event
   // that arrives late cannot undo a newer one.
   lastEventAt: timestamp({ withTimezone: true }),
   ...timestamps,
 })
+
+/**
+ * Subscriptions that are not an organization's plan, because another one was
+ * paid for. Kept to end them with the provider, to recognise later events
+ * about them, and to tell the owners.
+ */
+export const replacedSubscription = pgTable(
+  'replaced_subscription',
+  {
+    /** The provider's id. */
+    id: text().primaryKey(),
+    organizationId: organizationId(),
+    plan: text({ enum: planIds }).notNull(),
+    interval: text({ enum: intervals }).notNull(),
+    /** Whether it could still charge then. Only then are the owners told. */
+    wasRunning: boolean().notNull(),
+    /** Empty until the provider confirms that it has ended. */
+    canceledAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId)],
+)
 
 /**
  * Organizations deleted with BILLING_ENABLED, so that a plan that is paid for
