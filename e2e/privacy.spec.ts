@@ -181,7 +181,7 @@ test('a time limit cannot be saved while it is being counted', async ({
 test('a choice made during a save does not count as saved', async ({
   page,
 }) => {
-  await openTimeLimit(page, 'Second Thoughts')
+  await openTimeLimit(page, 'Swift Switch')
   const { promise, resolve } = Promise.withResolvers<void>()
   await page.route('**/_serverFn/**', async (route) => {
     if (route.request().method() === 'POST') await promise
