@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeAll, beforeEach, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { noAddress } from '#/lib/address.ts'
 import type { JobInput } from '#/lib/jobs.ts'
@@ -9,6 +9,7 @@ import { addDepartment } from '#/server/db/departments.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import * as locations from '#/server/db/locations.ts'
 import { job, location, organization, user } from '#/server/db/schema.ts'
+import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // What locations share with departments is mostly tested there.
@@ -39,6 +40,7 @@ async function createOrg(slug: string) {
 const create = (locationId: string | null, orgId = orgA) =>
   jobs.createJob(asOwner(orgId, ada), { ...input, locationId })
 
+beforeAll(createQueueTables)
 beforeEach(async () => {
   await getDb().delete(organization)
   await getDb().delete(user)
