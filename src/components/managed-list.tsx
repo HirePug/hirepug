@@ -326,7 +326,11 @@ export function ManagedList({
     }
     if (saveAddress && mode?.kind === 'address' && mode.id === id) {
       const row = rowOf(id)
-      const closeAddress = () => stop(`${row} [data-address]`)
+      const closeAddress = () => {
+        // Otherwise the row would be gone, and the focus with it.
+        if (!name.toLowerCase().includes(search)) setQ('')
+        stop(`${row} [data-address]`)
+      }
       return (
         <AddressForm
           name={name}

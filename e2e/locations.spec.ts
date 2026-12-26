@@ -351,11 +351,11 @@ test('an address is entered, changed and cleared by keyboard', async ({
   await street.fill('Elsewhere')
   // A search does not take away what is typed.
   await page.getByLabel('Search locations').fill('depot')
-  await expect(row(page, 'Depot')).toBeVisible()
+  await expect(page.getByText('Clear the search to change')).toBeVisible()
   await expect(street).toHaveValue('Elsewhere')
-  await page.getByLabel('Search locations').fill('')
   await press(page, 'Cancel')
   await expect(edit).toBeFocused()
+  await expect(page.getByLabel('Search locations')).toHaveValue('')
   await expect(row(page, 'Office')).toContainText(full)
 
   // Only one thing is edited at a time.
