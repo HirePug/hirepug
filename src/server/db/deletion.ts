@@ -8,6 +8,7 @@ import {
   activity,
   application,
   candidate,
+  deletedOrganization,
   emailMessage,
   file,
   organization,
@@ -243,6 +244,8 @@ export async function deleteOrganization(orgId: string, name: string) {
         .for('update')
       // Someone paid for another one in the meantime.
       if ((plan?.id ?? null) !== canceledId) throw planNotCanceled()
+      // A checkout may still be open, see billing/webhook.ts.
+      await tx.insert(deletedOrganization).values({ id: orgId })
     }
     const files = await tx
       .select({ key: file.storageKey })
