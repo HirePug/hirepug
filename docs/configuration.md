@@ -82,6 +82,8 @@ This setting also makes people agree to HirePug Cloud's Terms of Service when th
 
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
 
+An organization has one plan: the subscription that was created last in Creem. If it pays in two open checkouts, or chooses a new plan while the old one is paused, HirePug cancels every older subscription right away, once the new one is paid for. There is no automatic refund. If the older plan was still running, owners see on the Billing page that it was canceled, or that HirePug is still trying. If Creem does not confirm a cancellation, HirePug logs `could not cancel` with the subscription's ID and answers with an HTTP error, so that Creem sends the event again. Every later event about either plan is another try. If all of them fail, the older plan keeps renewing: cancel the logged subscription in Creem yourself.
+
 Deleting an organization first cancels its subscription in Creem, right away and without a refund. If Creem does not confirm that, nothing is deleted and the owner can try again.
 
 Someone can still pay in a checkout that was open when the organization was deleted. HirePug therefore keeps the bare ID of each organization deleted with billing on, and nothing else about it. When Creem sends an event about a subscription to one of the eight plan products, for one of those IDs, HirePug cancels that subscription right away. All other subscriptions of unknown organizations are left alone.

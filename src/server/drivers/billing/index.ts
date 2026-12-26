@@ -19,6 +19,8 @@ export type SubscriptionState = {
 export type BillingEvent = {
   id: string
   at: Date
+  /** When the subscription was created, not the event. */
+  createdAt: Date
   state: SubscriptionState
 }
 

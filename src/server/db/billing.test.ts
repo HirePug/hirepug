@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { eq } from 'drizzle-orm'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { handleBillingWebhook } from '#/server/billing/webhook.ts'
 import {
@@ -10,6 +18,8 @@ import {
   getBilling,
   isReadOnly,
   jobsToCloseFor,
+  listReplacedPlans,
+  saveSubscriptionState,
 } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import * as jobs from '#/server/db/jobs.ts'
@@ -17,6 +27,7 @@ import {
   billingEvent,
   job,
   organization,
+  replacedSubscription,
   subscription,
   user,
 } from '#/server/db/schema.ts'
@@ -89,7 +100,7 @@ const signed = (body: string, secret = SECRET) =>
 async function deliver(name: string) {
   const body = fixture(name)
   const event = getBillingDriver().parseWebhook(body, signed(body))
-  return event && applyBillingEvent(event)
+  return event && (await applyBillingEvent(event)).result
 }
 
 const row = async () =>
@@ -335,7 +346,266 @@ describe('webhooks', () => {
       crypto.randomUUID(),
     )
     const event = getBillingDriver().parseWebhook(body, signed(body))!
-    expect(await applyBillingEvent(event)).toBe('unknown')
+    expect((await applyBillingEvent(event)).result).toBe('unknown')
     expect((await row()).status).toBe('trialing')
+  })
+})
+
+describe('more than one paid plan', () => {
+  let asked: string[]
+  let answer: () => unknown
+
+  const status = (value: string) => () => Response.json({ status: value })
+  const refused = () => new Response('Creem says no', { status: 400 })
+  const cancelOf = (id: string) =>
+    `POST https://test-api.creem.io/v1/subscriptions/${id}/cancel {"mode":"immediate"}`
+
+  beforeEach(async () => {
+    Object.assign(env, {
+      BILLING_DRIVER: 'creem',
+      CREEM_API_KEY: 'creem_test_key',
+    })
+    asked = []
+    answer = status('canceled')
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push(`${init.method} ${url} ${init.body ?? ''}`.trim())
+      return answer()
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await getBilling(orgId)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /** Subscriptions in the order in which they were paid for. */
+  const paidAt = { sub_a: 1, sub_b: 2, sub_c: 3 }
+  const productOf = {
+    sub_a: 'prod_starter_monthly',
+    sub_b: 'prod_growth_annual',
+    sub_c: 'prod_scale_monthly',
+  }
+
+  /** Sends an event about a subscription to the webhook. */
+  function send(
+    id: keyof typeof paidAt,
+    type = 'subscription.active',
+    {
+      eventId = 'evt_' + crypto.randomUUID(),
+      at = Date.now(),
+      state = 'active',
+      product = productOf[id],
+      organizationId = orgId,
+      named = true,
+    } = {},
+  ) {
+    const metadata = named ? { organizationId } : {}
+    const about = {
+      id,
+      product,
+      customer: { id: 'cust_1', email: 'owner@x.com', name: 'Owner' },
+      status: state,
+      created_at: new Date(Date.UTC(2026, 11, paidAt[id])).toISOString(),
+      current_period_end_date: '2027-12-12T11:58:38.000Z',
+      metadata,
+    }
+    const body = JSON.stringify({
+      id: eventId,
+      eventType: type,
+      created_at: at,
+      object:
+        type === 'checkout.completed'
+          ? { metadata, subscription: about }
+          : about,
+    })
+    return handleBillingWebhook(body, signed(body))
+  }
+
+  const expectPlan = async (plan: string, id: string, state = 'active') =>
+    expect(await row()).toMatchObject({
+      plan,
+      providerSubscriptionId: id,
+      status: state,
+    })
+
+  it.each([
+    ['in order', ['sub_a', 'sub_b']],
+    ['the newer one first', ['sub_b', 'sub_a']],
+  ] as const)('keeps the one paid for last: %s', async (_, ids) => {
+    for (const id of ids) expect((await send(id)).status).toBe(200)
+    await expectPlan('growth', 'sub_b')
+    expect(asked).toEqual([cancelOf('sub_a')])
+    expect(await listReplacedPlans(orgId)).toEqual([
+      { plan: 'starter', interval: 'monthly', canceledAt: expect.any(Date) },
+    ])
+  })
+
+  it('keeps the last of three, in any order', async () => {
+    for (const id of ['sub_b', 'sub_c', 'sub_a'] as const) await send(id)
+    await expectPlan('scale', 'sub_c')
+    expect(asked).toEqual([cancelOf('sub_b'), cancelOf('sub_a')])
+  })
+
+  it('does not take the messages about one payment for two plans', async () => {
+    for (const type of [
+      'checkout.completed',
+      'subscription.active',
+      'subscription.paid',
+    ]) {
+      await send('sub_a', type)
+    }
+    expect(asked).toEqual([])
+    expect(await listReplacedPlans(orgId)).toEqual([])
+  })
+
+  it.each(['paused', 'expired', 'canceled'])(
+    'ends a %s plan when a new one is paid for, without a message',
+    async (state) => {
+      await send('sub_a')
+      await send('sub_a', `subscription.${state}`, { state })
+      // It had ended before, so Creem refuses, and then says so.
+      answer = () => (asked.length === 1 ? refused() : status('canceled')())
+      expect((await send('sub_b')).status).toBe(200)
+      expect(asked).toEqual([
+        cancelOf('sub_a'),
+        'GET https://test-api.creem.io/v1/subscriptions?subscription_id=sub_a',
+      ])
+      await expectPlan('growth', 'sub_b')
+      expect(await listReplacedPlans(orgId)).toEqual([])
+    },
+  )
+
+  it.each(['with', 'without'])(
+    'ignores later messages about an older plan, %s a company id',
+    async (which) => {
+      await send('sub_a')
+      await send('sub_b')
+      const before = await row()
+      const named = which === 'with'
+      for (const [type, state] of [
+        ['subscription.paid', 'active'],
+        ['subscription.canceled', 'canceled'],
+      ] as const) {
+        const response = await send('sub_a', type, { state, named })
+        expect(await response.text()).toBe('replaced')
+      }
+      expect(await row()).toEqual(before)
+      expect(asked).toHaveLength(1)
+    },
+  )
+
+  it.each(['paused', 'expired', 'canceled'])(
+    'ends a newer plan that is already %s, and keeps the running one',
+    async (state) => {
+      await send('sub_a')
+      await send('sub_b', `subscription.${state}`, { state })
+      await expectPlan('starter', 'sub_a')
+      expect(asked).toEqual([cancelOf('sub_b')])
+      expect(await listReplacedPlans(orgId)).toEqual([])
+    },
+  )
+
+  it.each(['incomplete', 'past_due', 'unpaid'])(
+    'waits for the payment of a newer plan that is %s',
+    async (state) => {
+      await send('sub_a')
+      await send('sub_b', 'subscription.update', { state })
+      await expectPlan('starter', 'sub_a')
+      expect(asked).toEqual([])
+      await send('sub_b', 'subscription.paid')
+      await expectPlan('growth', 'sub_b')
+      expect(asked).toEqual([cancelOf('sub_a')])
+    },
+  )
+
+  it('leaves subscriptions to other products alone', async () => {
+    const other = { product: 'prod_other' }
+    await send('sub_b', undefined, other)
+    expect((await row()).status).toBe('trialing')
+    await send('sub_a')
+    await send('sub_b', undefined, other)
+    await expectPlan('starter', 'sub_a')
+    expect(asked).toEqual([])
+  })
+
+  it("never touches another company's plan", async () => {
+    const [other] = await getDb()
+      .insert(organization)
+      .values({ name: 'Other', slug: 'other' })
+      .returning()
+    await send('sub_a', undefined, { organizationId: other!.id })
+    await send('sub_b')
+    await send('sub_c')
+    expect(asked).toEqual([cancelOf('sub_b')])
+    expect(await listReplacedPlans(other!.id)).toEqual([])
+  })
+
+  it('does not put the older plan back when a change was under way', async () => {
+    await send('sub_a')
+    await send('sub_b')
+    await saveSubscriptionState(orgId, {
+      subscriptionId: 'sub_a',
+      productId: 'prod_unlimited_monthly',
+      status: 'active',
+      currentPeriodEnd: null,
+    })
+    await expectPlan('growth', 'sub_b')
+  })
+
+  it.each([
+    ['no connection', () => Promise.reject(new TypeError('fetch failed'))],
+    [
+      'a timeout',
+      () => Promise.reject(new DOMException('Timed out', 'TimeoutError')),
+    ],
+    ['an HTTP error', refused],
+    ['another status', status('scheduled_cancel')],
+  ])('tries again with the next delivery after %s', async (_, failure) => {
+    await send('sub_a')
+    answer = failure
+    const event = { eventId: 'evt_b' }
+    expect((await send('sub_b', undefined, event)).status).toBe(503)
+    await expectPlan('growth', 'sub_b')
+    expect(await listReplacedPlans(orgId)).toEqual([
+      { plan: 'starter', interval: 'monthly', canceledAt: null },
+    ])
+    const logged = vi.mocked(console.error).mock.calls.flat().join(' ')
+    expect(logged).toContain('could not cancel sub_a')
+    expect(logged).not.toMatch(/acme|owner|@|of a deleted organization/i)
+
+    answer = status('canceled')
+    asked = []
+    expect((await send('sub_b', undefined, event)).status).toBe(200)
+    expect((await send('sub_b', undefined, event)).status).toBe(200)
+    expect(asked).toEqual([cancelOf('sub_a')])
+    expect((await listReplacedPlans(orgId))[0]!.canceledAt).not.toBeNull()
+  })
+
+  it('tries again with any later message about either plan', async () => {
+    await send('sub_a')
+    answer = refused
+    await send('sub_b')
+    // Also one that is too old to change the plan.
+    expect((await send('sub_b', undefined, { at: 1 })).status).toBe(503)
+    answer = status('canceled')
+    expect(
+      (await send('sub_a', 'subscription.paid', { named: false })).status,
+    ).toBe(200)
+    expect((await listReplacedPlans(orgId))[0]!.canceledAt).not.toBeNull()
+  })
+
+  it('stops telling owners 30 days after the cancellation', async () => {
+    await send('sub_a')
+    await send('sub_b')
+    const canceledDaysAgo = (days: number) =>
+      getDb()
+        .update(replacedSubscription)
+        .set({ canceledAt: new Date(Date.now() - days * 86_400_000) })
+    await canceledDaysAgo(29)
+    expect(await listReplacedPlans(orgId)).toHaveLength(1)
+    await canceledDaysAgo(31)
+    expect(await listReplacedPlans(orgId)).toEqual([])
   })
 })

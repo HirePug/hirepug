@@ -1,4 +1,4 @@
-import { and, count, eq } from 'drizzle-orm'
+import { and, asc, count, eq, gt, isNull, or } from 'drizzle-orm'
 import { TRIAL_PLAN, plans } from '#/server/billing/plans.ts'
 import type { Interval, Plan } from '#/server/billing/plans.ts'
 import { planOfProduct } from '#/server/billing/products.ts'
@@ -9,13 +9,16 @@ import {
   deletedOrganization,
   job,
   organization,
+  replacedSubscription,
   subscription,
 } from '#/server/db/schema.ts'
+import { getBillingDriver } from '#/server/drivers/billing/index.ts'
 import type {
   BillingEvent,
   SubscriptionState,
 } from '#/server/drivers/billing/index.ts'
 import { getEnv } from '#/server/env.ts'
+import { logError } from '#/server/log-error.ts'
 
 // Everything here runs only with BILLING_ENABLED. Self-hosters never reach it.
 
@@ -120,7 +123,13 @@ export async function saveSubscriptionState(
   await getDb()
     .update(subscription)
     .set(changes(state, new Date()))
-    .where(eq(subscription.organizationId, orgId))
+    .where(
+      and(
+        eq(subscription.organizationId, orgId),
+        // Another plan may have been paid for in the meantime.
+        eq(subscription.providerSubscriptionId, state.subscriptionId),
+      ),
+    )
 }
 
 /** So that a repeated delivery changes nothing. False if it was there. */
@@ -146,56 +155,183 @@ async function isPlanOfDeleted(tx: Tx, state: SubscriptionState) {
   return Boolean(found)
 }
 
+/** The organization of a subscription, for events that do not name it. */
+async function organizationOf(tx: Tx, subscriptionId: string) {
+  const [current] = await tx
+    .select({ id: subscription.organizationId })
+    .from(subscription)
+    .where(eq(subscription.providerSubscriptionId, subscriptionId))
+  if (current) return current.id
+  const [replaced] = await tx
+    .select({ id: replacedSubscription.organizationId })
+    .from(replacedSubscription)
+    .where(eq(replacedSubscription.id, subscriptionId))
+  return replaced?.id
+}
+
+/** The replaced subscriptions that the provider has not confirmed as ended. */
+export async function findUnconfirmed(
+  orgId: string,
+  tx: Tx | ReturnType<typeof getDb> = getDb(),
+) {
+  const rows = await tx
+    .select({ id: replacedSubscription.id })
+    .from(replacedSubscription)
+    .where(
+      and(
+        eq(replacedSubscription.organizationId, orgId),
+        isNull(replacedSubscription.canceledAt),
+      ),
+    )
+  return rows.map((row) => row.id)
+}
+
 /**
- * Applies a webhook event once. Returns what happened, for the log and tests.
- * After `deleted`, the caller has to cancel the subscription and then call
- * `markHandled`: until then the event does not count as handled.
+ * Ends subscriptions with the provider, all at the same time, so together they
+ * take no longer than one. False when it did not confirm every one of them.
+ */
+export async function cancelSubscriptions(ids: string[], about = '') {
+  const ended = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        await getBillingDriver().cancelSubscription(id)
+      } catch (error) {
+        logError(`[billing] could not cancel ${id}${about}:`, error)
+        return false
+      }
+      await getDb()
+        .update(replacedSubscription)
+        .set({ canceledAt: new Date() })
+        .where(
+          and(
+            eq(replacedSubscription.id, id),
+            isNull(replacedSubscription.canceledAt),
+          ),
+        )
+      console.log(`[billing] canceled ${id}${about}`)
+      return true
+    }),
+  )
+  return ended.every(Boolean)
+}
+
+/** Replaced plans to tell the owners about: for 30 days after they ended. */
+export function listReplacedPlans(orgId: string) {
+  return getDb()
+    .select({
+      plan: replacedSubscription.plan,
+      interval: replacedSubscription.interval,
+      canceledAt: replacedSubscription.canceledAt,
+    })
+    .from(replacedSubscription)
+    .where(
+      and(
+        eq(replacedSubscription.organizationId, orgId),
+        replacedSubscription.wasRunning,
+        or(
+          isNull(replacedSubscription.canceledAt),
+          gt(replacedSubscription.canceledAt, new Date(Date.now() - 30 * DAY)),
+        ),
+      ),
+    )
+    .orderBy(asc(replacedSubscription.createdAt))
+}
+
+/** Changes the organization's plan to what an event says, if it is about it. */
+async function applyState(
+  tx: Tx,
+  organizationId: string | undefined,
+  { state, at, createdAt }: BillingEvent,
+) {
+  if (!organizationId) return 'unknown'
+  // Before the subscription, in the same order as deleteOrganization.
+  const [org] = await tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, organizationId))
+    .for('key share')
+  // An organization that was deleted, or one HirePug never saw.
+  if (!org) return (await isPlanOfDeleted(tx, state)) ? 'deleted' : 'unknown'
+  const [row] = await tx
+    .select()
+    .from(subscription)
+    .where(eq(subscription.organizationId, organizationId))
+    .for('update')
+  const product = planOfProduct(state.productId)
+  const values = { ...changes(state, at), providerCreatedAt: createdAt }
+  if (!row) {
+    if (!product) return 'ignored'
+    await tx.insert(subscription).values({
+      organizationId,
+      plan: TRIAL_PLAN,
+      trialEndsAt: new Date(),
+      ...values,
+    })
+    return 'applied'
+  }
+
+  const currentId = row.providerSubscriptionId
+  if (currentId === state.subscriptionId) {
+    if (row.lastEventAt && at < row.lastEventAt) return 'stale'
+  } else {
+    const [replaced] = await tx
+      .select()
+      .from(replacedSubscription)
+      .where(eq(replacedSubscription.id, state.subscriptionId))
+    if (replaced) return 'replaced'
+    if (!product) return 'ignored'
+    if (currentId) {
+      const newer = !row.providerCreatedAt || createdAt > row.providerCreatedAt
+      // Not proven to be paid for. A payment sends another event.
+      if (newer && state.status === 'past_due') return 'ignored'
+      const isRunning = row.status !== 'canceled'
+      const wouldRun = state.status !== 'canceled'
+      if (!newer || (isRunning && !wouldRun)) {
+        await tx.insert(replacedSubscription).values({
+          id: state.subscriptionId,
+          organizationId,
+          ...product,
+          wasRunning: wouldRun,
+        })
+        return 'replaced'
+      }
+      await tx.insert(replacedSubscription).values({
+        id: currentId,
+        organizationId,
+        plan: row.plan,
+        interval: row.interval,
+        wasRunning: isRunning,
+      })
+    }
+  }
+  await tx.update(subscription).set(values).where(eq(subscription.id, row.id))
+  return 'applied'
+}
+
+/**
+ * Applies a webhook event once. Returns what happened, for the log and tests,
+ * and the subscriptions the caller has to cancel before it calls `markHandled`:
+ * until then the event does not count as handled.
  */
 export function applyBillingEvent(event: BillingEvent) {
   return getDb().transaction(async (tx) => {
-    if (!(await markHandled(event, tx))) return 'duplicate' as const
-
+    if (!(await markHandled(event, tx))) {
+      return { result: 'duplicate' as const, toCancel: [] }
+    }
     const { state } = event
     // The checkout's metadata names the organization. Later events may only
     // carry the subscription's id.
-    const [row] = state.organizationId
-      ? await tx
-          .select()
-          .from(subscription)
-          .where(eq(subscription.organizationId, state.organizationId))
-          .for('update')
-      : await tx
-          .select()
-          .from(subscription)
-          .where(eq(subscription.providerSubscriptionId, state.subscriptionId))
-          .for('update')
-    if (!row) {
-      // An organization that was deleted, or one HirePug never saw.
-      const [org] = state.organizationId
-        ? await tx
-            .select({ id: organization.id })
-            .from(organization)
-            .where(eq(organization.id, state.organizationId))
-        : []
-      if (!org) {
-        if (!(await isPlanOfDeleted(tx, state))) return 'unknown' as const
-        await tx.delete(billingEvent).where(eq(billingEvent.id, event.id))
-        return 'deleted' as const
-      }
-      await tx.insert(subscription).values({
-        organizationId: org.id,
-        plan: TRIAL_PLAN,
-        trialEndsAt: new Date(),
-        ...changes(state, event.at),
-      })
-      return 'applied' as const
+    const organizationId =
+      state.organizationId ?? (await organizationOf(tx, state.subscriptionId))
+    const result = await applyState(tx, organizationId, event)
+    let toCancel: string[] = []
+    if (result === 'deleted') toCancel = [state.subscriptionId]
+    else if (organizationId)
+      toCancel = await findUnconfirmed(organizationId, tx)
+    if (toCancel.length > 0) {
+      await tx.delete(billingEvent).where(eq(billingEvent.id, event.id))
     }
-    if (row.lastEventAt && event.at < row.lastEventAt) return 'stale' as const
-    await tx
-      .update(subscription)
-      .set(changes(state, event.at))
-      .where(eq(subscription.id, row.id))
-    return 'applied' as const
+    return { result, toCancel }
   })
 }
 

@@ -119,6 +119,92 @@ test.describe('with billing on', () => {
     ])
   })
 
+  test('of two paid checkouts the last one stays, and owners are told', async ({
+    page,
+    context,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Twice Co')
+    // Opens a checkout without paying.
+    let opened = ''
+    const checkouts = '**/api/billing/fake-checkout*'
+    await page.route(checkouts, (route) => {
+      opened = route.request().url()
+      return route.abort()
+    })
+    const openCheckout = async (plan: string) => {
+      opened = ''
+      await page.goto('/settings/billing')
+      // Does nothing until React is ready.
+      await expect(async () => {
+        await page
+          .getByRole('button', { name: `Choose ${plan}` })
+          .click({ timeout: 1000 })
+        await expect.poll(() => opened, { timeout: 2000 }).not.toBe('')
+      }).toPass()
+      return opened
+    }
+    const starter = await openCheckout('Starter')
+    const growth = await openCheckout('Growth')
+    await page.unroute(checkouts)
+    expect(await subscriptionOf('twice-co')).toMatchObject([
+      { status: 'trialing' },
+    ])
+
+    await page.clock.install()
+    await page.goto(starter)
+    await expect(page.getByText('Starter, paid monthly')).toBeVisible()
+    const message = page
+      .getByRole('status')
+      .filter({ hasText: 'You paid for more than one plan.' })
+    await expect(message).toHaveCount(0)
+
+    // The second payment reaches HirePug while the first tab is open.
+    const second = await context.newPage()
+    await second.goto(growth)
+    await expect(second.getByText('Growth, paid monthly')).toBeVisible()
+    await page.bringToFront()
+    await page.clock.runFor(4000)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(message).toContainText(
+      /We canceled Starter, paid monthly, on \d+ \w+ \d{4}\. That payment is not refunded automatically\./,
+    )
+    await expect(
+      message.getByRole('link', { name: 'mohit@hirepug.com' }),
+    ).toHaveAttribute('href', 'mailto:mohit@hirepug.com')
+
+    // Two minutes after the checkout, the page stops asking.
+    await page.clock.runFor(120_000)
+    let asked = 0
+    page.on('request', (request) => {
+      if (request.url().includes('/_serverFn/')) asked++
+    })
+    await page.clock.runFor(30_000)
+    expect(asked).toBe(0)
+
+    await queryDatabase(
+      'billing',
+      `update replaced_subscription set canceled_at = null
+       where organization_id = ${organizationOf}`,
+      ['twice-co'],
+    )
+    await page.goto('/settings/billing')
+    await expect(message).toContainText(
+      'We are still canceling Starter, paid monthly, so it may renew. If this message is still here tomorrow, email mohit@hirepug.com.',
+    )
+    await expect(message).not.toContainText('We canceled')
+
+    // Nobody but owners gets this, from the server either.
+    await queryDatabase(
+      'billing',
+      `update member set role = 'admin' where organization_id = ${organizationOf}`,
+      ['twice-co'],
+    )
+    const refused = await page.goto('/settings/billing')
+    expect(await refused!.text()).not.toContain('replacedPlans')
+    await expect(page.getByText('Only owners can do this.')).toBeVisible()
+    await expect(message).toHaveCount(0)
+  })
+
   test('after the trial, nothing changes and no one can apply until a plan is chosen', async ({
     page,
     browser,

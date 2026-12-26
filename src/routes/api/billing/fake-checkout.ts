@@ -42,6 +42,7 @@ export const Route = createFileRoute('/api/billing/fake-checkout')({
               product,
               customer: `cust_fake_${organizationId}`,
               status: 'active',
+              created_at: new Date().toISOString(),
               current_period_end_date: new Date(
                 Date.now() + 30 * 86_400_000,
               ).toISOString(),

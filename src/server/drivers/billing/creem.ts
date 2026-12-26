@@ -60,6 +60,11 @@ const subscriptionSchema = z.object({
   metadata,
 })
 
+// Creem's events have this date too. It decides which subscription is newer.
+const eventSubscriptionSchema = subscriptionSchema.extend({
+  created_at: z.string().pipe(z.coerce.date()),
+})
+
 /** Creem's statuses, as far as HirePug cares. Unknown ones count as paid. */
 function statusOf(status: string): SubscriptionState['status'] {
   if (['past_due', 'unpaid'].includes(status)) return 'past_due'
@@ -93,7 +98,7 @@ const eventSchema = z.object({
 
 const checkoutSchema = z.object({
   metadata,
-  subscription: subscriptionSchema.nullish(),
+  subscription: eventSubscriptionSchema.nullish(),
 })
 
 /** The events that change a subscription. Refunds, disputes and the rest
@@ -130,28 +135,33 @@ export function parseCreemWebhook(
 ): BillingEvent | undefined {
   verify(body, headers.get('creem-signature'))
   const event = eventSchema.parse(JSON.parse(body))
-  const at = new Date(event.created_at)
-
+  let subscription: z.infer<typeof eventSubscriptionSchema>
+  let organizationId: string | undefined
   if (event.eventType === 'checkout.completed') {
     const checkout = checkoutSchema.parse(event.object)
     if (!checkout.subscription) return undefined
-    return {
-      id: event.id,
-      at,
-      state: stateOf(
-        checkout.subscription,
-        checkout.metadata?.organizationId ?? undefined,
-      ),
-    }
+    subscription = checkout.subscription
+    organizationId = checkout.metadata?.organizationId
+  } else if (subscriptionEvents.includes(event.eventType)) {
+    subscription = eventSubscriptionSchema.parse(event.object)
+  } else {
+    return undefined
   }
-  if (!subscriptionEvents.includes(event.eventType)) return undefined
-  const state = stateOf(subscriptionSchema.parse(event.object))
+  // Not paid for yet, so it must not replace a plan that is.
+  if (subscription.status === 'incomplete') return undefined
+
+  const state = stateOf(subscription, organizationId)
   if (
     ['subscription.canceled', 'subscription.expired'].includes(event.eventType)
   ) {
     state.status = 'canceled'
   }
-  return { id: event.id, at, state }
+  return {
+    id: event.id,
+    at: new Date(event.created_at),
+    createdAt: subscription.created_at,
+    state,
+  }
 }
 
 export const creemDriver: BillingDriver = {

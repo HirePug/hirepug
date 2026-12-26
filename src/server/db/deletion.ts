@@ -1,6 +1,10 @@
 import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { addAuditEntry } from '#/server/db/audit.ts'
-import { getBilling } from '#/server/db/billing.ts'
+import {
+  cancelSubscriptions,
+  findUnconfirmed,
+  getBilling,
+} from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { findOrganization } from '#/server/db/organizations.ts'
@@ -14,7 +18,6 @@ import {
   organization,
   subscription,
 } from '#/server/db/schema.ts'
-import { getBillingDriver } from '#/server/drivers/billing/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { deleteFiles } from '#/server/jobs/files.ts'
 import {
@@ -208,18 +211,19 @@ const planNotCanceled = () =>
     "We couldn't confirm that your plan is canceled, so nothing was deleted. Try again in a few minutes.",
   )
 
-/** Ends the organization's subscription, if any, and returns its id. */
-async function cancelPlan(orgId: string) {
-  const id = (await getBilling(orgId))?.subscriptionId
-  if (!id) return null
-  try {
-    // Also when HirePug has it as canceled: it may be paused or expired.
-    await getBillingDriver().cancelSubscription(id)
-  } catch (error) {
-    logError('[billing] could not cancel a subscription:', error)
-    throw planNotCanceled()
-  }
-  return id
+/**
+ * Ends the organization's subscription, if any, and the older ones that may
+ * still run. Returns the id of the first.
+ */
+async function cancelPlans(orgId: string) {
+  const billing = await getBilling(orgId)
+  if (!billing) return null
+  // Also when HirePug has it as canceled: it may be paused or expired.
+  const current = billing.subscriptionId
+  const ids = await findUnconfirmed(orgId)
+  if (current) ids.push(current)
+  if (!(await cancelSubscriptions(ids))) throw planNotCanceled()
+  return current
 }
 
 /** Deletes an organization with all its data and files, and ends its plan. */
@@ -227,7 +231,7 @@ export async function deleteOrganization(orgId: string, name: string) {
   checkName(await findOrganization(orgId), name)
   // Before the transaction, which would block the whole team and its
   // applicants while the payment provider answers.
-  const canceledId = await cancelPlan(orgId)
+  const canceledId = await cancelPlans(orgId)
   await getDb().transaction(async (tx) => {
     const [org] = await tx
       .select({ name: organization.name, logoKey: organization.logoKey })
@@ -243,7 +247,12 @@ export async function deleteOrganization(orgId: string, name: string) {
         .where(eq(subscription.organizationId, orgId))
         .for('update')
       // Someone paid for another one in the meantime.
-      if ((plan?.id ?? null) !== canceledId) throw planNotCanceled()
+      if (
+        (plan?.id ?? null) !== canceledId ||
+        (await findUnconfirmed(orgId, tx)).length > 0
+      ) {
+        throw planNotCanceled()
+      }
       // A checkout may still be open, see billing/webhook.ts.
       await tx.insert(deletedOrganization).values({ id: orgId })
     }
