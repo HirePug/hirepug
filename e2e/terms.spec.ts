@@ -91,6 +91,7 @@ test.describe('on HirePug Cloud', () => {
     await expect(page.getByText(message)).toBeVisible()
     await expect(checkbox(page)).toBeFocused()
     await expect(page.getByLabel('Your name')).toHaveValue('Ada')
+    await expect(google).toBeEnabled()
     expect(sent).toEqual([])
 
     await checkbox(page).check()

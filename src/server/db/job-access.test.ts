@@ -1,0 +1,640 @@
+import { and, eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
+import type { QuestionInput } from '#/lib/jobs.ts'
+import { receiveApplication } from '#/server/applications.ts'
+import * as applications from '#/server/db/applications.ts'
+import type { ApplicationChange } from '#/server/db/applications.ts'
+import { getDb } from '#/server/db/client.ts'
+import { addDepartment } from '#/server/db/departments.ts'
+import * as emails from '#/server/db/emails.ts'
+import * as feedback from '#/server/db/feedback.ts'
+import { getJobsOverview } from '#/server/db/home.ts'
+import { listJobTeam, removeMember } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
+import * as jobs from '#/server/db/jobs.ts'
+import { findMembership } from '#/server/db/organizations.ts'
+import { getReport } from '#/server/db/reports.ts'
+import {
+  activity,
+  application,
+  applicationAnswer,
+  candidate,
+  emailMessage,
+  evaluation,
+  interview,
+  interviewInterviewer,
+  job,
+  jobMember,
+  jobQuestion,
+  member,
+  note,
+  organization,
+  stage,
+  user,
+} from '#/server/db/schema.ts'
+
+const queueEmail = vi.hoisted(() =>
+  vi.fn(
+    async (_: unknown, __: unknown, ___: { to: string; text: string }) => {},
+  ),
+)
+vi.mock('#/server/jobs/email.ts', () => ({ queueEmail }))
+const emailed = () => queueEmail.mock.calls.map(([, , { to }]) => to).sort()
+
+type Role = (typeof jobMember.$inferInsert)['role']
+
+// Ada owns the company, Bea is an admin and Dan leads job B. Cem, a member, is
+// on job A only.
+let orgId: string
+let ada: Viewer
+let bea: Viewer
+let cem: Viewer
+let dan: Viewer
+let jobA: string
+let jobB: string
+/** An application for each job, by different people. */
+let inA: string
+let inB: string
+let resumeB: string
+
+async function join(name: string, role: string, org = orgId) {
+  const [person] = await getDb()
+    .insert(user)
+    .values({ name, email: `${name}@x.com` })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId: person!.id, organizationId: org, role })
+  return (await findMembership(person!.id))!
+}
+
+async function createOrg(slug: string) {
+  const [row] = await getDb()
+    .insert(organization)
+    .values({ name: slug, slug })
+    .returning()
+  return row!.id
+}
+
+const putOn = (jobId: string, { userId }: Viewer, role: Role) =>
+  getDb()
+    .insert(jobMember)
+    .values({ organizationId: orgId, jobId, userId, role })
+
+const teamOf = async (jobId: string) =>
+  Object.fromEntries(
+    (
+      await getDb()
+        .select({ name: user.name, role: jobMember.role })
+        .from(jobMember)
+        .innerJoin(user, eq(user.id, jobMember.userId))
+        .where(eq(jobMember.jobId, jobId))
+    ).map(({ name, role }) => [name, role]),
+  )
+
+const apply = (
+  jobId: string,
+  fullName: string,
+  addedBy?: Viewer,
+  answers: { questionId: string; value: string }[] = [],
+) =>
+  applications.createApplication(orgId, jobId, {
+    fullName,
+    email: `${fullName}@example.com`,
+    phone: null,
+    linkedinUrl: null,
+    coverLetter: null,
+    source: addedBy ? {} : 'careers_page',
+    consentGivenAt: null,
+    addedBy,
+    resume: {
+      storageKey: `${jobId} ${fullName}`,
+      originalName: 'cv.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 1,
+    },
+    answers,
+  })
+
+const everything = { q: '', stage: '', status: '', page: 1 } as const
+const meeting = {
+  date: '2099-01-02',
+  time: '10:00',
+  timeZone: 'UTC',
+  durationMinutes: 45,
+  locationOrLink: '',
+  notes: '',
+  sendEmail: true,
+}
+const details = {
+  phone: '1',
+  location: null,
+  linkedinUrl: null,
+  websiteUrl: null,
+}
+const question: QuestionInput = {
+  label: 'Why?',
+  type: 'short_text',
+  options: [],
+  required: false,
+}
+const range = { from: '2000-01-01', to: '2099-01-01', step: 'month' } as const
+
+const publish = (jobId: string) => jobs.changeJobStatus(ada, jobId, 'publish')
+
+beforeEach(async () => {
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  orgId = await createOrg('acme')
+  ada = await join('Ada', 'owner')
+  bea = await join('Bea', 'admin')
+  cem = await join('Cem', 'member')
+  dan = await join('Dan', 'member')
+  const description = '<p>Hi</p>'
+  const departmentId = await addDepartment(orgId, { name: 'Secret' })
+  jobA = await jobs.createJob(ada, { ...newJob, title: 'A', description })
+  jobB = await jobs.createJob(dan, {
+    ...newJob,
+    title: 'B',
+    description,
+    departmentId,
+  })
+  await putOn(jobA, cem, 'can_review')
+  const questionId = await jobs.saveQuestion(dan, jobB, undefined, question)
+  inA = await apply(jobA, 'Ann')
+  inB = await apply(jobB, 'Bob', undefined, [{ questionId, value: 'Because' }])
+  resumeB = (await applications.findApplication(ada, inB))!.resume!.id
+  await feedback.addNote(dan, inB, 'Secret')
+  await feedback.saveEvaluation(dan, inB, { rating: 4, comment: 'Secret' })
+  await feedback.saveInterview(dan, inB, undefined, {
+    ...meeting,
+    interviewerIds: [dan.userId],
+  })
+  await emails.sendCandidateEmail(dan, inB, { subject: 'x', body: 'x' })
+  queueEmail.mockClear()
+})
+
+/** Everything that someone can read about one job. */
+async function read(viewer: Viewer, jobId: string, applicationId: string) {
+  const found = await applications.findApplication(viewer, applicationId)
+  return {
+    job: await jobs.findJob(viewer, jobId),
+    stages: await jobs.listStages(viewer, jobId),
+    questions: await jobs.listQuestions(viewer, jobId),
+    board: await applications.listPipeline(viewer, jobId),
+    applicants: (
+      await applications.listApplications(viewer, { ...everything, jobId })
+    ).rows,
+    application: found,
+    interviews: await feedback.listInterviews(viewer, applicationId),
+  }
+}
+
+const nothing = {
+  job: undefined,
+  stages: [],
+  questions: [],
+  board: [],
+  applicants: [],
+  application: undefined,
+  interviews: [],
+}
+
+/** Every row that a change could touch. */
+const snapshot = () =>
+  Promise.all(
+    [
+      job,
+      stage,
+      jobQuestion,
+      jobMember,
+      candidate,
+      application,
+      applicationAnswer,
+      activity,
+      note,
+      evaluation,
+      interview,
+      interviewInterviewer,
+      emailMessage,
+    ].map((table) => getDb().select().from(table).orderBy(table.id)),
+  )
+
+const changes: ((stageId: string) => ApplicationChange)[] = [
+  (stageId) => ({ action: 'move', stageId }),
+  () => ({ action: 'reject', email: { subject: 'No', body: 'No' } }),
+  () => ({ action: 'withdraw' }),
+  () => ({ action: 'restore' }),
+  () => ({ action: 'change_reason' }),
+]
+
+describe('a member who is not on a job', () => {
+  it('reads nothing of it, as with an id that does not exist', async () => {
+    expect(await read(cem, jobB, inB)).toEqual(nothing)
+    const unknown = crypto.randomUUID()
+    expect(await read(cem, unknown, unknown)).toEqual(nothing)
+    expect(
+      await applications.findFileForUser(cem.userId, resumeB),
+    ).toBeUndefined()
+
+    for (const viewer of [ada, bea, dan]) {
+      expect(await read(viewer, jobB, inB)).toMatchObject({
+        job: { title: 'B' },
+        stages: { length: 5 },
+        questions: [{ label: 'Why?' }],
+        board: [{ id: inB }],
+        applicants: [{ id: inB }],
+        application: {
+          answers: [{ value: 'Because' }],
+          notes: [{ body: 'Secret' }],
+          evaluations: [{ rating: 4 }],
+        },
+        interviews: [{ status: 'scheduled' }],
+      })
+      expect(
+        await applications.findFileForUser(viewer.userId, resumeB),
+      ).toMatchObject({ originalName: 'cv.pdf' })
+    }
+  })
+
+  it('changes nothing of it, also not what is their own', async () => {
+    // Cem was on the job, wrote a note and planned an interview.
+    await putOn(jobB, cem, 'full_access')
+    await feedback.addNote(cem, inB, 'Mine')
+    await feedback.saveInterview(cem, inB, undefined, {
+      ...meeting,
+      interviewerIds: [cem.userId],
+    })
+    const own = (await applications.findApplication(cem, inB))!
+    const noteId = own.notes.find((row) => row.body === 'Mine')!.id
+    const interviewId = (await feedback.listInterviews(cem, inB)).find((row) =>
+      row.interviewers.some((person) => person.id === cem.userId),
+    )!.id
+    expect(await feedback.listUpcomingInterviews(cem)).toHaveLength(1)
+    await getDb()
+      .delete(jobMember)
+      .where(and(eq(jobMember.jobId, jobB), eq(jobMember.userId, cem.userId)))
+    expect(await feedback.listUpcomingInterviews(cem)).toEqual([])
+
+    const { stages, questions } = await read(ada, jobB, inB)
+    const stageIds = stages.map((row) => row.id)
+    const screening = stageIds[1]!
+    const questionId = questions[0]!.id
+    const input = { ...newJob, title: 'B' }
+    const plan = { ...meeting, interviewerIds: [ada.userId] }
+    const before = await snapshot()
+    queueEmail.mockClear()
+
+    const attempts: (() => Promise<unknown>)[] = [
+      () => jobs.updateJob(cem, jobB, { ...input, title: 'x' }, input),
+      () =>
+        jobs.updateFormSettings(cem, jobB, {
+          resumeField: 'hidden',
+          phoneField: 'hidden',
+          linkedinField: 'hidden',
+          coverLetterField: 'hidden',
+        }),
+      () => jobs.changeJobStatus(cem, jobB, 'publish'),
+      () => jobs.changeJobStatus(cem, jobB, 'archive'),
+      () => jobs.duplicateJob(cem, jobB),
+      () => jobs.addStage(cem, jobB, 'x'),
+      () => jobs.renameStage(cem, screening, 'x'),
+      () => jobs.deleteStage(cem, jobB, screening),
+      () => jobs.reorder(cem, jobB, 'stages', stageIds),
+      () => jobs.saveQuestion(cem, jobB, undefined, question),
+      () => jobs.saveQuestion(cem, jobB, questionId, question),
+      () => jobs.reorder(cem, jobB, 'questions', [questionId]),
+      () => apply(jobB, 'New', cem),
+      () => apply(jobB, 'Ann', cem),
+      ...changes.map(
+        (change) => () =>
+          applications.changeApplications(cem, [inB], change(screening)),
+      ),
+      () =>
+        applications.updateCandidate(cem, own.candidate.id, {
+          ...details,
+          fullName: 'x',
+          email: 'x@example.com',
+        }),
+      () => emails.sendCandidateEmail(cem, inB, { subject: 'Hi', body: 'Hi' }),
+      () => feedback.addNote(cem, inB, '@Ada'),
+      () => feedback.updateNote(cem, noteId, '@Ada'),
+      () => feedback.deleteNote(cem, noteId),
+      () => feedback.saveEvaluation(cem, inB, { rating: 1, comment: '' }),
+      () => feedback.saveInterview(cem, inB, undefined, plan),
+      () => feedback.saveInterview(cem, inB, interviewId, plan),
+      () => feedback.closeInterview(cem, inB, interviewId, 'completed'),
+      () => feedback.closeInterview(cem, inB, interviewId, 'canceled'),
+    ]
+    for (const attempt of attempts) {
+      await expect(attempt(), attempt.toString()).rejects.toThrow(
+        /does not exist|only (edit|delete) your own|no longer scheduled/,
+      )
+    }
+    // Says nothing when the question is not there, as for an unknown one.
+    await jobs.deleteQuestion(cem, jobB, questionId)
+
+    expect(await snapshot()).toEqual(before)
+    expect(queueEmail).not.toHaveBeenCalled()
+  })
+
+  it('cannot change it together with a job they are on', async () => {
+    const before = await snapshot()
+    const stageId = (await jobs.listStages(cem, jobA))[1]!.id
+    for (const change of changes) {
+      await expect(
+        applications.changeApplications(cem, [inA, inB], change(stageId)),
+      ).rejects.toThrow('This application does not exist.')
+    }
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it('does not find its candidates', async () => {
+    const list = async (viewer: Viewer, filter = {}) => {
+      const { rows, total, people } = await applications.listApplications(
+        viewer,
+        { ...everything, ...filter },
+      )
+      return [rows.map((row) => row.fullName), total, people]
+    }
+    expect(await list(cem)).toEqual([['Ann'], 1, 1])
+    expect(await list(cem, { q: 'Bob' })).toEqual([[], 0, 0])
+    expect(await list(cem, { jobId: jobB })).toEqual([[], 0, 0])
+    expect((await list(bea))[1]).toBe(2)
+    expect(
+      (await applications.listJobStages(cem)).map((row) => row.title),
+    ).toEqual(['A'])
+
+    const bob = (await applications.findApplication(ada, inB))!.candidate
+    expect(await applications.findCandidate(cem, bob.id)).toBeUndefined()
+
+    // Now Bob applies for job A too.
+    await apply(jobA, 'Bob')
+    expect(await applications.findCandidate(cem, bob.id)).toMatchObject({
+      applications: [{ jobTitle: 'A' }],
+    })
+    expect(
+      (await applications.findCandidate(ada, bob.id))!.applications,
+    ).toHaveLength(2)
+    await applications.updateCandidate(cem, bob.id, {
+      ...details,
+      fullName: 'Bobby',
+      email: bob.email,
+    })
+    expect(await applications.findCandidate(ada, bob.id)).toMatchObject({
+      fullName: 'Bobby',
+      phone: '1',
+    })
+  })
+
+  it('gets no figures of it', async () => {
+    await publish(jobA)
+    await publish(jobB)
+    const titles = async (viewer: Viewer, department?: string) =>
+      (await jobs.listJobs(viewer, { status: 'open', q: '', department })).map(
+        (row) => row.title,
+      )
+    expect(await titles(cem)).toEqual(['A'])
+    expect(await titles(cem, 'Secret')).toEqual([])
+    expect(await getJobsOverview(cem)).toEqual({
+      jobs: 1,
+      openJobs: 1,
+      departments: [],
+      waiting: 1,
+      jobsWaiting: 1,
+      mostWaiting: { title: 'A', count: 1 },
+    })
+    const own = await getReport(cem, range)
+    expect(own.numbers).toMatchObject({ openJobs: 1, applications: 1 })
+    expect(own.stages[0]).toMatchObject({ reached: 1 })
+    expect(own).toMatchObject({
+      sources: [{ applications: 1 }],
+      origins: { applied: 1 },
+    })
+    expect((await getReport(cem, range, jobA)).numbers).toEqual(own.numbers)
+    expect(await getReport(cem, range, jobB)).toEqual(
+      await getReport(cem, range, crypto.randomUUID()),
+    )
+
+    for (const viewer of [ada, bea]) {
+      expect((await titles(viewer)).sort()).toEqual(['A', 'B'])
+      expect(await getJobsOverview(viewer)).toMatchObject({
+        jobs: 2,
+        waiting: 2,
+        departments: ['Secret'],
+      })
+      expect((await getReport(viewer, range)).numbers).toMatchObject({
+        openJobs: 2,
+        applications: 2,
+      })
+    }
+  })
+
+  it('is not mentioned, invited or emailed about it', async () => {
+    const names = async (jobId: string) =>
+      (await listJobTeam(orgId, jobId)).map((person) => person.name)
+    expect(await names(jobA)).toEqual(['Ada', 'Bea', 'Cem'])
+    expect(await names(jobB)).toEqual(['Ada', 'Bea', 'Dan'])
+
+    await feedback.addNote(ada, inB, 'Hi @Cem and @Dan')
+    expect(emailed()).toEqual(['Dan@x.com'])
+    await expect(
+      feedback.saveInterview(ada, inB, undefined, {
+        ...meeting,
+        interviewerIds: [ada.userId, cem.userId],
+      }),
+    ).rejects.toThrow('Choose interviewers from your team.')
+  })
+
+  it('gets no invitation or cancellation after leaving the job', async () => {
+    await putOn(jobB, cem, 'can_hire')
+    const plan = { ...meeting, interviewerIds: [cem.userId, dan.userId] }
+    await feedback.saveInterview(ada, inB, undefined, plan)
+    expect(emailed()).toContain('Cem@x.com')
+    const planned = (await feedback.listInterviews(ada, inB)).find(
+      (row) => row.interviewers.length === 2,
+    )!
+    await getDb().delete(jobMember).where(eq(jobMember.userId, cem.userId))
+    queueEmail.mockClear()
+    await feedback.closeInterview(ada, inB, planned.id, 'canceled')
+    expect(emailed()).toEqual(['Bob@example.com', 'Dan@x.com'])
+  })
+
+  it('gets no email about its new applications', async () => {
+    const receive = (id: string, title: string, fullName: string) =>
+      receiveApplication(
+        { id: orgId, name: 'acme', slug: 'acme' },
+        { id, title, slug: title },
+        {
+          fullName,
+          email: 'new@example.com',
+          phone: null,
+          linkedinUrl: null,
+          coverLetter: null,
+          source: 'careers_page',
+          consentGivenAt: new Date(),
+          resume: null,
+          answers: [],
+        },
+      )
+    await receive(jobB, 'B', 'Eve')
+    expect(emailed()).not.toContain('Cem@x.com')
+    expect(emailed()).toEqual(
+      expect.arrayContaining(['Ada@x.com', 'Bea@x.com', 'Dan@x.com']),
+    )
+    queueEmail.mockClear()
+    await receive(jobA, 'A', 'Fay')
+    expect(emailed()).toContain('Cem@x.com')
+    expect(emailed()).not.toContain('Dan@x.com')
+
+    await emails.saveNotificationSetting(orgId, cem.userId, 'daily')
+    queueEmail.mockClear()
+    await apply(jobB, 'Gus')
+    await emails.sendDailyEmails()
+    expect(queueEmail).not.toHaveBeenCalled()
+    // Being on the job from now on does not bring what came before.
+    await putOn(jobB, cem, 'can_review')
+    await apply(jobA, 'Hal')
+    await emails.sendDailyEmails()
+    const [, , message] = queueEmail.mock.calls[0]!
+    expect(emailed()).toEqual(['Cem@x.com'])
+    expect(message.text).toContain('Hal')
+    expect(message.text).not.toContain('Gus')
+  })
+})
+
+it.each(['can_review', 'can_create', 'full_access'] as const)(
+  'a member with the role %s does everything on their job',
+  async (role) => {
+    await getDb()
+      .update(jobMember)
+      .set({ role })
+      .where(and(eq(jobMember.jobId, jobA), eq(jobMember.userId, cem.userId)))
+    const input = { ...newJob, title: 'A', description: '<p>Hi</p>' }
+    await jobs.updateJob(cem, jobA, { ...input, title: 'A2' }, input)
+    await jobs.changeJobStatus(cem, jobA, 'publish')
+    await jobs.addStage(cem, jobA, 'Extra')
+    await jobs.saveQuestion(cem, jobA, undefined, question)
+    const added = await apply(jobA, 'Added', cem)
+    const [, screening] = await jobs.listStages(cem, jobA)
+    const move = { action: 'move', stageId: screening!.id } as const
+    expect(await applications.changeApplications(cem, [inA, added], move)).toBe(
+      2,
+    )
+    await feedback.addNote(cem, inA, 'Hello')
+    await feedback.saveEvaluation(cem, inA, { rating: 3, comment: '' })
+    await feedback.saveInterview(cem, inA, undefined, {
+      ...meeting,
+      interviewerIds: [cem.userId],
+    })
+    await emails.sendCandidateEmail(cem, inA, { subject: 'Hi', body: 'Hi' })
+    expect(await read(cem, jobA, inA)).toMatchObject({
+      job: { title: 'A2', status: 'open' },
+      stages: { length: 6 },
+      application: { notes: [{ body: 'Hello' }], evaluations: [{ rating: 3 }] },
+      interviews: { length: 1 },
+    })
+  },
+)
+
+it('owners and admins change jobs without being on them', async () => {
+  await putOn(jobA, bea, 'can_review')
+  for (const viewer of [ada, bea]) {
+    await jobs.addStage(viewer, jobB, `By ${viewer.role}`)
+    await feedback.addNote(viewer, inB, 'Hello')
+    await applications.changeApplications(viewer, [inB], { action: 'reject' })
+    await applications.changeApplications(viewer, [inB], { action: 'restore' })
+  }
+  expect((await read(ada, jobB, inB)).application!.notes).toHaveLength(3)
+  expect(await teamOf(jobB)).toEqual({ Dan: 'lead' })
+})
+
+it('making an admin a member hides the jobs they are not on', async () => {
+  const setRole = (role: string) =>
+    getDb().update(member).set({ role }).where(eq(member.userId, bea.userId))
+  const now = async () => (await findMembership(bea.userId))!
+  await putOn(jobA, bea, 'full_access')
+  await setRole('member')
+  expect(await jobs.findJob(await now(), jobB)).toBeUndefined()
+  expect(await jobs.findJob(await now(), jobA)).toBeDefined()
+  await setRole('admin')
+  expect(await jobs.findJob(await now(), jobB)).toBeDefined()
+})
+
+it('a place on a job gives nothing in another company', async () => {
+  const other = await createOrg('other')
+  const spy = await join('Spy', 'member', other)
+  // Not on Acme's team, or on the job in the name of their own company.
+  await putOn(jobB, spy, 'full_access')
+  expect(await read(spy, jobB, inB)).toEqual(nothing)
+  await getDb()
+    .update(jobMember)
+    .set({ organizationId: other })
+    .where(eq(jobMember.userId, spy.userId))
+  expect(await read(spy, jobB, inB)).toEqual(nothing)
+  expect(
+    await applications.findFileForUser(spy.userId, resumeB),
+  ).toBeUndefined()
+  expect(await getJobsOverview(spy)).toMatchObject({ jobs: 0 })
+  expect((await getReport(spy, range)).numbers.applications).toBe(0)
+  expect(
+    (await listJobTeam(orgId, jobB)).map((person) => person.name),
+  ).not.toContain('Spy')
+  expect(await listJobTeam(other, jobB)).toMatchObject([{ name: 'Spy' }])
+})
+
+describe('the lead of a job', () => {
+  it('is whoever creates or duplicates it, alone', async () => {
+    const copy = await jobs.duplicateJob(cem, jobA)
+    expect(await teamOf(copy)).toEqual({ Cem: 'lead' })
+    expect(await teamOf(jobA)).toEqual({ Ada: 'lead', Cem: 'can_review' })
+  })
+
+  it('is one person, with one role', async () => {
+    const violates = (index: string) =>
+      expect.objectContaining({
+        cause: expect.objectContaining({ constraint: index }),
+      })
+    await expect(putOn(jobA, cem, 'can_hire')).rejects.toEqual(
+      violates('job_member_job_id_user_id_index'),
+    )
+    await expect(putOn(jobA, dan, 'lead')).rejects.toEqual(
+      violates('job_member_lead_index'),
+    )
+  })
+
+  it('becomes the longest-standing owner when they leave', async () => {
+    await join('Eli', 'owner')
+    await putOn(jobA, dan, 'can_hire')
+    await removeMember(orgId, dan.userId)
+    expect(await teamOf(jobA)).toEqual({ Ada: 'lead', Cem: 'can_review' })
+    expect(await teamOf(jobB)).toEqual({ Ada: 'lead' })
+    expect((await findMembership(dan.userId))?.orgId).toBeUndefined()
+
+    // Not the one who leaves, and also when they have another role on it.
+    await getDb()
+      .insert(jobMember)
+      .values({
+        organizationId: orgId,
+        jobId: jobB,
+        userId: (await listJobTeam(orgId, jobB)).find(
+          (person) => person.name === 'Eli',
+        )!.id,
+        role: 'can_review',
+      })
+    await removeMember(orgId, ada.userId)
+    expect(await teamOf(jobA)).toEqual({ Cem: 'can_review', Eli: 'lead' })
+    expect(await teamOf(jobB)).toEqual({ Eli: 'lead' })
+  })
+
+  it('stays when nobody could take over', async () => {
+    await getDb()
+      .update(member)
+      .set({ role: 'admin' })
+      .where(eq(member.userId, ada.userId))
+    await expect(removeMember(orgId, dan.userId)).rejects.toThrow('an owner')
+    expect(await teamOf(jobB)).toEqual({ Dan: 'lead' })
+    expect(await findMembership(dan.userId)).toBeDefined()
+  })
+})

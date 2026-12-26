@@ -26,6 +26,7 @@ import {
   getBillingDriver,
 } from '#/server/drivers/billing/index.ts'
 import { getEnv } from '#/server/env.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 const SECRET = 'whsec_test'
 const env = getEnv()
@@ -100,12 +101,12 @@ const row = async () =>
 
 async function publishJobs(n: number, limit: number | null) {
   for (let i = 0; i < n; i++) {
-    const id = await jobs.createJob(orgId, userId, {
+    const id = await jobs.createJob(asOwner(orgId, userId), {
       ...newJob,
       title: `Job ${i}`,
       description: '<p>Work</p>',
     })
-    await jobs.changeJobStatus(orgId, id, 'publish', limit)
+    await jobs.changeJobStatus(asOwner(orgId), id, 'publish', limit)
   }
 }
 
@@ -193,10 +194,10 @@ describe('the open-job limit', () => {
     await expect(publishJobs(1, 3)).rejects.toThrow(jobs.OpenJobLimitError)
 
     const [first] = await getDb().select().from(job).limit(1)
-    await jobs.changeJobStatus(orgId, first!.id, 'close', 3)
+    await jobs.changeJobStatus(asOwner(orgId), first!.id, 'close', 3)
     await publishJobs(1, 3)
     await expect(
-      jobs.changeJobStatus(orgId, first!.id, 'reopen', 3),
+      jobs.changeJobStatus(asOwner(orgId), first!.id, 'reopen', 3),
     ).rejects.toThrow(/allows 3 open jobs/)
   })
 
@@ -213,9 +214,9 @@ describe('the open-job limit', () => {
     await publishJobs(1, 3)
     // A refused reopening leaves the date alone.
     await expect(
-      jobs.changeJobStatus(orgId, first!.id, 'reopen', 3),
+      jobs.changeJobStatus(asOwner(orgId), first!.id, 'reopen', 3),
     ).rejects.toThrow(jobs.OpenJobLimitError)
-    expect(await jobs.findJob(orgId, first!.id)).toMatchObject({
+    expect(await jobs.findJob(asOwner(orgId), first!.id)).toMatchObject({
       status: 'closed',
       closesAt,
     })
@@ -224,13 +225,13 @@ describe('the open-job limit', () => {
   it('counts unlisted jobs too', async () => {
     await publishJobs(2, 3)
     const publishUnlisted = async () => {
-      const id = await jobs.createJob(orgId, userId, {
+      const id = await jobs.createJob(asOwner(orgId, userId), {
         ...newJob,
         title: 'Unlisted',
         description: '<p>Work</p>',
         visibility: 'unlisted',
       })
-      await jobs.changeJobStatus(orgId, id, 'publish', 3)
+      await jobs.changeJobStatus(asOwner(orgId), id, 'publish', 3)
     }
     await publishUnlisted()
     expect(await countOpenJobs(orgId)).toBe(3)

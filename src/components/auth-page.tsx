@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button } from '#/components/ui/button.tsx'
+import { FormError, SubmitButton, unwrap } from '#/components/form.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 
 /** The pug and the name, as at the top of the sidebar. */
@@ -48,35 +49,80 @@ export function AuthNote({ children }: { children: ReactNode }) {
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
 
+/** What to say about an error that Google sign-in came back with, by its code. */
+export const googleErrors = new Map([
+  [
+    'account_not_linked',
+    'An account with this email already exists. Sign in with your password.',
+  ],
+  [
+    'invite_only',
+    'This instance is invite-only, and that Google address was not invited.',
+  ],
+])
+
 export function GoogleButton({
   callbackURL,
-  errorCallbackURL = '/sign-in',
+  errorCallbackURL,
   checkAgreed,
+  error,
 }: {
   callbackURL: string
-  errorCallbackURL?: string
+  /** This page, with what it needs to go on after Google failed. */
+  errorCallbackURL: string
   /** Set where people must agree to the terms first. False stops the button. */
   checkAgreed?: () => boolean
+  /** Why the last attempt failed. Goes away on the next one. */
+  error?: string
 }) {
+  const [message, setMessage] = useState(error)
+  const [pending, setPending] = useState(false)
+
+  // Back from Google can restore this page as it was left: still waiting.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setPending(false)
+    }
+    window.addEventListener('pageshow', onPageShow)
+    return () => window.removeEventListener('pageshow', onPageShow)
+  }, [])
+
+  async function openGoogle() {
+    if (checkAgreed && !checkAgreed()) return
+    setMessage(undefined)
+    setPending(true)
+    try {
+      // Stays pending when this works: the browser is on its way to Google.
+      await unwrap(
+        authClient.signIn.social({
+          provider: 'google',
+          callbackURL,
+          errorCallbackURL,
+          ...(checkAgreed && {
+            requestSignUp: true,
+            additionalData: { agreeToTerms: true },
+          }),
+        }),
+      )
+    } catch {
+      setMessage('Could not open Google. Please try again.')
+      setPending(false)
+    }
+  }
+
   return (
     <>
-      <Button
-        variant="outline"
-        onClick={() => {
-          if (checkAgreed && !checkAgreed()) return
-          void authClient.signIn.social({
-            provider: 'google',
-            callbackURL,
-            errorCallbackURL,
-            ...(checkAgreed && {
-              requestSignUp: true,
-              additionalData: { agreeToTerms: true },
-            }),
-          })
-        }}
-      >
-        Continue with Google
-      </Button>
+      <div className="grid gap-2">
+        <SubmitButton
+          type="button"
+          variant="outline"
+          pending={pending}
+          onClick={openGoogle}
+        >
+          {pending ? 'Opening Google…' : 'Continue with Google'}
+        </SubmitButton>
+        <FormError>{message}</FormError>
+      </div>
       <div className="flex items-center gap-3 text-[15px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
         or
       </div>

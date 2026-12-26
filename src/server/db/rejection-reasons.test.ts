@@ -16,6 +16,7 @@ import {
   rejectionReason,
   user,
 } from '#/server/db/schema.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 let orgA: string
 let orgB: string
@@ -48,7 +49,7 @@ async function apply(name: string) {
 }
 
 const find = async (id: string) =>
-  (await applications.findApplication(orgA, id))!
+  (await applications.findApplication(asOwner(orgA), id))!
 const reason = async (name: string, orgId = orgA) =>
   (await reasons.listReasons(orgId)).find((row) => row.name === name)!
 const names = async (archived = false) =>
@@ -56,13 +57,15 @@ const names = async (archived = false) =>
     .filter((row) => row.archived === archived)
     .map((row) => row.name)
 const reject = (ids: string[], reasonId?: string, details?: string) =>
-  applications.changeApplications(orgA, ada, ids, {
+  applications.changeApplications(asOwner(orgA, ada), ids, {
     action: 'reject',
     reasonId,
     details,
   })
 const restore = (id: string) =>
-  applications.changeApplications(orgA, ada, [id], { action: 'restore' })
+  applications.changeApplications(asOwner(orgA, ada), [id], {
+    action: 'restore',
+  })
 
 beforeEach(async () => {
   await getDb().delete(organization)
@@ -74,7 +77,7 @@ beforeEach(async () => {
     .values({ name: 'Ada', email: 'ada@example.com' })
     .returning()
   ada = row!.id
-  jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  jobId = await jobs.createJob(asOwner(orgA, ada), { ...newJob, title: 'Cook' })
 })
 
 it('starts with the default reasons, once, and does not bring them back', async () => {
@@ -155,7 +158,7 @@ it('counts who has a reason, and shows its new name except in the timeline', asy
     reason: 'Missing skills: No: sourdough',
   })
   let csv = ''
-  for await (const part of exportApplications(orgA, {
+  for await (const part of exportApplications(asOwner(orgA), {
     q: '',
     stage: '',
     status: '',
@@ -164,7 +167,7 @@ it('counts who has a reason, and shows its new name except in the timeline', asy
   }
   expect(csv).toContain(',Rejected,Skills: No: sourdough,')
 
-  const exported = await exportCandidate(orgA, ada, found.candidate.id)
+  const exported = await exportCandidate(asOwner(orgA, ada), found.candidate.id)
   // The zip is not compressed.
   expect(Buffer.from(exported!).toString()).toContain(
     '"rejectedReason": "Skills: No: sourdough"',
@@ -189,7 +192,7 @@ it('refuses to delete a reason in use, and archives it instead', async () => {
   await reasons.setReasonArchived(orgA, reasonId, true)
   expect((await find(grace)).rejectedReason).toBe('Other')
   await expect(
-    applications.changeApplications(orgA, ada, [alan], {
+    applications.changeApplications(asOwner(orgA, ada), [alan], {
       action: 'reject',
       reasonId,
       email: { subject: 'x', body: 'x' },
@@ -212,14 +215,14 @@ it('changes only the reason of someone who is rejected', async () => {
   const other = await reason('Other')
   const id = await apply('grace')
   const set = (reasonId?: string) =>
-    applications.changeApplications(orgA, ada, [id], {
+    applications.changeApplications(asOwner(orgA, ada), [id], {
       action: 'change_reason',
       reasonId,
     })
   expect(await set(skills.id)).toBe(0)
   await reject([id], skills.id, 'No sourdough')
   const range = { from: '2000-01-01', to: '2100-01-01', step: 'month' } as const
-  const report = await getReport(orgA, range)
+  const report = await getReport(asOwner(orgA), range)
 
   expect(await set(other.id)).toBe(1)
   // Twice changes nothing.
@@ -256,7 +259,7 @@ it('changes only the reason of someone who is rejected', async () => {
     ['applied', undefined],
   ])
   expect(await getDb().$count(emailMessage)).toBe(0)
-  const { numbers, stages } = await getReport(orgA, range)
+  const { numbers, stages } = await getReport(asOwner(orgA), range)
   expect({ numbers, stages }).toEqual({
     numbers: report.numbers,
     stages: report.stages,

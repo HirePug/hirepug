@@ -22,6 +22,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 const storage = vi.hoisted(() => ({
   put: vi.fn(async () => {}),
@@ -80,10 +81,15 @@ const everything = { q: '', stage: '', status: '', page: 1 } as const
 const list = (
   orgId: string,
   filter: Partial<Parameters<typeof applications.listApplications>[1]> = {},
-) => applications.listApplications(orgId, { ...everything, ...filter, jobId })
+) =>
+  applications.listApplications(asOwner(orgId), {
+    ...everything,
+    ...filter,
+    jobId,
+  })
 
 const createJob = (orgId: string) =>
-  jobs.createJob(orgId, userA, { ...newJob, title: 'Engineer' })
+  jobs.createJob(asOwner(orgId, userA), { ...newJob, title: 'Engineer' })
 
 beforeEach(async () => {
   vi.clearAllMocks()
@@ -97,13 +103,13 @@ beforeEach(async () => {
 
 describe('createApplication', () => {
   it('stores the answers and the start of the timeline', async () => {
-    await jobs.saveQuestion(orgA.id, jobId, undefined, {
+    await jobs.saveQuestion(asOwner(orgA.id), jobId, undefined, {
       label: 'Why?',
       type: 'short_text',
       options: [],
       required: true,
     })
-    const [question] = await jobs.listQuestions(orgA.id, jobId)
+    const [question] = await jobs.listQuestions(asOwner(orgA.id), jobId)
     const id = await applications.createApplication(orgA.id, jobId, {
       ...input,
       resume,
@@ -275,7 +281,7 @@ describe('listApplications', () => {
     const bob = await add('bob', event)
     await add('Ada', 'embed')
     await add('Cy', {})
-    const [, later] = await jobs.listStages(orgA.id, jobId)
+    const [, later] = await jobs.listStages(asOwner(orgA.id), jobId)
     await getDb()
       .update(application)
       .set({ stageId: later!.id })
@@ -350,7 +356,10 @@ describe('listApplications', () => {
       await createJob(orgA.id),
       input,
     )
-    const all = await applications.listApplications(orgA.id, everything)
+    const all = await applications.listApplications(
+      asOwner(orgA.id),
+      everything,
+    )
     expect(all).toMatchObject({ total: 2, people: 1 })
   })
 })

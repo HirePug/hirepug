@@ -12,6 +12,8 @@ import type {
 } from '#/lib/email-templates.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
+import { checkApplication, memberSeesJob } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import { isMember } from '#/server/db/organizations.ts'
 import {
   application,
@@ -194,7 +196,7 @@ export const applicationUrl = (applicationId: string) =>
 
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
- * for each of them. Returns how many emails were queued.
+ * for each of them.
  */
 export async function emailCandidates(
   tx: Tx,
@@ -282,21 +284,18 @@ export async function emailCandidates(
       },
     )
   }
-  return rows.length
 }
 
 export const sendCandidateEmail = (
-  orgId: string,
-  senderId: string,
+  viewer: Viewer,
   applicationId: string,
   text: { subject: string; body: string },
 ) =>
   getDb().transaction(async (tx) => {
-    if (
-      !(await emailCandidates(tx, orgId, [applicationId], text, { senderId }))
-    ) {
-      throw new Error('This application does not exist.')
-    }
+    await checkApplication(tx, viewer, applicationId)
+    await emailCandidates(tx, viewer.orgId, [applicationId], text, {
+      senderId: viewer.userId,
+    })
   })
 
 /** Emails teammates about one application. */
@@ -384,17 +383,19 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
     .where(
       and(
         eq(member.id, memberId),
+        memberSeesJob(application.jobId),
         // As with emails at once, not people the team added itself.
         eq(application.origin, 'applied'),
         sql`${application.createdAt} > ${member.digestedAt}`,
       ),
     )
     .orderBy(asc(job.title), asc(application.createdAt))
-  if (rows.length === 0) return
+  // Also without any, or someone who gets on a job would get its old ones.
   await tx
     .update(member)
     .set({ digestedAt: sql`now()` })
     .where(eq(member.id, memberId))
+  if (rows.length === 0) return
 
   const count =
     rows.length === 1 ? '1 new application' : `${rows.length} new applications`

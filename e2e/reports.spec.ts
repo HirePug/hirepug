@@ -5,6 +5,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -115,6 +116,7 @@ test('reports and exports show what the filters choose', async ({
 
   // Members see reports, but cannot take the data out.
   const member = await addTeammate(page, browser, 'Mia Member')
+  await shareJobs('Number Crunch')
   await member.getByRole('link', { name: 'Reports' }).click()
   await expect(member.getByText('Average time to hire')).toBeVisible()
   await member.getByRole('link', { name: 'Candidates' }).click()

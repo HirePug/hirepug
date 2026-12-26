@@ -8,6 +8,7 @@ import {
   expect,
   newVisitor,
   publishDraft,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -223,6 +224,7 @@ test("a teammate's edit is shown, and never overwritten", async ({
     who.getByRole('button', { name: 'Save changes' }).click()
 
   await createDraft(page, 'Shared job', 'First')
+  await shareJobs('Two Editors')
   const address = page.url()
   await page
     .getByRole('navigation', { name: 'Main' })

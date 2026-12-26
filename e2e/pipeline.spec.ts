@@ -7,6 +7,7 @@ import {
   drag,
   expect,
   openTab,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -176,6 +177,7 @@ test.describe('two teammates', () => {
     // Their computer is in another time zone.
     const mate = await addTeammate(page, browser, 'Mia Mate', 'UTC')
     await createDraft(page, 'Judge', 'Decide')
+    await shareJobs('Two Opinions')
     await addCandidate(page, 'Carla Case')
     await mate.goto(page.url())
 

@@ -9,6 +9,7 @@ import { addDepartment } from '#/server/db/departments.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import * as locations from '#/server/db/locations.ts'
 import { job, location, organization, user } from '#/server/db/schema.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 // What locations share with departments is mostly tested there.
 
@@ -36,7 +37,7 @@ async function createOrg(slug: string) {
 }
 
 const create = (locationId: string | null, orgId = orgA) =>
-  jobs.createJob(orgId, ada, { ...input, locationId })
+  jobs.createJob(asOwner(orgId, ada), { ...input, locationId })
 
 beforeEach(async () => {
   await getDb().delete(organization)
@@ -142,12 +143,14 @@ it('a new name shows everywhere, and neither that nor an address is a conflict',
   const id = await addLocation(orgA, { name: 'HQ' })
   const departmentId = await addDepartment(orgA, { name: 'Kitchen' })
   const original = { ...input, locationId: id, departmentId }
-  const jobId = await jobs.createJob(orgA, ada, original)
-  await jobs.changeJobStatus(orgA, jobId, 'publish')
+  const jobId = await jobs.createJob(asOwner(orgA, ada), original)
+  await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
   await locations.renameLocation(orgA, id, 'Centre')
   await saveLocationAddress(orgA, id, berlin)
 
-  expect(await jobs.findJob(orgA, jobId)).toMatchObject({ location: 'Centre' })
+  expect(await jobs.findJob(asOwner(orgA), jobId)).toMatchObject({
+    location: 'Centre',
+  })
   expect(await jobs.findJobByAddress('a', 'cook')).toMatchObject({
     department: 'Kitchen',
     location: 'Centre',
@@ -157,11 +160,22 @@ it('a new name shows everywhere, and neither that nor an address is a conflict',
   expect(listed).toMatchObject({ location: 'Centre' })
   expect(JSON.stringify(listed)).not.toMatch(/10115|Berlin/)
   expect(
-    await jobs.listJobs(orgA, { status: 'open', q: 'centre kitchen cook' }),
+    await jobs.listJobs(asOwner(orgA), {
+      status: 'open',
+      q: 'centre kitchen cook',
+    }),
   ).toMatchObject([{ location: 'Centre' }])
 
-  await jobs.updateJob(orgA, jobId, { ...original, title: 'Chef' }, original)
-  await jobs.updateJob(orgA, jobId, input, { ...original, title: 'Chef' })
+  await jobs.updateJob(
+    asOwner(orgA),
+    jobId,
+    { ...original, title: 'Chef' },
+    original,
+  )
+  await jobs.updateJob(asOwner(orgA), jobId, input, {
+    ...original,
+    title: 'Chef',
+  })
   expect(await jobs.listOpenJobs(orgA)).toMatchObject([{ location: '' }])
   expect(await jobs.findJobByAddress('a', 'cook')).toMatchObject({
     location: '',
@@ -173,13 +187,15 @@ it('public filters follow the order, and only have listed jobs', async () => {
   const ids: Record<string, string> = {}
   for (const name of ['Draft', 'Closed', 'Hidden', 'Old', 'Zoo', 'Bar']) {
     ids[name] = await addLocation(orgA, { name })
-    const jobId = await jobs.createJob(orgA, ada, {
+    const jobId = await jobs.createJob(asOwner(orgA, ada), {
       ...input,
       locationId: ids[name],
       visibility: name === 'Hidden' ? 'unlisted' : 'public',
     })
-    if (name !== 'Draft') await jobs.changeJobStatus(orgA, jobId, 'publish')
-    if (name === 'Closed') await jobs.changeJobStatus(orgA, jobId, 'close')
+    if (name !== 'Draft')
+      await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
+    if (name === 'Closed')
+      await jobs.changeJobStatus(asOwner(orgA), jobId, 'close')
   }
   await locations.setLocationArchived(orgA, ids.Old!, true)
   expect(await jobs.listOpenLocations(orgA)).toEqual(['Zoo', 'Bar', 'Old'])
@@ -195,11 +211,15 @@ it('an archived location stays on its jobs, and goes on no other', async () => {
   const other = await create(null)
   await locations.setLocationArchived(orgA, id, true)
 
-  await jobs.updateJob(orgA, jobId, { ...has, title: 'Chef' }, has)
-  const copy = await jobs.duplicateJob(orgA, ada, jobId)
-  expect(await jobs.findJob(orgA, copy)).toMatchObject({ location: 'HQ' })
+  await jobs.updateJob(asOwner(orgA), jobId, { ...has, title: 'Chef' }, has)
+  const copy = await jobs.duplicateJob(asOwner(orgA, ada), jobId)
+  expect(await jobs.findJob(asOwner(orgA), copy)).toMatchObject({
+    location: 'HQ',
+  })
   await expect(create(id)).rejects.toThrow(gone)
-  await expect(jobs.updateJob(orgA, other, has, input)).rejects.toThrow(gone)
+  await expect(
+    jobs.updateJob(asOwner(orgA), other, has, input),
+  ).rejects.toThrow(gone)
 })
 
 it('at the same moment, a job gets a location or it is taken away', async () => {
@@ -209,7 +229,7 @@ it('at the same moment, a job gets a location or it is taken away', async () => 
     const has = { ...input, locationId: id }
     const jobId = await create(null)
     const [saved, created, removed] = await Promise.allSettled([
-      jobs.updateJob(orgA, jobId, has, input),
+      jobs.updateJob(asOwner(orgA), jobId, has, input),
       create(id),
       round % 2
         ? locations.deleteLocation(orgA, id)
@@ -220,7 +240,7 @@ it('at the same moment, a job gets a location or it is taken away', async () => 
         expect(result.reason).toHaveProperty('message', gone)
       }
     }
-    expect((await jobs.findJob(orgA, jobId))!.locationId).toBe(
+    expect((await jobs.findJob(asOwner(orgA), jobId))!.locationId).toBe(
       saved.status === 'fulfilled' ? id : null,
     )
     if (removed.status === 'rejected') {
@@ -239,7 +259,7 @@ it('at the same moment, a job gets a location or it is taken away', async () => 
 it('another company cannot read, change, use or count the locations', async () => {
   const id = await addLocation(orgA, { name: 'HQ', address: berlin })
   await addLocation(orgA, { name: 'Bar' })
-  await jobs.changeJobStatus(orgA, await create(id), 'publish')
+  await jobs.changeJobStatus(asOwner(orgA), await create(id), 'publish')
   const before = await listLocations(orgA)
   const own = await create(null, orgB)
 
@@ -257,7 +277,8 @@ it('another company cannot read, change, use or count the locations', async () =
         before.map((row) => row.id),
       ),
     () => create(id, orgB),
-    () => jobs.updateJob(orgB, own, { ...input, locationId: id }, input),
+    () =>
+      jobs.updateJob(asOwner(orgB), own, { ...input, locationId: id }, input),
   ]
   for (const attempt of attempts) {
     await expect(attempt(), attempt.toString()).rejects.toThrow()

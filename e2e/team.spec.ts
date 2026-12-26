@@ -116,7 +116,15 @@ test('an owner changes a role, resends, revokes and removes', async ({
   await visitor.goto(pendingLink)
   await expect(visitor.getByText('This invitation does not work')).toBeVisible()
 
+  await expect(
+    page.getByText(
+      'Members see and work on the jobs they are on. Admins see every job, and also manage the team and settings.',
+    ),
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Remove Helper' }).click()
+  await expect(page.getByRole('alertdialog')).toContainText(
+    'They lose access right away. Their notes and activity stay. An owner becomes the lead of the jobs they lead.',
+  )
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByText('Helper was removed')).toBeVisible()
   await helper.goto('/dashboard')

@@ -13,7 +13,13 @@ import {
   emailCandidates,
   emailTeam,
 } from '#/server/db/emails.ts'
-import { isMember } from '#/server/db/organizations.ts'
+import {
+  checkApplication,
+  listJobTeam,
+  seesApplication,
+  seesJob,
+} from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import {
   activity,
   application,
@@ -23,154 +29,128 @@ import {
   interview,
   interviewInterviewer,
   job,
-  member,
   note,
   organization,
   user,
 } from '#/server/db/schema.ts'
 
 // Data access for what the team adds to an application: notes, evaluations and
-// interviews. As everywhere, `orgId` and `userId` come from the caller's
-// verified membership.
-
-async function checkApplication(tx: Tx, orgId: string, applicationId: string) {
-  const [row] = await tx
-    .select({ id: application.id })
-    .from(application)
-    .where(
-      and(
-        eq(application.id, applicationId),
-        eq(application.organizationId, orgId),
-      ),
-    )
-  if (!row) throw new Error('This application does not exist.')
-}
+// interviews. As everywhere, the viewer comes from the caller's verified
+// membership.
 
 const record = (
   tx: Tx,
-  organizationId: string,
-  actorId: string,
+  viewer: Viewer,
   applicationId: string,
   type: (typeof activity.$inferInsert)['type'],
   data: ActivityData = {},
 ) =>
-  tx
-    .insert(activity)
-    .values({ organizationId, actorId, applicationId, type, data })
+  tx.insert(activity).values({
+    organizationId: viewer.orgId,
+    actorId: viewer.userId,
+    applicationId,
+    type,
+    data,
+  })
 
-export function addNote(
-  orgId: string,
-  userId: string,
-  applicationId: string,
-  body: string,
-) {
+export function addNote(viewer: Viewer, applicationId: string, body: string) {
   return getDb().transaction(async (tx) => {
-    await checkApplication(tx, orgId, applicationId)
-    await tx
-      .insert(note)
-      .values({ organizationId: orgId, authorId: userId, applicationId, body })
-    await record(tx, orgId, userId, applicationId, 'note_added')
-    await emailMentions(tx, orgId, userId, applicationId, body, '')
+    await checkApplication(tx, viewer, applicationId)
+    await tx.insert(note).values({
+      organizationId: viewer.orgId,
+      authorId: viewer.userId,
+      applicationId,
+      body,
+    })
+    await record(tx, viewer, applicationId, 'note_added')
+    await emailMentions(tx, viewer, applicationId, body, '')
   })
 }
 
-/** Emails teammates that a note mentions and its earlier version did not. */
+/** Emails teammates who can see the job, that a note mentions and its
+ * earlier version did not. */
 async function emailMentions(
   tx: Tx,
-  orgId: string,
-  authorId: string,
+  viewer: Viewer,
   applicationId: string,
   body: string,
   before: string,
 ) {
   if (!body.includes('@')) return
-  const team = await tx
-    .select({ id: user.id, name: user.name, email: user.email })
-    .from(member)
-    .innerJoin(user, eq(user.id, member.userId))
-    .where(eq(member.organizationId, orgId))
-  const known = findMentions(before, team)
-  const people = findMentions(body, team).filter(
-    (person) => person.id !== authorId && !known.includes(person),
-  )
-  if (people.length === 0) return
   const [about] = await tx
-    .select({ candidate: candidate.fullName })
+    .select({ candidate: candidate.fullName, jobId: application.jobId })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .where(eq(application.id, applicationId))
-  const author = team.find((person) => person.id === authorId)?.name
-  await emailTeam(tx, orgId, applicationId, people, {
+  const team = await listJobTeam(viewer.orgId, about!.jobId, tx)
+  const known = findMentions(before, team)
+  const people = findMentions(body, team).filter(
+    (person) => person.id !== viewer.userId && !known.includes(person),
+  )
+  if (people.length === 0) return
+  const author = team.find((person) => person.id === viewer.userId)?.name
+  await emailTeam(tx, viewer.orgId, applicationId, people, {
     subject: `${author} mentioned you in a note about ${about!.candidate}`,
     body,
-    sentBy: authorId,
+    sentBy: viewer.userId,
   })
 }
 
-const isOwnNote = (orgId: string, userId: string, noteId: string) =>
+const isOwnNote = (viewer: Viewer, noteId: string) =>
   and(
     eq(note.id, noteId),
-    eq(note.organizationId, orgId),
-    eq(note.authorId, userId),
+    eq(note.organizationId, viewer.orgId),
+    eq(note.authorId, viewer.userId),
+    seesApplication(viewer, note.applicationId),
   )
 
-export function updateNote(
-  orgId: string,
-  userId: string,
-  noteId: string,
-  body: string,
-) {
+export function updateNote(viewer: Viewer, noteId: string, body: string) {
   return getDb().transaction(async (tx) => {
     const [before] = await tx
       .select({ applicationId: note.applicationId, body: note.body })
       .from(note)
-      .where(isOwnNote(orgId, userId, noteId))
+      .where(isOwnNote(viewer, noteId))
       .for('update')
     if (!before) throw new Error('You can only edit your own notes.')
     await tx.update(note).set({ body }).where(eq(note.id, noteId))
     const { applicationId } = before
-    await emailMentions(tx, orgId, userId, applicationId, body, before.body)
+    await emailMentions(tx, viewer, applicationId, body, before.body)
   })
 }
 
-export async function deleteNote(
-  orgId: string,
-  userId: string,
-  noteId: string,
-) {
+export async function deleteNote(viewer: Viewer, noteId: string) {
   const rows = await getDb()
     .delete(note)
-    .where(isOwnNote(orgId, userId, noteId))
+    .where(isOwnNote(viewer, noteId))
     .returning({ id: note.id })
   if (rows.length === 0) throw new Error('You can only delete your own notes.')
 }
 
 /** Saves this user's one evaluation of an application. */
 export function saveEvaluation(
-  orgId: string,
-  userId: string,
+  viewer: Viewer,
   applicationId: string,
   input: z.output<typeof evaluationSchema>,
 ) {
   return getDb().transaction(async (tx) => {
-    await checkApplication(tx, orgId, applicationId)
+    await checkApplication(tx, viewer, applicationId)
     await tx
       .insert(evaluation)
       .values({
         ...input,
-        organizationId: orgId,
-        authorId: userId,
+        organizationId: viewer.orgId,
+        authorId: viewer.userId,
         applicationId,
       })
       .onConflictDoUpdate({
         target: [evaluation.applicationId, evaluation.authorId],
         set: { ...input, updatedAt: new Date() },
       })
-    await record(tx, orgId, userId, applicationId, 'evaluated')
+    await record(tx, viewer, applicationId, 'evaluated')
   })
 }
 
-export function listInterviews(orgId: string, applicationId: string) {
+export function listInterviews(viewer: Viewer, applicationId: string) {
   return getDb()
     .select({
       id: interview.id,
@@ -196,8 +176,9 @@ export function listInterviews(orgId: string, applicationId: string) {
     .leftJoin(user, eq(user.id, interviewInterviewer.userId))
     .where(
       and(
-        eq(interview.organizationId, orgId),
+        eq(interview.organizationId, viewer.orgId),
         eq(interview.applicationId, applicationId),
+        seesApplication(viewer, interview.applicationId),
       ),
     )
     .groupBy(interview.id)
@@ -205,7 +186,7 @@ export function listInterviews(orgId: string, applicationId: string) {
 }
 
 /** The interviews that a user still has to hold. */
-export function listUpcomingInterviews(orgId: string, userId: string) {
+export function listUpcomingInterviews(viewer: Viewer) {
   return getDb()
     .select({
       id: interview.id,
@@ -227,8 +208,9 @@ export function listUpcomingInterviews(orgId: string, userId: string) {
     .innerJoin(job, eq(job.id, application.jobId))
     .where(
       and(
-        eq(interview.organizationId, orgId),
-        eq(interviewInterviewer.userId, userId),
+        eq(interview.organizationId, viewer.orgId),
+        eq(interviewInterviewer.userId, viewer.userId),
+        seesJob(viewer, job.id),
         eq(interview.status, 'scheduled'),
         // Not for people who were rejected or withdrew.
         inArray(application.status, ['active', 'hired']),
@@ -241,8 +223,7 @@ export function listUpcomingInterviews(orgId: string, userId: string) {
 
 /** Updates an interview, or adds one when there is no id. */
 export function saveInterview(
-  orgId: string,
-  userId: string,
+  viewer: Viewer,
   applicationId: string,
   interviewId: string | undefined,
   {
@@ -258,16 +239,10 @@ export function saveInterview(
   },
 ) {
   return getDb().transaction(async (tx) => {
-    await checkApplication(tx, orgId, applicationId)
-    const team = await tx
-      .select({ userId: member.userId })
-      .from(member)
-      .where(
-        and(
-          eq(member.organizationId, orgId),
-          inArray(member.userId, interviewerIds),
-        ),
-      )
+    const jobId = await checkApplication(tx, viewer, applicationId)
+    const team = (await listJobTeam(viewer.orgId, jobId, tx)).filter(({ id }) =>
+      interviewerIds.includes(id),
+    )
     if (team.length === 0 || team.length !== new Set(interviewerIds).size) {
       throw new Error('Choose interviewers from your team.')
     }
@@ -278,15 +253,15 @@ export function saveInterview(
       ? await tx
           .update(interview)
           .set(values)
-          .where(isScheduled(orgId, applicationId, interviewId))
+          .where(isScheduled(viewer, applicationId, interviewId))
           .returning({ id: interview.id })
       : await tx
           .insert(interview)
           .values({
             ...values,
             applicationId,
-            organizationId: orgId,
-            createdBy: userId,
+            organizationId: viewer.orgId,
+            createdBy: viewer.userId,
           })
           .returning({ id: interview.id })
     if (!saved) throw new Error('This interview is no longer scheduled.')
@@ -296,23 +271,22 @@ export function saveInterview(
       .where(eq(interviewInterviewer.interviewId, saved.id))
       .returning({ userId: interviewInterviewer.userId })
     await tx.insert(interviewInterviewer).values(
-      team.map((row) => ({
-        ...row,
+      team.map(({ id }) => ({
+        userId: id,
         interviewId: saved.id,
-        organizationId: orgId,
+        organizationId: viewer.orgId,
       })),
     )
     await record(
       tx,
-      orgId,
-      userId,
+      viewer,
       applicationId,
       interviewId ? 'interview_changed' : 'interview_scheduled',
       { startsAt: startsAt.toISOString() },
     )
     if (sendEmail) {
       const previousIds = before.map((row) => row.userId)
-      await emailInterview(tx, userId, saved.id, 'REQUEST', previousIds)
+      await emailInterview(tx, viewer.userId, saved.id, 'REQUEST', previousIds)
     }
   })
 }
@@ -342,6 +316,7 @@ async function emailInterview(
     .select({
       candidate: candidate.fullName,
       job: job.title,
+      jobId: job.id,
       company: organization.name,
     })
     .from(application)
@@ -362,13 +337,15 @@ async function emailInterview(
         eq(emailMessage.status, 'queued'),
       ),
     )
-  const interviewers = await tx
-    .select({ id: user.id, name: user.name, email: user.email })
+  const chosen = await tx
+    .select({ userId: interviewInterviewer.userId })
     .from(interviewInterviewer)
-    .innerJoin(user, eq(user.id, interviewInterviewer.userId))
-    // People who left the team get nothing about candidates.
-    .innerJoin(member, isMember(orgId, interviewInterviewer.userId))
     .where(eq(interviewInterviewer.interviewId, interviewId))
+  // People who cannot see the job any more get nothing about its candidates.
+  const team = await listJobTeam(orgId, about!.jobId, tx)
+  const interviewers = team.filter(({ id }) =>
+    chosen.some((row) => row.userId === id),
+  )
 
   const details = [
     `When: ${startsAt.toLocaleString('en-GB', {
@@ -449,34 +426,27 @@ async function emailInterview(
     interviewers.filter((person) => !knows(person)),
     'REQUEST',
   )
-  const removedIds = previousIds.filter(
-    (id) => !interviewers.some((person) => person.id === id),
+  const removed = team.filter(
+    (person) => knows(person) && !interviewers.includes(person),
   )
-  if (changed && removedIds.length > 0) {
-    const removed = await tx
-      .select({ name: user.name, email: user.email })
-      .from(user)
-      .innerJoin(member, isMember(orgId, user.id))
-      .where(inArray(user.id, removedIds))
-    await tellTeam(removed, 'CANCEL')
-  }
+  await tellTeam(removed, 'CANCEL')
 }
 
 const isScheduled = (
-  orgId: string,
+  viewer: Viewer,
   applicationId: string,
   interviewId: string,
 ) =>
   and(
     eq(interview.id, interviewId),
     eq(interview.applicationId, applicationId),
-    eq(interview.organizationId, orgId),
+    eq(interview.organizationId, viewer.orgId),
+    seesApplication(viewer, interview.applicationId),
     eq(interview.status, 'scheduled'),
   )
 
 export function closeInterview(
-  orgId: string,
-  userId: string,
+  viewer: Viewer,
   applicationId: string,
   interviewId: string,
   status: 'completed' | 'canceled',
@@ -485,17 +455,17 @@ export function closeInterview(
     const [row] = await tx
       .update(interview)
       .set({ status })
-      .where(isScheduled(orgId, applicationId, interviewId))
+      .where(isScheduled(viewer, applicationId, interviewId))
       .returning({
         startsAt: interview.startsAt,
         invitesSent: interview.invitesSent,
       })
     if (!row) throw new Error('This interview is no longer scheduled.')
-    await record(tx, orgId, userId, applicationId, `interview_${status}`, {
+    await record(tx, viewer, applicationId, `interview_${status}`, {
       startsAt: row.startsAt.toISOString(),
     })
     if (status === 'canceled' && row.invitesSent > 0) {
-      await emailInterview(tx, userId, interviewId, 'CANCEL')
+      await emailInterview(tx, viewer.userId, interviewId, 'CANCEL')
     }
   })
 }

@@ -60,6 +60,16 @@ it('makes a believable company that follows HirePug’s rules', async () => {
   ).toBe(0)
 })
 
+it('has the whole team on every job, led by its creator', async () => {
+  expect(
+    await count(sql`select count(*) n from job j join member m
+      on m.organization_id = j.organization_id
+      left join job_member jm on jm.job_id = j.id and jm.user_id = m.user_id
+      where jm.role is distinct from
+        case when m.user_id = j.created_by then 'lead' else 'full_access' end`),
+  ).toBe(0)
+})
+
 it('has its departments in the list, once each, on its jobs', async () => {
   expect(
     (await listDepartments(orgId)).map((row) => [row.name, row.inUse]),

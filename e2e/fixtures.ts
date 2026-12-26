@@ -224,6 +224,19 @@ export async function addTeammate(
   return teammate
 }
 
+/** Puts everyone in a company on all its jobs, until there is a page for it. */
+export const shareJobs = (company: string) =>
+  queryDatabase(
+    'open',
+    `insert into job_member (organization_id, job_id, user_id, role)
+     select member.organization_id, job.id, member.user_id, 'full_access'
+     from job join member using (organization_id)
+     join organization on organization.id = organization_id
+     where organization.name = $1
+     on conflict do nothing`,
+    [company],
+  )
+
 /** Adds a candidate on the open job's page. Ends on their application. */
 export async function addCandidate(page: Page, name: string, pdf = false) {
   await page.getByRole('link', { name: 'Applicants', exact: true }).click()

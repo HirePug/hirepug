@@ -19,6 +19,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import * as sources from '#/server/db/sources.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 let orgA: string
 let orgB: string
@@ -46,7 +47,7 @@ const apply = (name: string, from: NewApplication['source']) =>
     coverLetter: null,
     source: from,
     consentGivenAt: null,
-    actorId: typeof from === 'string' ? undefined : ada,
+    addedBy: typeof from === 'string' ? undefined : asOwner(orgA, ada),
     resume: null,
     answers: [],
   })
@@ -59,7 +60,7 @@ const own = async (archived = false) =>
     .filter((row) => !row.system && row.archived === archived)
     .map((row) => row.name)
 const find = async (id: string) =>
-  (await applications.findApplication(orgA, id))!
+  (await applications.findApplication(asOwner(orgA), id))!
 const originOf = async (id: string) => {
   const [row] = await getDb()
     .select({ origin: application.origin, sourceId: application.sourceId })
@@ -78,7 +79,7 @@ beforeEach(async () => {
     .values({ name: 'Ada', email: 'ada@example.com' })
     .returning()
   ada = row!.id
-  jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+  jobId = await jobs.createJob(asOwner(orgA, ada), { ...newJob, title: 'Cook' })
 })
 
 it('a new company starts with seven sources, once', async () => {
@@ -140,7 +141,7 @@ it('adds, orders, archives and restores', async () => {
   expect(await own()).toEqual([...defaults].reverse())
   expect(await own(true)).toEqual(['Local board'])
   expect((await find(used)).source).toBe('Local board')
-  const report = await getReport(orgA, {
+  const report = await getReport(asOwner(orgA), {
     from: '2000-01-01',
     to: '2100-01-01',
     step: 'month',
@@ -176,7 +177,7 @@ it('keeps where someone came from, also in the timeline and exports', async () =
   // The timeline keeps the name of the day.
   await sources.renameSource(orgA, linkedIn.id, 'Social')
   const filter = { q: '', stage: '', status: '' } as const
-  const { rows } = await applications.listApplications(orgA, {
+  const { rows } = await applications.listApplications(asOwner(orgA), {
     ...filter,
     page: 1,
   })
@@ -185,13 +186,14 @@ it('keeps where someone came from, also in the timeline and exports', async () =
   expect((await find(row.id)).timeline[0]!.data.source).toBe('LinkedIn')
 
   let csv = ''
-  for await (const part of exportApplications(orgA, filter)) csv += part
+  for await (const part of exportApplications(asOwner(orgA), filter))
+    csv += part
   for (const { fullName, source: text } of rows) {
     expect(csv).toMatch(new RegExp(`^${fullName},.*,Active,,${text},`, 'm'))
   }
   // The zip is not compressed.
   const zip = Buffer.from(
-    (await exportCandidate(orgA, ada, row.candidateId))!,
+    (await exportCandidate(asOwner(orgA, ada), row.candidateId))!,
   ).toString()
   expect(zip).toContain('"source": "Social"')
   expect(zip).toContain('"source": "LinkedIn"')
@@ -203,7 +205,7 @@ it('reads timeline entries from before there were sources', async () => {
     .update(activity)
     .set({ data: { source: 'careers_page' } })
   const { candidate: person } = await find(id)
-  const zip = await exportCandidate(orgA, ada, person.id)
+  const zip = await exportCandidate(asOwner(orgA, ada), person.id)
   expect(Buffer.from(zip!).toString()).not.toContain('careers_page')
   expect(
     ['careers_page', 'embed', 'manual', 'referral', undefined].map((old) =>

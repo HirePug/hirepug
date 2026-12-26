@@ -24,6 +24,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import { runtime } from '#/server/runtime.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 const send = vi.fn(async () => 'id')
 
@@ -126,7 +127,10 @@ describe('template sample and test emails', () => {
         company_name: 'Acme',
       },
     })
-    const jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+    const jobId = await jobs.createJob(asOwner(orgA, ada), {
+      ...newJob,
+      title: 'Cook',
+    })
     await apply('Zoe Tanaka', jobId)
     expect((await emails.findTemplateSample(orgA)).values).toMatchObject({
       candidate_first_name: 'Zoe',
@@ -165,7 +169,10 @@ describe('organization settings', () => {
   })
 
   it('counts what deleting would remove', async () => {
-    const jobId = await jobs.createJob(orgA, ada, { ...newJob, title: 'Cook' })
+    const jobId = await jobs.createJob(asOwner(orgA, ada), {
+      ...newJob,
+      title: 'Cook',
+    })
     await apply('Zoe Tanaka', jobId)
     expect(await countOrganizationData(orgA)).toEqual({
       jobs: 1,
@@ -189,9 +196,9 @@ describe('default stages', () => {
   const saved = async (orgId: string) =>
     (await findOrganization(orgId))!.defaultStages
   const create = (orgId: string) =>
-    jobs.createJob(orgId, ada, { ...newJob, title: 'Cook' })
+    jobs.createJob(asOwner(orgId, ada), { ...newJob, title: 'Cook' })
   const stagesOf = async (orgId: string, jobId: string) =>
-    (await jobs.listStages(orgId, jobId)).map(({ name, kind }) => ({
+    (await jobs.listStages(asOwner(orgId), jobId)).map(({ name, kind }) => ({
       name,
       kind,
     }))
@@ -207,14 +214,16 @@ describe('default stages', () => {
     expect(await stagesOf(orgA, before)).toEqual(initialStages)
     const after = await create(orgA)
     expect(await stagesOf(orgA, after)).toEqual(ours)
-    expect(await stagesOf(orgA, await jobs.duplicateJob(orgA, ada, before)))
+    expect(
+      await stagesOf(orgA, await jobs.duplicateJob(asOwner(orgA, ada), before)),
+    )
       // Not the defaults.
       .toEqual(initialStages)
 
     expect(await saved(orgB)).toEqual(initialStages)
     expect(await stagesOf(orgB, await create(orgB))).toEqual(initialStages)
 
-    await jobs.addStage(orgA, after, 'Only here')
+    await jobs.addStage(asOwner(orgA), after, 'Only here')
     expect(await saved(orgA)).toEqual(ours)
   })
 
@@ -237,17 +246,17 @@ describe('default stages', () => {
       new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
     const now = async () => {
       const range = { from: day(-1), to: day(1), step: 'day' } as const
-      const { stages } = await getReport(orgA, range)
+      const { stages } = await getReport(asOwner(orgA), range)
       return stages.filter((row) => row.now > 0).map((row) => row.stage)
     }
     expect(await now()).toEqual(['applied'])
-    const [, offer, , hired] = await jobs.listStages(orgA, jobId)
+    const [, offer, , hired] = await jobs.listStages(asOwner(orgA), jobId)
     const [person] = await getDb().select().from(application)
     for (const [stage, kind, status] of [
       [offer!, 'offer', 'active'],
       [hired!, 'hired', 'hired'],
     ] as const) {
-      await applications.changeApplications(orgA, ada, [person!.id], {
+      await applications.changeApplications(asOwner(orgA, ada), [person!.id], {
         action: 'move',
         stageId: stage.id,
       })

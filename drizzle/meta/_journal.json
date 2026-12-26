@@ -134,6 +134,13 @@
       "when": 1798261313498,
       "tag": "0018_locations",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798265523949,
+      "tag": "0019_job_members",
+      "breakpoints": true
     }
   ]
 }

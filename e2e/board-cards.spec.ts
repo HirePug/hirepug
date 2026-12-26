@@ -10,6 +10,7 @@ import {
   newVisitor,
   publishJob,
   queryDatabase,
+  shareJobs,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -285,6 +286,7 @@ test.describe('two time zones', () => {
     // Not an interviewer.
     const mate = await addTeammate(page, browser, 'Mia Mate', 'Pacific/Niue')
     const board = await createBoard(page, 'Judge', { Applied: ['Ann One'] })
+    await shareJobs('Card Zones')
     await planInterview(board, 'Ann One', '2099-01-01T20:00Z')
     for (const [viewer, day, time] of [
       [page, '2 Jan', '2 Jan 2099, 10:00'],

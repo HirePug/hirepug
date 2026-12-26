@@ -16,5 +16,5 @@ export async function requireManager(request: Request) {
   if (!membership || !canManage(membership.role)) {
     return new Response('Only owners and admins can do this.', { status: 403 })
   }
-  return { userId: session.user.id, orgId: membership.orgId }
+  return membership
 }

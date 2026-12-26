@@ -56,6 +56,15 @@ export type StageKind = (typeof stageKinds)[number]
 export const keysOf = <T extends string>(choices: Record<T, unknown>) =>
   Object.keys(choices) as [T, ...T[]]
 
+/** What someone can be on a job. Every job has exactly one lead. */
+export const jobRoles = [
+  'lead',
+  'full_access',
+  'can_hire',
+  'can_review',
+  'can_create',
+] as const
+
 export type JobStatus = keyof typeof jobStatuses
 export type JobVisibility = keyof typeof jobVisibilities
 

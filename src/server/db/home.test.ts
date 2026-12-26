@@ -12,6 +12,7 @@ import {
   organization,
   user,
 } from '#/server/db/schema.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 let userId: string
 let orgA: string
@@ -32,13 +33,13 @@ async function jobWith(
   people: { at: number; status?: ApplicationStatus }[],
   open = true,
 ) {
-  const jobId = await jobs.createJob(orgId, userId, {
+  const jobId = await jobs.createJob(asOwner(orgId, userId), {
     ...newJob,
     ...details,
     description: '<p>Work</p>',
   })
-  if (open) await jobs.changeJobStatus(orgId, jobId, 'publish')
-  const stages = await jobs.listStages(orgId, jobId)
+  if (open) await jobs.changeJobStatus(asOwner(orgId), jobId, 'publish')
+  const stages = await jobs.listStages(asOwner(orgId), jobId)
   for (const { at, status = 'active' } of people) {
     const [person] = await getDb()
       .insert(candidate)
@@ -85,7 +86,9 @@ describe('listJobs', () => {
       { at: 3 },
       { at: 4, status: 'hired' },
     ])
-    expect(await jobs.listJobs(orgA, { status: 'open', q: '' })).toMatchObject([
+    expect(
+      await jobs.listJobs(asOwner(orgA), { status: 'open', q: '' }),
+    ).toMatchObject([
       { title: 'Cook', applied: 2, inProgress: 2, offer: 1, applicants: 8 },
     ])
   })
@@ -106,9 +109,9 @@ describe('listJobs', () => {
       [],
     )
     const titles = async (q: string, department?: string) =>
-      (await jobs.listJobs(orgA, { status: 'open', q, department })).map(
-        (row) => row.title,
-      )
+      (
+        await jobs.listJobs(asOwner(orgA), { status: 'open', q, department })
+      ).map((row) => row.title)
     expect(await titles('berlin')).toEqual(['Cook'])
     expect(await titles('kitchen  cook')).toEqual(['Cook'])
     expect(await titles('cook berl KITCHEN')).toEqual(['Cook'])
@@ -142,7 +145,7 @@ describe('getJobsOverview', () => {
     await jobWith(orgA, { title: 'Host' }, [{ at: 0 }], false)
     await jobWith(orgB, { title: 'Other' }, [{ at: 0 }])
 
-    expect(await getJobsOverview(orgA)).toEqual({
+    expect(await getJobsOverview(asOwner(orgA))).toEqual({
       jobs: 4,
       openJobs: 3,
       departments: ['Kitchen', 'Floor'],
@@ -154,13 +157,16 @@ describe('getJobsOverview', () => {
 
   it('says when nobody is waiting or there are no jobs', async () => {
     await jobWith(orgA, { title: 'Cook' }, [{ at: 1 }])
-    expect(await getJobsOverview(orgA)).toMatchObject({
+    expect(await getJobsOverview(asOwner(orgA))).toMatchObject({
       jobs: 1,
       openJobs: 1,
       waiting: 0,
       jobsWaiting: 0,
       mostWaiting: null,
     })
-    expect(await getJobsOverview(orgB)).toMatchObject({ jobs: 0, waiting: 0 })
+    expect(await getJobsOverview(asOwner(orgB))).toMatchObject({
+      jobs: 0,
+      waiting: 0,
+    })
   })
 })

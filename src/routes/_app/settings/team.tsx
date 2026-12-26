@@ -118,7 +118,7 @@ function InviteSection() {
   return (
     <Section
       title="Invite a teammate"
-      description="Members work on jobs and candidates. Admins also manage the team and settings."
+      description="Members see and work on the jobs they are on. Admins see every job, and also manage the team and settings."
     >
       <form
         key={formKey}
@@ -213,7 +213,7 @@ function MembersSection() {
                       label="Remove"
                       ariaLabel={`Remove ${member.name}`}
                       title={`Remove ${member.name}?`}
-                      description="They lose access right away. Their notes and activity stay."
+                      description="They lose access right away. Their notes and activity stay. An owner becomes the lead of the jobs they lead."
                       onConfirm={() =>
                         run(
                           () =>
