@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Check, ChevronDown } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
@@ -151,25 +151,6 @@ const columns = {
   source: 'Source',
 }
 
-/** Takes the click that closes a menu, which would open a row. A modal menu
- * would too, but hides links from screen readers that keep the focus. */
-function MenuBackdrop({ onClose }: { onClose: () => void }) {
-  const pressed = useRef(false)
-  return (
-    <div
-      aria-hidden
-      className="fixed inset-0 z-40"
-      onPointerDown={() => {
-        pressed.current = true
-      }}
-      // On a touch screen, the tap that opens the menu ends here too.
-      onClick={() => {
-        if (pressed.current) onClose()
-      }}
-    />
-  )
-}
-
 /** The stage of someone in the pipeline, as a menu that moves them. */
 function StageMenu({
   row,
@@ -190,7 +171,6 @@ function StageMenu({
       open={open}
       onOpenChange={(next) => setOpen(next && !busy)}
     >
-      {open && <MenuBackdrop onClose={() => setOpen(false)} />}
       <DropdownMenuTrigger asChild>
         <Button
           id={stageMenuId(row.id)}
@@ -213,8 +193,6 @@ function StageMenu({
       <DropdownMenuContent
         align="start"
         collisionPadding={8}
-        // Not before the click, which would then reach the row.
-        onPointerDownOutside={(event) => event.preventDefault()}
         className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
       >
         {stages.map((stage, position) => (
@@ -575,18 +553,33 @@ function BulkActions({
 }) {
   const run = useAction(jobsKey)
   const [rejecting, setRejecting] = useState(false)
+  // The rejection is saved, and these people are still in the table.
+  const [reloading, setReloading] = useState(false)
+  const locked = disabled || reloading
 
-  const change = async (what: ApplicationChange, done: string) => {
+  const change = async (
+    what: ApplicationChange,
+    done: string,
+    /** Runs before the table has reloaded. */
+    onSaved?: () => void,
+  ) => {
     // Before too: undoing during the change could revert it.
     onChange()
     const worked = await run(
-      () => changeApplications({ data: { ids, change: what } }),
+      async () => {
+        const changed = await changeApplications({
+          data: { ids, change: what },
+        })
+        onSaved?.()
+        return changed
+      },
       (changed) =>
         changed === ids.length
           ? `${people(changed)} ${done}`
           : `${changed} of ${people(ids.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
     )
     onChange()
+    setReloading(false)
     if (worked) onDone()
     return worked
   }
@@ -604,7 +597,7 @@ function BulkActions({
             variant="secondary"
             size="sm"
             className="disabled:delay-300"
-            disabled={disabled}
+            disabled={locked}
           >
             Move to…
           </Button>
@@ -629,7 +622,7 @@ function BulkActions({
         variant="destructive-outline"
         size="sm"
         className="transition disabled:delay-300"
-        disabled={disabled}
+        disabled={locked}
         onClick={() => setRejecting(true)}
       >
         Reject…
@@ -637,7 +630,12 @@ function BulkActions({
       {rejecting && (
         <RejectDialog
           who={people(ids.length)}
-          onReject={(what) => change(what, 'rejected')}
+          onReject={(what) =>
+            change(what, 'rejected', () => {
+              setRejecting(false)
+              setReloading(true)
+            })
+          }
           onClose={() => setRejecting(false)}
         />
       )}

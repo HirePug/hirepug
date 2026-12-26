@@ -192,9 +192,10 @@ test('a closing date is set, seen by a teammate elsewhere, and removed', async (
 test('nothing typed is lost while a job is reopened', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Second Chance')
   await publishJob(page, 'Baker')
-  await expire(jobIdOf(page))
   await closeJob(page)
   await expect(page.getByText('Job closed')).toBeVisible()
+  // Only now, or the background job can close it first.
+  await expire(jobIdOf(page))
   await page.reload()
   await ready(page)
 
@@ -239,7 +240,6 @@ test('a menu that is still closing leaves the focus in the next field', async ({
 }) => {
   await signUpWithCompany(page, 'Owner', 'Slow Menus')
   await publishJob(page, 'Baker')
-  await expire(jobIdOf(page))
   const more = page.getByRole('button', { name: 'More' })
 
   // Escape gives the focus back, and a dialog that an item opens keeps it.
@@ -255,6 +255,8 @@ test('a menu that is still closing leaves the focus in the next field', async ({
   ).toBeFocused()
   await dialog.getByRole('button', { name: 'Close job' }).click()
   await expect(page.getByText('Job closed')).toBeVisible()
+  // Only now, or the background job can close it first.
+  await expire(jobIdOf(page))
   await page.reload()
   await ready(page)
 

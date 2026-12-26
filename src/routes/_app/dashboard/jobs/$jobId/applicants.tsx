@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Suspense, useEffect, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import { z } from 'zod'
 import { CopyButton } from '#/components/actions.tsx'
 import { ApplicationTable } from '#/components/application-table.tsx'
@@ -128,6 +129,7 @@ function Applicants() {
   const [closing, setClosing] = useState(false)
   const [adding, setAdding] = useState(false)
   const addButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const moves = useStageChanges(job.stages)
   const { last, undo } = moves
 
@@ -142,6 +144,7 @@ function Applicants() {
         <HiredBanner
           name={hired.card.fullName}
           canClose={job.status === 'open'}
+          closeButton={closeButton}
           saving={moves.saving.length > 0}
           onUndo={undo}
           onClose={() => setClosing(true)}
@@ -220,6 +223,7 @@ function Applicants() {
         status={job.status}
         visibility={job.visibility}
         action="close"
+        returnFocus={closeButton}
         onClose={() => setClosing(false)}
         onDone={moves.clear}
       />
@@ -237,12 +241,14 @@ function Applicants() {
 function HiredBanner({
   name,
   canClose,
+  closeButton,
   saving,
   onUndo,
   onClose,
 }: {
   name: string
   canClose: boolean
+  closeButton: Ref<HTMLButtonElement>
   saving: boolean
   onUndo: () => void
   onClose: () => void
@@ -281,6 +287,7 @@ function HiredBanner({
         </Button>
         {canClose && (
           <Button
+            ref={closeButton}
             className="bg-background text-foreground hover:bg-tint"
             onClick={onClose}
           >

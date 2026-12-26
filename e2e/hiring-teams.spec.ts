@@ -228,6 +228,27 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
     dialog.getByRole('link', { name: 'Invite a teammate' }),
   ).toHaveAttribute('href', '/settings/team')
 
+  // The first click beside a menu of roles only closes it.
+  const role = dialog.getByRole('combobox', { name: 'Role of Mia Mate' })
+  const remove = (await dialog
+    .getByRole('button', { name: 'Remove Mia Mate' })
+    .boundingBox())!
+  for (const [x, y] of [
+    [remove.x + remove.width / 2, remove.y + remove.height / 2],
+    // Outside the dialog.
+    [5, 5],
+  ] as const) {
+    await role.click()
+    await expect(page.getByRole('option', { name: 'Can review' })).toBeFocused()
+    // Radix listens for clicks a moment after it opens.
+    await page.waitForTimeout(300)
+    await page.mouse.click(x, y)
+    await expect(page.getByRole('option')).toHaveCount(0)
+    await expect(role).toBeFocused()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(dialog).toBeVisible()
+  }
+
   // The member sees the job, and the team without controls.
   await member.goto('/dashboard/jobs?status=draft')
   await member.getByRole('link', { name: 'Cook' }).click()

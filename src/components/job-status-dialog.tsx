@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import {
   AlertDialog,
@@ -20,6 +21,7 @@ export function JobStatusDialog({
   status,
   visibility,
   action,
+  returnFocus,
   onClose,
   onDone,
 }: {
@@ -28,6 +30,8 @@ export function JobStatusDialog({
   status: JobStatus
   visibility: JobVisibility
   action: 'close' | 'archive'
+  /** The button that opens it. */
+  returnFocus: RefObject<HTMLElement | null>
   onClose: () => void
   onDone?: () => void
 }) {
@@ -37,7 +41,12 @@ export function JobStatusDialog({
   const unlisted = visibility === 'unlisted'
   return (
     <AlertDialog open={shown} onOpenChange={(next) => !next && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus.current?.focus()
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>
             {archive ? 'Archive this job?' : 'Close this job?'}
