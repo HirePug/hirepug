@@ -1,5 +1,5 @@
 {
-  "id": "dc6529e9-e9ea-48f2-884d-b6346d0458e4",
+  "id": "9fd59a22-1c02-456b-ae81-88c0d1fb97d1",
   "prevId": "65cc53ff-60a0-4b05-a6ae-708d55298d65",
   "version": "7",
   "dialect": "postgresql",
@@ -3867,6 +3867,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "has_run": {
+          "name": "has_run",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "last_event_at": {
           "name": "last_event_at",

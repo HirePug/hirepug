@@ -31,7 +31,10 @@ import {
   subscription,
   user,
 } from '#/server/db/schema.ts'
-import { signCreemBody } from '#/server/drivers/billing/creem.ts'
+import {
+  organizationMetadata,
+  signCreemBody,
+} from '#/server/drivers/billing/creem.ts'
 import {
   WebhookSignatureError,
   getBillingDriver,
@@ -91,7 +94,12 @@ function fixture(name: string) {
   return readFileSync(
     new URL(`../drivers/billing/fixtures/${name}.json`, import.meta.url),
     'utf8',
-  ).replaceAll('{{org}}', orgId)
+  )
+    .replaceAll('{{org}}', orgId)
+    .replaceAll(
+      '{{signature}}',
+      organizationMetadata(orgId).organizationSignature,
+    )
 }
 
 const signed = (body: string, secret = SECRET) =>
@@ -341,13 +349,13 @@ describe('webhooks', () => {
   })
 
   it('skips events for an organization it does not know', async () => {
-    const body = fixture('checkout-completed').replaceAll(
-      orgId,
-      crypto.randomUUID(),
-    )
+    orgId = crypto.randomUUID()
+    const body = fixture('checkout-completed')
     const event = getBillingDriver().parseWebhook(body, signed(body))!
     expect((await applyBillingEvent(event)).result).toBe('unknown')
-    expect((await row()).status).toBe('trialing')
+    expect(await getDb().select().from(subscription)).toMatchObject([
+      { status: 'trialing' },
+    ])
   })
 })
 
@@ -372,6 +380,7 @@ describe('more than one paid plan', () => {
       return answer()
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     await getBilling(orgId)
   })
@@ -399,13 +408,16 @@ describe('more than one paid plan', () => {
       product = productOf[id],
       organizationId = orgId,
       named = true,
+      forged = {},
     } = {},
   ) {
-    const metadata = named ? { organizationId } : {}
+    const metadata = named
+      ? { ...organizationMetadata(organizationId), ...forged }
+      : {}
     const about = {
       id,
       product,
-      customer: { id: 'cust_1', email: 'owner@x.com', name: 'Owner' },
+      customer: { id: 'cust_1', email: 'owner@example.com', name: 'Owner' },
       status: state,
       created_at: new Date(Date.UTC(2026, 11, paidAt[id])).toISOString(),
       current_period_end_date: '2027-12-12T11:58:38.000Z',
@@ -517,7 +529,7 @@ describe('more than one paid plan', () => {
     expect(await isReadOnly(orgId)).toBe(false)
   })
 
-  it.each(['incomplete', 'past_due', 'unpaid'])(
+  it.each(['incomplete', 'processing', 'past_due', 'unpaid'])(
     'waits for the payment of a newer plan that is %s',
     async (state) => {
       await send('sub_a')
@@ -529,6 +541,121 @@ describe('more than one paid plan', () => {
       expect(asked).toEqual([cancelOf('sub_a')])
     },
   )
+
+  // A is created before B. "run" is active, "due" a failed payment, "end"
+  // canceled or paused. "late" was sent before all others.
+  describe.each([
+    { due: 'past_due', end: 'canceled' },
+    { due: 'unpaid', end: 'paused' },
+  ])('in every order, with $due and $end', (states) => {
+    it.each([
+      // Both paid for: the one created last stays.
+      ['A run, B run', 'B run', ['A'], ['starter']],
+      ['B run, A run', 'B run', ['A'], ['starter']],
+      // One paid for: it stays, whatever is heard first.
+      ['A run, B due', 'A run', [], []],
+      ['B due, A run', 'A run', [], []],
+      ['A run, B end', 'A run', ['B'], []],
+      ['B end, A run', 'A run', ['B'], []],
+      ['A due, B run', 'B run', ['A'], []],
+      ['B run, A due', 'B run', ['A'], []],
+      ['A end, B run', 'B run', ['A'], []],
+      ['B run, A end', 'B run', ['A'], []],
+      // None known to be paid for: the first holds the place, none is ended.
+      ['A due, B due', 'A due', [], []],
+      ['B due, A due', 'B due', [], []],
+      ['A due, B end', 'A due', [], []],
+      ['B end, A due', 'B end', [], []],
+      ['A end, B due', 'A end', [], []],
+      ['B due, A end', 'B due', [], []],
+      ['A end, B end', 'A end', [], []],
+      ['B end, A end', 'B end', [], []],
+      // The payment follows.
+      ['A run, B due, B run', 'B run', ['A'], ['starter']],
+      ['B due, A run, B run', 'B run', ['A'], ['starter']],
+      ['B due, B run, A run', 'B run', ['A'], ['starter']],
+      ['B due, A run, B end', 'A run', ['B'], []],
+      ['A due, B due, B run', 'B run', ['A'], []],
+      ['A due, B due, A run, B run', 'B run', ['A'], ['starter']],
+      ['B end, A due, A run', 'A run', ['B'], []],
+      ['A due, B end, A run', 'A run', [], []],
+      // The plan stops before the other one is heard of.
+      ['A run, A due, B run', 'B run', ['A'], ['starter']],
+      ['A run, A end, B run', 'B run', ['A'], []],
+      ['A run, A end, B due', 'A end', [], []],
+      ['A run, A end, B end', 'A end', ['B'], []],
+      ['A run, B run, B end', 'B end', ['A'], ['starter']],
+      ['B run, A run, B end', 'B end', ['A'], ['starter']],
+      ['B run, B end, A run', 'B end', ['A'], ['starter']],
+      ['B run, B due, A run', 'B due', ['A'], ['starter']],
+      // The proof of a payment comes after the end.
+      ['B end, B run late, A run', 'B end', ['A'], ['starter']],
+      ['B end, A run, B run late', 'A run', ['B'], []],
+      ['A run, B end, B run late', 'A run', ['B'], []],
+    ])('%s: %s', async (messages, stays, ended, told) => {
+      const ids = { A: 'sub_a', B: 'sub_b' } as const
+      const stateOf = (word: string) =>
+        word === 'due' ? states.due : word === 'end' ? states.end : 'active'
+      for (const [i, message] of messages.split(', ').entries()) {
+        const [who, what, late] = message.split(' ')
+        const state = stateOf(what!)
+        await send(who === 'A' ? ids.A : ids.B, `subscription.${state}`, {
+          state,
+          at: late ? 1 : 1000 + i,
+        })
+      }
+      const [who, what] = stays.split(' ')
+      await expectPlan(
+        who === 'A' ? 'starter' : 'growth',
+        who === 'A' ? ids.A : ids.B,
+        what === 'due' ? 'past_due' : what === 'end' ? 'canceled' : 'active',
+      )
+      expect(asked).toEqual(
+        ended.map((name) => cancelOf(name === 'A' ? ids.A : ids.B)),
+      )
+      const plans = await listReplacedPlans(orgId)
+      expect(plans.map((replaced) => replaced.plan)).toEqual(told)
+    })
+  })
+
+  it.each([
+    ['no signature', { organizationSignature: undefined }],
+    ['a made-up signature', { organizationSignature: 'a'.repeat(64) }],
+    [
+      "another company's signature",
+      {
+        get organizationSignature() {
+          return organizationMetadata(crypto.randomUUID()).organizationSignature
+        },
+      },
+    ],
+  ])('does not believe a company id with %s', async (_, forged) => {
+    await send('sub_a')
+    const before = await row()
+    for (const type of ['checkout.completed', 'subscription.active']) {
+      const response = await send('sub_b', type, { forged })
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe('unknown')
+    }
+    expect(await row()).toEqual(before)
+    expect(asked).toEqual([])
+    // A subscription that HirePug knows is still found by its own id.
+    await send('sub_a', 'subscription.past_due', { state: 'past_due', forged })
+    expect((await row()).status).toBe('past_due')
+  })
+
+  it('signs the company id in the checkouts it makes', async () => {
+    answer = () => Response.json({ checkout_url: 'https://example.com' })
+    await getBillingDriver().createCheckout({
+      organizationId: orgId,
+      productId: 'prod_starter_monthly',
+      email: 'owner@example.com',
+      successUrl: 'https://example.com',
+    })
+    expect(asked[0]).toContain(
+      `"metadata":${JSON.stringify(organizationMetadata(orgId))}`,
+    )
+  })
 
   it('leaves subscriptions to other products alone', async () => {
     const other = { product: 'prod_other' }

@@ -686,8 +686,10 @@ export const subscription = pgTable('subscription', {
   provider: text({ enum: ['creem', 'fake'] }),
   providerCustomerId: text(),
   providerSubscriptionId: text().unique(),
-  // When the provider created it. The newest subscription is the plan.
+  // When the provider created it. The newest one that was paid for is the plan.
   providerCreatedAt: timestamp({ withTimezone: true }),
+  // Whether an event ever said that it runs, which proves that it was paid for.
+  hasRun: boolean().notNull().default(false),
   // When the newest event that changed this row happened, so an older event
   // that arrives late cannot undo a newer one.
   lastEventAt: timestamp({ withTimezone: true }),

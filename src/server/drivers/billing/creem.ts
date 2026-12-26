@@ -45,11 +45,39 @@ const idOf = z.union([z.string(), z.object({ id: z.string() })])
 const id = (value: z.infer<typeof idOf>) =>
   typeof value === 'string' ? value : value.id
 
-// Other products in the same Creem account can have an id that is not ours.
+const hmac = (text: string, secret: string) =>
+  createHmac('sha256', secret).update(text).digest('hex')
+
+function isSame(given: string, expected: string) {
+  const [a, b] = [Buffer.from(given), Buffer.from(expected)]
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/**
+ * Names the organization in a checkout. Signed, because anyone can add
+ * metadata of their own to Creem's public payment links.
+ */
+export const organizationMetadata = (organizationId: string) => ({
+  organizationId,
+  organizationSignature: hmac(
+    `organization:${organizationId}`,
+    getEnv().AUTH_SECRET,
+  ),
+})
+
+/** Undefined unless HirePug itself made the checkout. */
 const metadata = z
-  .object({ organizationId: z.uuid().optional() })
-  .nullish()
-  .catch(null)
+  .object({ organizationId: z.uuid(), organizationSignature: z.string() })
+  .transform(({ organizationId, organizationSignature }) =>
+    isSame(
+      organizationSignature,
+      organizationMetadata(organizationId).organizationSignature,
+    )
+      ? { organizationId }
+      : undefined,
+  )
+  .optional()
+  .catch(undefined)
 
 const subscriptionSchema = z.object({
   id: z.string(),
@@ -65,7 +93,7 @@ const eventSubscriptionSchema = subscriptionSchema.extend({
   created_at: z.string().pipe(z.coerce.date()),
 })
 
-/** Creem's statuses, as far as HirePug cares. Unknown ones count as paid. */
+/** Creem's statuses, as far as HirePug cares. */
 function statusOf(status: string): SubscriptionState['status'] {
   if (['past_due', 'unpaid'].includes(status)) return 'past_due'
   if (['canceled', 'expired', 'paused'].includes(status)) return 'canceled'
@@ -115,16 +143,23 @@ const subscriptionEvents = [
   'subscription.paused',
 ]
 
-export function signCreemBody(body: string, secret: string) {
-  return createHmac('sha256', secret).update(body).digest('hex')
-}
+/** The rest, such as `incomplete`, do not say whether it was paid for. */
+const knownStatuses = [
+  'active',
+  'trialing',
+  'scheduled_cancel',
+  'past_due',
+  'unpaid',
+  'canceled',
+  'expired',
+  'paused',
+]
+
+export const signCreemBody = hmac
 
 function verify(body: string, signature: string | null) {
-  const expected = Buffer.from(
-    signCreemBody(body, getEnv().CREEM_WEBHOOK_SECRET!),
-  )
-  const given = Buffer.from(signature ?? '')
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+  const expected = signCreemBody(body, getEnv().CREEM_WEBHOOK_SECRET!)
+  if (!isSame(signature ?? '', expected)) {
     throw new WebhookSignatureError('Wrong signature.')
   }
 }
@@ -147,14 +182,16 @@ export function parseCreemWebhook(
   } else {
     return undefined
   }
-  // Not paid for yet, so it must not replace a plan that is.
-  if (subscription.status === 'incomplete') return undefined
-
   const state = stateOf(subscription, organizationId)
   if (
     ['subscription.canceled', 'subscription.expired'].includes(event.eventType)
   ) {
     state.status = 'canceled'
+  } else if (!knownStatuses.includes(subscription.status)) {
+    console.warn(
+      `[billing] ignored event ${event.id} with status ${subscription.status}`,
+    )
+    return undefined
   }
   return {
     id: event.id,
@@ -172,7 +209,7 @@ export const creemDriver: BillingDriver = {
         success_url: successUrl,
         customer: { email },
         // Comes back on the subscription's events, see stateOf.
-        metadata: { organizationId },
+        metadata: organizationMetadata(organizationId),
       }),
     )
     return result.checkout_url

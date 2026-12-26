@@ -107,6 +107,7 @@ function changes(state: SubscriptionState, at: Date) {
   return {
     ...(found && { plan: found.plan, interval: found.interval }),
     status: state.status,
+    ...(state.status === 'active' && { hasRun: true }),
     currentPeriodEnd: state.currentPeriodEnd,
     provider: getEnv().BILLING_DRIVER,
     providerSubscriptionId: state.subscriptionId,
@@ -237,7 +238,11 @@ export function listReplacedPlans(orgId: string) {
     .orderBy(asc(replacedSubscription.createdAt))
 }
 
-/** Changes the organization's plan to what an event says, if it is about it. */
+/**
+ * Changes the organization's plan to what an event says, if it is about it.
+ * Of the subscriptions that ever ran, the one created last is the plan. Until
+ * one did, the first that HirePug hears of holds the place, and none is ended.
+ */
 async function applyState(
   tx: Tx,
   organizationId: string | undefined,
@@ -258,6 +263,7 @@ async function applyState(
     .where(eq(subscription.organizationId, organizationId))
     .for('update')
   const product = planOfProduct(state.productId)
+  const runs = state.status === 'active'
   const values = { ...changes(state, at), providerCreatedAt: createdAt }
   if (!row) {
     if (!product) return 'ignored'
@@ -272,7 +278,16 @@ async function applyState(
 
   const currentId = row.providerSubscriptionId
   if (currentId === state.subscriptionId) {
-    if (row.lastEventAt && at < row.lastEventAt) return 'stale'
+    if (row.lastEventAt && at < row.lastEventAt) {
+      // Too late for the plan, but it still proves that it was paid for.
+      if (runs) {
+        await tx
+          .update(subscription)
+          .set({ hasRun: true })
+          .where(eq(subscription.id, row.id))
+      }
+      return 'stale'
+    }
   } else {
     const [replaced] = await tx
       .select()
@@ -282,27 +297,31 @@ async function applyState(
     if (!product) return 'ignored'
     if (currentId) {
       const newer = !row.providerCreatedAt || createdAt > row.providerCreatedAt
-      // Not proven to be paid for. A payment sends another event.
-      if (newer && state.status === 'past_due') return 'ignored'
-      const wouldRun = state.status !== 'canceled'
+      // Not known to be paid for. A payment sends another event.
+      const isUnpaid = newer && state.status === 'past_due'
+      if (!runs && (!row.hasRun || isUnpaid)) return 'ignored'
       // A paused plan can be resumed, and a canceled one works until its end.
       // So only one that runs may take its place.
-      if (!newer || !wouldRun) {
+      if (row.hasRun && (!newer || !runs)) {
         await tx.insert(replacedSubscription).values({
           id: state.subscriptionId,
           organizationId,
           ...product,
-          wasRunning: wouldRun,
+          wasRunning: runs,
         })
         return 'replaced'
       }
-      await tx.insert(replacedSubscription).values({
-        id: currentId,
-        organizationId,
-        plan: row.plan,
-        interval: row.interval,
-        wasRunning: row.status !== 'canceled',
-      })
+      // One created after this may still be paid for, and is then the plan
+      // again. So it is not ended, as when this one had been heard of first.
+      if (newer || row.status !== 'past_due') {
+        await tx.insert(replacedSubscription).values({
+          id: currentId,
+          organizationId,
+          plan: row.plan,
+          interval: row.interval,
+          wasRunning: row.hasRun && row.status !== 'canceled',
+        })
+      }
     }
   }
   await tx.update(subscription).set(values).where(eq(subscription.id, row.id))
