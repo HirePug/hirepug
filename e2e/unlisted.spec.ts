@@ -104,9 +104,13 @@ test('an unlisted job works by its link and is in no public list', async ({
 
   // The previews in the settings show what visitors see.
   await page.goto('/settings/careers')
-  await expect(page.getByText('Public Cook').first()).toBeVisible()
   await expect(
-    page.getByText(/Hidden Chef|Secret Kitchen|Hidden Valley/),
+    page.getByRole('main').getByText('Public Cook').first(),
+  ).toBeVisible()
+  await expect(
+    page
+      .getByRole('main')
+      .getByText(/Hidden Chef|Secret Kitchen|Hidden Valley/),
   ).toHaveCount(0)
 
   // The team sees which job it is, and texts that fit it.
@@ -117,7 +121,10 @@ test('an unlisted job works by its link and is in no public list', async ({
   await expect(
     page.getByRole('rowheader', { name: /Public Cook/ }),
   ).not.toContainText('Unlisted')
-  await page.getByRole('link', { name: 'Hidden Chef' }).click()
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: 'Hidden Chef' })
+    .click()
   await page.getByRole('link', { name: 'Applicants', exact: true }).click()
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('button', { name: 'Copy job link' }).click()

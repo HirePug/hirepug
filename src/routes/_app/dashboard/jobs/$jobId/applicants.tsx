@@ -85,6 +85,8 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     if (cause === 'preload') void load().catch(() => {})
     else await load()
   },
+  // Or going to another job would keep the last change and its Undo.
+  remountDeps: ({ params }) => params.jobId,
   component: Applicants,
 })
 
@@ -214,8 +216,7 @@ function Applicants() {
           <Board onChange={moves.change} />
         </Suspense>
       ) : (
-        // A new key, or another job's people would stay while this one loads.
-        <ApplicantTable key={jobId} moves={moves} />
+        <ApplicantTable moves={moves} />
       )}
       <JobStatusDialog
         open={closing}

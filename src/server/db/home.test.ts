@@ -1,14 +1,18 @@
+import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationStatus } from '#/lib/application.ts'
+import { jobRoles, keysOf } from '#/lib/jobs.ts'
+import type { JobRole } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import { addDepartment } from '#/server/db/departments.ts'
-import { getJobsOverview } from '#/server/db/home.ts'
+import { getJobsOverview, listYourJobs } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { addLocation } from '#/server/db/locations.ts'
 import {
   application,
   candidate,
+  jobMember,
   organization,
   user,
 } from '#/server/db/schema.ts'
@@ -169,5 +173,64 @@ describe('getJobsOverview', () => {
       jobs: 0,
       waiting: 0,
     })
+  })
+})
+
+describe('listYourJobs', () => {
+  const titles = async (orgId: string, id: string, role: string) =>
+    (await listYourJobs({ orgId, userId: id, role })).map((row) => row.title)
+
+  it('has the open jobs someone is on, whatever their role', async () => {
+    const [mate] = await getDb()
+      .insert(user)
+      .values({ name: 'Mate', email: 'mate@x.com' })
+      .returning()
+    const join = async (orgId: string, jobId: string, role: JobRole) => {
+      // Every job has one lead.
+      await getDb().delete(jobMember).where(eq(jobMember.jobId, jobId))
+      await getDb()
+        .insert(jobMember)
+        .values({ organizationId: orgId, jobId, userId: mate!.id, role })
+    }
+    await jobWith(orgA, { title: 'Not theirs' }, [])
+    await join(orgA, await jobWith(orgA, { title: 'Draft' }, [], false), 'lead')
+    for (const [title, action] of [
+      ['Closed', 'close'],
+      ['Archived', 'archive'],
+    ] as const) {
+      const jobId = await jobWith(orgA, { title }, [])
+      await join(orgA, jobId, 'can_review')
+      await jobs.changeJobStatus(asOwner(orgA), jobId, action)
+    }
+    const roles = keysOf(jobRoles)
+    for (const role of roles) {
+      const jobId = await jobWith(orgA, { title: role }, [])
+      await join(orgA, jobId, role)
+    }
+    await join(orgB, await jobWith(orgB, { title: 'Other' }, []), 'can_review')
+
+    const expected = [...roles].sort()
+    for (const role of ['member', 'admin', 'owner']) {
+      expect(await titles(orgA, mate!.id, role)).toEqual(expected)
+      expect(await titles(orgB, mate!.id, role)).toEqual(['Other'])
+    }
+    expect((await getJobsOverview(asOwner(orgA, mate!.id))).jobs).toBe(
+      roles.length + 4,
+    )
+  })
+
+  it('sorts by title without regard to capitals, then the newest first', async () => {
+    const older = await jobWith(orgA, { title: 'cook' }, [])
+    await jobWith(orgA, { title: 'Waiter' }, [])
+    await jobWith(orgA, { title: 'baker' }, [])
+    const newer = await jobWith(orgA, { title: 'Cook' }, [])
+    const rows = await listYourJobs(asOwner(orgA, userId))
+    expect(rows.map((row) => row.title)).toEqual([
+      'baker',
+      'Cook',
+      'cook',
+      'Waiter',
+    ])
+    expect(rows.slice(1, 3).map((row) => row.id)).toEqual([newer, older])
   })
 })
