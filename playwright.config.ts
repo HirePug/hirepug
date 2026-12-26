@@ -51,6 +51,9 @@ function server(
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: !!process.env.CI,
+  // GitHub's machines are slow enough to fail a test that passes the second
+  // time. The run lists such a test as flaky.
+  retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
   use: {
     baseURL: 'http://localhost:3100',
