@@ -256,17 +256,17 @@ test('one item in a menu is clearly marked', async ({ page }) => {
   await open(page, cardMenu(page, 'Rosa Rye'))
   await page.keyboard.press('ArrowDown')
   // It is also the next stage.
-  expect(await marked(items)).toEqual([`ScreeningNext ${blue}`])
+  await expect.poll(() => marked(items)).toEqual([`ScreeningNext ${blue}`])
   await items.filter({ hasText: 'Offer' }).hover()
-  expect(await marked(items)).toEqual([`Offer ${blue}`])
+  await expect.poll(() => marked(items)).toEqual([`Offer ${blue}`])
   await page.keyboard.press('End')
-  expect(await marked(items)).toEqual([`Reject ${red}`])
+  await expect.poll(() => marked(items)).toEqual([`Reject ${red}`])
   expect(await axeProblems(page)).toEqual([])
   await page.keyboard.press('Escape')
 
   await page.getByRole('link', { name: 'Rosa Rye' }).click()
   await page.getByRole('combobox', { name: 'Stage' }).click()
-  expect(await marked(options(page))).toEqual([`Applied ${blue}`])
+  await expect.poll(() => marked(options(page))).toEqual([`Applied ${blue}`])
   await page.keyboard.press('ArrowDown')
   await expect.poll(() => marked(options(page))).toEqual([`Screening ${blue}`])
   // Radix hides the page behind a select, but keeps the focus in the select.
@@ -275,8 +275,12 @@ test('one item in a menu is clearly marked', async ({ page }) => {
 
   await button(page, 'Reject…').click()
   await reasonField(page).click()
+  // Once the reasons are there.
+  await expect(options(page)).toHaveCount(8)
   await page.keyboard.press('ArrowDown')
-  expect(await marked(options(page))).toEqual([`Not enough experience ${blue}`])
+  await expect
+    .poll(() => marked(options(page)))
+    .toEqual([`Not enough experience ${blue}`])
   expect(await axeProblems(page)).toEqual([])
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
@@ -284,7 +288,7 @@ test('one item in a menu is clearly marked', async ({ page }) => {
   await button(page, 'Send email').click()
   await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
   await expect(options(page)).toHaveCount(4)
-  expect(await marked(options(page))).toEqual([`First name ${blue}`])
+  await expect.poll(() => marked(options(page))).toEqual([`First name ${blue}`])
   expect(await axeProblems(page)).toEqual([])
 })
 
