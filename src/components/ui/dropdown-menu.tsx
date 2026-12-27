@@ -2,7 +2,7 @@ import * as React from 'react'
 import { cn } from 'cn'
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
-import { useClickBeside } from '#/components/click-beside.ts'
+import { takeRestOfClick, useClickBeside } from '#/components/click-beside.ts'
 
 function DropdownMenu({
   open: givenOpen,
@@ -49,6 +49,16 @@ function DropdownMenuTrigger({
   )
 }
 
+/** While a menu fades out, its items would still work. */
+const isClosed = (event: React.SyntheticEvent<HTMLElement>) =>
+  event.currentTarget.dataset.state === 'closed'
+
+function takeClickWhenClosed(event: React.MouseEvent<HTMLElement>) {
+  if (!isClosed(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 function DropdownMenuContent({
   className,
   sideOffset = 4,
@@ -68,6 +78,14 @@ function DropdownMenuContent({
         // The click beside it is taken already. A menu that still fades out would
         // close again after a click on its button has opened it.
         onPointerDownOutside={(event) => event.preventDefault()}
+        // The menu can be gone before the finger lifts. The rest of the tap would
+        // then reach what is behind it.
+        onPointerDownCapture={(event) => {
+          if (isClosed(event)) takeRestOfClick()
+        }}
+        // A press from before it closed, and Enter, which is a click too.
+        onClickCapture={takeClickWhenClosed}
+        onAuxClickCapture={takeClickWhenClosed}
         // Someone can be in another field before the menu has faded out.
         onCloseAutoFocus={(event) => {
           if (document.activeElement !== document.body) event.preventDefault()
@@ -101,7 +119,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "relative flex cursor-default items-center gap-2 min-h-11 rounded-[10px] px-3 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:outline-destructive data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px] [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
+        "relative flex cursor-default items-center gap-2 min-h-11 py-1.5 rounded-[10px] px-3 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:outline-destructive data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px] [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
         className,
       )}
       {...props}
@@ -119,7 +137,7 @@ function DropdownMenuCheckboxItem({
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
-        "relative flex cursor-default items-center gap-2 min-h-11 rounded-[10px] pr-3 pl-8 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
+        "relative flex cursor-default items-center gap-2 min-h-11 py-1.5 rounded-[10px] pr-3 pl-8 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
         className,
       )}
       checked={checked}
@@ -155,7 +173,7 @@ function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "relative flex cursor-default items-center gap-2 min-h-11 rounded-[10px] pr-3 pl-8 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
+        "relative flex cursor-default items-center gap-2 min-h-11 py-1.5 rounded-[10px] pr-3 pl-8 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
         className,
       )}
       {...props}
@@ -238,7 +256,7 @@ function DropdownMenuSubTrigger({
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-2 min-h-11 rounded-[10px] px-3 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[inset]:pl-8 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px] [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "flex cursor-default items-center gap-2 min-h-11 py-1.5 rounded-[10px] px-3 text-base font-medium select-none focus:outline-marked focus:bg-accent focus:text-accent-foreground data-[inset]:pl-8 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px] [&_svg:not([class*='text-'])]:text-muted-foreground",
         className,
       )}
       {...props}
