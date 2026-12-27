@@ -220,8 +220,14 @@ test("a teammate's edit is shown, and never overwritten", async ({
       await description(who).fill(text)
       await expect(description(who)).toHaveText(text, { timeout: 1000 })
     }).toPass()
-  const save = (who: Page) =>
+  const press = (who: Page) =>
     who.getByRole('button', { name: 'Save changes' }).click()
+  // The buttons already change when saving starts, and the message of an
+  // earlier save can still be there. This note goes away with the next edit.
+  const save = async (who: Page) => {
+    await press(who)
+    await expect(who.getByText(/^Saved\./)).toBeVisible()
+  }
 
   await createDraft(page, 'Shared job', 'First')
   await shareJobs('Two Editors')
@@ -234,7 +240,6 @@ test("a teammate's edit is shown, and never overwritten", async ({
   await mate.goto(address)
   await write(mate, 'Second')
   await save(mate)
-  await expect(mate.getByText('Changes saved')).toBeVisible()
 
   // The owner has this job in memory, but must see the new text.
   await page.getByRole('link', { name: 'Shared job' }).click()
@@ -243,9 +248,8 @@ test("a teammate's edit is shown, and never overwritten", async ({
   // Now both have it open.
   await write(mate, 'Third')
   await save(mate)
-  await expect(mate.getByRole('button', { name: 'Publish' })).toBeEnabled()
   await chooseDepartment(page, 'Sales')
-  await save(page)
+  await press(page)
   await expect(page.getByText(/Someone else changed this job/)).toBeVisible()
   await page.reload()
   await expect(description(page)).toHaveText('Third')
@@ -253,15 +257,30 @@ test("a teammate's edit is shown, and never overwritten", async ({
   // Saving twice, with a status change in between, is not a conflict.
   await chooseDepartment(page, 'Sales')
   await save(page)
-  await expect(page.getByText('Changes saved')).toBeVisible()
   await publishDraft(page)
   await chooseDepartment(page, 'Marketing')
   await save(page)
-  await expect(
-    page.getByRole('button', { name: 'Save changes' }),
-  ).toBeDisabled()
   await page.reload()
   await expect(departmentField(page)).toHaveValue('Marketing')
+})
+
+test('a new title is also the name of the browser tab', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Tab Names')
+  await createDraft(page, 'Waiter', 'Serve')
+  // Also after a reload, when the server made the page.
+  await page.reload()
+  await expect(page).toHaveTitle('Waiter · HirePug')
+  await page.getByLabel('Job title').fill('Chef')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Changes saved')).toBeVisible()
+  expect(await page.title()).toBe('Chef · HirePug')
+  for (const name of ['Stages', 'Applicants', 'Details']) {
+    await tab(page, name).click()
+    await expect(page).toHaveURL(new RegExp(`/${name.toLowerCase()}$`))
+    await expect(page).toHaveTitle('Chef · HirePug')
+  }
+  await page.getByRole('link', { name: 'All jobs' }).click()
+  await expect(page).toHaveTitle('Jobs · HirePug')
 })
 
 test('a double click on Duplicate makes one copy', async ({ page }) => {

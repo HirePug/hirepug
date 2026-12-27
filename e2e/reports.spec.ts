@@ -234,3 +234,63 @@ test('the text on reports follows hires and rejections', async ({ page }) => {
 test('exports need a session', async ({ request }) => {
   expect((await request.get('/api/export/candidates')).status()).toBe(401)
 })
+
+test('a long job title fits, and so do the names of the columns', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Long Titles')
+  const titles = ['Short', 'Long '.repeat(24).trim(), 'x'.repeat(120)]
+  const menu = page.getByLabel('Job', { exact: true })
+  const heading = page.getByRole('heading', { name: 'Reports', exact: true })
+  const expectToFit = async () => {
+    for (const width of [375, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBe(width)
+      const { x, width: wide } = (await menu.boundingBox())!
+      expect(x + wide).toBeLessThanOrEqual(width - 12)
+    }
+  }
+  for (const title of titles) {
+    await createDraft(page, title, 'Work')
+    if (title === 'Short') await addCandidate(page, 'Ada Adder')
+    await page.goto('/dashboard/reports')
+    await expectToFit()
+    if (title === 'Short') {
+      const box = (await menu.boundingBox())!
+      const beside = (await heading.boundingBox())!
+      expect(box.x).toBeGreaterThan(beside.x + beside.width)
+      expect(box.y).toBeLessThan(beside.y + beside.height)
+    }
+    await menu.selectOption(title)
+    await expect(page).toHaveURL(/job=/)
+    await expectToFit()
+  }
+
+  await page.goto('/dashboard/reports')
+  // Enabled buttons do nothing before the page is ready.
+  await page.waitForLoadState('networkidle')
+  for (const name of ['Candidates per stage', 'Applied or sourced', 'Sources'])
+    await page
+      .getByRole('button', { name: `Switch ${name} between chart and table` })
+      .click()
+  await expect(
+    page.getByRole('columnheader', { name: 'Applications', exact: true }),
+  ).toHaveCount(3)
+  await expect(page.getByRole('columnheader', { name: 'People' })).toHaveCount(
+    0,
+  )
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    const cut = await page
+      .getByRole('columnheader')
+      .evaluateAll((all) =>
+        all
+          .filter((cell) => cell.scrollWidth > cell.clientWidth)
+          .map((cell) => cell.textContent),
+      )
+    expect(cut).toEqual([])
+  }
+})

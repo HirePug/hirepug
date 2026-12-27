@@ -8,7 +8,7 @@ import {
   useMatch,
   useMatches,
 } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
 import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
@@ -113,6 +113,10 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId')({
 function JobLayout() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
+  // The route sets its title only when it loads, not when the job is renamed.
+  useEffect(() => {
+    document.title = `${job.title} · HirePug`
+  }, [job.title])
   const navigate = Route.useNavigate()
   const runAction = useAction(jobsKey)
   const [unsaved, setUnsaved] = useState(false)

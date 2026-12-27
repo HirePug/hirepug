@@ -7,11 +7,12 @@ import {
   linkOptions,
   redirect,
   useParams,
+  useRouter,
 } from '@tanstack/react-router'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Toaster, toast } from 'sonner'
 import { goTo, signOut } from '#/components/auth-page.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
@@ -72,8 +73,9 @@ export const Route = createFileRoute('/_app')({
   shouldReload: ({ cause }) => cause === 'stay' || undefined,
   loader: async ({ context: { queryClient }, cause }) => {
     // Never fails: without the list, the pages still work.
-    await queryClient.prefetchQuery(yourJobsQuery)
-    if (cause !== 'stay') return
+    if (cause !== 'stay') return queryClient.prefetchQuery(yourJobsQuery)
+    // They may be on other jobs by now. The page does not wait for it.
+    void queryClient.prefetchQuery({ ...yourJobsQuery, staleTime: 0 })
     try {
       await getViewer()
     } catch (error) {
@@ -186,6 +188,34 @@ function AppLayout() {
 function YourJobs() {
   const { data: jobs } = useQuery(yourJobsQuery)
   const { jobId } = useParams({ strict: false })
+  const router = useRouter()
+  const list = useRef<HTMLUListElement>(null)
+  const place = useRef(0)
+  const marked = jobs?.some(({ id }) => id === jobId) ? jobId : undefined
+  useLayoutEffect(() => {
+    if (!list.current) return
+    const link = list.current.querySelector('[aria-current]')
+    if (link) {
+      // Not scrollIntoView, which can scroll the page too.
+      const edges = list.current.getBoundingClientRect()
+      const { top, bottom } = link.getBoundingClientRect()
+      // The next job, or the shadow, stays in view beside it.
+      if (top < edges.top - 1) {
+        list.current.scrollTop += top - edges.top - 16
+      } else if (bottom > edges.bottom + 1) {
+        list.current.scrollTop += bottom - edges.bottom + 16
+      }
+    }
+    place.current = list.current.scrollTop
+  }, [marked])
+  // The router puts back where the list was when a page was open before.
+  useEffect(
+    () =>
+      router.subscribe('onRendered', () => {
+        if (list.current) list.current.scrollTop = place.current
+      }),
+    [router],
+  )
   if (!jobs?.length) return null
   return (
     <nav
@@ -198,7 +228,13 @@ function YourJobs() {
       >
         Your jobs
       </h2>
-      <ul className="overflow-y-auto">
+      <ul
+        ref={list}
+        className="scroll-edges overflow-y-auto [--popover:var(--sky)]"
+        onScroll={(event) => {
+          place.current = event.currentTarget.scrollTop
+        }}
+      >
         {jobs.map(({ id, title }) => (
           <li key={id}>
             <Link

@@ -314,7 +314,7 @@ function Form({
                   ? 'This job is open, so changes go live as soon as you save.'
                   : status === 'draft' || !status
                     ? 'Nobody sees this job until you publish it.'
-                    : 'This job is not on your careers page. Only its hiring team, owners and admins see it.'
+                    : 'This job is not open, so only its hiring team, owners and admins see it.'
   const problem = Boolean(formError) || (tried && note.startsWith('Fix'))
 
   return (

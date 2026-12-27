@@ -139,12 +139,12 @@ test('the team says where a candidate came from, and reports count it', async ({
     await part.getByRole('button', { name: /between chart and table$/ }).click()
   }
   await expect(origins.getByRole('row')).toHaveText([
-    'OriginPeopleShare',
+    'OriginApplicationsShare',
     'Applied00%',
     'Sourced3100%',
   ])
   await expect(sources.getByRole('row')).toHaveText([
-    'SourcePeopleShare',
+    'SourceApplicationsShare',
     'LinkedIn267%',
     'Added by the team133%',
   ])

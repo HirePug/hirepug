@@ -47,6 +47,20 @@ function useNow() {
   return now
 }
 
+/**
+ * Until the browser takes over, the times are in UTC and not to be seen. They
+ * only take up room, so that a reload can go back to its old place. That place
+ * must not move with the content above it, hence `overflow-anchor`.
+ */
+function useZone() {
+  const hydrated = useHydrated()
+  return {
+    hydrated,
+    zone: hydrated ? viewerTimeZone() : 'UTC',
+    className: `[overflow-anchor:none] ${hydrated ? '' : 'invisible'}`,
+  }
+}
+
 function Home() {
   const { data: interviews } = useSuspenseQuery(upcomingInterviewsQuery)
   const { data: overview } = useSuspenseQuery(jobsOverviewQuery)
@@ -60,9 +74,9 @@ function Home() {
   return (
     <>
       <PageTitle>Home</PageTitle>
-      <Onboarding />
+      {hydrated && <Onboarding />}
       {next ? (
-        hydrated && <NextUp interview={next} now={now} soon={soon} />
+        <NextUp interview={next} now={now} soon={soon} />
       ) : (
         <section className="flex flex-wrap items-center gap-x-7 gap-y-5 rounded-2xl bg-cream p-8">
           <img src="/pug.svg" alt="" className="h-[100px] w-[140px] shrink-0" />
@@ -90,7 +104,7 @@ function Home() {
       {overview.waiting > 0 && (
         <section
           aria-label="Applicants to review"
-          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-tint px-6 py-4"
+          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-tint px-6 py-4 [overflow-anchor:none]"
         >
           <div className="flex flex-col gap-0.5">
             <h2 className="text-xl leading-tight font-bold tracking-[-0.01em]">
@@ -109,7 +123,14 @@ function Home() {
           </Button>
         </section>
       )}
-      {next && hydrated && <Upcoming interviews={interviews} now={now} />}
+      {next && <Upcoming interviews={interviews} now={now} />}
+      {/* Only the browser knows whether it is hidden, so until then there is
+      room for it below everything else. */}
+      {!hydrated && (
+        <div className="invisible">
+          <Onboarding />
+        </div>
+      )}
     </>
   )
 }
@@ -122,9 +143,8 @@ function Onboarding() {
   // Per browser: it only hides a reminder.
   const key = `hirepug:onboarding-hidden:${viewer?.organization?.id}`
   const [hidden, setHidden] = useState(false)
-  useEffect(() => setHidden(localStorage.getItem(key) === '1'), [key])
-
-  if (!steps || !hydrated || hidden) return null
+  if (!steps || hidden) return null
+  if (hydrated && localStorage.getItem(key) === '1') return null
   const list = [
     {
       done: steps.logo,
@@ -232,7 +252,7 @@ function NextUp({
   now: Date
   soon?: string
 }) {
-  const zone = viewerTimeZone()
+  const { zone, className } = useZone()
   const { phrase } = describeDay(
     dayIn(interview.startsAt, zone),
     dayIn(now, zone),
@@ -242,7 +262,7 @@ function NextUp({
   return (
     <section
       aria-label="Next interview"
-      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl bg-cream px-6 py-5"
+      className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl bg-cream px-6 py-5 ${className}`}
     >
       <div className="flex items-center gap-[18px]">
         <CandidateAvatar id={interview.candidateId} className="size-[60px]" />
@@ -285,11 +305,13 @@ function NextUp({
 
 function Upcoming({ interviews, now }: { interviews: Interview[]; now: Date }) {
   const [all, setAll] = useState(false)
-  const zone = viewerTimeZone()
+  const { hydrated, zone, className } = useZone()
+  // One day of the viewer can be on two days in UTC.
+  const firstDays = hydrated ? FIRST_DAYS : 2 * FIRST_DAYS
   const days = groupByDay(interviews, zone, now)
   const overlaps = findOverlaps(interviews)
   return (
-    <section className="flex flex-col gap-4">
+    <section className={`flex flex-col gap-4 ${className}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 pt-2">
         <h2 className="text-[22px] font-bold tracking-[-0.015em]">
           Your upcoming interviews
@@ -297,7 +319,7 @@ function Upcoming({ interviews, now }: { interviews: Interview[]; now: Date }) {
         <TimeZoneNote />
       </div>
       <div>
-        {(all ? days : days.slice(0, FIRST_DAYS)).map((day) => (
+        {(all ? days : days.slice(0, firstDays)).map((day) => (
           <section
             key={day.day}
             className="flex flex-wrap gap-x-6 border-t-[1.5px] border-foreground"

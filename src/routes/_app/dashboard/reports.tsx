@@ -72,7 +72,7 @@ function Reports() {
   )
 }
 
-const selectClass = `${nativeSelectClass} max-w-full rounded-full`
+const selectClass = `${nativeSelectClass} max-w-full rounded-full text-ellipsis`
 
 function Filters({ filter }: { filter: ReportFilter }) {
   const navigate = Route.useNavigate()
@@ -298,8 +298,8 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
         empty={first === 0}
         table={
           <DataTable
-            columns={['Stage', 'People', 'Of all']}
-            widths={[44, 26, 30]}
+            columns={['Stage', 'Applications', 'Of all']}
+            widths={[44, 32, 24]}
             rows={stages.map((row) => [
               stageName(row.stage),
               formatCount(row.reached),
@@ -385,8 +385,8 @@ function Shares({
       empty={total === 0}
       table={
         <DataTable
-          columns={[column, 'People', 'Share']}
-          widths={[50, 25, 25]}
+          columns={[column, 'Applications', 'Share']}
+          widths={[44, 32, 24]}
           rows={rows.map((row) => [
             row.label,
             formatCount(row.applications),

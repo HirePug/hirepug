@@ -118,7 +118,7 @@ test('an open job stays public, also for a member who is not on it', async ({
   await page.getByRole('link', { name: 'Details' }).click()
   await expect(
     page.getByText(
-      'This job is not on your careers page. Only its hiring team, owners and admins see it.',
+      'This job is not open, so only its hiring team, owners and admins see it.',
     ),
   ).toBeVisible()
   expect((await page.goto(address))?.status()).toBe(200)
@@ -127,6 +127,31 @@ test('an open job stays public, also for a member who is not on it', async ({
       'Preview. This job is closed, so only its hiring team, owners and admins can see this page.',
     ),
   ).toBeVisible()
+})
+
+test('the form says who sees a job that is not open', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Shut Doors')
+  await createDraft(page, 'Cook', 'Food')
+  const id = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  const says = {
+    draft: 'Nobody sees this job until you publish it.',
+    open: 'This job is open, so changes go live as soon as you save.',
+    closed:
+      'This job is not open, so only its hiring team, owners and admins see it.',
+    archived:
+      'This job is not open, so only its hiring team, owners and admins see it.',
+  }
+  for (const visibility of ['public', 'unlisted']) {
+    for (const [status, text] of Object.entries(says)) {
+      await queryDatabase(
+        'open',
+        'update job set status = $2, visibility = $3 where id = $1',
+        [id, status, visibility],
+      )
+      await page.reload()
+      await expect(page.getByText(text, { exact: true })).toBeVisible()
+    }
+  }
 })
 
 const goToJobs = (page: Page) => page.getByRole('link', { name: 'Go to Jobs' })
