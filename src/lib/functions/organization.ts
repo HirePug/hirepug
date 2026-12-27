@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { logoUrl } from '#/lib/functions/session.ts'
@@ -167,6 +168,30 @@ export const teamQuery = queryOptions({
   queryKey: ['team'],
   queryFn: () => getTeam(),
 })
+
+/** Whether the working invitation of an address is one that only owners see, and
+ * the viewer is none. Also false when the team cannot be loaded. */
+export async function isHiddenInvitation(
+  queryClient: QueryClient,
+  email: string,
+) {
+  try {
+    const team = await queryClient.fetchQuery({
+      ...teamQuery,
+      // Offline it fails at once, instead of waiting for a connection.
+      networkMode: 'always',
+    })
+    return (
+      team.viewerRole !== 'owner' &&
+      !team.invitations.some(
+        // Better Auth saves addresses in small letters.
+        (row) => row.email === email.toLowerCase() && !row.expired,
+      )
+    )
+  } catch {
+    return false
+  }
+}
 
 /** Returns the problem with a new address, or null when it is free to use. */
 export const checkSlug = createServerFn()
