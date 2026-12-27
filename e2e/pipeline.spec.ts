@@ -302,6 +302,89 @@ test('an Undo that fails on the board keeps the focus', async ({ page }) => {
   }
 })
 
+test('the note with Undo moves nothing on the board', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Still Boards')
+  const people = Array.from(
+    { length: 20 },
+    (_, index) => `Person ${String(index + 1).padStart(2, '0')}`,
+  )
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Ann One', ...people, 'Zoe Last'],
+    // So that the last card is far down its next column too.
+    Screening: people.map((name) => `Other ${name}`),
+  })
+  const long = 'Interview with everyone who works in the kitchen every night'
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 where job_id = $1 and name = 'Interview'`,
+    [board.split('/')[3]!, long],
+  )
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const note = page.getByRole('status').filter({ has: undo })
+  const move = (name: string) =>
+    page.getByRole('button', { name: `Move ${name} to another stage` })
+  const items = page.getByRole('menuitem')
+  /** Where the columns are in the page, wherever that is scrolled to. */
+  const columns = () =>
+    page.locator('main section').evaluateAll((all) =>
+      all.map((element) => {
+        const { x, y } = element.getBoundingClientRect()
+        return [Math.round(x), Math.round(y + window.scrollY)]
+      }),
+    )
+  for (const width of [1280, 768, 375]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto(board)
+    await page.waitForLoadState('networkidle')
+    const before = await columns()
+    for (const [to, text] of [
+      ['Screening', 'Ann One moved to Screening'],
+      [long, `Ann One moved to ${long}`],
+      ['Reject', 'Ann One rejected'],
+    ] as const) {
+      await move('Ann One').click()
+      await items.filter({ hasText: to }).click()
+      await expect(note).toContainText(text)
+      await expect(undo).toBeEnabled()
+      await expect(note).toBeInViewport({ ratio: 1 })
+      expect(await columns()).toEqual(before)
+      expect(
+        await note.evaluate((element) => [
+          [...element.querySelectorAll('*')].every(
+            (part) => part.scrollWidth <= part.clientWidth || !part.clientWidth,
+          ),
+          document.documentElement.scrollWidth <= window.innerWidth,
+        ]),
+      ).toEqual([true, true])
+      await undo.click()
+      await expect(undo).toHaveCount(0)
+      await expect(column(page, 'Applied 22')).toContainText('Ann One')
+      expect(await columns()).toEqual(before)
+    }
+
+    // With the keyboard, the card is not behind the note.
+    for (const to of ['Screening', long]) {
+      await move('Zoe Last').press('Enter')
+      await items.filter({ hasText: to }).press('Enter')
+      await expect(note).toContainText(`Zoe Last moved to ${to}`)
+      await expect(undo).toBeEnabled()
+      await expect(move('Zoe Last')).toBeFocused()
+      await expect(move('Zoe Last')).toBeInViewport({ ratio: 0.95 })
+      const gap = async () =>
+        (await note.boundingBox())!.y -
+        ((await move('Zoe Last').boundingBox())!.y + 44)
+      await expect.poll(gap).toBeGreaterThanOrEqual(0)
+    }
+    await undo.click()
+    await expect(column(page, 'Screening 21')).toContainText('Zoe Last')
+    await move('Zoe Last').click()
+    await items.filter({ hasText: 'Applied' }).click()
+    await expect(column(page, 'Applied 22')).toContainText('Zoe Last')
+    await expect(undo).toBeEnabled()
+  }
+})
+
 test('a rejected candidate is found again, and can come back', async ({
   page,
 }) => {

@@ -192,12 +192,15 @@ export function useStageChanges(
     }
     return () => listener.abort()
   }, [])
-  /** Gives a menu in a table, or Undo, the focus. With a mouse or a tap, the
-   * page stays where it is. With the keyboard, it scrolls as far as needed to
-   * show it. */
+  /** Gives the menu of a card or a row, or Undo, the focus. With a mouse or a
+   * tap, the page stays where it is. With the keyboard, it scrolls as far as
+   * needed to show it. */
   function focusMenu(menu: HTMLElement) {
     menu.focus({ preventScroll: true })
-    if (keyboard.current) menu.scrollIntoView({ block: 'nearest' })
+    // The note is in view already, but scrolling to it would go down the page.
+    if (keyboard.current && !menu.closest('[data-table-note]')) {
+      menu.scrollIntoView({ block: 'nearest' })
+    }
   }
 
   // An Undo that fails comes back as a new button, without the focus.
@@ -212,9 +215,8 @@ export function useStageChanges(
   return { last, saving, change, undo, clear, focusMenu }
 }
 
-/** What changed last, with an Undo button. Goes in an element with a status
- * role, which has to be there before the note for screen readers. */
-export function ChangeNote({
+/** What changed last, with an Undo button. */
+function ChangeNote({
   changes: { last, saving, undo },
   button,
 }: {
@@ -246,10 +248,46 @@ export function ChangeNote({
   )
 }
 
-/** The id of the menu that changes an application's stage in a table. */
+/** The id of the menu that changes an application's stage. */
 export const stageMenuId = (applicationId: string) => `stage-${applicationId}`
 
-/** The note under a table, in view wherever the table is scrolled to. */
+/** The note under the board or a table, in view wherever that is scrolled to.
+ * It is there before it has text, for screen readers. */
+export function FloatingChangeNote({
+  changes,
+  button,
+}: {
+  changes: StageChanges
+  button: Ref<HTMLButtonElement>
+}) {
+  const { last, focusMenu } = changes
+  const note = useRef<HTMLDivElement>(null)
+  // The note comes over the lowest cards or rows.
+  useEffect(() => {
+    if (!last || !note.current) return
+    const { style } = document.documentElement
+    // Long names take more room than the style sheet leaves.
+    style.scrollPaddingBottom = `max(8rem, ${note.current.offsetHeight + 24}px)`
+    const menu = document.getElementById(stageMenuId(last.card.id))
+    if (menu && menu === document.activeElement) focusMenu(menu)
+    return () => {
+      style.scrollPaddingBottom = ''
+    }
+  }, [last])
+
+  return (
+    <div
+      ref={note}
+      role="status"
+      data-table-note
+      className="sticky bottom-3 z-20 max-w-full self-start rounded-3xl shadow-[0_8px_24px_rgb(20_50_90/0.18)] empty:-mt-6"
+    >
+      <ChangeNote changes={changes} button={button} />
+    </div>
+  )
+}
+
+/** The note under a table. */
 export function TableChangeNote({
   changes,
   rows,
@@ -275,19 +313,6 @@ export function TableChangeNote({
     // Later reloads leave the focus alone.
     if (saving.length === 0 && !loading) changed.current = undefined
   }, [last, saving, rows, loading])
-  // The note comes over the lowest rows.
-  useEffect(() => {
-    const menu = last && document.getElementById(stageMenuId(last.card.id))
-    if (menu && menu === document.activeElement) focusMenu(menu)
-  }, [last])
 
-  return (
-    <div
-      role="status"
-      data-table-note
-      className="sticky bottom-3 z-20 max-w-full self-start rounded-3xl shadow-[0_8px_24px_rgb(20_50_90/0.18)] empty:-mt-6"
-    >
-      <ChangeNote changes={changes} button={button} />
-    </div>
-  )
+  return <FloatingChangeNote changes={changes} button={button} />
 }

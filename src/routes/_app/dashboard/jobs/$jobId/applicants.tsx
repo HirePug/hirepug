@@ -18,11 +18,11 @@ import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import { PipelineBoard } from '#/components/pipeline-board.tsx'
 import { Segmented } from '#/components/segmented.tsx'
 import {
-  ChangeNote,
+  FloatingChangeNote,
   TableChangeNote,
   useStageChanges,
 } from '#/components/stage-change.tsx'
-import type { StageChange, StageChanges } from '#/components/stage-change.tsx'
+import type { StageChanges } from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   applicationFilterSchema,
@@ -167,37 +167,28 @@ function Applicants() {
             navigate({ search: (previous) => ({ ...previous, view: value }) })
           }
         />
-        <div className="flex flex-wrap items-center gap-y-3">
-          {view === 'board' && (
-            <div role="status" className="mr-3 empty:mr-0">
-              {!hired && workWithCandidates && (
-                <ChangeNote changes={moves} button={undoButton} />
-              )}
-            </div>
-          )}
-          {view === 'board' && (
-            <select
-              aria-label="Order"
-              value={order}
-              onChange={(event) =>
-                navigate({
-                  search: (previous) => ({
-                    ...previous,
-                    order: event.target.value as keyof typeof boardOrders,
-                  }),
-                  replace: true,
-                })
-              }
-              className={`${nativeSelectClass} rounded-full`}
-            >
-              {keysOf(boardOrders).map((key) => (
-                <option key={key} value={key}>
-                  {boardOrders[key]}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        {view === 'board' && (
+          <select
+            aria-label="Order"
+            value={order}
+            onChange={(event) =>
+              navigate({
+                search: (previous) => ({
+                  ...previous,
+                  order: event.target.value as keyof typeof boardOrders,
+                }),
+                replace: true,
+              })
+            }
+            className={`${nativeSelectClass} rounded-full`}
+          >
+            {keysOf(boardOrders).map((key) => (
+              <option key={key} value={key}>
+                {boardOrders[key]}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       {view === 'board' && cards?.length === 0 && (
         <EmptyState
@@ -222,9 +213,18 @@ function Applicants() {
         </EmptyState>
       )}
       {view === 'board' ? (
-        <Suspense fallback={<LoadingPart />}>
-          <Board onChange={moves.change} />
-        </Suspense>
+        <>
+          <Suspense fallback={<LoadingPart />}>
+            <Board moves={moves} />
+          </Suspense>
+          {workWithCandidates && (
+            <FloatingChangeNote
+              // The banner says it already.
+              changes={hired ? { ...moves, last: undefined } : moves}
+              button={undoButton}
+            />
+          )}
+        </>
       ) : (
         <ApplicantTable moves={moves} />
       )}
@@ -313,7 +313,7 @@ function HiredBanner({
   )
 }
 
-function Board({ onChange }: { onChange: (change: StageChange) => void }) {
+function Board({ moves }: { moves: StageChanges }) {
   const { jobId } = Route.useParams()
   const { order } = Route.useSearch()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
@@ -324,7 +324,8 @@ function Board({ onChange }: { onChange: (change: StageChange) => void }) {
       cards={sortCards(cards, order)}
       canEdit={job.rights.manageJob}
       canMove={job.rights.workWithCandidates}
-      onChange={onChange}
+      onChange={moves.change}
+      focusMenu={moves.focusMenu}
     />
   )
 }
