@@ -34,6 +34,7 @@ export const requireUser = createMiddleware({ type: 'function' })
     return next({
       context: {
         user: session.user,
+        sessionId: session.session.id,
         preferredOrgId: session.session.activeOrganizationId ?? undefined,
       },
     })
