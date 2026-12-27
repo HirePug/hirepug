@@ -207,9 +207,9 @@ export function useStageChanges(
     }
     return () => listener.abort()
   }, [])
-  /** Gives the menu of a card or a row, or Undo, the focus. With a mouse or a
-   * tap, the page stays where it is. With the keyboard, it scrolls as far as
-   * needed to show it, on the board with the whole card. */
+  /** Gives the menu of a card or a row, the name on a card, or Undo, the focus.
+   * With a mouse or a tap, the page stays where it is. With the keyboard, it
+   * scrolls as far as needed to show it, on the board with the whole card. */
   function focusMenu(menu: HTMLElement) {
     menu.focus({ preventScroll: true })
     // The note is in view already, but scrolling to it would go down the page.
