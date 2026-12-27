@@ -165,7 +165,11 @@ test('the button has the focus after the edit dialog', async ({ page }) => {
     Escape: () => page.keyboard.press('Escape'),
     Cancel: () => dialog.getByRole('button', { name: 'Cancel' }).click(),
     'the cross': () => dialog.getByRole('button', { name: 'Close' }).click(),
-    'a click beside it': () => page.mouse.click(5, 5),
+    // Not page.mouse: that clicks before the dialog listens for it.
+    'a click beside it': () =>
+      page
+        .locator('[data-slot="dialog-overlay"]')
+        .click({ position: { x: 5, y: 5 } }),
   }
   for (const [way, close] of Object.entries(ways)) {
     await button.press('Enter')
