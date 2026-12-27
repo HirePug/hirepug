@@ -56,21 +56,22 @@ function Candidate() {
   const [editing, setEditing] = useState(false)
   const count = candidate.applications.length
   const { canEdit, canWork } = candidate
-  // Or the dialog would open by itself when the right comes back.
-  if (editing && !canEdit) setEditing(false)
 
-  // "Edit details" goes away with the right to, and the focus with it.
+  // "Edit details" goes away with the right to, and then its dialog. The focus
+  // goes with them.
+  const editButton = useRef<HTMLButtonElement>(null)
   const details = useRef<HTMLDivElement>(null)
-  const couldEdit = useRef(canEdit)
+  const canFocus = canEdit || editing
+  const couldFocus = useRef(canFocus)
   useEffect(() => {
     if (
-      couldEdit.current &&
-      !canEdit &&
+      couldFocus.current &&
+      !canFocus &&
       document.activeElement === document.body
     )
       details.current?.focus({ preventScroll: true })
-    couldEdit.current = canEdit
-  }, [canEdit])
+    couldFocus.current = canFocus
+  }, [canFocus])
 
   return (
     <>
@@ -96,7 +97,11 @@ function Candidate() {
         }
         actions={
           canEdit && (
-            <Button variant="outline" onClick={() => setEditing(true)}>
+            <Button
+              ref={editButton}
+              variant="outline"
+              onClick={() => setEditing(true)}
+            >
               Edit details
             </Button>
           )
@@ -119,7 +124,12 @@ function Candidate() {
         </Section>
         <Section
           title="Applications"
-          description={`${count} ${count === 1 ? 'job' : 'jobs'} they applied for.`}
+          // Members may not see all of them, and are not told so.
+          description={
+            viewer?.organization?.canManage
+              ? `${count} ${count === 1 ? 'job' : 'jobs'} they applied for.`
+              : `${count} ${count === 1 ? 'application' : 'applications'} that you can see.`
+          }
         >
           <Table className="min-w-[480px]">
             <TableHeader>
@@ -166,6 +176,7 @@ function Candidate() {
       {editing && (
         <EditCandidateDialog
           candidate={candidate}
+          returnFocus={editButton}
           onClose={() => setEditing(false)}
         />
       )}
