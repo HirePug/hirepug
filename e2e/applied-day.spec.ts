@@ -117,9 +117,16 @@ test('nothing moves when the browser fills in the day', async ({
   // Their day is wider and narrower than the one in UTC.
   const wider = 'Bartholomew Featherstonehaugh'
   const narrower = 'Cassandra Montgomery'
-  const board = await createBoard(page, 'Judge', {
+  const board = await createBoard(page, 'Product Design Lead', {
     Applied: [wider, narrower],
   })
+  // Leaves so little room that the width of the date can wrap the job's title.
+  await queryDatabase(
+    'open',
+    `update stage set name = 'Kennenlerngespraech'
+     where job_id = $1 and name = 'Applied'`,
+    [board.split('/')[3]!],
+  )
   const people = [
     await applyAt(board, wider, '2025-12-09T23:03Z'),
     await applyAt(board, narrower, '2025-12-31T23:03Z'),

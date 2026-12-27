@@ -169,7 +169,9 @@ function Candidate() {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>
+                  {/* Room for every date, so that the title does not wrap when
+                      the browser fills in the viewer's day. */}
+                  <TableCell className="min-w-29">
                     {formatDate(application.appliedAt, timeZone)}
                   </TableCell>
                 </TableRow>
