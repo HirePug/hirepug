@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+  createBoard,
   createDraft,
   expect,
   fillJobTitle,
@@ -217,12 +218,12 @@ test('an early choice of the time zone counts too', async ({ page }) => {
 })
 
 const scrollTop = (page: Page) => page.evaluate(() => Math.round(scrollY))
-const scrollDown = async (page: Page) => {
+const scrollDown = async (page: Page, to = 400) => {
   // Until the whole page has arrived there may be nothing to scroll.
   await expect(async () => {
-    await page.evaluate(() => scrollTo(0, 400))
+    await page.evaluate((top) => scrollTo(0, top), to)
     await page.waitForTimeout(100)
-    expect(await scrollTop(page)).toBe(400)
+    expect(await scrollTop(page)).toBe(to)
   }).toPass()
 }
 
@@ -266,6 +267,154 @@ test('a page stays where someone scrolled to before it was ready', async ({
   await page.goBack()
   await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
   await expect.poll(() => scrollTop(page)).toBe(400)
+})
+
+/** The page stays where it is once everything on it is there. */
+async function expectPlace(page: Page, place: number) {
+  await page.waitForTimeout(500)
+  expect(Math.abs((await scrollTop(page)) - place)).toBeLessThanOrEqual(5)
+}
+
+/** Reloads twice, and goes to the Jobs page and back, from the middle and from
+ * the bottom of a page. */
+async function expectToReturn(page: Page, isReady: () => Promise<void>) {
+  const wide = page.viewportSize()!.width
+  for (const part of [0.5, 1]) {
+    await page.evaluate((share) => {
+      scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * share)
+    }, part)
+    await page.waitForTimeout(100)
+    const place = await scrollTop(page)
+    expect(place, `at ${wide}px`).toBeGreaterThan(300)
+    for (let times = 0; times < 2; times++) {
+      await page.reload()
+      await isReady()
+      await expectPlace(page, place)
+    }
+    await page
+      .locator('a[href="/dashboard/jobs"]')
+      .first()
+      .evaluate((link: HTMLElement) => link.click())
+    await expect(
+      page.getByRole('heading', { name: 'Jobs', exact: true }),
+    ).toBeVisible()
+    await expect.poll(() => scrollTop(page)).toBe(0)
+    await page.goBack()
+    await isReady()
+    await expectPlace(page, place)
+  }
+}
+
+const sizes = [
+  { width: 1280, height: 720 },
+  { width: 375, height: 667 },
+]
+
+test('a long description comes back to the old place', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Long Reads')
+  await createDraft(page, 'Baker', 'Bread')
+  const path = new URL(page.url()).pathname
+  const text = Array.from(
+    { length: 25 },
+    (_, n) =>
+      `<h2>Part ${n}</h2><p>${'We bake bread before the sun comes up. '.repeat(6)}</p><p></p><ul><li><p>Flour</p></li><li><p><strong>Water</strong> and ${'x'.repeat(90)}</p></li></ul>`,
+  ).join('')
+  await queryDatabase('open', 'update job set description = $2 where id = $1', [
+    path.match(/jobs\/([0-9a-f-]{36})/)![1]!,
+    text,
+  ])
+  const editor = page.getByRole('textbox', { name: 'Description' })
+  const isReady = async () => {
+    await expect(editor).toBeAttached()
+    await expect(editor.getByText('Part 24')).toBeAttached()
+  }
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await page.goto(path)
+    await isReady()
+    await expectNothingToSave(page)
+    await expectToReturn(page, isReady)
+
+    // Nothing moves when the editor takes the place of the text.
+    const release = await holdScripts(page)
+    await page.goto(path, { waitUntil: 'commit' })
+    await expect(page.getByText('Part 24')).toBeAttached()
+    await expect(editor).toHaveCount(0)
+    await scrollDown(page, 2000)
+    const height = () =>
+      page.evaluate(() => document.documentElement.scrollHeight)
+    const before = await height()
+    await release()
+    await isReady()
+    await expectPlace(page, 2000)
+    expect(Math.abs((await height()) - before)).toBeLessThanOrEqual(5)
+    await expectNothingToSave(page)
+  }
+})
+
+test('Home comes back to the old place', async ({
+  page: owner,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(owner, 'Owner', 'Full Weeks')
+  await createBoard(owner, 'Baker', {
+    Interview: Array.from({ length: 24 }, (_, n) => `Person ${n + 10}`),
+  })
+  // Four a day, of which two are on the day before in UTC.
+  await queryDatabase(
+    'open',
+    `with planned as (
+     insert into interview (organization_id, application_id, starts_at,
+       duration_minutes, time_zone, location_or_link, created_by)
+     select application.organization_id, application.id,
+       date_trunc('day', now(), 'UTC') + interval '2 days 22 hours'
+         + (row_number() over (order by candidate.full_name) - 1) / 4
+           * interval '1 day'
+         + (row_number() over (order by candidate.full_name) - 1) % 4
+           * interval '1 hour',
+       30, 'UTC', 'Room 1', member.user_id
+     from application
+     join candidate on candidate.id = candidate_id
+     join member on member.organization_id = application.organization_id
+     join organization on organization.id = application.organization_id
+     where organization.name = $1
+     returning id, organization_id, created_by)
+     insert into interview_interviewer (organization_id, interview_id, user_id)
+     select organization_id, id, created_by from planned`,
+    ['Full Weeks'],
+  )
+  const page = await newVisitor(browser, baseURL, 'Asia/Kolkata')
+  await page.context().addCookies(await owner.context().cookies())
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(error.message))
+  const later = page.getByRole('button', { name: 'Show later interviews' })
+  // Not there while the days are still those in UTC, of which it shows more.
+  const isReady = () => expect(later).toBeAttached()
+
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await page.goto('/dashboard')
+    await isReady()
+    await expectToReturn(page, isReady)
+
+    const release = await holdScripts(page)
+    await page.goto('/dashboard', { waitUntil: 'commit' })
+    await scrollDown(page)
+    // The times of another zone are not to be seen.
+    await expect(page.getByText('Your upcoming interviews')).toBeHidden()
+    await release()
+    await isReady()
+    await expect(page.getByText('Your upcoming interviews')).toBeVisible()
+    await expectPlace(page, 400)
+  }
+
+  // Also without the first steps, which only this browser knows about.
+  await page.getByRole('button', { name: 'Hide this list' }).click()
+  await expectToReturn(page, isReady)
+  expect(problems).toEqual([])
 })
 
 test('a link to a part of a page goes there', async ({ page }) => {

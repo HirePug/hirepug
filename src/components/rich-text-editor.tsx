@@ -35,6 +35,9 @@ const extensions = [
   }),
 ]
 
+const textClass =
+  'rich-text min-h-60 px-5 pt-[18px] pb-6 leading-[1.55] wrap-break-word outline-none [font-variant-ligatures:none] [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-bold [&_li+li]:mt-1 [&_p]:max-w-[72ch] [&_ul]:pl-[22px] [&_ol]:pl-[22px]'
+
 /** A form field that holds HTML. Its label is only for screen readers,
  * because the section around it names it. */
 export function RichTextField({
@@ -60,8 +63,7 @@ export function RichTextField({
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-labelledby': labelId,
-        class:
-          'rich-text min-h-60 px-5 pt-[18px] pb-6 leading-[1.55] outline-none [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-bold [&_li+li]:mt-1 [&_p]:max-w-[72ch] [&_ul]:pl-[22px] [&_ol]:pl-[22px]',
+        class: textClass,
       },
     },
     onUpdate: (event) => {
@@ -77,78 +79,92 @@ export function RichTextField({
       </Label>
       <input type="hidden" name={name} value={html} />
       <div className="overflow-clip rounded-[14px] border border-input bg-background focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-primary">
-        {editor && <Toolbar editor={editor} />}
-        <EditorContent editor={editor} className="min-h-60" />
+        <Toolbar editor={editor} />
+        {editor ? (
+          <EditorContent editor={editor} className="min-h-60" />
+        ) : (
+          // The same text, so the page has its full height from the start and
+          // can go back to an old place. The editor gives an empty line height.
+          <div
+            inert
+            className={`${textClass} [&_:is(p,h2,h3):empty]:min-h-[1lh]`}
+            // Cleaned by server/sanitize.ts before it was stored.
+            dangerouslySetInnerHTML={{ __html: defaultValue }}
+          />
+        )}
       </div>
     </div>
   )
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
+/** Without an editor, which is not ready yet, it only takes its place. */
+function Toolbar({ editor }: { editor: Editor | null }) {
   const [linkOpen, setLinkOpen] = useState(false)
   const active = useEditorState({
     editor,
     selector: () => ({
-      h2: editor.isActive('heading', { level: 2 }),
-      h3: editor.isActive('heading', { level: 3 }),
-      bold: editor.isActive('bold'),
-      italic: editor.isActive('italic'),
-      bullets: editor.isActive('bulletList'),
-      numbers: editor.isActive('orderedList'),
-      link: editor.isActive('link'),
+      h2: editor?.isActive('heading', { level: 2 }),
+      h3: editor?.isActive('heading', { level: 3 }),
+      bold: editor?.isActive('bold'),
+      italic: editor?.isActive('italic'),
+      bullets: editor?.isActive('bulletList'),
+      numbers: editor?.isActive('orderedList'),
+      link: editor?.isActive('link'),
     }),
   })
-  const chain = () => editor.chain().focus()
+  // Nothing can be pressed without an editor.
+  const chain = () => editor!.chain().focus()
 
   return (
     <div
       role="toolbar"
+      inert={!editor}
       aria-label="Formatting"
       className="flex flex-wrap items-center gap-0.5 border-b border-sidebar-border bg-tint px-1.5 py-1"
     >
       <ToolbarButton
         text="Heading"
-        active={active.h2}
+        active={active?.h2}
         onClick={() => chain().toggleHeading({ level: 2 }).run()}
       />
       <ToolbarButton
         text="Subheading"
-        active={active.h3}
+        active={active?.h3}
         onClick={() => chain().toggleHeading({ level: 3 }).run()}
       />
       <Divider />
       <ToolbarButton
         icon={BoldIcon}
         label="Bold"
-        active={active.bold}
+        active={active?.bold}
         onClick={() => chain().toggleBold().run()}
       />
       <ToolbarButton
         icon={ItalicIcon}
         label="Italic"
-        active={active.italic}
+        active={active?.italic}
         onClick={() => chain().toggleItalic().run()}
       />
       <Divider />
       <ToolbarButton
         icon={BulletListIcon}
         label="Bulleted list"
-        active={active.bullets}
+        active={active?.bullets}
         onClick={() => chain().toggleBulletList().run()}
       />
       <ToolbarButton
         icon={NumberedListIcon}
         label="Numbered list"
-        active={active.numbers}
+        active={active?.numbers}
         onClick={() => chain().toggleOrderedList().run()}
       />
       <ToolbarButton
         icon={LinkIcon}
         label="Link"
-        active={active.link}
+        active={active?.link}
         onClick={() => setLinkOpen(true)}
       />
-      {linkOpen && (
+      {editor && linkOpen && (
         <LinkDialog editor={editor} onClose={() => setLinkOpen(false)} />
       )}
     </div>
@@ -167,7 +183,7 @@ function ToolbarButton({
   active,
   onClick,
 }: {
-  active: boolean
+  active?: boolean
   onClick: () => void
 } & (
   | { icon: ComponentType<{ className?: string }>; label: string; text?: never }

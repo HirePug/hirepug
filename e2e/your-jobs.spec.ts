@@ -9,6 +9,7 @@ import {
   publishDraft,
   publishJob,
   queryDatabase,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -269,4 +270,176 @@ test('the pages work when the list cannot be loaded', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Chef' })).toBeVisible()
   // The list that was there stays.
   await expect(jobLinks(page)).toHaveText(['Cook'])
+})
+
+/** How far the list is scrolled, and whether the marked job is all inside. */
+const listPlace = (page: Page) =>
+  yourJobs(page)
+    .getByRole('list')
+    .evaluate((list) => {
+      const edges = list.getBoundingClientRect()
+      const link = list.querySelector('[aria-current]')?.getBoundingClientRect()
+      return {
+        top: list.scrollTop,
+        page: scrollY,
+        whole:
+          link !== undefined &&
+          link.top >= edges.top - 1 &&
+          link.bottom <= edges.bottom + 1,
+      }
+    })
+const manyJobs = Array.from(
+  { length: 30 },
+  (_, n) => `Job ${String(n).padStart(2, '0')}`,
+)
+const scrollList = (page: Page, top: number) =>
+  yourJobs(page)
+    .getByRole('list')
+    .evaluate(async (list, to) => {
+      list.scrollTop = to
+      // The scroll event comes with the next frame.
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      )
+    }, top)
+
+test('the list scrolls to the job that opens, and only then', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Far Down')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await addOpenJobs('Far Down', manyJobs)
+  await page.goto('/dashboard/jobs')
+  const last = (await jobLinks(page).last().getAttribute('href'))!
+  const heading = (name: string) =>
+    page.getByRole('main').getByRole('heading', { name, exact: true })
+
+  await page.goto(last)
+  await expect(heading('Job 29')).toBeVisible()
+  await expect
+    .poll(() => listPlace(page))
+    .toMatchObject({ whole: true, page: 0 })
+
+  // From another page, with the list scrolled to its top. It was somewhere
+  // else before, which the router remembers.
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Jobs' })
+    .click()
+  await expect(heading('Jobs')).toBeVisible()
+  await scrollList(page, 0)
+  await page.getByRole('main').getByRole('link', { name: 'Job 29' }).click()
+  await expect(heading('Job 29')).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(await listPlace(page)).toMatchObject({ whole: true, page: 0 })
+
+  // A job in view, its tabs and Back leave the list alone.
+  await scrollList(page, 203)
+  const middle = yourJobs(page).getByRole('link', { name: 'Job 08' })
+  await expect(middle).toBeInViewport({ ratio: 1 })
+  await middle.click()
+  await expect(heading('Job 08')).toBeVisible()
+  const goTo = async (tab: string) => {
+    await page
+      .getByRole('navigation', { name: 'Job sections' })
+      .getByRole('link', { name: tab })
+      .click()
+    await expect(page).toHaveURL(new RegExp(`/${tab.toLowerCase()}$`))
+    await page.waitForTimeout(300)
+  }
+  for (const tab of ['Details', 'Applicants']) {
+    await goTo(tab)
+    expect((await listPlace(page)).top).toBe(203)
+  }
+  // Someone looks at the other jobs meanwhile.
+  await scrollList(page, 0)
+  await goTo('Details')
+  expect((await listPlace(page)).top).toBe(0)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/applicants$/)
+  await page.waitForTimeout(300)
+  expect((await listPlace(page)).top).toBe(0)
+})
+
+test('someone taken off a job soon no longer has its link', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Taken Off')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await publishJob(page, 'Cook')
+  await publishJob(page, 'Waiter')
+  const main = (name: string) =>
+    member
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name })
+      .click()
+  const takeOff = () =>
+    queryDatabase(
+      'open',
+      `delete from job_member using job, "user"
+       where job.id = job_id and "user".id = user_id
+         and job.title = 'Cook' and "user".name = $1`,
+      ['Mia Mate'],
+    )
+  const start = async () => {
+    await shareJobs('Taken Off')
+    // The list changes without a reload, both ways.
+    await main('Home')
+    await expect(member.getByRole('heading', { name: 'Home' })).toBeVisible()
+    await main('Jobs')
+    await expect(jobLinks(member)).toHaveText(['Cook', 'Waiter'])
+    await jobLinks(member).first().click()
+    await expect(teamButton(member)).toBeVisible()
+    await expect(member).toHaveURL(/\/applicants$/)
+  }
+  const notFound = member.getByRole('heading', { name: 'Page not found' })
+
+  await member.reload()
+  await member.evaluate(() => document.body.setAttribute('data-same-page', ''))
+  await start()
+  await takeOff()
+  await main('Jobs')
+  await expect(jobLinks(member)).toHaveText(['Waiter'])
+
+  await start()
+  await takeOff()
+  await member
+    .getByRole('navigation', { name: 'Job sections' })
+    .getByRole('link', { name: 'Details' })
+    .click()
+  await expect(notFound).toBeVisible()
+  await expect(jobLinks(member)).toHaveText(['Waiter'])
+
+  await start()
+  await takeOff()
+  await teamButton(member).click()
+  await expect(notFound).toBeVisible()
+  await expect(jobLinks(member)).toHaveText(['Waiter'])
+  await expect(member.locator('body[data-same-page]')).toHaveCount(1)
+})
+
+test('no page waits for the list', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow List')
+  await publishJob(page, 'Cook')
+  let held = 0
+  await page.route('**/_serverFn/**', async (route) => {
+    const response = await route.fetch()
+    const text = await response.text()
+    // As above: only the list has a title and nothing else.
+    if (/Cook/.test(text) && !/status|applicants/.test(text)) held++
+    else await route.fulfill({ response })
+  })
+  const main = page.getByRole('main')
+  const menu = page.getByRole('navigation', { name: 'Main' })
+  await menu.getByRole('link', { name: 'Home' }).click()
+  await expect(main.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await menu.getByRole('link', { name: 'Jobs' }).click()
+  await main.getByRole('link', { name: 'Cook' }).click()
+  await expect(main.getByRole('heading', { name: 'Cook' })).toBeVisible()
+  await expect(jobLinks(page)).toHaveText(['Cook'])
+  expect(held).toBeGreaterThan(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

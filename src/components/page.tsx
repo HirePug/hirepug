@@ -1,7 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
+import { yourJobsQuery } from '#/lib/functions/home.ts'
 
 export function PageTitle({
   children,
@@ -42,7 +44,7 @@ export function PageHeader({
           </p>
         )}
       </div>
-      {actions && <div className="flex flex-wrap gap-3">{actions}</div>}
+      {actions && <div className="flex min-w-0 flex-wrap gap-3">{actions}</div>}
     </div>
   )
 }
@@ -116,6 +118,11 @@ export const notFoundTitle = 'Page not found · HirePug'
  * messages stay. */
 export function NotFoundPart() {
   const title = useRef<HTMLHeadingElement>(null)
+  const queryClient = useQueryClient()
+  // They may have been taken off a job that the sidebar still lists.
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: yourJobsQuery.queryKey })
+  }, [queryClient])
   useEffect(() => {
     // What had the focus went away with the page.
     if (document.activeElement === document.body) title.current?.focus()
