@@ -91,7 +91,8 @@ export function useListFocus(busy: boolean, ...fallback: string[]) {
   const [focus, setFocus] = useState<string[]>([])
   useEffect(() => {
     if (busy || focus.length === 0) return
-    setFocus([])
+    // Only this request: a newer one can be waiting already.
+    setFocus((now) => (now === focus ? [] : now))
     if (document.activeElement?.matches('input, select')) return
     for (const selector of [...focus, ...fallback]) {
       const found = root.current?.querySelector<HTMLElement>(selector)
