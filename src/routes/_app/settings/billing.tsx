@@ -131,7 +131,16 @@ function Billing() {
   const waiting = checkout === 'done' && !arrived
   // The plan to confirm, because it may have been paid for already.
   const [asking, setAsking] = useState<Plan>()
-  if (asking && !waiting) setAsking(undefined)
+  useEffect(() => {
+    if (!asking || waiting) return
+    setAsking(undefined)
+    // The thanks under "Your plan" can be off the screen, and the plan that
+    // arrived can be another one than the owner asked for.
+    if (data?.status === 'active') {
+      const { name } = data.plans.find((plan) => plan.id === data.plan)!
+      toast.success(`Thank you. Your ${name} plan is active.`)
+    }
+  }, [asking, waiting, data])
   const pressed = useRef<HTMLButtonElement>(null)
   const act = useAction(billingPageQuery.queryKey)
   if (!data) return null
@@ -228,7 +237,8 @@ function Billing() {
       >
         <Segmented
           label="How to pay"
-          className="self-start"
+          // Two rows on a narrow phone.
+          className="flex-wrap self-start"
           value={interval}
           onChange={setChosen}
           options={[
