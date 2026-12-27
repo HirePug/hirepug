@@ -42,6 +42,17 @@ describe('with the demo data', () => {
     orgId = await seedLarge()
   }, 30_000)
 
+  it('leaves Postgres with the right size of each table', async () => {
+    const { rows } = await getDb().execute<{ name: string; count: number }>(
+      sql`select relname as name, reltuples::int as count from pg_class
+        where oid in ('application'::regclass, 'candidate'::regclass, 'activity'::regclass)`,
+    )
+    const counts = Object.fromEntries(rows.map((row) => [row.name, row.count]))
+    expect(counts.application).toBeCloseTo(5_000, -2)
+    expect(counts.candidate).toBeCloseTo(5_000, -2)
+    expect(counts.activity).toBeGreaterThan(5_000)
+  })
+
   // Works everything out again in JavaScript, from all rows.
   async function recompute(from: string, to: string, jobId?: string) {
     const day = (date: Date) => date.toISOString().slice(0, 10)
