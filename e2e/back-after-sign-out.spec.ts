@@ -82,3 +82,19 @@ test('nor do Back and Forward after signing out in another tab', async ({
   await forward.goForward()
   await expectSignIn(forward, fromCandidate)
 })
+
+test('the dashboard loads fresh after a page that browsers may keep', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Back Skipped')
+  await page.goto('/forgot-password', { waitUntil: 'networkidle' })
+  // Restored from memory, that page would bring back all that opened in it.
+  const loaded = page.waitForResponse(
+    (response) =>
+      response.request().isNavigationRequest() &&
+      new URL(response.url()).pathname === '/dashboard',
+  )
+  await page.getByRole('link', { name: 'Back to sign in' }).click()
+  expect((await loaded).headers()['cache-control']).toBe('private, no-store')
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
