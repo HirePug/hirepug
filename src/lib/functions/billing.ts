@@ -65,17 +65,30 @@ export const billingPageQuery = queryOptions({
 
 /**
  * Starts a checkout, or changes a paid plan right away. Returns the checkout
- * address, or null when the plan already changed.
+ * address, or null when the plan already changed. Changes nothing when a plan
+ * runs that the page did not show yet, and returns that plan as `found`.
  */
 export const choosePlan = createServerFn({ method: 'POST' })
   .middleware([requireOwnerEvenIfReadOnly])
-  .validator(z.object({ plan: z.enum(planIds), interval: z.enum(intervals) }))
+  .validator(
+    z.object({
+      plan: z.enum(planIds),
+      interval: z.enum(intervals),
+      /** Whether the page showed a running plan when the owner chose. */
+      hasSubscription: z.boolean(),
+    }),
+  )
   .handler(async ({ data, context }) => {
     const billing = await billingOr404(context.orgId)
     const product = productId(data.plan, data.interval)
     const driver = getBillingDriver()
 
     if (billing.hasSubscription && billing.subscriptionId) {
+      // The owner asked for a checkout, not to change what was just paid for.
+      if (!data.hasSubscription) {
+        const { name } = plans[billing.plan]
+        return { url: null, found: { name, status: billing.status } }
+      }
       if (billing.plan === data.plan && billing.interval === data.interval) {
         return { url: null }
       }

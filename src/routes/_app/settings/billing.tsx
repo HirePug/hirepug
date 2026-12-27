@@ -73,6 +73,9 @@ const late = (
  */
 const LOOK_FOR = 120_000
 
+const thank = (planName: string) =>
+  toast.success(`Thank you. Your ${planName} plan is active.`)
+
 const openedWithBack = () =>
   performance
     .getEntriesByType('navigation')
@@ -137,8 +140,7 @@ function Billing() {
     // The thanks under "Your plan" can be off the screen, and the plan that
     // arrived can be another one than the owner asked for.
     if (data?.status === 'active') {
-      const { name } = data.plans.find((plan) => plan.id === data.plan)!
-      toast.success(`Thank you. Your ${name} plan is active.`)
+      thank(data.plans.find((plan) => plan.id === data.plan)!.name)
     }
   }, [asking, waiting, data])
   const pressed = useRef<HTMLButtonElement>(null)
@@ -149,15 +151,30 @@ function Billing() {
   const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
   const current = data.plans.find((plan) => plan.id === data.plan)!
 
-  async function choose(planId: Plan) {
+  async function choose(planId: Plan, hasSubscription: boolean) {
     setBusy(planId)
     try {
-      const { url } = await choosePlan({ data: { plan: planId, interval } })
+      const { url, found } = await choosePlan({
+        data: { plan: planId, interval, hasSubscription },
+      })
       if (url) {
         window.location.assign(url)
         return
       }
-      await act(async () => undefined, 'Your plan was changed.')
+      if (found) {
+        // Reload first, so the message never appears next to outdated data.
+        await queryClient.invalidateQueries({
+          queryKey: billingPageQuery.queryKey,
+        })
+        // For the bar at the top, also when the owner has left this page.
+        void queryClient.invalidateQueries({ queryKey: viewerQuery.queryKey })
+        if (found.status === 'active') thank(found.name)
+        else {
+          toast.error(
+            `Nothing was changed. The payment for your ${found.name} plan failed. Update your card under Manage subscription.`,
+          )
+        }
+      } else await act(async () => undefined, 'Your plan was changed.')
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -291,7 +308,7 @@ function Billing() {
                     if (waiting) {
                       pressed.current = event.currentTarget
                       setAsking(plan.id)
-                    } else void choose(plan.id)
+                    } else void choose(plan.id, data.hasSubscription)
                   }}
                 >
                   {isCurrent ? 'Your plan' : `Choose ${plan.name}`}
@@ -321,7 +338,7 @@ function Billing() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             {/* Can still be clicked while the dialog fades out. */}
-            <AlertDialogAction onClick={() => asking && choose(asking)}>
+            <AlertDialogAction onClick={() => asking && choose(asking, false)}>
               Continue to checkout
             </AlertDialogAction>
           </AlertDialogFooter>
