@@ -24,7 +24,7 @@ export function EmailStatus({ email }: { email: Email }) {
   if (email.direction === 'in' || email.status === 'sent') return null
   return (
     <Badge
-      variant={email.status === 'failed' ? 'destructive' : 'secondary'}
+      variant={email.status === 'failed' ? 'destructive' : 'outline'}
       className="align-middle"
     >
       {emailStatuses[email.status]}

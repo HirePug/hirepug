@@ -218,16 +218,30 @@ test.describe('with INBOUND_DOMAIN', () => {
 
     // The link in the notification, for someone who has to sign in first.
     const link = await emailedLink('careers', owner, 'New answer')
-    const visitor = await newVisitor(browser, site)
-    await visitor.goto(link)
-    await visitor.getByLabel('Email').fill(owner)
-    await visitor.getByLabel('Password').fill(password)
-    await visitor.getByRole('button', { name: 'Sign in' }).click()
-    await expect(
-      visitor.getByRole('heading', { name: 'Ann One' }),
-    ).toBeVisible()
-    await expect(emailsTab(visitor)).toHaveAttribute('aria-selected', 'true')
-    await expect(messages(visitor)).toHaveCount(2)
+    for (const width of [1280, 375]) {
+      // As if nobody has read it yet.
+      await queryDatabase(
+        'careers',
+        'update email_message set read_at = null where application_id = $1',
+        [id],
+      )
+      const visitor = await newVisitor(browser, site)
+      await visitor.setViewportSize({ width, height: 700 })
+      await visitor.goto(link)
+      await visitor.getByLabel('Email').fill(owner)
+      await visitor.getByLabel('Password').fill(password)
+      await visitor.getByRole('button', { name: 'Sign in' }).click()
+      await expect(
+        visitor.getByRole('heading', { name: 'Ann One' }),
+      ).toBeVisible()
+      await expect(emailsTab(visitor)).toHaveAttribute('aria-selected', 'true')
+      await expect(messages(visitor)).toHaveCount(2)
+      // The link leads to the emails, not to the top of the page.
+      await expect(messages(visitor).first()).toBeInViewport()
+      await expect(emailsTab(visitor)).toHaveText('Emails')
+      await expect(messages(visitor).first()).toBeInViewport()
+      await visitor.context().close()
+    }
   })
 })
 
@@ -284,12 +298,19 @@ test('a long conversation shows its latest emails, and its new ones', async ({
   await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
   await addEmails(
     applicationId(page),
-    Array.from({ length: 9 }, (_, index) => ({ from, read: index < 2 })),
+    Array.from({ length: 14 }, (_, index) => ({ from, read: index < 2 })),
   )
   await page.reload()
-  await expect(emailsTab(page)).toHaveText('Emails 7 new')
+  await expect(emailsTab(page)).toHaveText('Emails 12 new')
+  // The mark is not cut off on a phone.
+  await page.setViewportSize({ width: 375, height: 700 })
+  expect(
+    await page
+      .getByRole('tablist', { name: 'Timeline' })
+      .evaluate((row) => row.scrollWidth <= row.clientWidth),
+  ).toBe(true)
   await openTab(page, 'Emails')
-  await expect(messages(page)).toHaveCount(7)
+  await expect(messages(page)).toHaveCount(12)
   await expect(
     page.getByRole('button', { name: 'Show 2 earlier emails' }),
   ).toBeVisible()

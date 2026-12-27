@@ -310,12 +310,22 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
   })
   await page.keyboard.press('Escape')
 
-  // The tabs stay where they are when a shorter one opens.
-  await openTab(page, 'Activity')
+  // The tabs stay where they are when a shorter one opens, also where the
+  // timeline is beside the rest of the page.
   const tabs = page.getByRole('tablist')
-  await tabs.evaluate((element) => element.scrollIntoView())
-  const { y } = (await tabs.boundingBox())!
-  expect(y).toBeLessThan(100)
-  await openTab(page, 'Emails')
-  expect((await tabs.boundingBox())!.y).toBeCloseTo(y, 0)
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    for (const [from, to] of [
+      ['Activity', 'Notes'],
+      ['Emails', 'Notes'],
+      ['Emails', 'Activity'],
+    ] as const) {
+      await openTab(page, from)
+      await tabs.evaluate((element) => element.scrollIntoView())
+      const { y } = (await tabs.boundingBox())!
+      expect(y).toBeLessThan(100)
+      await openTab(page, to)
+      expect((await tabs.boundingBox())!.y).toBeCloseTo(y, 0)
+    }
+  }
 })

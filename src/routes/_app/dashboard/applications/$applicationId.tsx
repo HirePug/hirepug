@@ -3,7 +3,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query'
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute, useLocation } from '@tanstack/react-router'
 import {
   ArrowRight,
   CalendarCheck,
@@ -123,6 +123,22 @@ function ApplicationParts({
   const search = Route.useSearch()
   const [tab, setTab] = useState<string>(search.tab ?? 'activity')
   const composer = useRef<HTMLFormElement>(null)
+  // A link to the emails loses its #timeline when someone has to sign in first.
+  // They would be at the top of the page, with the emails out of sight.
+  const navigate = Route.useNavigate()
+  const hash = useLocation({ select: (location) => location.hash })
+  const lostHash = search.tab === 'emails' && !hash
+  useEffect(() => {
+    if (!lostHash) return
+    void navigate({
+      search: true,
+      state: true,
+      hash: 'timeline',
+      replace: true,
+      // The page stays, with what is typed in it.
+      ignoreBlocker: true,
+    })
+  }, [lostHash, navigate])
   return (
     <div className="flex flex-col gap-6">
       <Header
@@ -157,7 +173,10 @@ function ApplicationParts({
         <div className="min-w-0 border-t-[1.5px] border-foreground xl:border-t-0">
           <Evaluations application={application} />
           <Interviews application={application} />
-          <Timeline {...{ application, tab, setTab, composer }} />
+          <Timeline
+            {...{ application, tab, setTab, composer }}
+            inSight={!lostHash}
+          />
         </div>
       </div>
     </div>
@@ -562,7 +581,8 @@ function Resume({
   )
 }
 
-const timelineTab = `${tabLink.className} focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
+// On a phone, the row has room for the number of new emails too.
+const timelineTab = `${tabLink.className} max-sm:px-3 focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
 /** Marks received emails as read while someone looks at them. Only those that
  * the page has: later ones stay unread until it has them too. */
@@ -597,15 +617,18 @@ function Timeline({
   tab,
   setTab,
   composer,
+  inSight,
 }: {
   application: ApplicationDetails
   tab: string
   setTab: (tab: string) => void
   composer: RefObject<HTMLFormElement | null>
+  /** Not while the page still has to go to the emails. */
+  inSight: boolean
 }) {
   const { timeline, emails, candidate, canWork, job } = application
   const unread = emails.filter((email) => email.isUnread).length
-  useReadEmails(application, tab === 'emails')
+  useReadEmails(application, tab === 'emails' && inSight)
   // A new key starts the next email.
   const [sent, setSent] = useState(0)
   const entries = [...timeline, ...emails].sort(
@@ -617,11 +640,14 @@ function Timeline({
       <Tabs.Root
         value={tab}
         onValueChange={setTab}
-        // As tall as the screen where this is the end of the page. Otherwise
-        // opening a shorter tab moves the tabs.
-        className="grid content-start gap-5 max-xl:min-h-lvh"
+        // As tall as the screen, because this can be the end of the page.
+        // Otherwise opening a shorter tab moves the tabs.
+        className="grid min-h-lvh content-start gap-5"
       >
-        <Tabs.List aria-label="Timeline" className={`font-heading ${tabRow}`}>
+        <Tabs.List
+          aria-label="Timeline"
+          className={`font-heading max-sm:gap-0 ${tabRow}`}
+        >
           <Tabs.Trigger value="activity" className={timelineTab}>
             Activity
           </Tabs.Trigger>
@@ -633,7 +659,9 @@ function Timeline({
             {unread > 0 && (
               <>
                 {' '}
-                <Badge className="ml-2">{unread} new</Badge>
+                <Badge className="ml-2 max-sm:ml-1 max-sm:px-2">
+                  {unread} new
+                </Badge>
               </>
             )}
           </Tabs.Trigger>
