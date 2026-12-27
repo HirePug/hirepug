@@ -186,10 +186,12 @@ const rolesButLead = ['Full access', 'Can hire', 'Can review', 'Can create']
 /** What the menu with someone's role offers. */
 async function rolesFor(page: Page, name: string) {
   await page.getByRole('combobox', { name: `Role of ${name}` }).click()
-  await expect(page.getByRole('option').first()).toBeVisible()
-  const roles = await page.getByRole('option').allTextContents()
+  // Not the options of the form above the list.
+  const menu = page.locator('[data-slot=select-content]')
+  await expect(menu).toBeVisible()
+  const roles = await menu.getByRole('option').allTextContents()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('option')).toHaveCount(0)
+  await expect(menu).toHaveCount(0)
   return roles
 }
 
