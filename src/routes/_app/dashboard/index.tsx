@@ -113,7 +113,7 @@ function Home() {
                 ? '1 person is waiting for a first look'
                 : `${overview.waiting} people are waiting for a first look`}
             </h2>
-            <span className="text-muted-foreground">
+            <span className="wrap-anywhere text-muted-foreground">
               {overview.jobsWaiting === 1
                 ? `For ${overview.mostWaiting!.title}.`
                 : `Across ${overview.jobsWaiting} jobs. ${overview.mostWaiting!.title} has the most, with ${overview.mostWaiting!.count}.`}
@@ -285,7 +285,7 @@ function NextUp({
             {soon ||
               `Next up is ${interview.candidate}, ${phrase} at ${timeIn(interview.startsAt, zone)}`}
           </h2>
-          <span>
+          <span className="wrap-anywhere">
             {interview.job} interview, {interview.durationMinutes} minutes
             {where && (link ? ' on a video call' : ` at ${where}`)}
           </span>
@@ -405,7 +405,9 @@ function Row({
           >
             {interview.candidate}
           </Link>
-          <span className="text-sm text-muted-foreground">{interview.job}</span>
+          <span className="text-sm wrap-anywhere text-muted-foreground">
+            {interview.job}
+          </span>
         </div>
       </div>
       <div className="flex-[0_0_230px]">

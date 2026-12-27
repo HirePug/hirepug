@@ -3,6 +3,7 @@ import {
   addTeammate,
   chooseDepartment,
   closeJob,
+  createBoard,
   createDraft,
   departmentField,
   expect,
@@ -416,6 +417,104 @@ test('a title of one long word leaves the other columns their place', async ({
   ).toBe(0)
   await link.click()
   await expect(page.getByRole('heading', { name: long })).toBeVisible()
+})
+
+test('a title of one long word stays in its place on Home', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Long Days')
+  const long = 'Donaudampfschiff'.repeat(8).slice(0, 120)
+  await createBoard(page, long, {
+    Applied: ['Ann Early', 'Ben Early'],
+    Interview: ['Cleo Next', 'Dan Later'],
+  })
+  await publishDraft(page)
+  // Half an hour apart, so they overlap.
+  await queryDatabase(
+    'open',
+    `with planned as (
+       insert into interview (organization_id, application_id, starts_at,
+         duration_minutes, time_zone, location_or_link, created_by)
+       select application.organization_id, application.id,
+         now() + interval '2 days' + interval '30 minutes'
+           * row_number() over (order by candidate.full_name),
+         60, 'UTC', 'https://meet.example.com/1', member.user_id
+       from application
+       join candidate on candidate.id = candidate_id
+       join member on member.organization_id = application.organization_id
+       join organization on organization.id = application.organization_id
+       where organization.name = $1 and full_name in ('Cleo Next', 'Dan Later')
+       returning id, organization_id, created_by)
+     insert into interview_interviewer (organization_id, interview_id, user_id)
+     select organization_id, id, created_by from planned`,
+    ['Long Days'],
+  )
+
+  const main = page.getByRole('main')
+  const next = main.getByRole('region', { name: 'Next interview' })
+  const waiting = main.getByRole('region', { name: 'Applicants to review' })
+  const row = main.getByRole('listitem').filter({ hasText: 'Overlaps with' })
+  const expectInPlace = async (sentence: string) => {
+    await page.goto('/dashboard')
+    await expect(row).toHaveCount(2)
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 720 })
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+      ).toBeLessThanOrEqual(0)
+      for (const [card, text, others] of [
+        [
+          row.first(),
+          row.first().getByText(long, { exact: true }),
+          row.first().getByText('Overlaps with Dan Later'),
+        ],
+        [
+          row.last(),
+          row.last().getByText(long, { exact: true }),
+          row.last().getByText('Overlaps with Cleo Next'),
+        ],
+        [
+          next,
+          next.getByText(`${long} interview, 60 minutes on a video call`),
+          next.getByRole('link'),
+        ],
+        [
+          waiting,
+          waiting.getByText(sentence, { exact: true }),
+          waiting.getByRole('link'),
+        ],
+      ] as const) {
+        // All of the text is inside its own box, and the box is clear of the
+        // rest.
+        expect(
+          await text.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBe(0)
+        const box = (await text.boundingBox())!
+        const edge = await card.evaluate(
+          (element) =>
+            element.getBoundingClientRect().right -
+            parseFloat(getComputedStyle(element).paddingRight),
+        )
+        expect(box.x + box.width).toBeLessThanOrEqual(edge + 0.5)
+        for (const other of await others.all()) {
+          const place = (await other.boundingBox())!
+          expect(
+            box.x + box.width <= place.x || box.y + box.height <= place.y,
+          ).toBe(true)
+        }
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
+  await expectInPlace(`For ${long}.`)
+
+  await createBoard(page, 'Baker', { Applied: ['Eve Early'] })
+  await publishDraft(page)
+  await expectInPlace(`Across 2 jobs. ${long} has the most, with 2.`)
 })
 
 test('spaces typed in a description stay where they were typed', async ({
