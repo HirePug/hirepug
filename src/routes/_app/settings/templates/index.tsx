@@ -4,7 +4,11 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
-import { useUndoFocus } from '#/components/sortable-row.tsx'
+import {
+  rowOf,
+  useListFocus,
+  useUndoFocus,
+} from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { automaticKinds, templateKinds } from '#/lib/email-templates.ts'
 import {
@@ -57,6 +61,7 @@ function Templates() {
   )
 
   const undoButton = useUndoFocus(note)
+  const { root, focusOn } = useListFocus(false, '[data-add]')
 
   const sorted = [...templates].sort(
     (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
@@ -78,20 +83,18 @@ function Templates() {
     if (!deleted) return
     const { name, subject, body } = deleted
     const before = note.before ?? templates.map(({ id }) => id)
+    const isRestored = (template: Template) =>
+      !before.includes(template.id) &&
+      template.name === name &&
+      template.subject === subject &&
+      template.body === body
     // The button goes away, so a second click does nothing.
     setNote(undefined)
     try {
       // An answer can be lost after the template was saved. Not the query, which
       // waits for a connection.
       const isBack =
-        note.before &&
-        (await listTemplates()).templates.some(
-          (template) =>
-            !before.includes(template.id) &&
-            template.name === name &&
-            template.subject === subject &&
-            template.body === body,
-        )
+        note.before && (await listTemplates()).templates.some(isRestored)
       if (!isBack) {
         await saveTemplate({ data: { template: { name, subject, body } } })
       }
@@ -101,8 +104,15 @@ function Templates() {
       setNote((now) =>
         now?.deleted ? now : { text, deleted, undoFailed: true, before },
       )
+      return reload()
     }
     await reload()
+    // Unless the person went on to something else.
+    if (document.activeElement !== document.body) return
+    const restored = queryClient
+      .getQueryData(templatesQuery.queryKey)
+      ?.templates.find(isRestored)
+    void focusOn(`${rowOf(restored?.id ?? '')} [data-edit]`)
   }
 
   const rows = (automatic: boolean) =>
@@ -115,7 +125,7 @@ function Templates() {
       ))
 
   return (
-    <div className="flex flex-col gap-10">
+    <div ref={root} className="flex flex-col gap-10">
       <Group
         title="Sent automatically"
         description="HirePug sends these for you, so candidates always hear back."
@@ -127,7 +137,7 @@ function Templates() {
         description="Pick one of these when you write to a candidate."
         footer={
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-4">
-            <Button asChild variant="secondary" size="sm">
+            <Button asChild data-add variant="secondary" size="sm">
               <Link
                 to="/settings/templates/$templateId"
                 params={{ templateId: 'new' }}
@@ -138,7 +148,9 @@ function Templates() {
             </Button>
             <div role="status">
               {note && (
-                <div className="flex min-h-12 items-center gap-2 rounded-3xl bg-tint pr-1 pl-[18px]">
+                <div
+                  className={`flex min-h-12 items-center gap-2 rounded-3xl bg-tint pl-[18px] ${note.deleted ? 'pr-1' : 'pr-[18px]'}`}
+                >
                   <span className="min-w-0 py-1.5 font-semibold wrap-anywhere">
                     {note.text}
                   </span>
@@ -207,7 +219,10 @@ function Row({
     params: { templateId: template.id },
   } as const
   return (
-    <li className="relative flex min-h-[84px] leading-[normal] flex-wrap items-center gap-x-4 gap-y-1 border-b py-2.5 hover:bg-[#f3f8fd]">
+    <li
+      data-item={template.id}
+      className="relative flex min-h-[84px] leading-[normal] flex-wrap items-center gap-x-4 gap-y-1 border-b py-2.5 hover:bg-[#f3f8fd]"
+    >
       <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-0.5">
         <Link
           {...link}
@@ -225,6 +240,7 @@ function Row({
       <div className="relative z-[1] flex gap-2">
         <Button
           asChild
+          data-edit
           variant="ghost"
           size="sm"
           className="px-3.5 text-link hover:bg-tint-strong"

@@ -78,6 +78,39 @@ const addTemplates = (company: string, first: string, second: string) =>
     [company, first, second],
   )
 
+/** Three questions on the form of the company's only job. */
+const addQuestions = (company: string) =>
+  queryDatabase(
+    'open',
+    `insert into job_question (organization_id, job_id, label, type, required, position)
+     select organization_id, job.id, label, 'short_text', false, position
+     from job join organization on organization.id = organization_id,
+       (values ('First?', 0), ('Second?', 1), ('Third?', 2)) as q (label, position)
+     where organization.name = $1`,
+    [company],
+  )
+
+/** Holds the answer to the next save until the function it returns runs. */
+async function holdSave(page: Page, works = true) {
+  const held = Promise.withResolvers<void>()
+  let caught = false
+  await page.route('**/_serverFn/**', async (route) => {
+    if (caught || route.request().method() === 'GET') return route.fallback()
+    caught = true
+    const response = works ? await route.fetch() : undefined
+    await held.promise
+    await (response ? route.fulfill({ response }) : route.abort())
+  })
+  return held.resolve
+}
+
+/** What the person at the keyboard sees around the control with the focus. */
+async function expectRing(control: Locator) {
+  await expect(control).toBeFocused()
+  await expect(control).toHaveCSS('outline-style', 'solid')
+  await expect(control).toHaveCSS('outline-width', '3px')
+}
+
 test('without a connection, every message says so and nothing typed is lost', async ({
   page,
   browser,
@@ -129,15 +162,7 @@ test('a failed Undo keeps its button, in every list', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Try Again')
   await createDraft(page, 'Cook', 'Work')
   const job = page.url().replace(/\/details.*/, '')
-  await queryDatabase(
-    'open',
-    `insert into job_question (organization_id, job_id, label, type, required, position)
-     select organization_id, id, label, 'short_text', false, position
-     from job, (values ('First?', 0), ('Second?', 1)) as q (label, position)
-     where title = 'Cook' and organization_id =
-       (select id from organization where name = $1)`,
-    ['Try Again'],
-  )
+  await addQuestions('Try Again')
   const main = page.getByRole('main')
   const undo = button(page, 'Undo')
 
@@ -243,15 +268,7 @@ test('a failed Undo says so at once, and does not wait for the list', async ({
   await signUpWithCompany(page, 'Olga Owner', 'At Once')
   await createDraft(page, 'Cook', 'Work')
   const job = page.url().replace(/\/details.*/, '')
-  await queryDatabase(
-    'open',
-    `insert into job_question (organization_id, job_id, label, type, required, position)
-     select organization_id, id, label, 'short_text', false, position
-     from job, (values ('First?', 0), ('Second?', 1)) as q (label, position)
-     where title = 'Cook' and organization_id =
-       (select id from organization where name = $1)`,
-    ['At Once'],
-  )
+  await addQuestions('At Once')
   const undo = button(page, 'Undo')
   const requests = '**/_serverFn/**'
 
@@ -471,6 +488,146 @@ test('a newer deletion keeps its note when the Undo before it fails', async ({
   await expect(button(page, 'Delete Never')).toBeVisible()
   await expect(button(page, 'Delete Later')).toHaveCount(0)
   await expect(page.getByText(unreachable)).toHaveCount(0)
+})
+
+test('after an Undo by keyboard, the focus is on what came back', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Back Again')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await addQuestions('Back Again')
+  await addTemplates('Back Again', 'Twin', 'Twin')
+  const undo = button(page, 'Undo')
+  const undoByKeyboard = async () => {
+    await expect(undo).toBeVisible()
+    await undo.focus()
+    await page.keyboard.press('Enter')
+  }
+
+  // The restored one of two equal templates is the one that was not there.
+  await open(page, '/settings/templates')
+  const edits = page.getByRole('link', { name: 'Edit Twin', exact: true })
+  await button(page, 'Delete Twin').first().click()
+  await expect(edits).toHaveCount(1)
+  const other = await edits.getAttribute('href')
+  const restored = page.locator(
+    `a[aria-label="Edit Twin"]:not([href="${other}"])`,
+  )
+  await undoByKeyboard()
+  await expectRing(restored)
+
+  // Also after an Undo that failed.
+  await restored.locator('..').getByRole('button').click()
+  await expect(edits).toHaveCount(1)
+  await offline(page)
+  await undoByKeyboard()
+  await expect(page.getByText(unreachable)).toBeVisible()
+  await expect(undo).toBeFocused()
+  await offline(page, false)
+  await page.keyboard.press('Enter')
+  await expectRing(restored)
+
+  // Someone who went on to another control stays there.
+  await restored.locator('..').getByRole('button').click()
+  await expect(edits).toHaveCount(1)
+  let release = await holdSave(page)
+  await undoByKeyboard()
+  const add = page.getByRole('link', { name: 'Add template' })
+  await add.focus()
+  release()
+  await expect(edits).toHaveCount(2)
+  await expect(add).toBeFocused()
+
+  // Without Undo, the note has as much space on its right as on its left.
+  await edits.first().click()
+  await page.getByLabel('Subject').fill('Hello')
+  await button(page, 'Save template').click()
+  const text = page.getByText('Twin saved.')
+  await expect(text).toBeVisible()
+  const words = (await text.boundingBox())!
+  const note = (await text.locator('..').boundingBox())!
+  expect(words.x - note.x).toBeCloseTo(18)
+  expect(note.x + note.width - words.x - words.width).toBeCloseTo(18)
+
+  await open(page, `${job}/form`)
+  const edit = button(page, 'Edit: First?')
+  await button(page, 'Move down: First?').click()
+  await undoByKeyboard()
+  await expectRing(edit)
+
+  await edit.click()
+  await page.getByLabel('Question', { exact: true }).fill('Changed?')
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Edit: Changed?')).toBeVisible()
+  await undoByKeyboard()
+  await expectRing(edit)
+
+  await button(page, 'Add question').click()
+  await page.getByLabel('Question', { exact: true }).fill('Fourth?')
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Edit: Fourth?')).toBeVisible()
+  await undoByKeyboard()
+  await expect(button(page, 'Edit: Fourth?')).toHaveCount(0)
+  await expectRing(button(page, 'Add question'))
+
+  await button(page, 'Move down: First?').click()
+  await expect(undo).toBeVisible()
+  release = await holdSave(page)
+  await undoByKeyboard()
+  await button(page, 'Edit: Third?').focus()
+  release()
+  await expect(undo).toHaveCount(0)
+  await expect(button(page, 'Edit: Third?')).toBeFocused()
+})
+
+test('a question deleted during an Undo keeps its note', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Newer News')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await addQuestions('Newer News')
+  await open(page, `${job}/form`)
+  const undo = button(page, 'Undo')
+  const deleted = page.getByRole('status').getByText('Question deleted.')
+  const up = button(page, 'Move up: Second?')
+  const down = button(page, 'Move down: Second?')
+  const remove = async (question: string) => {
+    await button(page, `Delete: ${question}`).click()
+    await button(page, 'Delete').click()
+  }
+
+  // The deletion is done first. The list waits for the Undo too.
+  await button(page, 'Move down: First?').click()
+  await expect(undo).toBeVisible()
+  let release = await holdSave(page)
+  await undo.click()
+  await remove('Third?')
+  await expect(deleted).toBeVisible()
+  await expect(up.or(down).locator(':scope:enabled')).toHaveCount(0)
+  release()
+  await expect(up).toBeEnabled()
+  await expect(deleted).toBeVisible()
+  await expect(undo).toHaveCount(0)
+  await expect(toasts(page)).toHaveCount(0)
+
+  // The Undo ends first, and fails.
+  await up.click()
+  await expect(undo).toBeVisible()
+  const releaseUndo = await holdSave(page, false)
+  await undo.click()
+  await expect(down).toBeDisabled()
+  release = await holdSave(page)
+  await remove('First?')
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  releaseUndo()
+  await expect(toasts(page)).toHaveText([unreachable])
+  await expect(button(page, 'Move down: Second?')).toBeDisabled()
+  release()
+  await expect(deleted).toBeVisible()
+  await expect(undo).toHaveCount(0)
+  await expect(page.getByText(unreachable)).toHaveCount(1)
 })
 
 test('signing out in another tab leads to signing in, and back', async ({
