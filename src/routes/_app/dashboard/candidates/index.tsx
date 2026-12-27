@@ -126,16 +126,20 @@ function Candidates() {
             : `${candidates(people)} across ${open} open ${open === 1 ? 'job' : 'jobs'}`
         }
         actions={
-          <ExportMenu
-            filter={filter}
-            jobId={job || undefined}
-            loading={loading}
-            label={
-              filtered && total > 0
-                ? `Export ${total.toLocaleString('en-US')} ${total === 1 ? 'application' : 'applications'} as CSV`
-                : 'Export CSV'
-            }
-          />
+          // Room for two lines on a phone, so that nothing below moves when its
+          // text changes. Nobody else has a button.
+          <div className="not-empty:max-sm:min-h-[62px]">
+            <ExportMenu
+              filter={filter}
+              jobId={job || undefined}
+              loading={loading}
+              label={
+                filtered && total > 0
+                  ? `Export ${total.toLocaleString('en-US')} ${total === 1 ? 'application' : 'applications'} as CSV`
+                  : 'Export CSV'
+              }
+            />
+          </div>
         }
       />
       <ApplicationFilters
