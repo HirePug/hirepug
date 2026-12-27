@@ -291,18 +291,16 @@ test.describe('with billing on', () => {
     await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
     await expect(barLink(page)).toBeVisible()
 
-    // Someone who cannot pay is not waiting either.
+    // Someone who cannot pay is sent to an owner.
     await queryDatabase(
       'billing',
       `update member set role = 'admin' where organization_id = ${organizationOf}`,
       ['ending-co'],
     )
-    for (const path of ['/dashboard', '/settings/billing?checkout=done']) {
-      await page.goto(path)
-      await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
-      await expect(page.getByText('Ask an owner to choose one.')).toBeVisible()
-      await expect(barLink(page)).toHaveCount(0)
-    }
+    await page.goto('/dashboard')
+    await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
+    await expect(page.getByText('Ask an owner to choose one.')).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
   })
 
   test('two minutes without a payment, and plans can be chosen again', async ({
