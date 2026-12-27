@@ -2,6 +2,7 @@ import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { goTo } from '#/components/auth-page.tsx'
+import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import { UploadIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
@@ -338,13 +339,12 @@ function DeleteSection({
           )}
           <p className="leading-normal">
             Need the candidates later?{' '}
-            <a
-              href="/api/export/candidates"
-              download
+            <ExportLink
+              path="candidates"
               className="font-semibold text-link underline"
             >
               Export them as CSV
-            </a>{' '}
+            </ExportLink>{' '}
             first.
           </p>
           <label className="flex flex-col gap-1.5">

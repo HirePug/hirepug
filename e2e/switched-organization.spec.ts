@@ -1,6 +1,9 @@
+import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import {
+  addCandidate,
   addTeammate,
+  createDraft,
   expect,
   invite,
   queryDatabase,
@@ -399,6 +402,241 @@ test('a new organization, or losing the old one, also makes a page outdated', as
   )
   await choose()
   await expectRefusal(page)
+})
+
+const exportsMenu = (page: Page) =>
+  page.getByRole('button', { name: /^Export .*CSV$/ })
+
+/** Clicks an export, which must be refused without a file. */
+async function expectNoFile(page: Page, click: () => Promise<void>) {
+  let files = 0
+  const count = () => files++
+  page.on('download', count)
+  // Without the message of a refusal before this one.
+  await expect(page.getByText(message)).toHaveCount(0, { timeout: 10_000 })
+  await click()
+  await expectRefusal(page)
+  expect(files).toBe(0)
+  page.off('download', count)
+}
+
+async function save(page: Page, click: () => Promise<void>) {
+  const started = page.waitForEvent('download')
+  await click()
+  const file = await started
+  return {
+    name: file.suggestedFilename(),
+    text: await readFile(await file.path(), 'utf8'),
+  }
+}
+
+/** What the audit logs have about exports, the oldest first. */
+const exportsOf = (...companies: string[]) =>
+  queryDatabase<{ name: string; type: string; filtered: boolean | null }>(
+    'open',
+    `select name, type, (data->>'filtered')::boolean as filtered
+     from audit_log join organization on organization.id = organization_id
+     where name = any(string_to_array($1, '|')) and type like '%exported'
+     order by audit_log.created_at`,
+    [companies.join('|')],
+  )
+
+const idOf = async (company: string) =>
+  (
+    await queryDatabase<{ id: string }>(
+      'open',
+      'select id from organization where name = $1',
+      [company],
+    )
+  )[0]!.id
+
+test('an export is refused until its organization is the current one again', async ({
+  page,
+}) => {
+  test.slow()
+  const other = await ownTwo(page, 'File One', 'File Two')
+  await createDraft(page, 'Baker', 'Bread')
+  const baker = page.url()
+  await addCandidate(page, 'Ada One')
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(page.getByText('Personal data')).toBeVisible()
+  const candidate = page.url()
+  await page.goto(baker)
+  await addCandidate(page, 'Ben One')
+  await switchTo(other, 'File Two')
+  await createDraft(other, 'Painter', 'Colours')
+  await addCandidate(other, 'Zoe Two')
+  await switchTo(other, 'File One')
+
+  const open = async (path: string) => {
+    const tab = await page.context().newPage()
+    await tab.goto(path, { waitUntil: 'networkidle' })
+    return tab
+  }
+  const job = await open(baker)
+  await job.getByRole('link', { name: 'Applicants', exact: true }).click()
+  await job.getByRole('button', { name: 'Table', exact: true }).click()
+  await expect(exportsMenu(job)).toBeVisible()
+  const person = await open(candidate)
+  await page.goto('/dashboard/candidates?q=Ada')
+  await expect(page.getByRole('row', { name: 'Ada One' })).toBeVisible()
+  const address = page.url()
+
+  await switchTo(other, 'File Two')
+  const choose = (tab: Page, name: RegExp) => async () => {
+    await exportsMenu(tab).click()
+    await tab.getByRole('menuitem', { name }).click()
+  }
+  for (const tab of [page, job]) {
+    for (const name of [/^Applications/, /^Candidates/]) {
+      await expectNoFile(tab, choose(tab, name))
+      await expect(tab.getByRole('menu')).toHaveCount(0)
+      await expect(exportsMenu(tab)).toBeFocused()
+    }
+    await expect(tab.getByRole('row', { name: 'Ada One' })).toBeVisible()
+  }
+  const downloadData = () =>
+    person.getByRole('link', { name: 'Download data' }).click()
+  await expectNoFile(person, downloadData)
+  expect(person.url()).toBe(candidate)
+  await expect(person.getByRole('heading', { name: 'Ada One' })).toBeVisible()
+  expect(page.url()).toBe(address)
+
+  // The server refuses by itself, whatever is asked for.
+  const [one, two] = [await idOf('File One'), await idOf('File Two')]
+  const id = candidate.split('/').at(-1)!
+  for (const path of ['candidates', 'applications', `candidates/${id}`]) {
+    for (const organization of [one, crypto.randomUUID(), 'x', '']) {
+      const refused = await page.request.get(
+        `/api/export/${path}?organization=${organization}`,
+      )
+      expect(refused.status(), `${path} ${organization}`).toBe(409)
+      expect(await refused.text()).toBe(message)
+    }
+  }
+  expect(await exportsOf('File One', 'File Two')).toEqual([])
+
+  await switchTo(other, 'File One')
+  // With the keyboard.
+  const again = await save(page, async () => {
+    await exportsMenu(page).press('Enter')
+    await expect(page.getByRole('menuitem').first()).toBeFocused()
+    await page.keyboard.press('Enter')
+  })
+  expect(again.name).toMatch(/^applications-\d{4}-\d\d-\d\d\.csv$/)
+  expect(again.text).toContain('Ada One')
+  expect(again.text).not.toMatch(/Ben One|Zoe Two/)
+  expect((await save(person, downloadData)).name).toMatch(
+    /^candidate-[\d-]+\.zip$/,
+  )
+
+  await switchTo(other, 'File Two')
+  await page.goto('/dashboard/candidates')
+  await expect(page.getByRole('row', { name: 'Zoe Two' })).toBeVisible()
+  const second = await save(page, choose(page, /^Candidates/))
+  expect(second.text).toContain('Zoe Two')
+  expect(second.text).not.toContain('One')
+  for (const organization of ['', `?organization=${two}`]) {
+    const current = await page.request.get(
+      `/api/export/candidates${organization}`,
+    )
+    expect(await current.text()).toContain('Zoe Two')
+  }
+  expect(await exportsOf('File One', 'File Two')).toEqual([
+    { name: 'File One', type: 'csv_exported', filtered: true },
+    { name: 'File One', type: 'candidate_exported', filtered: null },
+    ...Array(3).fill({
+      name: 'File Two',
+      type: 'csv_exported',
+      filtered: false,
+    }),
+  ])
+
+  // Without a connection, it says so too.
+  await page.context().setOffline(true)
+  await choose(page, /^Candidates/)()
+  await expect(page.locator('[data-sonner-toast]')).toBeVisible()
+  await page.context().setOffline(false)
+
+  // This message comes before the one for the role.
+  await switchTo(other, 'File One')
+  await page.goto('/dashboard/candidates')
+  await switchTo(other, 'File Two')
+  await queryDatabase(
+    'open',
+    `update member set role = 'member' where organization_id = $1`,
+    [two],
+  )
+  await expectNoFile(page, choose(page, /^Candidates/))
+  const get = async (organization: string) =>
+    (await page.request.get(`/api/export/candidates${organization}`)).status()
+  expect(await get(`?organization=${one}`)).toBe(409)
+  expect(await get('')).toBe(403)
+  await queryDatabase('open', 'delete from member where organization_id = $1', [
+    one,
+  ])
+  await expectNoFile(page, choose(page, /^Candidates/))
+  expect(await get(`?organization=${one}`)).toBe(409)
+})
+
+test('the exports in the settings dialogs are refused above the dialog', async ({
+  page,
+}) => {
+  const other = await ownTwo(page, 'Dialog One', 'Dialog Two')
+  await createDraft(page, 'Archivist', 'Files')
+  await addCandidate(page, 'Rita Record')
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Reject' }).click()
+  await expect(page.getByText('Owner rejected Rita')).toBeVisible()
+
+  const organization = await page.context().newPage()
+  await organization.goto('/settings/organization', {
+    waitUntil: 'networkidle',
+  })
+  await button(organization, 'Delete organization').click()
+  const confirm = organization.getByLabel(/to confirm/)
+  await confirm.fill('Dialog')
+  await page.goto('/settings/privacy')
+  await page.getByLabel('Delete them automatically').check()
+  await button(page, 'Other').click()
+  await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+  await button(page, 'Save changes').click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toBeVisible()
+
+  await switchTo(other, 'Dialog Two')
+  // The smallest phone, where the message and the dialog are closest.
+  await page.setViewportSize({ width: 375, height: 667 })
+  for (const tab of [page, organization]) {
+    await expectNoFile(tab, () =>
+      tab.getByRole('link', { name: 'Export them as CSV' }).click(),
+    )
+    // Nothing covers it, once it has slid in from above the window. Behind a
+    // dialog nothing takes a click, so look at the order instead.
+    await expect
+      .poll(() =>
+        tab.getByText(message).evaluate((element) => {
+          document.body.style.pointerEvents = 'auto'
+          const { x, y, width, height } = element.getBoundingClientRect()
+          return element.contains(
+            document.elementFromPoint(x + width / 2, y + height / 2),
+          )
+        }),
+      )
+      .toBe(true)
+  }
+  await expect(dialog).toBeVisible()
+  await expect(confirm).toHaveValue('Dialog')
+  expect(await exportsOf('Dialog One', 'Dialog Two')).toEqual([])
+
+  await switchTo(other, 'Dialog One')
+  for (const tab of [page, organization]) {
+    const { text } = await save(tab, () =>
+      tab.getByRole('link', { name: 'Export them as CSV' }).click(),
+    )
+    expect(text).toContain('Rita Record')
+  }
+  await expect(dialog).toBeVisible()
 })
 
 test.describe('with billing on', () => {
