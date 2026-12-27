@@ -362,9 +362,16 @@ test('a second click after Resend does not hit another person', async ({
     uniqueEmail('cat'),
   ]
   await addInvitations(company, [ann, bob])
+  await page.clock.install()
   await page.goto('/settings/team')
   // Once React is ready.
   await expect(sendButton(page)).toBeEnabled()
+  // From here the page's time stands still, or a slow machine clicks too late.
+  await page.clock.pauseAt(Date.now() + 60_000)
+  async function waitFor(message: string) {
+    const text = page.getByText(message).first()
+    while (!(await text.isVisible())) await page.clock.runFor(20)
+  }
   const sent = countInvites(page)
   const opacity = (button: Locator) =>
     button.evaluate((node) => Number(getComputedStyle(node).opacity))
@@ -389,11 +396,11 @@ test('a second click after Resend does not hit another person', async ({
     place: { x: number; y: number },
     under: Locator,
   ) {
-    // Not expect, which looks again only after a while.
-    await page.getByText(message).first().waitFor()
+    await waitFor(message)
     await page.mouse.click(place.x, place.y)
     expect(await isAt(under, place)).toBe(true)
     await expect.poll(() => opacity(under)).toBeLessThan(1)
+    await page.clock.runFor(1000)
     await expect.poll(() => opacity(under)).toBe(1)
   }
 
@@ -410,9 +417,10 @@ test('a second click after Resend does not hit another person', async ({
   expect(sent).toEqual([ann])
 
   // Then the mouse works again. The keyboard does not have to wait.
+  await page.clock.runFor(5000)
   await expect(page.getByText('Invitation renewed')).toHaveCount(0)
   await page.mouse.click(place.x, place.y)
-  await page.getByText('Invitation renewed').waitFor()
+  await waitFor('Invitation renewed')
   await resendTo(page, cat).focus()
   await page.keyboard.press('Enter')
   await expect.poll(() => sent).toEqual([ann, ann, cat])
