@@ -7,7 +7,7 @@ import {
   GoogleButton,
   SubmitWithError,
   authLink,
-  goTo,
+  goOn,
   googleErrors,
 } from '#/components/auth-page.tsx'
 import { Field, unwrap, useForm } from '#/components/form.tsx'
@@ -49,13 +49,14 @@ function SignUp() {
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
   const terms = useRef<HTMLInputElement>(null)
+  const password = useRef<HTMLInputElement>(null)
   const { form, errors, setErrors, formError, clearErrors, pending } = useForm(
     config.mustAgreeToTerms ? cloudSignUpSchema : signUpSchema,
     async (data) => {
       const result = await unwrap(
         authClient.signUp.email({ ...data, callbackURL: next }),
       )
-      if (result?.token) goTo(next)
+      if (result?.token) await goOn(next, password.current)
       else setVerifying(data.email)
     },
   )
@@ -197,6 +198,7 @@ function SignUp() {
             error={errors.email}
           />
           <Field
+            ref={password}
             label="Password"
             name="password"
             type="password"
