@@ -332,7 +332,7 @@ test('one item in a menu is clearly marked', async ({ page }) => {
 
 test('the menu of a card shows long names in full', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await signUpWithCompany(page, 'Olga Owner', 'Long Names')
+  await signUpWithCompany(page, 'Olga Owner', 'Wordy Stages')
   const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
   const words = 'Interview with everyone who works in the kitchen every night'
   const word = 'Probearbeitstagvorstellungsgespraechsterminvereinbarungsrund'
