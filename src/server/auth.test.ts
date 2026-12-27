@@ -1,4 +1,4 @@
-import { eq, ne } from 'drizzle-orm'
+import { eq, ne, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { initialStages } from '#/lib/jobs.ts'
@@ -746,6 +746,92 @@ describe('invitations to a job', () => {
     await inviteTo(team, ivy.email, {}, team.owner.headers, { resend: true })
     await accept(ivy, invite.id)
     expect(await added()).toEqual([{ jobId, userId: ivy.id, role: 'can_hire' }])
+  })
+
+  it('are only sent again after expiring when there is no newer one', async () => {
+    const team = await createTeam('org-a')
+    const [a, b] = [await newJobIn(team), await newJobIn(team)]
+    const email = 'ivy@example.com'
+    const old = await inviteTo(team, email, { jobId: a, jobRole: 'can_hire' })
+    await getDb()
+      .update(invitation)
+      .set({ expiresAt: new Date(0) })
+      .where(eq(invitation.id, old.id))
+    const newer = await inviteTo(team, email, {
+      jobId: b,
+      jobRole: 'can_review',
+    })
+    const stored = () =>
+      getDb().select().from(invitation).orderBy(invitation.createdAt)
+    const before = await stored()
+    expect(before).toHaveLength(2)
+    sent.length = 0
+    // As Settings does it.
+    const sendAgain = () =>
+      inviteTo(
+        team,
+        email,
+        { jobId: a, jobRole: 'can_hire' },
+        team.owner.headers,
+        { resend: false },
+      )
+    await expect(sendAgain()).rejects.toMatchObject({
+      body: { code: 'USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION' },
+    })
+    expect(await stored()).toEqual(before)
+    expect(sent).toEqual([])
+
+    await api().cancelInvitation({
+      body: { invitationId: newer.id },
+      headers: team.owner.headers,
+    })
+    const again = await sendAgain()
+    expect(sent).toMatchObject([{ to: email }])
+    const ivy = await signUp('ivy')
+    await accept(ivy, again.id)
+    expect(await added()).toEqual([
+      { jobId: a, userId: ivy.id, role: 'can_hire' },
+    ])
+  })
+
+  it('say so when someone joined but could not be put on the job', async () => {
+    const team = await createTeam('org-a')
+    const jobId = await newJobIn(team)
+    const ivy = await signUp('ivy')
+    const invite = await inviteTo(team, ivy.email, {
+      jobId,
+      jobRole: 'can_hire',
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await getDb().execute(
+      sql`alter table job_member add constraint nobody_new check (role <> 'can_hire')`,
+    )
+    try {
+      await expect(accept(ivy, invite.id)).rejects.toMatchObject({
+        body: {
+          code: 'JOINED_WITHOUT_JOB',
+          message:
+            'You joined org-a, but could not be added to the job. Ask an owner or admin to add you.',
+        },
+      })
+      const logged = log.mock.calls.flat().join(' ')
+      expect(logged).toContain('[invitation] could not add to the job:')
+      expect(logged).toContain('nobody_new')
+      expect(logged).not.toMatch(/ivy|@/i)
+    } finally {
+      log.mockRestore()
+      await getDb().execute(
+        sql`alter table job_member drop constraint nobody_new`,
+      )
+    }
+    expect(await findMembership(ivy.id)).toMatchObject({
+      orgId: team.orgId,
+      role: 'member',
+    })
+    expect(await added()).toEqual([])
+    await expect(accept(ivy, invite.id)).rejects.toMatchObject({
+      statusCode: 400,
+    })
   })
 
   it('still work without the job when it was deleted', async () => {

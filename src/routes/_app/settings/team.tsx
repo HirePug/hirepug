@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, CopyButton, useAction } from '#/components/actions.tsx'
 import {
@@ -247,6 +247,8 @@ function MembersSection() {
 function InvitationsSection() {
   const { data: team } = useSuspenseQuery(teamQuery)
   const run = useAction(teamQuery.queryKey)
+  /** The invitation that replaced an expired one. Its new row takes the focus. */
+  const renewed = useRef<string>(undefined)
   if (team.invitations.length === 0) return null
 
   const revoke = (invitationId: string) =>
@@ -287,7 +289,7 @@ function InvitationsSection() {
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="text-right whitespace-normal">
+                <TableCell className="text-right whitespace-normal xl:whitespace-nowrap">
                   {!expired && (
                     <CopyButton
                       text={url}
@@ -297,24 +299,35 @@ function InvitationsSection() {
                     />
                   )}
                   <Button
+                    ref={(button) => {
+                      if (!button || renewed.current !== id) return
+                      renewed.current = undefined
+                      button.focus()
+                    }}
                     variant="ghost"
                     size="sm"
                     aria-label={`Resend invitation to ${email}`}
                     onClick={() =>
                       run(
                         async () => {
-                          await unwrap(
+                          const sent = await unwrap(
                             authClient.organization.inviteMember({
                               organizationId: team.orgId,
                               email,
                               role: role as Role,
-                              resend: true,
+                              // Better Auth only extends invitations that still work.
+                              // Without this it refuses when there is one.
+                              resend: !expired,
                               ...(jobId && jobRole && { jobId, jobRole }),
                             }),
+                            {
+                              USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: `${email} also has a newer invitation. Resend that one, or revoke it first.`,
+                            },
                           )
-                          // Better Auth only extends invitations that still work,
-                          // so there is a new one. Last, or a failure loses both.
-                          if (expired) await revoke(id)
+                          if (!expired) return
+                          // Last, or a failure loses both.
+                          await revoke(id)
+                          renewed.current = sent?.id
                         },
                         team.emailIsSetUp
                           ? `Invitation sent to ${email}`

@@ -169,6 +169,21 @@ async function inviteFromDialog(page: Page, email: string, role?: string) {
   await expect(invitedRow(page, email)).toBeVisible()
 }
 
+const resendButton = (page: Page, email: string) =>
+  page.getByRole('button', { name: `Resend invitation to ${email}` })
+
+/** Whether each role in the dialog is below the name or address. */
+const rolesAreBelow = (page: Page) =>
+  teamDialog(page)
+    .getByRole('listitem')
+    .evaluateAll((rows) =>
+      rows.map(
+        ({ children: [who, role] }) =>
+          role!.getBoundingClientRect().top >=
+          who!.getBoundingClientRect().bottom,
+      ),
+    )
+
 /** The link of a pending invitation, on the open team page. */
 async function copiedLink(page: Page, email: string) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -596,7 +611,12 @@ test('someone new is invited straight into a job', async ({
   await dialog.getByRole('button', { name: 'Invite someone new' }).click()
   const email = uniqueEmail('ivy')
   await inviteFromDialog(page, email)
-  await expect(page.getByText('Invitation created')).toBeVisible()
+  await expect(
+    page.getByText(
+      'Invitation created. Copy the link in Settings, Team and share it yourself.',
+      { exact: true },
+    ),
+  ).toBeVisible()
   await expect(dialog.getByLabel('Email')).toHaveValue('')
   await expect(dialog.getByLabel('Email')).toBeFocused()
   await expect(invitedRow(page, email)).toContainText('Can review')
@@ -671,13 +691,14 @@ test('an invitation that is sent again keeps its job', async ({
   const row = page.getByRole('row').filter({ hasText: expired })
   await expect(row).toContainText('Expired')
   for (const email of [pending, expired]) {
-    await page
-      .getByRole('button', { name: `Resend invitation to ${email}` })
-      .click()
+    const resend = resendButton(page, email)
+    await resend.focus()
+    await page.keyboard.press('Enter')
     await expect(page.getByText('Invitation renewed').first()).toBeVisible()
     await expect(
       page.getByRole('button', { name: `Copy link for ${email}` }),
     ).toBeVisible()
+    await expect(resend).toBeFocused()
   }
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('Can create on Cook')
@@ -690,6 +711,128 @@ test('an invitation that is sent again keeps its job', async ({
   await teamButton(page).click()
   await expect(rowOf(page, 'Penny Pending')).toContainText('Can hire')
   await expect(rowOf(page, 'Ed Expired')).toContainText('Can create')
+})
+
+test('an expired invitation is not sent again beside a newer one', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Two Jobs')
+  // 70 letters.
+  const email = uniqueEmail('ivy').replace('@', `${'w'.repeat(46)}@`)
+  for (const [title, role] of [
+    ['Cook', 'can_hire'],
+    ['Waiter', 'can_review'],
+  ] as const) {
+    await createDraft(page, title, 'Food')
+    await teamButton(page).click()
+    await teamDialog(page)
+      .getByRole('button', { name: 'Invite someone new' })
+      .click()
+    await inviteFromDialog(page, email, role)
+    if (title === 'Cook') {
+      await queryDatabase(
+        'open',
+        `update invitation set expires_at = now() - interval '1 day' where email = $1`,
+        [email],
+      )
+    }
+  }
+  await page.goto('/settings/team')
+  const old = page.getByRole('row').filter({ hasText: 'Can hire on Cook' })
+  const newer = page
+    .getByRole('row')
+    .filter({ hasText: 'Can review on Waiter' })
+  await expect(newer).not.toContainText('Expired')
+  const resend = old.getByRole('button', { name: 'Resend' })
+  await resend.focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByText(
+      `${email} also has a newer invitation. Resend that one, or revoke it first.`,
+    ),
+  ).toBeVisible()
+  await expect(page.getByText(/^Invitation (renewed|sent)/)).toHaveCount(0)
+  await expect(old).toContainText('Expired')
+  await expect(newer).toBeVisible()
+  await expect(resend).toBeFocused()
+
+  // The buttons share a line where there is room for it.
+  const table = page.getByRole('table', { name: 'Pending invitations' })
+  for (const width of [1280, 1380, 1600]) {
+    await page.setViewportSize({ width, height: 800 })
+    const tops = await newer
+      .getByRole('button')
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top))
+    expect(tops, `${width}px`).toHaveLength(3)
+    expect(new Set(tops).size, `${width}px`).toBe(1)
+    expect(
+      await table.evaluate(
+        ({ parentElement: box }) => box!.scrollWidth - box!.clientWidth,
+      ),
+      `${width}px`,
+    ).toBe(0)
+  }
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 })
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+      `${width}px`,
+    ).toBe(0)
+  }
+})
+
+test('someone who joined but could not be put on the job is told so', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Half Way')
+  await createDraft(page, 'Cook', 'Food')
+  const jobId = page.url().split('/')[5]!
+  await teamButton(page).click()
+  await teamDialog(page)
+    .getByRole('button', { name: 'Invite someone new' })
+    .click()
+  const email = uniqueEmail('ivy')
+  await inviteFromDialog(page, email)
+  await page.goto('/settings/team')
+  const link = await copiedLink(page, email)
+  const ivy = await newVisitor(browser, new URL(link).origin)
+  await ivy.goto(link)
+  await ivy.getByRole('link', { name: 'Create an account' }).click()
+  await fillSignUp(ivy, 'Ivy New')
+  const accept = ivy.getByRole('button', { name: 'Accept invitation' })
+  await expect(accept).toBeVisible()
+  // Makes the database refuse new people on this job only.
+  await queryDatabase(
+    'open',
+    `alter table job_member add constraint half_way check (job_id <> '${jobId}') not valid`,
+    [],
+  )
+  try {
+    await accept.click()
+    await expect(
+      ivy.getByText(
+        'You joined Half Way, but could not be added to the job. Ask an owner or admin to add you.',
+      ),
+    ).toBeVisible()
+  } finally {
+    await queryDatabase(
+      'open',
+      'alter table job_member drop constraint half_way',
+      [],
+    )
+  }
+  await expect(accept).toHaveCount(0)
+  const home = ivy.getByRole('link', { name: 'Go to Home' })
+  await expect(home).toBeFocused()
+  await ivy.keyboard.press('Enter')
+  await expect(ivy.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await expect(ivy.getByText('Half Way')).toBeVisible()
 })
 
 test('inviting works with the keyboard and on a phone, and says what is wrong', async ({
@@ -769,7 +912,22 @@ test('inviting works with the keyboard and on a phone, and says what is wrong', 
       ),
     )
   expect(await sideways()).toEqual([0, 0])
-  await dialog.getByRole('link', { name: 'Manage invitations' }).click()
+  // Short addresses, with a short role and a longer one.
+  await inviteFromDialog(page, 'al@x.com', 'can_hire')
+  await inviteFromDialog(page, 'bo@x.com')
+  // The lead, and the three who are invited.
+  expect(await rolesAreBelow(page)).toEqual([true, true, true, true])
+  expect(await sideways()).toEqual([0, 0])
+
+  await email.fill(long)
+  await page.keyboard.press('Enter')
+  await dialog
+    .getByRole('alert')
+    .getByRole('link', { name: 'Settings, Team' })
+    .focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL('/settings/team')
+  await expect(dialog).toHaveCount(0)
   await expect(
     page.getByRole('cell', { name: long, exact: true }),
   ).toBeVisible()

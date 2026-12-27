@@ -171,7 +171,9 @@ function Team({
       )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success(
-        emailIsSetUp ? `Invitation sent to ${email}` : 'Invitation created',
+        emailIsSetUp
+          ? `Invitation sent to ${email}`
+          : 'Invitation created. Copy the link in Settings, Team and share it yourself.',
       )
     } catch (cause) {
       // They may have joined, or the viewer may not invite any more.
@@ -275,7 +277,7 @@ function Team({
               key={person.id}
               className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
             >
-              <div className="flex min-w-0 flex-[1_1_200px] items-center gap-3">
+              <div className="flex min-w-0 flex-[1_1_100%] items-center gap-3 sm:flex-[1_1_200px]">
                 <Initials name={person.name} />
                 <div className="min-w-0">
                   <div className="font-semibold wrap-anywhere">
@@ -341,7 +343,7 @@ function Team({
                 key={id}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
               >
-                <div className="min-w-0 flex-[1_1_200px] wrap-anywhere">
+                <div className="min-w-0 flex-[1_1_100%] wrap-anywhere sm:flex-[1_1_200px]">
                   {email}{' '}
                   {expired && <Badge variant="secondary">Expired</Badge>}
                 </div>
@@ -469,6 +471,7 @@ function InvitePerson({
       ref.current?.reset()
     },
   )
+  const [before, after] = (formError ?? '').split('Settings, Team')
   return (
     <>
       <form
@@ -493,7 +496,18 @@ function InvitePerson({
           Send invitation
         </SubmitButton>
       </form>
-      <FormError>{formError}</FormError>
+      <FormError>
+        {before}
+        {after && (
+          <Link
+            to="/settings/team"
+            className="text-link underline underline-offset-2"
+          >
+            Settings, Team
+          </Link>
+        )}
+        {after}
+      </FormError>
     </>
   )
 }
