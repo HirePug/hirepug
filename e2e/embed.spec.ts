@@ -1,56 +1,23 @@
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import type { FrameLocator, Page } from '@playwright/test'
 import {
   addTeammate,
   chooseDepartment,
   closeJob,
   createDraft,
   expect,
+  expectToFit,
   newVisitor,
   publishDraft,
   publishJob,
+  queryDatabase,
+  script,
   shareDialog,
   signUpVerified,
   signUpWithCompany,
   test,
   uniqueEmail,
+  website,
+  widget,
 } from './fixtures.ts'
-
-/** Serves one page of a company's own website, on another origin. */
-async function website(body: string) {
-  const server = createServer((_, response) => {
-    response.setHeader('Content-Type', 'text/html; charset=utf-8')
-    response.end(
-      `<!doctype html><title>Company website</title><body>${body}</body>`,
-    )
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  return {
-    url: `http://127.0.0.1:${port}/`,
-    [Symbol.dispose]: () => void server.close(),
-  }
-}
-
-const widget = (page: Page) => page.frameLocator('iframe[title="Open jobs"]')
-
-/** The iframe is exactly as tall as its content, so nothing scrolls inside. */
-async function expectToFit(frame: FrameLocator) {
-  await expect
-    .poll(() =>
-      frame.locator('[data-embed]').evaluate((element) => ({
-        // The last pixel may be rounded up.
-        fits:
-          Math.abs(element.getBoundingClientRect().height - innerHeight) < 2,
-        scrolls: document.documentElement.scrollHeight > innerHeight,
-      })),
-    )
-    .toEqual({ fits: true, scrolls: false })
-}
-
-const script = (baseURL: string | undefined, attributes: string) =>
-  `<script src="${baseURL}/embed.js?v=1" ${attributes} async></script>`
 
 test('a company website shows jobs and takes applications', async ({
   page,
@@ -289,6 +256,72 @@ test('the options choose the place, the jobs, the theme and the tab', async ({
   await expect(frame.getByLabel('Department')).toHaveValue('Service')
   await frame.getByLabel('Department').selectOption('')
   await expect(frame.getByRole('link', { name: /Cook/ })).toBeVisible()
+})
+
+test('a title of one long word can be read in full on a narrow screen', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Long Words')
+  const title =
+    'Rindfleischetikettierungsueberwachungsaufgabenuebertragungsgesetzhelf'
+  expect(title).toHaveLength(69)
+  const job = new URL(await publishJob(page, title)).pathname
+  const visitor = await newVisitor(browser, baseURL)
+  for (const [width, path, search] of [
+    [355, job.replace('/jobs/', '/embed/'), 'theme=dark'],
+    [375, job, ''],
+  ] as const) {
+    await visitor.setViewportSize({ width, height: 800 })
+    for (const address of [
+      `${path.slice(0, path.lastIndexOf('/'))}?${search}`,
+      `${path}?${search}&applied=true`,
+    ]) {
+      await visitor.goto(address)
+      const text = visitor.getByText(title)
+      await expect(text).toBeVisible()
+      const box = (await text.boundingBox())!
+      expect(box.x + box.width, address).toBeLessThanOrEqual(width)
+      expect(
+        await visitor.evaluate(() => document.documentElement.scrollWidth),
+        address,
+      ).toBe(width)
+    }
+  }
+})
+
+test('the focus ring can be seen with any brand colour', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Ring Finders')
+  const job = new URL(await publishJob(page, 'Jeweller')).pathname
+  const widgetJob = `${job.replace('/jobs/', '/embed/')}?theme=dark`
+  const visitor = await newVisitor(browser, baseURL)
+  for (const [brand, address, ring] of [
+    ['#fed294', job, 'rgb(34, 34, 34)'],
+    ['#14213d', job, 'rgb(20, 33, 61)'],
+    ['#14213d', widgetJob, 'rgb(242, 244, 246)'],
+    ['#fed294', widgetJob, 'rgb(254, 210, 148)'],
+  ] as const) {
+    await queryDatabase(
+      'open',
+      'update organization set brand_color = $1 where slug = $2',
+      [brand, 'ring-finders'],
+    )
+    await visitor.goto(address)
+    for (const control of [
+      visitor.getByLabel('Full name'),
+      visitor.getByRole('button', { name: 'Send application' }),
+    ]) {
+      await expect(control).toBeEnabled()
+      await control.focus()
+      await expect(control).toHaveCSS('outline-style', 'solid')
+      await expect(control).toHaveCSS('outline-color', ring)
+    }
+  }
 })
 
 test('a member shares the widget code from the dialog after publishing', async ({

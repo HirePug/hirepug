@@ -4,7 +4,7 @@ import { ApplicationForm } from '#/components/application-form.tsx'
 import { ApplyLater } from '#/components/apply-later.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { textOn } from '#/lib/careers.ts'
+import { ringOn, textOn } from '#/lib/careers.ts'
 import type { Filters } from '#/lib/careers.ts'
 import type { PublicJob } from '#/lib/functions/careers.ts'
 import { jobFacts } from '#/lib/job-facts.ts'
@@ -31,7 +31,8 @@ export const brandStyle = (color: string | null, dark = false) =>
     ...(color && {
       '--primary': color,
       '--primary-foreground': textOn(color),
-      '--ring': color,
+      // The widget cannot know the website's own background: see .dark.
+      '--ring': ringOn(dark ? '#1e2329' : '#ffffff', color),
       // Behind the text of a button under the mouse.
       '--link': color,
     }),
@@ -55,7 +56,7 @@ export function CareersLayout({
         <Link
           to="/jobs/$orgSlug"
           params={{ orgSlug: organization.slug }}
-          className="inline-flex min-h-11 items-center gap-3 text-xl font-bold break-words"
+          className="inline-flex min-h-11 items-center gap-3 text-xl font-bold wrap-anywhere"
         >
           {organization.logoUrl ? (
             <img
@@ -195,7 +196,7 @@ export function JobList({
                 children: (
                   <>
                     <span className="grid min-w-0 gap-0.5">
-                      <span className="text-[17px] font-semibold break-words">
+                      <span className="text-[17px] font-semibold wrap-anywhere">
                         {job.title}
                       </span>
                       <span className="text-sm wrap-anywhere text-muted-foreground">
@@ -251,7 +252,7 @@ export function JobList({
 
 /** A job's description with the application form. */
 export function JobPage({
-  page: { job, organization, questions, openedAt, canEmailLink },
+  page: { url, job, organization, questions, openedAt, canEmailLink },
   source,
   onApplied,
 }: {
@@ -286,7 +287,11 @@ export function JobPage({
           )}
         </p>
         {canEmailLink ? (
-          <ApplyLater jobId={job.id} openedAt={openedAt}>
+          <ApplyLater
+            jobId={job.id}
+            openedAt={openedAt}
+            pageUrl={source === 'embed' ? url : undefined}
+          >
             {apply}
           </ApplyLater>
         ) : (
@@ -337,7 +342,7 @@ export function ThankYou({
       <h1 ref={focus} tabIndex={-1} className={`${titleClass} outline-none`}>
         Thank you for applying
       </h1>
-      <p className="text-[17px] leading-normal break-words">
+      <p className="text-[17px] leading-normal wrap-anywhere">
         {organization.name} has received your application for {job.title}. The
         team will contact you about the next steps.
       </p>

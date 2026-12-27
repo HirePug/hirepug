@@ -1,6 +1,14 @@
 import { randomInt } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test as base, expect } from '@playwright/test'
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type {
+  Browser,
+  BrowserContext,
+  FrameLocator,
+  Locator,
+  Page,
+} from '@playwright/test'
 import { Client } from 'pg'
 import { databaseUrl } from '../test/database.ts'
 
@@ -480,3 +488,40 @@ export async function drag(page: Page, from: Locator, to: Locator) {
   await page.mouse.move(end.x + end.width / 2, end.y + 100, { steps: 10 })
   await page.mouse.up()
 }
+
+/** Serves one page of a company's own website, on another origin. */
+export async function website(body: string) {
+  const server = createServer((_, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
+    response.end(
+      `<!doctype html><title>Company website</title><body>${body}</body>`,
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    [Symbol.dispose]: () => void server.close(),
+  }
+}
+
+export const widget = (page: Page) =>
+  page.frameLocator('iframe[title="Open jobs"]')
+
+/** The iframe is exactly as tall as its content, so nothing scrolls inside. */
+export async function expectToFit(frame: FrameLocator) {
+  await expect
+    .poll(() =>
+      frame.locator('[data-embed]').evaluate((element) => ({
+        // The last pixel may be rounded up.
+        fits:
+          Math.abs(element.getBoundingClientRect().height - innerHeight) < 2,
+        scrolls: document.documentElement.scrollHeight > innerHeight,
+      })),
+    )
+    .toEqual({ fits: true, scrolls: false })
+}
+
+/** The code that puts the widget on a website. */
+export const script = (baseURL: string | undefined, attributes: string) =>
+  `<script src="${baseURL}/embed.js?v=1" ${attributes} async></script>`

@@ -12,6 +12,7 @@ import {
   applicationSchema,
   jobLinkSchema,
 } from '#/lib/application.ts'
+import { linkNotSent } from '#/lib/careers.ts'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import {
@@ -257,11 +258,9 @@ export const emailJobLink = createServerFn({ method: 'POST' })
     }
     const { email } = form.data
 
-    const failed =
-      'We could not send the email. Try again later, or copy the address of this page.'
     if (!deliversEmail()) {
       setResponseStatus(409)
-      throw new Error(failed)
+      throw new Error(linkNotSent)
     }
     const refused = await refuseJobLink(requestIp(), email)
     if (refused) {
@@ -272,5 +271,6 @@ export const emailJobLink = createServerFn({ method: 'POST' })
           : 'Too many requests from your network. Try again in ten minutes.',
       )
     }
-    if (!(await sendJobLink(organization, job, email))) throw new Error(failed)
+    if (!(await sendJobLink(organization, job, email)))
+      throw new Error(linkNotSent)
   })
