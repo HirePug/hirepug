@@ -58,6 +58,15 @@ async function choosePlan(page: Page, plan: string, yearly = false) {
   ).toBeVisible()
 }
 
+/** A payment that HirePug hears of while the page stays as it is. */
+async function payElsewhere(page: Page) {
+  const paid = await page.request.get(
+    '/api/billing/fake-checkout?product=prod_e2e_growth_monthly',
+    { maxRedirects: 0 },
+  )
+  expect(paid.status()).toBe(303)
+}
+
 test.describe('with billing on', () => {
   test.use({ baseURL: 'http://localhost:3105' })
 
@@ -131,6 +140,85 @@ test.describe('with billing on', () => {
     ])
   })
 
+  test('the bar at the top follows a payment that arrives after the checkout', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Bar Co')
+    const looked = () =>
+      page.waitForResponse((response) => response.url().includes('/_serverFn/'))
+    const trial = page.getByText('14 days left in your trial.')
+    const thanks = page.getByText('Thank you. Your plan appears here')
+    await page.goto('/settings/billing?checkout=done')
+    // Looks for the payment, and there is none yet.
+    await looked()
+    await looked()
+    await expect(thanks).toBeVisible()
+    await expect(trial).toBeVisible()
+
+    await payElsewhere(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(trial).toHaveCount(0)
+    await expect(thanks).toHaveCount(0)
+
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+      'Settings',
+    )
+    await expect(trial).toHaveCount(0)
+  })
+
+  test('the bar at the top says when the open page becomes read-only, and when it no longer is', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Late Co')
+    await page.goto('/settings/billing?checkout=done')
+    await expect(page.getByText('14 days left in your trial.')).toBeVisible()
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = ${organizationOf}`,
+      ['late-co'],
+    )
+    const readOnly = page.getByText(
+      'This account is read-only until a plan is chosen.',
+    )
+    await expect(readOnly).toBeVisible()
+
+    await payElsewhere(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(readOnly).toHaveCount(0)
+  })
+
+  test('the plan appears even when the bar at the top cannot be reloaded', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Stuck Co')
+    await page.goto('/settings/billing?checkout=done')
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    // Only the Billing page's own request gets an answer.
+    let refused = 0
+    await page.route('**/_serverFn/**', async (route) => {
+      const response = await route.fetch()
+      if ((await response.text()).includes('openJobLimit')) {
+        return route.fulfill({ response })
+      }
+      refused++
+      return route.abort()
+    })
+
+    await payElsewhere(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    // The first try and three more.
+    await expect.poll(() => refused, { timeout: 15_000 }).toBe(4)
+    await expect(page.getByText('14 days left in your trial.')).toBeVisible()
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
   test('of two paid checkouts the last one stays, and owners are told', async ({
     page,
     context,
@@ -178,7 +266,7 @@ test.describe('with billing on', () => {
     await page.clock.runFor(4000)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(message).toContainText(
-      /We canceled Starter, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The canceled plan is not refunded automatically\./,
+      /We canceled Starter, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The plan we canceled is not refunded automatically\./,
     )
 
     // Two minutes after the checkout, the page stops asking.
@@ -229,7 +317,7 @@ test.describe('with billing on', () => {
       .filter({ hasText: 'You paid for more than one plan.' })
     const keepsRunning = 'Your current plan keeps running.'
     await expect(message).toHaveText(
-      /^You paid for more than one plan\. We canceled Growth, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The canceled plan is not refunded automatically\. Our Terms of Service say how much you can get back\. To ask for it, email mohit@hirepug\.com\.$/,
+      /^You paid for more than one plan\. We canceled Growth, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The plan we canceled is not refunded automatically\. Our Terms of Service say how much you can get back\. To ask for it, email mohit@hirepug\.com\.$/,
     )
     await expect(
       message.getByRole('link', { name: 'mohit@hirepug.com' }),
