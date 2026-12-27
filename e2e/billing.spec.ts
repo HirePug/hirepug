@@ -58,6 +58,31 @@ async function choosePlan(page: Page, plan: string, yearly = false) {
   ).toBeVisible()
 }
 
+// The bar at the top is a status too, and comes first.
+const planMessage = (page: Page) => page.getByRole('status').last()
+
+const thankYou = 'Thank you. Your plan is active.'
+const waitingLine =
+  'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'
+
+const choosePlanButtons = (page: Page) =>
+  page.getByRole('button', { name: /^Choose / })
+
+async function expectWaiting(page: Page) {
+  await expect(planMessage(page)).toHaveText(waitingLine)
+  await expect(choosePlanButtons(page)).toHaveCount(4)
+  for (const button of await choosePlanButtons(page).all()) {
+    await expect(button).toBeDisabled()
+  }
+}
+
+async function expectNoSidewaysScroll(page: Page) {
+  await page.setViewportSize({ width: 375, height: 800 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+}
+
 /** A payment that HirePug hears of while the page stays as it is. */
 async function payElsewhere(page: Page) {
   const paid = await page.request.get(
@@ -140,6 +165,171 @@ test.describe('with billing on', () => {
     ])
   })
 
+  test('while a payment is awaited no other plan can be chosen, and its arrival is said', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Wait Co')
+    await page.goto('/settings/billing?checkout=done')
+    await expectWaiting(page)
+    await expectNoSidewaysScroll(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    // Prices can be compared.
+    await chooseHowToPay(page, 'Yearly')
+
+    // Neither link to this page ends the wait.
+    const region = await planMessage(page).elementHandle()
+    for (const name of ['Choose a plan', 'Billing']) {
+      await page.getByRole('link', { name, exact: true }).click()
+      await page.waitForResponse((response) =>
+        response.url().includes('/_serverFn/'),
+      )
+      await expect(page).toHaveURL(/\/settings\/billing\?checkout=done$/)
+      await expectWaiting(page)
+    }
+
+    await payElsewhere(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(planMessage(page)).toHaveText(thankYou)
+    // Screen readers only announce what changes in an element they know.
+    expect(await region.evaluate((element) => element.textContent)).toBe(
+      thankYou,
+    )
+    expect(await region.evaluate((element) => element.isConnected)).toBe(true)
+    await expect(page.getByRole('link', { name: 'Choose a plan' })).toHaveCount(
+      0,
+    )
+    await expect(
+      page.getByRole('button', { name: 'Choose Starter' }),
+    ).toBeEnabled()
+    await expectNoSidewaysScroll(page)
+
+    // Seen at once by those who come back later, but only for an active plan.
+    await page.reload()
+    await expect(planMessage(page)).toHaveText(thankYou)
+    for (const status of ['past_due', 'canceled']) {
+      await queryDatabase(
+        'billing',
+        `update subscription set status = $2 where organization_id = ${organizationOf}`,
+        ['wait-co', status],
+      )
+      await page.reload()
+      await expect(
+        page.getByText(
+          status === 'canceled' ? 'Canceled, works until' : 'Payment failed.',
+        ),
+      ).toBeVisible()
+      await expect(page.getByText(thankYou)).toHaveCount(0)
+    }
+  })
+
+  test('the status asks to choose a plan once the paid plan ends, not while its payment is awaited', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Ending Co')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = ${organizationOf}`,
+      ['ending-co'],
+    )
+    const asks = page.getByText('Choose a plan to make changes')
+    await page.goto('/settings/billing?checkout=done')
+    await expectWaiting(page)
+    await expect(
+      page.getByText('Read-only. Nothing has been deleted.'),
+    ).toBeVisible()
+    await expect(asks).toHaveCount(0)
+
+    await payElsewhere(page)
+    await expect(planMessage(page)).toHaveText(thankYou)
+
+    // The page still looks for payments, and finds that the plan has ended.
+    await queryDatabase(
+      'billing',
+      `update subscription set status = 'canceled', current_period_end = now()
+       where organization_id = ${organizationOf}`,
+      ['ending-co'],
+    )
+    await expect(asks).toBeVisible()
+    await expect(planMessage(page)).toBeEmpty()
+    await expect(
+      page.getByRole('button', { name: 'Choose Growth' }),
+    ).toBeEnabled()
+  })
+
+  test('two minutes without a payment, and plans can be chosen again', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Unpaid Co')
+    const growth = page.getByRole('button', { name: 'Choose Growth' })
+
+    await page.clock.install()
+    await page.goto('/settings/billing?checkout=done')
+    await chooseHowToPay(page, 'Yearly')
+    await page.clock.runFor(90_000)
+    await expectWaiting(page)
+    await page.clock.runFor(30_000)
+    await expect(growth).toBeEnabled()
+    await expect(planMessage(page)).toHaveText(waitingLine)
+    // Choosing starts a checkout, and the browser stays on this page.
+    await page.route('**/api/billing/fake-checkout*', (route) =>
+      route.fulfill({ status: 204 }),
+    )
+    const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+    await growth.click()
+    await checkout
+
+    // A payment that comes this late still counts.
+    await payElsewhere(page)
+    await page.clock.runFor(4000)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(planMessage(page)).toHaveText(thankYou)
+  })
+
+  test('Back from the checkout without paying, a plan can be chosen', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Back Co')
+    const growth = page.getByRole('button', { name: 'Choose Growth' })
+    let leaves = false
+    await page.route('**/api/billing/fake-checkout*', (route) =>
+      leaves
+        ? route.fulfill({ contentType: 'text/html', body: 'At the checkout' })
+        : // The browser stays on the page.
+          route.fulfill({ status: 204 }),
+    )
+    await page.goto('/settings/billing')
+    await expect(planMessage(page)).toBeEmpty()
+    await chooseHowToPay(page, 'Yearly')
+    const left = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+    await growth.click()
+    await left
+    await expect(growth).toBeDisabled()
+
+    // Browsers that keep the page in memory restore it like this.
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new PageTransitionEvent('pageshow', { persisted: true }),
+      ),
+    )
+    await expect(growth).toBeEnabled()
+
+    leaves = true
+    await growth.click()
+    await expect(page.getByText('At the checkout')).toBeVisible()
+    await page.goBack()
+    await expect(growth).toBeEnabled()
+    await expect(planMessage(page)).toBeEmpty()
+
+    // Also to a page that waited for an earlier checkout.
+    await page.goto('/settings/billing?checkout=done')
+    await expectWaiting(page)
+    await page.goto('/dashboard')
+    await page.goBack()
+    await expect(planMessage(page)).toHaveText(waitingLine)
+    await expect(growth).toBeEnabled()
+  })
+
   test('the bar at the top follows a payment that arrives after the checkout', async ({
     page,
   }) => {
@@ -159,6 +349,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(trial).toHaveCount(0)
     await expect(thanks).toHaveCount(0)
+    await expect(planMessage(page)).toHaveText(thankYou)
 
     await page.getByRole('link', { name: 'Home', exact: true }).click()
     await expect(page).toHaveURL(/\/dashboard$/)
@@ -229,7 +420,9 @@ test.describe('with billing on', () => {
     const checkouts = '**/api/billing/fake-checkout*'
     await page.route(checkouts, (route) => {
       opened = route.request().url()
-      return route.abort()
+      // The browser stays on the page. Blocked, it would still be on its way to
+      // an error page when the test goes on.
+      return route.fulfill({ status: 204 })
     })
     const openCheckout = async (plan: string) => {
       opened = ''
@@ -317,7 +510,7 @@ test.describe('with billing on', () => {
       .filter({ hasText: 'You paid for more than one plan.' })
     const keepsRunning = 'Your current plan keeps running.'
     await expect(message).toHaveText(
-      /^You paid for more than one plan\. We canceled Growth, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The plan we canceled is not refunded automatically\. Our Terms of Service say how much you can get back\. To ask for it, email mohit@hirepug\.com\.$/,
+      /^Thank you\. Your plan is active\.You paid for more than one plan\. We canceled Growth, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The plan we canceled is not refunded automatically\. Our Terms of Service say how much you can get back\. To ask for it, email mohit@hirepug\.com\.$/,
     )
     await expect(
       message.getByRole('link', { name: 'mohit@hirepug.com' }),
