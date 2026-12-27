@@ -20,6 +20,7 @@ import {
   closingDateInPast,
   closingMoment,
   jobActions,
+  sampleRefused,
 } from '#/lib/jobs.ts'
 import type {
   JobAction,
@@ -181,7 +182,40 @@ async function addLead(tx: Tx, { orgId, userId }: Viewer, jobId: string) {
     .values({ organizationId: orgId, jobId, userId, role: 'lead' })
 }
 
-/** Creates a draft with a copy of the organization's default stages. */
+/** Adds a draft with a copy of the organization's default stages. */
+export async function insertJob(
+  tx: Tx,
+  viewer: Viewer,
+  values: Omit<typeof job.$inferInsert, 'organizationId' | 'createdBy'>,
+) {
+  const [row] = await tx
+    .insert(job)
+    .values({
+      ...values,
+      organizationId: viewer.orgId,
+      createdBy: viewer.userId,
+    })
+    .returning({ id: job.id })
+  const jobId = row!.id
+  await addLead(tx, viewer, jobId)
+  const [defaultsOf] = await tx
+    .select({ stages: organization.defaultStages })
+    .from(organization)
+    .where(eq(organization.id, viewer.orgId))
+  const stages = await tx
+    .insert(stage)
+    .values(
+      defaultsOf!.stages.map((defaults, position) => ({
+        ...defaults,
+        position,
+        jobId,
+        organizationId: viewer.orgId,
+      })),
+    )
+    .returning({ id: stage.id, name: stage.name, kind: stage.kind })
+  return { jobId, stages }
+}
+
 export async function createJob(viewer: Viewer, input: JobInput) {
   const columns = toColumns(input)
   if (!canCloseAt(columns.closesAt, null)) throw new Error(closingDateInPast)
@@ -192,29 +226,7 @@ export async function createJob(viewer: Viewer, input: JobInput) {
     if (columns.locationId) {
       await lockLocationForUse(tx, viewer.orgId, columns.locationId)
     }
-    const [row] = await tx
-      .insert(job)
-      .values({
-        ...columns,
-        organizationId: viewer.orgId,
-        createdBy: viewer.userId,
-      })
-      .returning({ id: job.id })
-    const jobId = row!.id
-    await addLead(tx, viewer, jobId)
-    const [defaultsOf] = await tx
-      .select({ stages: organization.defaultStages })
-      .from(organization)
-      .where(eq(organization.id, viewer.orgId))
-    await tx.insert(stage).values(
-      defaultsOf!.stages.map((defaults, position) => ({
-        ...defaults,
-        position,
-        jobId,
-        organizationId: viewer.orgId,
-      })),
-    )
-    return jobId
+    return (await insertJob(tx, viewer, columns)).jobId
   })
 }
 
@@ -285,6 +297,7 @@ export function duplicateJob(viewer: Viewer, jobId: string) {
         publishedAt: null,
         closesAt: null,
         closesAtTimeZone: null,
+        isSample: false,
         createdBy: viewer.userId,
       })
       .returning({ id: job.id })
@@ -346,6 +359,7 @@ export function changeJobStatus(
       await tx.update(job).set({ status: 'draft' }).where(eq(job.id, jobId))
       return false
     }
+    if (current.isSample) throw new Error(sampleRefused)
     const closingDatePassed =
       current.closesAt !== null && current.closesAt <= new Date()
     if (action === 'publish' && closingDatePassed) {

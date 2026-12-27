@@ -10,6 +10,7 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
+  withoutSample,
 } from './fixtures.ts'
 
 const message =
@@ -32,6 +33,7 @@ async function switchTo(page: Page, company: string) {
 }
 
 async function createCompany(page: Page, name: string) {
+  await withoutSample(page)
   await page.goto('/create-organization')
   await expect(button(page, 'Continue')).toBeEnabled()
   await page.getByLabel('Company name').fill(name)

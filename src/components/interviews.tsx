@@ -43,7 +43,7 @@ export function Interviews({
 }: {
   application: ApplicationDetails
 }) {
-  const { interviews, canWork } = application
+  const { interviews, canWork, job } = application
   const run = useAction(jobsKey)
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
   const close = (interviewId: string, status: 'completed' | 'canceled') =>
@@ -117,7 +117,7 @@ export function Interviews({
                       title="Cancel this interview?"
                       description={
                         interview.invited
-                          ? 'The candidate and the interviewers get an email that takes it out of their calendars.'
+                          ? `${job.isSample ? 'The interviewers' : 'The candidate and the interviewers'} get an email that takes it out of their calendars.`
                           : 'Nobody gets an email, because no invitation was sent.'
                       }
                       onConfirm={() => close(interview.id, 'canceled')}
@@ -154,7 +154,7 @@ export function Interviews({
 }
 
 function InterviewDialog({
-  application: { id: applicationId, team, viewerId },
+  application: { id: applicationId, job, team, viewerId },
   interview,
   onClose,
 }: {
@@ -275,8 +275,9 @@ function InterviewDialog({
               className="mt-1 size-4 shrink-0 accent-primary"
             />
             <span>
-              Email the candidate and the interviewers, with a calendar file.
-              The candidate does not see the notes.
+              {job.isSample
+                ? 'Email the interviewers, with a calendar file. Sample candidates never get emails.'
+                : 'Email the candidate and the interviewers, with a calendar file. The candidate does not see the notes.'}
             </span>
           </label>
           <EmailNotSetUp />

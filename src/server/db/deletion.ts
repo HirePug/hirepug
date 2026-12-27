@@ -15,6 +15,7 @@ import {
   deletedOrganization,
   emailMessage,
   file,
+  job,
   organization,
   subscription,
 } from '#/server/db/schema.ts'
@@ -99,6 +100,37 @@ export function deleteCandidate(
     if (found.length === 0) throw new Error('This candidate does not exist.')
     await deleteLocked(tx, orgId, [candidateId])
     await addAuditEntry(tx, orgId, actorId, 'candidate_deleted')
+  })
+}
+
+/** Deletes the sample job and its candidates, with all that the team added to
+ * them. Does nothing when they are gone already. Not in the audit log: these are
+ * nobody's personal data. */
+export function removeSampleData(orgId: string) {
+  return getDb().transaction(async (tx) => {
+    const [sample] = await tx
+      .select({ id: job.id })
+      .from(job)
+      .where(and(eq(job.organizationId, orgId), eq(job.isSample, true)))
+      .for('update')
+    if (!sample) return
+    const ids = await lockCandidates(
+      tx,
+      and(eq(candidate.organizationId, orgId), eq(candidate.isSample, true)),
+    )
+    await deleteLocked(tx, orgId, ids)
+    // What is left is of people who are in a real job by now.
+    await forgetEmails(
+      tx,
+      inArray(
+        emailMessage.applicationId,
+        tx
+          .select({ id: application.id })
+          .from(application)
+          .where(eq(application.jobId, sample.id)),
+      ),
+    )
+    await tx.delete(job).where(eq(job.id, sample.id))
   })
 }
 

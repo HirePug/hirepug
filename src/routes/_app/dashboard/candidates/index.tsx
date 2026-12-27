@@ -103,7 +103,8 @@ function Candidates() {
   const clear = () => change({ q: '', job: '', stage: '', status: '', page: 1 })
 
   if (!result) return null
-  const { rows, total, people } = result
+  const { rows, total, people, exported } = result
+  const inFile = exported.applications
   if (total === 0 && !filtered) {
     return (
       <>
@@ -134,8 +135,8 @@ function Candidates() {
               jobId={job || undefined}
               loading={loading}
               label={
-                filtered && total > 0
-                  ? `Export ${total.toLocaleString('en-US')} ${total === 1 ? 'application' : 'applications'} as CSV`
+                filtered && inFile > 0
+                  ? `Export ${inFile.toLocaleString('en-US')} ${inFile === 1 ? 'application' : 'applications'} as CSV`
                   : 'Export CSV'
               }
             />

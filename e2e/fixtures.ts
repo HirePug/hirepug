@@ -110,12 +110,42 @@ export async function fillSignUp(page: Page, name: string, email?: string) {
   await page.getByRole('button', { name: 'Create account' }).click()
 }
 
-/** Signs up a new owner and creates their company. Ends on the dashboard. */
+/** The next company made in this page starts empty. Its sample job is gone
+ * before the page hears that the company is there. */
+export const withoutSample = (page: Page) =>
+  page.route(
+    '**/api/auth/organization/create',
+    async (route) => {
+      const response = await route.fetch()
+      if (response.ok()) {
+        const { id } = (await response.json()) as { id: string }
+        await Promise.all(
+          servers.map((server) =>
+            queryDatabase(
+              server,
+              `with people as (
+                 delete from candidate where organization_id = $1 and is_sample
+               )
+               delete from job where organization_id = $1 and is_sample`,
+              [id],
+            ),
+          ),
+        )
+      }
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+
+/** Signs up a new owner and creates their company, without the sample job
+ * unless a test is about that. Ends on the dashboard. */
 export async function signUpWithCompany(
   page: Page,
   name: string,
   company: string,
+  { sample = false } = {},
 ) {
+  if (!sample) await withoutSample(page)
   const email = uniqueEmail('owner')
   await page.goto('/sign-up')
   await fillSignUp(page, name, email)

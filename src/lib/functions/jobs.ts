@@ -17,10 +17,11 @@ import {
   stageNameSchema,
 } from '#/lib/jobs.ts'
 import type { JobStatus } from '#/lib/jobs.ts'
-import { requireMember } from '#/lib/middleware.ts'
+import { requireAdminEvenIfReadOnly, requireMember } from '#/lib/middleware.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
+import * as deletion from '#/server/db/deletion.ts'
 import * as access from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { getEnv } from '#/server/env.ts'
@@ -76,6 +77,7 @@ export const getJob = createServerFn()
       ...closingFields(job),
       /** What the viewer may do. The server checks it again with each change. */
       rights,
+      canRemoveSample: job.isSample && canManage(membership.role),
       stages,
       questions,
       team,
@@ -201,6 +203,10 @@ export const duplicateJob = createServerFn({ method: 'POST' })
   .handler(({ data, context }) =>
     jobs.duplicateJob(context.membership, data.jobId),
   )
+
+export const removeSampleData = createServerFn({ method: 'POST' })
+  .middleware([requireAdminEvenIfReadOnly])
+  .handler(({ context }) => deletion.removeSampleData(context.orgId))
 
 /** Adds a stage, or renames the one with `stageId`. Returns its id. */
 export const saveStage = createServerFn({ method: 'POST' })

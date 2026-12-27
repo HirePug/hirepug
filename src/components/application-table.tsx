@@ -456,6 +456,7 @@ export function ApplicationTable({
   stages,
   canWork,
   jobId,
+  isSample,
   changes,
 }: {
   filter: ApplicationFilter
@@ -469,6 +470,8 @@ export function ApplicationTable({
   /** Whether the viewer may move and reject people. */
   canWork: boolean
   jobId: string
+  /** The sample job is not exported, and nobody in it gets an email. */
+  isSample: boolean
   changes: StageChanges
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
@@ -508,7 +511,7 @@ export function ApplicationTable({
           value={filter.q}
           onSearch={(q) => onFilter({ q, page: 1 })}
         />
-        <ExportMenu filter={filter} jobId={jobId} tab={tab} />
+        {!isSample && <ExportMenu filter={filter} jobId={jobId} tab={tab} />}
       </div>
       <p aria-live="polite" className="sr-only">
         {loading && 'Loading…'}
@@ -527,6 +530,7 @@ export function ApplicationTable({
           <BulkActions
             ids={selected.map((row) => row.id)}
             stages={stages}
+            canEmail={!isSample}
             // A move still being saved would bring its note back.
             disabled={changes.saving.length > 0}
             onChange={changes.clear}
@@ -564,12 +568,14 @@ const candidates = (count: number) =>
 function BulkActions({
   ids,
   stages,
+  canEmail,
   disabled,
   onChange,
   onDone,
 }: {
   ids: string[]
   stages: Stage[]
+  canEmail: boolean
   disabled: boolean
   onChange: () => void
   /** Gets the people it was for. More can be ticked by then. */
@@ -677,6 +683,7 @@ function BulkActions({
       {rejecting && (
         <RejectDialog
           who={candidates(rejecting.length)}
+          canEmail={canEmail}
           returnFocus={rejectButton}
           onReject={(what) =>
             change(rejecting, what, 'rejected', () => setRejecting(undefined))

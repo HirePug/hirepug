@@ -176,6 +176,13 @@
       "when": 1798373683776,
       "tag": "0024_mention_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798376625989,
+      "tag": "0025_sample_job",
+      "breakpoints": true
     }
   ]
 }

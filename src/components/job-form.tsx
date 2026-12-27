@@ -110,6 +110,8 @@ export function JobForm(props: {
   department?: string
   location?: string
   status?: JobStatus
+  /** The sample job can never be published. */
+  isSample?: boolean
   submitLabel: string
   onSubmit: (job: JobInput) => Promise<void>
 }) {
@@ -125,6 +127,7 @@ function Form({
   department = '',
   location = '',
   status,
+  isSample = false,
   submitLabel,
   onSubmit,
   onDiscard,
@@ -133,6 +136,7 @@ function Form({
   department?: string
   location?: string
   status?: JobStatus
+  isSample?: boolean
   submitLabel: string
   onSubmit: (job: JobInput) => Promise<void>
   onDiscard: () => void
@@ -312,7 +316,7 @@ function Form({
                   : 'You have unsaved changes.'
                 : open
                   ? 'This job is open, so changes go live as soon as you save.'
-                  : status === 'draft' || !status
+                  : (status === 'draft' || !status) && !isSample
                     ? 'Nobody sees this job until you publish it.'
                     : 'This job is not open, so only its hiring team, owners and admins see it.'
   const problem = Boolean(formError) || (tried && note.startsWith('Fix'))

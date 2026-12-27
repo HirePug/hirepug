@@ -128,11 +128,18 @@ function JobList() {
         </EmptyState>
       )}
       {first ? (
-        seesAll ? (
-          <FirstJob action={newJob} />
-        ) : (
-          <NoJobs action={newJob} />
-        )
+        <>
+          {seesAll ? <FirstJob action={newJob} /> : <NoJobs action={newJob} />}
+          {overview.sampleJobId && (
+            <Link
+              to="/dashboard/jobs/$jobId/applicants"
+              params={{ jobId: overview.sampleJobId }}
+              className="flex min-h-11 items-center self-start font-semibold text-link hover:text-primary"
+            >
+              Open the sample job
+            </Link>
+          )}
+        </>
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
