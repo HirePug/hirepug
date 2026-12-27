@@ -86,7 +86,8 @@ test('a candidate has the same face everywhere', async ({
   await expect(
     page.getByRole('region', { name: 'Next interview' }),
   ).toBeVisible()
-  await expect(faces(page)).toHaveCount(2)
+  // The third is under "Recently viewed".
+  await expect(faces(page)).toHaveCount(3)
   for (const face of await faces(page).all()) {
     expect(await address(face)).toBe(src)
   }

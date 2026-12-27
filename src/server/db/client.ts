@@ -1,5 +1,5 @@
 import { ilike } from 'drizzle-orm'
-import type { Column } from 'drizzle-orm'
+import type { Column, SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
@@ -28,5 +28,5 @@ export function getDb(): NodePgDatabase {
 export type Tx = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 
 /** Whether a column contains a text, ignoring case. */
-export const contains = (column: Column, text: string) =>
+export const contains = (column: Column | SQL, text: string) =>
   ilike(column, `%${text.replace(/[\\%_]/g, '\\$&')}%`)

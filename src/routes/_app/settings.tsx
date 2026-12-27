@@ -3,7 +3,6 @@ import {
   Link,
   Outlet,
   createFileRoute,
-  linkOptions,
   useLocation,
 } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
@@ -19,53 +18,16 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
 import { viewerQuery } from '#/lib/functions/session.ts'
+import { settingsGroups } from '#/lib/settings-pages.ts'
 
 export const Route = createFileRoute('/_app/settings')({
   component: SettingsLayout,
 })
 
-const allGroups = [
-  {
-    heading: 'Company',
-    pages: linkOptions([
-      { to: '/settings/organization', label: 'Organization' },
-      { to: '/settings/team', label: 'Team' },
-      { to: '/settings/careers', label: 'Careers page' },
-      { to: '/settings/departments', label: 'Departments' },
-      { to: '/settings/locations', label: 'Locations' },
-      { to: '/settings/billing', label: 'Billing' },
-    ]),
-  },
-  {
-    heading: 'Hiring',
-    pages: linkOptions([
-      { to: '/settings/stages', label: 'Default stages' },
-      { to: '/settings/templates', label: 'Email templates' },
-      { to: '/settings/rejection-reasons', label: 'Rejection reasons' },
-      { to: '/settings/sources', label: 'Sources' },
-    ]),
-  },
-  {
-    heading: 'Data',
-    pages: linkOptions([
-      { to: '/settings/privacy', label: 'Privacy' },
-      { to: '/settings/audit', label: 'Audit log' },
-    ]),
-  },
-]
-
 function SettingsLayout() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const pathname = useLocation({ select: (location) => location.pathname })
-  const isOwner = viewer?.organization?.isOwner
-  const groups = allGroups.map(({ heading, pages }) => ({
-    heading,
-    pages: pages.filter(
-      ({ to }) =>
-        (to !== '/settings/audit' || isOwner) &&
-        (to !== '/settings/billing' || (isOwner && viewer.billing)),
-    ),
-  }))
+  const groups = settingsGroups(viewer)
   // Also while a page below it is open, such as one email template.
   const current = groups
     .flatMap(({ pages }) => pages)

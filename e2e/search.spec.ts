@@ -1,0 +1,541 @@
+import AxeBuilder from '@axe-core/playwright'
+import type { Page } from '@playwright/test'
+import {
+  addTeammate,
+  createBoard,
+  createDraft,
+  expect,
+  publishJob,
+  queryDatabase,
+  shareJobs,
+  signIn,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const button = (page: Page) =>
+  page.getByRole('button', { name: 'Search', exact: true })
+const dialog = (page: Page) =>
+  page.getByRole('dialog', { name: 'Search', exact: true })
+const field = (page: Page) => dialog(page).getByRole('combobox')
+const options = (page: Page) => dialog(page).getByRole('option')
+const option = (page: Page, name: string | RegExp) =>
+  dialog(page).getByRole('option', { name })
+const group = (page: Page, name: string) =>
+  dialog(page).getByRole('group', { name, exact: true })
+const marked = (page: Page) =>
+  dialog(page).locator('[role=option][aria-selected=true]')
+const heading = (page: Page, name: string) =>
+  page.getByRole('main').getByRole('heading', { name, exact: true })
+const recent = (page: Page) =>
+  page.getByRole('region', { name: 'Recently viewed' })
+const recentLinks = (page: Page) => recent(page).getByRole('link')
+
+/** Opens the search. The button works once React is ready. */
+async function openSearch(page: Page, text = '') {
+  await expect(async () => {
+    if (!(await dialog(page).isVisible())) await button(page).click()
+    await expect(field(page)).toBeFocused({ timeout: 1000 })
+  }).toPass()
+  await field(page).fill(text)
+}
+
+/** For the pages that open after this. */
+const useComputer = (page: Page, platform: 'MacIntel' | 'Win32') =>
+  page.addInitScript((value) => {
+    Object.defineProperty(navigator, 'platform', { get: () => value })
+  }, platform)
+
+/** Opens Home and waits until what loads after it is there. */
+async function goHome(page: Page) {
+  await page.goto('/dashboard', { waitUntil: 'networkidle' })
+  await expect(heading(page, 'Home')).toBeVisible()
+}
+
+const axe = async (page: Page) =>
+  (
+    await new AxeBuilder({ page })
+      .options({ rules: { 'label-content-name-mismatch': { enabled: true } } })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+  ).violations.map(({ id, nodes }) => `${id}: ${nodes[0]!.target.join(' ')}`)
+
+const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+
+test('the search opens from the sidebar and with the shortcut', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Quick Finders')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  for (const [who, platform, shortcut, other, label] of [
+    [page, 'MacIntel', 'Meta+k', 'Control+k', '⌘K'],
+    [member, 'Win32', 'Control+k', 'Meta+k', 'Ctrl+K'],
+  ] as const) {
+    await useComputer(who, platform)
+    for (const width of [1280, 375]) {
+      await who.setViewportSize({ width, height: 667 })
+      await who.goto('/dashboard/notifications')
+      const hint = button(who).getByText(label)
+      if (width === 1280) await expect(hint).toBeVisible()
+      else {
+        await expect(hint).toBeAttached()
+        await expect(hint).toBeHidden()
+        // Home and Jobs are still on the screen beside it.
+        for (const name of ['Home', 'Jobs']) {
+          await expect(
+            who
+              .getByRole('navigation', { name: 'Main' })
+              .getByRole('link', { name }),
+          ).toBeInViewport({ ratio: 1 })
+        }
+      }
+      await button(who).click()
+      await expect(field(who)).toBeFocused()
+      await expect(
+        dialog(who).getByText('Find candidates, jobs and settings.'),
+      ).toBeVisible()
+      await field(who).fill('x')
+      await who.keyboard.press('Escape')
+      await expect(dialog(who)).toHaveCount(0)
+      await expect(button(who)).toBeFocused()
+
+      await who.keyboard.press(other)
+      await expect(dialog(who)).toHaveCount(0)
+      await who.keyboard.press(shortcut)
+      await expect(field(who)).toBeFocused()
+      await expect(field(who)).toHaveValue('')
+      await who.keyboard.press(shortcut)
+      await expect(dialog(who)).toHaveCount(0)
+      await button(who).click()
+      await dialog(who).getByRole('button', { name: 'Close' }).click()
+      await expect(dialog(who)).toHaveCount(0)
+      await expect(button(who)).toBeFocused()
+      await button(who).click()
+      await expect(dialog(who)).toBeVisible()
+      // Radix listens for clicks beside a dialog a moment after it is there. No
+      // person is that quick.
+      await dialog(who).evaluate((element) =>
+        Promise.all(element.getAnimations().map(({ finished }) => finished)),
+      )
+      await who.mouse.click(5, 660)
+      await expect(dialog(who)).toHaveCount(0)
+      await expect(button(who)).toBeFocused()
+    }
+  }
+})
+
+test('the shortcut works while typing, but not over another dialog or menu', async ({
+  page,
+}) => {
+  await useComputer(page, 'Win32')
+  await signUpWithCompany(page, 'Olga Owner', 'Busy Typists')
+  await createDraft(page, 'Cook', 'Work')
+  const title = page.getByLabel('Job title')
+  await title.fill('Cook and baker')
+  await page.keyboard.press('Control+k')
+  await expect(field(page)).toBeFocused()
+  await field(page).fill('waiter')
+  await page.keyboard.press('Escape')
+  await expect(title).toBeFocused()
+  await expect(title).toHaveValue('Cook and baker')
+
+  // In the text editor, what is typed goes on where it was.
+  const text = page.getByRole('textbox', { name: 'Description' })
+  await text.press('End')
+  await page.keyboard.type(' hard')
+  await page.keyboard.press('Control+k')
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(text).toBeFocused()
+  await page.keyboard.type(' always')
+  await expect(text).toHaveText('Work hard always')
+  await page.getByRole('button', { name: 'Discard' }).click()
+
+  await page.getByRole('button', { name: 'More' }).click()
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Control+k')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await expect(dialog(page)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /^Hiring team of / }).click()
+  await expect(page.getByRole('dialog', { name: 'Hiring team' })).toBeVisible()
+  await page.keyboard.press('Control+k')
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(dialog(page)).toHaveCount(0)
+})
+
+test('finds people, jobs of every status and settings, with the keyboard', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Found Things')
+  const board = await createBoard(page, 'Team cook', {
+    Applied: ['Teama One', 'Steam Two'],
+  })
+  await createDraft(page, 'Team waiter', 'Work')
+  await publishJob(page, 'Team host')
+  await queryDatabase(
+    'open',
+    `update job set status = 'archived' where id = $1`,
+    [board.split('/')[3]!],
+  )
+  await openSearch(page, ' team ')
+  await expect(options(page)).toHaveText([
+    'Teama OneTeama.One@example.com · Team cook',
+    'Steam TwoSteam.Two@example.com · Team cook',
+    'Team host',
+    'Team waiterDraft',
+    'Team cookArchived',
+    'Team',
+  ])
+  for (const [name, count] of [
+    ['Candidates', 2],
+    ['Jobs', 3],
+    ['Settings', 1],
+  ] as const) {
+    await expect(group(page, name).getByRole('option')).toHaveCount(count)
+  }
+  await expect(dialog(page).getByRole('status')).toHaveText('6 results')
+  await expect(marked(page)).toHaveText(/^Teama One/)
+  await expect(field(page)).toHaveAttribute(
+    'aria-activedescendant',
+    (await marked(page).getAttribute('id'))!,
+  )
+  for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowDown')
+  await expect(marked(page)).toHaveText('Team waiterDraft')
+  await page.keyboard.press('ArrowUp')
+  await expect(marked(page)).toHaveText('Team host')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Team host')).toBeVisible()
+  await expect(page).toHaveURL(/\/details$/)
+  await expect(dialog(page)).toHaveCount(0)
+
+  // From the first to the last, and a candidate opens the application.
+  await openSearch(page, 'team')
+  await expect(options(page)).toHaveCount(6)
+  await page.keyboard.press('ArrowUp')
+  await expect(marked(page)).toHaveText('Team')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/settings\/team$/)
+  await openSearch(page, 'steam.two@')
+  await option(page, /Steam Two/).click()
+  await expect(heading(page, 'Steam Two')).toBeVisible()
+  await expect(page).toHaveURL(/\/applications\//)
+
+  // In a new tab.
+  await openSearch(page, 'teama')
+  const opened = page.context().waitForEvent('page')
+  await option(page, /Teama One/).click({ modifiers: ['ControlOrMeta'] })
+  await expect(heading(await opened, 'Teama One')).toBeVisible()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(heading(page, 'Steam Two')).toBeVisible()
+
+  // Texts that are no search, or hold signs with a meaning elsewhere.
+  await openSearch(page, '   ')
+  await expect(
+    dialog(page).getByText('Find candidates, jobs and settings.'),
+  ).toBeVisible()
+  for (const sign of ['%', '_', '\\']) {
+    await field(page).fill(sign)
+    await expect(
+      dialog(page).getByText(`Nothing matches "${sign}".`),
+    ).toBeVisible()
+  }
+  await field(page).fill('')
+  await page.keyboard.insertText('x'.repeat(250))
+  await expect(field(page)).toHaveValue('x'.repeat(200))
+  await page.keyboard.press('Escape')
+
+  // A member finds no settings but their own.
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await openSearch(member, 'team')
+  await expect(
+    dialog(member).getByText('Nothing matches "team".'),
+  ).toBeVisible()
+  await field(member).fill('email')
+  await expect(options(member)).toHaveText(['Email notifications'])
+  await member.keyboard.press('Enter')
+  await expect(member).toHaveURL(/\/dashboard\/notifications$/)
+})
+
+/** The text that a request searches for, if it does. */
+const searchedText = (url: string) =>
+  /"q"|%22q%22/.test(url)
+    ? (['ann', 'bob'].find((text) => url.includes(text)) ?? '')
+    : undefined
+
+test('only the results for the text in the field show', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Answers')
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'Bob Two'] })
+  const address = page.url()
+  const slow = Promise.withResolvers<void>()
+  let asked = 0
+  await page.route('**/_serverFn/**', async (route) => {
+    if (searchedText(route.request().url()) === 'ann') {
+      asked++
+      await slow.promise
+    }
+    // The page may have cancelled it.
+    await route.continue().catch(() => {})
+  })
+  await openSearch(page, 'ann')
+  await expect.poll(() => asked).toBe(1)
+  await page.keyboard.press('Enter')
+  await expect(dialog(page).getByText('Searching…')).toBeVisible()
+  await expect(options(page)).toHaveCount(0)
+  await field(page).fill('bob')
+  await expect(options(page)).toHaveText([/^Bob Two/])
+  slow.resolve()
+  await page.waitForTimeout(500)
+  await expect(options(page)).toHaveText([/^Bob Two/])
+  expect(page.url()).toBe(address)
+  // Nothing of the text before, also not for a moment.
+  await field(page).fill('ann')
+  expect(await options(page).count()).toBe(0)
+  await expect(options(page)).toHaveText([/^Ann One/])
+})
+
+test('says why a search failed, and tries again', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Lost Searches')
+  await createBoard(page, 'Team cook', { Applied: ['Ann One'] })
+  await openSearch(page)
+  await page.context().setOffline(true)
+  await field(page).fill('team')
+  const error = dialog(page).getByText(
+    'HirePug could not be reached. Check your connection and try again.',
+  )
+  await expect(error).toBeVisible()
+  await expect(options(page)).toHaveText(['Team'])
+  await field(page).fill('ann')
+  await expect(error).toBeHidden()
+  await expect(error).toBeVisible()
+  await expect(options(page)).toHaveCount(0)
+  await page.context().setOffline(false)
+  await dialog(page).getByRole('button', { name: 'Try again' }).click()
+  await expect(options(page)).toHaveText([/^Ann One/])
+  await expect(error).toBeHidden()
+  await expect(field(page)).toBeFocused()
+})
+
+test('opening a result asks about unsaved changes first', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Unsaved Finds')
+  await createDraft(page, 'Cook', 'Work')
+  const title = page.getByLabel('Job title')
+  await title.fill('Chef')
+  const address = page.url()
+  const asked: string[] = []
+  page.once('dialog', async (question) => {
+    asked.push(question.message())
+    await question.dismiss()
+  })
+  await openSearch(page, 'default stages')
+  await expect(options(page)).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => asked).toHaveLength(1)
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(title).toHaveValue('Chef')
+  expect(page.url()).toBe(address)
+  page.once('dialog', (question) => question.accept())
+  await openSearch(page, 'default stages')
+  await expect(options(page)).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/settings\/stages$/)
+})
+
+test('Home shows what was viewed last', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Looked At')
+  await expect(recent(page)).toHaveCount(0)
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await goHome(page)
+  await expect(recentLinks(page)).toHaveText(['CookDraft'])
+  await page.goto(board)
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(heading(page, 'Ann One')).toBeVisible()
+  const application = page.url()
+  // Without a reload, too.
+  const home = page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Home' })
+  await home.click()
+  await expect(recentLinks(page)).toHaveText(['Ann OneCook', 'CookDraft'])
+  await recentLinks(page).last().click()
+  // The tab that was open.
+  await expect(page).toHaveURL(new RegExp(`${board}$`))
+  await expect(heading(page, 'Cook')).toBeVisible()
+  await home.click()
+  await expect(recentLinks(page)).toHaveText(['CookDraft', 'Ann OneCook'])
+  await page.reload()
+  await expect(recentLinks(page)).toHaveText(['CookDraft', 'Ann OneCook'])
+  await recentLinks(page).last().click()
+  await expect(page).toHaveURL(application)
+
+  // The same person on another page, and one that does not exist.
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(page.getByText('Personal data')).toBeVisible()
+  await page.goto(`/dashboard/jobs/${crypto.randomUUID()}`)
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await goHome(page)
+  await expect(recentLinks(page)).toHaveText([
+    'Ann OneAll applications',
+    'CookDraft',
+  ])
+
+  // Ids only, and the current names.
+  const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }))
+  expect(kept).toContain(board.split('/')[3]!)
+  expect(kept).not.toMatch(/Ann|Cook|example\.com/i)
+  await queryDatabase(
+    'open',
+    `update candidate set full_name = 'Ann Married' from organization
+     where organization.id = organization_id and name = $1`,
+    ['Looked At'],
+  )
+  await goHome(page)
+  await expect(recentLinks(page).first()).toHaveText(
+    'Ann MarriedAll applications',
+  )
+  await queryDatabase(
+    'open',
+    `delete from candidate using organization
+     where organization.id = organization_id and name = $1`,
+    ['Looked At'],
+  )
+  await goHome(page)
+  await expect(recentLinks(page)).toHaveText(['CookDraft'])
+})
+
+test('nobody else sees what someone viewed', async ({ page, browser }) => {
+  test.slow()
+  const owner = await signUpWithCompany(page, 'Olga Owner', 'Own Views')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await shareJobs('Own Views')
+  await member.goto(board)
+  await member.getByRole('link', { name: 'Ann One' }).click()
+  await expect(heading(member, 'Ann One')).toBeVisible()
+  await goHome(member)
+  await expect(recentLinks(member)).toHaveText(['Ann OneCook', 'CookDraft'])
+
+  // Taken off the job.
+  await queryDatabase(
+    'open',
+    `delete from job_member using "user", organization
+     where "user".id = user_id and "user".name = 'Mia Mate'
+       and organization.id = organization_id and organization.name = $1`,
+    ['Own Views'],
+  )
+  await goHome(member)
+  await expect(recent(member)).toHaveCount(0)
+  await shareJobs('Own Views')
+  await goHome(member)
+  await expect(recentLinks(member)).toHaveCount(2)
+  await openSearch(member, 'ann')
+  await expect(options(member)).toHaveCount(1)
+  await member.keyboard.press('Escape')
+
+  await member.getByRole('button', { name: /account menu$/ }).click()
+  await member.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(member.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await member.goBack()
+  await expect(member.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(member.getByText('Ann One')).toHaveCount(0)
+
+  // Someone else in the same browser, and then in another organization.
+  await signIn(member, owner)
+  await expect(heading(member, 'Home')).toBeVisible()
+  await goHome(member)
+  await expect(recent(member)).toHaveCount(0)
+  await goHome(page)
+  await expect(recentLinks(page)).toHaveText(['CookDraft'])
+  await page.goto('/create-organization')
+  const next = page.getByRole('button', { name: 'Continue', exact: true })
+  await expect(next).toBeEnabled()
+  await page.getByLabel('Company name').fill('Other Views')
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await next.click()
+  await expect(heading(page, 'Home')).toBeVisible()
+  await goHome(page)
+  await expect(recent(page)).toHaveCount(0)
+})
+
+test('long names fit on a phone, and the marked result stays in view', async ({
+  page,
+}) => {
+  test.slow()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Long Finds')
+  const title = 'Cook'.padEnd(120, 'k')
+  const name = 'Cook'.padEnd(38, 'n')
+  const board = await createBoard(page, title, {
+    Applied: [name, ...[1, 2, 3, 4, 5].map((n) => `Cook ${n}`)],
+  })
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.getByRole('link', { name }).click()
+  await expect(heading(page, name)).toBeVisible()
+  await goHome(page)
+  await expect(recentLinks(page)).toHaveCount(2)
+  expect(await overflow(page)).toBeLessThanOrEqual(0)
+  expect(await axe(page)).toEqual([])
+  for (const link of await recentLinks(page).all()) {
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  }
+
+  await openSearch(page, 'cook')
+  await expect(options(page)).toHaveCount(6)
+  await expect(
+    group(page, 'Candidates').getByText(
+      'More match. Type more to narrow it down.',
+    ),
+  ).toBeAttached()
+  expect(await overflow(page)).toBeLessThanOrEqual(0)
+  const list = dialog(page).getByRole('listbox')
+  expect(
+    await list.evaluate((box) => [
+      box.scrollWidth - box.clientWidth,
+      box.scrollHeight > box.clientHeight,
+    ]),
+  ).toEqual([0, true])
+  for (const result of await options(page).all()) {
+    expect((await result.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  }
+  expect(await axe(page)).toEqual([])
+  for (let n = 0; n < 6; n++) {
+    await page.keyboard.press('ArrowDown')
+    await expect(marked(page)).toBeInViewport({ ratio: 0.95 })
+  }
+  await expect(marked(page)).toHaveText(/^Cook/)
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(board.replace(/applicants$/, '')))
+})
+
+test.describe('with billing on', () => {
+  test.use({ baseURL: 'http://localhost:3105' })
+
+  test('the search and "Recently viewed" work in a read-only company', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Lapsed Finds')
+    await createDraft(page, 'Cook', 'Work')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       from organization where organization.id = organization_id and name = $1`,
+      ['Lapsed Finds'],
+    )
+    await goHome(page)
+    await expect(page.getByText(/read-only until a plan/)).toBeVisible()
+    await expect(recentLinks(page)).toHaveText(['CookDraft'])
+    await openSearch(page, 'cook')
+    await expect(options(page)).toHaveText(['CookDraft'])
+    await field(page).fill('billing')
+    await expect(options(page)).toHaveText(['Billing'])
+  })
+})
