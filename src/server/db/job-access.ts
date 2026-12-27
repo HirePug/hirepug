@@ -25,6 +25,7 @@ import {
   job,
   jobMember,
   member,
+  note,
   organization,
   user,
 } from '#/server/db/schema.ts'
@@ -76,6 +77,17 @@ export const seesApplication = (viewer: Viewer, applicationId: Column) =>
           .where(hasRight(viewer, 'seeCandidates', application.jobId)),
       )
 
+/** For queries with `note`: whether someone who can see its application, which
+ * is for this job, can see the note too. */
+export const seesNote = (viewer: Viewer, jobId: string) =>
+  canManage(viewer.role)
+    ? undefined
+    : or(
+        eq(note.isPrivate, false),
+        eq(note.authorId, viewer.userId),
+        hasRight(viewer, 'seePrivateNotes', sql`${jobId}::uuid`),
+      )
+
 /** Whether they have a right on at least one job that a candidate applied for,
  * for a column with the candidate's id. */
 export const hasRightOnCandidate = (
@@ -122,6 +134,7 @@ export async function getRights(
     manageJob: has('manageJob'),
     seeCandidates: has('seeCandidates'),
     workWithCandidates: has('workWithCandidates'),
+    seePrivateNotes: has('seePrivateNotes'),
   }
 }
 
@@ -176,19 +189,20 @@ const memberIsOnJob = (jobId: Column | string, right?: JobRight) =>
       ),
   )
 
+/** The same for whether they have a right on it, also as an owner or admin. */
+const memberHasRight = (jobId: Column | string, right: JobRight) =>
+  or(inArray(member.role, roles.filter(canManage)), memberIsOnJob(jobId, right))
+
 /** The same for whether they can see its candidates. */
 export const memberSeesCandidates = (jobId: Column | string) =>
-  or(
-    inArray(member.role, roles.filter(canManage)),
-    memberIsOnJob(jobId, 'seeCandidates'),
-  )
+  memberHasRight(jobId, 'seeCandidates')
 
 /** The same for whether they get emails about its new applications. */
 export const memberHearsOfApplications = (jobId: Column | string) =>
   and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
 
-/** Everyone who can see the candidates of a job of this organization, and
- * whether they are on its hiring team. */
+/** Everyone who can see the candidates of a job of this organization, whether
+ * they are on its hiring team, and whether they see all private notes. */
 export const listJobTeam = (
   orgId: string,
   jobId: string,
@@ -200,6 +214,7 @@ export const listJobTeam = (
       name: user.name,
       email: user.email,
       onTeam: sql<boolean>`${memberIsOnJob(jobId)}`,
+      seesPrivateNotes: sql<boolean>`${memberHasRight(jobId, 'seePrivateNotes')}`,
     })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))

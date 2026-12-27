@@ -250,11 +250,17 @@ export const sendCandidateEmail = createServerFn({ method: 'POST' })
 /** Adds a note, or changes the one with `noteId`. */
 export const saveNote = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(noteSchema.extend({ applicationId: id, noteId: id.optional() }))
-  .handler(({ data: { applicationId, noteId, body }, context }) =>
+  .validator(
+    noteSchema.extend({
+      applicationId: id,
+      noteId: id.optional(),
+      isPrivate: z.boolean(),
+    }),
+  )
+  .handler(({ data: { applicationId, noteId, body, isPrivate }, context }) =>
     noteId
-      ? feedback.updateNote(context.membership, noteId, body)
-      : feedback.addNote(context.membership, applicationId, body),
+      ? feedback.updateNote(context.membership, noteId, body, isPrivate)
+      : feedback.addNote(context.membership, applicationId, body, isPrivate),
   )
 
 export const deleteNote = createServerFn({ method: 'POST' })

@@ -48,9 +48,10 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
         question,
         value,
       })),
-      notes: found.notes.map(({ author, body, createdAt }) => ({
+      notes: found.notes.map(({ author, body, isPrivate, createdAt }) => ({
         author,
         body,
+        private: isPrivate,
         createdAt,
       })),
       evaluations: found.evaluations.map(({ author, rating, comment }) => ({

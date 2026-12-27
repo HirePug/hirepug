@@ -88,7 +88,9 @@ test('a member sees only the jobs they are on', async ({ page, browser }) => {
   await expect(member.getByText('Moved to Screening')).toBeVisible()
   await openTab(member, 'Notes')
   await expect(
-    member.getByText('Only people who can see this application see these.'),
+    member.getByText(
+      'Everyone who can see this application sees these, except private notes.',
+    ),
   ).toBeVisible()
   await member.getByLabel('Add a note').fill('Looks good')
   await member.getByRole('button', { name: 'Add note' }).click()

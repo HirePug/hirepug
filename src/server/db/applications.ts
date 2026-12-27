@@ -29,6 +29,7 @@ import {
   hasRightOnCandidate,
   memberSeesCandidates,
   seesJob,
+  seesNote,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
@@ -562,11 +563,17 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
           authorId: note.authorId,
           author: user.name,
           body: note.body,
+          isPrivate: note.isPrivate,
           createdAt: note.createdAt,
         })
         .from(note)
         .leftJoin(user, eq(user.id, note.authorId))
-        .where(eq(note.applicationId, applicationId))
+        .where(
+          and(
+            eq(note.applicationId, applicationId),
+            seesNote(viewer, found.job.id),
+          ),
+        )
         .orderBy(desc(note.createdAt)),
       db
         .select({

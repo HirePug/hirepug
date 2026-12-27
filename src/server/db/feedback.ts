@@ -53,40 +53,70 @@ const record = (
     data,
   })
 
-export function addNote(viewer: Viewer, applicationId: string, body: string) {
-  return getDb().transaction(async (tx) => {
-    await checkApplication(tx, viewer, applicationId, 'seeCandidates')
-    await tx.insert(note).values({
-      organizationId: viewer.orgId,
-      authorId: viewer.userId,
-      applicationId,
-      body,
-    })
-    await record(tx, viewer, applicationId, 'note_added')
-    await emailMentions(tx, viewer, applicationId, body, '')
-  })
-}
-
-/** Emails teammates who can see its candidates, that a note mentions by name or
- * in a group and its earlier version did not. */
-async function emailMentions(
-  tx: Tx,
+export function addNote(
   viewer: Viewer,
   applicationId: string,
   body: string,
-  before: string,
+  isPrivate = false,
 ) {
-  if (!body.includes('@')) return
+  return getDb().transaction(async (tx) => {
+    await checkApplication(tx, viewer, applicationId, 'seeCandidates')
+    const [added] = await tx
+      .insert(note)
+      .values({
+        organizationId: viewer.orgId,
+        authorId: viewer.userId,
+        applicationId,
+        body,
+        isPrivate,
+      })
+      .returning()
+    // Or the timeline would tell everyone that there is a private one.
+    if (!isPrivate) await record(tx, viewer, applicationId, 'note_added')
+    await emailMentions(tx, viewer, added!)
+  })
+}
+
+type Note = typeof note.$inferSelect
+
+/** Emails teammates who can see a note, that it mentions by name or in a group.
+ * Not those who could read the same mention before, or got an email about it. */
+async function emailMentions(
+  tx: Tx,
+  viewer: Viewer,
+  saved: Note,
+  before: Pick<Note, 'body' | 'isPrivate'> = { body: '', isPrivate: false },
+) {
+  const { applicationId, body, emailedIds } = saved
+  if (!body.includes('@') && !before.body.includes('@')) return
   const [about] = await tx
     .select({ candidate: candidate.fullName, jobId: application.jobId })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .where(eq(application.id, applicationId))
   const team = await listJobTeam(viewer.orgId, about!.jobId, tx)
-  const known = findMentions(before, team)
-  const people = findMentions(body, team).filter(
-    (person) => person.id !== viewer.userId && !known.includes(person),
+  // Names are looked up in the whole team, or "@Ada" could become another Ada.
+  const readersMentioned = (version: Pick<Note, 'body' | 'isPrivate'>) =>
+    findMentions(version.body, team).filter(
+      (person) => !version.isPrivate || person.seesPrivateNotes,
+    )
+  const known = readersMentioned(before)
+  const people = readersMentioned(saved).filter(
+    (person) =>
+      person.id !== viewer.userId &&
+      !known.includes(person) &&
+      !emailedIds.includes(person.id),
   )
+  await tx
+    .update(note)
+    .set({
+      emailedIds: findMentions(body, team)
+        .filter(
+          (person) => people.includes(person) || emailedIds.includes(person.id),
+        )
+        .map((person) => person.id),
+    })
+    .where(eq(note.id, saved.id))
   if (people.length === 0) return
   const author = team.find((person) => person.id === viewer.userId)?.name
   await emailTeam(tx, viewer.orgId, applicationId, people, {
@@ -104,17 +134,26 @@ const isOwnNote = (viewer: Viewer, noteId: string) =>
     seesApplication(viewer, note.applicationId),
   )
 
-export function updateNote(viewer: Viewer, noteId: string, body: string) {
+export function updateNote(
+  viewer: Viewer,
+  noteId: string,
+  body: string,
+  /** Stays as it is when left out. */
+  isPrivate?: boolean,
+) {
   return getDb().transaction(async (tx) => {
     const [before] = await tx
-      .select({ applicationId: note.applicationId, body: note.body })
+      .select({ body: note.body, isPrivate: note.isPrivate })
       .from(note)
       .where(isOwnNote(viewer, noteId))
       .for('update')
     if (!before) throw new Error('You can only edit your own notes.')
-    await tx.update(note).set({ body }).where(eq(note.id, noteId))
-    const { applicationId } = before
-    await emailMentions(tx, viewer, applicationId, body, before.body)
+    const [saved] = await tx
+      .update(note)
+      .set({ body, isPrivate })
+      .where(eq(note.id, noteId))
+      .returning()
+    await emailMentions(tx, viewer, saved!, before)
   })
 }
 

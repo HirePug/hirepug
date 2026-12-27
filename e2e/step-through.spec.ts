@@ -212,6 +212,13 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   await openTab(page, 'Notes')
   await page.getByRole('button', { name: 'Edit note' }).click()
   const edit = page.getByRole('textbox', { name: 'Edit note' })
+  // Only its switch differs from what is saved.
+  const toggle = page.getByRole('switch', { name: 'Private note' }).last()
+  await toggle.click()
+  await next(page).click()
+  expect(asked).toBe(4)
+  await expect(toggle).toBeChecked()
+  await toggle.click()
   await edit.fill('Changed')
   await openTab(page, 'Activity')
   await openTab(page, 'Notes')
@@ -220,7 +227,7 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   leave = true
   await next(page).click()
   await expectPerson(page, 'Ben Two', '2 of 4')
-  expect(asked).toBe(4)
+  expect(asked).toBe(5)
   await expect(page.getByRole('tab', { selected: true })).toHaveText('Activity')
   await expect(note).toHaveValue('')
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(0)

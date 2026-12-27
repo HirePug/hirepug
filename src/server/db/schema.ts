@@ -529,6 +529,11 @@ export const note = pgTable(
     applicationId: applicationId(),
     authorId: uuid().references(() => user.id, { onDelete: 'set null' }),
     body: text().notNull(),
+    /** Only for its author and who has the right `seePrivateNotes`. */
+    isPrivate: boolean().notNull().default(false),
+    /** Who got an email about a mention that is still in the text, so that
+     * sharing the note again sends no second one. */
+    emailedIds: uuid().array().notNull().default([]),
     ...timestamps,
   },
   (table) => [

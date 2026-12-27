@@ -140,6 +140,7 @@ describe('deleteCandidate', () => {
     const linus = await apply('Linus')
     for (const { id } of [grace, linus]) {
       await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
+      await feedback.addNote(asOwner(orgA, ada), id, `${id} costs a lot`, true)
       await feedback.saveEvaluation(asOwner(orgA, ada), id, {
         rating: 4,
         comment: 'x',
@@ -778,6 +779,7 @@ describe('deleting an organization with a plan', () => {
 it('exportCandidate has the data and the resume, and only for the team', async () => {
   const { id, candidateId } = await apply('Grace')
   await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
+  await feedback.addNote(asOwner(orgA, ada), id, 'Costs a lot', true)
   expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
@@ -792,7 +794,10 @@ it('exportCandidate has the data and the resume, and only for the team', async (
         job: 'Cook',
         status: 'active',
         resume: { name: '../Grace.pdf', file: 'resumes/1 .._Grace.pdf' },
-        notes: [{ author: 'Acme owner', body: 'Good with knives' }],
+        notes: [
+          { author: 'Acme owner', body: 'Costs a lot', private: true },
+          { author: 'Acme owner', body: 'Good with knives', private: false },
+        ],
       },
     ],
   })

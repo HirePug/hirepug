@@ -130,7 +130,9 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await expect(mia.getByText('Evaluation saved')).toBeVisible()
   await openTab(mia, 'Notes')
   await expect(
-    mia.getByText('Only people who can see this application see these.'),
+    mia.getByText(
+      'Everyone who can see this application sees these, except private notes.',
+    ),
   ).toBeVisible()
   await mia.getByLabel('Add a note').fill('Looks good')
   await mia.getByRole('button', { name: 'Add note' }).click()

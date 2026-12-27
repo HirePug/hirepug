@@ -88,6 +88,8 @@ type FieldProps = {
   name: string
   error?: string
   hint?: ReactNode
+  /** Shown at the other end of the label's line. */
+  action?: ReactNode
 }
 
 /** A label and message around an input, which takes its props from `input`. */
@@ -96,6 +98,7 @@ export function FieldShell({
   name,
   error,
   hint,
+  action,
   children,
 }: FieldProps & {
   children: (input: {
@@ -110,7 +113,14 @@ export function FieldShell({
   const messageId = `${id}-message`
   return (
     <div className="grid gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
+      {action ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <Label htmlFor={id}>{label}</Label>
+          {action}
+        </div>
+      ) : (
+        <Label htmlFor={id}>{label}</Label>
+      )}
       {children({
         id,
         name,
@@ -152,10 +162,11 @@ export function TextareaField({
   name,
   error,
   hint,
+  action,
   ...textarea
 }: ComponentProps<'textarea'> & FieldProps) {
   return (
-    <FieldShell {...{ label, name, error, hint }}>
+    <FieldShell {...{ label, name, error, hint, action }}>
       {(props) => <Textarea {...props} {...textarea} />}
     </FieldShell>
   )

@@ -149,7 +149,9 @@ const hasUnsavedText = () =>
       'main form :is(input, textarea)',
     ),
   ].some((field) =>
-    field instanceof HTMLInputElement && field.type === 'radio'
+    // A switch has a hidden checkbox in its form.
+    field.matches('[type=radio], [type=checkbox]') &&
+    field instanceof HTMLInputElement
       ? field.checked !== field.defaultChecked
       : field.value.trim() !== field.defaultValue.trim(),
   )
