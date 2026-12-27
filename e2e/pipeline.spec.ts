@@ -426,11 +426,13 @@ test('the page stays put when the focus goes to a button beside the note', async
       expect(await scrolled()).toBe(0)
     }
 
-    // Without a mouse too, there and to Undo.
+    // Without a mouse too, there and on Undo.
     await page.keyboard.press('Shift+Tab')
     await expect(account).not.toBeFocused()
     await page.keyboard.press('Tab')
     await expect(account).toBeFocused()
+    expect(await scrolled()).toBe(0)
+    await undo.focus()
     expect(await scrolled()).toBe(0)
 
     // A card or row in the strip of the note, but beside or above it.
