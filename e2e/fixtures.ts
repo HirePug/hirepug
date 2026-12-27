@@ -409,6 +409,28 @@ export async function createBoard(
   return board
 }
 
+/** The browser has no copy of what the page asked the server for. Back uses such
+ * a copy only when the page asks before it has loaded, so look for it instead. */
+export async function expectNoAnswersKept(page: Page) {
+  const kept = await page.evaluate(async () => {
+    const asked = performance
+      .getEntriesByType('resource')
+      .map(({ name }) => name)
+      .filter((name) => name.includes('/_serverFn/'))
+    const answers = await Promise.all(
+      asked.map((url) =>
+        fetch(url, { cache: 'only-if-cached', mode: 'same-origin' }).then(
+          ({ ok }) => ok,
+          () => false,
+        ),
+      ),
+    )
+    return { asked: asked.length, kept: answers.filter(Boolean).length }
+  })
+  expect(kept.asked).toBeGreaterThan(0)
+  expect(kept.kept).toBe(0)
+}
+
 /** Lets the page save, but load nothing until the function it returns runs. */
 export async function holdReload(page: Page) {
   let release = () => {}

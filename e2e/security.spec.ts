@@ -1,9 +1,13 @@
 import {
+  closeJob,
+  createDraft,
   fillJobTitle,
   expect,
+  invite,
   publishJob,
   signUpWithCompany,
   test,
+  uniqueEmail,
   violations,
 } from './fixtures.ts'
 
@@ -48,6 +52,54 @@ test('every page has security headers, and only its own scripts run', async ({
   ).toBe(false)
   // The browser reported that script, as it should.
   await expect.poll(() => violations.splice(0).length).toBe(1)
+})
+
+test('browsers keep no signed-in pages, and public pages as before', async ({
+  page,
+  request,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Kept Nowhere')
+  const address = await publishJob(page, 'Archivist')
+  const expectCache = async (path: string, status: number, cache?: string) => {
+    const response = await page.request.get(path)
+    expect(response.status(), path).toBe(status)
+    expect(response.headers()['cache-control'], path).toBe(cache)
+  }
+  const jobId = () => page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  const byId = `/jobs/kept-nowhere/${jobId()}`
+  for (const path of [
+    '/jobs/kept-nowhere',
+    address,
+    byId,
+    '/embed/kept-nowhere',
+  ]) {
+    await expectCache(path, 200)
+  }
+  // Without the session, which would open the dashboard.
+  const signIn = await request.get('/sign-in')
+  expect(signIn.status()).toBe(200)
+  expect(signIn.headers()['cache-control']).toBeUndefined()
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await createDraft(page, 'Bookbinder', 'Glue')
+  const draft = `/jobs/kept-nowhere/${jobId()}`
+  const invitation = await invite(page, uniqueEmail('teammate'))
+  for (const [path, status] of [
+    [address, 200],
+    [byId, 200],
+    [draft, 200],
+    [invitation, 200],
+    ['/dashboard', 200],
+    ['/dashboard/jobs', 200],
+    // The same page.
+    ['/%64ashboard/jobs', 200],
+    ['/Dashboard/jobs', 200],
+    ['/settings/privacy', 200],
+    ['/create-organization', 200],
+    ['/dashboard/nothing-here', 404],
+  ] as const) {
+    await expectCache(path, status, 'private, no-store')
+  }
 })
 
 test('signing in is limited per address, whatever the visitor claims', async ({

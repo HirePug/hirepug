@@ -64,7 +64,10 @@ function NotFound() {
       </p>
       {canLink && viewer?.organization && (
         <Button asChild variant="outline" className="mt-2">
-          <Link to="/dashboard/jobs">Go to Jobs</Link>
+          {/* Browsers may keep the page that this shows in, see server.ts. */}
+          <Link to="/dashboard/jobs" reloadDocument>
+            Go to Jobs
+          </Link>
         </Button>
       )}
     </ProblemPage>

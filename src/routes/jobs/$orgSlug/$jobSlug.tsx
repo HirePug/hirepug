@@ -12,6 +12,11 @@ import { BackIcon } from '#/components/icons.tsx'
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
   loader: ({ params }) => getPublicJob({ data: params }),
+  // A preview is only for the team, see server.ts.
+  headers: ({ loaderData }) =>
+    loaderData && loaderData.job.status !== 'open'
+      ? { 'Cache-Control': 'private, no-store' }
+      : undefined,
   head: ({ loaderData }) => {
     if (!loaderData) return { meta: [{ title: 'Job not found' }] }
     const { job, organization, address, url } = loaderData

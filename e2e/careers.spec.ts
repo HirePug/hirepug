@@ -366,7 +366,13 @@ test.describe('with careers pages on their own hostname', () => {
     await expect(page.getByRole('link')).toHaveCount(0)
 
     const visitor = await newVisitor(browser, baseURL)
-    const status = async (url: string) => (await visitor.goto(url))?.status()
+    const status = async (url: string) => {
+      const response = await visitor.goto(url)
+      // Public, whatever the path is called.
+      if (url.startsWith(careers))
+        expect(response?.headers()['cache-control'], url).toBeUndefined()
+      return response?.status()
+    }
     expect(await status(`${careers}/two-hosts`)).toBe(200)
     await expect(visitor.getByText('Powered by HirePug')).toHaveCount(0)
     await expect(visitor.locator('link[rel="canonical"]')).toHaveAttribute(
@@ -395,6 +401,7 @@ test.describe('with careers pages on their own hostname', () => {
 
     for (const path of [
       '/',
+      '/dashboard',
       '/settings',
       '/settings/team',
       '/sign-in',

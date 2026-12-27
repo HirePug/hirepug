@@ -20,6 +20,13 @@ function pagePolicy() {
   ]
 }
 
+/** Whether a page is for someone who is signed in. The router also ignores
+ * case, and opens /%64ashboard as /dashboard. */
+const isSignedInPage = (pathname: string) =>
+  /^\/(dashboard|settings|create-organization|invite)(\/|$)/i.test(
+    pathname.replace(/%[2-7][\da-f]/gi, (letter) => decodeURIComponent(letter)),
+  )
+
 export default createServerEntry({
   async fetch(request, opts) {
     const { WORKER_MODE, CAREERS_URL } = getEnv()
@@ -45,6 +52,22 @@ export default createServerEntry({
       // Pages allow their own scripts, see the root route.
       policy.push(headers.get('Content-Security-Policy') ?? "script-src 'none'")
       policy.push(...pagePolicy())
+      // Otherwise Back shows them after signing out, from the browser's cache.
+      // Previews of jobs say it themselves, see jobs/$orgSlug/$jobSlug.tsx.
+      if (isSignedInPage(url.pathname) && !isCareersHost(url)) {
+        headers.set('Cache-Control', 'private, no-store')
+      }
+    }
+    // Where these lead depends on who is signed in. Kept ones send Back in
+    // circles between the dashboard and Sign in.
+    if (
+      response.status >= 300 &&
+      response.status < 400 &&
+      !headers.has('Cache-Control') &&
+      !/^\/(jobs|embed)\//.test(url.pathname) &&
+      !isCareersHost(url)
+    ) {
+      headers.set('Cache-Control', 'private, no-store')
     }
     // Other websites may show the widget, but nothing else.
     if (url.pathname.startsWith('/embed/') && !isCareersHost(url)) {

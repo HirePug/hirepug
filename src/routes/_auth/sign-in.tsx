@@ -29,7 +29,11 @@ export const Route = createFileRoute('/_auth/sign-in')({
   }),
   beforeLoad: async ({ context, search }) => {
     if (await context.queryClient.ensureQueryData(viewerQuery)) {
-      throw redirect({ href: search.redirect ?? '/dashboard' })
+      // Loads fresh, like `goTo`: browsers may keep this page, see server.ts.
+      throw redirect({
+        href: search.redirect ?? '/dashboard',
+        reloadDocument: true,
+      })
     }
   },
   loader: () => getAuthConfig(),

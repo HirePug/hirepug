@@ -27,7 +27,8 @@ export const Route = createFileRoute('/_auth/sign-up')({
   }),
   beforeLoad: async ({ context }) => {
     if (await context.queryClient.ensureQueryData(viewerQuery)) {
-      throw redirect({ to: '/dashboard' })
+      // Loads fresh, like `goTo`: browsers may keep this page, see server.ts.
+      throw redirect({ to: '/dashboard', reloadDocument: true })
     }
   },
   loaderDeps: ({ search }) => ({ invite: search.invite }),
