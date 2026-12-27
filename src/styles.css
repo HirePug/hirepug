@@ -71,6 +71,9 @@
   --destructive: #ff9c8f;
   --border: #46505b;
   --input: #7a8591;
+  --link: #fed294;
+  --tint: #2a3038;
+  --idle: #2a3038;
 }
 
 @theme inline {

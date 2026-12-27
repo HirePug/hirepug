@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import type { CSSProperties, ReactNode } from 'react'
 import { ApplicationForm } from '#/components/application-form.tsx'
+import { ApplyLater } from '#/components/apply-later.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { textOn } from '#/lib/careers.ts'
@@ -31,6 +32,8 @@ export const brandStyle = (color: string | null, dark = false) =>
       '--primary': color,
       '--primary-foreground': textOn(color),
       '--ring': color,
+      // Behind the text of a button under the mouse.
+      '--link': color,
     }),
   }) as CSSProperties
 
@@ -98,7 +101,7 @@ export function PoweredBy() {
 
 /** The big title of a public page. */
 const titleClass =
-  'text-4xl leading-[1.1] font-bold tracking-[-0.03em] break-words sm:text-[44px]'
+  'text-4xl leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere sm:text-[44px]'
 
 export function CareersTitle({ children }: { children: ReactNode }) {
   return <h1 className={titleClass}>{children}</h1>
@@ -248,7 +251,7 @@ export function JobList({
 
 /** A job's description with the application form. */
 export function JobPage({
-  page: { job, organization, questions, openedAt },
+  page: { job, organization, questions, openedAt, canEmailLink },
   source,
   onApplied,
 }: {
@@ -262,6 +265,13 @@ export function JobPage({
       ? job.description.replaceAll('<a ', '<a target="_blank" ')
       : job.description
   const salary = formatSalary(job)
+  // Inside the widget, a link cannot scroll the website around it.
+  const apply = source === 'careers_page' &&
+    organization.acceptingApplications && (
+      <Button asChild>
+        <a href="#apply">Apply for this job</a>
+      </Button>
+    )
   return (
     <div className="grid gap-8">
       <div className="grid justify-items-start gap-3">
@@ -275,11 +285,12 @@ export function JobPage({
             </>
           )}
         </p>
-        {/* Inside the widget, a link cannot scroll the website around it. */}
-        {source === 'careers_page' && organization.acceptingApplications && (
-          <Button asChild className="mt-2">
-            <a href="#apply">Apply for this job</a>
-          </Button>
+        {canEmailLink ? (
+          <ApplyLater jobId={job.id} openedAt={openedAt}>
+            {apply}
+          </ApplyLater>
+        ) : (
+          apply && <div className="mt-2">{apply}</div>
         )}
       </div>
       {/* Sanitised when saved, see server/sanitize.ts. */}

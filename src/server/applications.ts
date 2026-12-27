@@ -6,7 +6,9 @@ import { getDb } from '#/server/db/client.ts'
 import { emailCandidates, emailTeam } from '#/server/db/emails.ts'
 import { listApplicationRecipients } from '#/server/db/job-access.ts'
 import type { job, organization } from '#/server/db/schema.ts'
+import { getEmailDriver } from '#/server/drivers/email/index.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { renderEmail } from '#/server/email-layout.ts'
 import { logError } from '#/server/log-error.ts'
 import { checkResume } from '#/server/resume-type.ts'
 
@@ -109,4 +111,40 @@ async function notify(
       body: `${application.fullName} applied for ${title}.`,
     })
   })
+}
+
+/**
+ * Emails someone the link to a job, for applying later. Returns whether that
+ * worked. Not through the queue, which would keep the address for a week.
+ */
+export async function sendJobLink(
+  org: Organization,
+  { id, title, slug }: Job,
+  to: string,
+): Promise<boolean> {
+  // This goes to whatever address the visitor entered, so it contains nothing
+  // else that they sent.
+  const what = `${title} at ${org.name}`
+  const message = {
+    to,
+    subject: `Your link to apply: ${what}`.replace(/\s+/g, ' '),
+    ...renderEmail({
+      body: `Here is the link to ${what}. You can apply whenever you are ready, as long as the job is open.`,
+      action: {
+        label: 'View the job',
+        url: careersUrl(org.slug, slug ?? id),
+      },
+      footer:
+        'You receive this because someone entered your address on the page of this job. If that was not you, you can ignore this email.',
+    }),
+  }
+  try {
+    await getEmailDriver().send(message, crypto.randomUUID())
+    return true
+  } catch (error) {
+    // The code only: mail servers put addresses in the message.
+    const { code } = error as NodeJS.ErrnoException
+    console.error(`[email] could not send (${code ?? 'unknown error'})`)
+    return false
+  }
 }

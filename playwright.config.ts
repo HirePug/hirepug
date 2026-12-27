@@ -90,12 +90,13 @@ export default defineConfig({
       ),
     }),
     // Requires email verification. Nothing listens on this mail server, so
-    // emails stay in the queue, where the tests read them.
+    // emails stay in the queue, where the tests read them. One test in
+    // email.spec.ts listens for a moment.
     server('verify', 3102, {
       EMAIL_DRIVER: 'smtp',
       EMAIL_FROM: 'hirepug@example.com',
       SMTP_HOST: 'localhost',
-      SMTP_PORT: '1',
+      SMTP_PORT: '3106',
       SMTP_USER: 'user',
       SMTP_PASSWORD: 'password',
       GOOGLE_CLIENT_ID: 'id',

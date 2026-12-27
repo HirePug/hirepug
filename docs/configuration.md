@@ -52,6 +52,7 @@ Keep the bucket private. HirePug checks who is asking, then hands out a link tha
 HirePug limits how often one IP address can do these things:
 
 - Apply: five times in ten minutes.
+- Have the link to a job emailed, with "Email me this link" on a job page: five times in ten minutes. One email address also gets at most three of these emails in an hour, whoever asks. To count them, HirePug keeps a keyed hash of the address, not the address itself. Once it is an hour old, the next request deletes it.
 - Sign in or sign up: three times in ten seconds each.
 - Ask for a new password or another verification email: three times a minute each.
 - Invite teammates: ten times a minute.
@@ -71,6 +72,8 @@ With `EMAIL_DRIVER=console` nothing is delivered, so new accounts skip email ver
 With `smtp` and `resend`, people must verify their email address before they can sign in. Accounts created earlier with `console` are asked to verify at their next sign-in. Failed emails are retried for about 15 minutes, and each failure is logged with its error code. After the last attempt, an email to a candidate shows as "Not delivered" on their timeline.
 
 Emails that a team member sends to a candidate carry that person's address as `Reply-To`, so answers arrive in their own inbox. HirePug does not receive email. Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
+
+"Email me this link" on a job page sends its email at once, without the queue, so that the visitor's address is not stored. If that fails, the visitor sees it and can try again; HirePug does not retry. With `console` the button is hidden.
 
 People who choose one email a day get it at 07:00 UTC.
 

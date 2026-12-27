@@ -21,6 +21,18 @@ export const acceptedFiles = [
   ...Object.values(resumeTypes),
 ].join(',')
 
+/** Hidden from people and screen readers. Bots fill it in. */
+export function SpamTrap() {
+  return (
+    <div aria-hidden className="absolute -left-[9999px]">
+      <label>
+        Leave this empty
+        <input name={TRAP_FIELD} tabIndex={-1} autoComplete="off" />
+      </label>
+    </div>
+  )
+}
+
 export function ApplicationForm({
   job,
   questions,
@@ -129,13 +141,7 @@ export function ApplicationForm({
         )
       })}
 
-      {/* Hidden from people and screen readers. Bots fill it in. */}
-      <div aria-hidden className="absolute -left-[9999px]">
-        <label>
-          Leave this empty
-          <input name={TRAP_FIELD} tabIndex={-1} autoComplete="off" />
-        </label>
-      </div>
+      <SpamTrap />
 
       <div className="grid gap-2">
         <label className="flex items-start gap-3 text-[15px] leading-[1.45]">

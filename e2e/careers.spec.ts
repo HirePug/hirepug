@@ -73,6 +73,11 @@ test('a visitor finds a job and applies, and the team gets the resume', async ({
   await expect(button).toHaveCSS('background-color', 'rgb(255, 204, 0)')
   await expect(button).toHaveCSS('color', 'rgb(0, 0, 0)')
 
+  // Without a mail server, the page does not offer to email its link.
+  await expect(
+    visitor.getByRole('button', { name: 'Email me this link' }),
+  ).toHaveCount(0)
+
   // The browser explains what is missing.
   await button.click()
   await expect(visitor.getByText('Enter your name.')).toBeVisible()

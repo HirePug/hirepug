@@ -1,13 +1,96 @@
+import { createServer } from 'node:net'
+import { createInterface } from 'node:readline'
+import type { Page } from '@playwright/test'
 import {
+  closeJob,
+  createDraft,
   emailedLink,
   expect,
   fillSignUp,
   newVisitor,
+  publishJob,
+  queryDatabase,
   signIn,
+  signUpVerified,
   signUpWithCompany,
   test,
   uniqueEmail,
 } from './fixtures.ts'
+
+/** Listens where the server `verify` sends its emails, and keeps them. */
+async function mailServer() {
+  const received: string[] = []
+  const server = createServer((socket) => {
+    let email: string[] | undefined
+    socket.on('error', () => {})
+    socket.write('220 test\r\n')
+    createInterface({ input: socket }).on('line', (line) => {
+      if (email && line !== '.') {
+        email.push(line)
+      } else if (email) {
+        // Undoes the line breaks and escapes of the email's encoding.
+        received.push(email.join('\n').replace(/=\n/g, '').replace(/=3D/g, '='))
+        email = undefined
+        socket.write('250 ok\r\n')
+      } else if (line.startsWith('DATA')) {
+        email = []
+        socket.write('354 go on\r\n')
+      } else if (line.startsWith('QUIT')) {
+        socket.end('221 bye\r\n')
+      } else {
+        socket.write('250 ok\r\n')
+      }
+    })
+  })
+  await new Promise<void>((resolve) =>
+    server.listen(3106, '127.0.0.1', resolve),
+  )
+  return {
+    to: (address: string) =>
+      received.filter((email) => email.includes(`To: ${address}\n`)),
+    [Symbol.dispose]: () => void server.close(),
+  }
+}
+
+/** The tables that have this text somewhere, those of the queue included. */
+async function tablesWith(text: string) {
+  const tables = await queryDatabase<{ name: string }>(
+    'verify',
+    `select format('%I.%I', table_schema, table_name) as name
+     from information_schema.tables
+     where table_schema in ('public', 'pgboss') and table_type = 'BASE TABLE'`,
+    [],
+  )
+  expect(tables.length).toBeGreaterThan(20)
+  const found: string[] = []
+  for (const { name } of tables) {
+    const rows = await queryDatabase(
+      'verify',
+      `select 1 from ${name} as entry
+       where strpos(lower(entry::text), lower($1)) > 0 limit 1`,
+      [text],
+    )
+    if (rows.length > 0) found.push(name)
+  }
+  return found
+}
+
+const linkButton = (page: Page) =>
+  page.getByRole('button', { name: 'Email me this link' })
+const sendButton = (page: Page) =>
+  page.getByRole('button', { name: 'Send link' })
+
+/** Opens the form, fills it in and sends it. Returns what the browser asked. */
+async function askForLink(page: Page, email: string) {
+  await linkButton(page).click()
+  await expect(page.getByLabel('Email address')).toBeFocused()
+  await page.getByLabel('Email address').fill(email)
+  // Faster than any person, the form counts as spam.
+  await page.waitForTimeout(3000)
+  const request = page.waitForRequest((asked) => asked.method() === 'POST')
+  await sendButton(page).click()
+  return request
+}
 
 test('a forgotten password is replaced and other sessions end', async ({
   page,
@@ -87,5 +170,162 @@ test.describe('with a mail server configured', () => {
     await visitor.goto(await emailedLink('verify', invited, 'Verify'))
     await visitor.getByRole('button', { name: 'Accept invitation' }).click()
     await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+  })
+
+  test('a visitor gets the link to a job by email, and the address is not kept', async ({
+    page,
+    browser,
+  }) => {
+    test.slow()
+    await signUpVerified(page, 'Later Loaves')
+    const address = await publishJob(page, 'Baker')
+    const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+    using mail = await mailServer()
+    const email = uniqueEmail('later')
+    const visitor = await newVisitor(browser, baseURL)
+    await visitor.goto(address)
+    await visitor.getByLabel('Full name').fill('Ada Later')
+
+    await linkButton(visitor).click()
+    const field = visitor.getByLabel('Email address')
+    for (const wrong of ['', 'nonsense']) {
+      await field.fill(wrong)
+      await field.press('Enter')
+      await expect(
+        visitor.getByText('Enter a valid email address.'),
+      ).toBeVisible()
+      await expect(field).toBeFocused()
+    }
+    await linkButton(visitor).click()
+    await expect(field).toHaveCount(0)
+    await expect(linkButton(visitor)).toBeFocused()
+
+    const request = await askForLink(visitor, email)
+    await expect(
+      visitor.getByText(`We sent the link to ${email}. Check your inbox.`),
+    ).toBeFocused()
+    await expect(field).toHaveCount(0)
+    await expect(visitor.getByLabel('Full name')).toHaveValue('Ada Later')
+    expect(mail.to(email)).toHaveLength(1)
+    const [first] = mail.to(email)
+    expect(first).toContain(
+      'Subject: Your link to apply: Baker at Later Loaves',
+    )
+    expect(first).toContain(`View the job: ${address}\n`)
+
+    // Whatever else a request says, the email stays the same.
+    const { 'x-tsr-serverfn': serverFn = '' } = request.headers()
+    const again = (to: string, more = {}) =>
+      page.request.post(request.url(), {
+        headers: { Origin: baseURL, 'x-tsr-serverFn': serverFn },
+        multipart: { jobId, openedAt: '1', email: to, ...more },
+      })
+    const evil = {
+      title: 'evil',
+      subject: '',
+      url: 'http://evil.example',
+      source: 'evil',
+    }
+    expect((await again(email, evil)).status()).toBe(200)
+    expect(mail.to(email)).toHaveLength(2)
+    expect(mail.to(email)[1]).toContain(`View the job: ${address}\n`)
+    expect(mail.to(email)[1]).not.toContain('evil')
+    expect((await again('nonsense')).status()).toBe(400)
+    expect((await again(email)).status()).toBe(200)
+
+    // The fourth is refused, also from another network.
+    const refused = await again(` ${email.toUpperCase()} `)
+    expect(refused.status()).toBe(429)
+    await askForLink(visitor, email)
+    await expect(
+      visitor.getByText(
+        'Too many emails to this address. Try again in an hour.',
+      ),
+    ).toBeVisible()
+    await expect(field).toHaveValue(email)
+    expect(mail.to(email)).toHaveLength(3)
+    expect(await tablesWith('Later Loaves')).toContain('public.organization')
+    expect(await tablesWith(email)).toEqual([])
+  })
+
+  test('a link that cannot be emailed is refused with the reason', async ({
+    page,
+    browser,
+  }) => {
+    test.slow()
+    await signUpVerified(page, 'Lost Letters')
+    await createDraft(page, 'Sorter', 'Letters')
+    const idOf = (at: Page) => at.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+    const draftId = idOf(page)
+    await page.goto(`/jobs/lost-letters/${draftId}`)
+    await expect(page.getByText(/This job is a draft/)).toBeVisible()
+    await expect(linkButton(page)).toHaveCount(0)
+    const address = await publishJob(page, 'Postman')
+    const jobId = idOf(page)
+
+    const email = uniqueEmail('lost')
+    const visitor = await newVisitor(browser, baseURL)
+    await visitor.goto(address)
+    await visitor.getByLabel('Full name').fill('Ada Lost')
+    const request = await askForLink(visitor, email)
+    await expect(
+      visitor.getByText(
+        'We could not send the email. Try again later, or copy the address of this page.',
+      ),
+    ).toBeVisible()
+    await expect(visitor.getByLabel('Email address')).toHaveValue(email)
+    expect(await tablesWith(email)).toEqual([])
+
+    const { pathname, search } = new URL(request.url())
+    const { 'x-tsr-serverfn': serverFn = '' } = request.headers()
+    const refusal = async (origin: string, form: Record<string, string>) => {
+      const response = await page.request.post(origin + pathname + search, {
+        headers: { Origin: origin, 'x-tsr-serverFn': serverFn },
+        multipart: { openedAt: '1', email, ...form },
+      })
+      return `${response.status()} ${await response.text()}`
+    }
+    expect(await refusal(baseURL, { jobId: draftId })).toMatch(
+      /^409 .*no longer accepting/,
+    )
+    expect(await refusal(baseURL, { jobId, subject: 'spam' })).toMatch(
+      /^400 .*could not send your email/,
+    )
+    expect(
+      await refusal(baseURL, { jobId, openedAt: String(Date.now()) }),
+    ).toMatch(/^400 .*very fast/)
+
+    // A server that only prints its emails.
+    const open = 'http://localhost:3100'
+    const elsewhere = await newVisitor(browser, open)
+    await signUpWithCompany(elsewhere, 'Owner', 'Printed Post')
+    await publishJob(elsewhere, 'Printer')
+    expect(await refusal(open, { jobId: idOf(elsewhere) })).toMatch(
+      /^409 .*could not send the email/,
+    )
+
+    // A company whose trial has ended.
+    const billing = 'http://localhost:3105'
+    const lapsed = await newVisitor(browser, billing)
+    await signUpWithCompany(lapsed, 'Owner', 'Lapsed Letters')
+    await publishJob(lapsed, 'Stamper')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = (select id from organization where slug = $1)`,
+      ['lapsed-letters'],
+    )
+    expect(await refusal(billing, { jobId: idOf(lapsed) })).toMatch(
+      /^409 .*not accepting applications right now/,
+    )
+
+    // Closing the job while the form is open.
+    await closeJob(page)
+    await expect(page.getByText('Job closed')).toBeVisible()
+    await sendButton(visitor).click()
+    await expect(
+      visitor.getByText('This job is no longer accepting applications.'),
+    ).toBeVisible()
+    await expect(visitor.getByLabel('Full name')).toHaveValue('Ada Lost')
   })
 })
