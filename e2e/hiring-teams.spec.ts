@@ -181,6 +181,18 @@ async function setRole(page: Page, name: string, role: string) {
   await page.getByRole('option', { name: role }).click()
 }
 
+const rolesButLead = ['Full access', 'Can hire', 'Can review', 'Can create']
+
+/** What the menu with someone's role offers. */
+async function rolesFor(page: Page, name: string) {
+  await page.getByRole('combobox', { name: `Role of ${name}` }).click()
+  await expect(page.getByRole('option').first()).toBeVisible()
+  const roles = await page.getByRole('option').allTextContents()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('option')).toHaveCount(0)
+  return roles
+}
+
 const invitedRow = (page: Page, email: string) =>
   teamDialog(page)
     .getByRole('list', { name: 'Invited' })
@@ -291,7 +303,7 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await expect(lead.getByRole('combobox')).toHaveCount(0)
   await expect(
     dialog.getByText(
-      'Every job needs a lead. To change it, choose Job lead for someone else.',
+      'Every job needs a lead. Only the lead, owners and admins can choose another one. To do so, choose Job lead for someone else.',
     ),
   ).toBeVisible()
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
@@ -359,15 +371,15 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   )
   for (const text of [
     'Job lead: can do everything on this job, and reads private notes.',
-    'Full access: can do everything on this job, except read the private notes of others.',
+    'Full access: can do everything on this job, except choose the job lead and read the private notes of others.',
     'Can hire: works with the candidates, but cannot change the job.',
     'Can review: sees the candidates, and adds notes and evaluations.',
     'Can create: edits and publishes the job post and its form, but does not see candidates.',
-    'Every job needs a lead.',
+    'Every job needs a lead. Only the lead, owners and admins can choose another one.',
   ]) {
     await expect(teamDialog(member)).toContainText(text)
   }
-  await expect(teamDialog(member)).not.toContainText('To change it')
+  await expect(teamDialog(member)).not.toContainText('To do so')
   await expect(teamDialog(member)).not.toContainText('For now')
 
   await setRole(page, 'Mia Mate', 'Can hire')
@@ -412,6 +424,9 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await expect(
     member.getByText('Olga Owner is now the job lead. Mia Mate has full'),
   ).toBeVisible()
+  // Which they cannot take back.
+  await expect(teamDialog(member)).not.toContainText('To do so')
+  expect(await rolesFor(member, 'Mia Mate')).toEqual(rolesButLead)
   await member.getByRole('button', { name: 'Leave this hiring team' }).click()
   const leaving = member.getByRole('alertdialog')
   await expect(leaving).toContainText('Leave this hiring team?')
@@ -535,6 +550,70 @@ test('someone with full access who lowers their own role loses the controls', as
   await expect(teamDialog(member).getByRole('combobox')).toHaveCount(0)
   await expect(teamDialog(member).getByRole('button')).toHaveText(['Close'])
   await expect(member).toHaveURL(/\/details$/)
+})
+
+test('only the lead, owners and admins choose a new lead', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'New Captain')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await addPeople('New Captain', ['Adam Min'])
+  await createDraft(page, 'Cook', 'Food')
+  await shareJobs('New Captain')
+  await page.reload()
+  await teamButton(page).click()
+
+  // With full access: every role except the lead's, also for themselves.
+  await member.setViewportSize({ width: 375, height: 667 })
+  await member.goto(new URL(page.url()).pathname)
+  await teamButton(member).click()
+  const dialog = teamDialog(member)
+  await expect(dialog).toContainText(
+    'Only the lead, owners and admins can choose another one.',
+  )
+  await expect(dialog).not.toContainText('To do so')
+  expect(
+    await dialog.evaluate((node) => node.scrollWidth - node.clientWidth),
+  ).toBe(0)
+  for (const name of ['Mia Mate', 'Adam Min']) {
+    expect(await rolesFor(member, name)).toEqual(rolesButLead)
+  }
+  await setRole(member, 'Adam Min', 'Can hire')
+  await expect(
+    member.getByText('Adam Min now has the role Can hire'),
+  ).toBeVisible()
+
+  // The owner hands the job over, and still chooses with full access.
+  await setRole(page, 'Mia Mate', 'Job lead')
+  await expect(page.getByText('Mia Mate is now the job lead.')).toBeVisible()
+  await expect(teamDialog(page)).toContainText('To do so')
+  expect(await rolesFor(page, 'Olga Owner')).toEqual([
+    'Job lead',
+    ...rolesButLead,
+  ])
+
+  // The dialog of the lead is open while the owner chooses another one.
+  await member.reload()
+  await teamButton(member).click()
+  await expect(dialog).toContainText('To do so')
+  await setRole(page, 'Adam Min', 'Job lead')
+  await expect(page.getByText('Adam Min is now the job lead.')).toBeVisible()
+  await setRole(member, 'Adam Min', 'Job lead')
+  await expect(
+    member.getByText(
+      'Only the job lead, owners and admins can choose a new lead.',
+    ),
+  ).toBeVisible()
+  await expect(rowOf(member, 'Adam Min')).toContainText('Job lead')
+  await expect(rowOf(member, 'Adam Min').getByRole('combobox')).toHaveCount(0)
+  // The menu that had the focus is gone.
+  await expect(
+    dialog.getByRole('heading', { name: 'Hiring team' }),
+  ).toBeFocused()
+  await expect(dialog).not.toContainText('To do so')
+  expect(await rolesFor(member, 'Mia Mate')).toEqual(rolesButLead)
 })
 
 test('the dialog works with the keyboard and on a phone', async ({ page }) => {
