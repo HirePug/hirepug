@@ -364,6 +364,38 @@ test('a refused order goes back to the saved one', async ({ page }) => {
   )
   await expect(button(page, 'Undo')).toHaveCount(0)
   await expectStages(page, [...five.slice(0, 4), 'Test task', 'Hired'])
+
+  // The same for an Undo, which could never work any more.
+  const refused = note(page).getByText('The list has changed meanwhile')
+  await button(page, 'Move Screening down').click()
+  await expect(note(page)).toContainText('Screening moved down.')
+  await addStages(jobId, ['Visit'])
+  await button(page, 'Undo').click()
+  await expect(refused).toBeVisible()
+  await expect(button(page, 'Undo')).toHaveCount(0)
+  await expect(button(page, 'Rename Visit')).toBeVisible()
+  await expect(button(page, 'Rename Screening')).toBeFocused()
+
+  // The stage is gone, by the time of the Undo or of the move itself.
+  const remove = (name: string) =>
+    queryDatabase('open', 'delete from stage where job_id = $1 and name = $2', [
+      jobId,
+      name,
+    ])
+  await button(page, 'Move Screening down').click()
+  await expect(note(page)).toContainText('Screening moved down.')
+  await remove('Screening')
+  await button(page, 'Undo').click()
+  await expect(refused).toBeVisible()
+  await expect(button(page, 'Rename Screening')).toHaveCount(0)
+  await expect(button(page, 'Add stage')).toBeFocused()
+
+  await remove('Interview')
+  await button(page, 'Move Interview down').focus()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Rename Interview')).toHaveCount(0)
+  await expect(refused).toBeVisible()
+  await expect(button(page, 'Add stage')).toBeFocused()
 })
 
 test('Edit on a column opens the stage in the list', async ({ page }) => {

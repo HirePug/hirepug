@@ -78,16 +78,17 @@ const addTemplates = (company: string, first: string, second: string) =>
     [company, first, second],
   )
 
-/** Three questions on the form of the company's only job. */
-const addQuestions = (company: string) =>
+/** Questions at the end of the form of the company's only job. */
+const addQuestions = (company: string, labels = 'First?,Second?,Third?') =>
   queryDatabase(
     'open',
     `insert into job_question (organization_id, job_id, label, type, required, position)
-     select organization_id, job.id, label, 'short_text', false, position
+     select organization_id, job.id, label, 'short_text', false,
+       at + (select count(*) from job_question where job_id = job.id)
      from job join organization on organization.id = organization_id,
-       (values ('First?', 0), ('Second?', 1), ('Third?', 2)) as q (label, position)
+       unnest(string_to_array($2, ',')) with ordinality as q (label, at)
      where organization.name = $1`,
-    [company],
+    [company, labels],
   )
 
 /** Holds the answer to the next save until the function it returns runs. */
@@ -1160,5 +1161,199 @@ test('the button on an empty Home stays within its card on a phone', async ({
     })
     expect(room, `at ${width}px`).toBeGreaterThanOrEqual(0)
     expect({ cut, sideways }).toEqual({ cut: false, sideways: false })
+  }
+})
+
+const listChanged =
+  'The list has changed meanwhile, so its order was not saved.'
+const expectQuestions = (page: Page, labels: string[]) =>
+  expect(page.locator('ol [data-item] span.text-\\[17px\\]')).toHaveText(labels)
+
+test('a refused move of a question says so in view, and keeps the focus', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await signUpWithCompany(page, 'Olga Owner', 'Longer Lists')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await addQuestions('Longer Lists', 'First?,Second?,Third?,Fourth?,Fifth?')
+  await open(page, `${job}/form`)
+  await addQuestions('Longer Lists', 'Sixth?,Seventh?,Eighth?')
+  const down = button(page, 'Move down: First?')
+  await down.focus()
+  await page.keyboard.press('Enter')
+  const text = page.getByRole('status').getByText(listChanged)
+  await expect(text).toBeInViewport({ ratio: 1 })
+  await expectQuestions(
+    page,
+    'First?,Second?,Third?,Fourth?,Fifth?,Sixth?,Seventh?,Eighth?'.split(','),
+  )
+  await expect(down).toBeFocused()
+  await expect(down).toBeInViewport({ ratio: 1 })
+  const note = text.locator('..')
+  const top = async (locator: Locator) => (await locator.boundingBox())!.y
+  const bottom = async (locator: Locator) => {
+    const box = (await locator.boundingBox())!
+    return box.y + box.height
+  }
+  expect(await bottom(down)).toBeLessThanOrEqual(await top(note))
+
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 667 })
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width)
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    expect(await bottom(button(page, 'Add question'))).toBeLessThanOrEqual(
+      await top(note),
+    )
+  }
+
+  // Not over the buttons of a question that is being edited.
+  await button(page, 'Edit: First?').click()
+  await page.getByLabel('Question', { exact: true }).fill('')
+  await page.keyboard.press('Enter')
+  const problem = page.getByText('Write the question first.')
+  await expect(problem).toBeAttached()
+  await expect(problem).not.toBeInViewport()
+})
+
+test('after moving a question, the focus is on its arrow', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Arrow Keys')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await addQuestions('Arrow Keys')
+  await open(page, `${job}/form`)
+  const up = button(page, 'Move up: First?')
+  const down = button(page, 'Move down: First?')
+  await down.focus()
+  for (const [order, next] of [
+    [['Second?', 'First?', 'Third?'], down],
+    // It cannot go further, so the other arrow has the focus.
+    [['Second?', 'Third?', 'First?'], up],
+    [['Second?', 'First?', 'Third?'], up],
+    [['First?', 'Second?', 'Third?'], down],
+  ] as const) {
+    await page.keyboard.press('Enter')
+    await expectQuestions(page, [...order])
+    await expectRing(next)
+  }
+
+  // Someone who went on to another control stays there.
+  const release = await holdSave(page)
+  await page.keyboard.press('Enter')
+  await expect(down).toBeDisabled()
+  const other = button(page, 'Edit: Third?')
+  await other.focus()
+  release()
+  await expect(down).toBeEnabled()
+  // Later than the focus would move.
+  await page.waitForTimeout(300)
+  await expect(other).toBeFocused()
+
+  // The question is gone.
+  await queryDatabase(
+    'open',
+    `delete from job_question where label = 'First?' and organization_id =
+       (select id from organization where name = $1)`,
+    ['Arrow Keys'],
+  )
+  await down.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(listChanged)).toBeVisible()
+  await expectQuestions(page, ['Second?', 'Third?'])
+  await expect(button(page, 'Add question')).toBeFocused()
+})
+
+test('an Undo refused because the list has changed loses its button', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Late Undos')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await addQuestions('Late Undos')
+  await open(page, `${job}/form`)
+  const undo = button(page, 'Undo')
+  for (const [added, first] of [
+    ['Fourth?', 'First?'],
+    ['Fifth?', 'Second?'],
+  ] as const) {
+    await button(page, `Move down: ${first}`).click()
+    await expect(page.getByText('Question moved down.')).toBeVisible()
+    await addQuestions('Late Undos', added)
+    let release = () => {}
+    if (added === 'Fifth?') release = await holdSave(page)
+    await undo.focus()
+    await page.keyboard.press('Enter')
+    if (added === 'Fifth?') await button(page, 'Edit: Third?').focus()
+    release()
+    await expect(page.getByRole('status').getByText(listChanged)).toBeVisible()
+    await expect(undo).toHaveCount(0)
+    await expect(button(page, `Edit: ${added}`)).toBeVisible()
+    // Someone who went on to another control stays there.
+    await page.waitForTimeout(added === 'Fifth?' ? 300 : 0)
+    await expect(
+      button(page, `Edit: ${added === 'Fifth?' ? 'Third?' : first}`),
+    ).toBeFocused()
+  }
+  await expectQuestions(page, [
+    'First?',
+    'Second?',
+    'Third?',
+    'Fourth?',
+    'Fifth?',
+  ])
+})
+
+test('after a failed save in the settings, the focus is back on Save', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Bar None')
+  await addTemplates('Bar None', 'Later', 'Never')
+  for (const [path, label, name] of [
+    ['/settings/templates', 'Subject', 'Save template'],
+    ['/settings/organization', 'Website', 'Save changes'],
+    ['/settings/careers', 'Privacy policy', 'Save changes'],
+  ] as const) {
+    await open(page, path)
+    if (name === 'Save template') {
+      await page.getByRole('link', { name: 'Edit Later' }).click()
+    }
+    const field = page.getByLabel(label)
+    const save = button(page, name)
+    const typed = 'https://example.com/typed'
+    await field.fill(typed)
+    // Organization tidies the field when it loses the focus.
+    await save.focus()
+    let held = Promise.resolve()
+    await page.route('**/*', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      await held
+      await route.fulfill({ status: 500 })
+    })
+    const wrong = page.getByRole('status').getByText(/went wrong/)
+    await page.keyboard.press('Enter')
+    await expect(wrong).toBeVisible()
+    await expectRing(save)
+    await expect(field).toHaveValue(typed)
+
+    // Someone who went on to a field stays there.
+    const { promise, resolve } = Promise.withResolvers<void>()
+    held = promise
+    await page.keyboard.press('Enter')
+    await expect(save).toBeDisabled()
+    await field.focus()
+    resolve()
+    await expect(save).toBeEnabled()
+    await expect(wrong).toBeVisible()
+    await expect(field).toBeFocused()
+
+    await page.unrouteAll()
+    await save.focus()
+    await page.keyboard.press('Enter')
+    await expect(
+      page.getByText(name === 'Save template' ? 'Later saved' : /^Saved/),
+    ).toBeVisible()
   }
 })
