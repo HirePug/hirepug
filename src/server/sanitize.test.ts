@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { sanitizeDescription } from './sanitize.ts'
+import { htmlToText, sanitizeDescription } from './sanitize.ts'
 
 it('keeps the formatting the editor offers', () => {
   const html =
@@ -30,4 +30,28 @@ it.each([
 
 it('treats a description without text as empty', () => {
   expect(sanitizeDescription('<p></p><p> &nbsp;</p>')).toBe('')
+})
+
+it.each([
+  ['<p>One</p><p>Two<br>Three</p>', 'One\nTwo\nThree'],
+  ['<div>One</div>\n<div><br></div>\n<div>Two</div>', 'One\n\nTwo'],
+  ['Hi<ul><li>a</li><li><p>b</p></li></ul>bye', 'Hi\na\nb\nbye'],
+  [
+    '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>',
+    'a\nb\nc',
+  ],
+  ['a <b>bold</b>\n  word<br><br><br><br>end', 'a bold word\n\nend'],
+  [
+    '&lt;b&gt; &amp;lt; &quot;x&quot; &eacute;&nbsp;&#8364;',
+    '<b> &lt; "x" é €',
+  ],
+  [
+    '<head><title>T</title><style>p{}</style></head><body>Hi<script>x()</script><img src="https://x.com/a.png" onerror="x()"></body>',
+    'Hi',
+  ],
+  ['<html><head><title>T</title><body>Hi', 'Hi'],
+  ['<!-- no --> <a href="https://x.com">link</a>', 'link'],
+  ['', ''],
+])('turns the HTML of an email into text: %s', (html, text) => {
+  expect(htmlToText(html)).toBe(text)
 })

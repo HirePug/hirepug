@@ -56,6 +56,20 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await dialog.getByLabel('Start time').fill('10:00')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Interview saved')).toBeVisible()
+  await queryDatabase(
+    'open',
+    `insert into email_message (organization_id, application_id, direction,
+       to_candidate, "to", status, from_address, subject, body)
+     select application.organization_id, application.id, direction,
+       direction = 'out', '', 'sent', 'ann@example.com', 'Our talk', 'Hello'
+     from application join candidate on candidate.id = candidate_id
+     join organization on organization.id = application.organization_id,
+       unnest(array['in', 'out']) as direction
+     where organization.name = $1 and full_name = 'Ann One'`,
+    ['Look Only'],
+  )
+  await page.reload()
+  await expect(page.getByText('Our talk')).toHaveCount(2)
   await shareJobs('Look Only')
   await setRole('Look Only', 'can_review')
 
@@ -125,6 +139,13 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await expect(mia.getByText('60 minutes with Olga Owner')).toBeVisible()
   await expect(mia.getByText('Stage: Applied')).toBeVisible()
   await expectNone()
+  await expect(mia.getByText('Olga Owner scheduled an interview')).toBeVisible()
+  await expect(mia.getByText('Our talk')).toHaveCount(0)
+  await openTab(mia, 'Emails')
+  await expect(
+    mia.getByText('Your role on this job does not include reading emails.'),
+  ).toBeVisible()
+  await openTab(mia, 'Activity')
   await mia.getByText('Strong yes', { exact: true }).click()
   await mia.getByRole('button', { name: 'Save evaluation' }).click()
   await expect(mia.getByText('Evaluation saved')).toBeVisible()

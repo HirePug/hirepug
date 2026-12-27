@@ -44,6 +44,7 @@ import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
 import { Route as ApiLogoOrgIdRouteImport } from './routes/api/logo.$orgId'
 import { Route as ApiWebhooksCreemRouteImport } from './routes/api/webhooks/creem'
+import { Route as ApiWebhooksResendRouteImport } from './routes/api/webhooks/resend'
 import { Route as EmbedOrgSlugIndexRouteImport } from './routes/embed/$orgSlug/index'
 import { Route as EmbedOrgSlugJobSlugRouteImport } from './routes/embed/$orgSlug/$jobSlug'
 import { Route as JobsOrgSlugIndexRouteImport } from './routes/jobs/$orgSlug/index'
@@ -240,6 +241,11 @@ const ApiWebhooksCreemRoute = ApiWebhooksCreemRouteImport.update({
   path: '/api/webhooks/creem',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWebhooksResendRoute = ApiWebhooksResendRouteImport.update({
+  id: '/api/webhooks/resend',
+  path: '/api/webhooks/resend',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EmbedOrgSlugIndexRoute = EmbedOrgSlugIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -386,6 +392,7 @@ export interface FileRoutesByFullPath {
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
+  '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -439,6 +446,7 @@ export interface FileRoutesByTo {
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
+  '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -496,6 +504,7 @@ export interface FileRoutesById {
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
+  '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -553,6 +562,7 @@ export interface FileRouteTypes {
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
     | '/api/webhooks/creem'
+    | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -606,6 +616,7 @@ export interface FileRouteTypes {
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
     | '/api/webhooks/creem'
+    | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -662,6 +673,7 @@ export interface FileRouteTypes {
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
     | '/api/webhooks/creem'
+    | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -700,6 +712,7 @@ export interface RootRouteChildren {
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
   ApiLogoOrgIdRoute: typeof ApiLogoOrgIdRoute
   ApiWebhooksCreemRoute: typeof ApiWebhooksCreemRoute
+  ApiWebhooksResendRoute: typeof ApiWebhooksResendRoute
   JobsOrgSlugJobSlugRoute: typeof JobsOrgSlugJobSlugRoute
   JobsOrgSlugSitemapDotxmlRoute: typeof JobsOrgSlugSitemapDotxmlRoute
   JobsOrgSlugIndexRoute: typeof JobsOrgSlugIndexRoute
@@ -952,6 +965,13 @@ declare module '@tanstack/react-router' {
       path: '/api/webhooks/creem'
       fullPath: '/api/webhooks/creem'
       preLoaderRoute: typeof ApiWebhooksCreemRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/webhooks/resend': {
+      id: '/api/webhooks/resend'
+      path: '/api/webhooks/resend'
+      fullPath: '/api/webhooks/resend'
+      preLoaderRoute: typeof ApiWebhooksResendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/embed/$orgSlug/': {
@@ -1234,6 +1254,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,
   ApiLogoOrgIdRoute: ApiLogoOrgIdRoute,
   ApiWebhooksCreemRoute: ApiWebhooksCreemRoute,
+  ApiWebhooksResendRoute: ApiWebhooksResendRoute,
   JobsOrgSlugJobSlugRoute: JobsOrgSlugJobSlugRoute,
   JobsOrgSlugSitemapDotxmlRoute: JobsOrgSlugSitemapDotxmlRoute,
   JobsOrgSlugIndexRoute: JobsOrgSlugIndexRoute,

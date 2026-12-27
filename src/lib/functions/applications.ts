@@ -27,6 +27,7 @@ import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { listJobTeam } from '#/server/db/job-access.ts'
 import { findJob } from '#/server/db/jobs.ts'
+import { getEnv } from '#/server/env.ts'
 
 const id = z.uuid()
 
@@ -117,6 +118,8 @@ export const getApplication = createServerFn()
       team: team.map((person) => ({ id: person.id, name: person.name })),
       viewerId: context.user.id,
       company: context.membership.name,
+      /** Or answers go to the inbox of whoever wrote. */
+      receivesAnswers: getEnv().INBOUND_DOMAIN !== undefined,
     }
   })
 export type ApplicationDetails = Awaited<ReturnType<typeof getApplication>>

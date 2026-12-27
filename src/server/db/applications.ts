@@ -668,24 +668,32 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
         .leftJoin(user, eq(user.id, activity.actorId))
         .where(eq(activity.applicationId, applicationId))
         .orderBy(desc(activity.createdAt)),
-      db
-        .select({
-          id: emailMessage.id,
-          sender: user.name,
-          subject: emailMessage.subject,
-          body: emailMessage.body,
-          status: emailMessage.status,
-          createdAt: emailMessage.createdAt,
-        })
-        .from(emailMessage)
-        .leftJoin(user, eq(user.id, emailMessage.sentBy))
-        .where(
-          and(
-            eq(emailMessage.applicationId, applicationId),
-            eq(emailMessage.toCandidate, true),
-          ),
-        )
-        .orderBy(desc(emailMessage.createdAt)),
+      found.canWork
+        ? db
+            .select({
+              id: emailMessage.id,
+              direction: emailMessage.direction,
+              sender: user.name,
+              fromName: emailMessage.fromName,
+              fromAddress: emailMessage.fromAddress,
+              subject: emailMessage.subject,
+              body: emailMessage.body,
+              status: emailMessage.status,
+              createdAt: emailMessage.createdAt,
+            })
+            .from(emailMessage)
+            .leftJoin(user, eq(user.id, emailMessage.sentBy))
+            .where(
+              and(
+                eq(emailMessage.applicationId, applicationId),
+                or(
+                  eq(emailMessage.toCandidate, true),
+                  eq(emailMessage.direction, 'in'),
+                ),
+              ),
+            )
+            .orderBy(desc(emailMessage.createdAt))
+        : [],
     ])
   return { ...found, stages, answers, notes, evaluations, timeline, emails }
 }

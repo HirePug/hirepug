@@ -81,7 +81,7 @@ export function EmailFields({
 }
 
 export function EmailDialog({
-  application: { id, candidate, job, company },
+  application: { id, candidate, job, company, receivesAnswers },
   returnFocus,
   onClose,
 }: {
@@ -125,7 +125,10 @@ export function EmailDialog({
         <DialogHeader>
           <DialogTitle>Email {candidate.fullName}</DialogTitle>
           <DialogDescription>
-            To {candidate.email}. Answers go to your own inbox.
+            To {candidate.email}.{' '}
+            {receivesAnswers
+              ? 'Answers appear in HirePug, under Emails.'
+              : 'Answers go to your own inbox.'}
           </DialogDescription>
         </DialogHeader>
         <EmailNotSetUp />
