@@ -166,11 +166,8 @@ test.describe('with billing on', () => {
     await page.clock.runFor(4000)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(message).toContainText(
-      /We canceled Starter, paid monthly, on \d+ \w+ \d{4}\. That payment is not refunded automatically\./,
+      /We canceled Starter, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The canceled plan is not refunded automatically\./,
     )
-    await expect(
-      message.getByRole('link', { name: 'mohit@hirepug.com' }),
-    ).toHaveAttribute('href', 'mailto:mohit@hirepug.com')
 
     // Two minutes after the checkout, the page stops asking.
     await page.clock.runFor(120_000)
@@ -189,7 +186,7 @@ test.describe('with billing on', () => {
     )
     await page.goto('/settings/billing')
     await expect(message).toContainText(
-      'We are still canceling Starter, paid monthly, so it may renew. If this message is still here tomorrow, email mohit@hirepug.com.',
+      'We are still canceling Starter, paid monthly, so it may renew. Your current plan keeps running. If this message is still here tomorrow, email mohit@hirepug.com.',
     )
     await expect(message).not.toContainText('We canceled')
 
@@ -203,6 +200,111 @@ test.describe('with billing on', () => {
     expect(await refused!.text()).not.toContain('replacedPlans')
     await expect(page.getByText('Only owners can do this.')).toBeVisible()
     await expect(message).toHaveCount(0)
+  })
+
+  test('paying twice for the same plan says that one keeps running', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Same Co')
+    const pay = () =>
+      page.goto('/api/billing/fake-checkout?product=prod_e2e_growth_monthly')
+    await pay()
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await pay()
+
+    const message = page
+      .getByRole('status')
+      .filter({ hasText: 'You paid for more than one plan.' })
+    const keepsRunning = 'Your current plan keeps running.'
+    await expect(message).toHaveText(
+      /^You paid for more than one plan\. We canceled Growth, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The canceled plan is not refunded automatically\. Our Terms of Service say how much you can get back\. To ask for it, email mohit@hirepug\.com\.$/,
+    )
+    await expect(
+      message.getByRole('link', { name: 'mohit@hirepug.com' }),
+    ).toHaveAttribute('href', 'mailto:mohit@hirepug.com')
+    const terms = message.getByRole('link', { name: 'Terms of Service' })
+    await expect(terms).toHaveAttribute('href', 'https://hirepug.com/terms')
+    await expect(terms).toHaveAttribute('target', '_blank')
+    await terms.focus()
+    await page.keyboard.press('Tab')
+    await expect(
+      message.getByRole('link', { name: 'mohit@hirepug.com' }),
+    ).toBeFocused()
+
+    await page.setViewportSize({ width: 375, height: 800 })
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+
+    for (const status of ['past_due', 'canceled']) {
+      await queryDatabase(
+        'billing',
+        `update subscription set status = $2 where organization_id = ${organizationOf}`,
+        ['same-co', status],
+      )
+      await page.goto('/settings/billing')
+      await expect(message).toContainText('We canceled Growth')
+      await expect(message).not.toContainText(keepsRunning)
+    }
+    await queryDatabase(
+      'billing',
+      `update replaced_subscription set canceled_at = null
+       where organization_id = ${organizationOf}`,
+      ['same-co'],
+    )
+    await page.goto('/settings/billing')
+    await expect(message).toHaveText(
+      'You paid for more than one plan. We are still canceling Growth, paid monthly, so it may renew. If this message is still here tomorrow, email mohit@hirepug.com.',
+    )
+  })
+
+  test('"How to pay" follows the plan until the owner chooses', async ({
+    page,
+    context,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Follow Co')
+    // Looks for a payment every few seconds, as after a checkout.
+    await page.goto('/settings/billing?checkout=done')
+    const how = (tab: Page, name: string) =>
+      tab
+        .getByRole('group', { name: 'How to pay' })
+        .getByRole('button', { name })
+    const growth = page.getByRole('listitem', { name: 'Growth' })
+    const yourPlan = growth.getByRole('button', { name: 'Your plan' })
+    await expect(how(page, 'Monthly')).toHaveAttribute('aria-pressed', 'true')
+
+    const other = await context.newPage()
+    await choosePlan(other, 'Growth', true)
+    await expect(how(page, 'Yearly')).toHaveAttribute('aria-pressed', 'true')
+    await expect(yourPlan).toBeDisabled()
+    await expect(growth.getByText('$990 a year')).toBeVisible()
+
+    await other.reload()
+    await expect(how(other, 'Yearly')).toHaveAttribute('aria-pressed', 'true')
+    // Does nothing until React is ready.
+    await expect(async () => {
+      await how(other, 'Monthly').click()
+      await expect(how(other, 'Monthly')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+        { timeout: 500 },
+      )
+    }).toPass()
+    await other.getByRole('button', { name: 'Choose Growth' }).click()
+    await expect(other.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(how(page, 'Monthly')).toHaveAttribute('aria-pressed', 'true')
+    await expect(yourPlan).toBeDisabled()
+
+    // A choice stays, and is what is bought.
+    await how(page, 'Yearly').click()
+    await other.getByRole('button', { name: 'Choose Scale' }).click()
+    await expect(page.getByText('Scale, paid monthly')).toBeVisible()
+    await expect(how(page, 'Yearly')).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await expect(page.getByText('Scale, paid yearly')).toBeVisible()
+    expect(await subscriptionOf('follow-co')).toEqual([
+      { plan: 'scale', interval: 'annual', status: 'active' },
+    ])
   })
 
   test.describe('far from the server', () => {
