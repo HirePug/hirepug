@@ -5,6 +5,7 @@ import {
 } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
+import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
 import { Chip, SaveBar } from '#/components/save-bar.tsx'
@@ -313,13 +314,12 @@ function PrivacySettings() {
             </AlertDialogDescription>
             <p className={noteClass()}>
               Need them later?{' '}
-              <a
-                href="/api/export/candidates"
-                download
+              <ExportLink
+                path="candidates"
                 className="font-semibold text-link underline"
               >
                 Export them as CSV
-              </a>{' '}
+              </ExportLink>{' '}
               first.
             </p>
           </AlertDialogHeader>
