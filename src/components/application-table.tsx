@@ -194,6 +194,8 @@ function StageMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
+        // The button's own id replaces the one the menu would look for.
+        aria-labelledby={stageMenuId(row.id)}
         className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
         onCloseAutoFocus={(event) => {
           event.preventDefault()

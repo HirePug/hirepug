@@ -112,6 +112,9 @@ test('moves and undoes in both tables', async ({ page }) => {
 
     // The click that closes the menu does not open the row under it.
     await openMenu(page, 'Ann One')
+    await expect(page.getByRole('menu')).toHaveAccessibleName(
+      (await menu(page, 'Ann One').getAttribute('aria-label'))!,
+    )
     const other = (await row(page, 'Ben Two').boundingBox())!
     await page.mouse.click(other.x + 60, other.y + other.height / 2)
     await expect(page.getByRole('menu')).toHaveCount(0)
@@ -696,6 +699,54 @@ test('fits a phone, and has no accessibility problems axe can find', async ({
       await expect(menu(page, 'Ben Two')).toHaveText('Applied')
       await expect(undo(page)).toHaveCount(0)
     }
+  }
+})
+
+test('a note of several lines has space around its text', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Roomy Notes')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const long = 'Interview with everyone who works in the kitchen every night'
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 where job_id = $1 and name = 'Interview'`,
+    [jobOf(board), long],
+  )
+  const note = page.getByRole('status').filter({ has: undo(page) })
+  const change = page.getByRole('button', {
+    name: /^Move Ann One|stage of Ann One/,
+  })
+  /** The height of the note, and the space above and below its text. */
+  const measure = () =>
+    note.evaluate((element) => {
+      const text = document.createRange()
+      text.selectNodeContents(element.querySelector('span')!)
+      const lines = text.getBoundingClientRect()
+      const box = element.getBoundingClientRect()
+      return {
+        height: box.height,
+        lines: new Set([...text.getClientRects()].map(({ y }) => y)).size,
+        space: Math.min(lines.top - box.top, box.bottom - lines.bottom),
+        fits: document.documentElement.scrollWidth <= window.innerWidth,
+      }
+    })
+  for (const table of [board, `${board}?view=table`, '/dashboard/candidates']) {
+    await page.setViewportSize({ width: 375, height: 700 })
+    await page.goto(table)
+    await page.waitForLoadState('networkidle')
+    await change.click()
+    await page.getByRole('menuitem', { name: long }).click()
+    await expect(note).toContainText(long)
+    const several = await measure()
+    expect(several.lines).toBeGreaterThanOrEqual(3)
+    expect(several.space).toBeGreaterThanOrEqual(8)
+    expect(several.fits).toBe(true)
+
+    await expect(undo(page)).toBeEnabled()
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await change.click()
+    await page.getByRole('menuitem', { name: 'Offer' }).click()
+    await expect(note).toContainText('Ann One moved to Offer')
+    expect(await measure()).toMatchObject({ lines: 1, height: 48, fits: true })
   }
 })
 

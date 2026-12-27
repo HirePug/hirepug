@@ -14,11 +14,11 @@ import {
   useRowDrag,
 } from '#/components/sortable-row.tsx'
 import type { useListChanges } from '#/components/sortable-row.tsx'
+import { StageDot } from '#/components/stage-dot.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { stageNameSchema } from '#/lib/jobs.ts'
 import type { StageKind } from '#/lib/jobs.ts'
-import { stageColors } from '#/lib/pipeline.ts'
 
 const IDEAS = ['Phone call', 'Test task', 'Team interview', 'Reference check']
 
@@ -107,7 +107,6 @@ export function StageList({
       : undefined
   const [draft, setDraft] = useState('')
   const [target, setTarget] = useState('')
-  const colors = stageColors(stages)
   const last = stages.length - 1
 
   const start = (next: Mode | undefined, text = '') => {
@@ -333,11 +332,7 @@ export function StageList({
                     ) : (
                       <>
                         <div className="flex min-w-0 flex-[1_1_120px] items-center gap-3">
-                          <span
-                            aria-hidden
-                            className="size-2.5 shrink-0 rounded-full"
-                            style={{ background: colors[index] }}
-                          />
+                          <StageDot kind={stage.kind} position={index} />
                           <div className="flex min-w-0 flex-col gap-px">
                             <span className="text-[17px] font-semibold [overflow-wrap:anywhere]">
                               {stage.name}

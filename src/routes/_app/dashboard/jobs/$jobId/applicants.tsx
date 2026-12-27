@@ -324,8 +324,7 @@ function Board({ moves }: { moves: StageChanges }) {
       cards={sortCards(cards, order)}
       canEdit={job.rights.manageJob}
       canMove={job.rights.workWithCandidates}
-      onChange={moves.change}
-      focusMenu={moves.focusMenu}
+      changes={moves}
     />
   )
 }
