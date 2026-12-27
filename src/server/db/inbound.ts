@@ -7,7 +7,9 @@ import { listAnswerRecipients } from '#/server/db/job-access.ts'
 import {
   application,
   candidate,
+  emailAttachment,
   emailMessage,
+  file,
   job,
   organization,
 } from '#/server/db/schema.ts'
@@ -56,6 +58,17 @@ function clean(text: string, max: number) {
 }
 const cleanLine = (text: string) =>
   clean(text.replace(/\s+/g, ' ').trim(), MAX_LINE)
+
+/** The name of an attachment, as it is shown and stored. Without characters
+ * that nobody sees, or that turn the text after them around. */
+export const cleanFileName = (name: string) =>
+  clean(
+    name.replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Bidi_Control}]/gu, ''),
+    Infinity,
+  )
+    // The end has the extension.
+    .slice(-200)
+    .trim() || 'Unnamed file'
 
 /** Ids as they are in headers. Not longer than an index of Postgres can take. */
 const messageIds = (header = '') => header.match(/<[!-;=?-~]{1,1000}>/g) ?? []
@@ -191,55 +204,122 @@ async function notifyTeam(
   })
 }
 
-/** Stores an email with the application that it answers, and tells the team. Drops it when there is
- * none, and when it is stored already. */
-export function storeReceivedEmail(email: ReceivedEmail): Promise<void> {
-  return getDb().transaction(async (tx) => {
-    if (isAutomatic(email.headers)) return
-    for (const applicationId of await findMatches(tx, email)) {
-      const [found] = await tx
-        .select({ organizationId: organization.id })
-        .from(organization)
-        .innerJoin(application, eq(application.organizationId, organization.id))
-        .where(eq(application.id, applicationId))
-        // Waits for a deletion, and then finds nothing. In the order in which
-        // deleting an organization locks them, or the two could deadlock.
-        .for('key share', { of: [organization, application] })
-      if (!found) continue
+/** The application that an email answers. Undefined for one to drop. */
+async function findTarget(tx: Tx, email: ReceivedEmail) {
+  if (isAutomatic(email.headers)) return undefined
+  for (const applicationId of await findMatches(tx, email)) {
+    const [found] = await tx
+      .select({
+        organizationId: organization.id,
+        applicationId: application.id,
+      })
+      .from(organization)
+      .innerJoin(application, eq(application.organizationId, organization.id))
+      .where(eq(application.id, applicationId))
+      // Waits for a deletion, and then finds nothing. In the order in which
+      // deleting an organization locks them, or the two could deadlock.
+      .for('key share', { of: [organization, application] })
+    if (found) return found
+  }
+  return undefined
+}
 
-      const sender = parseAddress(email.headers.get('from') || email.from)
-      const text = email.text.trim() ? email.text : htmlToText(email.html)
-      const [stored] = await tx
-        .insert(emailMessage)
-        .values({
-          ...found,
-          applicationId,
-          direction: 'in',
-          status: 'sent',
-          // Not the reply address, which has the token.
-          to: '',
-          fromAddress: cleanLine(
-            parseAddress(email.from).address || sender.address,
-          ),
-          fromName:
-            cleanLine(
-              sender.name.replace(/^\s*"|"\s*$/g, '').replace(/\\(.)/g, '$1'),
-            ) || null,
-          subject: cleanLine(email.subject),
-          body: clean(text.replace(/\r\n?/g, '\n').trim(), MAX_BODY),
-          messageId: messageIds(email.messageId)[0] ?? email.id,
-          inReplyTo: messageIds(email.headers.get('in-reply-to'))[0],
-          createdAt: email.receivedAt,
-        })
-        .onConflictDoNothing({
-          target: [emailMessage.messageId, emailMessage.organizationId],
-        })
-        .returning({
-          id: emailMessage.id,
-          fromAddress: emailMessage.fromAddress,
-        })
-      if (stored) await notifyTeam(tx, email, { ...stored, applicationId })
-      return
+const idOf = (email: ReceivedEmail) =>
+  messageIds(email.messageId)[0] ?? email.id
+
+/** The company that gets an email. Undefined for one to drop, and for one that
+ * is stored already. */
+export const findReceiver = (email: ReceivedEmail) =>
+  getDb().transaction(async (tx) => {
+    const target = await findTarget(tx, email)
+    if (!target) return undefined
+    const { organizationId } = target
+    const stored = await tx.$count(
+      emailMessage,
+      and(
+        eq(emailMessage.messageId, idOf(email)),
+        eq(emailMessage.organizationId, organizationId),
+      ),
+    )
+    return stored ? undefined : organizationId
+  })
+
+/** An attachment to list with an email, with its file if that was saved. */
+export type Attachment = {
+  name: string
+  saved?: Pick<
+    typeof file.$inferInsert,
+    'storageKey' | 'mimeType' | 'sizeBytes'
+  >
+}
+
+/** Stores an email with the application that it answers, and tells the team.
+ * Returns false when it drops it: when there is none, and when it is stored
+ * already. */
+export function storeReceivedEmail(
+  email: ReceivedEmail,
+  attachments: Attachment[],
+): Promise<boolean> {
+  return getDb().transaction(async (tx) => {
+    const target = await findTarget(tx, email)
+    if (!target) return false
+    const { organizationId, applicationId } = target
+    const sender = parseAddress(email.headers.get('from') || email.from)
+    const text = email.text.trim() ? email.text : htmlToText(email.html)
+    const [stored] = await tx
+      .insert(emailMessage)
+      .values({
+        organizationId,
+        applicationId,
+        direction: 'in',
+        status: 'sent',
+        // Not the reply address, which has the token.
+        to: '',
+        fromAddress: cleanLine(
+          parseAddress(email.from).address || sender.address,
+        ),
+        fromName:
+          cleanLine(
+            sender.name.replace(/^\s*"|"\s*$/g, '').replace(/\\(.)/g, '$1'),
+          ) || null,
+        subject: cleanLine(email.subject),
+        body: clean(text.replace(/\r\n?/g, '\n').trim(), MAX_BODY),
+        messageId: idOf(email),
+        inReplyTo: messageIds(email.headers.get('in-reply-to'))[0],
+        createdAt: email.receivedAt,
+      })
+      .onConflictDoNothing({
+        target: [emailMessage.messageId, emailMessage.organizationId],
+      })
+      .returning({
+        id: emailMessage.id,
+        fromAddress: emailMessage.fromAddress,
+      })
+    if (!stored) return false
+    for (const [position, { name, saved }] of attachments.entries()) {
+      const [row] = saved
+        ? await tx
+            .insert(file)
+            .values({ ...saved, organizationId, originalName: name })
+            .returning({ id: file.id })
+        : []
+      await tx.insert(emailAttachment).values({
+        organizationId,
+        emailMessageId: stored.id,
+        fileId: row?.id,
+        name,
+        position,
+      })
     }
+    await notifyTeam(tx, email, { ...stored, applicationId })
+    return true
   })
 }
+
+/** Records that an email to a candidate did not arrive. Does nothing for any
+ * other email. */
+export const markNotDelivered = (recordId: string) =>
+  getDb()
+    .update(emailMessage)
+    .set({ status: 'failed' })
+    .where(and(eq(emailMessage.id, recordId), isToCandidate))

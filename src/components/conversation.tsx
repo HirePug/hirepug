@@ -1,7 +1,7 @@
 import { cn } from 'cn'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { WarningIcon } from '#/components/icons.tsx'
+import { DownloadIcon, WarningIcon } from '#/components/icons.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -178,11 +178,53 @@ function Message({
         </p>
       )}
       <EmailText body={email.body} received={received} />
+      {email.attachments.length > 0 && <Files files={email.attachments} />}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
         <LocalTime at={email.createdAt} />
         <EmailStatus email={email} />
       </p>
     </li>
+  )
+}
+
+/** What came with an email. The sender chose the names. */
+function Files({ files }: { files: Email['attachments'] }) {
+  return (
+    <>
+      <ul aria-label="Attachments" className="grid grid-cols-1 gap-2">
+        {files.map(({ name, fileId }, index) => (
+          <li key={index} className="wrap-anywhere">
+            {fileId ? (
+              <a
+                href={`/api/files/${fileId}`}
+                // Or the browser asks about unsaved changes, as if this left
+                // the page.
+                download
+                className="inline-flex items-start gap-2 font-semibold text-link hover:text-primary"
+              >
+                <DownloadIcon className="mt-0.5 size-[18px]" />
+                <span className="min-w-0">
+                  Download <bdi>{name}</bdi>
+                </span>
+              </a>
+            ) : (
+              <>
+                <bdi>{name}</bdi>{' '}
+                <Badge variant="outline" className="align-middle">
+                  Not saved
+                </Badge>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {files.some(({ fileId }) => !fileId) && (
+        <p className="text-sm text-muted-foreground">
+          HirePug could not save every file. It takes PDF, DOC and DOCX files of
+          up to 10 MB, at most 20 per email.
+        </p>
+      )}
+    </>
   )
 }
 

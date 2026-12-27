@@ -218,6 +218,10 @@ const memberHasRight = (jobId: Column | string, right: JobRight) =>
 export const memberSeesCandidates = (jobId: Column | string) =>
   memberHasRight(jobId, 'seeCandidates')
 
+/** The same for whether they can work with them, and read their emails. */
+export const memberWorksWithCandidates = (jobId: Column | string) =>
+  memberHasRight(jobId, 'workWithCandidates')
+
 /** The same for whether they get emails about its new applications. */
 export const memberHearsOfApplications = (jobId: Column | string) =>
   and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
@@ -271,7 +275,7 @@ export const listAnswerRecipients = (
     .where(
       and(
         eq(member.organizationId, orgId),
-        memberHasRight(jobId, 'workWithCandidates'),
+        memberWorksWithCandidates(jobId),
         or(
           // Only the lead has this right by their role on the job.
           memberIsOnJob(jobId, 'chooseLead'),

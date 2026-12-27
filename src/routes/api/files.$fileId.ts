@@ -7,7 +7,8 @@ import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 
 const notFound = () => new Response('Not found', { status: 404 })
 
-/** Resumes are private: only team members who can see the candidate get them. */
+/** Resumes and the files of emails are private: `findFileForUser` says who gets
+ * them. */
 export const Route = createFileRoute('/api/files/$fileId')({
   server: {
     handlers: {

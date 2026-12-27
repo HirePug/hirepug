@@ -685,6 +685,29 @@ export const emailMessage = pgTable(
   ],
 )
 
+/** The files of an answer from a candidate, also those that were not saved. */
+export const emailAttachment = pgTable(
+  'email_attachment',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    emailMessageId: uuid()
+      .notNull()
+      .references(() => emailMessage.id, { onDelete: 'cascade' }),
+    // Empty when it was not saved.
+    fileId: uuid().references(() => file.id, { onDelete: 'set null' }),
+    name: text().notNull(),
+    // Within the email.
+    position: integer().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.emailMessageId),
+    index().on(table.fileId),
+  ],
+)
+
 /** What owners can look up later. Never contains anything about candidates. */
 export const auditLog = pgTable(
   'audit_log',

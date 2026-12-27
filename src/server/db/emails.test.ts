@@ -10,6 +10,7 @@ import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
+import { markNotDelivered } from '#/server/db/inbound.ts'
 import { addToTeam, changeTeamRole } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
@@ -213,6 +214,19 @@ describe('deliver', () => {
     await getDb().delete(application).where(eq(application.id, id))
     await deliver('1', job, false)
     expect(driver.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not replace that it did not arrive, which can be known earlier', async () => {
+    const { job, status } = await record()
+    driver.send.mockImplementationOnce(async () => {
+      await markNotDelivered(job.recordId)
+      return '<real@ses.example>'
+    })
+    await deliver('1', job, false)
+    expect(await status()).toBe('failed')
+    expect(await getDb().select().from(emailMessage)).toMatchObject([
+      { messageId: '<real@ses.example>', error: null },
+    ])
   })
 })
 

@@ -19,6 +19,8 @@ export type EmailMessage = {
   references?: string[]
   /** A calendar file to attach, see server/calendar.ts. */
   calendar?: { method: 'REQUEST' | 'CANCEL'; content: string }
+  /** The row in `email_message`, if the email has one. */
+  recordId?: string
 }
 
 export type EmailDriver = {

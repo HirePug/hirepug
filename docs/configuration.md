@@ -86,7 +86,7 @@ With `INBOUND_DOMAIN` set, every email to a candidate has a reply address of its
 
 1. Choose a subdomain that is only for this, such as `reply.example.com`. Never use a domain that already receives email: its mail would go to Resend instead.
 2. Add the subdomain in Resend, turn on receiving, and copy the `MX` record that Resend shows to your DNS.
-3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the event `email.received`. Resend must be able to reach that address.
+3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the events `email.received`, `email.bounced`, `email.suppressed` and `email.failed`. Resend must be able to reach that address.
 4. Set `INBOUND_DOMAIN` to the subdomain, `RESEND_WEBHOOK_SECRET` to the webhook's signing secret, and `RESEND_API_KEY` to a key with full access. A key that may only send cannot read received emails.
 
 Received emails count toward Resend's quota like sent ones. Resend's free plan has 100 a day and 3,000 a month for both together.
@@ -96,9 +96,10 @@ What to expect:
 - Answers are on the application, and no longer in the sender's own inbox.
 - HirePug emails whoever wrote to the candidate, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
 - Owners, admins, and people who can work with candidates on the job can read them.
-- Attachments are not saved.
+- PDF, DOC and DOCX files of up to 10 MB are saved with the answer, at most 20 per email. Other files are listed by name as "Not saved", up to 100 per email. If HirePug still cannot get a file from Resend after its last try, it stores the answer without it.
 - An email that belongs to no application is dropped. So are automatic replies and mailing lists.
 - If HirePug cannot get an email from Resend, it tries again for about 17 hours. Each failure is in the log.
+- An email to a candidate that did not arrive shows "Not delivered". An email that could not even be sent always does. A bounce after that shows only with `EMAIL_DRIVER=resend`, with an API key of the same Resend account as the webhook. With SMTP, the message about a bounce goes to the address in `EMAIL_FROM`.
 - Resend keeps its own copy for 30 days, also after the candidate is deleted in HirePug.
 
 ## Billing
