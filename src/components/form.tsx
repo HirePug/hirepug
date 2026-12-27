@@ -352,7 +352,9 @@ export function SubmitButton({
     // Nothing else has the focus: only the page or the dialog around it.
     else if (
       hadFocus.current &&
-      document.activeElement?.contains(button.current)
+      document.activeElement?.contains(button.current) &&
+      // In the widget, the website around it can have the focus by now.
+      (window.parent === window || document.hasFocus())
     ) {
       button.current?.focus({ preventScroll: true })
     }
