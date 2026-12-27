@@ -52,13 +52,40 @@ const labelFor = (role: string | null) => roleLabels[role ?? ''] ?? role
 
 type EmailField = { emailField: RefObject<HTMLInputElement | null> }
 
+const alreadyInvited =
+  'This person already has an invitation. Resend it below, or revoke it first.'
+
+/** An address that already had an invitation, in small letters as Better Auth
+ * saves it, and when the list was loaded. */
+type Refused = { email: string; loadedAt: number }
+
 function TeamSettings() {
+  const { data: team, dataUpdatedAt } = useSuspenseQuery(teamQuery)
   const emailField = useRef<HTMLInputElement>(null)
+  const [refused, setRefused] = useState<Refused>()
+  // A newer list has no working invitation for it. Cleared while rendering, so
+  // that the error leaves the screen together with the row.
+  if (
+    refused &&
+    dataUpdatedAt > refused.loadedAt &&
+    !team.invitations.some((row) => row.email === refused.email && !row.expired)
+  ) {
+    setRefused(undefined)
+  }
   return (
     <>
-      <InviteSection emailField={emailField} />
+      <InviteSection
+        emailField={emailField}
+        isRefused={Boolean(refused)}
+        onRefused={setRefused}
+      />
       <MembersSection />
-      <InvitationsSection emailField={emailField} />
+      <InvitationsSection
+        emailField={emailField}
+        onSettled={(email) =>
+          setRefused((last) => (last?.email === email ? undefined : last))
+        }
+      />
     </>
   )
 }
@@ -102,7 +129,15 @@ function RoleSelect({
   )
 }
 
-function InviteSection({ emailField }: EmailField) {
+function InviteSection({
+  emailField,
+  isRefused,
+  onRefused,
+}: EmailField & {
+  /** Whether "already has an invitation" is still true. */
+  isRefused: boolean
+  onRefused: (refused: Refused) => void
+}) {
   const { data: team } = useSuspenseQuery(teamQuery)
   const queryClient = useQueryClient()
   const { form, errors, formError, pending } = useForm(
@@ -118,19 +153,29 @@ function InviteSection({ emailField }: EmailField) {
             role,
           }),
           {
-            USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: async () =>
-              (await isHiddenInvitation(queryClient, email))
-                ? 'This person already has an invitation, which only owners see. Ask an owner to revoke it first.'
-                : 'This person already has an invitation. Resend it below, or revoke it first.',
+            USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: async () => {
+              if (await isHiddenInvitation(queryClient, email)) {
+                return 'This person already has an invitation, which only owners see. Ask an owner to revoke it first.'
+              }
+              const list = queryClient.getQueryState(teamQuery.queryKey)
+              onRefused({
+                email: email.toLowerCase(),
+                loadedAt: list?.dataUpdatedAt ?? 0,
+              })
+              return alreadyInvited
+            },
           },
         )
         await queryClient.invalidateQueries({ queryKey: teamQuery.queryKey })
         toast.success(
           team.emailIsSetUp
             ? `Invitation sent to ${email}`
-            : 'Invitation created',
+            : 'Invitation created. Copy the link below and share it yourself.',
         )
-        emailField.current?.form?.reset()
+        // Or it is the next address, typed meanwhile.
+        if (emailField.current?.value === email) {
+          emailField.current.form?.reset()
+        }
       } finally {
         // The button loses the focus while it is disabled. Someone who went
         // elsewhere meanwhile keeps their place.
@@ -170,7 +215,9 @@ function InviteSection({ emailField }: EmailField) {
           Send invitation
         </SubmitButton>
       </form>
-      <FormError>{formError}</FormError>
+      <FormError>
+        {formError === alreadyInvited && !isRefused ? undefined : formError}
+      </FormError>
     </Section>
   )
 }
@@ -261,7 +308,13 @@ function MembersSection() {
   )
 }
 
-function InvitationsSection({ emailField }: EmailField) {
+function InvitationsSection({
+  emailField,
+  onSettled,
+}: EmailField & {
+  /** The working invitation for an address was resent or revoked. */
+  onSettled: (email: string) => void
+}) {
   const { data: team } = useSuspenseQuery(teamQuery)
   const queryClient = useQueryClient()
   const run = useAction(teamQuery.queryKey)
@@ -350,40 +403,57 @@ function InvitationsSection({ emailField }: EmailField) {
       }
     >
       {/* The box around the table would cut off its outline. */}
-      <div className="outline-offset-2 outline-ring has-[table:focus-visible]:outline-3">
+      <div className="outline-offset-2 outline-ring has-[table:focus-visible]:outline-3 max-sm:*:overflow-visible">
         <Table
           aria-label="Pending invitations"
           // Takes the focus when a row goes away.
           tabIndex={-1}
-          className="outline-none"
+          className="outline-none max-sm:block"
+          // The roles are written out because some browsers drop them when the
+          // parts are not laid out as a table, as on a phone.
+          role="table"
         >
-          <TableHeader>
-            <TableRow>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>
+          <TableHeader role="rowgroup" className="max-sm:sr-only">
+            <TableRow role="row">
+              <TableHead role="columnheader">Email</TableHead>
+              <TableHead role="columnheader">Role</TableHead>
+              <TableHead role="columnheader">
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody
             ref={rows}
+            role="rowgroup"
             className={cn(
-              '[&_button]:transition',
-              // Not disabled: the keyboard stays with its row.
-              paused && '[&_button]:pointer-events-none [&_button]:opacity-50',
+              'max-sm:block',
+              // Not disabled: the keyboard stays with its row. At once, because
+              // new rows have nothing to fade from.
+              paused
+                ? '[&_button]:pointer-events-none [&_button]:opacity-50 [&_button]:transition-none'
+                : '[&_button]:transition',
             )}
           >
             {team.invitations.map((invitation) => {
               const { id, email, role, jobTitle, jobRole, expired, url } =
                 invitation
               return (
-                <TableRow key={id}>
-                  <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
+                <TableRow
+                  key={id}
+                  role="row"
+                  className="max-sm:block max-sm:py-3"
+                >
+                  <TableCell
+                    role="cell"
+                    className="min-w-48 font-semibold wrap-anywhere whitespace-normal max-sm:block max-sm:p-0"
+                  >
                     {email}{' '}
                     {expired && <Badge variant="secondary">Expired</Badge>}
                   </TableCell>
-                  <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
+                  <TableCell
+                    role="cell"
+                    className="min-w-40 wrap-anywhere whitespace-normal max-sm:block max-sm:p-0"
+                  >
                     {labelFor(role)}
                     {jobTitle && jobRole && (
                       <div className="text-muted-foreground">
@@ -391,7 +461,11 @@ function InvitationsSection({ emailField }: EmailField) {
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="text-right whitespace-normal xl:whitespace-nowrap">
+                  <TableCell
+                    role="cell"
+                    // On a phone the first word of each line is under the address.
+                    className="text-right whitespace-normal max-sm:-ml-[18px] max-sm:block max-sm:p-0 max-sm:text-left xl:whitespace-nowrap max-sm:[&_button]:px-[18px]"
+                  >
                     {!expired && (
                       <CopyButton
                         text={url}
@@ -416,12 +490,13 @@ function InvitationsSection({ emailField }: EmailField) {
                         if (resending) return
                         pressed.current = currentTarget
                         setResending(true)
-                        await run(
+                        const worked = await run(
                           () => resend(invitation),
                           team.emailIsSetUp
                             ? `Invitation sent to ${email}`
                             : 'Invitation renewed',
                         )
+                        if (worked) onSettled(email)
                         setResending(false)
                       }}
                     >
@@ -432,9 +507,13 @@ function InvitationsSection({ emailField }: EmailField) {
                       ariaLabel={`Revoke invitation for ${email}`}
                       title={`Revoke the invitation for ${email}?`}
                       description="The link in their email stops working."
-                      onConfirm={() =>
-                        run(() => revoke(id), 'Invitation revoked')
-                      }
+                      onConfirm={async () => {
+                        const worked = await run(
+                          () => revoke(id),
+                          'Invitation revoked',
+                        )
+                        if (worked && !expired) onSettled(email)
+                      }}
                     />
                   </TableCell>
                 </TableRow>

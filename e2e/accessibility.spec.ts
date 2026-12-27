@@ -180,8 +180,11 @@ test('the main pages have no accessibility problems axe can find', async ({
   ] as const) {
     await page.setViewportSize({ width, height: 667 })
     await page.goto(path)
-    const name = path === '/settings/team' ? 'Pending invitations' : 'Audit log'
-    await expect(page.getByRole('region', { name })).toBeVisible()
+    await expect(
+      path === '/settings/team'
+        ? page.getByRole('table', { name: 'Pending invitations' })
+        : page.getByRole('region', { name: 'Audit log' }),
+    ).toBeVisible()
     found.push(...(await problems(page, `${path} at ${width}`)))
   }
 
