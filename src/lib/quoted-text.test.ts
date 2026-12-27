@@ -45,6 +45,10 @@ it.each([
     'text that was HTML',
     `On Fri, Apr 3, 2026 at 10:13 PM Olga Owner <reply@reply.example.com> wrote:\nHi Ann,\nAre you free?`,
   ],
+  [
+    'text that was HTML, with an older one from Outlook',
+    `On 3 Apr 2026, Olga wrote:\nHi Ann,\n\n-----Original Message-----\nFrom: Ann\n\nHi`,
+  ],
 ])('folds the quote of %s', (_, quote) => {
   const parts = splitQuote(own + quote)
   expect(parts.text.trim()).toBe(own.trim())

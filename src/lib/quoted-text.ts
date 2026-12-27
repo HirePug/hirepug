@@ -99,11 +99,14 @@ const findUnmarked = (lines: string[]) =>
  * else. */
 export function splitQuote(body: string): { text: string; quote: string } {
   const lines = body.split('\n')
-  const at = [findOutlookHeader, findQuotedEnd, findUnmarked]
-    .map((find) => find(lines))
-    .find((line) => line >= 0)
-  const own = lines.slice(0, at)
-  if (at === undefined || own.every(isBlank)) return { text: body, quote: '' }
-  const text = `${own.join('\n')}\n`
+  const firstOwn = lines.findIndex((line) => !isBlank(line))
+  // The first one: an earlier email can have a quote of another kind in it.
+  const at = Math.min(
+    ...[findOutlookHeader, findQuotedEnd, findUnmarked]
+      .map((find) => find(lines))
+      .filter((line) => line > firstOwn),
+  )
+  if (at === Infinity) return { text: body, quote: '' }
+  const text = `${lines.slice(0, at).join('\n')}\n`
   return { text, quote: body.slice(text.length) }
 }
