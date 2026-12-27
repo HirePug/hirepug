@@ -137,8 +137,9 @@ async function emailMentions(
   const people = readersMentioned(saved).filter(
     (person) =>
       person.id !== viewer.userId &&
-      !known.includes(person) &&
-      (!emailedIds.includes(person.id) || wasStopped(person)),
+      // Also who can read it by now because of a new role.
+      (wasStopped(person) ||
+        !(known.includes(person) || emailedIds.includes(person.id))),
   )
   await tx
     .update(note)

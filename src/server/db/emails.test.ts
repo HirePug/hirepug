@@ -351,6 +351,7 @@ describe('mentions', () => {
     const text = 'Hi @Eve and @Dan'
     let id: string
     let cem: Viewer
+    let eve: string
 
     beforeEach(async () => {
       const join = async (name: string, role: JobRole) => {
@@ -365,7 +366,7 @@ describe('mentions', () => {
       }
       const userId = await join('Cem', 'can_review')
       cem = { orgId: orgA, userId, role: 'member' }
-      await join('Eve', 'full_access')
+      eve = await join('Eve', 'full_access')
       await join('Dan', 'lead')
       id = await apply('Grace')
       queue.mockClear()
@@ -402,6 +403,17 @@ describe('mentions', () => {
       // Nobody gets a second one for the same mention.
       await save(text, true)
       await save(text, false)
+      expect(await deliverAll()).toEqual([])
+    })
+
+    it('go to someone who became the lead before it was shared again', async () => {
+      const save = await write('Hi @Eve')
+      await save('Hi @Eve', true)
+      expect(await deliverAll()).toEqual([])
+      await changeTeamRole(asOwner(orgA, ada), jobId, eve, 'lead')
+      await save('Hi @Eve', false)
+      expect(await deliverAll()).toEqual(['eve@x.com'])
+      await save('Hi @Eve!', false)
       expect(await deliverAll()).toEqual([])
     })
 
