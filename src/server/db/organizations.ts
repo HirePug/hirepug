@@ -69,18 +69,27 @@ export function listMembers(orgId: string) {
 }
 
 /**
+ * The pending invitations of a company, or only those for one of its jobs.
  * Only owners may see invitations for the owner role: the link alone lets
  * someone join when this instance does not verify email addresses.
  */
-export function listPendingInvitations(orgId: string, viewerRole: string) {
+export function listPendingInvitations(
+  orgId: string,
+  viewerRole: string,
+  jobId?: string,
+) {
   return getDb()
     .select({
       id: invitation.id,
       email: invitation.email,
       role: invitation.role,
-      expiresAt: invitation.expiresAt,
+      jobId: invitation.jobId,
+      jobTitle: job.title,
+      jobRole: invitation.jobRole,
+      expired: sql<boolean>`${invitation.expiresAt} < now()`,
     })
     .from(invitation)
+    .leftJoin(job, eq(job.id, invitation.jobId))
     .where(
       and(
         eq(invitation.organizationId, orgId),
@@ -88,6 +97,7 @@ export function listPendingInvitations(orgId: string, viewerRole: string) {
         viewerRole === 'owner'
           ? undefined
           : notLike(invitation.role, '%owner%'),
+        jobId ? eq(invitation.jobId, jobId) : undefined,
       ),
     )
     .orderBy(desc(invitation.createdAt))

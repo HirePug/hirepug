@@ -23,6 +23,7 @@ import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import * as access from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { getEnv } from '#/server/env.ts'
 import { sanitizeDescription } from '#/server/sanitize.ts'
 
 const jobId = z.uuid()
@@ -101,8 +102,10 @@ export const getHiringTeam = createServerFn()
   .handler(async ({ data, context: { membership } }) => {
     if (!(await jobs.findJob(membership, data.jobId))) throw notFound()
     return {
+      orgId: membership.orgId,
       viewerId: membership.userId,
       canInvite: canManage(membership.role),
+      emailIsSetUp: getEnv().EMAIL_DRIVER !== 'console',
       ...(await access.getHiringTeam(membership, data.jobId)),
     }
   })

@@ -158,7 +158,6 @@ export const getTeam = createServerFn()
       emailIsSetUp: getEnv().EMAIL_DRIVER !== 'console',
       invitations: invitations.map((invitation) => ({
         ...invitation,
-        expired: invitation.expiresAt < new Date(),
         url: `${getEnv().APP_URL}/invite/${invitation.id}`,
       })),
     }

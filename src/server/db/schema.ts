@@ -180,6 +180,9 @@ export const invitation = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     email: text().notNull(),
     role: text(),
+    // The hiring team to join, if any. Without the job, the role means nothing.
+    jobId: uuid().references(() => job.id, { onDelete: 'set null' }),
+    jobRole: text({ enum: keysOf(jobRoles) }),
     status: text().notNull().default('pending'),
     expiresAt: timestamp({ withTimezone: true }).notNull(),
     inviterId: uuid()
