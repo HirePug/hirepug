@@ -29,7 +29,7 @@ export function ExportMenu({
   loading?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  // Its links have the filter before. It does not open again by itself.
+  // Its links have the filter before. It neither opens then, nor by itself after.
   if (loading && open) setOpen(false)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   if (!viewer?.organization?.canManage) return null
@@ -37,10 +37,7 @@ export function ExportMenu({
   if (jobId) filters.set('job', jobId)
   if (tab) filters.set('tab', tab)
   return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={(next) => setOpen(next && !loading)}
-    >
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
