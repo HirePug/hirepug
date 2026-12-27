@@ -624,7 +624,9 @@ export function reorder(
       new Set(ids).size !== ids.length ||
       !ids.every((id) => known.has(id))
     ) {
-      throw new Error('Someone else changed this list. Reload the page.')
+      throw new Error(
+        'The list has changed meanwhile, so its order was not saved.',
+      )
     }
     for (const [position, id] of ids.entries()) {
       await tx.update(table).set({ position }).where(eq(table.id, id))

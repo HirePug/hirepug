@@ -116,7 +116,10 @@ it('another organization cannot read or change a job', async () => {
     // Through a job of their own.
     [() => jobs.deleteStage(asOwner(orgB, userId), ownJob, middle), missing],
     [() => jobs.reorder(asOwner(orgB), jobId, 'stages', ids), missing],
-    [() => jobs.reorder(asOwner(orgB), ownJob, 'stages', ids), 'Reload'],
+    [
+      () => jobs.reorder(asOwner(orgB), ownJob, 'stages', ids),
+      'has changed meanwhile',
+    ],
     [
       () =>
         jobs.saveQuestion(asOwner(orgB), jobId, undefined, { ...question! }),
@@ -542,7 +545,7 @@ describe('stages', () => {
     ).rejects.toThrow('Applied must stay first')
     await expect(
       jobs.reorder(asOwner(orgA), jobId, 'stages', [first, first, ...rest]),
-    ).rejects.toThrow('Reload')
+    ).rejects.toThrow('has changed meanwhile')
     await jobs.reorder(asOwner(orgA), jobId, 'stages', [
       first,
       rest[0]!,
