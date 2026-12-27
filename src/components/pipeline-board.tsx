@@ -296,6 +296,8 @@ function CardItem({
           <DropdownMenuContent
             align="end"
             collisionPadding={8}
+            // The button's own id replaces the one the menu would look for.
+            aria-labelledby={stageMenuId(card.id)}
             className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
           >
             <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">

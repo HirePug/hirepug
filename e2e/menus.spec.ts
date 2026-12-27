@@ -466,6 +466,9 @@ test('the menu of a card shows long names in full', async ({ page }) => {
     await page.setViewportSize({ width, height: 700 })
     await page.goto(board)
     await open(page, cardMenu(page, 'Rosa Rye'))
+    await expect(menu(page)).toHaveAccessibleName(
+      'Move Rosa Rye to another stage',
+    )
     await expect(items.filter({ hasText: word })).toHaveText(`${word}Next`)
     await expect(items.filter({ hasText: words })).toBeInViewport({ ratio: 1 })
     expect(
