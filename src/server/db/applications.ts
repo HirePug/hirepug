@@ -18,7 +18,7 @@ import type {
   SystemSource,
   candidateSchema,
 } from '#/lib/application.ts'
-import { detailsRefused, roleRefused } from '#/lib/jobs.ts'
+import { detailsRefused, keysOf, roleRefused } from '#/lib/jobs.ts'
 import type { z } from 'zod'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -214,13 +214,12 @@ export function createApplication(
       // Its own copy, because sources can be renamed.
       data: { origin, source: from?.name ?? ADDED_BY_TEAM },
     })
+    const typed = { fullName, ...details }
     const keptDetails =
       addedBy !== undefined &&
-      (person.fullName !== fullName ||
-        (phone !== null && person.phone !== phone) ||
-        (location !== null && person.location !== location) ||
-        (linkedinUrl !== null && person.linkedinUrl !== linkedinUrl) ||
-        (websiteUrl !== null && person.websiteUrl !== websiteUrl))
+      keysOf(typed).some(
+        (key) => typed[key] !== null && typed[key] !== person[key],
+      )
     return { id: applicationId, keptDetails }
   })
 }
