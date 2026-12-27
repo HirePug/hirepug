@@ -169,7 +169,12 @@ test('signing out one browser leaves the others, also after a failure', async ({
   const signOut = page.getByRole('button', { name: /^Sign out .*, 3 of 3$/ })
   const confirm = async () => {
     await signOut.click()
-    await expect(page.getByRole('alertdialog')).toContainText(ip)
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText(ip)
+    // The address stays inside the dialog.
+    expect(
+      await dialog.evaluate((box) => box.scrollWidth - box.clientWidth),
+    ).toBe(0)
     await answer(page, 'Sign out').click()
   }
   await page.route('**/_serverFn/**', (route) =>
