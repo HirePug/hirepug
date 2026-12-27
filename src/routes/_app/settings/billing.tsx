@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
@@ -19,6 +19,9 @@ export const Route = createFileRoute('/_app/settings/billing')({
   // After the provider's checkout.
   validateSearch: (search: Record<string, unknown>): { checkout?: 'done' } =>
     search.checkout === 'done' ? { checkout: 'done' } : {},
+  // A link to this page, such as the one in the bar at the top, does not end
+  // the wait for a payment.
+  search: { middlewares: [retainSearchParams(['checkout'])] },
   // 404 when billing is off, 403 for anyone but owners.
   loader: ({ context }) =>
     context.queryClient.ensureQueryData(billingPageQuery),
@@ -41,8 +44,20 @@ const paid = (interval: Interval) =>
 const jobs = (n: number | null) =>
   n === null ? 'Unlimited open jobs' : `${n} open ${n === 1 ? 'job' : 'jobs'}`
 
-/** How long to look for a payment that another plan hides. */
+/**
+ * How long to look for a payment that another plan hides, and to keep owners
+ * from paying again.
+ */
 const LOOK_FOR = 120_000
+
+const openedWithBack = () =>
+  performance
+    .getEntriesByType('navigation')
+    .some(
+      (entry) =>
+        entry instanceof PerformanceNavigationTiming &&
+        entry.type === 'back_forward',
+    )
 
 function Billing() {
   const { checkout } = Route.useSearch()
@@ -72,8 +87,29 @@ function Billing() {
   }, [data, queryClient])
   const [chosen, setChosen] = useState<Interval>()
   const [busy, setBusy] = useState<string>()
+  const [mayPayAgain, setMayPayAgain] = useState(false)
+  useEffect(() => {
+    // Back from the checkout, without paying, loads this page again or restores
+    // it as it was left: still on its way to the checkout.
+    const cameBack = () => {
+      setBusy(undefined)
+      setMayPayAgain(true)
+    }
+    if (openedWithBack()) cameBack()
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) cameBack()
+    }
+    window.addEventListener('pageshow', onPageShow)
+    const timer = setTimeout(() => setMayPayAgain(true), LOOK_FOR)
+    return () => {
+      window.removeEventListener('pageshow', onPageShow)
+      clearTimeout(timer)
+    }
+  }, [])
   const act = useAction(billingPageQuery.queryKey)
   if (!data) return null
+
+  const waiting = checkout && !data.hasSubscription
 
   // Follows the plan until the owner chooses.
   const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
@@ -124,11 +160,14 @@ function Billing() {
       >
         {/* Always there, so that screen readers announce what appears in it. */}
         <div role="status" className="grid gap-3 empty:-mb-5">
-          {checkout && !data.hasSubscription && (
+          {waiting && (
             <p className="font-semibold">
               Thank you. Your plan appears here as soon as the payment is
-              confirmed.
+              confirmed. You do not need to choose a plan again.
             </p>
+          )}
+          {checkout && data.hasSubscription && data.status === 'active' && (
+            <p className="font-semibold">Thank you. Your plan is active.</p>
           )}
           {data.replacedPlans.map((plan, index) => (
             <ReplacedPlan
@@ -207,7 +246,9 @@ function Billing() {
                 </ul>
                 <Button
                   variant={isCurrent ? 'outline' : 'default'}
-                  disabled={isCurrent || busy !== undefined}
+                  disabled={
+                    isCurrent || busy !== undefined || (waiting && !mayPayAgain)
+                  }
                   onClick={() => choose(plan.id)}
                 >
                   {isCurrent ? 'Your plan' : `Choose ${plan.name}`}
