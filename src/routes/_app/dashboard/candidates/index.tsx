@@ -1,5 +1,9 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
+import {
+  createFileRoute,
+  stripSearchParams,
+  useRouterState,
+} from '@tanstack/react-router'
 import { z } from 'zod'
 import {
   ApplicationFilters,
@@ -71,6 +75,8 @@ function Candidates() {
   const search = Route.useSearch()
   const { job, ...filter } = search
   const navigate = Route.useNavigate()
+  // The address has the next filter then, but `search` is still the one before.
+  const loading = useRouterState({ select: (state) => state.isLoading })
   const { data: result, isFetching } = useQuery(
     applicationsQuery(listOf(search)),
   )
@@ -123,6 +129,7 @@ function Candidates() {
           <ExportMenu
             filter={filter}
             jobId={job || undefined}
+            loading={loading}
             label={
               filtered && total > 0
                 ? `Export ${total.toLocaleString('en-US')} ${total === 1 ? 'application' : 'applications'} as CSV`

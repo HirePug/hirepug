@@ -1,4 +1,5 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { ExportLink } from '#/components/export-link.tsx'
 import { DownloadIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -17,24 +18,37 @@ export function ExportMenu({
   jobId,
   tab,
   label = 'Export CSV',
+  loading = false,
 }: {
   filter: ApplicationFilter
   jobId?: string
   /** Of the job's table. */
   tab?: string
   label?: string
+  /** The filter and the label are still those of the list before. */
+  loading?: boolean
 }) {
+  const [open, setOpen] = useState(false)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   if (!viewer?.organization?.canManage) return null
   const filters = new URLSearchParams({ q, stage, status })
   if (jobId) filters.set('job', jobId)
   if (tab) filters.set('tab', tab)
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => setOpen(next && !loading)}
+    >
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" className="pl-4">
+        <Button
+          variant="outline"
+          // Not disabled, which would lose the focus. Dimmed when loading takes
+          // long.
+          aria-disabled={loading}
+          className="h-auto min-h-12 max-w-full shrink rounded-3xl py-1.5 pl-4 text-left whitespace-normal transition aria-disabled:opacity-50 aria-disabled:delay-300"
+        >
           <DownloadIcon />
-          {label}
+          <span className="min-w-0">{label}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
