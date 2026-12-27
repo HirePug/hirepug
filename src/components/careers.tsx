@@ -32,6 +32,8 @@ export const brandStyle = (color: string | null, dark = false) =>
       '--primary': color,
       '--primary-foreground': textOn(color),
       '--ring': color,
+      // Behind the text of a button under the mouse.
+      '--link': color,
     }),
   }) as CSSProperties
 
@@ -99,7 +101,7 @@ export function PoweredBy() {
 
 /** The big title of a public page. */
 const titleClass =
-  'text-4xl leading-[1.1] font-bold tracking-[-0.03em] break-words sm:text-[44px]'
+  'text-4xl leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere sm:text-[44px]'
 
 export function CareersTitle({ children }: { children: ReactNode }) {
   return <h1 className={titleClass}>{children}</h1>

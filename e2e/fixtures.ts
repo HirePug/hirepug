@@ -159,6 +159,20 @@ export async function signUpWithCompany(
   return email
 }
 
+/** The same on the server that asks new people to verify their address. */
+export async function signUpVerified(page: Page, company: string) {
+  const email = uniqueEmail('owner')
+  await page.goto('/sign-up')
+  await fillSignUp(page, 'Owner', email)
+  await expect(page.getByText('Check your inbox')).toBeVisible()
+  await page.goto(await emailedLink('verify', email, 'Verify'))
+  await page.getByLabel('Company name').fill(company)
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await withoutSample(page, company)
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+}
+
 export async function signIn(page: Page, email: string, secret = password) {
   await page.goto('/sign-in')
   await page.getByLabel('Email').fill(email)

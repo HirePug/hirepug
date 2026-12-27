@@ -11,6 +11,7 @@ import {
   publishDraft,
   publishJob,
   shareDialog,
+  signUpVerified,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -178,6 +179,51 @@ test('an application that fails takes no focus from the website around it', asyn
   await expect(failed).toBeVisible()
   await expect(send).toBeEnabled()
   await expect(search).toBeFocused()
+})
+
+test.describe('with a mail server configured', () => {
+  const baseURL = 'http://localhost:3102'
+  test.use({ baseURL })
+
+  test('the widget makes room for the form that emails the link', async ({
+    page,
+    browser,
+  }) => {
+    await signUpVerified(page, 'Later Frames')
+    await publishJob(page, 'Glazier')
+    using site = await website(
+      `<div style="height: 300px">Our story</div>${script(baseURL, 'data-org="later-frames"')}<div style="height: 1500px">More</div>`,
+    )
+    const visitor = await newVisitor(browser)
+    await visitor.goto(site.url)
+    const frame = widget(visitor)
+    await frame.getByRole('link', { name: /Glazier/ }).click()
+    await frame.getByLabel('Full name').fill('Wendy Window')
+    const toggle = frame.getByRole('button', { name: 'Email me this link' })
+    await toggle.scrollIntoViewIfNeeded()
+    await expectToFit(frame)
+    const height = async () =>
+      (await visitor.locator('iframe').boundingBox())!.height
+    const closed = await height()
+    const scrolled = await visitor.evaluate(() => window.scrollY)
+
+    await toggle.click()
+    const field = frame.getByLabel('Email address')
+    await expect(field).toBeFocused()
+    await expectToFit(frame)
+    expect(await height()).toBeGreaterThan(closed)
+    await field.press('Enter')
+    await expect(frame.getByText('Enter a valid email address.')).toBeVisible()
+    await expectToFit(frame)
+
+    await toggle.click()
+    await expect(field).toHaveCount(0)
+    await expect(toggle).toBeFocused()
+    await expectToFit(frame)
+    expect(await height()).toBe(closed)
+    expect(await visitor.evaluate(() => window.scrollY)).toBe(scrolled)
+    await expect(frame.getByLabel('Full name')).toHaveValue('Wendy Window')
+  })
 })
 
 test('the options choose the place, the jobs, the theme and the tab', async ({
