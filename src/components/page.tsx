@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
@@ -123,10 +123,12 @@ export function NotFoundPart() {
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: yourJobsQuery.queryKey })
   }, [queryClient])
+  // Only what the sidebar loads.
+  const { data: jobs } = useQuery({ ...yourJobsQuery, enabled: false })
   useEffect(() => {
-    // What had the focus went away with the page.
+    // What had the focus went away with the page, or with the old list.
     if (document.activeElement === document.body) title.current?.focus()
-  }, [])
+  }, [jobs])
   return (
     <>
       {/* The route sets its title only when it loads, which is over when access

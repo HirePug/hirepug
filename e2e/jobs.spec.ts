@@ -8,6 +8,8 @@ import {
   expect,
   newVisitor,
   publishDraft,
+  publishJob,
+  queryDatabase,
   shareJobs,
   signUpWithCompany,
   test,
@@ -350,4 +352,122 @@ test('another company cannot open a job or preview its draft', async ({
     await expect(other.getByText('Secret role')).toHaveCount(0)
   }
   expect((await page.goto('/dashboard/jobs/not-an-id'))?.status()).toBe(404)
+})
+
+test('a title of one long word leaves the other columns their place', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Wordy Titles')
+  for (const title of ['Senior Product Designer', 'Sales Representative']) {
+    await publishJob(page, title)
+  }
+  const table = page.getByRole('main').getByRole('table')
+  const measure = async () => {
+    const widths = []
+    for (const width of [1466, 1280, 375]) {
+      await page.setViewportSize({ width, height: 720 })
+      widths.push(await table.evaluate((element) => element.clientWidth))
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+      ).toBeLessThanOrEqual(0)
+    }
+    return widths
+  }
+  await page.goto('/dashboard/jobs')
+  await expect(table.getByRole('row')).toHaveCount(3)
+  const before = await measure()
+
+  const long = 'Donaudampfschiff'.repeat(8).slice(0, 120)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await publishJob(page, long)
+  await page.goto('/dashboard/jobs')
+  await expect(table.getByRole('row')).toHaveCount(4)
+  expect(await measure()).toEqual(before)
+
+  // Every word of the other titles is on one line.
+  const lines = await table
+    .getByRole('link', { name: /^Sen|^Sal/ })
+    .evaluateAll((links) =>
+      links.flatMap((link) => {
+        const text = link.firstChild!
+        return [...text.textContent!.matchAll(/\S+/g)].map((word) => {
+          const range = document.createRange()
+          range.setStart(text, word.index)
+          range.setEnd(text, word.index + word[0].length)
+          return range.getClientRects().length
+        })
+      }),
+    )
+  expect(lines).toEqual([1, 1, 1, 1, 1])
+
+  // The whole title is inside its own cell.
+  const link = table.getByRole('link', { name: long, exact: true })
+  const cell = (await table
+    .getByRole('rowheader')
+    .filter({ hasText: long })
+    .boundingBox())!
+  const box = (await link.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(cell.x + cell.width)
+  expect(box.y + box.height).toBeLessThanOrEqual(cell.y + cell.height)
+  expect(
+    await link.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0)
+  await link.click()
+  await expect(page.getByRole('heading', { name: long })).toBeVisible()
+})
+
+test('spaces typed in a description stay where they were typed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Two Spaces')
+  await createDraft(page, 'Baker', 'Bread')
+  const editor = page.getByRole('textbox', { name: 'Description' })
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+A')
+  // Several lines, so that some spaces are at the end of one.
+  const text = `${'We bake  bread before sunrise. '.repeat(12)} Then`
+  await page.keyboard.type(text)
+  await page.keyboard.type('  ')
+  await page.keyboard.type('we rest.')
+  const typed = `${text}  we rest.`
+  const content = () => editor.evaluate((element) => element.textContent)
+  expect(await content()).toBe(typed)
+
+  // At the end of the first line, where the text wraps.
+  const end = await editor.evaluate((element) => {
+    const node = element.querySelector('p')!.firstChild!
+    const range = document.createRange()
+    const top = (at: number) => {
+      range.setStart(node, at)
+      range.setEnd(node, at + 1)
+      return range.getBoundingClientRect().top
+    }
+    let at = 0
+    while (node.textContent![at + 1] === ' ' || top(at + 1) === top(0)) at++
+    while (node.textContent![at] === ' ') at--
+    getSelection()!.collapse(node, at + 1)
+    return at + 1
+  })
+  await page.keyboard.type(' ')
+  await page.keyboard.type(' x')
+  const changed = `${typed.slice(0, end)}  x${typed.slice(end)}`
+  expect(await content()).toBe(changed)
+
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Changes saved')).toBeVisible()
+  const [job] = await queryDatabase<{ description: string }>(
+    'open',
+    `select description from job join organization
+       on organization.id = organization_id where name = $1`,
+    ['Two Spaces'],
+  )
+  expect(job!.description).toBe(`<p>${changed}</p>`)
+  await page.reload()
+  await expect(editor).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Save changes' }),
+  ).toBeDisabled()
+  await expect(page.getByText('You have unsaved changes.')).toHaveCount(0)
 })

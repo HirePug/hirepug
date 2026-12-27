@@ -353,6 +353,55 @@ test('a long description comes back to the old place', async ({ page }) => {
   }
 })
 
+test('the lines of a description break in the same places from the start', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Even Lines')
+  await createDraft(page, 'Baker', 'Bread')
+  const path = new URL(page.url()).pathname
+  const words =
+    'We bake bread for the whole town and start long before the sun comes up so you should like quiet mornings'.split(
+      ' ',
+    )
+  // Paragraphs of many lengths: some of their lines are exactly full.
+  const description = (space: string) =>
+    Array.from({ length: 80 }, (_, n) => {
+      const text = Array.from(
+        { length: 12 + (n % 17) },
+        (__, k) => words[(n * 5 + k * (1 + (n % 3))) % words.length],
+      )
+      return `<p>${text.join(space)}.</p>`
+    }).join('') + '<p>The end</p>'
+  const editor = page.getByRole('textbox', { name: 'Description' })
+  const height = () =>
+    page.evaluate(() => document.documentElement.scrollHeight)
+  for (const space of [' ', '  ']) {
+    await queryDatabase(
+      'open',
+      'update job set description = $2 where id = $1',
+      [path.match(/jobs\/([0-9a-f-]{36})/)![1]!, description(space)],
+    )
+    for (const width of [390, 375, 1280]) {
+      await page.setViewportSize({ width, height: 667 })
+      const release = await holdScripts(page)
+      await page.goto(path, { waitUntil: 'commit' })
+      await expect(page.getByText('The end')).toBeAttached()
+      await expect(editor).toHaveCount(0)
+      await scrollDown(page, 1500)
+      const before = await height()
+      await release()
+      await expect(editor.getByText('The end')).toBeAttached()
+      await expectPlace(page, 1500)
+      expect(
+        Math.abs((await height()) - before),
+        `at ${width}px`,
+      ).toBeLessThanOrEqual(5)
+      await expectNothingToSave(page)
+    }
+  }
+})
+
 test('Home comes back to the old place', async ({
   page: owner,
   browser,

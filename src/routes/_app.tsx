@@ -207,23 +207,32 @@ function YourJobs() {
   const router = useRouter()
   const list = useRef<HTMLUListElement>(null)
   const place = useRef(0)
-  const marked = jobs?.some(({ id }) => id === jobId) ? jobId : undefined
+  const marked = jobs?.find(({ id }) => id === jobId)
+  // A new title can have another place in the list.
   useLayoutEffect(() => {
-    if (!list.current) return
-    const link = list.current.querySelector('[aria-current]')
-    if (link) {
-      // Not scrollIntoView, which can scroll the page too.
-      const edges = list.current.getBoundingClientRect()
-      const { top, bottom } = link.getBoundingClientRect()
-      // The next job, or the shadow, stays in view beside it.
-      if (top < edges.top - 1) {
-        list.current.scrollTop += top - edges.top - 16
-      } else if (bottom > edges.bottom + 1) {
-        list.current.scrollTop += bottom - edges.bottom + 16
+    const showMarked = () => {
+      // Hidden in a narrow window.
+      if (!list.current?.clientHeight) return
+      const link = list.current.querySelector('[aria-current]')
+      if (link) {
+        // Not scrollIntoView, which can scroll the page too.
+        const edges = list.current.getBoundingClientRect()
+        const { top, bottom } = link.getBoundingClientRect()
+        // The next job, or the shadow, stays in view beside it.
+        if (top < edges.top - 1) {
+          list.current.scrollTop += top - edges.top - 16
+        } else if (bottom > edges.bottom + 1) {
+          list.current.scrollTop += bottom - edges.bottom + 16
+        }
       }
+      place.current = list.current.scrollTop
     }
-    place.current = list.current.scrollTop
-  }, [marked])
+    showMarked()
+    // Tailwind's md, from which the list is shown.
+    const wide = matchMedia('(width >= 48rem)')
+    wide.addEventListener('change', showMarked)
+    return () => wide.removeEventListener('change', showMarked)
+  }, [marked?.id, marked?.title])
   // The router puts back where the list was when a page was open before.
   useEffect(
     () =>

@@ -63,7 +63,9 @@ export function RichTextField({
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-labelledby': labelId,
-        class: textClass,
+        // Breaks lines where the text before the editor does. Tiptap's own
+        // break-spaces gives the space at the end of a line a width.
+        class: `${textClass} whitespace-pre-wrap!`,
       },
     },
     onUpdate: (event) => {

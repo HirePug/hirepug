@@ -362,6 +362,18 @@ test('the list scrolls to the job that opens, and only then', async ({
   expect((await listPlace(page)).top).toBe(0)
 })
 
+/** Takes Mia off the job, in this company only: other tests have one too. */
+const takeOffCook = (company: string) =>
+  queryDatabase(
+    'open',
+    `delete from job_member using job, "user", organization
+     where job.id = job_id and "user".id = user_id
+       and organization.id = job.organization_id
+       and job.title = 'Cook' and "user".name = 'Mia Mate'
+       and organization.name = $1`,
+    [company],
+  )
+
 test('someone taken off a job soon no longer has its link', async ({
   page,
   browser,
@@ -376,14 +388,6 @@ test('someone taken off a job soon no longer has its link', async ({
       .getByRole('navigation', { name: 'Main' })
       .getByRole('link', { name })
       .click()
-  const takeOff = () =>
-    queryDatabase(
-      'open',
-      `delete from job_member using job, "user"
-       where job.id = job_id and "user".id = user_id
-         and job.title = 'Cook' and "user".name = $1`,
-      ['Mia Mate'],
-    )
   const start = async () => {
     await shareJobs('Taken Off')
     // The list changes without a reload, both ways.
@@ -400,12 +404,12 @@ test('someone taken off a job soon no longer has its link', async ({
   await member.reload()
   await member.evaluate(() => document.body.setAttribute('data-same-page', ''))
   await start()
-  await takeOff()
+  await takeOffCook('Taken Off')
   await main('Jobs')
   await expect(jobLinks(member)).toHaveText(['Waiter'])
 
   await start()
-  await takeOff()
+  await takeOffCook('Taken Off')
   await member
     .getByRole('navigation', { name: 'Job sections' })
     .getByRole('link', { name: 'Details' })
@@ -414,7 +418,7 @@ test('someone taken off a job soon no longer has its link', async ({
   await expect(jobLinks(member)).toHaveText(['Waiter'])
 
   await start()
-  await takeOff()
+  await takeOffCook('Taken Off')
   await teamButton(member).click()
   await expect(notFound).toBeVisible()
   await expect(jobLinks(member)).toHaveText(['Waiter'])
@@ -442,4 +446,151 @@ test('no page waits for the list', async ({ page }) => {
   await expect(jobLinks(page)).toHaveText(['Cook'])
   expect(held).toBeGreaterThan(0)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the list follows the marked job to its new place', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Renamed Openings')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await addOpenJobs('Renamed Openings', manyJobs)
+  // An open job cannot be saved without one.
+  await queryDatabase(
+    'open',
+    `update job set description = '<p>Join us</p>' from organization
+     where organization.id = organization_id and name = $1`,
+    ['Renamed Openings'],
+  )
+  await page.goto('/dashboard/jobs')
+  const tab = async (name: string) => {
+    await page
+      .getByRole('navigation', { name: 'Job sections' })
+      .getByRole('link', { name })
+      .click()
+    await expect(page).toHaveURL(new RegExp(`/${name.toLowerCase()}$`))
+    await page.waitForTimeout(300)
+  }
+  const rename = async (title: string) => {
+    await page.getByLabel('Job title').fill(title)
+    const button = page.getByRole('button', { name: 'Save changes' })
+    await button.scrollIntoViewIfNeeded()
+    const place = await page.evaluate(() => scrollY)
+    await button.click()
+    await expect(jobLinks(page).filter({ hasText: title })).toHaveCount(1)
+    await expect(button).toBeDisabled()
+    await page.waitForTimeout(300)
+    expect(await page.evaluate(() => scrollY)).toBe(place)
+  }
+
+  // Still in view.
+  await jobLinks(page).nth(1).click()
+  await tab('Details')
+  await rename('Job 03b')
+  await expect(jobLinks(page).nth(3)).toHaveText('Job 03b')
+  expect(await listPlace(page)).toMatchObject({ whole: true, top: 0 })
+  await scrollList(page, 60)
+  await rename('Job 04b')
+  await expect(jobLinks(page).nth(4)).toHaveText('Job 04b')
+  expect(await listPlace(page)).toMatchObject({ whole: true, top: 60 })
+
+  await rename('Waiter')
+  await expect(jobLinks(page).last()).toHaveText('Waiter')
+  expect((await listPlace(page)).whole).toBe(true)
+  for (const name of ['Applicants', 'Details']) {
+    await tab(name)
+    expect((await listPlace(page)).whole).toBe(true)
+  }
+
+  await rename('Baker')
+  await expect(jobLinks(page).first()).toHaveText('Baker')
+  expect((await listPlace(page)).whole).toBe(true)
+})
+
+test('the marked job is in view when the window gets wide enough for the list', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Wider Windows')
+  await addOpenJobs('Wider Windows', manyJobs)
+  await page.setViewportSize({ width: 700, height: 720 })
+  await page.goto('/dashboard/jobs')
+  await page.getByRole('main').getByRole('link', { name: 'Job 28' }).click()
+  await expect(page.getByRole('heading', { name: 'Job 28' })).toBeVisible()
+  await expect(yourJobs(page)).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect.poll(async () => (await listPlace(page)).whole).toBe(true)
+})
+
+test('the title has the focus when the link that had it goes away', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Focus Kept')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await publishJob(page, 'Cook')
+  await publishJob(page, 'Waiter')
+  const title = member.getByRole('heading', { name: 'Page not found' })
+  const cook = jobLinks(member).filter({ hasText: 'Cook' })
+  /** Opens the job they were just taken off, from another page. */
+  const openLost = async (from: 'Home' | 'Waiter') => {
+    await member.unrouteAll({ behavior: 'wait' })
+    await shareJobs('Focus Kept')
+    await member.goto('/dashboard')
+    await expect(jobLinks(member)).toHaveText(['Cook', 'Waiter'])
+    if (from === 'Waiter') await jobLinks(member).last().click()
+    await expect(
+      member.getByRole('heading', { name: from, exact: true }),
+    ).toBeVisible()
+    await takeOffCook('Focus Kept')
+  }
+  const press = async () => {
+    await cook.focus()
+    await member.keyboard.press('Enter')
+    await expect(title).toBeVisible()
+  }
+  /** Holds or refuses the reload of the list. */
+  const onReload = (answer: () => Promise<boolean>) =>
+    member.route('**/_serverFn/**', async (route) => {
+      const response = await route.fetch()
+      const text = await response.text()
+      // As above: only the list has a title and nothing else.
+      const isList = /Waiter/.test(text) && !/status|applicants/.test(text)
+      if (isList && !(await answer())) await route.abort()
+      else await route.fulfill({ response })
+    })
+
+  for (const from of ['Waiter', 'Home'] as const) {
+    await openLost(from)
+    await press()
+    await expect(jobLinks(member)).toHaveText(['Waiter'])
+    await expect(title).toBeFocused()
+    await member.keyboard.press('Tab')
+    await expect(member.getByRole('link', { name: 'Go to Jobs' })).toBeFocused()
+  }
+
+  // The focus is on another link by the time the list has reloaded.
+  await openLost('Waiter')
+  const held = Promise.withResolvers<boolean>()
+  await onReload(() => held.promise)
+  await press()
+  await expect(cook).toBeFocused()
+  const home = member
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Home' })
+  await home.focus()
+  held.resolve(true)
+  await expect(jobLinks(member)).toHaveText(['Waiter'])
+  await member.waitForTimeout(300)
+  await expect(home).toBeFocused()
+
+  // The list cannot be reloaded.
+  await openLost('Waiter')
+  let refused = 0
+  await onReload(async () => {
+    refused++
+    return false
+  })
+  await press()
+  await expect.poll(() => refused).toBeGreaterThan(0)
+  await member.waitForTimeout(300)
+  await expect(cook).toBeFocused()
 })
