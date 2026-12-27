@@ -45,7 +45,7 @@ With `STORAGE_DRIVER=s3`, set all five `S3_*` variables. The endpoint is the add
 - Cloudflare R2: `https://{account-id}.r2.cloudflarestorage.com`, region `auto`
 - Amazon S3: `https://s3.{region}.amazonaws.com`, with the bucket's region
 
-Keep the bucket private. HirePug checks who is asking, then hands out a link that works for one minute. Changing the driver does not move existing files.
+Keep the bucket private. HirePug checks who is asking, then sends the file itself. Changing the driver does not move existing files.
 
 ## Visitor addresses
 
