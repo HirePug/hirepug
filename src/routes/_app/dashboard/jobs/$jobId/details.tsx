@@ -44,6 +44,7 @@ function DetailsForm({ jobId }: { jobId: string }) {
       department={job.department}
       location={job.location}
       status={job.status}
+      isSample={job.isSample}
       submitLabel="Save changes"
       onSubmit={async (data) => {
         original.current = await orRefused(

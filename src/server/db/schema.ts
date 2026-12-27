@@ -283,6 +283,8 @@ export const job = pgTable(
     phoneField: fieldSetting().default('optional'),
     linkedinField: fieldSetting().default('optional'),
     coverLetterField: fieldSetting().default('optional'),
+    // The one that every new organization starts with, see db/sample-job.ts.
+    isSample: boolean().notNull().default(false),
     ...timestamps,
   },
   (table) => [
@@ -364,6 +366,8 @@ export const candidate = pgTable(
     location: text(),
     linkedinUrl: text(),
     websiteUrl: text(),
+    // Made up, and only in the sample job. In a real job, they are real.
+    isSample: boolean().notNull().default(false),
     ...timestamps,
   },
   (table) => [

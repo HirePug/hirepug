@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { canManage } from '#/lib/schemas.ts'
+import { isRealJob } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
 import { hasRight, seesJob } from '#/server/db/job-access.ts'
@@ -23,6 +25,8 @@ import {
 export async function getJobsOverview(viewer: Viewer) {
   const jobRows = getDb()
     .select({
+      id: job.id,
+      isSample: job.isSample,
       title: job.title,
       status: job.status,
       departmentId: job.departmentId,
@@ -48,7 +52,9 @@ export async function getJobsOverview(viewer: Viewer) {
     .filter((row) => row.waiting > 0)
     .sort((a, b) => b.waiting - a.waiting || a.title.localeCompare(b.title))
   return {
-    jobs: rows.length,
+    /** Without the sample job, which is never open. */
+    jobs: rows.filter((row) => !row.isSample).length,
+    sampleJobId: rows.find((row) => row.isSample)?.id,
     openJobs: open.length,
     /** Whether they see the candidates of at least one open job. */
     seesPeople: seen.length > 0,
@@ -84,19 +90,23 @@ export const listYourJobs = (viewer: Viewer) =>
 
 /**
  * The first steps for a new organization, as Home's checklist shows them. A
- * careers link counts as shared once someone has applied.
+ * careers link counts as shared once someone has applied. The sample job does
+ * not count.
  */
 export async function getOnboarding(orgId: string) {
-  const count = (table: typeof job | typeof application | typeof member) =>
-    sql<number>`(select count(*) from ${table} where ${table.organizationId} = ${orgId})`.mapWith(
+  const count = (
+    table: typeof job | typeof application | typeof member,
+    condition?: SQL,
+  ) =>
+    sql<number>`(select count(*) from ${table} where ${and(eq(table.organizationId, orgId), condition)})`.mapWith(
       Number,
     )
   const [row] = await getDb()
     .select({
       logoKey: organization.logoKey,
       slug: organization.slug,
-      jobs: count(job),
-      applications: count(application),
+      jobs: count(job, eq(job.isSample, false)),
+      applications: count(application, isRealJob(orgId, application.jobId)),
       members: count(member),
       invitations:
         sql<number>`(select count(*) from ${invitation} where ${invitation.organizationId} = ${orgId} and ${invitation.status} = 'pending')`.mapWith(

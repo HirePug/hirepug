@@ -32,12 +32,15 @@ import { viewerQuery } from '#/lib/functions/session.ts'
 
 export function RejectDialog({
   who,
+  canEmail,
   returnFocus,
   onReject,
   onClose,
 }: {
   /** Such as "Ada" or "3 candidates". */
   who: string
+  /** Offers to send them an email too. */
+  canEmail: boolean
   /** The button that opens it. */
   returnFocus: RefObject<HTMLElement | null>
   /** Returns whether it worked. If not, the dialog keeps the text. */
@@ -112,7 +115,9 @@ export function RejectDialog({
             {writing ? `Write to ${who}` : `Reject ${who}?`}
           </DialogTitle>
           <DialogDescription>
-            You can re-qualify them later, but you cannot take back an email.
+            {canEmail
+              ? 'You can re-qualify them later, but you cannot take back an email.'
+              : 'You can re-qualify them later.'}
           </DialogDescription>
         </DialogHeader>
         <form {...form} className="grid gap-4">
@@ -124,18 +129,20 @@ export function RejectDialog({
               name="details"
               error={errors.details}
             />
-            <label className="flex min-h-11 items-center gap-2.5 font-semibold">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                disabled={!template}
-                checked={sending}
-                onChange={(event) => setSending(event.target.checked)}
-              />
-              Send rejection email
-            </label>
+            {canEmail && (
+              <label className="flex min-h-11 items-center gap-2.5 font-semibold">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  disabled={!template}
+                  checked={sending}
+                  onChange={(event) => setSending(event.target.checked)}
+                />
+                Send rejection email
+              </label>
+            )}
           </div>
-          {template && (
+          {canEmail && template && (
             <div hidden={!writing} className="grid gap-4">
               <EmailNotSetUp />
               <EmailFields

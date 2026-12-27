@@ -1,10 +1,11 @@
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import {
   cancelSubscriptions,
   findUnconfirmed,
   getBilling,
 } from '#/server/db/billing.ts'
+import { isRealJob } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { findOrganization } from '#/server/db/organizations.ts'
@@ -15,6 +16,7 @@ import {
   deletedOrganization,
   emailMessage,
   file,
+  job,
   organization,
   subscription,
 } from '#/server/db/schema.ts'
@@ -102,8 +104,44 @@ export function deleteCandidate(
   })
 }
 
+/** Deletes the sample job and its candidates, with all that the team added to
+ * them. Does nothing when they are gone already. Not in the audit log: these are
+ * nobody's personal data. */
+export function removeSampleData(orgId: string) {
+  return getDb().transaction(async (tx) => {
+    const [sample] = await tx
+      .select({ id: job.id })
+      .from(job)
+      .where(and(eq(job.organizationId, orgId), eq(job.isSample, true)))
+      .for('update')
+    if (!sample) return
+    const ids = await lockCandidates(
+      tx,
+      and(eq(candidate.organizationId, orgId), eq(candidate.isSample, true)),
+    )
+    await deleteLocked(tx, orgId, ids)
+    // What is left is of people who are in a real job by now.
+    await forgetEmails(
+      tx,
+      inArray(
+        emailMessage.applicationId,
+        tx
+          .select({ id: application.id })
+          .from(application)
+          .where(eq(application.jobId, sample.id)),
+      ),
+    )
+    await tx.delete(job).where(eq(job.id, sample.id))
+  })
+}
+
+/** Which applications the time limit looks at. Someone real may be in the sample
+ * job too, which says nothing about them. */
+const counts = (orgId: string) =>
+  or(eq(candidate.isSample, true), isRealJob(orgId, application.jobId))
+
 /** When the last of a candidate's applications was closed. */
-const closedAt = sql`(
+const closedAt = (orgId: string) => sql`(
   select max(greatest(${application.appliedAt}, (
     select max(${activity.createdAt}) from ${activity}
     where ${activity.applicationId} = ${application.id} and (
@@ -111,7 +149,8 @@ const closedAt = sql`(
       or ${activity.data}->'to'->>'kind' = 'hired'
     )
   )))
-  from ${application} where ${application.candidateId} = ${candidate.id}
+  from ${application}
+  where ${application.candidateId} = ${candidate.id} and ${counts(orgId)}
 )`
 
 /**
@@ -124,9 +163,9 @@ const isExpired = (orgId: string, days: number, ahead = 0) =>
     sql`not exists (
       select from ${application}
       where ${application.candidateId} = ${candidate.id}
-        and ${application.status} = 'active'
+        and ${application.status} = 'active' and ${counts(orgId)}
     )`,
-    sql`${closedAt} <= now() - make_interval(days => ${days - ahead})`,
+    sql`${closedAt(orgId)} <= now() - make_interval(days => ${days - ahead})`,
   )
 
 /** How many candidates a limit would delete within the next `ahead` days. */

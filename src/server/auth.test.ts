@@ -1,4 +1,4 @@
-import { eq, ne, sql } from 'drizzle-orm'
+import { eq, inArray, ne, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { initialStages } from '#/lib/jobs.ts'
@@ -358,6 +358,8 @@ it('removing someone hands their jobs in this company to an owner', async () => 
         role: jobMember.role,
       })
       .from(jobMember)
+      // Without the sample jobs.
+      .where(inArray(jobMember.jobId, [jobId, otherJobId]))
       .orderBy(jobMember.createdAt),
   ).toEqual([
     { jobId: otherJobId, userId: person.id, role: 'lead' },

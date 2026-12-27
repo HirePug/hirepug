@@ -27,6 +27,7 @@ import {
   hasUsableInvitation,
   organizationExists,
 } from '#/server/db/organizations.ts'
+import { createSampleJob } from '#/server/db/sample-job.ts'
 import * as schema from '#/server/db/schema.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
@@ -270,6 +271,14 @@ function createAuth() {
         organizationHooks: {
           beforeCreateOrganization: async ({ organization: input }) =>
             assertValid(createOrganizationSchema.safeParse(input)),
+          afterCreateOrganization: async ({ organization: org, user }) => {
+            try {
+              await createSampleJob(org.id, user.id)
+            } catch (error) {
+              // The company works without it.
+              logError('[sample] could not make the sample job:', error)
+            }
+          },
           beforeUpdateOrganization: async ({ organization: input, member }) => {
             await refuseIfReadOnly(member.organizationId)
             return assertValid(
