@@ -723,6 +723,96 @@ test('after "Show more" shows the last people, the first new one has the focus',
   await expect(mate.getByRole('button', { name: /^Move / })).toHaveCount(0)
 })
 
+test('Enter pressed twice or held on the last "Show more" opens nobody', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Quick Enters')
+  const board = await createBoard(page, 'Baker', {
+    Applied: Array.from({ length: 55 }, (_, index) => `Person ${101 + index}`),
+  })
+  const more = page.getByRole('button', { name: /^Show .*more$/ })
+  await page.clock.install()
+
+  for (const { list, name } of [
+    { list: board, name: 'Person 151' },
+    // The newest come first.
+    { list: '/dashboard/candidates?shown=40', name: 'Person 115' },
+  ]) {
+    const person = page.getByRole('link', { name, exact: true })
+    const heading = page.getByRole('heading', { name })
+    let address = ''
+    /** The last press may be half a second ago, so time stands still. */
+    const showAll = async (press: () => Promise<void>) => {
+      await page.clock.resume()
+      await page.goto(list)
+      await page.waitForLoadState('networkidle')
+      await more.focus()
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+      await press()
+      await expect(person).toBeFocused()
+      await expect(more).toHaveCount(0)
+      address = page.url()
+    }
+    const enter = () => page.keyboard.press('Enter')
+    const staysOpen = async () => {
+      await page.waitForLoadState('networkidle')
+      expect(page.url()).toBe(address)
+      await expect(person).toBeFocused()
+    }
+
+    // A second press.
+    await showAll(enter)
+    await page.clock.runFor(90)
+    await enter()
+    await staysOpen()
+    await page.clock.runFor(450)
+    await enter()
+    await page.clock.resume()
+    await expect(heading).toBeVisible()
+
+    // Held down, then released. Chrome never opens a link with a held key, but
+    // other browsers do, unless the page prevents it.
+    await showAll(() => page.keyboard.down('Enter'))
+    const prevented = person.evaluate(
+      (link) =>
+        new Promise((resolve) =>
+          window.addEventListener(
+            'keydown',
+            (event) => {
+              if (event.target === link) resolve(event.defaultPrevented)
+            },
+            { once: true },
+          ),
+        ),
+    )
+    for (let repeat = 0; repeat < 15; repeat++) {
+      await page.clock.runFor(100)
+      await page.keyboard.down('Enter')
+    }
+    await page.keyboard.up('Enter')
+    expect(await prevented).toBe(true)
+    await staysOpen()
+    await enter()
+    await page.clock.resume()
+    await expect(heading).toBeVisible()
+
+    // A click, and Enter after the focus has left the name, work at once.
+    await showAll(enter)
+    await person.click()
+    await page.clock.resume()
+    await expect(heading).toBeVisible()
+    await showAll(enter)
+    await page.keyboard.press('Tab')
+    await expect(person).not.toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(person).toBeFocused()
+    await enter()
+    await page.clock.resume()
+    await expect(heading).toBeVisible()
+  }
+})
+
 test('a drag is over once its card has gone', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Lost Drags')
   await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
