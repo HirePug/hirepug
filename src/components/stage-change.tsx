@@ -305,10 +305,9 @@ export function TableChangeNote({
     changed.current = saving.at(-1) ?? changed.current
     if (!changed.current) return
     if (document.activeElement === document.body) {
-      const menu = document.getElementById(stageMenuId(changed.current))
-      if (menu) focusMenu(menu)
-      // It is in view already, but scrolling to it would go down the page.
-      else button.current?.focus({ preventScroll: true })
+      const target =
+        document.getElementById(stageMenuId(changed.current)) ?? button.current
+      if (target) focusMenu(target)
     }
     // Later reloads leave the focus alone.
     if (saving.length === 0 && !loading) changed.current = undefined
