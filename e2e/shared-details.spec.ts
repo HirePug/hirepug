@@ -116,6 +116,8 @@ test('someone who applies elsewhere can no longer be edited', async ({
 
   // The dialog stays closed when the right comes back.
   await shareJobs('Late Change')
+  // Coming back to a tab reloads only what is more than a second old.
+  await mia.clock.setFixedTime(Date.now() + 60_000)
   await mia.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   await expect(editButton(mia)).toBeVisible()
   await expect(dialog).toHaveCount(0)
