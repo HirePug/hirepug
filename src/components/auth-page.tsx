@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import {
   FormError,
@@ -55,15 +55,28 @@ export function AuthNote({ children }: { children: ReactNode }) {
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
 
-/** Why it failed stands below the button, so that the button stays in place. */
+/** Why a button failed. Stands below it, so that the button stays in place, and
+ * scrolls into view when it is not. */
+export function ButtonError({ children }: { children?: string }) {
+  const line = useRef<HTMLParagraphElement>(null)
+  // What came with the address is not the answer to a press.
+  const first = useRef(children)
+  useEffect(() => {
+    if (children && children !== first.current) {
+      line.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [children])
+  return <FormError ref={line}>{children}</FormError>
+}
+
 export function SubmitWithError({
   error,
   ...button
-}: ComponentProps<typeof SubmitButton> & { error?: ReactNode }) {
+}: ComponentProps<typeof SubmitButton> & { error?: string }) {
   return (
     <div className="grid gap-2">
       <SubmitButton {...button} />
-      <FormError>{error}</FormError>
+      <ButtonError>{error}</ButtonError>
     </div>
   )
 }
@@ -183,7 +196,7 @@ export function SignOutButton({
       >
         Sign out
       </Button>
-      <FormError>{error}</FormError>
+      <ButtonError>{error}</ButtonError>
     </div>
   )
 }

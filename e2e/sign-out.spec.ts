@@ -34,11 +34,10 @@ const noWiderThanWindow = async (page: Page) =>
   )
 
 /** Presses a button that fails, twice. It stays where it is, with the error
- * below it. */
+ * below it, when there is room for that in the window. */
 async function failsInPlace(button: Locator) {
   const page = button.page()
   const alert = page.getByRole('alert').filter({ hasText: /./ })
-  await button.scrollIntoViewIfNeeded()
   const before = (await button.boundingBox())!
   for (let times = 0; times < 2; times++) {
     await button.click()
@@ -51,9 +50,32 @@ async function failsInPlace(button: Locator) {
   }
 }
 
+/** Presses a button that fails at the bottom edge of a low window, twice. The
+ * error comes into view, also when Enter in a field did it. */
+async function errorComesIntoView(button: Locator, field?: Locator) {
+  const page = button.page()
+  const alert = page.getByRole('alert').filter({ hasText: /./ })
+  await page.setViewportSize({ width: 375, height: 350 })
+  for (let times = 0; times < 2; times++) {
+    await button.evaluate((element) =>
+      window.scrollBy(
+        0,
+        element.getBoundingClientRect().bottom - window.innerHeight,
+      ),
+    )
+    await button.click()
+    await expect(alert).toBeInViewport({ ratio: 0.95 })
+    await expect(button).toBeEnabled()
+  }
+  if (!field) return
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await field.press('Enter')
+  await expect(alert).toBeInViewport({ ratio: 0.95 })
+}
+
 const sizes = [
-  { width: 1280, height: 720 },
-  { width: 375, height: 667 },
+  { width: 1280, height: 900 },
+  { width: 375, height: 812 },
 ]
 
 test('the account menu says when signing out did not work', async ({
@@ -174,13 +196,30 @@ test('the pages before the dashboard say when signing out did not work', async (
   await page.goto('/sign-up')
   await fillSignUp(page, 'Nora New', uniqueEmail('nora'))
   await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled()
+  const next = page.getByRole('button', { name: 'Continue' })
+  for (const size of sizes) {
+    // The answer about the address moves nothing either.
+    await page.setViewportSize(size)
+    const checked = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      await checked.promise
+      await route.continue()
+    })
+    await page.getByLabel('Company name').fill(`Half Typed ${size.width}`)
+    await expect(page.getByText(/^Candidates will find/)).toBeVisible()
+    const { y } = (await next.boundingBox())!
+    checked.resolve()
+    await expect(page.getByText(/is available\./)).toBeVisible()
+    expect((await next.boundingBox())!.y).toBe(y)
+    await page.unroute('**/_serverFn/**')
+  }
   await page.getByLabel('Company name').fill('Half Typed')
   await page.route(endpoint, (route) => route.abort())
   for (const size of sizes) {
     await page.setViewportSize(size)
     await failsInPlace(signOutButton(page))
   }
-  await expect(alert).toBeVisible()
+  await errorComesIntoView(signOutButton(page))
   await expect(page.getByLabel('Company name')).toHaveValue('Half Typed')
   await noWiderThanWindow(page)
   await page.unroute(endpoint)
@@ -190,7 +229,7 @@ test('the pages before the dashboard say when signing out did not work', async (
   await page.route('**/organization/create', (route) => route.abort())
   for (const size of sizes) {
     await page.setViewportSize(size)
-    await failsInPlace(page.getByRole('button', { name: 'Continue' }))
+    await failsInPlace(next)
   }
   await page.unroute('**/organization/create')
   await signOutButton(page).click()
@@ -220,6 +259,9 @@ test('the pages before the dashboard say when signing out did not work', async (
     await page.setViewportSize(size)
     await failsInPlace(page.getByRole('button', { name: 'Accept invitation' }))
   }
+  await errorComesIntoView(
+    page.getByRole('button', { name: 'Accept invitation' }),
+  )
 })
 
 test.describe('with Google', () => {
@@ -279,5 +321,29 @@ test.describe('with Google', () => {
         )
       }
     }
+  })
+
+  test('on a low window, the error of a button comes into view', async ({
+    page,
+  }) => {
+    const button = (name: string) =>
+      page.getByRole('button', { name, exact: true })
+    await page.route('**/api/auth/**', (route) => route.abort())
+
+    await open(page, '/sign-in')
+    await page.getByLabel('Email').fill(uniqueEmail('nobody'))
+    await page.getByLabel('Password').fill(password)
+    await errorComesIntoView(button('Sign in'), page.getByLabel('Password'))
+
+    await open(page, '/sign-up')
+    await errorComesIntoView(button('Continue with Google'))
+    await open(page, '/sign-up')
+    await page.getByLabel('Your name').fill('Nora New')
+    await page.getByLabel('Work email').fill(uniqueEmail('nora'))
+    await page.getByLabel('Password').fill(password)
+    await errorComesIntoView(
+      button('Create account'),
+      page.getByLabel('Password'),
+    )
   })
 })

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
   AuthNote,
   AuthPage,
+  ButtonError,
   GoogleButton,
   authLink,
   goTo,
@@ -103,13 +104,13 @@ function SignIn() {
                 </Link>
               </FormError>
             )}
-            <FormError>
+            <ButtonError>
               {formError ??
-                (error &&
-                  !noAccount &&
-                  (errorTexts.get(error.toLowerCase()) ??
-                    'That did not work. Please sign in again.'))}
-            </FormError>
+                (error && !noAccount
+                  ? (errorTexts.get(error.toLowerCase()) ??
+                    'That did not work. Please sign in again.')
+                  : undefined)}
+            </ButtonError>
           </div>
         </form>
         <Link
