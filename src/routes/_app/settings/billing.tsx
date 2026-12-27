@@ -55,13 +55,13 @@ function Billing() {
         ? 3000
         : false,
   })
-  const [interval, setPayEvery] = useState<Interval>(
-    data?.hasSubscription ? data.interval : 'monthly',
-  )
+  const [chosen, setChosen] = useState<Interval>()
   const [busy, setBusy] = useState<string>()
   const act = useAction(billingPageQuery.queryKey)
   if (!data) return null
 
+  // Follows the plan until the owner chooses.
+  const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
   const current = data.plans.find((plan) => plan.id === data.plan)!
 
   async function choose(planId: Plan) {
@@ -116,7 +116,11 @@ function Billing() {
             </p>
           )}
           {data.replacedPlans.map((plan, index) => (
-            <ReplacedPlan key={index} {...plan} />
+            <ReplacedPlan
+              key={index}
+              {...plan}
+              currentRuns={data.status === 'active'}
+            />
           ))}
         </div>
         <dl className="grid gap-x-8 gap-y-3 text-[17px] sm:grid-cols-[auto_1fr]">
@@ -146,7 +150,7 @@ function Billing() {
           label="How to pay"
           className="self-start"
           value={interval}
-          onChange={setPayEvery}
+          onChange={setChosen}
           options={[
             { value: 'monthly', label: 'Monthly' },
             { value: 'annual', label: 'Yearly: 2 months free' },
@@ -207,16 +211,17 @@ function ReplacedPlan({
   name,
   interval,
   canceledAt,
+  currentRuns,
 }: {
   name: string
   interval: Interval
   canceledAt: string | null
+  currentRuns: boolean
 }) {
+  const link = 'font-semibold text-link underline underline-offset-2'
+  const keepsRunning = currentRuns && 'Your current plan keeps running. '
   const email = (
-    <a
-      href="mailto:mohit@hirepug.com"
-      className="font-semibold text-link underline underline-offset-2"
-    >
+    <a href="mailto:mohit@hirepug.com" className={link}>
       mohit@hirepug.com
     </a>
   )
@@ -225,14 +230,22 @@ function ReplacedPlan({
       <strong>You paid for more than one plan.</strong>{' '}
       {canceledAt ? (
         <>
-          We canceled {name}, {paid(interval)}, on {day(canceledAt)}. That
-          payment is not refunded automatically. If you want to ask for it back,
-          email {email}.
+          We canceled {name}, {paid(interval)}, on {day(canceledAt)}.{' '}
+          {keepsRunning}The canceled plan is not refunded automatically. Our{' '}
+          <a
+            href="https://hirepug.com/terms"
+            target="_blank"
+            rel="noopener"
+            className={link}
+          >
+            Terms of Service
+          </a>{' '}
+          say how much you can get back. To ask for it, email {email}.
         </>
       ) : (
         <>
-          We are still canceling {name}, {paid(interval)}, so it may renew. If
-          this message is still here tomorrow, email {email}.
+          We are still canceling {name}, {paid(interval)}, so it may renew.{' '}
+          {keepsRunning}If this message is still here tomorrow, email {email}.
         </>
       )}
     </p>
