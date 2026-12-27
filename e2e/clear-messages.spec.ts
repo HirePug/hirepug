@@ -6,6 +6,7 @@ import {
   createDraft,
   expect,
   newVisitor,
+  openTab,
   password,
   publishDraft,
   queryDatabase,
@@ -538,6 +539,28 @@ test('signing out in another tab leads to signing in, and back', async ({
   await open(page, '/dashboard/notifications')
   await page.getByRole('radio', { checked: false }).first().click()
   await expect(page.getByText('Changes saved')).toBeVisible()
+})
+
+test('signing out elsewhere asks nothing about an unsaved note', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tab Noted')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await page.clock.install()
+  await open(page, board)
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openTab(page, 'Notes')
+  await page.getByLabel('Add a note').click()
+  await page.getByLabel('Add a note').fill('Good questions')
+  let asked = 0
+  page.on('dialog', (dialog) => {
+    asked++
+    void dialog.accept()
+  })
+  await signOutElsewhere(page)
+  await comeBack(page)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  expect(asked).toBe(0)
 })
 
 test('someone who left their last company gets the page to create one', async ({
