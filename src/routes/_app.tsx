@@ -128,7 +128,7 @@ function AppLayout() {
     <div className="flex min-h-svh flex-col gap-3 bg-sky p-3 text-foreground md:flex-row">
       <aside className="flex shrink-0 flex-col gap-3 px-1 md:sticky md:top-3 md:-mx-1 md:h-[calc(100svh-24px)] md:w-[224px] md:justify-between md:gap-5 md:overflow-y-auto md:px-2 md:py-3">
         <div className="flex shrink-0 flex-col gap-3 md:gap-7">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-3 md:flex-col md:items-stretch md:gap-5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-3 md:flex-col md:flex-nowrap md:items-stretch md:gap-5">
             <Link
               to="/dashboard"
               className="flex items-center gap-2.5 px-2.5 text-[23px] font-[750] tracking-[-0.03em]"
@@ -136,7 +136,7 @@ function AppLayout() {
               <img src="/pug.svg" alt="" className="h-9 w-[50px] shrink-0" />
               HirePug
             </Link>
-            <div className="order-last basis-full md:order-none md:basis-auto">
+            <div className="order-last min-w-0 basis-full md:order-none md:basis-auto">
               <OrganizationMenu
                 current={organization}
                 organizations={viewer.organizations}
