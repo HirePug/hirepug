@@ -53,11 +53,7 @@ const LOOK_FOR = 120_000
 const openedWithBack = () =>
   performance
     .getEntriesByType('navigation')
-    .some(
-      (entry) =>
-        entry instanceof PerformanceNavigationTiming &&
-        entry.type === 'back_forward',
-    )
+    .some((entry) => 'type' in entry && entry.type === 'back_forward')
 
 function Billing() {
   const { checkout } = Route.useSearch()
@@ -166,7 +162,7 @@ function Billing() {
               confirmed. You do not need to choose a plan again.
             </p>
           )}
-          {checkout && data.hasSubscription && data.status === 'active' && (
+          {checkout && data.status === 'active' && (
             <p className="font-semibold">Thank you. Your plan is active.</p>
           )}
           {data.replacedPlans.map((plan, index) => (
