@@ -4,10 +4,12 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { errorMessage } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
+import { useUndoFocus } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { automaticKinds, templateKinds } from '#/lib/email-templates.ts'
 import {
   deleteTemplate,
+  listTemplates,
   saveTemplate,
   templatesQuery,
 } from '#/lib/functions/emails.ts'
@@ -40,6 +42,8 @@ type Note = {
   deleted?: Template
   /** The text says why Undo failed. */
   undoFailed?: boolean
+  /** The ids of the templates before the first Undo, once one failed. */
+  before?: string[]
 }
 
 function Templates() {
@@ -52,6 +56,8 @@ function Templates() {
     saved.templateMessage ? { text: saved.templateMessage } : undefined,
   )
 
+  const undoButton = useUndoFocus(note)
+
   const sorted = [...templates].sort(
     (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
   )
@@ -60,7 +66,7 @@ function Templates() {
   async function remove(template: Template) {
     try {
       await deleteTemplate({ data: { templateId: template.id } })
-      setNote({ text: `${template.name} deleted`, deleted: template })
+      setNote({ text: `${template.name} deleted.`, deleted: template })
     } catch (error) {
       setNote({ text: errorMessage(error) })
     }
@@ -71,15 +77,29 @@ function Templates() {
     const deleted = note?.deleted
     if (!deleted) return
     const { name, subject, body } = deleted
+    const before = note.before ?? templates.map(({ id }) => id)
     // The button goes away, so a second click does nothing.
     setNote(undefined)
     try {
-      await saveTemplate({ data: { template: { name, subject, body } } })
+      // An answer can be lost after the template was saved. Not the query, which
+      // waits for a connection.
+      const isBack =
+        note.before &&
+        (await listTemplates()).templates.some(
+          (template) =>
+            !before.includes(template.id) &&
+            template.name === name &&
+            template.subject === subject &&
+            template.body === body,
+        )
+      if (!isBack) {
+        await saveTemplate({ data: { template: { name, subject, body } } })
+      }
     } catch (error) {
       const text = errorMessage(error)
       // Not in place of a template that was deleted meanwhile.
       setNote((now) =>
-        now?.deleted ? now : { text, deleted, undoFailed: true },
+        now?.deleted ? now : { text, deleted, undoFailed: true, before },
       )
     }
     await reload()
@@ -124,7 +144,7 @@ function Templates() {
                   </span>
                   {note.deleted && (
                     <Button
-                      autoFocus={note.undoFailed}
+                      ref={undoButton}
                       variant="ghost"
                       size="sm"
                       className="px-3.5 text-link"

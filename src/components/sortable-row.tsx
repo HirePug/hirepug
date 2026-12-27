@@ -261,7 +261,18 @@ type Note = {
 export function useListChanges(queryKey: string[]) {
   const queryClient = useQueryClient()
   const [note, setNote] = useState<Note>()
-  const [busy, setBusy] = useState(false)
+  const [state, setState] = useState<'saving' | 'undo failed'>()
+  // Which change is the last one.
+  const last = useRef(0)
+  /** Returns whether the list and its note go away, because the viewer may not
+   * see or change it. */
+  async function reload() {
+    await queryClient.invalidateQueries({ queryKey })
+    return queryClient
+      .getQueryCache()
+      .findAll({ queryKey, type: 'active' })
+      .some(({ state: { error } }) => isNotFound(error))
+  }
   async function run(
     change: () => Promise<unknown>,
     text: string,
@@ -269,7 +280,8 @@ export function useListChanges(queryKey: string[]) {
     /** Shows what went wrong somewhere else than in the note. */
     onError?: (message: string) => void,
   ) {
-    setBusy(true)
+    last.current++
+    setState('saving')
     let failed: unknown
     try {
       await change()
@@ -277,13 +289,8 @@ export function useListChanges(queryKey: string[]) {
       failed = error ?? new Error()
     }
     // Reload first, so the note never appears next to outdated data.
-    await queryClient.invalidateQueries({ queryKey })
-    setBusy(false)
-    // The list and its note go away when the viewer may not see or change it.
-    const gone = queryClient
-      .getQueryCache()
-      .findAll({ queryKey, type: 'active' })
-      .some(({ state }) => isNotFound(state.error))
+    const gone = await reload()
+    setState(undefined)
     const message = errorMessage(failed)
     if (failed && (gone || message === roleRefused)) toast.error(message)
     if (failed && onError) {
@@ -296,20 +303,51 @@ export function useListChanges(queryKey: string[]) {
   }
   return {
     note,
-    busy,
+    busy: state !== undefined,
+    /** Not while something is saved. After an Undo that failed, also while the
+     * list still loads. */
+    canUndo: state !== 'saving',
     say: (text?: string) => setNote(text ? { text } : undefined),
     run,
     /** Returns whether it worked. If not, the note keeps its button. */
     undo: async () => {
-      if (busy || !note?.undo) return false
+      if (state === 'saving' || !note?.undo) return false
       const { undo } = note
-      const done = await run(undo, '', undefined, (text) =>
-        setNote({ text, undo, undoFailed: true }),
-      )
-      if (done) setNote(undefined)
-      return done
+      const mine = ++last.current
+      setState('saving')
+      try {
+        await undo()
+      } catch (error) {
+        const text = errorMessage(error)
+        // Before the list, which can take long without a connection.
+        setNote({ text, undo, undoFailed: true })
+        // Unless a question was deleted meanwhile, which does not wait.
+        if (last.current === mine) setState('undo failed')
+        const gone = await reload()
+        // They may have tried again, or changed something else.
+        if (last.current !== mine) return false
+        setState(undefined)
+        if (gone || text === roleRefused) toast.error(text)
+        return false
+      }
+      await reload()
+      setState(undefined)
+      setNote(undefined)
+      return true
     },
   }
+}
+
+/** For the Undo button of a note: it gets the focus back after it failed. */
+export function useUndoFocus(note?: { undoFailed?: boolean }) {
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    // Someone can be somewhere else by now.
+    if (note?.undoFailed && document.activeElement === document.body) {
+      button.current?.focus({ preventScroll: true })
+    }
+  }, [note])
+  return button
 }
 
 /** The note of `useListChanges`. */
@@ -329,17 +367,11 @@ export function ListNote({
   className?: string
 }) {
   const undo = canUndo && note?.undo
-  const button = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    // Someone can be somewhere else by now.
-    if (note?.undoFailed && document.activeElement === document.body) {
-      button.current?.focus({ preventScroll: true })
-    }
-  }, [note])
+  const button = useUndoFocus(note)
   return (
     <div
       role="status"
-      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] py-0 pl-[18px] [overflow-wrap:anywhere] ${undo ? 'pr-1' : 'pr-[18px]'} ${note ? 'bg-tint' : ''} ${className}`}
+      className={`flex min-h-[52px] flex-wrap items-center gap-3 self-start rounded-[26px] pl-[18px] [overflow-wrap:anywhere] ${undo ? 'py-1 pr-1' : 'pr-[18px]'} ${note ? 'bg-tint' : ''} ${className}`}
     >
       {note && <span className="py-1.5">{note.text}</span>}
       {undo && (

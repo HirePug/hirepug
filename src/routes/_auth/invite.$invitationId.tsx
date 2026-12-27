@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AuthPage, goTo, signOut } from '#/components/auth-page.tsx'
+import { AuthPage, SignOutButton, goTo } from '#/components/auth-page.tsx'
 import { FormError, errorMessage, unwrap } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
@@ -99,7 +99,7 @@ function Invite() {
             You are signed in as {viewerEmail}. Sign out, then open this
             invitation with {email}.
           </p>
-          <Button onClick={() => signOut(here)}>Sign out</Button>
+          <SignOutButton next={here} />
         </div>
       )}
     </AuthPage>

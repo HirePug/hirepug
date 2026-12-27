@@ -66,6 +66,17 @@ const setRole = (company: string, role: string) =>
     [company, role],
   )
 
+/** Two templates of the company's own. */
+const addTemplates = (company: string, first: string, second: string) =>
+  queryDatabase(
+    'open',
+    `insert into email_template (organization_id, kind, name, subject, body)
+     select id, 'custom', t.name, 'Hi', '<p>Hi</p>'
+     from organization, (values ($2), ($3)) as t (name)
+     where organization.name = $1`,
+    [company, first, second],
+  )
+
 test('without a connection, every message says so and nothing typed is lost', async ({
   page,
   browser,
@@ -200,18 +211,11 @@ test('a failed Undo keeps its button, in every list', async ({ page }) => {
   await tryTwice(page.getByText('Sales deleted.'), button(page, 'Rename Sales'))
   await expect(button(page, 'Rename Sales')).toBeFocused()
 
-  await queryDatabase(
-    'open',
-    `insert into email_template (organization_id, kind, name, subject, body)
-     select id, 'custom', t.name, 'Hi', '<p>Hi</p>'
-     from organization, (values ('Later'), ('Never')) as t (name)
-     where organization.name = $1`,
-    ['Try Again'],
-  )
+  await addTemplates('Try Again', 'Later', 'Never')
   await open(page, '/settings/templates')
   await button(page, 'Delete Later').click()
   await tryTwice(
-    page.getByText('Later deleted'),
+    page.getByText('Later deleted.', { exact: true }),
     main.getByRole('link', { name: 'Later', exact: true }),
   )
   // Two quick clicks bring back one template.
@@ -231,18 +235,218 @@ test('a failed Undo keeps its button, in every list', async ({ page }) => {
   await expect(never).toHaveCount(1)
 })
 
+test('a failed Undo says so at once, and does not wait for the list', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'At Once')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await queryDatabase(
+    'open',
+    `insert into job_question (organization_id, job_id, label, type, required, position)
+     select organization_id, id, label, 'short_text', false, position
+     from job, (values ('First?', 0), ('Second?', 1)) as q (label, position)
+     where title = 'Cook' and organization_id =
+       (select id from organization where name = $1)`,
+    ['At Once'],
+  )
+  const undo = button(page, 'Undo')
+  const requests = '**/_serverFn/**'
+
+  /** Undoes without a server, and again while the list still loads. `waiting`
+   * is a button that is disabled until it has. */
+  async function twice(changed: Locator, waiting: Locator, before: Locator) {
+    await expect(changed).toBeVisible()
+    await expect(undo).toBeVisible()
+    await expect(waiting).toBeEnabled()
+    // Aborted, because without a connection the list is not tried again.
+    await page.route(requests, (route) => route.abort())
+    await undo.click()
+    await expect(page.getByRole('status').getByText(unreachable)).toBeVisible({
+      timeout: 2000,
+    })
+    await expect(undo).toBeFocused()
+    await expect(waiting).toBeDisabled()
+
+    // The connection is back, and the first list arrives before the answer.
+    await page.unroute(requests)
+    let saves = 0
+    let asked = 0
+    let loaded = 0
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(requests, async (route) => {
+      if (route.request().method() === 'POST') {
+        saves++
+        await held
+        return route.continue()
+      }
+      asked++
+      await route.fulfill({ response: await route.fetch() })
+      loaded++
+    })
+    await undo.click()
+    await expect.poll(() => loaded > 0 && loaded === asked).toBe(true)
+    // Until the page has shown what it got.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    )
+    await expect(waiting).toBeDisabled()
+    expect(saves).toBe(1)
+    release()
+    await expect(before).toBeVisible()
+    await expect(undo).toHaveCount(0)
+    await expect(page.getByText(unreachable)).toHaveCount(0)
+    expect(saves).toBe(1)
+    await page.unroute(requests)
+  }
+
+  for (const path of ['/settings/stages', `${job}/stages`]) {
+    await open(page, path)
+    await button(page, 'Move Screening down').click()
+    await twice(
+      page.getByText('Screening moved down.'),
+      button(page, 'Move Screening up'),
+      button(page, 'Move Screening up').and(page.locator(':disabled')),
+    )
+  }
+
+  await open(page, `${job}/form`)
+  await button(page, 'Move down: First?').click()
+  await twice(
+    page.getByText('Question moved down.'),
+    button(page, 'Move up: First?'),
+    button(page, 'Move up: First?').and(page.locator(':disabled')),
+  )
+
+  await open(page, '/settings/departments')
+  await button(page, 'Add department').click()
+  await page.getByLabel('Name of the new department').fill('Sales')
+  await page.keyboard.press('Enter')
+  await button(page, 'Delete Sales').click()
+  await twice(
+    page.getByText('Sales deleted.'),
+    button(page, 'Add department'),
+    button(page, 'Rename Sales'),
+  )
+})
+
+test('the Undo button keeps some space from the edge of its note', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Some Space')
+  await open(page, '/settings/stages')
+  await button(page, 'Move Screening down').click()
+  const note = page.getByRole('status').filter({ has: button(page, 'Undo') })
+  await expect(note).toContainText('Screening moved down.')
+  expect((await note.boundingBox())!.height).toBe(52)
+
+  await page.setViewportSize({ width: 375, height: 667 })
+  await offline(page)
+  await button(page, 'Undo').click()
+  const text = note.getByText(unreachable)
+  await expect(text).toBeVisible()
+  const box = (await note.boundingBox())!
+  const words = (await text.boundingBox())!
+  const undo = (await button(page, 'Undo').boundingBox())!
+  // On a line of its own.
+  expect(undo.y).toBeGreaterThanOrEqual(words.y + words.height)
+  expect(box.y + box.height - undo.y - undo.height).toBeGreaterThanOrEqual(4)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+})
+
+test('Undo brings back one template, also after an answer that was lost', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Once Only')
+  await addTemplates('Once Only', 'Twin', 'Twin')
+  const twins = page
+    .getByRole('main')
+    .getByRole('link', { name: 'Twin', exact: true })
+  const undo = button(page, 'Undo')
+  const error = page.getByRole('status').getByText(unreachable)
+  const requests = '**/_serverFn/**'
+  const undoInVain = async () => {
+    await undo.click()
+    await expect(error).toBeVisible({ timeout: 2000 })
+    await expect(undo).toBeFocused()
+  }
+
+  // Not saved: with the other one there, it still comes back.
+  await open(page, '/settings/templates')
+  await button(page, 'Delete Twin').first().click()
+  await expect(page.getByText('Twin deleted.', { exact: true })).toBeVisible()
+  await expect(twins).toHaveCount(1)
+  await page.route(requests, (route) => route.abort())
+  await undoInVain()
+  await undoInVain()
+  await page.unroute(requests)
+  await offline(page)
+  await undoInVain()
+  await offline(page, false)
+  await undo.click()
+  await expect(twins).toHaveCount(2)
+  await expect(undo).toHaveCount(0)
+  await expect(error).toHaveCount(0)
+  await open(page, '/settings/templates')
+  await expect(twins).toHaveCount(2)
+
+  // Saved, but the page does not know.
+  await button(page, 'Delete Twin').first().click()
+  await expect(twins).toHaveCount(1)
+  await page.route(
+    requests,
+    async (route) => {
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await undoInVain()
+  await undo.click()
+  await expect(undo).toHaveCount(0)
+  await expect(error).toHaveCount(0)
+  await expect(twins).toHaveCount(2)
+  await open(page, '/settings/templates')
+  await expect(twins).toHaveCount(2)
+
+  // Someone who went on to another button stays there.
+  await button(page, 'Delete Twin').first().click()
+  await expect(twins).toHaveCount(1)
+  let fail = () => {}
+  const held = new Promise<void>((resolve) => (fail = resolve))
+  await page.route(
+    requests,
+    async (route) => {
+      await held
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await undo.click()
+  await button(page, 'Delete Twin').focus()
+  fail()
+  await expect(error).toBeVisible()
+  await expect(undo).toBeVisible()
+  await expect(button(page, 'Delete Twin')).toBeFocused()
+
+  await twins.click()
+  await page.getByLabel('Template name').fill('Solo')
+  await button(page, 'Save template').click()
+  await expect(page.getByText('Solo saved.', { exact: true })).toBeVisible()
+})
+
 test('a newer deletion keeps its note when the Undo before it fails', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Two Gone')
-  await queryDatabase(
-    'open',
-    `insert into email_template (organization_id, kind, name, subject, body)
-     select id, 'custom', t.name, 'Hi', '<p>Hi</p>'
-     from organization, (values ('Later'), ('Never')) as t (name)
-     where organization.name = $1`,
-    ['Two Gone'],
-  )
+  await addTemplates('Two Gone', 'Later', 'Never')
   await open(page, '/settings/templates')
   await button(page, 'Delete Later').click()
   await expect(page.getByText('Later deleted')).toBeVisible()

@@ -583,7 +583,7 @@ export function ManagedList({
         />
         <ListNote
           note={changes.note}
-          canUndo={!changes.busy}
+          canUndo={changes.canUndo}
           onUndo={async () => {
             setLost(undefined)
             if (await changes.undo()) void focusOn(inRow(changed.current))
