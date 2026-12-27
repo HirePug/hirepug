@@ -1,0 +1,588 @@
+import { createHmac } from 'node:crypto'
+import { eq, sql } from 'drizzle-orm'
+import { PgBoss } from 'pg-boss'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
+import * as applications from '#/server/db/applications.ts'
+import { isReadOnly } from '#/server/db/billing.ts'
+import { getDb } from '#/server/db/client.ts'
+import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
+import * as jobs from '#/server/db/jobs.ts'
+import {
+  application,
+  emailMessage,
+  organization,
+  subscription,
+  user,
+} from '#/server/db/schema.ts'
+import type { ReceivedEmail } from '#/server/drivers/inbound/index.ts'
+import { resendDriver } from '#/server/drivers/inbound/resend.ts'
+import { getEnv } from '#/server/env.ts'
+import { createEmailQueue } from '#/server/jobs/email.ts'
+import { createFileQueue } from '#/server/jobs/files.ts'
+import {
+  createInboundQueue,
+  handleInboundWebhook,
+  receiveEmail,
+  registerInboundWorker,
+} from '#/server/jobs/inbound.ts'
+import { runtime } from '#/server/runtime.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
+
+// The rest of the driver is the real one.
+const fetchEmail = vi.spyOn(resendDriver, 'fetchEmail')
+
+const domain = 'reply.example.com'
+const secret = 'whsec_plJ3nmyCDGBKInavdOK15jsl'
+const token = (letter: string) => letter.repeat(32)
+const replyTo = (letter: string) => `reply+${token(letter)}@${domain}`
+
+let boss: PgBoss
+let ada: string
+let orgA: string
+let orgB: string
+/** Ann and Ben applied at A, Cleo at B. Their tokens are a, b and c. */
+let ann: string
+let ben: string
+let cleo: string
+
+beforeAll(async () => {
+  boss = new PgBoss(process.env.DATABASE_URL!)
+  await boss.start()
+  await createEmailQueue(boss)
+  await createFileQueue(boss)
+  await createInboundQueue(boss)
+})
+afterAll(() => boss.stop())
+
+async function apply(orgId: string, name: string, letter: string) {
+  const jobId = await jobs.createJob(asOwner(orgId, ada), {
+    ...newJob,
+    title: `Job of ${name}`,
+  })
+  const { id } = await applications.createApplication(orgId, jobId, {
+    fullName: name,
+    email: `${name.toLowerCase()}@example.com`,
+    phone: null,
+    linkedinUrl: null,
+    coverLetter: null,
+    source: 'careers_page',
+    consentGivenAt: new Date(),
+    resume: null,
+    answers: [],
+  })
+  await getDb()
+    .update(application)
+    .set({ replyToken: token(letter) })
+    .where(eq(application.id, id))
+  await getDb()
+    .insert(emailMessage)
+    .values({
+      organizationId: orgId,
+      applicationId: id,
+      toCandidate: true,
+      to: `${name.toLowerCase()}@example.com`,
+      subject: 'Hello',
+      body: 'Hello',
+      status: 'sent',
+      messageId: `<to-${name.toLowerCase()}@${domain}>`,
+    })
+  return id
+}
+
+beforeEach(async () => {
+  fetchEmail.mockReset()
+  vi.spyOn(console, 'error')
+    .mockReset()
+    .mockImplementation(() => {})
+  Object.assign(getEnv(), {
+    INBOUND_DOMAIN: domain,
+    RESEND_WEBHOOK_SECRET: secret,
+  })
+  runtime.boss = boss
+  await boss.deleteAllJobs('receive-email')
+  await boss.deleteAllJobs('email')
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  const [first, second] = await getDb()
+    .insert(organization)
+    .values([
+      { name: 'Acme', slug: 'acme' },
+      { name: 'Other', slug: 'other' },
+    ])
+    .returning()
+  ;[orgA, orgB] = [first!.id, second!.id]
+  const [person] = await getDb()
+    .insert(user)
+    .values({ name: 'Ada', email: 'ada@x.com' })
+    .returning()
+  ada = person!.id
+  await joinAsOwner(ada, orgA, orgB)
+  ann = await apply(orgA, 'Ann', 'a')
+  ben = await apply(orgA, 'Ben', 'b')
+  cleo = await apply(orgB, 'Cleo', 'c')
+})
+afterEach(() => {
+  Object.assign(getEnv(), {
+    INBOUND_DOMAIN: undefined,
+    RESEND_WEBHOOK_SECRET: undefined,
+  })
+})
+
+const email = ({
+  headers = {},
+  ...changes
+}: Partial<Omit<ReceivedEmail, 'headers'>> & {
+  headers?: Record<string, string>
+} = {}): ReceivedEmail => ({
+  id: 'resend-1',
+  receivedAt: new Date('2026-04-03T22:13:42Z'),
+  recipients: [],
+  from: 'ann@example.com',
+  subject: 'Re: Hello',
+  text: 'See you then',
+  html: '',
+  messageId: '<answer-1@mail.example>',
+  ...changes,
+  headers: new Map([
+    ['from', 'Ann One <ann@example.com>'],
+    ...Object.entries(headers),
+  ]),
+})
+
+const received = () =>
+  getDb().select().from(emailMessage).where(eq(emailMessage.direction, 'in'))
+/** Receives an email. Returns the application that has it. */
+async function receive(changes?: Parameters<typeof email>[0]) {
+  fetchEmail.mockResolvedValueOnce(email(changes))
+  await receiveEmail('resend-1')
+  const rows = await received()
+  expect(rows.length).toBeLessThan(2)
+  return rows[0]?.applicationId
+}
+const queued = async () =>
+  (
+    await getDb().execute<{ name: string; data: unknown }>(
+      sql`select name, data from pgboss.job where name in ('email', 'receive-email')`,
+    )
+  ).rows
+
+describe('the webhook', () => {
+  const event = (changes = {}, type = 'email.received') =>
+    JSON.stringify({
+      type,
+      created_at: '2026-04-03T22:13:42.674Z',
+      data: {
+        email_id: 'resend-1',
+        from: 'Ann One <ann@example.com>',
+        to: [replyTo('a')],
+        cc: [],
+        bcc: [],
+        received_for: [],
+        message_id: '<answer-1@mail.example>',
+        subject: 'Re: Hello',
+        ...changes,
+      },
+    })
+  const post = async (body: string, changes: Record<string, string> = {}) => {
+    const id = 'msg_1'
+    const timestamp = changes['svix-timestamp'] ?? String(Date.now() / 1000)
+    const signature = createHmac(
+      'sha256',
+      Buffer.from(secret.slice('whsec_'.length), 'base64'),
+    )
+      .update(`${id}.${timestamp}.${body}`)
+      .digest('base64')
+    const { status } = await handleInboundWebhook(
+      body,
+      new Headers({
+        'svix-id': id,
+        'svix-timestamp': timestamp,
+        'svix-signature': `v1,${signature}`,
+        ...changes,
+      }),
+    )
+    return status
+  }
+
+  it('does not exist without INBOUND_DOMAIN', async () => {
+    getEnv().INBOUND_DOMAIN = undefined
+    expect(await post(event())).toBe(404)
+    expect(await queued()).toEqual([])
+  })
+
+  it("queues only the provider's id of the email", async () => {
+    expect(await post(event())).toBe(200)
+    expect(
+      await post(
+        event({ to: ['x@y.com'], cc: [`Any <any@REPLY.example.com>`] }),
+      ),
+    ).toBe(200)
+    const job = { name: 'receive-email', data: { emailId: 'resend-1' } }
+    expect(await queued()).toEqual([job, job])
+  })
+
+  it('refuses what is not signed, or not now', async () => {
+    const seconds = Date.now() / 1000
+    const attempts: Record<string, string>[] = [
+      { 'svix-signature': '' },
+      { 'svix-signature': 'v1,AAAA' },
+      { 'svix-timestamp': String(seconds - 301) },
+      { 'svix-timestamp': String(seconds + 301) },
+      { 'svix-timestamp': '' },
+      { 'svix-timestamp': 'x' },
+    ]
+    for (const changes of attempts) {
+      expect(await post(event(), changes)).toBe(401)
+    }
+    expect(await queued()).toEqual([])
+  })
+
+  it('ignores other events, and emails for other domains', async () => {
+    expect(await post(event({}, 'email.sent'))).toBe(200)
+    for (const to of [
+      ['any@example.com'],
+      [`any@not${domain}`],
+      [`any@${domain}.example`],
+      [],
+    ]) {
+      expect(await post(event({ to }))).toBe(200)
+    }
+    expect(await queued()).toEqual([])
+  })
+
+  it('refuses what is not a readable event', async () => {
+    for (const body of [
+      'x',
+      '[]',
+      '{"type":"email.received"}',
+      event({ email_id: undefined }),
+    ]) {
+      expect(await post(body)).toBe(400)
+    }
+    expect(await queued()).toEqual([])
+  })
+
+  it('asks for another try when the email cannot be queued', async () => {
+    runtime.boss = undefined
+    expect(await post(event())).toBe(503)
+  })
+})
+
+describe('an answer goes to the application', () => {
+  it.each([
+    ['To', [replyTo('b')]],
+    ['another place in the list', ['team@example.com', `Me <${replyTo('b')}>`]],
+    ['capitals', [replyTo('b').toUpperCase()]],
+  ])('of its token, in %s', async (_, recipients) => {
+    expect(await receive({ recipients })).toBe(ben)
+  })
+
+  it.each([
+    ['in-reply-to', '<to-ben@reply.example.com>'],
+    ['references', '<to-ben@reply.example.com>'],
+    ['references', '<to-ann@reply.example.com>\r\n <to-ben@reply.example.com>'],
+    ['references', '<to-ben@reply.example.com> <unknown@x.com>'],
+  ])('that %s names: %s', async (name, value) => {
+    const recipients = [`reply+broken@${domain}`]
+    expect(await receive({ recipients, headers: { [name]: value } })).toBe(ben)
+  })
+
+  it('of the token, when other headers name another', async () => {
+    expect(
+      await receive({
+        recipients: [replyTo('a')],
+        headers: {
+          'in-reply-to': '<to-ben@reply.example.com>',
+          references: '<to-cleo@reply.example.com>',
+        },
+      }),
+    ).toBe(ann)
+  })
+
+  it('of the first token that exists', async () => {
+    const recipients = [replyTo('f'), replyTo('b'), replyTo('a')]
+    expect(await receive({ recipients })).toBe(ben)
+  })
+
+  it('and only in the company of what matched', async () => {
+    await receive({
+      from: 'ann@example.com',
+      recipients: [replyTo('c'), replyTo('a')],
+      headers: { 'in-reply-to': '<to-ann@reply.example.com>' },
+    })
+    expect(await received()).toMatchObject([
+      { applicationId: cleo, organizationId: orgB },
+    ])
+    await getDb().delete(emailMessage).where(eq(emailMessage.direction, 'in'))
+    await receive({ headers: { references: '<to-cleo@reply.example.com>' } })
+    expect(await received()).toMatchObject([
+      { applicationId: cleo, organizationId: orgB },
+    ])
+  })
+
+  it('also when it is closed, and the company read-only', async () => {
+    await applications.changeApplications(asOwner(orgA, ada), [ann], {
+      action: 'reject',
+    })
+    getEnv().BILLING_ENABLED = true
+    onTestFinished(() => {
+      getEnv().BILLING_ENABLED = false
+    })
+    await getDb()
+      .insert(subscription)
+      .values({
+        organizationId: orgA,
+        plan: 'starter',
+        trialEndsAt: new Date(0),
+      })
+    expect(await isReadOnly(orgA)).toBe(true)
+    expect(await receive({ recipients: [replyTo('a')] })).toBe(ann)
+  })
+})
+
+describe('an email is dropped', () => {
+  it('when nothing matches, also from a candidate', async () => {
+    expect(await receive({ recipients: [`hello@${domain}`] })).toBeUndefined()
+    expect(
+      await receive({
+        // The token of an address at another domain says nothing.
+        recipients: [replyTo('a').replace(domain, 'example.com')],
+        headers: { 'in-reply-to': '<unknown@x.com>\0' },
+      }),
+    ).toBeUndefined()
+  })
+
+  it('when it answers an email to the team, or a received one', async () => {
+    await getDb()
+      .insert(emailMessage)
+      .values([
+        {
+          organizationId: orgA,
+          applicationId: ann,
+          to: 'ada@x.com',
+          subject: 'x',
+          body: 'x',
+          messageId: '<to-team@x.com>',
+        },
+        {
+          organizationId: orgA,
+          applicationId: ann,
+          direction: 'in',
+          to: '',
+          subject: 'x',
+          body: 'x',
+          messageId: '<from-ann@x.com>',
+        },
+      ])
+    for (const id of ['<to-team@x.com>', '<from-ann@x.com>']) {
+      await receive({ headers: { 'in-reply-to': id, references: id } })
+    }
+    expect(await received()).toHaveLength(1)
+  })
+
+  it.each([
+    ['auto-submitted', 'auto-replied'],
+    ['auto-submitted', 'Auto-Generated; type=x'],
+    ['precedence', 'bulk'],
+    ['precedence', 'List'],
+  ])('with %s: %s', async (name, value) => {
+    const recipients = [replyTo('a')]
+    expect(
+      await receive({ recipients, headers: { [name]: value } }),
+    ).toBeUndefined()
+  })
+
+  it('but not with Auto-Submitted: No', async () => {
+    expect(
+      await receive({
+        recipients: [replyTo('a')],
+        headers: { 'auto-submitted': 'No', precedence: 'normal' },
+      }),
+    ).toBe(ann)
+  })
+})
+
+it.each(['<answer-1@mail.example>', ''])(
+  'the same email twice, with the id "%s", is stored once',
+  async (messageId) => {
+    fetchEmail.mockImplementation(async () =>
+      email({ recipients: [replyTo('a')], messageId }),
+    )
+    await Promise.all([receiveEmail('resend-1'), receiveEmail('resend-1')])
+    await receiveEmail('resend-1')
+    expect(await received()).toMatchObject([
+      { messageId: messageId || 'resend-1' },
+    ])
+  },
+)
+
+it('no email is sent because of a received one', async () => {
+  await receive({ recipients: [replyTo('a')] })
+  await receiveEmail('resend-1').catch(() => {})
+  expect(await queued()).toEqual([])
+})
+
+describe('what is stored', () => {
+  const store = async (changes: Parameters<typeof email>[0]) => {
+    await receive({ recipients: [replyTo('a')], ...changes })
+    const [row] = await received()
+    return row!
+  }
+
+  it('is who wrote what and when, and never the token', async () => {
+    const row = await store({
+      from: 'Someone <real@example.com>',
+      text: `Yes!\r\n\r\nTo: ${replyTo('a')}`,
+      headers: {
+        from: '"One, \\"Ann\\"" <ann@example.com>',
+        'in-reply-to': '<to-ann@reply.example.com>',
+      },
+    })
+    expect(row).toMatchObject({
+      organizationId: orgA,
+      fromAddress: 'real@example.com',
+      fromName: 'One, "Ann"',
+      subject: 'Re: Hello',
+      body: `Yes!\n\nTo: reply@${domain}`,
+      messageId: '<answer-1@mail.example>',
+      inReplyTo: '<to-ann@reply.example.com>',
+      createdAt: new Date('2026-04-03T22:13:42Z'),
+      sentBy: null,
+      toCandidate: false,
+    })
+    expect(JSON.stringify(row)).not.toContain(token('a'))
+  })
+
+  it('has no name, subject or text when the email has none', async () => {
+    expect(
+      await store({
+        subject: ' ',
+        text: ' \n',
+        headers: { from: 'ann@example.com' },
+      }),
+    ).toMatchObject({
+      fromName: null,
+      fromAddress: 'ann@example.com',
+      subject: '',
+      body: '',
+    })
+  })
+
+  it('is the text of the HTML when the text part is blank', async () => {
+    const html = '<style>p{}</style><p>Hi &amp; bye</p><script>x()</script>'
+    expect(await store({ text: '\n', html })).toMatchObject({
+      body: 'Hi & bye',
+    })
+  })
+
+  it('has no NUL characters, and a limit', async () => {
+    const row = await store({
+      from: 'an\0n@example.com',
+      subject: `a\0b${'s'.repeat(5000)}`,
+      text: `a\0b${'x'.repeat(100_000)}`,
+      messageId: `<${'m'.repeat(5000)}@x.com>`,
+      headers: { from: `A\0nn${'n'.repeat(5000)} <ann@example.com>` },
+    })
+    expect(row.body).toBe(`ab${'x'.repeat(99_998)}…`)
+    expect(row.subject).toMatch(/^abs+…$/)
+    expect(row.fromName).toMatch(/^Annn+…$/)
+    expect(row.fromAddress).toBe('ann@example.com')
+    // Too long for the index.
+    expect(row.messageId).toBe('resend-1')
+  })
+})
+
+describe('the job', () => {
+  it('fails without personal data, and stores the email once later', async () => {
+    const log = vi.mocked(console.error)
+    fetchEmail
+      .mockRejectedValueOnce(new Error('Resend: HTTP 500'))
+      // A failure of the database, whose query has the email in it.
+      .mockResolvedValueOnce(
+        email({ recipients: [replyTo('a')], receivedAt: new Date(NaN) }),
+      )
+      .mockResolvedValue(email({ recipients: [replyTo('a')] }))
+    for (let count = 0; count < 2; count++) {
+      await expect(receiveEmail('resend-1')).rejects.toThrow(
+        /^Could not receive an email\.$/,
+      )
+    }
+    expect(log).toHaveBeenCalledTimes(2)
+    expect(
+      JSON.stringify(log.mock.calls.map((call) => call.map(String))),
+    ).not.toMatch(/example\.com|Hello|See you|aaaa/)
+    await receiveEmail('resend-1')
+    await receiveEmail('resend-1')
+    expect(await received()).toHaveLength(1)
+  })
+
+  it('is tried again, and leaves nothing in the queue', async () => {
+    fetchEmail
+      .mockRejectedValueOnce(new Error('Resend: HTTP 500'))
+      .mockResolvedValue(email({ recipients: [replyTo('a')] }))
+    await boss.send('receive-email', { emailId: 'resend-1' })
+    const worker = new PgBoss(process.env.DATABASE_URL!)
+    await worker.start()
+    await registerInboundWorker(worker)
+    const state = async () =>
+      (
+        await getDb().execute(
+          sql`select state, retry_limit from pgboss.job where name = 'receive-email'`,
+        )
+      ).rows
+    await expect
+      .poll(state, { timeout: 10_000 })
+      .toEqual([{ state: 'retry', retry_limit: 10 }])
+    // Not a minute later.
+    await getDb().execute(
+      sql`update pgboss.job set start_after = now() where name = 'receive-email'`,
+    )
+    await expect.poll(state, { timeout: 10_000 }).toEqual([])
+    expect(await received()).toHaveLength(1)
+    await worker.stop()
+  }, 25_000)
+})
+
+describe('an email that comes in during a deletion', () => {
+  const answer = () =>
+    email({
+      recipients: [replyTo('a')],
+      headers: { 'in-reply-to': '<to-ann@reply.example.com>' },
+    })
+  const removeAnn = async () => {
+    const found = await applications.findApplication(asOwner(orgA), ann)
+    await deleteCandidate(orgA, ada, found!.candidate.id)
+  }
+
+  it('is dropped when the candidate goes while it is fetched', async () => {
+    fetchEmail.mockImplementationOnce(async () => {
+      await removeAnn()
+      return answer()
+    })
+    await receiveEmail('resend-1')
+    expect(await received()).toEqual([])
+  })
+
+  it.each([
+    ['candidate', removeAnn],
+    ['organization', () => deleteOrganization(orgA, 'Acme')],
+  ])('leaves nothing when it is stored at that moment: %s', async (_, run) => {
+    fetchEmail.mockImplementation(async () => answer())
+    await Promise.all([
+      run(),
+      ...Array.from({ length: 5 }, () => receiveEmail('resend-1')),
+    ])
+    expect(await received()).toEqual([])
+  })
+})

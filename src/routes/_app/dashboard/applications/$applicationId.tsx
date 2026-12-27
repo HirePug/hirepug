@@ -540,7 +540,7 @@ function Resume({
 const timelineTab = `${tabLink.className} focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
 function Timeline({ application }: { application: ApplicationDetails }) {
-  const { timeline, emails, candidate } = application
+  const { timeline, emails, candidate, canWork } = application
   const entries = [...timeline, ...emails].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
   )
@@ -578,7 +578,11 @@ function Timeline({ application }: { application: ApplicationDetails }) {
           {emails.length > 0 ? (
             <Entries entries={emails} candidate={candidate.fullName} />
           ) : (
-            <p className="text-muted-foreground">No emails yet.</p>
+            <p className="text-muted-foreground">
+              {canWork
+                ? 'No emails yet.'
+                : 'Your role on this job does not include reading emails.'}
+            </p>
           )}
         </Tabs.Content>
       </Tabs.Root>
@@ -643,13 +647,33 @@ const emailStatuses = {
   replaced: 'Replaced by a newer email',
 }
 
+/** Who wrote a received email. They choose the name, so it must not hide or turn
+ * around the real address. */
+function Correspondent({ email: { fromName, fromAddress } }: { email: Email }) {
+  return fromName ? (
+    <>
+      Email from <bdi>{fromName}</bdi> (<bdi>{fromAddress}</bdi>)
+    </>
+  ) : (
+    <>
+      Email from <bdi>{fromAddress}</bdi>
+    </>
+  )
+}
+
 function EmailEntry({ email }: { email: Email }) {
   return (
     <details>
       <summary className="cursor-pointer wrap-anywhere marker:text-link">
-        {email.sender ? `${email.sender} sent an email` : 'Automatic email'}:{' '}
-        {email.subject}{' '}
-        {email.status !== 'sent' && (
+        {email.direction === 'in' ? (
+          <Correspondent email={email} />
+        ) : email.sender ? (
+          `${email.sender} sent an email`
+        ) : (
+          'Automatic email'
+        )}
+        : {email.subject || '(no subject)'}{' '}
+        {email.direction === 'out' && email.status !== 'sent' && (
           <Badge
             variant={email.status === 'failed' ? 'destructive' : 'secondary'}
             className="align-middle"
@@ -659,7 +683,7 @@ function EmailEntry({ email }: { email: Email }) {
         )}
       </summary>
       <p className="my-2 rounded-xl bg-tint px-4 py-3 wrap-anywhere whitespace-pre-line">
-        {email.body}
+        {email.body || 'This email has no text.'}
       </p>
     </details>
   )

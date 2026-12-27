@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test'
 import { activityTypes } from '#/lib/application.ts'
 import {
+  addCandidate,
   createBoard,
+  createDraft,
   expect,
   openTab,
   queryDatabase,
@@ -71,6 +73,96 @@ test('has tabs for the activity, the notes and the emails', async ({
   await openTab(page, 'Notes')
   await page.reload()
   await expect(chosen(page)).toHaveText('Activity')
+})
+
+test('shows what the candidate answers, as plain text', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Answer Desk')
+  await createBoard(page, 'Tailor', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const long = 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'.repeat(3)
+  const markup =
+    '<img src="https://evil.example/a.png" onerror="document.title=1"><script>document.title=2</script>'
+  await queryDatabase(
+    'open',
+    `insert into email_message
+       (organization_id, application_id, direction, to_candidate, "to", status,
+        from_name, from_address, subject, body, created_at)
+     select organization_id, id, direction, direction = 'out', '', 'sent',
+       from_name, from_address, subject, t.body, now() - interval '1 hour' * position
+     from application, (values
+       ('in', 'Ann One', 'ann@example.com', 'Re: Your interview', E'First line\n\nSecond line', 1),
+       ('out', null, null, 'Your interview', 'Hello', 2),
+       ('in', null, 'bare@example.com', '', '', 3),
+       ('in', $2, $2 || '@example.com', $3, $3 || $2, 4)
+     ) as t (direction, from_name, from_address, subject, body, position)
+     where id = $1`,
+    [applicationId(page), long, markup],
+  )
+  const outside: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('evil.example')) outside.push(request.url())
+  })
+  await page.reload()
+
+  for (const name of ['Activity', 'Emails'] as const) {
+    await openTab(page, name)
+    const entries = panel(page, name).getByRole('listitem')
+    await expect(entries.locator('summary')).toHaveText([
+      'Email from Ann One (ann@example.com): Re: Your interview',
+      'Automatic email: Your interview',
+      'Email from bare@example.com: (no subject)',
+      `Email from ${long} (${long}@example.com): ${markup}`,
+    ])
+    const text = entries.nth(0).getByText('First line')
+    await expect(text).toBeHidden()
+    await entries.nth(0).locator('summary').click()
+    await expect(text).toBeVisible()
+    expect(await text.innerText()).toBe('First line\n\nSecond line')
+    await entries.nth(2).locator('summary').click()
+    await expect(
+      entries.nth(2).getByText('This email has no text.'),
+    ).toBeVisible()
+    await entries.nth(3).locator('summary').click()
+    await expect(
+      entries.nth(3).getByText(markup + long, { exact: true }),
+    ).toBeVisible()
+    await expect(entries.locator('img, script, a')).toHaveCount(0)
+
+    await page.setViewportSize({ width: 375, height: 700 })
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true)
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
+  await expect(page).toHaveTitle(/^Ann One/)
+  expect(outside).toEqual([])
+
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await expect(page.getByRole('dialog')).toContainText(
+    'Answers go to your own inbox.',
+  )
+})
+
+test.describe('with INBOUND_DOMAIN', () => {
+  test.use({ baseURL: 'http://localhost:3104' })
+
+  test('says that answers appear in HirePug', async ({ page, request }) => {
+    const post = (server = '') =>
+      request.post(`${server}/api/webhooks/resend`, { data: {} })
+    expect((await post()).status()).toBe(401)
+    expect((await post('http://localhost:3100')).status()).toBe(404)
+
+    await signUpWithCompany(page, 'Olga Owner', 'Mail Room')
+    await createDraft(page, 'Porter', 'Carry')
+    await addCandidate(page, 'Ann One')
+    await page.getByRole('button', { name: 'Send email' }).click()
+    await expect(page.getByRole('dialog')).toContainText(
+      'Answers appear in HirePug, under Emails.',
+    )
+  })
 })
 
 test('shows an icon per kind of event, and only emails to the candidate', async ({

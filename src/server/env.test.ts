@@ -5,6 +5,7 @@ const valid = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
   AUTH_SECRET: 'x'.repeat(32),
 }
+const webhookSecret = 'whsec_plJ3nmyCDGBKInavdOK15jsl'
 const exampleSecret = 'change-me-generate-with-openssl-rand-base64-32'
 
 describe('parseEnv', () => {
@@ -47,8 +48,13 @@ describe('parseEnv', () => {
     )
   })
 
-  it('requires the Resend key with INBOUND_DOMAIN, with any driver', () => {
+  it('requires the Resend settings with INBOUND_DOMAIN, with any driver', () => {
     const env = { ...valid, INBOUND_DOMAIN: 'reply.example.com' }
+    const settings = {
+      RESEND_API_KEY: 'x',
+      RESEND_WEBHOOK_SECRET: webhookSecret,
+    }
+    const resend = { EMAIL_DRIVER: 'resend', EMAIL_FROM: 'a@x.com' }
     const smtp = {
       EMAIL_DRIVER: 'smtp',
       EMAIL_FROM: 'a@x.com',
@@ -57,13 +63,30 @@ describe('parseEnv', () => {
       SMTP_USER: 'x',
       SMTP_PASSWORD: 'x',
     }
-    for (const driver of [{ EMAIL_DRIVER: 'console' }, smtp]) {
+    for (const driver of [{ EMAIL_DRIVER: 'console' }, smtp, resend]) {
       expect(() => parseEnv({ ...env, ...driver })).toThrow(
-        /RESEND_API_KEY: is required when INBOUND_DOMAIN is set/,
+        /RESEND_WEBHOOK_SECRET: is required when INBOUND_DOMAIN is set/,
       )
-      expect(
-        parseEnv({ ...env, ...driver, RESEND_API_KEY: 'x' }).INBOUND_DOMAIN,
-      ).toBe('reply.example.com')
+      expect(() =>
+        parseEnv({ ...env, ...driver, RESEND_WEBHOOK_SECRET: webhookSecret }),
+      ).toThrow(/RESEND_API_KEY: is required/)
+      expect(parseEnv({ ...env, ...driver, ...settings }).INBOUND_DOMAIN).toBe(
+        'reply.example.com',
+      )
+    }
+  })
+
+  it('accepts only a signing secret as RESEND_WEBHOOK_SECRET', () => {
+    for (const secret of [
+      'whsec_',
+      'whsec_short',
+      webhookSecret.replace('whsec_', ''),
+      `${webhookSecret} x`,
+      `whsec_${'!'.repeat(32)}`,
+    ]) {
+      expect(() =>
+        parseEnv({ ...valid, RESEND_WEBHOOK_SECRET: secret }),
+      ).toThrow(/RESEND_WEBHOOK_SECRET: must be the signing secret/)
     }
   })
 
