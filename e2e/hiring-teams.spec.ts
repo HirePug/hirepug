@@ -805,3 +805,33 @@ test('inviting works with the keyboard and on a phone, and says what is wrong', 
   await expect(teamDialog(mia).getByLabel('Email')).toHaveCount(0)
   await expect(teamDialog(mia).getByText('Invited')).toHaveCount(0)
 })
+
+test('a refused invitation is not silent when the dialog was closed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'In A Hurry')
+  await createDraft(page, 'Cook', 'Food')
+  await teamButton(page).click()
+  const dialog = teamDialog(page)
+  await dialog.getByRole('button', { name: 'Invite someone new' }).click()
+  const email = uniqueEmail('ivy')
+  await inviteFromDialog(page, email)
+  await expect(dialog.getByLabel('Email')).toBeFocused()
+
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route('**/organization/invite-member', async (route) => {
+    await held
+    await route.continue()
+  })
+  const request = page.waitForRequest('**/organization/invite-member')
+  await page.keyboard.type(email)
+  await page.keyboard.press('Enter')
+  await request
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  answer()
+  await expect(
+    page.getByText('This person already has an invitation.'),
+  ).toBeVisible()
+})

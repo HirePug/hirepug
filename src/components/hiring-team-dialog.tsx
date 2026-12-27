@@ -177,8 +177,10 @@ function Team({
       // They may have joined, or the viewer may not invite any more.
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       const now = queryClient.getQueryState(hiringTeamQuery(jobId).queryKey)
-      // Then the form, and its message, are gone.
-      if (!now?.data?.canInvite) toast.error(errorMessage(cause))
+      // Then the form, and its message, are gone. Or the dialog was closed.
+      if (!root.current || !now?.data?.canInvite) {
+        toast.error(errorMessage(cause))
+      }
       throw cause
     } finally {
       focusAfter('[name=email]', () => setSaving(false))
