@@ -71,11 +71,10 @@ const fileId = '00000000-0000-4000-8000-000000000001'
 async function askFor(query = '') {
   const { handlers } = Route.options.server!
   if (typeof handlers !== 'object') throw new Error('The route has no handlers')
-  const pathname = '/api/files/$fileId'
   const response = await handlers.GET?.({
     request: new Request(`http://localhost:3000/api/files/${fileId}${query}`),
     params: { fileId },
-    pathname,
+    pathname: '/api/files/$fileId',
     context: undefined,
     next: () => {
       throw new Error('The route must answer by itself')
