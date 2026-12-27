@@ -59,8 +59,9 @@ export async function deliver(
     // together with the candidate.
     if (record?.status !== 'queued') return
   }
+  let messageId: string | undefined
   try {
-    await getEmailDriver().send(message, jobId)
+    messageId = await getEmailDriver().send(message, jobId)
   } catch (error) {
     // The code only: mail servers put addresses in the message.
     const { code, message: reason } = error as NodeJS.ErrnoException
@@ -78,8 +79,9 @@ export async function deliver(
   }
   if (recordId) {
     // Failing now would send the email again.
-    await update({ status: 'sent', error: null }).catch((error: unknown) =>
-      logError('[email] sent, but could not save that:', error),
+    await update({ status: 'sent', error: null, messageId }).catch(
+      (error: unknown) =>
+        logError('[email] sent, but could not save that:', error),
     )
   }
 }
@@ -152,10 +154,10 @@ export async function queueEmail(
   >,
   message: EmailMessage,
 ): Promise<void> {
-  const { to, subject } = message
+  const { to, subject, messageId } = message
   const [row] = await tx
     .insert(emailMessage)
-    .values({ ...record, to, subject })
+    .values({ ...record, to, subject, messageId })
     .returning({ id: emailMessage.id })
   const data: EmailJob = { ...message, recordId: row!.id }
   await getBoss().send(QUEUE, data, { db: fromDrizzle(tx, sql) })

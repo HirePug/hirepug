@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import {
   defaultTemplates,
   fillTemplate,
@@ -21,6 +22,7 @@ import { isMember } from '#/server/db/organizations.ts'
 import {
   application,
   candidate,
+  emailMessage,
   emailTemplate,
   job,
   member,
@@ -197,6 +199,38 @@ export function saveNotificationSetting(
 export const applicationUrl = (applicationId: string) =>
   `${getEnv().APP_URL}/dashboard/applications/${applicationId}`
 
+/** Lets HirePug tell which application an answer to an email belongs to, and
+ * continues the thread of the emails before it. */
+async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
+  // Other emails about this application wait here, so that they get the same
+  // token and find this one.
+  const token = randomBytes(16).toString('hex')
+  const [row] = await tx
+    .update(application)
+    .set({ replyToken: sql`coalesce(${application.replyToken}, ${token})` })
+    .where(eq(application.id, applicationId))
+    .returning({ token: application.replyToken })
+  const earlier = await tx
+    .select({ id: emailMessage.messageId })
+    .from(emailMessage)
+    .where(
+      and(
+        eq(emailMessage.applicationId, applicationId),
+        eq(emailMessage.toCandidate, true),
+        isNotNull(emailMessage.messageId),
+        inArray(emailMessage.status, ['queued', 'sent']),
+      ),
+    )
+    .orderBy(desc(emailMessage.createdAt))
+    .limit(10)
+  const references = earlier.flatMap(({ id }) => id ?? []).reverse()
+  return {
+    replyTo: `reply+${row!.token}@${domain}`,
+    messageId: `<${randomUUID()}@${domain}>`,
+    ...(references.length > 0 && { inReplyTo: references.at(-1), references }),
+  }
+}
+
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
  * for each of them. Leaves out the sample job, the only one with sample
@@ -216,7 +250,8 @@ export async function emailCandidates(
     interviewId,
     attach,
   }: {
-    /** The team member who sends it and gets the answers. */
+    /** The team member who sends it, and gets the answers if no INBOUND_DOMAIN
+     * is set. */
     senderId?: string
     /** Added in front of the subject. */
     prefix?: string
@@ -232,7 +267,7 @@ export async function emailCandidates(
     typeof text === 'string' ? await findTemplate(tx, orgId, text) : text
   const [sender] = senderId
     ? await tx
-        .select({ email: user.email })
+        .select({ name: user.name, email: user.email })
         .from(user)
         .where(eq(user.id, senderId))
     : []
@@ -256,6 +291,7 @@ export async function emailCandidates(
       ),
     )
 
+  const domain = getEnv().INBOUND_DOMAIN
   for (const { applicationId, name, email, jobTitle, company } of rows) {
     const fill = (value: string) =>
       fillTemplate(value, {
@@ -284,7 +320,12 @@ export async function emailCandidates(
           action,
           footer: footer ?? `Sent by the hiring team of ${company}.`,
         }),
-        replyTo: sender?.email,
+        ...(domain
+          ? {
+              fromName: sender?.name,
+              ...(await replyHeaders(tx, applicationId, domain)),
+            }
+          : { replyTo: sender?.email }),
         calendar: attach?.({ name, email }),
       },
     )

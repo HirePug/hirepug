@@ -54,6 +54,13 @@ test('every page has security headers, and only its own scripts run', async ({
   await expect.poll(() => violations.splice(0).length).toBe(1)
 })
 
+test('there is no address for received emails unless they are set up', async ({
+  request,
+}) => {
+  const response = await request.post('/api/webhooks/resend', { data: {} })
+  expect(response.status()).toBe(404)
+})
+
 test('browsers keep no signed-in pages, and public pages as before', async ({
   page,
   request,

@@ -12,6 +12,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
@@ -136,6 +137,10 @@ async function rowsWith(text: string) {
 
 describe('deleteCandidate', () => {
   it('removes every trace, but nothing of others', async () => {
+    getEnv().INBOUND_DOMAIN = 'reply.example.com'
+    onTestFinished(() => {
+      getEnv().INBOUND_DOMAIN = undefined
+    })
     const grace = await apply('Grace')
     const linus = await apply('Linus')
     for (const { id } of [grace, linus]) {
@@ -178,6 +183,17 @@ describe('deleteCandidate', () => {
     )
     expect((await rowsWith('grace')).length).toBeGreaterThan(5)
     const linusBefore = await rowsWith('linus')
+    const [{ replyToken } = { replyToken: null }] = await getDb()
+      .select({ replyToken: application.replyToken })
+      .from(application)
+      .where(eq(application.id, grace.id))
+    // The application, and the emails in the queue.
+    expect((await rowsWith(replyToken!)).length).toBeGreaterThan(1)
+    const exported = await exportCandidate(
+      asOwner(orgA, ada),
+      grace.candidateId,
+    )
+    expect(Buffer.from(exported!).includes(replyToken!)).toBe(false)
 
     await expect(
       deletion.deleteCandidate(orgB, spy, grace.candidateId),
@@ -187,6 +203,7 @@ describe('deleteCandidate', () => {
     expect(await rowsWith('grace')).toEqual([])
     expect(await rowsWith(grace.candidateId)).toEqual([])
     expect(await rowsWith(grace.id)).toEqual([])
+    expect(await rowsWith(replyToken!)).toEqual([])
     expect(await rowsWith('linus')).toEqual(linusBefore)
     const storage = getStorageDriver()
     await expect

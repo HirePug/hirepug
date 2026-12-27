@@ -1,4 +1,4 @@
-import { getEnv } from '#/server/env.ts'
+import { senderAddress } from '#/server/drivers/email/from.ts'
 
 // Calendar files (iCalendar, RFC 5545) for interview invitations.
 
@@ -39,12 +39,6 @@ function fold(line: string): string {
     length += bytes
   }
   return result
-}
-
-/** The plain address in EMAIL_FROM, which may look like "Name <address>". */
-function senderAddress(): string {
-  const from = getEnv().EMAIL_FROM ?? 'hirepug@localhost'
-  return from.match(/<([^>]+)>/)?.[1] ?? from
 }
 
 export function renderCalendar(event: CalendarEvent): string {

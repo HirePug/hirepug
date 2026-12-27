@@ -54,6 +54,11 @@ const schema = z
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),
+    // Where candidates' answers go: reply+<token>@<this domain>.
+    INBOUND_DOMAIN: z
+      .hostname('must be a hostname, such as reply.example.com')
+      .regex(/[^.]$/, 'must not end with a dot')
+      .optional(),
     BILLING_ENABLED: z.stringbool().default(false),
     // `fake` charges nobody and works only on localhost, for tests.
     BILLING_DRIVER: z.enum(['creem', 'fake']).default('creem'),
@@ -85,6 +90,9 @@ const schema = z
     }
     if (env.EMAIL_DRIVER === 'resend') {
       requireAll('when EMAIL_DRIVER=resend', ['EMAIL_FROM', 'RESEND_API_KEY'])
+    }
+    if (env.INBOUND_DOMAIN) {
+      requireAll('when INBOUND_DOMAIN is set', ['RESEND_API_KEY'])
     }
     if (env.STORAGE_DRIVER === 's3') {
       requireAll('when STORAGE_DRIVER=s3', [

@@ -468,6 +468,8 @@ export const application = pgTable(
     resumeFileId: uuid().references(() => file.id, { onDelete: 'set null' }),
     coverLetter: text(),
     consentGivenAt: timestamp({ withTimezone: true }),
+    /** In the address that candidates answer to. Made for the first email. */
+    replyToken: text(),
     appliedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
   },
@@ -479,6 +481,11 @@ export const application = pgTable(
     index().on(table.resumeFileId),
     index().on(table.rejectedReasonId),
     index().on(table.sourceId),
+    // Only part of the rows: with all of them, setting a token would wait for
+    // everything that is being added to the application, and could deadlock.
+    uniqueIndex()
+      .on(table.replyToken)
+      .where(sql`${table.replyToken} is not null`),
   ],
 )
 
@@ -649,6 +656,8 @@ export const emailMessage = pgTable(
     to: text().notNull(),
     subject: text().notNull(),
     body: text().notNull(),
+    /** The header of that name, if HirePug set one. */
+    messageId: text(),
     status: text({ enum: ['queued', 'sent', 'failed', 'replaced'] })
       .notNull()
       .default('queued'),
