@@ -240,6 +240,17 @@ test.describe('with INBOUND_DOMAIN', () => {
       await expect(messages(visitor).first()).toBeInViewport()
       await expect(emailsTab(visitor)).toHaveText('Emails')
       await expect(messages(visitor).first()).toBeInViewport()
+      // And it does not hold on to someone who goes on, also when that is slow.
+      await visitor.route('**/_serverFn/**', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        await route.continue()
+      })
+      await visitor.getByRole('link', { name: /see all applications/ }).click()
+      await expect(visitor).toHaveURL(/\/dashboard\/candidates\/[\w-]+$/)
+      await expect(
+        visitor.getByRole('heading', { name: 'Applications' }),
+      ).toBeVisible()
+      await expect(visitor).toHaveURL(/\/dashboard\/candidates\/[\w-]+$/)
       await visitor.context().close()
     }
   })

@@ -126,8 +126,10 @@ function ApplicationParts({
   // A link to the emails loses its #timeline when someone has to sign in first.
   // They would be at the top of the page, with the emails out of sight.
   const navigate = Route.useNavigate()
-  const hash = useLocation({ select: (location) => location.hash })
-  const lostHash = search.tab === 'emails' && !hash
+  // Both from `location`, which is already the next page while that one loads.
+  const lostHash = useLocation({
+    select: (location) => location.search.tab === 'emails' && !location.hash,
+  })
   useEffect(() => {
     if (!lostHash) return
     void navigate({
