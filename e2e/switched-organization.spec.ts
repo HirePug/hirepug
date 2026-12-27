@@ -404,6 +404,22 @@ test('a new organization, or losing the old one, also makes a page outdated', as
   await expectRefusal(page)
 })
 
+test('Back after a switch opens the page for the current organization', async ({
+  page,
+}) => {
+  await ownTwo(page, 'Back One', 'Back Two')
+  await page.goto('/settings/organization')
+  await expect(page.getByLabel('Company name')).toHaveValue('Back One')
+  await switchTo(page, 'Back Two')
+  await page.goBack()
+  await expect(page).toHaveURL(/\/settings\/organization$/)
+  await expect(page.getByLabel('Company name')).toHaveValue('Back Two')
+  await expect(switcher(page)).toContainText('Back Two')
+  await sidebar(page).getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await expect(page.getByText(message)).toHaveCount(0)
+})
+
 const exportsMenu = (page: Page) =>
   page.getByRole('button', { name: /^Export .*CSV$/ })
 
