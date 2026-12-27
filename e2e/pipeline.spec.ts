@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  createBoard,
   chooseReason,
   createDraft,
   drag,
@@ -101,6 +102,80 @@ test('the team moves candidates on the board and in the table', async ({
   await expect(column(page, 'Applied 0')).toContainText(
     'New applicants show up here.',
   )
+})
+
+test('an Undo that fails can be tried again', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Second Tries')
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const problem = page.locator('[data-sonner-toast][data-type="error"]')
+  const move = async (name: string, to: string, table = false) => {
+    await page
+      .getByRole('button', {
+        name: table ? `stage of ${name}` : `Move ${name}`,
+      })
+      .click()
+    await page.getByRole('menuitem', { name: to }).click()
+  }
+  /** Fails, then works. */
+  const undoTwice = async (note: string) => {
+    await expect(page.getByText(note)).toBeVisible()
+    await expect(undo).toBeEnabled()
+    await page.route('**/_serverFn/**', (route) => route.abort())
+    await undo.click()
+    await expect(problem.first()).toBeVisible()
+    await expect(page.getByText(note)).toBeVisible()
+    await expect(undo).toBeEnabled()
+    await page.unroute('**/_serverFn/**')
+    await undo.click()
+    await expect(undo).toHaveCount(0)
+  }
+  const applied = page.getByRole('region', { name: 'Applied 2' })
+  await page.waitForLoadState('networkidle')
+  for (const [to, note] of [
+    ['Offer', 'Ann One moved to Offer'],
+    ['Reject', 'Ann One rejected'],
+    ['Hired', 'Ann One is hired!'],
+  ] as const) {
+    await move('Ann One', to)
+    await undoTwice(note)
+    await expect(applied).toContainText('Ann One')
+  }
+
+  // Someone else is moved while the Undo is on its way.
+  await move('Ann One', 'Offer')
+  await expect(undo).toBeEnabled()
+  let fail = () => {}
+  const failing = new Promise<void>((resolve) => (fail = resolve))
+  let posts = 0
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'POST' || ++posts > 1)
+      return route.continue()
+    await failing
+    await route.abort()
+  })
+  await undo.click()
+  await move('Ben Two', 'Screening')
+  fail()
+  await expect(page.getByText('Ben Two moved to Screening')).toBeVisible()
+  await expect(page.getByText('Ann One moved to Offer')).toHaveCount(0)
+  await expect(undo).toBeEnabled()
+  await page.unroute('**/_serverFn/**')
+
+  for (const [table, to] of [
+    [`${board}?view=table`, 'Interview'],
+    ['/dashboard/candidates', 'Interview'],
+  ] as const) {
+    await page.goto(table)
+    await page.waitForLoadState('networkidle')
+    await move('Ann One', to, true)
+    await undoTwice(`Ann One moved to ${to}`)
+    await expect(
+      page.getByRole('button', { name: 'stage of Ann One' }),
+    ).toHaveText('Offer')
+  }
 })
 
 test('a rejected candidate is found again, and can come back', async ({

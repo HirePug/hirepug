@@ -221,11 +221,12 @@ export function findMentions<T extends { name: string; onTeam: boolean }>(
   // The longest first, so "@Ann Lee" does not also mention "Ann".
   for (const label of [...labels.keys()].sort((a, b) => b.length - a.length)) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Not after other characters, as in links, paths and email addresses.
     const mention = new RegExp(
-      `(?<![\\p{L}\\p{N}.])@${escaped}(?![\\p{L}\\p{N}])`,
+      `(?<![^\\s([{"'“‘])@${escaped}(?![\\p{L}\\p{N}])`,
       'gu',
     )
-    const without = rest.replace(mention, ' ')
+    const without = rest.replace(mention, '.')
     if (without !== rest)
       labels.get(label)!.forEach((person) => found.add(person))
     rest = without

@@ -160,7 +160,7 @@ test.describe('interviews on the cards', () => {
       .click()
     await expect(page.getByText('Interview canceled').first()).toBeVisible()
     await back()
-    await expect(card(page, 'Ann One')).toContainText('Added 9 days ago')
+    await expect(card(page, 'Ann One')).toContainText('Added 9d ago')
     await expect(line).toHaveCount(0)
   })
 
@@ -176,7 +176,7 @@ test.describe('interviews on the cards', () => {
     await page.reload()
     const expectAll = async (stage: string) => {
       const place = column(page, `${stage} 1`)
-      await expect(place).toContainText('Added 9 days ago')
+      await expect(place).toContainText('Added 9d ago')
       await expect(place).toContainText('Interview tomorrow')
       await expect(video(page, 'Ann One')).toBeVisible()
     }
@@ -228,7 +228,7 @@ test.describe('interviews on the cards', () => {
     const errors = watchErrors(page)
     await page.reload()
     await expect(card(page, long)).toContainText('Interview tomorrow')
-    await expect(card(page, long)).toContainText('Applied 365 days ago')
+    await expect(card(page, long)).toContainText('Applied 365d ago')
 
     const place = (await column(page, 'Applied 3').boundingBox())!
     expect(place.width).toBe(196)
@@ -243,9 +243,29 @@ test.describe('interviews on the cards', () => {
       expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width)
       expect(button.width).toBeGreaterThanOrEqual(44)
     }
+    // The date fits on one line, beside the button.
+    const date = card(page, 'Ben Two').getByText('Applied 365d ago')
+    expect((await date.boundingBox())!.height).toBeLessThan(25)
+    expect(
+      await date.evaluate((e) => {
+        const text = document.createRange()
+        text.selectNodeContents(e)
+        return (
+          text.getBoundingClientRect().right <= e.getBoundingClientRect().right
+        )
+      }),
+    ).toBe(true)
+    // The icon is no link.
+    const colour = (e: Element) => getComputedStyle(e).color
+    expect(await video(page, 'Ann One').evaluate(colour)).toBe(
+      await card(page, 'Ann One')
+        .getByText(/^Interview/)
+        .evaluate(colour),
+    )
     // Nothing is left empty on the card without an interview.
     const height = async (on: Page, name: string) =>
       (await card(on, name).boundingBox())!.height
+    expect(await height(page, 'Ben Two')).toBeLessThan(63)
     expect(await height(page, 'Ben Two')).toBeLessThan(
       await height(page, 'Ann One'),
     )

@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Check, ChevronDown } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
@@ -156,7 +156,7 @@ function StageMenu({
   row,
   who,
   stages,
-  changes: { change, saving },
+  changes: { change, saving, focusMenu },
 }: {
   row: Row
   who: string
@@ -164,6 +164,7 @@ function StageMenu({
   changes: StageChanges
 }) {
   const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
   const busy = saving.includes(row.id)
   return (
     <DropdownMenu
@@ -173,6 +174,7 @@ function StageMenu({
     >
       <DropdownMenuTrigger asChild>
         <Button
+          ref={button}
           id={stageMenuId(row.id)}
           variant="ghost"
           size="sm"
@@ -194,6 +196,13 @@ function StageMenu({
         align="start"
         collisionPadding={8}
         className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          // Someone can be in another field before the menu has faded out.
+          if (button.current && document.activeElement === document.body) {
+            focusMenu(button.current)
+          }
+        }}
       >
         {stages.map((stage, position) => (
           <DropdownMenuItem
@@ -466,6 +475,7 @@ export function ApplicationTable({
   // Not by the tab, which changes before the rows do.
   const bulk =
     canWork &&
+    rows.length > 0 &&
     rows.every(({ status }) => status === 'active' || status === 'hired')
   // Only rows that are still on the page.
   const selected = bulk ? rows.filter((row) => picked.has(row.id)) : []
@@ -479,12 +489,14 @@ export function ApplicationTable({
       )
 
   function pick(ids: string[], on: boolean) {
-    const next = new Set(picked)
-    for (const id of ids) {
-      if (on) next.add(id)
-      else next.delete(id)
-    }
-    setPicked(next)
+    setPicked((before) => {
+      const next = new Set(before)
+      for (const id of ids) {
+        if (on) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
   }
 
   return (
@@ -510,14 +522,14 @@ export function ApplicationTable({
           rows.length > 0 && 'aria-busy:opacity-50 aria-busy:delay-300',
         )}
       >
-        {selected.length > 0 && (
+        {bulk && (
           <BulkActions
             ids={selected.map((row) => row.id)}
             stages={stages}
             // A move still being saved would bring its note back.
             disabled={changes.saving.length > 0}
             onChange={changes.clear}
-            onDone={() => setPicked(new Set())}
+            onDone={(ids) => pick(ids, false)}
           />
         )}
         {rows.length === 0 && loading ? (
@@ -538,13 +550,14 @@ export function ApplicationTable({
       <Pages
         {...{ first, total, page, pages }}
         shown={rows.length}
+        loading={loading}
         onPage={(next) => onFilter({ page: next })}
       />
     </>
   )
 }
 
-const people = (count: number) =>
+const candidates = (count: number) =>
   count === 1 ? '1 candidate' : `${count} candidates`
 
 function BulkActions({
@@ -558,15 +571,23 @@ function BulkActions({
   stages: Stage[]
   disabled: boolean
   onChange: () => void
-  onDone: () => void
+  /** Gets the people it was for. More can be ticked by then. */
+  onDone: (ids: string[]) => void
 }) {
   const run = useAction(jobsKey)
-  const [rejecting, setRejecting] = useState(false)
-  // The rejection is saved, and these people are still in the table.
-  const [reloading, setReloading] = useState(false)
-  const locked = disabled || reloading
+  const [choosing, setChoosing] = useState(false)
+  // Who the open dialog is for.
+  const [rejecting, setRejecting] = useState<string[]>()
+  const rejectButton = useRef<HTMLButtonElement>(null)
+  // Until the table has reloaded, these people are still in it.
+  const [changing, setChanging] = useState(false)
+  const locked = disabled || changing || ids.length === 0
+  // Not disabled, which would lose the focus.
+  const whileLocked =
+    'transition aria-disabled:pointer-events-none aria-disabled:delay-300'
 
   const change = async (
+    people: string[],
     what: ApplicationChange,
     done: string,
     /** Runs before the table has reloaded. */
@@ -574,22 +595,23 @@ function BulkActions({
   ) => {
     // Before too: undoing during the change could revert it.
     onChange()
+    setChanging(true)
     const worked = await run(
       async () => {
         const changed = await changeApplications({
-          data: { ids, change: what },
+          data: { ids: people, change: what },
         })
         onSaved?.()
         return changed
       },
       (changed) =>
-        changed === ids.length
-          ? `${people(changed)} ${done}`
-          : `${changed} of ${people(ids.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
+        changed === people.length
+          ? `${candidates(changed)} ${done}`
+          : `${changed} of ${candidates(people.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
     )
     onChange()
-    setReloading(false)
-    if (worked) onDone()
+    setChanging(false)
+    if (worked) onDone(people)
     return worked
   }
 
@@ -597,16 +619,22 @@ function BulkActions({
     <div
       role="group"
       aria-label="Selected candidates"
-      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold"
+      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:py-3"
     >
-      {people(ids.length)} selected
-      <DropdownMenu>
+      {/* On a phone always above the buttons, so that the bar keeps its height. */}
+      <span className="max-sm:basis-full">
+        {ids.length > 0 ? candidates(ids.length) : 'Nobody'} selected
+      </span>
+      <DropdownMenu
+        open={choosing}
+        onOpenChange={(next) => setChoosing(next && !locked)}
+      >
         <DropdownMenuTrigger asChild>
           <Button
             variant="secondary"
             size="sm"
-            className="disabled:delay-300"
-            disabled={locked}
+            className={`${whileLocked} aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+            aria-disabled={locked}
           >
             Move to…
           </Button>
@@ -617,6 +645,7 @@ function BulkActions({
               key={stage.id}
               onSelect={() =>
                 change(
+                  ids,
                   { action: 'move', stageId: stage.id },
                   `moved to ${stage.name}`,
                 )
@@ -628,24 +657,25 @@ function BulkActions({
         </DropdownMenuContent>
       </DropdownMenu>
       <Button
+        ref={rejectButton}
         variant="destructive-outline"
         size="sm"
-        className="transition disabled:delay-300"
-        disabled={locked}
-        onClick={() => setRejecting(true)}
+        className={`${whileLocked} aria-disabled:opacity-50`}
+        aria-disabled={locked}
+        onClick={() => {
+          if (!locked) setRejecting(ids)
+        }}
       >
         Reject…
       </Button>
       {rejecting && (
         <RejectDialog
-          who={people(ids.length)}
+          who={candidates(rejecting.length)}
+          returnFocus={rejectButton}
           onReject={(what) =>
-            change(what, 'rejected', () => {
-              setRejecting(false)
-              setReloading(true)
-            })
+            change(rejecting, what, 'rejected', () => setRejecting(undefined))
           }
-          onClose={() => setRejecting(false)}
+          onClose={() => setRejecting(undefined)}
         />
       )}
     </div>

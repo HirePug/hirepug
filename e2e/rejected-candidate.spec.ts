@@ -4,6 +4,7 @@ import {
   chooseReason,
   createBoard,
   expect,
+  holdReload,
   queryDatabase,
   recordedEmails,
   signUpWithCompany,
@@ -121,6 +122,87 @@ test('the banner says why, and the reason can be changed', async ({ page }) => {
   await expect(struck(page)).toHaveCount(0)
   await expect(chip(page)).toHaveCount(0)
   await expect(details).toHaveCount(0)
+})
+
+test('the stage waits for the page to reload', async ({ page }) => {
+  await openPerson(page, 'Patient Stages')
+  await page.waitForLoadState('networkidle')
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  const options = page.getByRole('option')
+  const expectLocked = async () => {
+    await expect(stage).toHaveAttribute('aria-disabled', 'true')
+    // Forced, as it is disabled.
+    await stage.click({ force: true })
+    await expect(options).toHaveCount(0)
+    await stage.press('Enter')
+    await expect(options).toHaveCount(0)
+    await expect(stage).toBeFocused()
+  }
+  let release = await holdReload(page)
+  await stage.focus()
+  await page.keyboard.press('Enter')
+  await options.filter({ hasText: 'Offer' }).press('Enter')
+  await expect(options).toHaveCount(0)
+  await expect(stage).toBeFocused()
+  await expectLocked()
+  release()
+  await expect(stage).toHaveText('Offer')
+  await expect(stage).toHaveAttribute('aria-disabled', 'false')
+  await expect(stage).toBeFocused()
+  await page.unroute('**/_serverFn/**')
+  await page.keyboard.press('Enter')
+  await options.filter({ hasText: 'Screening' }).press('Enter')
+  await expect(stage).toHaveText('Screening')
+  await expect(stage).toHaveAttribute('aria-disabled', 'false')
+
+  release = await holdReload(page)
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expectLocked()
+  release()
+  await expect(requalify(page)).toBeVisible()
+})
+
+test('a long stage name fits the page', async ({ page }) => {
+  await openPerson(page, 'Long Stages')
+  const long = 'Offer and salary negotiation with founders'
+  await queryDatabase(
+    'open',
+    `update stage set name = $2
+     where id = (select stage_id from application where id = $1)`,
+    [page.url().split('/').at(-1)!, long],
+  )
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.reload()
+    await page.waitForLoadState('networkidle')
+    const stage = page.getByRole('combobox', { name: 'Stage' })
+    await expect(stage).toHaveText(long)
+    // Cut off with "…" where there is no room.
+    expect(
+      await stage
+        .getByText(long)
+        .evaluate((e) => [
+          e.scrollWidth > e.clientWidth,
+          getComputedStyle(e).textOverflow,
+        ]),
+    ).toEqual([width === 375, 'ellipsis'])
+    const fits = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      )
+    expect(await fits()).toBe(true)
+    await stage.click()
+    const option = page.getByRole('option', { name: long })
+    await expect(option).toBeInViewport({ ratio: 1 })
+    expect(await option.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+      true,
+    )
+    expect(await fits()).toBe(true)
+    await page.keyboard.press('Escape')
+  }
 })
 
 test('someone hired is hired again, and withdrawing has no banner', async ({
