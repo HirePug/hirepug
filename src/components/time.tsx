@@ -1,25 +1,27 @@
 import { useHydrated } from '@tanstack/react-router'
 import { NativeSelectField } from '#/components/form.tsx'
+import { daysSince } from '#/lib/pipeline.ts'
+import { dayIn } from '#/lib/schedule.ts'
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
 
 /**
- * A date in a fixed zone, because the server does not know the viewer's. The
- * months are written out here, because Bun says "Sep" and Chrome "Sept", and
- * React needs the same text from both.
+ * The day of a moment in a zone, mostly that of `useTimeZone`. The months are
+ * written out here, because Bun says "Sep" and Chrome "Sept", and React needs
+ * the same text from both.
  */
-export const formatDate = (date: Date) =>
-  `${date.getUTCDate()} ${formatMonth(date)}`
+export function formatDate(at: Date, timeZone: string) {
+  const day = new Date(dayIn(at, timeZone))
+  return `${day.getUTCDate()} ${formatMonth(day)}`
+}
 
+/** In UTC. */
 export const formatMonth = (date: Date) =>
   `${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`
 
-const DAY = 86_400_000
-
-/** "Today", "Yesterday" or "3 days ago", in the same zone as `formatDate`. */
-export function formatAgo(date: Date, now = new Date()) {
-  const days =
-    Math.floor(now.getTime() / DAY) - Math.floor(date.getTime() / DAY)
+/** "Today", "Yesterday" or "3 days ago", in calendar days of a zone. */
+export function formatAgo(at: Date, timeZone: string, now = new Date()) {
+  const days = daysSince(at, timeZone, now)
   return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days} days ago`
 }
 
@@ -35,6 +37,10 @@ export function LocalTime({ at }: { at: Date }) {
 
 export const viewerTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone
+
+/** The viewer's time zone. UTC until React is ready, as the server does not
+ * know it. */
+export const useTimeZone = () => (useHydrated() ? viewerTimeZone() : 'UTC')
 
 /** A menu of time zones. Without a `timeZone` it starts with the viewer's own. */
 export function TimeZoneField({

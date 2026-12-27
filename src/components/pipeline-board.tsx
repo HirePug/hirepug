@@ -10,7 +10,12 @@ import type {
   Target,
 } from '#/components/stage-change.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
-import { formatDate, formatLocal, viewerTimeZone } from '#/components/time.tsx'
+import {
+  formatDate,
+  formatLocal,
+  useTimeZone,
+  viewerTimeZone,
+} from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -237,6 +242,7 @@ function CardItem({
   onDrag: (card: BoardCard | undefined) => void
   onChange: (to: Target) => void
 }) {
+  const timeZone = useTimeZone()
   const menu = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (focusNext.current?.id !== card.id) return
@@ -279,10 +285,10 @@ function CardItem({
           {card.fullName}
         </Link>
         <span
-          title={formatDate(card.appliedAt)}
+          title={formatDate(card.appliedAt, timeZone)}
           className="text-sm text-muted-foreground"
         >
-          {appliedAgo(card)}
+          {appliedAgo(card, timeZone)}
         </span>
       </div>
       {card.interview && <NextInterview {...card.interview} />}

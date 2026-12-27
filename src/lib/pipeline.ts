@@ -1,5 +1,6 @@
 import type { ApplicationOrigin } from '#/lib/application.ts'
 import type { StageKind } from '#/lib/jobs.ts'
+import { dayIn } from '#/lib/schedule.ts'
 
 // How a job's stages and the people in them are shown on its pages.
 
@@ -33,20 +34,20 @@ export function stageHint(
 }
 
 const DAY = 86_400_000
-const utcDay = (date: Date) =>
-  Math.floor(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) /
-      DAY,
-  )
 
-/** "Applied 3d ago", or "Added" by the team, in whole calendar days. Short, to
- * fit on one line of a card. */
+/** How many calendar days ago a moment was, in a zone. */
+export const daysSince = (at: Date, timeZone: string, now: Date) =>
+  (Date.parse(dayIn(now, timeZone)) - Date.parse(dayIn(at, timeZone))) / DAY
+
+/** "Applied 3d ago", or "Added" by the team, in calendar days of a zone. Short,
+ * to fit on one line of a card. */
 export function appliedAgo(
   { origin, appliedAt }: { origin: ApplicationOrigin; appliedAt: Date },
+  timeZone: string,
   now = new Date(),
 ) {
   const verb = origin === 'sourced' ? 'Added' : 'Applied'
-  const days = utcDay(now) - utcDay(appliedAt)
+  const days = daysSince(appliedAt, timeZone, now)
   if (days <= 0) return `${verb} today`
   if (days === 1) return `${verb} yesterday`
   return `${verb} ${days}d ago`

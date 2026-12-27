@@ -13,7 +13,7 @@ import { SearchBox } from '#/components/search-box.tsx'
 import { stageMenuId } from '#/components/stage-change.tsx'
 import type { Stage, StageChanges } from '#/components/stage-change.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
-import { formatAgo, formatDate } from '#/components/time.tsx'
+import { formatAgo, formatDate, useTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -255,6 +255,7 @@ export function ApplicationRows({
   stagesOf: (row: Row) => Stage[] | undefined
   changes: StageChanges
 }) {
+  const timeZone = useTimeZone()
   const shown = Object.entries(columns).filter(
     ([key]) => allJobs || key !== 'job',
   ) as [ApplicationSort['by'], string][]
@@ -408,12 +409,14 @@ export function ApplicationRows({
                 </div>
               </TableCell>
               <TableCell className="py-2.5">
-                <div className="grid gap-px">
+                {/* As wide on every day, so that no other column changes when the
+                    browser fills in the viewer's. */}
+                <div className="grid min-w-23 gap-px tabular-nums">
                   <span suppressHydrationWarning>
-                    {formatAgo(row.appliedAt)}
+                    {formatAgo(row.appliedAt, timeZone)}
                   </span>
                   <span className="text-sm text-muted-foreground">
-                    {formatDate(row.appliedAt)}
+                    {formatDate(row.appliedAt, timeZone)}
                   </span>
                 </div>
               </TableCell>

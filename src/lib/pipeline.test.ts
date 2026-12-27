@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { appliedAgo, sortCards, stageColor, stageHint } from './pipeline.ts'
+import {
+  appliedAgo,
+  daysSince,
+  sortCards,
+  stageColor,
+  stageHint,
+} from './pipeline.ts'
 
 describe('stageColor', () => {
   it('gives the fixed stages their colour and the steps that of their place', () => {
@@ -38,17 +44,32 @@ describe('stageHint', () => {
   })
 })
 
+describe('daysSince', () => {
+  it.each([
+    // The clocks go forward on 29 March, and back on 25 October.
+    ['2026-03-28T22:30:00Z', '2026-03-29T22:30:00Z', 2],
+    ['2026-03-28T23:30:00Z', '2026-03-29T21:30:00Z', 0],
+    ['2026-03-27T12:00:00Z', '2026-03-31T12:00:00Z', 4],
+    ['2026-10-24T22:30:00Z', '2026-10-25T22:30:00Z', 0],
+    ['2026-10-24T21:30:00Z', '2026-10-25T23:30:00Z', 2],
+    ['2026-10-23T12:00:00Z', '2026-10-27T12:00:00Z', 4],
+  ])('counts calendar days in Berlin from %s to %s', (at, now, days) => {
+    expect(daysSince(new Date(at), 'Europe/Berlin', new Date(now))).toBe(days)
+  })
+})
+
 describe('appliedAgo', () => {
-  const now = new Date('2026-12-21T08:00:00Z')
   it.each([
     ['applied', 'Applied'],
     ['sourced', 'Added'],
   ] as const)('counts calendar days for someone %s', (origin, verb) => {
-    const ago = (appliedAt: string) =>
-      appliedAgo({ origin, appliedAt: new Date(appliedAt) }, now)
-    expect(ago('2026-12-21T01:00:00Z')).toBe(`${verb} today`)
-    expect(ago('2026-12-20T23:00:00Z')).toBe(`${verb} yesterday`)
-    expect(ago('2026-12-14T12:00:00Z')).toBe(`${verb} 7d ago`)
+    const appliedAt = new Date('2025-12-22T23:03:00Z')
+    const ago = (now: string) =>
+      appliedAgo({ origin, appliedAt }, 'Asia/Kolkata', new Date(now))
+    expect(ago('2025-12-22T23:02:00Z')).toBe(`${verb} today`)
+    expect(ago('2025-12-23T01:00:00Z')).toBe(`${verb} today`)
+    expect(ago('2025-12-23T19:00:00Z')).toBe(`${verb} yesterday`)
+    expect(ago('2025-12-30T01:00:00Z')).toBe(`${verb} 7d ago`)
   })
 })
 
