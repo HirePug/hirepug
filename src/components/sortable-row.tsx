@@ -264,6 +264,16 @@ export function useListChanges(queryKey: string[]) {
   const [state, setState] = useState<'saving' | 'undo failed'>()
   // Which change is the last one.
   const last = useRef(0)
+  // A question can be deleted while something else is being saved.
+  const underWay = useRef(0)
+  function begin() {
+    underWay.current++
+    setState('saving')
+    return ++last.current
+  }
+  function end() {
+    if (--underWay.current === 0) setState(undefined)
+  }
   /** Returns whether the list and its note go away, because the viewer may not
    * see or change it. */
   async function reload() {
@@ -280,8 +290,7 @@ export function useListChanges(queryKey: string[]) {
     /** Shows what went wrong somewhere else than in the note. */
     onError?: (message: string) => void,
   ) {
-    last.current++
-    setState('saving')
+    begin()
     let failed: unknown
     try {
       await change()
@@ -290,7 +299,7 @@ export function useListChanges(queryKey: string[]) {
     }
     // Reload first, so the note never appears next to outdated data.
     const gone = await reload()
-    setState(undefined)
+    end()
     const message = errorMessage(failed)
     if (failed && (gone || message === roleRefused)) toast.error(message)
     if (failed && onError) {
@@ -313,26 +322,30 @@ export function useListChanges(queryKey: string[]) {
     undo: async () => {
       if (state === 'saving' || !note?.undo) return false
       const { undo } = note
-      const mine = ++last.current
-      setState('saving')
+      const mine = begin()
       try {
         await undo()
       } catch (error) {
         const text = errorMessage(error)
         // Before the list, which can take long without a connection.
-        setNote({ text, undo, undoFailed: true })
-        // Unless a question was deleted meanwhile, which does not wait.
-        if (last.current === mine) setState('undo failed')
+        if (last.current === mine) {
+          setNote({ text, undo, undoFailed: true })
+          setState('undo failed')
+        } else {
+          // The note is for the newer change.
+          toast.error(text)
+        }
         const gone = await reload()
+        end()
         // They may have tried again, or changed something else.
         if (last.current !== mine) return false
-        setState(undefined)
         if (gone || text === roleRefused) toast.error(text)
         return false
       }
       await reload()
-      setState(undefined)
-      setNote(undefined)
+      end()
+      // Not the note of a newer change.
+      setNote((now) => (now === note ? undefined : now))
       return true
     },
   }

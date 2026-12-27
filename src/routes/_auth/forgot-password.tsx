@@ -1,13 +1,12 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AuthNote, AuthPage, authLink } from '#/components/auth-page.tsx'
 import {
-  Field,
-  FormError,
-  SubmitButton,
-  unwrap,
-  useForm,
-} from '#/components/form.tsx'
+  AuthNote,
+  AuthPage,
+  SubmitWithError,
+  authLink,
+} from '#/components/auth-page.tsx'
+import { Field, unwrap, useForm } from '#/components/form.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { forgotPasswordSchema } from '#/lib/schemas.ts'
 
@@ -54,8 +53,9 @@ function ForgotPassword() {
             autoComplete="email"
             error={errors.email}
           />
-          <FormError>{formError}</FormError>
-          <SubmitButton pending={pending}>Send link</SubmitButton>
+          <SubmitWithError pending={pending} error={formError}>
+            Send link
+          </SubmitWithError>
         </form>
       </AuthPage>
       <AuthNote>

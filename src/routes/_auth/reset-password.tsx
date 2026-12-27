@@ -1,14 +1,8 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { z } from 'zod'
-import { AuthPage } from '#/components/auth-page.tsx'
-import {
-  Field,
-  FormError,
-  SubmitButton,
-  unwrap,
-  useForm,
-} from '#/components/form.tsx'
+import { AuthPage, SubmitWithError } from '#/components/auth-page.tsx'
+import { Field, unwrap, useForm } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { resetPasswordSchema } from '#/lib/schemas.ts'
@@ -74,8 +68,9 @@ function ResetPassword() {
           hint="At least 8 characters."
           error={errors.password}
         />
-        <FormError>{formError}</FormError>
-        <SubmitButton pending={pending}>Change password</SubmitButton>
+        <SubmitWithError pending={pending} error={formError}>
+          Change password
+        </SubmitWithError>
       </form>
     </AuthPage>
   )

@@ -55,14 +55,14 @@ export function SlugField({
     value && value !== current && checked?.slug === value ? checked : undefined
   const host = base.replace(/^https?:\/\//, '')
   const problem = result?.problem ?? error
+  const usual: FieldNote = note ?? {
+    text: `Candidates will find your jobs at ${host}/${value || 'your-company'}.`,
+  }
   const shown: FieldNote = problem
     ? { text: problem, loud: true }
-    : (note ??
-      (result
-        ? { text: `${host}/${value} is available.` }
-        : {
-            text: `Candidates will find your jobs at ${host}/${value || 'your-company'}.`,
-          }))
+    : result && !note
+      ? { text: `${host}/${value} is available.` }
+      : usual
   return (
     <div className="flex max-w-[520px] min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="text-[15px] font-semibold">
@@ -91,9 +91,17 @@ export function SlugField({
           className="min-w-0 flex-1 bg-background px-3.5 outline-none focus-visible:outline-none"
         />
       </div>
-      <span id={`${id}-note`} role="status" className={noteClass(shown.loud)}>
-        {shown.text}
-      </span>
+      <div className="grid *:[grid-area:1/1]">
+        <span id={`${id}-note`} role="status" className={noteClass(shown.loud)}>
+          {shown.text}
+        </span>
+        {/* Keeps its room: the answer comes later, and can be a line shorter. */}
+        {result && (
+          <span aria-hidden className={`invisible ${noteClass(usual.loud)}`}>
+            {usual.text}
+          </span>
+        )}
+      </div>
     </div>
   )
 }

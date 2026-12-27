@@ -1,13 +1,12 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AuthPage, SignOutButton, goTo } from '#/components/auth-page.tsx'
 import {
-  Field,
-  FormError,
-  SubmitButton,
-  unwrap,
-  useForm,
-} from '#/components/form.tsx'
+  AuthPage,
+  SignOutButton,
+  SubmitWithError,
+  goTo,
+} from '#/components/auth-page.tsx'
+import { Field, unwrap, useForm } from '#/components/form.tsx'
 import { SlugField } from '#/components/slug-field.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getAuthConfig, viewerQuery } from '#/lib/functions/session.ts'
@@ -79,8 +78,9 @@ function CreateOrganization() {
             }}
             error={errors.slug}
           />
-          <FormError>{formError}</FormError>
-          <SubmitButton pending={pending}>Continue</SubmitButton>
+          <SubmitWithError pending={pending} error={formError}>
+            Continue
+          </SubmitWithError>
         </form>
       </AuthPage>
       {signOutButton}

@@ -1,8 +1,9 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   expect,
   fillSignUp,
   invite,
+  password,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -32,6 +33,51 @@ const noWiderThanWindow = async (page: Page) =>
     375,
   )
 
+/** Presses a button that fails, twice. It stays where it is, with the error
+ * below it, when there is room for that in the window. */
+async function failsInPlace(button: Locator) {
+  const page = button.page()
+  const alert = page.getByRole('alert').filter({ hasText: /./ })
+  const before = (await button.boundingBox())!
+  for (let times = 0; times < 2; times++) {
+    await button.click()
+    await expect(alert).toBeVisible()
+    await expect(button).toBeEnabled()
+    expect((await button.boundingBox())!.y).toBe(before.y)
+    expect((await alert.boundingBox())!.y).toBeGreaterThanOrEqual(
+      before.y + before.height,
+    )
+  }
+}
+
+/** Presses a button that fails at the bottom edge of a low window, twice. The
+ * error comes into view, also when Enter in a field did it. */
+async function errorComesIntoView(button: Locator, field?: Locator) {
+  const page = button.page()
+  const alert = page.getByRole('alert').filter({ hasText: /./ })
+  await page.setViewportSize({ width: 375, height: 350 })
+  for (let times = 0; times < 2; times++) {
+    await button.evaluate((element) =>
+      window.scrollBy(
+        0,
+        element.getBoundingClientRect().bottom - window.innerHeight,
+      ),
+    )
+    await button.click()
+    await expect(alert).toBeInViewport({ ratio: 0.95 })
+    await expect(button).toBeEnabled()
+  }
+  if (!field) return
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await field.press('Enter')
+  await expect(alert).toBeInViewport({ ratio: 0.95 })
+}
+
+const sizes = [
+  { width: 1280, height: 900 },
+  { width: 375, height: 812 },
+]
+
 test('the account menu says when signing out did not work', async ({
   page,
 }) => {
@@ -49,6 +95,19 @@ test('the account menu says when signing out did not work', async ({
   await expect(toasts(page)).toHaveText([unreachable])
   expect(page.url()).toBe(address)
   await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
+
+  // A new try takes the old message away, so the same one is news again.
+  const held = Promise.withResolvers<void>()
+  await page.route(endpoint, async (route) => {
+    await held.promise
+    await route.abort()
+  })
+  await signOutInMenu(page)
+  await expect(toasts(page)).toHaveCount(0)
+  held.resolve()
+  await expect(toasts(page)).toHaveText([unreachable])
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveText([unreachable])
 
   await close.click()
   await expect(toasts(page)).toHaveCount(0)
@@ -137,13 +196,42 @@ test('the pages before the dashboard say when signing out did not work', async (
   await page.goto('/sign-up')
   await fillSignUp(page, 'Nora New', uniqueEmail('nora'))
   await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled()
+  const next = page.getByRole('button', { name: 'Continue' })
+  for (const size of sizes) {
+    // The answer about the address moves nothing either.
+    await page.setViewportSize(size)
+    const checked = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      await checked.promise
+      await route.continue()
+    })
+    await page.getByLabel('Company name').fill(`Half Typed ${size.width}`)
+    await expect(page.getByText(/^Candidates will find/)).toBeVisible()
+    const { y } = (await next.boundingBox())!
+    checked.resolve()
+    await expect(page.getByText(/is available\./)).toBeVisible()
+    expect((await next.boundingBox())!.y).toBe(y)
+    await page.unroute('**/_serverFn/**')
+  }
   await page.getByLabel('Company name').fill('Half Typed')
   await page.route(endpoint, (route) => route.abort())
-  await signOutButton(page).click()
-  await expect(alert).toBeVisible()
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await failsInPlace(signOutButton(page))
+  }
+  await errorComesIntoView(signOutButton(page))
   await expect(page.getByLabel('Company name')).toHaveValue('Half Typed')
   await noWiderThanWindow(page)
   await page.unroute(endpoint)
+  await open(page, '/create-organization')
+  await page.getByLabel('Company name').fill('Half Typed')
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await page.route('**/organization/create', (route) => route.abort())
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await failsInPlace(next)
+  }
+  await page.unroute('**/organization/create')
   await signOutButton(page).click()
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 
@@ -151,7 +239,10 @@ test('the pages before the dashboard say when signing out did not work', async (
   const link = await invite(page, uniqueEmail('teammate'))
   await open(page, link)
   await page.route(endpoint, (route) => route.abort())
-  await signOutButton(page).click()
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await failsInPlace(signOutButton(page))
+  }
   await expect(alert).toBeVisible()
   await noWiderThanWindow(page)
   await page.unroute(endpoint)
@@ -160,4 +251,99 @@ test('the pages before the dashboard say when signing out did not work', async (
     page.getByRole('link', { name: 'Create an account' }),
   ).toBeVisible()
   expect(page.url()).toBe(link)
+
+  await page.getByRole('link', { name: 'Create an account' }).click()
+  await fillSignUp(page, 'Tom Mate')
+  await page.route('**/accept-invitation', (route) => route.abort())
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await failsInPlace(page.getByRole('button', { name: 'Accept invitation' }))
+  }
+  await errorComesIntoView(
+    page.getByRole('button', { name: 'Accept invitation' }),
+  )
+})
+
+test.describe('with Google', () => {
+  // The server that has it.
+  test.use({ baseURL: 'http://localhost:3102' })
+
+  test('a button that fails before signing in stays where it is', async ({
+    page,
+  }) => {
+    const button = (name: string) =>
+      page.getByRole('button', { name, exact: true })
+    for (const size of sizes) {
+      await page.setViewportSize(size)
+      const tops: (number | undefined)[] = []
+      const measure = async () => {
+        for (const part of [page.getByText('HirePug'), page.locator('h1')]) {
+          tops.push((await part.first().boundingBox())?.y)
+        }
+      }
+
+      await open(page, '/sign-in')
+      await measure()
+      await page.getByLabel('Email').fill(uniqueEmail('nobody'))
+      await page.getByLabel('Password').fill(password)
+      await failsInPlace(button('Sign in'))
+
+      await page.route('**/api/auth/**', (route) => route.abort())
+      await open(page, '/sign-in')
+      await failsInPlace(button('Continue with Google'))
+
+      await open(page, '/sign-up')
+      await page.getByLabel('Your name').fill('Nora New')
+      await page.getByLabel('Work email').fill(uniqueEmail('nora'))
+      await page.getByLabel('Password').fill(password)
+      await failsInPlace(button('Create account'))
+
+      await open(page, '/forgot-password')
+      await measure()
+      expect(tops.slice(0, 2)).toEqual(tops.slice(2))
+      await page.getByLabel('Email').fill(uniqueEmail('nora'))
+      await failsInPlace(button('Send link'))
+      await page.unroute('**/api/auth/**')
+
+      await open(page, '/reset-password?token=used')
+      await page.getByLabel('New password').fill(password)
+      await failsInPlace(button('Change password'))
+
+      // What comes with the address stands in the same place.
+      for (const [error, text] of [
+        ['signup_disabled', 'There is no account for this Google address yet.'],
+        ['invalid_token', 'This link is not valid.'],
+      ]) {
+        await open(page, `/sign-in?error=${error}`)
+        const alert = page.getByRole('alert').filter({ hasText: text })
+        expect((await alert.boundingBox())!.y).toBeGreaterThan(
+          (await button('Sign in').boundingBox())!.y,
+        )
+      }
+    }
+  })
+
+  test('on a low window, the error of a button comes into view', async ({
+    page,
+  }) => {
+    const button = (name: string) =>
+      page.getByRole('button', { name, exact: true })
+    await page.route('**/api/auth/**', (route) => route.abort())
+
+    await open(page, '/sign-in')
+    await page.getByLabel('Email').fill(uniqueEmail('nobody'))
+    await page.getByLabel('Password').fill(password)
+    await errorComesIntoView(button('Sign in'), page.getByLabel('Password'))
+
+    await open(page, '/sign-up')
+    await errorComesIntoView(button('Continue with Google'))
+    await open(page, '/sign-up')
+    await page.getByLabel('Your name').fill('Nora New')
+    await page.getByLabel('Work email').fill(uniqueEmail('nora'))
+    await page.getByLabel('Password').fill(password)
+    await errorComesIntoView(
+      button('Create account'),
+      page.getByLabel('Password'),
+    )
+  })
 })
