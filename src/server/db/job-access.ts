@@ -17,7 +17,7 @@ import type { JobRight, JobRole } from '#/lib/jobs.ts'
 import { canManage, roles } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { isMember } from '#/server/db/organizations.ts'
+import { isMember, listPendingInvitations } from '#/server/db/organizations.ts'
 import {
   application,
   interview,
@@ -255,7 +255,7 @@ export const listHiringTeam = (viewer: Viewer, jobId: string) =>
 export async function getHiringTeam(viewer: Viewer, jobId: string) {
   const db = getDb()
   const { manageJob: canChange } = await getRights(viewer, jobId)
-  const [team, planned, others] = await Promise.all([
+  const [team, planned, others, invitations] = await Promise.all([
     listHiringTeam(viewer, jobId),
     canChange
       ? db
@@ -295,6 +295,9 @@ export async function getHiringTeam(viewer: Viewer, jobId: string) {
           )
           .orderBy(asc(user.name), asc(user.email))
       : [],
+    canManage(viewer.role)
+      ? listPendingInvitations(viewer.orgId, viewer.role, jobId)
+      : [],
   ])
   return {
     canChange,
@@ -307,6 +310,8 @@ export async function getHiringTeam(viewer: Viewer, jobId: string) {
     })),
     /** Who can be added. */
     others,
+    /** Who has yet to join. Only for owners and admins. */
+    invitations,
   }
 }
 
@@ -362,6 +367,39 @@ export const addToTeam = (
     if (added.length === 0) {
       throw new Error('This person is already on the hiring team.')
     }
+  })
+
+/** Whether a job exists in this company. It then stays until `db`, if that is
+ * a transaction, ends. */
+export async function jobExists(
+  orgId: string,
+  jobId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+) {
+  const rows = await db
+    .select({ id: job.id })
+    .from(job)
+    .where(and(eq(job.id, jobId), eq(job.organizationId, orgId)))
+    .for('key share')
+  return rows.length > 0
+}
+
+/** Puts someone who accepted an invitation on its job, if that still exists. */
+export const joinInvitedJob = (
+  orgId: string,
+  userId: string,
+  jobId: string,
+  role: Exclude<JobRole, 'lead'>,
+) =>
+  getDb().transaction(async (tx) => {
+    await lockTeams(tx, orgId)
+    // Someone may have removed them again just now.
+    if (!(await holdMember(tx, orgId, userId))) return
+    if (!(await jobExists(orgId, jobId, tx))) return
+    await tx
+      .insert(jobMember)
+      .values({ organizationId: orgId, jobId, userId, role })
+      .onConflictDoNothing({ target: [jobMember.jobId, jobMember.userId] })
   })
 
 const isOnJob = (jobId: string, userId: string) =>

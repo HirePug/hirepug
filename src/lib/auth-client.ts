@@ -18,6 +18,12 @@ export const authClient = createAuthClient({
         organization: {
           additionalFields: { website: { type: 'string', required: false } },
         },
+        invitation: {
+          additionalFields: {
+            jobId: { type: 'string', required: false },
+            jobRole: { type: 'string', required: false },
+          },
+        },
       }),
     }),
   ],

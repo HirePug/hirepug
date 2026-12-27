@@ -1,16 +1,19 @@
-import type { Page } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
   closeJob,
   createDraft,
   expect,
+  fillSignUp,
+  newVisitor,
   openTab,
   publishDraft,
   queryDatabase,
   shareJobs,
   signUpWithCompany,
   test,
+  uniqueEmail,
 } from './fixtures.ts'
 
 test('a member sees only the jobs they are on', async ({ page, browser }) => {
@@ -151,6 +154,40 @@ async function setRole(page: Page, name: string, role: string) {
   await page.getByRole('option', { name: role }).click()
 }
 
+const invitedRow = (page: Page, email: string) =>
+  teamDialog(page)
+    .getByRole('list', { name: 'Invited' })
+    .getByRole('listitem')
+    .filter({ hasText: email })
+
+/** Sends the invitation that the dialog is open for. */
+async function inviteFromDialog(page: Page, email: string, role?: string) {
+  const dialog = teamDialog(page)
+  await dialog.getByLabel('Email').fill(email)
+  if (role) await dialog.getByLabel('Role', { exact: true }).selectOption(role)
+  await dialog.getByRole('button', { name: 'Send invitation' }).click()
+  await expect(invitedRow(page, email)).toBeVisible()
+}
+
+/** The link of a pending invitation, on the open team page. */
+async function copiedLink(page: Page, email: string) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: `Copy link for ${email}` }).click()
+  await expect(page.getByText('Copied the link')).toBeVisible()
+  return page.evaluate(() => navigator.clipboard.readText())
+}
+
+/** Signs someone new up with their invitation, and accepts it. */
+async function joinWith(browser: Browser, link: string, name: string) {
+  const visitor = await newVisitor(browser, new URL(link).origin)
+  await visitor.goto(link)
+  await visitor.getByRole('link', { name: 'Create an account' }).click()
+  await fillSignUp(visitor, name)
+  await visitor.getByRole('button', { name: 'Accept invitation' }).click()
+  await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+  return visitor
+}
+
 /** Adds people to a company, and to one of its jobs too if there is an id. */
 const addPeople = (company: string, names: string[], jobId = '') =>
   queryDatabase(
@@ -229,9 +266,20 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await expect(
     dialog.getByText('Everyone in your company is on this team.'),
   ).toBeVisible()
+  // Nobody is left to choose, but someone new can be invited.
+  await dialog.getByRole('button', { name: 'Invite someone new' }).click()
+  await expect(dialog.getByLabel('Email')).toBeFocused()
   await expect(
-    dialog.getByRole('link', { name: 'Invite a teammate' }),
-  ).toHaveAttribute('href', '/settings/team')
+    dialog.getByText('Everyone in your company is on this team.'),
+  ).toBeVisible()
+  for (const name of ['Choose a colleague', 'Invite someone new']) {
+    await expect(dialog.getByRole('button', { name })).toHaveCount(0)
+  }
+  const invited = uniqueEmail('ivy')
+  await inviteFromDialog(page, invited)
+  await expect(invitedRow(page, invited)).toContainText('Can review')
+  await page.keyboard.press('Escape')
+  await teamButton(page).click()
 
   // The first click beside a menu of roles only closes it.
   const role = dialog.getByRole('combobox', { name: 'Role of Mia Mate' })
@@ -421,12 +469,22 @@ test('someone with full access who lowers their own role loses the controls', as
   const member = await addTeammate(page, browser, 'Mia Mate')
   await createDraft(page, 'Cook', 'Food')
   await shareJobs('Self Service')
+  await page.reload()
+  await teamButton(page).click()
+  await teamDialog(page)
+    .getByRole('button', { name: 'Invite someone new' })
+    .click()
+  await inviteFromDialog(page, uniqueEmail('ivy'))
   await member.goto(new URL(page.url()).pathname)
   await teamButton(member).click()
   await expect(teamDialog(member)).toContainText(
     'Everyone in your company is on this team. Ask an owner or admin to invite someone new.',
   )
   await expect(teamDialog(member).getByRole('link')).toHaveCount(0)
+  await expect(teamDialog(member).getByText('Invited')).toHaveCount(0)
+  await expect(
+    teamDialog(member).getByRole('button', { name: 'Invite someone new' }),
+  ).toHaveCount(0)
   await setRole(member, 'Mia Mate', 'Can create')
   await expect(
     member.getByText('Mia Mate now has the role Can create'),
@@ -518,4 +576,262 @@ test('the dialog says when the team cannot be loaded', async ({ page }) => {
   await page.unroute('**/_serverFn/**')
   await again.click()
   await expect(dialog.getByRole('listitem')).toHaveCount(1)
+})
+
+test('someone new is invited straight into a job', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'One Job')
+  await createDraft(page, 'Secret job', 'Hush')
+  await createDraft(page, 'Cook', 'Food')
+  const job = new URL(page.url()).pathname
+  await addCandidate(page, 'Carl Case')
+  const application = new URL(page.url()).pathname
+
+  await page.goto(job)
+  await teamButton(page).click()
+  const dialog = teamDialog(page)
+  await dialog.getByRole('button', { name: 'Invite someone new' }).click()
+  const email = uniqueEmail('ivy')
+  await inviteFromDialog(page, email)
+  await expect(page.getByText('Invitation created')).toBeVisible()
+  await expect(dialog.getByLabel('Email')).toHaveValue('')
+  await expect(dialog.getByLabel('Email')).toBeFocused()
+  await expect(invitedRow(page, email)).toContainText('Can review')
+  await expect(
+    dialog.getByText(
+      'This instance does not send email yet. Copy the link in Settings, Team and share it yourself.',
+    ),
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(teamButton(page)).toHaveAccessibleName('Hiring team of 1 person')
+
+  await teamButton(page).click()
+  await dialog.getByRole('link', { name: 'Manage invitations' }).click()
+  await expect(page).toHaveURL('/settings/team')
+  const invitations = page.getByRole('table', { name: 'Pending invitations' })
+  await expect(
+    invitations.getByRole('row').filter({ hasText: email }),
+  ).toContainText('MemberCan review on Cook')
+
+  const ivy = await joinWith(browser, await copiedLink(page, email), 'Ivy New')
+  await ivy.goto('/dashboard/jobs?status=draft')
+  const main = ivy.getByRole('main')
+  await expect(
+    main.getByRole('link', { name: 'Cook', exact: true }),
+  ).toBeVisible()
+  await expect(main.getByText('Secret job')).toHaveCount(0)
+  await ivy.goto(application)
+  await openTab(ivy, 'Notes')
+  await ivy.getByLabel('Add a note').fill('Great knife skills')
+  await ivy.getByRole('button', { name: 'Add note' }).click()
+  await expect(ivy.getByText('Great knife skills')).toBeVisible()
+  for (const name of ['Send email', 'Reject…', 'Mark hired']) {
+    await expect(ivy.getByRole('button', { name })).toHaveCount(0)
+  }
+  await expect(ivy.getByRole('combobox', { name: 'Stage' })).toHaveCount(0)
+
+  await page.reload()
+  await expect(page.getByRole('cell', { name: email })).toBeVisible()
+  await expect(invitations).toHaveCount(0)
+  await page.goto(job)
+  await teamButton(page).click()
+  await expect(rowOf(page, 'Ivy New')).toContainText('Can review')
+  await expect(dialog.getByText('Invited')).toHaveCount(0)
+})
+
+test('an invitation that is sent again keeps its job', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Second Try')
+  await createDraft(page, 'Cook', 'Food')
+  const job = new URL(page.url()).pathname
+  const [pending, expired] = [uniqueEmail('pending'), uniqueEmail('expired')]
+  await teamButton(page).click()
+  await teamDialog(page)
+    .getByRole('button', { name: 'Invite someone new' })
+    .click()
+  await inviteFromDialog(page, pending, 'can_hire')
+  await inviteFromDialog(page, expired, 'can_create')
+  await queryDatabase(
+    'open',
+    `update invitation set expires_at = now() - interval '1 day' where email = $1`,
+    [expired],
+  )
+  await page.reload()
+  await teamButton(page).click()
+  await expect(invitedRow(page, expired)).toContainText('Expired')
+  await expect(invitedRow(page, pending)).not.toContainText('Expired')
+
+  await page.goto('/settings/team')
+  const row = page.getByRole('row').filter({ hasText: expired })
+  await expect(row).toContainText('Expired')
+  for (const email of [pending, expired]) {
+    await page
+      .getByRole('button', { name: `Resend invitation to ${email}` })
+      .click()
+    await expect(page.getByText('Invitation renewed').first()).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: `Copy link for ${email}` }),
+    ).toBeVisible()
+  }
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('Can create on Cook')
+  await expect(row).not.toContainText('Expired')
+
+  await joinWith(browser, await copiedLink(page, pending), 'Penny Pending')
+  await page.reload()
+  await joinWith(browser, await copiedLink(page, expired), 'Ed Expired')
+  await page.goto(job)
+  await teamButton(page).click()
+  await expect(rowOf(page, 'Penny Pending')).toContainText('Can hire')
+  await expect(rowOf(page, 'Ed Expired')).toContainText('Can create')
+})
+
+test('inviting works with the keyboard and on a phone, and says what is wrong', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await page.setViewportSize({ width: 375, height: 667 })
+  await signUpWithCompany(page, 'Olga Owner', 'Small Screen')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await createDraft(page, 'Cook', 'Food')
+  const [colleague] = await queryDatabase<{ email: string }>(
+    'open',
+    `select "user".email from "user" join member on user_id = "user".id
+     join organization on organization.id = organization_id
+     where organization.name = $1 and "user".name = 'Mia Mate'`,
+    ['Small Screen'],
+  )
+  await teamButton(page).focus()
+  await page.keyboard.press('Enter')
+  const dialog = teamDialog(page)
+  const email = dialog.getByLabel('Email')
+  await dialog.getByRole('button', { name: 'Invite someone new' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(email).toBeFocused()
+  await expect(dialog.getByLabel('Person', { exact: true })).toHaveCount(0)
+
+  await page.keyboard.type('not an address')
+  await page.keyboard.press('Enter')
+  const invalid = dialog.getByText('Enter a valid email address.')
+  await expect(invalid).toBeVisible()
+  await expect(email).toHaveValue('not an address')
+  await expect(email).toBeFocused()
+
+  await email.fill(colleague!.email)
+  await page.keyboard.press('Enter')
+  const isColleague = dialog.getByText(
+    'This person is already in your company. Choose them from the list, or change their role below.',
+  )
+  await expect(isColleague).toBeVisible()
+  await expect(invalid).toHaveCount(0)
+  await expect(email).toHaveValue(colleague!.email)
+  await expect(email).toBeFocused()
+
+  // An old message does not come back with the fields.
+  await dialog.getByRole('button', { name: 'Choose a colleague' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByLabel('Person', { exact: true })).toBeFocused()
+  await expect(isColleague).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Invite someone new' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(email).toBeFocused()
+  await expect(isColleague).toHaveCount(0)
+
+  const long = `${'wolfeschlegelsteinhausen'.repeat(2)}@${'subsidiary'.repeat(5)}.example.com`
+  await page.keyboard.type(long)
+  await page.keyboard.press('Enter')
+  await expect(invitedRow(page, long)).toBeVisible()
+  await expect(email).toHaveValue('')
+  await expect(email).toBeFocused()
+  await page.keyboard.type(long)
+  await page.keyboard.press('Enter')
+  await expect(
+    dialog.getByText(
+      'This person already has an invitation. Add them to this job when they have joined, or revoke it in Settings, Team first.',
+    ),
+  ).toBeVisible()
+  await expect(email).toHaveValue(long)
+  await expect(email).toBeFocused()
+  await expect(dialog.getByRole('list', { name: 'Invited' })).toHaveText(
+    `${long} Can review`,
+  )
+  const sideways = () =>
+    page.evaluate(() =>
+      [document.documentElement, document.querySelector('[role=dialog]')].map(
+        (node) => (node ? node.scrollWidth - node.clientWidth : 0),
+      ),
+    )
+  expect(await sideways()).toEqual([0, 0])
+  await dialog.getByRole('link', { name: 'Manage invitations' }).click()
+  await expect(
+    page.getByRole('cell', { name: long, exact: true }),
+  ).toBeVisible()
+  expect(await sideways()).toEqual([0, 0])
+
+  // Someone who was an admin until now does not keep the form.
+  await queryDatabase(
+    'open',
+    `update member set role = 'admin' from "user"
+     where "user".id = user_id and "user".email = $1`,
+    [colleague!.email],
+  )
+  await page.goBack()
+  const job = new URL(page.url()).pathname
+  await shareJobs('Small Screen')
+  await mia.goto(job)
+  await teamButton(mia).click()
+  await expect(teamDialog(mia).getByText('Invited')).toBeVisible()
+  await teamDialog(mia)
+    .getByRole('button', { name: 'Invite someone new' })
+    .click()
+  await queryDatabase(
+    'open',
+    `update member set role = 'member' from "user"
+     where "user".id = user_id and "user".email = $1`,
+    [colleague!.email],
+  )
+  await teamDialog(mia).getByLabel('Email').fill(uniqueEmail('late'))
+  await teamDialog(mia).getByRole('button', { name: 'Send invitation' }).click()
+  await expect(
+    mia.getByText('You are not allowed to invite users to this organization'),
+  ).toBeVisible()
+  await expect(teamDialog(mia).getByLabel('Email')).toHaveCount(0)
+  await expect(teamDialog(mia).getByText('Invited')).toHaveCount(0)
+})
+
+test('a refused invitation is not silent when the dialog was closed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'In A Hurry')
+  await createDraft(page, 'Cook', 'Food')
+  await teamButton(page).click()
+  const dialog = teamDialog(page)
+  await dialog.getByRole('button', { name: 'Invite someone new' }).click()
+  const email = uniqueEmail('ivy')
+  await inviteFromDialog(page, email)
+  await expect(dialog.getByLabel('Email')).toBeFocused()
+
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route('**/organization/invite-member', async (route) => {
+    await held
+    await route.continue()
+  })
+  const request = page.waitForRequest('**/organization/invite-member')
+  await page.keyboard.type(email)
+  await page.keyboard.press('Enter')
+  await request
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  answer()
+  await expect(
+    page.getByText('This person already has an invitation.'),
+  ).toBeVisible()
 })

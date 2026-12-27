@@ -31,6 +31,7 @@ import {
 } from '#/components/ui/table.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { teamQuery } from '#/lib/functions/organization.ts'
+import { jobRoles } from '#/lib/jobs.ts'
 import { inviteSchema, roles } from '#/lib/schemas.ts'
 import type { Role } from '#/lib/schemas.ts'
 
@@ -271,57 +272,71 @@ function InvitationsSection() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {team.invitations.map(({ id, email, role, expired, url }) => (
-            <TableRow key={id}>
-              <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
-                {email} {expired && <Badge variant="secondary">Expired</Badge>}
-              </TableCell>
-              <TableCell>{labelFor(role)}</TableCell>
-              <TableCell className="text-right whitespace-normal">
-                {!expired && (
-                  <CopyButton
-                    text={url}
+          {team.invitations.map(
+            ({ id, email, role, jobId, jobTitle, jobRole, expired, url }) => (
+              <TableRow key={id}>
+                <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
+                  {email}{' '}
+                  {expired && <Badge variant="secondary">Expired</Badge>}
+                </TableCell>
+                <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
+                  {labelFor(role)}
+                  {jobTitle && jobRole && (
+                    <div className="text-muted-foreground">
+                      {jobRoles[jobRole]} on {jobTitle}
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell className="text-right whitespace-normal">
+                  {!expired && (
+                    <CopyButton
+                      text={url}
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Copy link for ${email}`}
+                    />
+                  )}
+                  <Button
                     variant="ghost"
                     size="sm"
-                    aria-label={`Copy link for ${email}`}
+                    aria-label={`Resend invitation to ${email}`}
+                    onClick={() =>
+                      run(
+                        async () => {
+                          await unwrap(
+                            authClient.organization.inviteMember({
+                              organizationId: team.orgId,
+                              email,
+                              role: role as Role,
+                              resend: true,
+                              ...(jobId && jobRole && { jobId, jobRole }),
+                            }),
+                          )
+                          // Better Auth only extends invitations that still work,
+                          // so there is a new one. Last, or a failure loses both.
+                          if (expired) await revoke(id)
+                        },
+                        team.emailIsSetUp
+                          ? `Invitation sent to ${email}`
+                          : 'Invitation renewed',
+                      )
+                    }
+                  >
+                    Resend
+                  </Button>
+                  <ConfirmButton
+                    label="Revoke"
+                    ariaLabel={`Revoke invitation for ${email}`}
+                    title={`Revoke the invitation for ${email}?`}
+                    description="The link in their email stops working."
+                    onConfirm={() =>
+                      run(() => revoke(id), 'Invitation revoked')
+                    }
                   />
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Resend invitation to ${email}`}
-                  onClick={() =>
-                    run(
-                      async () => {
-                        // Better Auth only extends invitations that still work.
-                        if (expired) await revoke(id)
-                        await unwrap(
-                          authClient.organization.inviteMember({
-                            organizationId: team.orgId,
-                            email,
-                            role: role as Role,
-                            resend: true,
-                          }),
-                        )
-                      },
-                      team.emailIsSetUp
-                        ? `Invitation sent to ${email}`
-                        : 'Invitation renewed',
-                    )
-                  }
-                >
-                  Resend
-                </Button>
-                <ConfirmButton
-                  label="Revoke"
-                  ariaLabel={`Revoke invitation for ${email}`}
-                  title={`Revoke the invitation for ${email}?`}
-                  description="The link in their email stops working."
-                  onConfirm={() => run(() => revoke(id), 'Invitation revoked')}
-                />
-              </TableCell>
-            </TableRow>
-          ))}
+                </TableCell>
+              </TableRow>
+            ),
+          )}
         </TableBody>
       </Table>
     </Section>
