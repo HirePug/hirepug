@@ -67,8 +67,8 @@ export function addNote(viewer: Viewer, applicationId: string, body: string) {
   })
 }
 
-/** Emails teammates who can see its candidates, that a note mentions and its
- * earlier version did not. */
+/** Emails teammates who can see its candidates, that a note mentions by name or
+ * in a group and its earlier version did not. */
 async function emailMentions(
   tx: Tx,
   viewer: Viewer,
