@@ -320,7 +320,8 @@ export async function listApplications(
     page: number
     size?: number
     sort?: ApplicationSort
-    /** Adds the ids of all matches, on every page, in the same order. */
+    /** For a job's table: adds the ids of all matches, on every page, in the
+     * same order, and how many people each tab holds. */
     withIds?: boolean
   },
 ) {
@@ -365,7 +366,10 @@ export async function listApplications(
     people,
     page: current,
     pages,
-    tabCounts: conditions.tab ? await countTabs(viewer, conditions) : undefined,
+    tabCounts:
+      withIds && conditions.tab
+        ? await countTabs(viewer, conditions)
+        : undefined,
   }
 }
 
