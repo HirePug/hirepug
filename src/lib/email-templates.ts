@@ -182,26 +182,39 @@ export const notificationSettings = {
 }
 export type NotificationSetting = keyof typeof notificationSettings
 
+/** Who else a note can mention than people, such as "@team". */
+export const mentionGroups = {
+  team: "This job's hiring team",
+  everyone: 'The hiring team, owners and admins',
+}
+
 /**
- * The teammates that a note mentions as "@Ada Lovelace", or as "@Ada" when
- * only one person has that first name.
+ * The people that a note mentions as "@Ada Lovelace", as "@Ada" when only one
+ * person has that first name, or with a group. `people` is everyone who can see
+ * the candidate: the hiring team, owners and admins.
  */
-export function findMentions<T extends { name: string }>(
+export function findMentions<T extends { name: string; onTeam: boolean }>(
   note: string,
-  team: T[],
+  people: T[],
 ): T[] {
   const labels = new Map<string, T[]>()
   const add = (label: string, person: T) =>
     labels.set(label, [...(labels.get(label) ?? []), person])
-  for (const person of team) add(person.name.toLowerCase(), person)
-  const firstNames = team.map(
+  for (const person of people) add(person.name.toLowerCase(), person)
+  const firstNames = people.map(
     ({ name: full }) => full.toLowerCase().split(/\s+/)[0]!,
   )
-  team.forEach((person, index) => {
+  people.forEach((person, index) => {
     const first = firstNames[index]!
     const unique = firstNames.filter((other) => other === first).length === 1
     if (unique && !labels.has(first)) add(first, person)
   })
+  // Also when someone has such a name.
+  const groups: Record<keyof typeof mentionGroups, T[]> = {
+    team: people.filter((person) => person.onTeam),
+    everyone: people,
+  }
+  Object.entries(groups).forEach(([group, all]) => labels.set(group, all))
 
   const found = new Set<T>()
   let rest = note.toLowerCase()

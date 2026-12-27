@@ -26,6 +26,7 @@ import {
 import { Textarea } from '#/components/ui/textarea.tsx'
 import { evaluationSchema, noteSchema, ratings } from '#/lib/application.ts'
 import type { Rating } from '#/lib/application.ts'
+import { mentionGroups } from '#/lib/email-templates.ts'
 import {
   deleteNote,
   saveEvaluation,
@@ -33,6 +34,7 @@ import {
 } from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { keysOf } from '#/lib/jobs.ts'
 
 // What the team writes about an application.
 
@@ -202,6 +204,18 @@ function NoteForm({
               textarea.current?.focus()
             }}
           >
+            {keysOf(mentionGroups).map((group) => (
+              <DropdownMenuItem
+                key={group}
+                className="flex-col items-start gap-0 py-2"
+                onSelect={() => mention(group)}
+              >
+                @{group}
+                <span className="text-sm font-normal text-muted-foreground">
+                  {mentionGroups[group]}
+                </span>
+              </DropdownMenuItem>
+            ))}
             {team.map((person) => (
               <DropdownMenuItem
                 key={person.id}

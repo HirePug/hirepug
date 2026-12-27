@@ -4,6 +4,7 @@ import {
   createDraft,
   expect,
   openTab,
+  queryDatabase,
   recordedEmails,
   shareJobs,
   signUpWithCompany,
@@ -161,4 +162,102 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   }).toPass()
   await mate.reload()
   await expect(atOnce).toBeChecked()
+})
+
+test('a note mentions the hiring team or everyone', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Group Mail')
+  await createDraft(page, 'Clerk', 'Sort')
+  // More people than fit a phone, the last with one long word as their name.
+  const long = 'Wolfeschlegelsteinhausenbergerdorffvor'
+  const mates = await queryDatabase<{ name: string; email: string }>(
+    'open',
+    `with person as (
+       insert into "user" (name, email)
+       select name, gen_random_uuid() || '@example.com'
+       from unnest(string_to_array($2, ',')) as name
+       returning id, name, email
+     ), joined as (
+       insert into member (organization_id, user_id, role, created_at)
+       select organization.id, person.id, 'admin',
+         now() + interval '1 minute' * length(person.name)
+       from organization, person where organization.name = $1
+     )
+     select name, email from person`,
+    [
+      'Group Mail',
+      [...Array.from('ABCDEFGHIJKLMN', (c) => `${c} Mate`), long].join(','),
+    ],
+  )
+  await shareJobs('Group Mail')
+  const boss = mates.pop()!
+  await queryDatabase(
+    'open',
+    `delete from job_member using "user"
+     where "user".id = user_id and email = $1`,
+    [boss.email],
+  )
+  await addCandidate(page, 'Carl Case')
+
+  await openTab(page, 'Notes')
+  const text = page.getByLabel('Add a note')
+  const mention = page.getByRole('button', { name: 'Mention' })
+  const items = page.getByRole('menuitem')
+  await text.fill('Please look')
+  await mention.click()
+  await expect(items.nth(0)).toHaveAccessibleName(
+    "@team This job's hiring team",
+  )
+  await expect(items.nth(1)).toHaveAccessibleName(
+    '@everyone The hiring team, owners and admins',
+  )
+  await expect(items.nth(2)).toHaveText('Olga Owner')
+  await items.nth(0).click()
+  await expect(text).toHaveValue('Please look @team ')
+  await expect(text).toBeFocused()
+  await page.getByRole('button', { name: 'Add note' }).click()
+  await expect(page.getByText('Note saved')).toBeVisible()
+  const subject = 'Olga Owner mentioned you in a note about Carl Case'
+  expect(await recordedEmails(mates[0]!.email)).toMatchObject([
+    { subject, body: 'Please look @team' },
+  ])
+  expect(await recordedEmails(boss.email)).toEqual([])
+
+  // Editing it, with the keyboard and on a phone.
+  await page.setViewportSize({ width: 375, height: 700 })
+  await page.getByRole('button', { name: 'Edit note' }).click()
+  const edited = page.getByRole('textbox', { name: 'Edit note' })
+  await edited.press('ControlOrMeta+a')
+  await mention.last().press('Enter')
+  await expect(items.nth(0)).toBeFocused()
+  for (const item of [items.nth(0), items.nth(1)]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+  }
+  await page.keyboard.press('End')
+  await expect(items.last()).toHaveText(long)
+  await expect(items.last()).toBeFocused()
+  await expect(items.last()).toBeInViewport({ ratio: 1 })
+  expect(
+    await page
+      .getByRole('menu')
+      .evaluate((menu) => menu.scrollWidth <= menu.clientWidth),
+  ).toBe(true)
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true)
+  // The focus moves a moment after each key.
+  await page.keyboard.press('Home')
+  await expect(items.nth(0)).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(items.nth(1)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(edited).toHaveValue('@everyone ')
+  await expect(edited).toBeFocused()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(edited).toHaveCount(0)
+  expect(await recordedEmails(boss.email)).toMatchObject([
+    { subject, body: '@everyone' },
+  ])
+  expect(await recordedEmails(mates[0]!.email)).toHaveLength(1)
 })

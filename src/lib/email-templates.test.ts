@@ -67,7 +67,7 @@ describe('template rules', () => {
 
 describe('findMentions', () => {
   const team = ['Ann Lee', 'Ann Smith', 'Bob Ray', 'J. (Jo) Doe', 'Bo'].map(
-    (name) => ({ name }),
+    (name) => ({ name, onTeam: name.startsWith('Ann') }),
   )
   it.each([
     ['ask @Ann Lee, please', ['Ann Lee']],
@@ -79,7 +79,22 @@ describe('findMentions', () => {
     ['mail bob@bob.example or x.@Bo', []],
     ['(@J. (Jo) Doe)', ['J. (Jo) Doe']],
     ['@Bo @Bob', ['Bob Ray', 'Bo']],
+    ['ask @team', ['Ann Lee', 'Ann Smith']],
+    ['@Team, please look', ['Ann Lee', 'Ann Smith']],
+    ['(@everyone)', team.map(({ name }) => name)],
+    ['@EVERYONE!', team.map(({ name }) => name)],
+    ['@teams, @everyones, mail@team.example, team, everyone', []],
+    ['@team and @Ann Lee', ['Ann Lee', 'Ann Smith']],
   ])('%s', (note, names) => {
     expect(findMentions(note, team).map((person) => person.name)).toEqual(names)
+  })
+
+  it('keeps the names of the groups for them', () => {
+    const rocket = { name: 'Team Rocket', onTeam: false }
+    const solo = { name: 'Everyone', onTeam: false }
+    const people = [...team, rocket, solo]
+    expect(findMentions('@Team Rocket', people)).toEqual([rocket])
+    expect(findMentions('@team', people)).toEqual(team.slice(0, 2))
+    expect(findMentions('@everyone', people)).toEqual(people)
   })
 })

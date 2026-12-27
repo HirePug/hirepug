@@ -483,6 +483,72 @@ describe('a member who is not on a job', () => {
   })
 })
 
+describe('group mentions', () => {
+  // Dan, the lead, and Cem are on job B. Eve is on job A only.
+  beforeEach(async () => {
+    await putOn(jobB, cem, 'can_review')
+    await putOn(jobA, await join('Eve', 'member'), 'full_access')
+    const other = await createOrg('other')
+    await join('Zed', 'owner', other)
+    await putOn(jobB, await join('Spy', 'member', other), 'full_access')
+  })
+  const emailedBy = async (change: Promise<void>) => {
+    queueEmail.mockClear()
+    await change
+    return emailed()
+  }
+  const add = (viewer: Viewer, body: string) =>
+    emailedBy(feedback.addNote(viewer, inB, body))
+  /** Dan writes a note and changes it. Returns who is emailed about that. */
+  const edit = async (before: string, after: string) => {
+    await add(dan, before)
+    const [row] = await getDb()
+      .select({ id: note.id })
+      .from(note)
+      .where(eq(note.body, before))
+    return emailedBy(feedback.updateNote(dan, row!.id, after))
+  }
+
+  it('reach the hiring team, or also all owners and admins', async () => {
+    expect(await add(dan, 'Hi @team')).toEqual(['Cem@x.com'])
+    expect(await add(ada, 'Hi @team')).toEqual(['Cem@x.com', 'Dan@x.com'])
+    expect(await add(dan, 'Hi @everyone')).toEqual([
+      'Ada@x.com',
+      'Bea@x.com',
+      'Cem@x.com',
+    ])
+    expect(await add(dan, '@team @everyone @Cem')).toEqual([
+      'Ada@x.com',
+      'Bea@x.com',
+      'Cem@x.com',
+    ])
+  })
+
+  it('follow the hiring team', async () => {
+    await addToTeam(dan, jobB, bea.userId, 'can_review')
+    expect(await add(dan, 'Hi @team')).toEqual(['Bea@x.com', 'Cem@x.com'])
+    await removeFromTeam(dan, jobB, bea.userId)
+    expect(await add(dan, 'Hi @team')).toEqual(['Cem@x.com'])
+  })
+
+  it('leave out members who cannot see candidates', async () => {
+    await setRole(jobB, cem, 'can_create')
+    await putOn(jobB, bea, 'can_create')
+    expect(await add(dan, 'Hi @team')).toEqual(['Bea@x.com'])
+    expect(await add(dan, 'Hi @everyone')).toEqual(['Ada@x.com', 'Bea@x.com'])
+  })
+
+  it('email only who is new after an edit', async () => {
+    expect(await edit('One @team', 'One @everyone')).toEqual([
+      'Ada@x.com',
+      'Bea@x.com',
+    ])
+    expect(await edit('Two @team', 'Other words @team')).toEqual([])
+    await putOn(jobB, bea, 'can_review')
+    expect(await edit('Three @Cem', 'Three @Cem @team')).toEqual(['Bea@x.com'])
+  })
+})
+
 describe('emails about new applications', () => {
   /** Applies as a visitor does. Returns who is emailed. */
   const receive = async (jobId: string, title: string, fullName: string) => {

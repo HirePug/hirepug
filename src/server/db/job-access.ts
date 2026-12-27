@@ -187,14 +187,20 @@ export const memberSeesCandidates = (jobId: Column | string) =>
 export const memberHearsOfApplications = (jobId: Column | string) =>
   and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
 
-/** Everyone who can see the candidates of a job of this organization. */
+/** Everyone who can see the candidates of a job of this organization, and
+ * whether they are on its hiring team. */
 export const listJobTeam = (
   orgId: string,
   jobId: string,
   db: Tx | ReturnType<typeof getDb> = getDb(),
 ) =>
   db
-    .select({ id: user.id, name: user.name, email: user.email })
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      onTeam: sql<boolean>`${memberIsOnJob(jobId)}`,
+    })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .where(and(eq(member.organizationId, orgId), memberSeesCandidates(jobId)))
