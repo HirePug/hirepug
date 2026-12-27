@@ -484,6 +484,304 @@ test('people are invited one after the other', async ({ page }) => {
   await expect(role).toBeFocused()
 })
 
+test('on a phone, the buttons of an invitation are under its address', async ({
+  page,
+}) => {
+  const company = 'Stacked Invites'
+  await signUpWithCompany(page, 'Owner', company)
+  await createDraft(page, 'Cook', 'Food')
+  const job = new URL(page.url()).pathname.split('/')[3]!
+  const [plain, reviewer, late] = [
+    uniqueEmail('plain'),
+    uniqueEmail('reviewer'),
+    uniqueEmail('late'),
+  ]
+  const long = `${'wolfeschlegel'.repeat(4)}${uniqueEmail('x')}`
+  await addInvitations(company, [plain, reviewer, long])
+  await addInvitations(company, [late], -1)
+  await queryDatabase(
+    'open',
+    `update invitation set job_id = $2, job_role = 'can_review' where email = $1`,
+    [reviewer, job],
+  )
+  await page.goto('/settings/team')
+  await expect(sendButton(page)).toBeEnabled()
+  const table = pendingTable(page)
+
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(table.getByText('Email', { exact: true })).not.toBeInViewport()
+    for (const node of [page.locator('html'), table.locator('..')]) {
+      expect(
+        await node.evaluate((e) => e.scrollWidth - e.clientWidth),
+        `${width}px`,
+      ).toBe(0)
+    }
+    await expect(table.getByRole('row')).toHaveCount(5)
+    let end = 0
+    for (const row of await table.getByRole('row').all()) {
+      if (!(await row.getByRole('button').count())) continue
+      const cells = await row.getByRole('cell').evaluateAll((all) =>
+        all.map((one) => {
+          const { top, bottom } = one.getBoundingClientRect()
+          return { top: top + scrollY, bottom: bottom + scrollY }
+        }),
+      )
+      expect(cells).toHaveLength(3)
+      for (const { top, bottom } of cells) {
+        expect(top).toBeGreaterThanOrEqual(end)
+        end = bottom
+      }
+      for (const button of await row.getByRole('button').all()) {
+        await button.scrollIntoViewIfNeeded()
+        await expect(button).toBeInViewport({ ratio: 1 })
+      }
+    }
+    await expect(pendingRow(page, reviewer)).toContainText('Can review on Cook')
+    await expect(
+      pendingRow(page, late).getByRole('button', { name: /^Copy/ }),
+    ).toHaveCount(0)
+  }
+
+  for (const width of [640, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(
+      table.getByRole('columnheader', { name: 'Email' }),
+    ).toBeVisible()
+    const tops = await pendingRow(page, plain)
+      .getByRole('cell')
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top))
+    expect(new Set(tops).size, `${width}px`).toBe(1)
+  }
+
+  await page.setViewportSize({ width: 375, height: 800 })
+  await resendTo(page, late).click()
+  await expect(page.getByText('Invitation renewed')).toBeVisible()
+  await expect(pendingRow(page, late)).not.toContainText('Expired')
+  await expect(resendTo(page, late)).toBeFocused()
+  await page
+    .getByRole('button', { name: `Revoke invitation for ${plain}` })
+    .press('Enter')
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+  // The open dialog hides the rows as well.
+  await expect(page.getByText('Invitation revoked')).toBeVisible()
+  await expect(pendingRow(page, plain)).toHaveCount(0)
+  await revoke(reviewer)
+  await resendTo(page, reviewer).press('Enter')
+  await expect(pendingRow(page, reviewer)).toHaveCount(0)
+  await expect(table).toBeFocused()
+})
+
+test('what is typed while an invitation is sent stays', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Next Address')
+  await page.goto('/settings/team')
+  await expect(sendButton(page)).toBeEnabled()
+  let answer = () => {}
+  await page.route('**/organization/invite-member', async (route) => {
+    await new Promise<void>((resolve) => (answer = resolve))
+    await route.continue()
+  })
+  const [ann, bob] = [uniqueEmail('ann'), uniqueEmail('bob')]
+  const role = page.getByRole('combobox', { name: 'Role', exact: true })
+  async function send(email: string) {
+    await emailField(page).fill(email)
+    const request = page.waitForRequest('**/organization/invite-member')
+    await page.keyboard.press('Enter')
+    return (await request).postDataJSON() as { email: string; role: string }
+  }
+
+  await send(ann)
+  await role.press('Enter')
+  await page.getByRole('option', { name: 'Admin' }).click()
+  // The menu gives the focus back when it has closed.
+  await expect(role).toBeFocused()
+  await emailField(page).fill(bob)
+  await page.keyboard.press('ArrowLeft')
+  answer()
+  await expect(
+    page.getByText(
+      'Invitation created. Copy the link below and share it yourself.',
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await expect(sendButton(page)).toBeEnabled()
+  await expect(emailField(page)).toHaveValue(bob)
+  await expect(emailField(page)).toBeFocused()
+  await expect(role).toHaveText('Admin')
+  // The cursor is still before the last letter.
+  await page.keyboard.press('Delete')
+  await expect(emailField(page)).toHaveValue(bob.slice(0, -1))
+
+  expect(await send(bob)).toMatchObject({ email: bob, role: 'admin' })
+  answer()
+  await expect(pendingRow(page, bob)).toContainText('Admin')
+  await expect(emailField(page)).toHaveValue('')
+  await expect(emailField(page)).toBeFocused()
+})
+
+test('the error about an invitation goes away with that invitation', async ({
+  page,
+}) => {
+  const company = 'Old Refusal'
+  await signUpWithCompany(page, 'Owner', company)
+  const [ivy, bob, cat] = [
+    uniqueEmail('ivy'),
+    uniqueEmail('bob'),
+    uniqueEmail('cat'),
+  ]
+  await addInvitations(company, [bob, ivy])
+  await page.goto('/settings/team')
+  await expect(sendButton(page)).toBeEnabled()
+  const error = page.getByText(
+    'This person already has an invitation. Resend it below, or revoke it first.',
+    { exact: true },
+  )
+  async function refuse(email: string) {
+    await emailField(page).fill(email)
+    await page.keyboard.press('Enter')
+    await expect(error).toBeVisible()
+    await expect(sendButton(page)).toBeEnabled()
+  }
+  async function revokeWithButton(email: string) {
+    await page
+      .getByRole('button', { name: `Revoke invitation for ${email}` })
+      .press('Enter')
+    await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+    // The open dialog hides the rows as well.
+    await expect(page.getByText('Invitation revoked').first()).toBeVisible()
+  }
+  const capitals = ivy.replace('ivy', 'Ivy')
+
+  await refuse(capitals)
+  // Someone else's, and one that fails.
+  await resendTo(page, bob).press('Enter')
+  await expect(page.getByText('Invitation renewed')).toBeVisible()
+  await expect(error).toBeVisible()
+  await page.route('**/organization/invite-member', (route) => route.abort())
+  await resendTo(page, ivy).press('Enter')
+  await expect(
+    page.locator('[data-sonner-toast][data-type=error]'),
+  ).toHaveCount(1)
+  await expect(error).toBeVisible()
+  await page.unroute('**/organization/invite-member')
+
+  await resendTo(page, ivy).press('Enter')
+  await expect(error).toHaveCount(0)
+  await expect(pendingRow(page, ivy)).toBeVisible()
+  await expect(emailField(page)).toHaveValue(capitals)
+
+  // It leaves the screen together with the row.
+  await refuse(ivy)
+  await page.evaluate((email) => {
+    const seen = new Set<string>()
+    const look = () => {
+      const { innerText } = document.querySelector('main')!
+      seen.add(
+        `${innerText.includes('Resend it below')} ${innerText.includes(email)}`,
+      )
+      requestAnimationFrame(look)
+    }
+    look()
+    Object.assign(window, { seen })
+  }, ivy)
+  await revokeWithButton(ivy)
+  await expect(pendingRow(page, ivy)).toHaveCount(0)
+  await expect(error).toHaveCount(0)
+  await expect
+    .poll(() =>
+      page.evaluate(() => [
+        ...(window as unknown as { seen: Set<string> }).seen,
+      ]),
+    )
+    .toEqual(['true true', 'false false'])
+  await expect(emailField(page)).toHaveValue(ivy)
+  await sendButton(page).click()
+  await expect(pendingRow(page, ivy)).toBeVisible()
+
+  // A colleague was faster.
+  await refuse(capitals)
+  await revoke(ivy)
+  await resendTo(page, ivy).press('Enter')
+  await expect(
+    page.getByText(
+      `The invitation for ${ivy} was revoked or accepted in the meantime.`,
+    ),
+  ).toBeVisible()
+  await expect(error).toHaveCount(0)
+
+  // The last one.
+  await refuse(bob)
+  await revokeWithButton(bob)
+  await expect(pendingTable(page)).toHaveCount(0)
+  await expect(error).toHaveCount(0)
+
+  // The list that would show it cannot be loaded.
+  await addInvitations(company, [cat])
+  await page.route('**/_serverFn/**', (route) => route.abort())
+  await refuse(cat)
+  await expect(pendingTable(page)).toHaveCount(0)
+  await expect(error).toBeVisible()
+})
+
+test('all buttons dim together in the pause after Resend', async ({ page }) => {
+  const company = 'Even Dimming'
+  await signUpWithCompany(page, 'Owner', company)
+  const [ann, bob, cat, dan] = [
+    uniqueEmail('ann'),
+    uniqueEmail('bob'),
+    uniqueEmail('cat'),
+    uniqueEmail('dan'),
+  ]
+  await addInvitations(company, [ann, bob])
+  await page.goto('/settings/team')
+  await expect(sendButton(page)).toBeEnabled()
+
+  // A quick answer, and one that comes after "Resend" has dimmed.
+  for (const [added, wait] of [
+    [cat, 0],
+    [dan, 600],
+  ] as const) {
+    await addInvitations(company, [added])
+    await page.route('**/_serverFn/**', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, wait))
+      await route.continue()
+    })
+    // The opacities of each frame from the new list on, until all is back.
+    const frames = page.evaluate(
+      (email) =>
+        new Promise<string[][]>((resolve) => {
+          const all: string[][] = []
+          const look = () => {
+            const buttons = [
+              ...document.querySelectorAll(
+                '[aria-label="Pending invitations"] tbody button',
+              ),
+            ]
+            const isNew = buttons.some((one) =>
+              one.getAttribute('aria-label')!.endsWith(email),
+            )
+            if (isNew) {
+              const now = buttons.map((one) => getComputedStyle(one).opacity)
+              all.push([...new Set(now)])
+              if (all.length > 9 && now.every((one) => one === '1')) {
+                resolve(all)
+                return
+              }
+            }
+            requestAnimationFrame(look)
+          }
+          look()
+        }),
+      added,
+    )
+    await resendTo(page, ann).click()
+    const seen = await frames
+    expect(seen.filter((one) => one.length > 1)).toEqual([])
+    expect(seen[0]).toEqual(['0.5'])
+    await page.unroute('**/_serverFn/**')
+  }
+})
+
 test('an admin is told about an invitation that only owners see', async ({
   page,
 }) => {
