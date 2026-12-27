@@ -319,7 +319,7 @@ function JobTable({
                   <Link
                     to="/dashboard/jobs/$jobId"
                     params={{ jobId: job.id }}
-                    className="text-[17px] font-semibold hover:text-primary"
+                    className="text-[17px] font-semibold wrap-anywhere hover:text-primary"
                   >
                     {job.title}
                   </Link>

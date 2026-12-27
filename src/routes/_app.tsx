@@ -13,7 +13,13 @@ import {
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { Toaster, toast } from 'sonner'
 import { goTo, signOut } from '#/components/auth-page.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
@@ -207,9 +213,10 @@ function YourJobs() {
   const router = useRouter()
   const list = useRef<HTMLUListElement>(null)
   const place = useRef(0)
-  const marked = jobs?.some(({ id }) => id === jobId) ? jobId : undefined
-  useLayoutEffect(() => {
-    if (!list.current) return
+  const marked = jobs?.find(({ id }) => id === jobId)
+  const showMarked = useCallback(() => {
+    // Hidden in a narrow window.
+    if (!list.current?.clientHeight) return
     const link = list.current.querySelector('[aria-current]')
     if (link) {
       // Not scrollIntoView, which can scroll the page too.
@@ -223,7 +230,15 @@ function YourJobs() {
       }
     }
     place.current = list.current.scrollTop
-  }, [marked])
+  }, [])
+  // A new title can have another place in the list.
+  useLayoutEffect(showMarked, [showMarked, marked?.id, marked?.title])
+  useEffect(() => {
+    // Tailwind's md, from which the list is shown.
+    const wide = matchMedia('(width >= 48rem)')
+    wide.addEventListener('change', showMarked)
+    return () => wide.removeEventListener('change', showMarked)
+  }, [showMarked])
   // The router puts back where the list was when a page was open before.
   useEffect(
     () =>
