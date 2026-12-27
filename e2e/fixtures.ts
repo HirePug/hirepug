@@ -26,7 +26,48 @@ function watch(context: BrowserContext) {
   })
 }
 
-export const test = base.extend<{ nothingBlocked: undefined }>({
+/** Of the people in the test that is running. */
+const emails: string[] = []
+
+/** Deletes the companies of these people, whatever they are called by now. */
+const deleteCompanies = (people: string[]) =>
+  Promise.all(
+    servers.map((server) =>
+      queryDatabase(
+        server,
+        `with people as (
+           select id from "user" where email = any(string_to_array($1, ','))
+         )
+         delete from organization where id in (
+           select organization_id from member where user_id in (table people)
+           -- Some tests take the owner out of the company.
+           union
+           select active_organization_id from session
+           where user_id in (table people)
+           union
+           select organization_id from job where created_by in (table people)
+         )`,
+        [people.join(',')],
+      ),
+    ),
+  )
+
+export const test = base.extend<{
+  retryStartsClean: undefined
+  nothingBlocked: undefined
+}>({
+  // The next try signs up a company with the same name. First in this list, so
+  // it ends last: after the pages are closed, and when all failures are known.
+  retryStartsClean: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright needs the pattern
+    async ({}, use, testInfo) => {
+      await use(undefined)
+      const people = emails.splice(0)
+      if (testInfo.status !== testInfo.expectedStatus)
+        await deleteCompanies(people)
+    },
+    { auto: true },
+  ],
   nothingBlocked: [
     async ({ context }, use) => {
       watch(context)
@@ -53,8 +94,11 @@ export async function newVisitor(
   return context.newPage()
 }
 
-export const uniqueEmail = (name: string) =>
-  `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`
+export function uniqueEmail(name: string) {
+  const email = `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`
+  emails.push(email)
+  return email
+}
 
 export async function fillSignUp(page: Page, name: string, email?: string) {
   await page.getByLabel('Your name').fill(name)
@@ -156,7 +200,15 @@ export async function publishJob(page: Page, title: string, text = 'Join us') {
     .getAttribute('href'))!
 }
 
-type Server = 'open' | 'single' | 'verify' | 'http' | 'careers' | 'billing'
+const servers = [
+  'open',
+  'single',
+  'verify',
+  'http',
+  'careers',
+  'billing',
+] as const
+type Server = (typeof servers)[number]
 
 /** Reads or changes a test server's database directly. */
 export async function queryDatabase<T extends object>(
