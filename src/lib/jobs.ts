@@ -76,6 +76,8 @@ export type JobRight =
   | 'seeCandidates'
   /** Add, move, reject, edit, email and interview them. */
   | 'workWithCandidates'
+  /** Read the private notes that others wrote about them. */
+  | 'seePrivateNotes'
 
 /** Owners and admins have every right on every job, whatever their role. */
 export const rolesWith: Record<JobRight, JobRole[]> = {
@@ -83,6 +85,7 @@ export const rolesWith: Record<JobRight, JobRole[]> = {
   manageJob: ['lead', 'full_access'],
   seeCandidates: ['lead', 'full_access', 'can_hire', 'can_review'],
   workWithCandidates: ['lead', 'full_access', 'can_hire'],
+  seePrivateNotes: ['lead'],
 }
 
 export const roleRefused = 'Your role on this job does not allow this.'

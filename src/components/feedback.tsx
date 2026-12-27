@@ -14,6 +14,7 @@ import {
   TextareaField,
   useForm,
 } from '#/components/form.tsx'
+import { LockIcon } from '#/components/icons.tsx'
 import { Initials } from '#/components/initials.tsx'
 import { Section } from '#/components/page.tsx'
 import { LocalTime } from '#/components/time.tsx'
@@ -24,7 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import { Textarea } from '#/components/ui/textarea.tsx'
+import { Switch } from '#/components/ui/switch.tsx'
 import { evaluationSchema, noteSchema, ratings } from '#/lib/application.ts'
 import type { Rating } from '#/lib/application.ts'
 import { mentionGroups } from '#/lib/email-templates.ts'
@@ -53,7 +54,7 @@ export function Notes({ application }: { application: ApplicationDetails }) {
   return (
     <div className="grid gap-5">
       <p className="text-[15px] text-muted-foreground">
-        Only people who can see this application see these.
+        Everyone who can see this application sees these, except private notes.
       </p>
       <NoteForm
         key={added}
@@ -113,7 +114,12 @@ function NoteItem({
     if (document.activeElement === document.body) edit.current?.focus()
   }, [edited, note.id])
   return (
-    <li className="grid gap-1.5 rounded-2xl bg-tint px-4 py-3">
+    <li
+      className={cn(
+        'grid gap-1.5 rounded-2xl px-4 py-3',
+        note.isPrivate ? 'bg-cream' : 'bg-tint',
+      )}
+    >
       <div className="flex flex-wrap items-center gap-x-2.5">
         <Initials name={personName(note.author)} />
         <span className="min-w-0 font-semibold wrap-anywhere">
@@ -122,6 +128,12 @@ function NoteItem({
         <span className="text-sm text-muted-foreground">
           <LocalTime at={note.createdAt} />
         </span>
+        {note.isPrivate && (
+          <span className="flex items-center gap-1 text-sm font-semibold">
+            <LockIcon className="size-4" />
+            Private
+          </span>
+        )}
         {own && (
           <span className="-my-1 ml-auto flex">
             <Button
@@ -166,6 +178,7 @@ function NoteForm({
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const [isPrivate, setIsPrivate] = useState(note?.isPrivate ?? false)
   const editing = note !== undefined
   useEffect(() => {
     // Browsers put the cursor before the text.
@@ -183,7 +196,9 @@ function NoteForm({
     noteSchema,
     async ({ body }) => {
       await orRefused(
-        saveNote({ data: { applicationId, noteId: note?.id, body } }),
+        saveNote({
+          data: { applicationId, noteId: note?.id, body, isPrivate },
+        }),
       )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Note saved')
@@ -191,27 +206,36 @@ function NoteForm({
     },
   )
   return (
-    <form {...form} className="grid gap-3">
-      {note ? (
-        // No id: the form for new notes is on the same page.
-        <Textarea
-          name="body"
-          ref={textarea}
-          aria-label="Edit note"
-          autoFocus
-          defaultValue={note.body}
-        />
-      ) : (
-        <TextareaField
-          label="Add a note"
-          name="body"
-          ref={textarea}
-          hint="Teammates you mention get an email."
-          error={errors.body}
-        />
+    <form
+      {...form}
+      className={cn(
+        'grid gap-3 rounded-2xl border p-3',
+        isPrivate && 'border-transparent bg-cream',
       )}
-      <FormError>{note ? (errors.body ?? formError) : formError}</FormError>
-      <div className="flex gap-2">
+    >
+      <TextareaField
+        label={note ? 'Edit note' : 'Add a note'}
+        name="body"
+        ref={textarea}
+        autoFocus={editing}
+        defaultValue={note?.body}
+        hint={
+          isPrivate
+            ? 'Only you, the job lead, owners and admins see this. Nobody else gets an email when you mention them.'
+            : !note && 'Teammates you mention get an email.'
+        }
+        error={errors.body}
+        // Above the text, so that a longer hint does not move it.
+        action={
+          <label className="-my-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-full text-[15px] font-semibold has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
+            <LockIcon />
+            Private note
+            <Switch checked={isPrivate} onCheckedChange={setIsPrivate} />
+          </label>
+        }
+      />
+      <FormError>{formError}</FormError>
+      <div className="flex flex-wrap gap-2">
         <SubmitButton pending={pending} size="sm">
           {note ? 'Save' : 'Add note'}
         </SubmitButton>
