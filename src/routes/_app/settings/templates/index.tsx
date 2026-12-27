@@ -1,5 +1,5 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useLocation } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { errorMessage } from '#/components/form.tsx'
@@ -19,13 +19,6 @@ import {
 } from '#/lib/functions/emails.ts'
 import type { Template } from '#/lib/functions/emails.ts'
 import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
-
-declare module '@tanstack/history' {
-  interface HistoryState {
-    /** What the template editor did, shown on the list it goes back to. */
-    templateMessage?: string
-  }
-}
 
 export const Route = createFileRoute('/_app/settings/templates/')({
   loader: ({ context: { queryClient } }) =>
@@ -55,10 +48,7 @@ function Templates() {
     data: { templates },
   } = useSuspenseQuery(templatesQuery)
   const queryClient = useQueryClient()
-  const saved = useLocation({ select: (location) => location.state })
-  const [note, setNote] = useState<Note | undefined>(
-    saved.templateMessage ? { text: saved.templateMessage } : undefined,
-  )
+  const [note, setNote] = useState<Note>()
 
   const undoButton = useUndoFocus(note)
   const { root, focusOn } = useListFocus(false, '[data-add]')

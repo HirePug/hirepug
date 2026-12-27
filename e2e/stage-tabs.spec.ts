@@ -635,6 +635,68 @@ test('the chosen tab is in view on a phone, and the page does not jump', async (
   await seen('Withdrawn')
 })
 
+test('the chosen tab of a job is in view on a phone, and the page stays', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Hidden Tabs')
+  const board = await createBoard(page, 'Cook', {})
+  const row = page.getByRole('navigation', { name: 'Job sections' })
+  const current = row.locator('[aria-current=page]')
+  const seen = async (name: string) => {
+    await expect(current).toHaveText(name)
+    await expect
+      .poll(() =>
+        current.evaluate((link) => {
+          const { left, right } = link.getBoundingClientRect()
+          const edges = link.parentElement!.getBoundingClientRect()
+          // Widths have fractions of a pixel.
+          return left >= edges.left - 1 && right <= edges.right + 1
+        }),
+      )
+      .toBe(true)
+    expect(
+      await page.evaluate(() => [
+        window.scrollX,
+        document.documentElement.scrollWidth <= window.innerWidth,
+      ]),
+    ).toEqual([0, true])
+  }
+  const labels = ['Applicants', 'Details', 'Stages', 'Application form']
+
+  await page.setViewportSize({ width: 375, height: 667 })
+  // The fonts arrive when the tabs are there, and make them wider.
+  const fonts = Promise.withResolvers<void>()
+  await page.route('**/*.woff2', async (route) => {
+    await fonts.promise
+    await route.continue()
+  })
+  await page.goto(board.replace(/applicants$/, 'form'), { waitUntil: 'commit' })
+  await seen('Application form')
+  fonts.resolve()
+  await page.evaluate(() => document.fonts.ready)
+  await seen('Application form')
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+
+  await page.goto(board)
+  for (const name of labels) {
+    await row.getByRole('link', { name, exact: true }).click()
+    await seen(name)
+  }
+  for (const name of labels.slice(0, -1).reverse()) {
+    await page.goBack()
+    await seen(name)
+  }
+  await page.goForward()
+  await seen('Details')
+
+  await page.setViewportSize({ width: 1280, height: 720 })
+  for (const name of labels) {
+    await row.getByRole('link', { name, exact: true }).click()
+    await seen(name)
+    expect(await row.evaluate((element) => element.scrollLeft)).toBe(0)
+  }
+})
+
 test('fits a phone, and has no accessibility problems axe can find', async ({
   page,
 }) => {

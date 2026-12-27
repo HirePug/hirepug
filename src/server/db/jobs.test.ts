@@ -95,6 +95,7 @@ it('another organization cannot read or change a job', async () => {
   ).toMatchObject([{ id: ownJob }])
 
   const missing = 'does not exist'
+  const notSaved = 'The list has changed meanwhile'
   const ids = stages.map((stage) => stage.id)
   const middle = ids[1]!
   const attempts: [() => Promise<unknown>, string][] = [
@@ -116,7 +117,7 @@ it('another organization cannot read or change a job', async () => {
     // Through a job of their own.
     [() => jobs.deleteStage(asOwner(orgB, userId), ownJob, middle), missing],
     [() => jobs.reorder(asOwner(orgB), jobId, 'stages', ids), missing],
-    [() => jobs.reorder(asOwner(orgB), ownJob, 'stages', ids), 'Reload'],
+    [() => jobs.reorder(asOwner(orgB), ownJob, 'stages', ids), notSaved],
     [
       () =>
         jobs.saveQuestion(asOwner(orgB), jobId, undefined, { ...question! }),
@@ -542,7 +543,10 @@ describe('stages', () => {
     ).rejects.toThrow('Applied must stay first')
     await expect(
       jobs.reorder(asOwner(orgA), jobId, 'stages', [first, first, ...rest]),
-    ).rejects.toThrow('Reload')
+    ).rejects.toThrow(
+      'The list has changed meanwhile, so its order was not saved.',
+    )
+    expect((await names(jobId)).slice(0, 2)).toEqual(['Applied', 'Screening'])
     await jobs.reorder(asOwner(orgA), jobId, 'stages', [
       first,
       rest[0]!,
@@ -625,4 +629,29 @@ it('returns the id of a question it adds or saves', async () => {
       label: 'Now?',
     }),
   ).toBe(id)
+})
+
+it('keeps the order of questions when the list has changed meanwhile', async () => {
+  const jobId = await jobs.createJob(asOwner(orgA, userId), input)
+  const ids: string[] = []
+  for (const label of ['First?', 'Second?', 'Third?']) {
+    ids.push(
+      await jobs.saveQuestion(asOwner(orgA), jobId, undefined, {
+        label,
+        type: 'short_text',
+        options: [],
+        required: false,
+      }),
+    )
+  }
+  await jobs.deleteQuestion(asOwner(orgA), jobId, ids[2]!)
+  await expect(
+    jobs.reorder(asOwner(orgA), jobId, 'questions', [...ids].reverse()),
+  ).rejects.toThrow(
+    'The list has changed meanwhile, so its order was not saved.',
+  )
+  expect(await jobs.listQuestions(asOwner(orgA), jobId)).toMatchObject([
+    { id: ids[0] },
+    { id: ids[1] },
+  ])
 })

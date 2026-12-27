@@ -132,6 +132,54 @@ test('a company website shows jobs and takes applications', async ({
   await expect(frame.getByText('No open jobs right now')).toBeVisible()
 })
 
+test('an application that fails takes no focus from the website around it', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Quiet Frames')
+  await publishJob(page, 'Glazier')
+  using site = await website(
+    `<input aria-label="Search">${script(baseURL, 'data-org="quiet-frames"')}`,
+  )
+  const visitor = await newVisitor(browser)
+  await visitor.goto(site.url)
+  const frame = widget(visitor)
+  await frame.getByRole('link', { name: /Glazier/ }).click()
+  await frame.getByLabel('Full name').fill('Wendy Window')
+  await frame.getByLabel('Email').fill(uniqueEmail('quiet'))
+  await frame.getByLabel(/Resume/).setInputFiles({
+    name: 'cv.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.7'),
+  })
+  await frame.getByRole('checkbox').check()
+  let held = Promise.withResolvers<void>()
+  await visitor.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    await held.promise
+    await route.abort()
+  })
+  const send = frame.getByRole('button', { name: 'Send application' })
+  const failed = frame.getByText('HirePug could not be reached.')
+
+  await send.click()
+  await expect(frame.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+  held.resolve()
+  await expect(failed).toBeVisible()
+  await expect(send).toBeFocused()
+
+  held = Promise.withResolvers<void>()
+  await send.click()
+  await expect(frame.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+  const search = visitor.getByLabel('Search')
+  await search.click()
+  held.resolve()
+  await expect(failed).toBeVisible()
+  await expect(send).toBeEnabled()
+  await expect(search).toBeFocused()
+})
+
 test('the options choose the place, the jobs, the theme and the tab', async ({
   page,
   browser,

@@ -78,7 +78,7 @@ function Home() {
       {next ? (
         <NextUp interview={next} now={now} soon={soon} />
       ) : (
-        <section className="flex flex-wrap items-center gap-x-7 gap-y-5 rounded-2xl bg-cream p-8">
+        <section className="flex flex-wrap items-center gap-x-7 gap-y-5 rounded-2xl bg-cream p-5 sm:p-8">
           <img src="/pug.svg" alt="" className="h-[100px] w-[140px] shrink-0" />
           <div className="flex flex-[1_1_320px] flex-col items-start gap-2">
             <h2 className="text-2xl leading-tight font-bold tracking-[-0.015em]">
@@ -91,7 +91,8 @@ function Home() {
               <Button
                 asChild
                 variant="ghost"
-                className="mt-2 bg-background hover:bg-tint"
+                // In two lines where the card is too narrow for one.
+                className="mt-2 h-auto min-h-12 max-w-full bg-background py-2 text-center whitespace-normal hover:bg-tint max-sm:px-4"
               >
                 <Link to="/dashboard/candidates">
                   Choose someone to interview

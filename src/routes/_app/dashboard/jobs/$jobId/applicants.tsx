@@ -3,10 +3,9 @@ import {
   Link,
   createFileRoute,
   stripSearchParams,
-  useRouter,
 } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { z } from 'zod'
 import { CopyButton } from '#/components/actions.tsx'
@@ -400,29 +399,9 @@ function StageTabs({
   /** Undefined until they are there. */
   counts?: Record<string, number>
 }) {
-  const chosen = useRef<HTMLAnchorElement>(null)
-  const router = useRouter()
-  // The counts make the tabs wider.
-  const counted = counts !== undefined
-  useEffect(() => {
-    // Only the row scrolls. scrollIntoView would also move the page.
-    const show = () => {
-      const row = chosen.current?.parentElement
-      if (!chosen.current || !row) return
-      const link = chosen.current.getBoundingClientRect()
-      const { left, right } = row.getBoundingClientRect()
-      if (link.left < left) row.scrollLeft += link.left - left
-      else if (link.right > right) {
-        // The start of a name that is longer than the row stays in view.
-        row.scrollLeft += Math.min(link.right - right, link.left - left)
-      }
-    }
-    show()
-    // Going back, the router first puts the row where it was.
-    return router.subscribe('onRendered', show)
-  }, [tab, counted, router])
   return (
-    <Tabs label="Candidates by stage">
+    // The counts make the tabs wider.
+    <Tabs label="Candidates by stage" layout={`${tab} ${!!counts}`}>
       {[
         { id: 'active', name: 'In process' },
         ...stages,
@@ -431,7 +410,6 @@ function StageTabs({
       ].map(({ id, name }) => (
         <Link
           key={id}
-          ref={id === tab ? chosen : undefined}
           from={Route.fullPath}
           search={(previous) => ({ ...previous, tab: id, page: 1 })}
           resetScroll={false}

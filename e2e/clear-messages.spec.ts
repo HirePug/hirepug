@@ -457,7 +457,9 @@ test('Undo brings back one template, also after an answer that was lost', async 
   await twins.click()
   await page.getByLabel('Template name').fill('Solo')
   await button(page, 'Save template').click()
-  await expect(page.getByText('Solo saved.', { exact: true })).toBeVisible()
+  await expect(
+    toasts(page).getByText('Solo saved', { exact: true }),
+  ).toBeVisible()
 })
 
 test('a newer deletion keeps its note when the Undo before it fails', async ({
@@ -541,10 +543,10 @@ test('after an Undo by keyboard, the focus is on what came back', async ({
   await expect(add).toBeFocused()
 
   // Without Undo, the note has as much space on its right as on its left.
-  await edits.first().click()
-  await page.getByLabel('Subject').fill('Hello')
-  await button(page, 'Save template').click()
-  const text = page.getByText('Twin saved.')
+  release = await holdSave(page, false)
+  release()
+  await button(page, 'Delete Twin').first().click()
+  const text = page.getByRole('status').getByText(unreachable)
   await expect(text).toBeVisible()
   const words = (await text.boundingBox())!
   const note = (await text.locator('..').boundingBox())!
@@ -949,5 +951,214 @@ test('an open menu keeps some space from the edges of a phone', async ({
     expect(Math.abs(box.y - at.y - at.height)).toBeLessThanOrEqual(8)
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
+  }
+})
+
+test('an answer without content says that something went wrong, and the button keeps the focus', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Empty Answers')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url()
+  await addCandidate(page, 'Ann One')
+  const candidate = page.url()
+  // Such as from a proxy.
+  const failSaves = () =>
+    page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'GET'
+        ? route.fallback()
+        : route.fulfill({ status: 500 }),
+    )
+  const wrong = page.getByText('Something went wrong. Please try again.')
+  const pressTwice = async (save: Locator) => {
+    await save.focus()
+    for (let press = 0; press < 2; press++) {
+      const answer = page.waitForResponse(
+        (response) => response.status() === 500,
+      )
+      await page.keyboard.press('Enter')
+      await answer
+      await expect(wrong).toBeVisible()
+      await expect(save).toBeFocused()
+    }
+    await expect(page.getByText('Invariant')).toHaveCount(0)
+  }
+
+  await open(page, job)
+  await page.getByLabel('Job title').fill('Chef')
+  await failSaves()
+  await pressTwice(button(page, 'Save changes'))
+  await page.unrouteAll()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Chef' })).toBeVisible()
+
+  await open(page, candidate)
+  await page.getByRole('link', { name: /^Edit details and/ }).click()
+  await button(page, 'Edit details').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Full name').fill('Ann Two')
+  await failSaves()
+  await pressTwice(dialog.getByRole('button', { name: 'Save', exact: true }))
+  await page.unrouteAll()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Ann Two' })).toBeVisible()
+})
+
+test('after a wrong password, the focus is where the person left it', async ({
+  page,
+  browser,
+}) => {
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Wrong Keys')
+  const visitor = await newVisitor(browser, new URL(page.url()).origin)
+  await open(visitor, '/sign-in')
+  const emailField = visitor.getByLabel('Email')
+  const secret = visitor.getByLabel('Password')
+  const submit = button(visitor, 'Sign in')
+  const refused = visitor.getByRole('alert')
+  const attempts = '**/api/auth/sign-in/email'
+
+  // An empty field gets the focus, as before.
+  await emailField.fill(email)
+  await secret.press('Tab')
+  await visitor.keyboard.press('Enter')
+  await expect(secret).toBeFocused()
+
+  await secret.fill('not the password')
+  await visitor.keyboard.press('Tab')
+  await expect(submit).toBeFocused()
+  // The server refuses a fourth attempt within ten seconds.
+  let answer = visitor.waitForResponse(attempts)
+  await visitor.keyboard.press('Enter')
+  expect((await answer).status()).toBe(401)
+  await expect(refused).toBeVisible()
+  await expect(submit).toBeFocused()
+
+  // Someone who went on to another field stays there.
+  const held = Promise.withResolvers<void>()
+  await visitor.route(
+    attempts,
+    async (route) => {
+      await held.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await visitor.keyboard.press('Enter')
+  await expect(submit).toBeDisabled()
+  await emailField.focus()
+  held.resolve()
+  await expect(refused).toBeVisible()
+  await expect(submit).toBeEnabled()
+  await expect(emailField).toBeFocused()
+
+  answer = visitor.waitForResponse(attempts)
+  await secret.press('Enter')
+  await answer
+  await expect(refused).toBeVisible()
+  await expect(submit).toBeEnabled()
+  await expect(secret).toBeFocused()
+  await visitor.context().close()
+})
+
+test('an Undo of a move says that the list has changed meanwhile', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Own Changes')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await addQuestions('Own Changes')
+  await open(page, `${job}/form`)
+  await button(page, 'Move down: First?').click()
+  await expect(button(page, 'Undo')).toBeVisible()
+  await expect(button(page, 'Move up: First?')).toBeEnabled()
+  // The Undo reaches the server after the deletion.
+  const held = Promise.withResolvers<void>()
+  await page.route(
+    '**/_serverFn/**',
+    async (route) => {
+      await held.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await button(page, 'Undo').click()
+  await button(page, 'Delete: Third?').click()
+  await button(page, 'Delete').click()
+  await expect(page.getByText('Question deleted.')).toBeVisible()
+  held.resolve()
+  await expect(
+    page.getByText(
+      'The list has changed meanwhile, so its order was not saved.',
+    ),
+  ).toBeVisible()
+  await expect(page.getByText('Someone else changed')).toHaveCount(0)
+})
+
+test('a saved template says so in view, and moves nobody who went on', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Seen Saves')
+  await addTemplates('Seen Saves', 'Later', 'Never')
+  const title = page.getByRole('heading', { name: 'Sent automatically' })
+  const saved = (name: string) =>
+    toasts(page).getByText(`${name} saved`, { exact: true })
+  for (const [width, height] of [
+    [1280, 720],
+    [375, 667],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await open(page, '/settings/templates')
+    await page.getByRole('link', { name: 'Edit Later' }).click()
+    await page.getByLabel('Subject').fill(`At ${width}`)
+    await button(page, 'Save template').click()
+    await expect(title).toBeVisible()
+    await expect(saved('Later')).toBeInViewport({ ratio: 1 })
+
+    await page.getByRole('link', { name: 'Add template' }).click()
+    await page.getByLabel('Template name').fill(`New ${width}`)
+    await page.getByLabel('Subject').fill('Hi')
+    await page.getByRole('textbox', { name: 'Message' }).fill('Hi')
+    await button(page, 'Save template').click()
+    await expect(title).toBeVisible()
+    await expect(saved(`New ${width}`)).toBeInViewport({ ratio: 1 })
+
+    await page.reload({ waitUntil: 'networkidle' })
+    await expect(title).toBeVisible()
+    await expect(page.getByText(/ saved/)).toHaveCount(0)
+  }
+
+  await page.getByRole('link', { name: 'Edit Never' }).click()
+  await page.getByLabel('Subject').fill('Changed')
+  const release = await holdSave(page)
+  await button(page, 'Save template').click()
+  await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
+  release()
+  await expect(saved('Never')).toBeVisible()
+  await expect(page).toHaveURL(/\/dashboard\/candidates$/)
+})
+
+test('the button on an empty Home stays within its card on a phone', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tight Cards')
+  const link = page.getByRole('link', { name: 'Choose someone to interview' })
+  for (const width of [375, 320, 1280]) {
+    await page.setViewportSize({ width, height: 667 })
+    await open(page, '/dashboard')
+    const { room, cut, sideways } = await link.evaluate((element) => {
+      const card = element.closest('section')!
+      return {
+        room:
+          card.getBoundingClientRect().right -
+          parseFloat(getComputedStyle(card).paddingRight) -
+          element.getBoundingClientRect().right,
+        cut: element.scrollWidth > element.clientWidth,
+        sideways: document.documentElement.scrollWidth > window.innerWidth,
+      }
+    })
+    expect(room, `at ${width}px`).toBeGreaterThanOrEqual(0)
+    expect({ cut, sideways }).toEqual({ cut: false, sideways: false })
   }
 })

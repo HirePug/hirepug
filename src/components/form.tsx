@@ -1,5 +1,5 @@
 import { useHydrated } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, SubmitEvent } from 'react'
 import type { z } from 'zod'
 import { errorMessage } from '#/components/problem-page.tsx'
@@ -344,5 +344,27 @@ export function SubmitButton({
   ...props
 }: ComponentProps<typeof Button> & { pending: boolean }) {
   const hydrated = useHydrated()
-  return <Button type="submit" disabled={pending || !hydrated} {...props} />
+  const button = useRef<HTMLButtonElement>(null)
+  const hadFocus = useRef(false)
+  // The browser takes the focus away from a disabled button, but only after this.
+  useLayoutEffect(() => {
+    if (pending) hadFocus.current = document.activeElement === button.current
+    // Nothing else has the focus: only the page or the dialog around it.
+    else if (
+      hadFocus.current &&
+      document.activeElement?.contains(button.current) &&
+      // In the widget, the website around it can have the focus by now.
+      (window.parent === window || document.hasFocus())
+    ) {
+      button.current?.focus({ preventScroll: true })
+    }
+  }, [pending])
+  return (
+    <Button
+      ref={button}
+      type="submit"
+      disabled={pending || !hydrated}
+      {...props}
+    />
+  )
 }
