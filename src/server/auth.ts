@@ -5,6 +5,7 @@ import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { organization } from 'better-auth/plugins'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
 import type { z } from 'zod'
+import { invitedJobSchema } from '#/lib/jobs.ts'
 import {
   createOrganizationSchema,
   termsMessage,
@@ -17,7 +18,11 @@ import {
 } from '#/server/db/audit.ts'
 import { isReadOnly } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
-import { removeMember } from '#/server/db/job-access.ts'
+import {
+  jobExists,
+  joinInvitedJob,
+  removeMember,
+} from '#/server/db/job-access.ts'
 import {
   hasUsableInvitation,
   organizationExists,
@@ -47,6 +52,25 @@ async function refuseIfReadOnly(orgId: string) {
   if (await isReadOnly(orgId)) {
     throw new APIError('FORBIDDEN', {
       message: 'This account is read-only until an owner chooses a plan.',
+    })
+  }
+}
+
+/** An invitation has a job of its company with a role on it, or neither. */
+async function checkInvitedJob(
+  orgId: string,
+  invitation: { role: string; jobId?: unknown; jobRole?: unknown },
+) {
+  if (invitation.jobId == null && invitation.jobRole == null) return
+  const { data } = invitedJobSchema.safeParse(invitation)
+  if (
+    !data ||
+    // Owners and admins have every right on every job.
+    invitation.role !== 'member' ||
+    !(await jobExists(orgId, data.jobId))
+  ) {
+    throw new APIError('BAD_REQUEST', {
+      message: 'This invitation needs a job of your company and a role on it.',
     })
   }
 }
@@ -234,6 +258,13 @@ function createAuth() {
           organization: {
             additionalFields: { website: { type: 'string', required: false } },
           },
+          // See `checkInvitedJob`.
+          invitation: {
+            additionalFields: {
+              jobId: { type: 'string', required: false },
+              jobRole: { type: 'string', required: false },
+            },
+          },
         },
         organizationHooks: {
           beforeCreateOrganization: async ({ organization: input }) =>
@@ -246,8 +277,21 @@ function createAuth() {
           },
           // A lapsed plan makes the team read-only too. Removing people stays
           // possible, like deleting data.
-          beforeCreateInvitation: async ({ organization: org }) =>
-            refuseIfReadOnly(org.id),
+          beforeCreateInvitation: async ({ invitation, organization: org }) => {
+            await refuseIfReadOnly(org.id)
+            await checkInvitedJob(org.id, invitation)
+          },
+          // The stored invitation, so nobody chooses the job when they accept.
+          afterAcceptInvitation: async ({
+            invitation,
+            user,
+            organization: org,
+          }) => {
+            const { data } = invitedJobSchema.safeParse(invitation)
+            if (data) {
+              await joinInvitedJob(org.id, user.id, data.jobId, data.jobRole)
+            }
+          },
           beforeUpdateMemberRole: async ({ organization: org }) =>
             refuseIfReadOnly(org.id),
           afterUpdateMemberRole: async ({

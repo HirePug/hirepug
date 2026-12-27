@@ -1,10 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { eq, ne } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { initialStages } from '#/lib/jobs.ts'
 import { getAuth } from '#/server/auth.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
+import { getHiringTeam } from '#/server/db/job-access.ts'
 import { createJob } from '#/server/db/jobs.ts'
 import {
   findMembership,
@@ -16,9 +17,11 @@ import {
 } from '#/server/db/organizations.ts'
 import {
   invitation,
+  job,
   jobMember,
   member,
   organization,
+  subscription,
   user,
 } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
@@ -501,6 +504,303 @@ describe('invitations', () => {
 
     await join(team, 'one-more', 'member')
     expect(await listMembers(team.orgId)).toHaveLength(107)
+  })
+})
+
+describe('invitations to a job', () => {
+  type Team = Awaited<ReturnType<typeof createTeam>>
+
+  const newJobIn = ({ orgId, owner }: Team) =>
+    createJob({ orgId, userId: owner.id, role: 'owner' }, newJob)
+
+  const inviteTo = (
+    { orgId, owner }: Team,
+    email: string,
+    onJob: { jobId?: string; jobRole?: string },
+    headers = owner.headers,
+    more: { role?: 'admin' | 'member' | 'owner'; resend?: boolean } = {},
+  ) =>
+    api().createInvitation({
+      body: { email, role: 'member', organizationId: orgId, ...onJob, ...more },
+      headers,
+    })
+
+  /** Whom the jobs have besides their leads. */
+  const added = () =>
+    getDb()
+      .select({
+        jobId: jobMember.jobId,
+        userId: jobMember.userId,
+        role: jobMember.role,
+      })
+      .from(jobMember)
+      .where(ne(jobMember.role, 'lead'))
+
+  const accept = (
+    { headers }: { headers: Headers },
+    invitationId: string,
+    more = {},
+  ) => api().acceptInvitation({ body: { invitationId, ...more }, headers })
+
+  it.each(['full_access', 'can_hire', 'can_review', 'can_create'] as const)(
+    'put someone on that job as %s, and on no other',
+    async (jobRole) => {
+      const team = await createTeam('org-a')
+      const admin = await join(team, 'boss', 'admin')
+      const jobId = await newJobIn(team)
+      await newJobIn(team)
+      // They have an account and a company already.
+      const { owner: ivy, orgId: elsewhere } = await createTeam('ivy')
+      const invite = await inviteTo(
+        team,
+        ivy.email,
+        { jobId, jobRole },
+        admin.headers,
+      )
+      expect(await getDb().select().from(invitation)).toContainEqual(
+        expect.objectContaining({ id: invite.id, jobId, jobRole }),
+      )
+      expect(await added()).toEqual([])
+
+      await accept(ivy, invite.id)
+      expect((await findMembership(ivy.id, team.orgId))?.role).toBe('member')
+      expect((await findMembership(ivy.id, elsewhere))?.role).toBe('owner')
+      expect(await added()).toEqual([{ jobId, userId: ivy.id, role: jobRole }])
+    },
+  )
+
+  it('are refused without a job of the company and a role on it', async () => {
+    const team = await createTeam('org-a')
+    const jobId = await newJobIn(team)
+    const theirs = await newJobIn(await createTeam('org-b'))
+    const jobRole = 'can_review'
+    for (const onJob of [
+      { jobId: theirs, jobRole },
+      { jobId: crypto.randomUUID(), jobRole },
+      { jobId: 'nonsense', jobRole },
+      { jobId: '', jobRole: '' },
+      { jobId, jobRole: 'lead' },
+      { jobId, jobRole: 'boss' },
+      { jobId },
+      { jobRole },
+    ]) {
+      await expect(
+        inviteTo(team, 'ivy@example.com', onJob),
+        JSON.stringify(onJob),
+      ).rejects.toMatchObject({ statusCode: 400 })
+    }
+    for (const role of ['admin', 'owner'] as const) {
+      await expect(
+        inviteTo(
+          team,
+          'ivy@example.com',
+          { jobId, jobRole },
+          team.owner.headers,
+          { role },
+        ),
+        role,
+      ).rejects.toMatchObject({ statusCode: 400 })
+    }
+    expect(await getDb().select().from(invitation)).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('cannot be sent by members, also not by who leads the job', async () => {
+    const team = await createTeam('org-a')
+    const person = await join(team, 'plain', 'member')
+    const jobId = await createJob(
+      { orgId: team.orgId, userId: person.id, role: 'member' },
+      newJob,
+    )
+    const onJob = { jobId, jobRole: 'can_review' }
+    sent.length = 0
+    for (const role of ['lead', 'full_access'] as const) {
+      await getDb().update(jobMember).set({ role })
+      await expect(
+        inviteTo(team, 'ivy@example.com', onJob, person.headers),
+        role,
+      ).rejects.toMatchObject({ statusCode: 403 })
+    }
+    expect(await listPendingInvitations(team.orgId, 'owner')).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('cannot be sent by a read-only account', async () => {
+    const team = await createTeam('org-a')
+    const jobId = await newJobIn(team)
+    await getDb()
+      .insert(subscription)
+      .values({
+        organizationId: team.orgId,
+        plan: 'starter',
+        trialEndsAt: new Date(0),
+      })
+    getEnv().BILLING_ENABLED = true
+    try {
+      await expect(
+        inviteTo(team, 'ivy@example.com', { jobId, jobRole: 'can_review' }),
+      ).rejects.toMatchObject({ statusCode: 403 })
+    } finally {
+      getEnv().BILLING_ENABLED = false
+    }
+    expect(await listPendingInvitations(team.orgId, 'owner')).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('are limited to ten a minute over HTTP', async () => {
+    const team = await createTeam('org-a')
+    const jobId = await newJobIn(team)
+    const statuses: number[] = []
+    for (let i = 0; i < 11; i++) {
+      const response = await getAuth().handler(
+        new Request(`${getEnv().APP_URL}/api/auth/organization/invite-member`, {
+          method: 'POST',
+          headers: {
+            cookie: team.owner.headers.get('cookie')!,
+            'Content-Type': 'application/json',
+            Origin: getEnv().APP_URL,
+            'X-Forwarded-For': '10.9.9.8',
+          },
+          body: JSON.stringify({
+            email: `ivy${i}@example.com`,
+            role: 'member',
+            organizationId: team.orgId,
+            jobId,
+            jobRole: 'can_review',
+          }),
+        }),
+      )
+      statuses.push(response.status)
+    }
+    expect(statuses).toEqual([...Array.from({ length: 10 }, () => 200), 429])
+    expect(await listPendingInvitations(team.orgId, 'owner')).toHaveLength(10)
+  })
+
+  it('give nothing when revoked, expired, used or for someone else', async () => {
+    const team = await createTeam('org-a')
+    const onJob = { jobId: await newJobIn(team), jobRole: 'can_review' }
+    const ivy = await signUp('ivy')
+    const wrong = await signUp('wrong')
+
+    const revoked = await inviteTo(team, ivy.email, onJob)
+    await expect(accept(wrong, revoked.id)).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    await api().cancelInvitation({
+      body: { invitationId: revoked.id },
+      headers: team.owner.headers,
+    })
+    const expired = await inviteTo(team, ivy.email, onJob)
+    await getDb()
+      .update(invitation)
+      .set({ expiresAt: new Date(0) })
+      .where(eq(invitation.id, expired.id))
+    for (const { id } of [revoked, expired]) {
+      await expect(accept(ivy, id)).rejects.toMatchObject({ statusCode: 400 })
+    }
+    expect(await findMembership(ivy.id)).toBeUndefined()
+    expect(await added()).toEqual([])
+
+    const used = await inviteTo(team, ivy.email, onJob)
+    await accept(ivy, used.id)
+    expect(await added()).toHaveLength(1)
+    await api().removeMember({
+      body: { memberIdOrEmail: ivy.email, organizationId: team.orgId },
+      headers: team.owner.headers,
+    })
+    await expect(accept(ivy, used.id)).rejects.toMatchObject({
+      statusCode: 400,
+    })
+    expect(await added()).toEqual([])
+  })
+
+  it('do not let someone choose the job or role when accepting', async () => {
+    const team = await createTeam('org-a')
+    const [jobId, otherId] = [await newJobIn(team), await newJobIn(team)]
+    const ivy = await signUp('ivy')
+    const max = await signUp('max')
+    const more = { jobId: otherId, jobRole: 'full_access', role: 'admin' }
+    const toJob = await inviteTo(team, ivy.email, {
+      jobId,
+      jobRole: 'can_review',
+    })
+    await accept(ivy, toJob.id, more)
+    // One without a job puts nobody on a job.
+    await accept(max, (await inviteTo(team, max.email, {})).id, more)
+    expect(await added()).toEqual([
+      { jobId, userId: ivy.id, role: 'can_review' },
+    ])
+    for (const { id } of [ivy, max]) {
+      expect((await findMembership(id))?.role).toBe('member')
+    }
+  })
+
+  it('keep the job when they are sent again', async () => {
+    const team = await createTeam('org-a')
+    const jobId = await newJobIn(team)
+    const ivy = await signUp('ivy')
+    const invite = await inviteTo(team, ivy.email, {
+      jobId,
+      jobRole: 'can_hire',
+    })
+    await inviteTo(team, ivy.email, {}, team.owner.headers, { resend: true })
+    await accept(ivy, invite.id)
+    expect(await added()).toEqual([{ jobId, userId: ivy.id, role: 'can_hire' }])
+  })
+
+  it('still work without the job when it was deleted', async () => {
+    const team = await createTeam('org-a')
+    const jobId = await newJobIn(team)
+    const ivy = await signUp('ivy')
+    const invite = await inviteTo(team, ivy.email, {
+      jobId,
+      jobRole: 'can_review',
+    })
+    await getDb().delete(job).where(eq(job.id, jobId))
+    await accept(ivy, invite.id)
+    expect((await findMembership(ivy.id))?.orgId).toBe(team.orgId)
+    expect(await added()).toEqual([])
+  })
+
+  it('are listed for owners and admins of the company only', async () => {
+    const team = await createTeam('org-a')
+    const other = await createTeam('org-b')
+    const person = await join(team, 'plain', 'member')
+    const jobId = await newJobIn(team)
+    await getDb().insert(jobMember).values({
+      organizationId: team.orgId,
+      jobId,
+      userId: person.id,
+      role: 'full_access',
+    })
+    const onOther = { jobId: await newJobIn(team), jobRole: 'can_hire' }
+    await inviteTo(team, 'max@example.com', onOther)
+    await inviteTo(team, 'zoe@example.com', {})
+    await inviteTo(team, 'ivy@example.com', { jobId, jobRole: 'can_review' })
+    const seenBy = async (role: string, userId = team.owner.id) =>
+      (await getHiringTeam({ orgId: team.orgId, userId, role }, jobId))
+        .invitations
+    for (const role of ['owner', 'admin']) {
+      expect(await seenBy(role)).toMatchObject([
+        { email: 'ivy@example.com', jobRole: 'can_review', expired: false },
+      ])
+    }
+    expect(await seenBy('member', person.id)).toEqual([])
+    await expect(
+      getHiringTeam(
+        { orgId: other.orgId, userId: other.owner.id, role: 'owner' },
+        jobId,
+      ),
+    ).rejects.toThrow('This job does not exist.')
+    // The endpoints of Better Auth hold them too.
+    const query = { organizationId: team.orgId }
+    await expect(
+      api().listInvitations({ query, headers: person.headers }),
+    ).rejects.toMatchObject({ statusCode: 403 })
+    expect(
+      (await api().getFullOrganization({ query, headers: person.headers }))
+        ?.invitations,
+    ).toEqual([])
   })
 })
 
