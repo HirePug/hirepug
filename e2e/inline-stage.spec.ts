@@ -434,6 +434,31 @@ test('offers each job its own stages, also with equal names', async ({
   await expect(inCook).toBeFocused()
   await inCook.click()
   await expect(current(options.nth(2))).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // The page counts people, the export applications.
+  const exports = page.getByRole('button', { name: /^Export/ })
+  const search = page.getByLabel('Search by name or email')
+  await expect(exports).toHaveText('Export CSV')
+  await search.fill('ann')
+  await expect(page.getByText('1 candidate matches')).toBeVisible()
+  await expect(exports).toHaveText('Export 2 applications as CSV')
+  await page.setViewportSize({ width: 375, height: 700 })
+  await exports.evaluate((button) => {
+    button.lastChild!.textContent = 'Export 1,290 applications as CSV'
+  })
+  await expect(exports).toBeInViewport({ ratio: 1 })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true)
+  await page.reload()
+  await page.getByLabel('Job', { exact: true }).selectOption('Baker')
+  await expect(exports).toHaveText('Export 1 application as CSV')
+  await search.fill('nobody')
+  await expect(page.getByText('No candidates match')).toBeVisible()
+  await expect(exports).toHaveText('Export CSV')
 })
 
 test('fits a phone, and has no accessibility problems axe can find', async ({

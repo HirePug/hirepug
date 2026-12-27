@@ -18,6 +18,7 @@ import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
+import { isRefusal } from '#/lib/jobs.ts'
 import { requireMember } from '#/lib/middleware.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import { readResume, saveApplication } from '#/server/applications.ts'
@@ -186,6 +187,17 @@ export type ApplicationChange = Parameters<
   typeof changeApplications
 >[0]['data']['change']
 
+const changedFirst = 'Someone else changed this application first.'
+
+/** Whether the server would refuse the same change again. */
+export const isFinalRefusal = (message: string) =>
+  isRefusal(message) ||
+  [
+    changedFirst,
+    'This stage does not exist. Reload the page.',
+    'You are not a member of an organization.',
+  ].includes(message)
+
 /** The same for one application. Fails when a teammate was faster. */
 export async function changeApplication(
   applicationId: string,
@@ -195,7 +207,7 @@ export async function changeApplication(
     data: { ids: [applicationId], change },
   })
   if (!changed) {
-    throw new Error('Someone else changed this application first.')
+    throw new Error(changedFirst)
   }
 }
 

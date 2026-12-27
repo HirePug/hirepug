@@ -125,7 +125,7 @@ function Candidates() {
             jobId={job || undefined}
             label={
               filtered && total > 0
-                ? `Export these ${total.toLocaleString('en-US')} as CSV`
+                ? `Export ${total.toLocaleString('en-US')} ${total === 1 ? 'application' : 'applications'} as CSV`
                 : 'Export CSV'
             }
           />

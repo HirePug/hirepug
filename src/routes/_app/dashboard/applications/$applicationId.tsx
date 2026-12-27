@@ -141,6 +141,8 @@ function Header({ application }: { application: ApplicationDetails }) {
   const rejectButton = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const open = status === 'active' || status === 'hired'
+  // Or the stage menu would open by itself when it comes back.
+  if (choosing && !(open && canWork)) setChoosing(false)
   const at = stages.findIndex((stage) => stage.id === stageId)
   const current = stages[at]
 

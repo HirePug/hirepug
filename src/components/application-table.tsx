@@ -639,19 +639,25 @@ function BulkActions({
             Move to…
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
+        <DropdownMenuContent
+          align="start"
+          collisionPadding={8}
+          className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+        >
           {stages.map((stage) => (
             <DropdownMenuItem
               key={stage.id}
-              onSelect={() =>
-                change(
+              onSelect={() => {
+                // They can have left the table while the menu was open.
+                if (ids.length === 0) return
+                void change(
                   ids,
                   { action: 'move', stageId: stage.id },
                   `moved to ${stage.name}`,
                 )
-              }
+              }}
             >
-              {stage.name}
+              <span className="min-w-0 wrap-anywhere">{stage.name}</span>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

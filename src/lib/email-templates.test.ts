@@ -93,6 +93,11 @@ describe('findMentions', () => {
     ["'@Bob' [@Bo]", ['Bob Ray', 'Bo']],
     ['“@Bob” ‘@Bo’', ['Bob Ray', 'Bo']],
     ['Hello\n@Bob', ['Bob Ray']],
+    ['@Bob,@Bo', ['Bob Ray', 'Bo']],
+    ['@Bob;@Bo', ['Bob Ray', 'Bo']],
+    ['@Ann Lee,@Bob', ['Ann Lee', 'Bob Ray']],
+    ['@Bob,@team', ['Ann Lee', 'Ann Smith', 'Bob Ray']],
+    ['@Bob;@everyone', team.map(({ name }) => name)],
   ])('%s', (note, names) => {
     expect(findMentions(note, team).map((person) => person.name)).toEqual(names)
   })
