@@ -109,6 +109,7 @@ function PrivacySettings() {
   // Never without knowing who would be deleted.
   const ready = dirty && !bad && (days === null || due !== undefined)
   const status = useRef<HTMLParagraphElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
 
   const put = (changes: Partial<typeof form>) => {
     setForm({ ...form, ...changes })
@@ -251,6 +252,7 @@ function PrivacySettings() {
           </div>
         </div>
         <SaveBar
+          saveRef={saveButton}
           ready={ready}
           dirty={dirty}
           pending={pending}
@@ -300,7 +302,15 @@ function PrivacySettings() {
         </div>
       </Section>
       <AlertDialog open={asking} onOpenChange={setAsking}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // By default the focus goes to a trigger, which it does not have.
+            event.preventDefault()
+            if (document.activeElement === document.body) {
+              saveButton.current?.focus({ preventScroll: true })
+            }
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete {people(tonight)} tonight?

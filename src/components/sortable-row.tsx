@@ -78,6 +78,11 @@ export const movedButton = (id: string, by: 1 | -1) =>
     (at) => `${rowOf(id)} [data-move] button:nth-of-type(${at}):enabled`,
   )
 
+/** After Undo: whether the person did not go on to something else than its
+ * button, which goes away. */
+export const stillAtUndo = () =>
+  document.activeElement?.matches('body, [role=status] button')
+
 /** The query announces new data in a timeout, so wait until the page has it. */
 export const dataShown = () => new Promise((resolve) => setTimeout(resolve))
 
@@ -254,6 +259,11 @@ type Note = {
   undoFailed?: boolean
 }
 
+/** What the server says when an Undo can never work, because the list is not the
+ * one that it was for. */
+const listChanged =
+  /^(The list has changed meanwhile|Someone else changed (this list|these stages))/
+
 /**
  * Runs changes to a list that save at once. What happened shows in a
  * note, with a way to undo it when that is possible. `queryKey` is the list's.
@@ -318,8 +328,9 @@ export function useListChanges(queryKey: string[]) {
     canUndo: state !== 'saving',
     say: (text?: string) => setNote(text ? { text } : undefined),
     run,
-    /** Returns whether it worked. If not, the note keeps its button. */
-    undo: async () => {
+    /** Returns whether it worked, or was refused because the list has changed.
+     * Otherwise the note keeps its button. */
+    undo: async (): Promise<false | 'done' | 'refused'> => {
       if (state === 'saving' || !note?.undo) return false
       const { undo } = note
       const mine = begin()
@@ -327,26 +338,31 @@ export function useListChanges(queryKey: string[]) {
         await undo()
       } catch (error) {
         const text = errorMessage(error)
-        // Before the list, which can take long without a connection.
-        if (last.current === mine) {
-          setNote({ text, undo, undoFailed: true })
-          setState('undo failed')
-        } else {
+        const refused = listChanged.test(text)
+        // This message is about what the list shows.
+        let gone = refused && (await reload())
+        if (last.current !== mine) {
           // The note is for the newer change.
           toast.error(text)
+        } else if (refused) {
+          setNote({ text })
+        } else {
+          setNote({ text, undo, undoFailed: true })
+          setState('undo failed')
         }
-        const gone = await reload()
+        // After the message, because it can take long without a connection.
+        if (!refused) gone = await reload()
         end()
         // They may have tried again, or changed something else.
         if (last.current !== mine) return false
         if (gone || text === roleRefused) toast.error(text)
-        return false
+        return refused && 'refused'
       }
       await reload()
       end()
       // Not the note of a newer change.
       setNote((now) => (now === note ? undefined : now))
-      return true
+      return 'done'
     },
   }
 }

@@ -688,6 +688,43 @@ test('Undo finds the old place in a list that a teammate changed', async ({
   }
 })
 
+test('an Undo refused because the list has changed loses its button', async ({
+  page,
+  context,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Changed Lists')
+  const other = await context.newPage()
+  await openReasons(other)
+  await openReasons(page)
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const control = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+
+  await control('Move Missing skills down').click()
+  await expect(note(page)).toContainText('Missing skills moved to place 3')
+  await addReason(other, 'No work permit')
+  await expect(note(other)).toContainText('No work permit added.')
+  await undo.click()
+  await expect(note(page)).toHaveText(
+    'Someone else changed this list. Try again.',
+  )
+  await expect(undo).toHaveCount(0)
+  await expect(active(page)).toContainText(['No work permit'])
+  await expect(control('Rename Missing skills')).toBeFocused()
+
+  // The reason itself is gone.
+  await control('Move Missing skills up').click()
+  await expect(note(page)).toContainText('Missing skills moved to place 2')
+  await other.getByRole('button', { name: 'Delete Missing skills' }).click()
+  await expect(note(other)).toContainText('Missing skills deleted.')
+  await undo.click()
+  await expect(note(page)).toHaveText(
+    'Someone else changed this list. Try again.',
+  )
+  await expect(undo).toHaveCount(0)
+  await expect(control('Add reason')).toBeFocused()
+})
+
 test('a search typed during a save stays', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Slow Search')
   await openReasons(page)
