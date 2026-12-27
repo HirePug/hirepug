@@ -152,6 +152,7 @@ export async function getRights(
   return {
     editPost: has('editPost'),
     manageJob: has('manageJob'),
+    chooseLead: has('chooseLead'),
     seeCandidates: has('seeCandidates'),
     workWithCandidates: has('workWithCandidates'),
     seePrivateNotes: has('seePrivateNotes'),
@@ -289,7 +290,10 @@ export const listHiringTeam = (viewer: Viewer, jobId: string) =>
 /** The hiring team with what is needed to change it. */
 export async function getHiringTeam(viewer: Viewer, jobId: string) {
   const db = getDb()
-  const { manageJob: canChange } = await getRights(viewer, jobId)
+  const { manageJob: canChange, chooseLead: canChooseLead } = await getRights(
+    viewer,
+    jobId,
+  )
   const [team, planned, others, invitations] = await Promise.all([
     listHiringTeam(viewer, jobId),
     canChange
@@ -336,6 +340,7 @@ export async function getHiringTeam(viewer: Viewer, jobId: string) {
   ])
   return {
     canChange,
+    canChooseLead,
     team: team.map((person) => ({
       ...person,
       /** Null for who cannot change the team. */
@@ -371,16 +376,17 @@ const lockTeams = (tx: Tx, orgId: string) =>
 function changeTeam(
   viewer: Viewer,
   jobId: string,
-  change: (tx: Tx) => Promise<void>,
+  change: (tx: Tx, rights: Record<JobRight, boolean>) => Promise<void>,
 ) {
   return getDb().transaction(async (tx) => {
     await lockTeams(tx, viewer.orgId)
-    if (!(await getRights(viewer, jobId, tx)).manageJob) {
+    const rights = await getRights(viewer, jobId, tx)
+    if (!rights.manageJob) {
       throw new Error(
         'Only the job lead, people with full access, owners and admins can change the hiring team.',
       )
     }
-    await change(tx)
+    await change(tx, rights)
   })
 }
 
@@ -459,8 +465,13 @@ export const changeTeamRole = (
   userId: string,
   role: JobRole,
 ) =>
-  changeTeam(viewer, jobId, async (tx) => {
+  changeTeam(viewer, jobId, async (tx, { chooseLead }) => {
     if (role === 'lead') {
+      if (!chooseLead) {
+        throw new Error(
+          'Only the job lead, owners and admins can choose a new lead.',
+        )
+      }
       await tx
         .update(jobMember)
         .set({ role: 'full_access' })

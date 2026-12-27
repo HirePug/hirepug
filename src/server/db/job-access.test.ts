@@ -628,6 +628,16 @@ describe('private notes', () => {
     ])
   })
 
+  it('cannot be reached by making yourself the lead', async () => {
+    await write('Asks too much')
+    await expect(changeTeamRole(eve, jobB, eve.userId, 'lead')).rejects.toThrow(
+      'can choose a new lead',
+    )
+    expect(
+      JSON.stringify(await applications.findApplication(eve, inB)),
+    ).not.toContain('Asks too much')
+  })
+
   it('are changed and deleted by their author only', async () => {
     const hidden = await write('Asks too much')
     const before = await snapshot()
@@ -1106,6 +1116,7 @@ describe('what a role allows on a job', () => {
       [
         'editPost',
         'manageJob',
+        'chooseLead',
         'seeCandidates',
         'workWithCandidates',
         'seePrivateNotes',
@@ -1585,6 +1596,7 @@ describe('the lead of a job', () => {
 describe('the hiring team', () => {
   const onlySome =
     'Only the job lead, people with full access, owners and admins can change the hiring team.'
+  const onlyLead = 'Only the job lead, owners and admins can choose a new lead.'
   const needsLead = 'Every job needs a lead. Choose another lead first.'
   it('is changed by owners, admins, the lead and people with full access', async () => {
     const eve = await join('Eve', 'member')
@@ -1595,18 +1607,74 @@ describe('the hiring team', () => {
         canChange: true,
       })
       await addToTeam(viewer, jobB, eve.userId, 'can_review')
-      await changeTeamRole(viewer, jobB, eve.userId, 'can_hire')
-      expect(await teamOf(jobB)).toMatchObject({ Eve: 'can_hire' })
-      await changeTeamRole(viewer, jobB, eve.userId, 'lead')
-      expect(await teamOf(jobB)).toEqual({
-        Eve: 'lead',
-        Dan: 'full_access',
-        Cem: 'full_access',
-      })
-      await changeTeamRole(viewer, jobB, dan.userId, 'lead')
+      for (const role of [
+        'full_access',
+        'can_hire',
+        'can_create',
+        'can_review',
+      ] as const) {
+        await changeTeamRole(viewer, jobB, eve.userId, role)
+        expect(await teamOf(jobB)).toMatchObject({ Eve: role })
+      }
       await removeFromTeam(viewer, jobB, eve.userId)
       expect(await teamOf(jobB)).toEqual({ Dan: 'lead', Cem: 'full_access' })
     }
+    // Also their own place on it.
+    await changeTeamRole(cem, jobB, cem.userId, 'can_hire')
+    expect(await teamOf(jobB)).toEqual({ Dan: 'lead', Cem: 'can_hire' })
+    await setRole(jobB, cem, 'full_access')
+    await removeFromTeam(cem, jobB, cem.userId)
+    expect(await teamOf(jobB)).toEqual({ Dan: 'lead' })
+  })
+
+  it('gets no new lead from someone with full access', async () => {
+    await putOn(jobB, cem, 'full_access')
+    await putOn(jobB, bea, 'can_hire')
+    expect(await getHiringTeam(cem, jobB)).toMatchObject({
+      canChange: true,
+      canChooseLead: false,
+    })
+    const before = await snapshot()
+    // Themselves, someone else and who leads it already.
+    for (const { userId } of [cem, bea, dan]) {
+      await expect(changeTeamRole(cem, jobB, userId, 'lead')).rejects.toThrow(
+        onlyLead,
+      )
+    }
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it.each([undefined, 'full_access', 'can_review'] as const)(
+    'gets a new lead from owners and admins with the role %s',
+    async (role) => {
+      await putOn(jobB, cem, 'can_hire')
+      for (const viewer of [ada, bea]) {
+        if (role) await putOn(jobB, viewer, role)
+        expect(await getHiringTeam(viewer, jobB)).toMatchObject({
+          canChooseLead: true,
+        })
+        const others = await teamOf(jobB)
+        await changeTeamRole(viewer, jobB, cem.userId, 'lead')
+        expect(await teamOf(jobB)).toEqual({
+          ...others,
+          Cem: 'lead',
+          Dan: 'full_access',
+        })
+        await changeTeamRole(viewer, jobB, dan.userId, 'lead')
+      }
+    },
+  )
+
+  it('gets a new lead from its lead, who cannot take it back', async () => {
+    await putOn(jobB, cem, 'can_hire')
+    expect(await getHiringTeam(dan, jobB)).toMatchObject({
+      canChooseLead: true,
+    })
+    await changeTeamRole(dan, jobB, cem.userId, 'lead')
+    await expect(changeTeamRole(dan, jobB, dan.userId, 'lead')).rejects.toThrow(
+      onlyLead,
+    )
+    expect(await teamOf(jobB)).toEqual({ Cem: 'lead', Dan: 'full_access' })
   })
 
   /** Every way to change the team of a job where Cem is and Dan is not. */
@@ -1624,6 +1692,7 @@ describe('the hiring team', () => {
       const before = await snapshot()
       expect(await getHiringTeam(cem, jobA)).toMatchObject({
         canChange: false,
+        canChooseLead: false,
         team: [
           { name: 'Ada', role: 'lead', companyRole: 'owner' },
           { name: 'Cem', role, companyRole: 'member' },

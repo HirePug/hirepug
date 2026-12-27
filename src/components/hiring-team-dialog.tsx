@@ -133,6 +133,7 @@ function Team({
     invitations,
     viewerId,
     canChange,
+    canChooseLead,
     canInvite,
     orgId,
     emailIsSetUp,
@@ -310,11 +311,13 @@ function Team({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {Object.entries(jobRoles).map(([role, label]) => (
-                          <SelectItem key={role} value={role}>
-                            {label}
-                          </SelectItem>
-                        ))}
+                        {Object.entries(jobRoles)
+                          .filter(([role]) => canChooseLead || role !== 'lead')
+                          .map(([role, label]) => (
+                            <SelectItem key={role} value={role}>
+                              {label}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                     <ConfirmButton
@@ -374,8 +377,9 @@ function Team({
           ))}
         </dl>
         <p>
-          Every job needs a lead.
-          {canChange && ' To change it, choose Job lead for someone else.'}
+          Every job needs a lead. Only the lead, owners and admins can choose
+          another one.
+          {canChooseLead && ' To do so, choose Job lead for someone else.'}
         </p>
       </div>
     </div>
@@ -386,7 +390,7 @@ const roleTexts = [
   ['Job lead', 'can do everything on this job, and reads private notes.'],
   [
     'Full access',
-    'can do everything on this job, except read the private notes of others.',
+    'can do everything on this job, except choose the job lead and read the private notes of others.',
   ],
   ['Can hire', 'works with the candidates, but cannot change the job.'],
   ['Can review', 'sees the candidates, and adds notes and evaluations.'],
