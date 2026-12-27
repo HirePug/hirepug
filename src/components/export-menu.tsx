@@ -50,15 +50,7 @@ export function ExportMenu({
           <span className="min-w-0">{label}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        // While it fades out, its items would still download. Enter is a click too.
-        onClickCapture={(event) => {
-          if (open) return
-          event.preventDefault()
-          event.stopPropagation()
-        }}
-      >
+      <DropdownMenuContent align="end">
         <DropdownMenuItem asChild>
           <ExportLink path="applications" filters={filters}>
             Applications

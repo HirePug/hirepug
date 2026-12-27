@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { NextIcon, VideoIcon } from '#/components/icons.tsx'
 import { isLink } from '#/components/page.tsx'
+import { stageMenuId } from '#/components/stage-change.tsx'
 import type {
   BoardCard,
   Stage,
@@ -31,6 +32,7 @@ export function PipelineBoard({
   canEdit,
   canMove,
   onChange,
+  focusMenu,
 }: {
   stages: Stage[]
   /** In the order to show them. */
@@ -40,6 +42,7 @@ export function PipelineBoard({
   /** Whether they may move and reject people. */
   canMove: boolean
   onChange: (change: StageChange) => void
+  focusMenu: (menu: HTMLElement) => void
 }) {
   const [dragged, setDragged] = useState<BoardCard>()
   // The card moved with the menu. It keeps the focus in its new column.
@@ -86,6 +89,7 @@ export function PipelineBoard({
                 targets={targets.filter((other) => other.id !== stage.id)}
                 next={targets[index + 1]?.id}
                 focused={focused}
+                focusMenu={focusMenu}
                 onDrag={setDragged}
                 onChange={(to) => {
                   focused.current = card.id
@@ -212,6 +216,7 @@ function CardItem({
   targets,
   next,
   focused,
+  focusMenu,
   onDrag,
   onChange,
 }: {
@@ -223,6 +228,7 @@ function CardItem({
   /** The stage after this card's one. */
   next?: string
   focused: RefObject<string | undefined>
+  focusMenu: (menu: HTMLElement) => void
   onDrag: (card: BoardCard | undefined) => void
   onChange: (to: Target) => void
 }) {
@@ -230,7 +236,7 @@ function CardItem({
   useEffect(() => {
     if (focused.current !== card.id) return
     focused.current = undefined
-    menu.current?.focus()
+    if (menu.current) focusMenu(menu.current)
   }, [card.id, focused])
 
   return (
@@ -278,6 +284,7 @@ function CardItem({
           <DropdownMenuTrigger asChild>
             <Button
               ref={menu}
+              id={stageMenuId(card.id)}
               variant="ghost"
               size="icon"
               className="text-link hover:bg-tint-strong"
@@ -289,6 +296,8 @@ function CardItem({
           <DropdownMenuContent
             align="end"
             collisionPadding={8}
+            // The button's own id replaces the one the menu would look for.
+            aria-labelledby={stageMenuId(card.id)}
             className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
           >
             <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">

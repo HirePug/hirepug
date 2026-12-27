@@ -204,6 +204,121 @@ test('a menu opens again while it is still fading out', async ({ page }) => {
   await expect(menu(page)).toHaveAttribute('data-state', 'open')
 })
 
+test('a menu that fades out does nothing any more', async ({ page }) => {
+  // So that the menu opens downwards, over the other cards.
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  await signUpWithCompany(page, 'Olga Owner', 'Faded Menus')
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Rosa Rye', 'Bea Barley', 'Cas Corn', 'Dee Durum'],
+  })
+  let sent = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent++
+  })
+  const downloads: string[] = []
+  page.on('download', (file) => downloads.push(file.url()))
+  const items = page.getByRole('menuitem')
+  const state = (value: string) =>
+    expect(menu(page)).toHaveAttribute('data-state', value)
+  /** Clicks on the menu itself, where something else can be behind it. */
+  const clickOnMenu = async (target: Locator) => {
+    const { x, y, width, height } = (await target.boundingBox())!
+    const at = [x + width / 2, y + height / 2] as const
+    expect(
+      await page.evaluate(
+        ([left, top]) =>
+          document.elementFromPoint(left, top)?.closest('[role=menu]') !== null,
+        at,
+      ),
+    ).toBe(true)
+    await page.mouse.click(...at)
+  }
+  /** Neither a click nor a key on an item does anything. */
+  const isDead = async (item: Locator) => {
+    await state('closed')
+    await clickOnMenu(item)
+    await item.focus()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
+    await state('closed')
+  }
+  const slow = () =>
+    page.addStyleTag({
+      content: '[role=menu][data-state=closed] { animation-duration: 60s }',
+    })
+
+  await slow()
+  const rosa = cardMenu(page, 'Rosa Rye')
+  for (const close of ['key', 'click']) {
+    if (close === 'key') await open(page, rosa)
+    else await rosa.click()
+    await state('open')
+    // Until it has stopped moving.
+    await items.first().click({ trial: true })
+    if (close === 'key') await page.keyboard.press('Escape')
+    else await clickAt(page, page.getByRole('heading', { name: 'Offer' }))
+    await isDead(items.filter({ hasText: 'Offer' }))
+    // What is behind it.
+    await clickOnMenu(cardMenu(page, 'Bea Barley'))
+    await clickOnMenu(page.getByRole('link', { name: 'Cas Corn' }))
+    await state('closed')
+  }
+  await page.waitForLoadState('networkidle')
+  expect(new URL(page.url()).pathname).toBe(board)
+  expect(sent).toBe(0)
+
+  // A finger that is lifted when the menu is gone.
+  const link = (await page
+    .getByRole('link', { name: 'Cas Corn' })
+    .boundingBox())!
+  const finger = await page.context().newCDPSession(page)
+  await finger.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: link.x + 20, y: link.y + 8 }],
+  })
+  await page.addStyleTag({
+    content:
+      '[role=menu][data-state=closed] { animation-duration: 0s !important }',
+  })
+  await expect(menu(page)).toHaveCount(0)
+  await finger.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  })
+  await page.waitForLoadState('networkidle')
+  expect(new URL(page.url()).pathname).toBe(board)
+
+  // The first choice is the only one.
+  await page.goto(`${board}?view=table`)
+  await slow()
+  const stage = page.getByRole('button', { name: 'stage of Rosa Rye' })
+  await open(page, stage)
+  await items.filter({ hasText: 'Interview' }).click()
+  await isDead(items.filter({ hasText: 'Offer' }))
+  await expect(page.getByText('Rosa Rye moved to Interview')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  await expect(stage).toHaveText('Interview')
+  expect(sent).toBe(1)
+  // A click beside it works at once.
+  await button(page, 'Board').click()
+  await expect(page).not.toHaveURL(/view=table/)
+
+  // Links.
+  await page.goto('/dashboard/candidates')
+  await slow()
+  await open(page, page.getByRole('button', { name: /account menu$/ }))
+  await page.keyboard.press('Escape')
+  await isDead(items.filter({ hasText: 'Email notifications' }))
+  await page.reload()
+  await slow()
+  await open(page, button(page, 'Export CSV'))
+  await page.keyboard.press('Escape')
+  await isDead(items.first())
+  await page.waitForLoadState('networkidle')
+  await expect(page).toHaveURL('/dashboard/candidates')
+  expect(downloads).toEqual([])
+})
+
 test('a click beside a list in a dialog or a form only closes the list', async ({
   page,
 }) => {
@@ -351,6 +466,9 @@ test('the menu of a card shows long names in full', async ({ page }) => {
     await page.setViewportSize({ width, height: 700 })
     await page.goto(board)
     await open(page, cardMenu(page, 'Rosa Rye'))
+    await expect(menu(page)).toHaveAccessibleName(
+      'Move Rosa Rye to another stage',
+    )
     await expect(items.filter({ hasText: word })).toHaveText(`${word}Next`)
     await expect(items.filter({ hasText: words })).toBeInViewport({ ratio: 1 })
     expect(
@@ -367,6 +485,16 @@ test('the menu of a card shows long names in full', async ({ page }) => {
         }
       }),
     ).toEqual({ inside: true, cutOff: [], sideways: false })
+    // Space around a name of several lines, and none added to the others.
+    for (const name of [word, words]) {
+      const item = items.filter({ hasText: name })
+      const text = (await item.getByText(name).boundingBox())!
+      expect(text.height).toBeGreaterThan(30)
+      expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(
+        text.height + 10,
+      )
+    }
+    expect((await items.last().boundingBox())!.height).toBe(44)
     // "Next" stays on one line.
     const next = (await menu(page)
       .getByText('Next', { exact: true })

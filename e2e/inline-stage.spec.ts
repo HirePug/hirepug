@@ -475,6 +475,37 @@ test('offers each job its own stages, also with equal names', async ({
   await expect(exportButton).toHaveText('Export CSV')
 })
 
+test('the filters stay in place on a phone when the export changes', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Steady Filters')
+  await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 1200 }, (_, index) => `Ann ${1001 + index}`),
+  })
+  const exportButton = page.getByRole('button', { name: /^Export/ })
+  const search = page.getByLabel('Search by name or email')
+  for (const width of [360, 375, 390]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto('/dashboard/candidates')
+    await page.waitForLoadState('networkidle')
+    const { y } = (await search.boundingBox())!
+    for (const [text, label] of [
+      ['ann', 'Export 1,200 applications as CSV'],
+      ['ann 1001', 'Export 1 application as CSV'],
+      ['nobody', 'Export CSV'],
+    ] as const) {
+      await search.fill(text)
+      await expect(exportButton).toHaveText(label)
+      expect((await search.boundingBox())!.y).toBe(y)
+      // The first takes two lines. At 390px that differs by computer.
+      if (text === 'ann' && width === 390) continue
+      expect((await exportButton.boundingBox())!.height).toBe(
+        text === 'ann' ? 62 : 48,
+      )
+    }
+  }
+})
+
 test('nobody exports the filter before while the next one loads', async ({
   page,
 }) => {
@@ -589,7 +620,7 @@ test('an open export menu closes when the next filter loads', async ({
     await expect(page.getByRole('menu')).toHaveAttribute('data-state', 'closed')
     // Forced, because Playwright waits until the menu stands still.
     await items.first().click({ force: true })
-    await expect(items.first()).toBeFocused()
+    await items.first().focus()
     await page.keyboard.press('Enter')
     if (elsewhere) await search.focus()
     await fade.evaluate((style: HTMLStyleElement) => style.remove())

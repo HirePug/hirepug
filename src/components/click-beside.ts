@@ -33,7 +33,7 @@ export function useClickBeside({
 }
 
 /** Takes what follows when a pointer is pressed, up to the click. */
-function takeRestOfClick() {
+export function takeRestOfClick() {
   const rest = new AbortController()
   const options = { capture: true, signal: rest.signal }
   const take = (event: Event) => {
