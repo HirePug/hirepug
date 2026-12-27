@@ -65,6 +65,17 @@ const thankYou = 'Thank you. Your plan is active.'
 const waitingLine =
   'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'
 
+const lateLine =
+  'Your payment has not arrived yet. If you completed the checkout, email mohit@hirepug.com before you choose a plan again.'
+
+const barLink = (page: Page) =>
+  page.getByRole('link', { name: 'Choose a plan' })
+const readOnlyUntil = (page: Page, what: string) =>
+  page.getByText(
+    `This account is read-only until ${what}. You can still see, export and delete everything.`,
+    { exact: true },
+  )
+
 const choosePlanButtons = (page: Page) =>
   page.getByRole('button', { name: /^Choose / })
 
@@ -176,16 +187,16 @@ test.describe('with billing on', () => {
     // Prices can be compared.
     await chooseHowToPay(page, 'Yearly')
 
-    // Neither link to this page ends the wait.
+    // The link to this page does not end the wait.
     const region = await planMessage(page).elementHandle()
-    for (const name of ['Choose a plan', 'Billing']) {
-      await page.getByRole('link', { name, exact: true }).click()
-      await page.waitForResponse((response) =>
-        response.url().includes('/_serverFn/'),
-      )
-      await expect(page).toHaveURL(/\/settings\/billing\?checkout=done$/)
-      await expectWaiting(page)
-    }
+    await page.getByRole('link', { name: 'Billing', exact: true }).click()
+    await page.waitForResponse((response) =>
+      response.url().includes('/_serverFn/'),
+    )
+    await expect(page).toHaveURL(/\/settings\/billing\?checkout=done$/)
+    await expectWaiting(page)
+    await expect(page.getByText('14 days left in your trial.')).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
 
     await payElsewhere(page)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
@@ -233,8 +244,16 @@ test.describe('with billing on', () => {
       ['ending-co'],
     )
     const asks = page.getByText('Choose a plan to make changes')
-    await page.goto('/settings/billing?checkout=done')
+    // From the first paint: this is what the server sends.
+    const sent = await page.goto('/settings/billing?checkout=done')
+    expect(await sent!.text()).not.toMatch(
+      /until a plan is chosen|Choose a plan/,
+    )
     await expectWaiting(page)
+    await expect(readOnlyUntil(page, 'a payment arrives')).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
+    await expectNoSidewaysScroll(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
     await expect(
       page.getByText('Read-only. Nothing has been deleted.'),
     ).toBeVisible()
@@ -251,10 +270,39 @@ test.describe('with billing on', () => {
       ['ending-co'],
     )
     await expect(asks).toBeVisible()
+    await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
+    await expect(barLink(page)).toBeVisible()
     await expect(planMessage(page)).toBeEmpty()
     await expect(
       page.getByRole('button', { name: 'Choose Growth' }),
     ).toBeEnabled()
+
+    // A later visit after a checkout waits again, and no other page does.
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    // The address changes before the page does.
+    await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+      'Settings',
+    )
+    await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
+    await page.goBack()
+    await expect(readOnlyUntil(page, 'a payment arrives')).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
+    await page.goto('/settings/billing')
+    await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
+    await expect(barLink(page)).toBeVisible()
+
+    // Someone who cannot pay is not waiting either.
+    await queryDatabase(
+      'billing',
+      `update member set role = 'admin' where organization_id = ${organizationOf}`,
+      ['ending-co'],
+    )
+    for (const path of ['/dashboard', '/settings/billing?checkout=done']) {
+      await page.goto(path)
+      await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
+      await expect(page.getByText('Ask an owner to choose one.')).toBeVisible()
+      await expect(barLink(page)).toHaveCount(0)
+    }
   })
 
   test('two minutes without a payment, and plans can be chosen again', async ({
@@ -268,9 +316,26 @@ test.describe('with billing on', () => {
     await chooseHowToPay(page, 'Yearly')
     await page.clock.runFor(90_000)
     await expectWaiting(page)
+    const region = await planMessage(page).elementHandle()
     await page.clock.runFor(30_000)
     await expect(growth).toBeEnabled()
-    await expect(planMessage(page)).toHaveText(waitingLine)
+    await expect(planMessage(page)).toHaveText(lateLine)
+    // Screen readers only announce what changes in an element they know.
+    expect(await region.evaluate((element) => element.textContent)).toBe(
+      lateLine,
+    )
+    const trial = page.getByText('14 days left in your trial.')
+    await expect(trial).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
+    const email = planMessage(page).getByRole('link', {
+      name: 'mohit@hirepug.com',
+    })
+    await expect(email).toHaveAttribute('href', 'mailto:mohit@hirepug.com')
+    await howToPay(page, 'Monthly').focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(email).toBeFocused()
+    await expectNoSidewaysScroll(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
     // Choosing starts a checkout, and the browser stays on this page.
     await page.route('**/api/billing/fake-checkout*', (route) =>
       route.fulfill({ status: 204 }),
@@ -284,6 +349,7 @@ test.describe('with billing on', () => {
     await page.clock.runFor(4000)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(planMessage(page)).toHaveText(thankYou)
+    await expect(trial).toHaveCount(0)
   })
 
   test('Back from the checkout without paying, a plan can be chosen', async ({
@@ -326,7 +392,7 @@ test.describe('with billing on', () => {
     await expectWaiting(page)
     await page.goto('/dashboard')
     await page.goBack()
-    await expect(planMessage(page)).toHaveText(waitingLine)
+    await expect(planMessage(page)).toHaveText(lateLine)
     await expect(growth).toBeEnabled()
   })
 
@@ -371,10 +437,9 @@ test.describe('with billing on', () => {
        where organization_id = ${organizationOf}`,
       ['late-co'],
     )
-    const readOnly = page.getByText(
-      'This account is read-only until a plan is chosen.',
-    )
-    await expect(readOnly).toBeVisible()
+    const readOnly = page.getByText('This account is read-only until')
+    await expect(readOnlyUntil(page, 'a payment arrives')).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
 
     await payElsewhere(page)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
@@ -404,6 +469,7 @@ test.describe('with billing on', () => {
     // The first try and three more.
     await expect.poll(() => refused, { timeout: 15_000 }).toBe(4)
     await expect(page.getByText('14 days left in your trial.')).toBeVisible()
+    await expect(barLink(page)).toHaveCount(0)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
     expect(errors).toEqual([])

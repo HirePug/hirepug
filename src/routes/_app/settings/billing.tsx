@@ -19,8 +19,8 @@ export const Route = createFileRoute('/_app/settings/billing')({
   // After the provider's checkout.
   validateSearch: (search: Record<string, unknown>): { checkout?: 'done' } =>
     search.checkout === 'done' ? { checkout: 'done' } : {},
-  // A link to this page, such as the one in the bar at the top, does not end
-  // the wait for a payment.
+  // A link to this page, such as the one in the settings menu, does not end the
+  // wait for a payment.
   search: { middlewares: [retainSearchParams(['checkout'])] },
   // 404 when billing is off, 403 for anyone but owners.
   loader: ({ context }) =>
@@ -43,6 +43,13 @@ const paid = (interval: Interval) =>
 
 const jobs = (n: number | null) =>
   n === null ? 'Unlimited open jobs' : `${n} open ${n === 1 ? 'job' : 'jobs'}`
+
+const link = 'font-semibold text-link underline underline-offset-2'
+const email = (
+  <a href="mailto:mohit@hirepug.com" className={link}>
+    mohit@hirepug.com
+  </a>
+)
 
 /**
  * How long to look for a payment that another plan hides, and to keep owners
@@ -161,8 +168,14 @@ function Billing() {
         <div role="status" className="grid gap-3 empty:-mb-5">
           {waiting && (
             <p className="font-semibold">
-              Thank you. Your plan appears here as soon as the payment is
-              confirmed. You do not need to choose a plan again.
+              {mayPayAgain ? (
+                <>
+                  Your payment has not arrived yet. If you completed the
+                  checkout, email {email} before you choose a plan again.
+                </>
+              ) : (
+                'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'
+              )}
             </p>
           )}
           {checkout && data.status === 'active' && (
@@ -273,13 +286,7 @@ function ReplacedPlan({
   canceledAt: string | null
   currentRuns: boolean
 }) {
-  const link = 'font-semibold text-link underline underline-offset-2'
   const keepsRunning = currentRuns && 'Your current plan keeps running. '
-  const email = (
-    <a href="mailto:mohit@hirepug.com" className={link}>
-      mohit@hirepug.com
-    </a>
-  )
   return (
     <p className="rounded-2xl bg-tint px-4 py-3">
       <strong>You paid for more than one plan.</strong>{' '}
