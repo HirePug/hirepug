@@ -137,6 +137,8 @@ export async function seedLarge(): Promise<string> {
       }),
     )
   }
+  // Autovacuum may have just counted 0 rows, which makes the queries very slow.
+  await db.execute('analyze')
   return organizationId
 }
 
