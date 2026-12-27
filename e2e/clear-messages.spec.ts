@@ -1198,6 +1198,21 @@ test('a refused move of a question says so in view, and keeps the focus', async 
   }
   expect(await bottom(down)).toBeLessThanOrEqual(await top(note))
 
+  // Cancel leaves the page where it is, also for a button just above the note.
+  await page.setViewportSize({ width: 1280, height: 667 })
+  const remove = button(page, 'Delete: Fourth?')
+  await page.evaluate(
+    (by) => window.scrollBy(0, by),
+    (await bottom(remove)) - 590,
+  )
+  const before = await top(remove)
+  // Not click(), which would scroll the button away from the note itself.
+  const { x, y } = (await remove.boundingBox())!
+  await page.mouse.click(x + 20, y + 20)
+  await button(page, 'Cancel').click()
+  await expect(remove).toBeFocused()
+  expect(await top(remove)).toBe(before)
+
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 667 })
     expect(

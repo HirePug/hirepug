@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
+import { useRef } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '#/components/form.tsx'
@@ -75,10 +76,12 @@ export function ConfirmButton({
   children?: ReactNode
   onConfirm: () => void
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
         <Button
+          ref={trigger}
           variant="ghost"
           size="sm"
           className="px-3.5 text-muted-foreground"
@@ -87,7 +90,14 @@ export function ConfirmButton({
           {label}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          // The button was in view when the dialog opened. Radix would scroll to
+          // it, away from a note that floats over the page.
+          event.preventDefault()
+          trigger.current?.focus({ preventScroll: true })
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
