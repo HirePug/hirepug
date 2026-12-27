@@ -658,9 +658,11 @@ function Timeline({
             <Conversation emails={emails} candidateEmail={candidate.email} />
           ) : (
             <p className="text-muted-foreground">
-              {canWork
-                ? 'No emails yet.'
-                : 'Your role on this job does not include reading emails.'}
+              {!canWork
+                ? 'Your role on this job does not include reading emails.'
+                : job.isSample
+                  ? 'Sample candidates never get emails.'
+                  : 'No emails yet.'}
             </p>
           )}
           {canWork && !job.isSample && (
