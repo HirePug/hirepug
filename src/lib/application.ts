@@ -146,7 +146,11 @@ const link = (required: boolean) =>
 
 const fullName = (message: string) =>
   z.string().trim().min(1, message).max(120, 'Use at most 120 characters.')
-const email = z.email('Enter a valid email address.').max(254)
+const wrongEmail = 'Enter a valid email address.'
+const email = z.email(wrongEmail).max(254, wrongEmail)
+
+/** What visitors fill in to get the link to a job by email. */
+export const jobLinkSchema = z.object({ email: z.string().trim().pipe(email) })
 
 // Optional, because the form leaves hidden fields out.
 const hidden = z

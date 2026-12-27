@@ -2,13 +2,13 @@ import { eq, inArray } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import { receiveApplication } from '#/server/applications.ts'
+import { receiveApplication, sendJobLink } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { saveNotificationSetting } from '#/server/db/emails.ts'
 import * as jobs from '#/server/db/jobs.ts'
-import { allowApplication } from '#/server/db/rate-limit.ts'
+import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
 import {
   activity,
   application,
@@ -22,6 +22,8 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
+import type { EmailMessage } from '#/server/drivers/email/index.ts'
+import { getEnv } from '#/server/env.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
 const storage = vi.hoisted(() => ({
@@ -37,6 +39,12 @@ const queueEmail = vi.hoisted(() =>
   ),
 )
 vi.mock('#/server/jobs/email.ts', () => ({ queueEmail }))
+const driver = vi.hoisted(() => ({
+  send: vi.fn(async (_: EmailMessage, __: string) => undefined),
+}))
+vi.mock('#/server/drivers/email/index.ts', () => ({
+  getEmailDriver: () => driver,
+}))
 
 let userA: string
 let userB: string
@@ -263,6 +271,118 @@ it('allows five applications per address in ten minutes', async () => {
     .set({ createdAt: new Date(Date.now() - 11 * 60_000) })
   expect(await allowApplication('1.1.1.1')).toBe(true)
   expect(await getDb().select().from(applicationAttempt)).toHaveLength(1)
+})
+
+describe('refuseJobLink', () => {
+  const kept = async () =>
+    (await getDb().select().from(applicationAttempt)).map((row) => row.ip)
+  const age = (minutes: number) =>
+    getDb()
+      .update(applicationAttempt)
+      .set({ createdAt: new Date(Date.now() - minutes * 60_000) })
+
+  it('allows three emails per address in an hour, from anywhere', async () => {
+    const results = await Promise.all(
+      ['a@x.com', 'A@x.com', ' a@X.com ', 'a@x.com', 'a@x.com'].map(
+        (email, n) => refuseJobLink(`1.1.1.${n}`, email),
+      ),
+    )
+    expect(results.filter((result) => result === undefined)).toHaveLength(3)
+    expect(results.filter((result) => result === 'email')).toHaveLength(2)
+    expect(await refuseJobLink('1.1.1.9', 'b@x.com')).toBeUndefined()
+
+    // An application keeps these counts, but not the IP addresses.
+    await age(59)
+    expect(await allowApplication('2.2.2.2')).toBe(true)
+    expect((await kept()).join()).not.toContain('1.1.1.')
+    expect(await refuseJobLink('1.1.1.9', 'a@x.com')).toBe('email')
+    await age(61)
+    expect(await refuseJobLink('1.1.1.9', 'a@x.com')).toBeUndefined()
+    expect(await kept()).toHaveLength(2)
+  })
+
+  it('allows five per IP address in ten minutes, apart from applications', async () => {
+    const ask = () =>
+      refuseJobLink('1.1.1.1', `${crypto.randomUUID()}@example.com`)
+    const results = await Promise.all(Array.from({ length: 7 }, ask))
+    expect(results.filter((result) => result === undefined)).toHaveLength(5)
+    expect(results.filter((result) => result === 'ip')).toHaveLength(2)
+
+    for (let n = 1; n <= 5; n++) {
+      expect(await allowApplication('1.1.1.1')).toBe(true)
+    }
+    expect(await allowApplication('1.1.1.1')).toBe(false)
+    await age(11)
+    expect(await ask()).toBeUndefined()
+
+    for (let n = 1; n <= 5; n++) await allowApplication('3.3.3.3')
+    expect(await refuseJobLink('3.3.3.3', 'c@x.com')).toBeUndefined()
+  })
+
+  it('does not count what it refuses', async () => {
+    for (let n = 1; n <= 3; n++) await refuseJobLink('1.1.1.1', 'a@x.com')
+    for (let n = 1; n <= 3; n++) await refuseJobLink('1.1.1.1', 'a@x.com')
+    expect(await refuseJobLink('1.1.1.1', 'b@x.com')).toBeUndefined()
+  })
+
+  it('keeps a hash of the address that depends on AUTH_SECRET', async () => {
+    const env = getEnv()
+    const secret = env.AUTH_SECRET
+    await refuseJobLink('1.1.1.1', 'a@x.com')
+    try {
+      env.AUTH_SECRET = 'another-secret-another-secret-another'
+      await refuseJobLink('1.1.1.1', 'a@x.com')
+    } finally {
+      env.AUTH_SECRET = secret
+    }
+    const hashes = (await kept()).filter((key) => key.startsWith('link-to:'))
+    expect(new Set(hashes).size).toBe(2)
+    for (const hash of hashes) expect(hash).toMatch(/^link-to:[0-9a-f]{64}$/)
+  })
+})
+
+describe('sendJobLink', () => {
+  const job = { id: 'job-id', title: 'Cook <b>\r\nBcc: x', slug: 'cook' }
+
+  it('sends one email with nothing but the job, the company and the link', async () => {
+    expect(await sendJobLink(orgA, job, 'ada@example.com')).toBe(true)
+    expect(driver.send).toHaveBeenCalledTimes(1)
+    const [message] = driver.send.mock.calls[0]!
+    expect(message).toEqual({
+      to: 'ada@example.com',
+      subject: 'Your link to apply: Cook <b> Bcc: x at a',
+      text: `Here is the link to Cook <b>\r\nBcc: x at a. You can apply whenever you are ready, as long as the job is open.
+
+View the job: http://localhost:3000/jobs/a/cook
+
+You receive this because someone entered your address on the page of this job. If that was not you, you can ignore this email.`,
+      html: expect.stringContaining('Cook &lt;b&gt;') as unknown,
+    })
+    expect(message.html).not.toContain('<b>')
+    expect(queueEmail).not.toHaveBeenCalled()
+  })
+
+  it('links to the careers hostname', async () => {
+    getEnv().CAREERS_URL = 'https://jobs.example.com'
+    try {
+      await sendJobLink(orgA, { ...job, slug: null }, 'ada@example.com')
+    } finally {
+      getEnv().CAREERS_URL = undefined
+    }
+    expect(driver.send.mock.calls[0]![0].text).toContain(
+      'View the job: https://jobs.example.com/a/job-id\n',
+    )
+  })
+
+  it('logs only the code when the mail server fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    driver.send.mockRejectedValueOnce(
+      Object.assign(new Error('550 ada@example.com'), { code: 'EENVELOPE' }),
+    )
+    expect(await sendJobLink(orgA, job, 'ada@example.com')).toBe(false)
+    expect(log.mock.calls).toEqual([['[email] could not send (EENVELOPE)']])
+    log.mockRestore()
+  })
 })
 
 describe('listApplications', () => {
