@@ -91,6 +91,9 @@ test('browsers keep no signed-in pages, and public pages as before', async ({
     [invitation, 200],
     ['/dashboard', 200],
     ['/dashboard/jobs', 200],
+    // The same page.
+    ['/%64ashboard/jobs', 200],
+    ['/Dashboard/jobs', 200],
     ['/settings/privacy', 200],
     ['/create-organization', 200],
     ['/dashboard/nothing-here', 404],

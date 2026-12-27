@@ -20,9 +20,12 @@ function pagePolicy() {
   ]
 }
 
-/** Pages for someone who is signed in. The router ignores case too. */
-const signedInPages =
-  /^\/(dashboard|settings|create-organization|invite)(\/|$)/i
+/** Whether a page is for someone who is signed in. The router also ignores
+ * case, and opens /%64ashboard as /dashboard. */
+const isSignedInPage = (pathname: string) =>
+  /^\/(dashboard|settings|create-organization|invite)(\/|$)/i.test(
+    pathname.replace(/%[2-7][\da-f]/gi, (letter) => decodeURIComponent(letter)),
+  )
 
 export default createServerEntry({
   async fetch(request, opts) {
@@ -51,7 +54,7 @@ export default createServerEntry({
       policy.push(...pagePolicy())
       // Otherwise Back shows them after signing out, from the browser's cache.
       // Previews of jobs say it themselves, see jobs/$orgSlug/$jobSlug.tsx.
-      if (signedInPages.test(url.pathname) && !isCareersHost(url)) {
+      if (isSignedInPage(url.pathname) && !isCareersHost(url)) {
         headers.set('Cache-Control', 'private, no-store')
       }
     }
