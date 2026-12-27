@@ -223,7 +223,7 @@ export function findMentions<T extends { name: string; onTeam: boolean }>(
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     // Not after other characters, as in links, paths and email addresses.
     const mention = new RegExp(
-      `(?<![^\\s([{"'“‘])@${escaped}(?![\\p{L}\\p{N}])`,
+      `(?<![^\\s,;([{"'“‘])@${escaped}(?![\\p{L}\\p{N}])`,
       'gu',
     )
     const without = rest.replace(mention, '.')

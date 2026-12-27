@@ -534,6 +534,77 @@ test('ticking people moves no row, and lasts through a reload', async ({
   await expect(bar).toContainText('1 candidate selected')
 })
 
+test('moves nobody when the ticked person has left', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Gone People')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await page.goto(`${board}?view=table`)
+  await page.waitForLoadState('networkidle')
+  await page.getByLabel('Select Ann One').check()
+  const move = page.getByRole('button', { name: 'Move to…' })
+  await move.click()
+  const offer = page.getByRole('menuitem', { name: 'Offer' })
+  await expect(offer).toBeVisible()
+  await setStatus(board, 'Ann One', 'rejected')
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByText('Nobody selected')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  let posts = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST') posts++
+  })
+  await offer.click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await page.waitForLoadState('networkidle')
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+  expect(posts).toBe(0)
+  await expect(tab(page, 'Offer')).toHaveText('Offer 0')
+
+  await page.getByLabel('Select Ben Two').check()
+  await move.click()
+  await offer.click()
+  await expect(page.getByText('1 candidate moved to Offer')).toBeVisible()
+  await expect(tab(page, 'Offer')).toHaveText('Offer 1')
+})
+
+test('the menu for several people fits a phone', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 375, height: 700 })
+  await signUpWithCompany(page, 'Olga Owner', 'Wide Menus')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  let before = 'Offer'
+  for (const long of [
+    'A long talk with everyone who works in the kitchen at night.',
+    'Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauverein'.slice(
+      0,
+      60,
+    ),
+  ]) {
+    await queryDatabase(
+      'open',
+      'update stage set name = $2 where job_id = $1 and name = $3',
+      [board.split('/')[3]!, long, before],
+    )
+    before = long
+    await page.goto(`${board}?view=table`)
+    await page.waitForLoadState('networkidle')
+    await page.getByLabel('Select Ann One').check()
+    await page.getByRole('button', { name: 'Move to…' }).click()
+    const option = page.getByRole('menuitem', { name: long })
+    await expect(option).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 })
+    expect(await option.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+      true,
+    )
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true)
+  }
+})
+
 test('the chosen tab is in view on a phone, and the page does not jump', async ({
   page,
 }) => {

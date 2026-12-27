@@ -8,6 +8,8 @@ import {
   drag,
   expect,
   openTab,
+  queryDatabase,
+  setStatus,
   shareJobs,
   signUpWithCompany,
   test,
@@ -175,6 +177,128 @@ test('an Undo that fails can be tried again', async ({ page }) => {
     await expect(
       page.getByRole('button', { name: 'stage of Ann One' }),
     ).toHaveText('Offer')
+  }
+})
+
+test('an Undo that is refused for good does not come back', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Too Late')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await createBoard(page, 'Cook', { Applied: ['Cas Three'] })
+  await shareJobs('Too Late')
+  const jobId = board.split('/')[3]!
+  const undo = mia.getByRole('button', { name: 'Undo' })
+  const problem = mia.locator('[data-sonner-toast][data-type="error"]')
+  const moved = async (to: string, note: string) => {
+    await mia.waitForLoadState('networkidle')
+    await mia
+      .getByRole('button', { name: /^Move Ann One|stage of Ann One/ })
+      .click()
+    await mia.getByRole('menuitem', { name: to }).click()
+    await expect(mia.getByText(note)).toBeVisible()
+    await expect(undo).toBeEnabled()
+    await mia.waitForLoadState('networkidle')
+  }
+  const refused = async (note: string, reason: string) => {
+    await undo.click()
+    await expect(problem.getByText(reason)).toBeVisible()
+    await mia.waitForLoadState('networkidle')
+    await expect(mia.getByText(note)).toHaveCount(0)
+    await expect(undo).toHaveCount(0)
+  }
+
+  for (const [at, to, note] of [
+    [board, 'Screening', 'Ann One moved to Screening'],
+    [board, 'Hired', 'Ann One is hired!'],
+    [`${board}?view=table`, 'Interview', 'Ann One moved to Interview'],
+    ['/dashboard/candidates', 'Offer', 'Ann One moved to Offer'],
+  ] as const) {
+    await mia.goto(at)
+    await moved(to, note)
+    await setStatus(board, 'Ann One', 'rejected')
+    await refused(note, 'Someone else changed this application first.')
+    await setStatus(board, 'Ann One', 'active')
+  }
+
+  // The stage to go back to is gone.
+  await mia.goto(board)
+  await moved('Interview', 'Ann One moved to Interview')
+  await queryDatabase(
+    'open',
+    `delete from stage where job_id = $1 and name = 'Offer'`,
+    [jobId],
+  )
+  await refused(
+    'Ann One moved to Interview',
+    'This stage does not exist. Reload the page.',
+  )
+
+  await mia.goto('/dashboard/candidates')
+  await moved('Screening', 'Ann One moved to Screening')
+  await queryDatabase('open', 'delete from job_member where job_id = $1', [
+    jobId,
+  ])
+  await refused(
+    'Ann One moved to Screening',
+    'This application does not exist.',
+  )
+})
+
+test('an Undo that fails on the board keeps the focus', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Steady Focus')
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  await page.waitForLoadState('networkidle')
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const problem = page.locator('[data-sonner-toast][data-type="error"]')
+  const order = page.getByLabel('Order')
+  /** Holds what is saved until the function it returns runs, then fails it. */
+  const failSaving = async () => {
+    let fail = () => {}
+    const failing = new Promise<void>((resolve) => (fail = resolve))
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await failing
+      await route.abort()
+    })
+    return () => fail()
+  }
+  for (const to of ['Offer', 'Reject', 'Hired']) {
+    await page.getByRole('button', { name: 'Move Ann One' }).click()
+    await page.getByRole('menuitem', { name: to }).click()
+    await expect(undo).toBeEnabled()
+
+    // Someone who has gone on is left alone.
+    let fail = await failSaving()
+    await undo.focus()
+    await page.keyboard.press('Enter')
+    await expect(undo).toHaveCount(0)
+    await order.focus()
+    fail()
+    await expect(undo).toBeEnabled()
+    await page.waitForLoadState('networkidle')
+    await expect(order).toBeFocused()
+    await page.unroute('**/_serverFn/**')
+
+    fail = await failSaving()
+    await undo.focus()
+    await page.keyboard.press('Enter')
+    await expect(undo).toHaveCount(0)
+    fail()
+    await expect(problem.first()).toBeVisible()
+    await expect(undo).toBeFocused()
+    await page.unroute('**/_serverFn/**')
+    await page.keyboard.press('Enter')
+    await expect(undo).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Applied 2' })).toContainText(
+      'Ann One',
+    )
+    await page.waitForLoadState('networkidle')
   }
 })
 
