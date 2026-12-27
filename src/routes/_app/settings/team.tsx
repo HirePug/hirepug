@@ -104,6 +104,8 @@ function InviteSection() {
   const { form, errors, formError, pending } = useForm(
     inviteSchema,
     async ({ email, role }) => {
+      // Or "Invitation created" of the last one stands above an error.
+      toast.dismiss()
       await unwrap(
         authClient.organization.inviteMember({
           organizationId: team.orgId,
@@ -246,13 +248,54 @@ function MembersSection() {
 
 function InvitationsSection() {
   const { data: team } = useSuspenseQuery(teamQuery)
+  const queryClient = useQueryClient()
   const run = useAction(teamQuery.queryKey)
+  const [resending, setResending] = useState(false)
   /** The invitation that replaced an expired one. Its new row takes the focus. */
   const renewed = useRef<string>(undefined)
   if (team.invitations.length === 0) return null
 
   const revoke = (invitationId: string) =>
     unwrap(authClient.organization.cancelInvitation({ invitationId }))
+
+  async function resend({
+    id,
+    email,
+    role,
+    jobId,
+    jobRole,
+  }: (typeof team.invitations)[number]) {
+    // It may have expired, or been replaced, since the page was opened.
+    const { invitations } = await queryClient.fetchQuery({
+      ...teamQuery,
+      // Offline it fails at once, instead of being sent some time later.
+      networkMode: 'always',
+    })
+    const current = invitations.find((row) => row.id === id)
+    const works = current?.expired === false
+    const newer = invitations.some((row) => row.email === email && !row.expired)
+    const sent = await unwrap(
+      authClient.organization.inviteMember({
+        organizationId: team.orgId,
+        email,
+        role: role as Role,
+        // Better Auth only extends invitations that still work. Without this it
+        // refuses when there is one.
+        resend: works,
+        ...(jobId && jobRole && { jobId, jobRole }),
+      }),
+      {
+        USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: newer
+          ? `${email} also has a newer invitation. Resend that one, or revoke it first.`
+          : // Admins do not see invitations for the owner role.
+            `${email} also has a newer invitation, which only owners see. Ask an owner to revoke it first.`,
+      },
+    )
+    if (works) return
+    // Last, or a failure loses both.
+    if (current) await revoke(id)
+    renewed.current = sent?.id
+  }
 
   return (
     <Section
@@ -274,8 +317,10 @@ function InvitationsSection() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {team.invitations.map(
-            ({ id, email, role, jobId, jobTitle, jobRole, expired, url }) => (
+          {team.invitations.map((invitation) => {
+            const { id, email, role, jobTitle, jobRole, expired, url } =
+              invitation
+            return (
               <TableRow key={id}>
                 <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
                   {email}{' '}
@@ -307,33 +352,20 @@ function InvitationsSection() {
                     variant="ghost"
                     size="sm"
                     aria-label={`Resend invitation to ${email}`}
-                    onClick={() =>
-                      run(
-                        async () => {
-                          const sent = await unwrap(
-                            authClient.organization.inviteMember({
-                              organizationId: team.orgId,
-                              email,
-                              role: role as Role,
-                              // Better Auth only extends invitations that still work.
-                              // Without this it refuses when there is one.
-                              resend: !expired,
-                              ...(jobId && jobRole && { jobId, jobRole }),
-                            }),
-                            {
-                              USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: `${email} also has a newer invitation. Resend that one, or revoke it first.`,
-                            },
-                          )
-                          if (!expired) return
-                          // Last, or a failure loses both.
-                          await revoke(id)
-                          renewed.current = sent?.id
-                        },
+                    // Not disabled, which would lose the focus.
+                    aria-disabled={resending}
+                    className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
+                    onClick={async () => {
+                      if (resending) return
+                      setResending(true)
+                      await run(
+                        () => resend(invitation),
                         team.emailIsSetUp
                           ? `Invitation sent to ${email}`
                           : 'Invitation renewed',
                       )
-                    }
+                      setResending(false)
+                    }}
                   >
                     Resend
                   </Button>
@@ -348,8 +380,8 @@ function InvitationsSection() {
                   />
                 </TableCell>
               </TableRow>
-            ),
-          )}
+            )
+          })}
         </TableBody>
       </Table>
     </Section>

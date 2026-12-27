@@ -511,15 +511,15 @@ test('someone with full access who lowers their own role loses the controls', as
 
 test('the dialog works with the keyboard and on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 })
-  await signUpWithCompany(page, 'Olga Owner', 'Big Team')
+  await signUpWithCompany(page, 'Olga Owner', 'Crowded Kitchen')
   await createDraft(page, 'Cook', 'Food')
   const long = 'Wolfeschlegelsteinhausenbergerdorff'
   await addPeople(
-    'Big Team',
+    'Crowded Kitchen',
     [...Array.from({ length: 11 }, (_, n) => `Person ${n}`), `${long} ${long}`],
     page.url().split('/')[5],
   )
-  await addPeople('Big Team', [`Nina ${long} ${long}`])
+  await addPeople('Crowded Kitchen', [`Nina ${long} ${long}`])
   await page.reload()
   await expect(teamButton(page)).toHaveAccessibleName(
     'Hiring team of 13 people',
@@ -700,6 +700,37 @@ test('an invitation that is sent again keeps its job', async ({
     ).toBeVisible()
     await expect(resend).toBeFocused()
   }
+  // One that expired since the page was opened. A second press does nothing.
+  await queryDatabase(
+    'open',
+    `update invitation set expires_at = now() - interval '1 day' where email = $1`,
+    [pending],
+  )
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  let sent = 0
+  await page.route('**/organization/invite-member', async (route) => {
+    sent++
+    await held
+    await route.continue()
+  })
+  const resend = resendButton(page, pending)
+  await resend.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent).toBe(1)
+  await expect(resend).toHaveAttribute('aria-disabled', 'true')
+  await expect(resend).toBeFocused()
+  await page.keyboard.press('Enter')
+  answer()
+  await expect(resend).toHaveAttribute('aria-disabled', 'false')
+  await expect(resend).toBeFocused()
+  expect(sent).toBe(1)
+  await expect(page.getByText('also has a newer invitation')).toHaveCount(0)
+  const renewed = page.getByRole('row').filter({ hasText: pending })
+  await expect(renewed).toHaveCount(1)
+  await expect(renewed).toContainText('Can hire on Cook')
+  await expect(renewed).not.toContainText('Expired')
+
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('Can create on Cook')
   await expect(row).not.toContainText('Expired')
@@ -717,7 +748,7 @@ test('an expired invitation is not sent again beside a newer one', async ({
   page,
 }) => {
   test.slow()
-  await signUpWithCompany(page, 'Olga Owner', 'Two Jobs')
+  await signUpWithCompany(page, 'Olga Owner', 'Two Invitations')
   // 70 letters.
   const email = uniqueEmail('ivy').replace('@', `${'w'.repeat(46)}@`)
   for (const [title, role] of [
@@ -784,6 +815,28 @@ test('an expired invitation is not sent again beside a newer one', async ({
       `${width}px`,
     ).toBe(0)
   }
+
+  // An admin does not see the newer one when it is for an owner.
+  await queryDatabase(
+    'open',
+    `with invited as (
+       update invitation set role = 'owner'
+       where email = $1 and expires_at > now() returning organization_id
+     )
+     update member set role = 'admin' from invited
+     where member.organization_id = invited.organization_id`,
+    [email],
+  )
+  await page.reload()
+  await expect(old).toBeVisible()
+  await expect(newer).toHaveCount(0)
+  await resend.click()
+  await expect(
+    page.getByText(
+      `${email} also has a newer invitation, which only owners see. Ask an owner to revoke it first.`,
+    ),
+  ).toBeVisible()
+  await expect(old).toContainText('Expired')
 })
 
 test('someone who joined but could not be put on the job is told so', async ({
@@ -801,7 +854,15 @@ test('someone who joined but could not be put on the job is told so', async ({
   await inviteFromDialog(page, email)
   await page.goto('/settings/team')
   const link = await copiedLink(page, email)
+  // One long word, as long as a name can be.
+  const long = 'Hafen'.repeat(16)
+  await queryDatabase(
+    'open',
+    'update organization set name = $1 where name = $2',
+    [long, 'Half Way'],
+  )
   const ivy = await newVisitor(browser, new URL(link).origin)
+  await ivy.setViewportSize({ width: 375, height: 667 })
   await ivy.goto(link)
   await ivy.getByRole('link', { name: 'Create an account' }).click()
   await fillSignUp(ivy, 'Ivy New')
@@ -817,7 +878,7 @@ test('someone who joined but could not be put on the job is told so', async ({
     await accept.click()
     await expect(
       ivy.getByText(
-        'You joined Half Way, but could not be added to the job. Ask an owner or admin to add you.',
+        `You joined ${long}, but could not be added to the job. Ask an owner or admin to add you.`,
       ),
     ).toBeVisible()
   } finally {
@@ -830,9 +891,17 @@ test('someone who joined but could not be put on the job is told so', async ({
   await expect(accept).toHaveCount(0)
   const home = ivy.getByRole('link', { name: 'Go to Home' })
   await expect(home).toBeFocused()
+  expect(
+    await ivy.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(0)
+  await ivy.setViewportSize({ width: 1280, height: 800 })
   await ivy.keyboard.press('Enter')
   await expect(ivy.getByRole('heading', { name: 'Home' })).toBeVisible()
-  await expect(ivy.getByText('Half Way')).toBeVisible()
+  await expect(ivy.getByText(long)).toBeVisible()
 })
 
 test('inviting works with the keyboard and on a phone, and says what is wrong', async ({
@@ -841,7 +910,7 @@ test('inviting works with the keyboard and on a phone, and says what is wrong', 
 }) => {
   test.slow()
   await page.setViewportSize({ width: 375, height: 667 })
-  await signUpWithCompany(page, 'Olga Owner', 'Small Screen')
+  await signUpWithCompany(page, 'Olga Owner', 'Pocket Invites')
   const mia = await addTeammate(page, browser, 'Mia Mate')
   await createDraft(page, 'Cook', 'Food')
   const [colleague] = await queryDatabase<{ email: string }>(
@@ -849,7 +918,7 @@ test('inviting works with the keyboard and on a phone, and says what is wrong', 
     `select "user".email from "user" join member on user_id = "user".id
      join organization on organization.id = organization_id
      where organization.name = $1 and "user".name = 'Mia Mate'`,
-    ['Small Screen'],
+    ['Pocket Invites'],
   )
   await teamButton(page).focus()
   await page.keyboard.press('Enter')
@@ -900,6 +969,10 @@ test('inviting works with the keyboard and on a phone, and says what is wrong', 
       'This person already has an invitation. Add them to this job when they have joined, or revoke it in Settings, Team first.',
     ),
   ).toBeVisible()
+  // Sooner than it goes away by itself.
+  await expect(page.getByText(/^Invitation created/)).toHaveCount(0, {
+    timeout: 2000,
+  })
   await expect(email).toHaveValue(long)
   await expect(email).toBeFocused()
   await expect(dialog.getByRole('list', { name: 'Invited' })).toHaveText(
@@ -942,7 +1015,7 @@ test('inviting works with the keyboard and on a phone, and says what is wrong', 
   )
   await page.goBack()
   const job = new URL(page.url()).pathname
-  await shareJobs('Small Screen')
+  await shareJobs('Pocket Invites')
   await mia.goto(job)
   await teamButton(mia).click()
   await expect(teamDialog(mia).getByText('Invited')).toBeVisible()

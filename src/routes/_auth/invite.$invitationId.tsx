@@ -95,7 +95,7 @@ function Invite() {
         </div>
       ) : (
         <div className="grid gap-3">
-          <p className="leading-normal break-words">
+          <p className="leading-normal wrap-anywhere">
             You are signed in as {viewerEmail}. Sign out, then open this
             invitation with {email}.
           </p>

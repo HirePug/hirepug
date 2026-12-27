@@ -157,6 +157,8 @@ function Team({
 
   /** Fails with the message for the form. */
   async function invite(email: string, jobRole: NewRole) {
+    // Or "Invitation created" of the last one stands above an error.
+    toast.dismiss()
     setSaving(true)
     try {
       await unwrap(
