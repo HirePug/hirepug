@@ -11,6 +11,7 @@ import {
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
+import { useEffect } from 'react'
 import { Toaster, toast } from 'sonner'
 import { goTo, signOut } from '#/components/auth-page.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
@@ -104,7 +105,14 @@ const settingsLink = linkOptions({
 
 function AppLayout() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
-  if (!viewer?.organization) return null
+  const outside = !viewer?.organization
+  // Signed out in another tab, or no longer in any organization. The server then
+  // sends them to the right page, and nothing of the account stays in memory. In
+  // an effect, because the page would ask about unsaved changes until it is gone.
+  useEffect(() => {
+    if (outside) window.location.reload()
+  }, [outside])
+  if (!viewer?.organization) return <div className="min-h-svh bg-sky" />
   const { organization } = viewer
 
   return (

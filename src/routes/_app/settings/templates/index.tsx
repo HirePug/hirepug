@@ -34,14 +34,23 @@ export const Route = createFileRoute('/_app/settings/templates/')({
 
 const kindOrder = Object.keys(templateKinds)
 
+type Note = {
+  text: string
+  /** What Undo brings back. */
+  deleted?: Template
+  /** The text says why Undo failed. */
+  undoFailed?: boolean
+}
+
 function Templates() {
   const {
     data: { templates },
   } = useSuspenseQuery(templatesQuery)
   const queryClient = useQueryClient()
   const saved = useLocation({ select: (location) => location.state })
-  const [message, setMessage] = useState(saved.templateMessage ?? '')
-  const [deleted, setDeleted] = useState<Template>()
+  const [note, setNote] = useState<Note | undefined>(
+    saved.templateMessage ? { text: saved.templateMessage } : undefined,
+  )
 
   const sorted = [...templates].sort(
     (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
@@ -51,24 +60,27 @@ function Templates() {
   async function remove(template: Template) {
     try {
       await deleteTemplate({ data: { templateId: template.id } })
-      setDeleted(template)
-      setMessage(`${template.name} deleted`)
+      setNote({ text: `${template.name} deleted`, deleted: template })
     } catch (error) {
-      setDeleted(undefined)
-      setMessage(errorMessage(error))
+      setNote({ text: errorMessage(error) })
     }
     await reload()
   }
 
   async function undo() {
+    const deleted = note?.deleted
     if (!deleted) return
     const { name, subject, body } = deleted
-    setDeleted(undefined)
-    setMessage('')
+    // The button goes away, so a second click does nothing.
+    setNote(undefined)
     try {
       await saveTemplate({ data: { template: { name, subject, body } } })
     } catch (error) {
-      setMessage(errorMessage(error))
+      const text = errorMessage(error)
+      // Not in place of a template that was deleted meanwhile.
+      setNote((now) =>
+        now?.deleted ? now : { text, deleted, undoFailed: true },
+      )
     }
     await reload()
   }
@@ -105,11 +117,14 @@ function Templates() {
               </Link>
             </Button>
             <div role="status">
-              {message && (
-                <div className="flex min-h-12 items-center gap-2 rounded-full bg-tint pr-1 pl-[18px]">
-                  <span className="font-semibold">{message}</span>
-                  {deleted && (
+              {note && (
+                <div className="flex min-h-12 items-center gap-2 rounded-3xl bg-tint pr-1 pl-[18px]">
+                  <span className="min-w-0 py-1.5 font-semibold wrap-anywhere">
+                    {note.text}
+                  </span>
+                  {note.deleted && (
                     <Button
+                      autoFocus={note.undoFailed}
                       variant="ghost"
                       size="sm"
                       className="px-3.5 text-link"

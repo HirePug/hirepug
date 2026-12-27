@@ -11,7 +11,7 @@ import {
 import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
-import { NotFoundPart, Section } from '#/components/page.tsx'
+import { NotFoundPart, Section, notFoundTitle } from '#/components/page.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatDate } from '#/components/time.tsx'
@@ -33,8 +33,15 @@ export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
   {
     loader: ({ context, params }) =>
       context.queryClient.ensureQueryData(candidateQuery(params.candidateId)),
-    head: ({ loaderData }) => ({
-      meta: [{ title: `${loaderData?.fullName ?? 'Candidate'} · HirePug` }],
+    head: ({ loaderData, match }) => ({
+      meta: [
+        {
+          title:
+            match.status === 'notFound'
+              ? notFoundTitle
+              : `${loaderData?.fullName ?? 'Candidate'} · HirePug`,
+        },
+      ],
     }),
     component: Candidate,
     notFoundComponent: NotFoundPart,
