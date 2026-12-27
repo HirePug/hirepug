@@ -60,6 +60,12 @@ const email = (
     mohit@hirepug.com
   </a>
 )
+const late = (
+  <>
+    Your payment has not arrived yet. If you completed the checkout, email{' '}
+    {email} before you choose a plan again.
+  </>
+)
 
 /**
  * How long to look for a payment that another plan hides, and to keep owners
@@ -181,14 +187,9 @@ function Billing() {
         <div role="status" className="grid gap-3 empty:-mb-5">
           {waiting && (
             <p className="font-semibold">
-              {mayPayAgain ? (
-                <>
-                  Your payment has not arrived yet. If you completed the
-                  checkout, email {email} before you choose a plan again.
-                </>
-              ) : (
-                'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'
-              )}
+              {mayPayAgain
+                ? late
+                : 'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'}
             </p>
           )}
           {checkout && data.status === 'active' && (
@@ -305,10 +306,7 @@ function Billing() {
         >
           <AlertDialogHeader>
             <AlertDialogTitle>Choose a plan again?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Your payment has not arrived yet. If you completed the checkout,
-              email {email} before you choose a plan again.
-            </AlertDialogDescription>
+            <AlertDialogDescription>{late}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
