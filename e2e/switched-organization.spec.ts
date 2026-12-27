@@ -33,11 +33,11 @@ async function switchTo(page: Page, company: string) {
 }
 
 async function createCompany(page: Page, name: string) {
-  await withoutSample(page)
   await page.goto('/create-organization')
   await expect(button(page, 'Continue')).toBeEnabled()
   await page.getByLabel('Company name').fill(name)
   await expect(page.getByText(/is available\./)).toBeVisible()
+  await withoutSample(page, name)
   await button(page, 'Continue').click()
   await expect(switcher(page)).toContainText(name)
 }

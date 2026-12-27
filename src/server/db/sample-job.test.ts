@@ -7,7 +7,7 @@ import { reportRange } from '#/lib/reports.ts'
 import { getAuth } from '#/server/auth.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
-import { removeSampleData } from '#/server/db/deletion.ts'
+import { countExpiring, removeSampleData } from '#/server/db/deletion.ts'
 import { sendCandidateEmail } from '#/server/db/emails.ts'
 import { exportApplications, exportCandidates } from '#/server/db/exports.ts'
 import * as feedback from '#/server/db/feedback.ts'
@@ -48,7 +48,7 @@ async function createCompany(slug: string) {
   const { headers, response } = await getAuth().api.signUpEmail({
     body: {
       name: `${slug} owner`,
-      email: `${slug}@x.com`,
+      email: `${slug}@example.com`,
       password: 'correct horse',
     },
     returnHeaders: true,
@@ -274,7 +274,7 @@ it('is in no figure of the reports, and a real job is', async () => {
     await getReport(viewer, range, crypto.randomUUID()),
   )
 
-  await apply(await realJob(), 'ada@real.com')
+  await apply(await realJob(), 'ada@example.com')
   expect((await getReport(viewer, range)).numbers).toMatchObject({
     openJobs: 1,
     applications: 1,
@@ -296,9 +296,9 @@ it('is not in the CSV files', async () => {
   expect(await exported({ jobId: sampleId })).toEqual([[], []])
   expect(await counts()).toEqual({ applications: 0, people: 0 })
 
-  await apply(await realJob(), 'ada@real.com')
+  await apply(await realJob(), 'ada@example.com')
   for (const rows of await exported()) {
-    expect(rows).toEqual([expect.stringMatching(/^Ada Real,ada@real\.com,/)])
+    expect(rows).toEqual([expect.stringMatching(/^Ada Real,ada@example\.com,/)])
   }
   expect(await exported({ jobId: sampleId })).toEqual([[], []])
   expect(await counts()).toEqual({ applications: 1, people: 1 })
@@ -307,8 +307,8 @@ it('is not in the CSV files', async () => {
 
 it('never emails a sample candidate, but does email the interviewers', async () => {
   const { id, candidateId } = people[0]!
-  const owner = 'acme@x.com'
-  for (const email of [people[0]!.email, 'someone@real.com']) {
+  const owner = 'acme@example.com'
+  for (const email of [people[0]!.email, 'someone@example.com']) {
     await applications.updateCandidate(viewer, candidateId, {
       fullName: 'Amara Okafor',
       email,
@@ -349,7 +349,9 @@ it('never emails a sample candidate, but does email the interviewers', async () 
 it('cannot be published, and nobody can be added to it', async () => {
   const publish = () => jobs.changeJobStatus(viewer, sampleId, 'publish')
   await expect(publish()).rejects.toThrow(sampleRefused)
-  await expect(apply(sampleId, 'ada@real.com')).rejects.toThrow(sampleRefused)
+  await expect(apply(sampleId, 'ada@example.com')).rejects.toThrow(
+    sampleRefused,
+  )
   await expect(apply(sampleId, people[0]!.email)).rejects.toThrow(sampleRefused)
   // Archiving a draft and bringing it back does not open it either.
   await jobs.changeJobStatus(viewer, sampleId, 'archive')
@@ -380,13 +382,13 @@ it('removing it leaves nothing of it, and all of the rest', async () => {
   const other = await createCompany('other')
   const [mate] = await getDb()
     .insert(user)
-    .values({ name: 'Bob Mate', email: 'bob@x.com' })
+    .values({ name: 'Bob Mate', email: 'bob@example.com' })
     .returning()
   await getDb()
     .insert(member)
     .values({ organizationId: orgId, userId: mate!.id, role: 'admin' })
   const cook = await realJob()
-  await apply(cook, 'ada@real.com')
+  await apply(cook, 'ada@example.com')
 
   const [amara, kenji, liam, sofia] = people
   const { stages } = (await applications.findApplication(viewer, amara!.id))!
@@ -405,7 +407,7 @@ it('removing it leaves nothing of it, and all of the rest', async () => {
     interviewerIds: [viewer.userId, mate!.id],
   })
   expect(await recipients()).toHaveLength(3)
-  const adaBefore = await rowsWith('ada@real.com')
+  const adaBefore = await rowsWith('ada@example.com')
   const otherBefore = await samplePeople(other.orgId)
   expect(otherBefore).toHaveLength(4)
 
@@ -418,7 +420,7 @@ it('removing it leaves nothing of it, and all of the rest', async () => {
   }
   expect(await recipients()).toEqual([])
   expect(await boss.findJobs('email')).toEqual([])
-  expect(await rowsWith('ada@real.com')).toEqual(adaBefore)
+  expect(await rowsWith('ada@example.com')).toEqual(adaBefore)
   expect(await jobs.findJob(viewer, cook)).toMatchObject({ status: 'open' })
   expect(await samplePeople(other.orgId)).toEqual(otherBefore)
   expect((await getJobsOverview(viewer)).sampleJobId).toBeUndefined()
@@ -454,6 +456,28 @@ it('keeps a sample candidate who is in a real job', async () => {
   expect(await recipients()).toEqual([amara!.email])
 })
 
+it('the time limit counts it for sample candidates only', async () => {
+  const [amara, , liam] = people
+  const { id } = await apply(await realJob(), amara!.email, 'Amara Okafor')
+  await applications.changeApplications(viewer, [id, liam!.id], {
+    action: 'reject',
+  })
+  // As if all of it was long ago.
+  await getDb()
+    .update(application)
+    .set({ appliedAt: sql`now() - interval '400 days'` })
+  await getDb()
+    .update(activity)
+    .set({ createdAt: sql`now() - interval '400 days'` })
+  // Amara, still active in the sample job, and Liam, rejected in it.
+  expect(await countExpiring(orgId, 30, 0)).toBe(2)
+  // Nor does a rejection there make Amara's data stay longer.
+  await applications.changeApplications(viewer, [amara!.id, liam!.id], {
+    action: 'withdraw',
+  })
+  expect(await countExpiring(orgId, 30, 0)).toBe(2)
+})
+
 it('does not count as a first step or as a job', async () => {
   expect(await getOnboarding(orgId)).toMatchObject({
     job: false,
@@ -465,7 +489,7 @@ it('does not count as a first step or as a job', async () => {
     waiting: 0,
     sampleJobId: sampleId,
   })
-  await apply(await realJob(), 'ada@real.com')
+  await apply(await realJob(), 'ada@example.com')
   expect(await getOnboarding(orgId)).toMatchObject({ job: true, shared: true })
   expect(await getJobsOverview(viewer)).toMatchObject({ jobs: 1, waiting: 1 })
 })

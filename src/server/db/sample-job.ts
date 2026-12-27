@@ -27,7 +27,7 @@ const people = [
     source: systemSources.embed,
     daysAgo: [4.6],
     coverLetter:
-      'I organise events for a living, and I would like to do it for one team that I know well. I can start next month.',
+      'I organize events for a living, and I would like to do it for one team that I know well. I can start next month.',
   },
   {
     fullName: 'Sofia Rossi',

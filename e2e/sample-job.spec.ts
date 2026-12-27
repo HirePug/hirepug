@@ -216,12 +216,42 @@ test('removing it twice is no error', async ({ page }) => {
   await openSample(page, 'Sample Twice')
   const other = await page.context().newPage()
   await other.goto(page.url())
+  // Its scripts load the job again, which must not be gone by then.
+  await other.waitForLoadState('networkidle')
   await expect(column(other, 'Applied 2')).toBeVisible()
   await remove(page).click()
   await expect(toast(page, 'Sample data removed')).toBeVisible()
   await remove(other).click()
   await expect(toast(other, 'Sample data removed')).toBeVisible()
   await expect(other).toHaveURL('/dashboard/jobs')
+})
+
+test('leaving while it is removed keeps what is typed elsewhere', async ({
+  page,
+}) => {
+  await openSample(page, 'Sample Leave')
+  const { promise: held, resolve: release } = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await held
+    await route.continue()
+  })
+  await remove(page).click()
+  await page.getByRole('link', { name: 'All jobs' }).click()
+  await expect(sampleLink(page)).toBeVisible()
+  await page.getByRole('link', { name: 'New job' }).click()
+  await page.getByLabel('Job title').fill('My real job')
+  release()
+  await expect(toast(page, 'Sample data removed')).toBeVisible()
+  await expect(page.getByLabel('Job title')).toHaveValue('My real job')
+  await expect(page.getByLabel('Job title')).toBeFocused()
+
+  // The lists know that it is gone.
+  await page.getByLabel('Job title').fill('')
+  await page.getByRole('link', { name: 'Jobs', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Post your first job' }),
+  ).toBeVisible()
+  await expect(sampleLink(page)).toHaveCount(0)
 })
 
 test('only owners and admins can remove it', async ({ page, browser }) => {

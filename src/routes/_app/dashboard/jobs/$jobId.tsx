@@ -7,6 +7,7 @@ import {
   redirect,
   useMatch,
   useMatches,
+  useRouter,
 } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -355,6 +356,8 @@ function JobLayout() {
 function SampleNotice({ canRemove }: { canRemove: boolean }) {
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
+  const router = useRouter()
+  const { jobId } = Route.useParams()
   const [removing, setRemoving] = useState(false)
 
   async function remove() {
@@ -370,6 +373,12 @@ function SampleNotice({ canRemove }: { canRemove: boolean }) {
     // Jobs then loads its lists again. Settings show the sample's sources and
     // newest applicant too.
     queryClient.removeQueries({ type: 'inactive' })
+    // They did not wait, and may be typing elsewhere by now.
+    if (!router.latestLocation.pathname.includes(jobId)) {
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      toast.success('Sample data removed')
+      return
+    }
     // Leave before the rest: reloading this page's data would fail now. What is
     // not saved here belongs to the job that is gone.
     await navigate({ to: '/dashboard/jobs', ignoreBlocker: true })

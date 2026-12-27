@@ -110,29 +110,28 @@ export async function fillSignUp(page: Page, name: string, email?: string) {
   await page.getByRole('button', { name: 'Create account' }).click()
 }
 
-/** The next company made in this page starts empty. Its sample job is gone
- * before the page hears that the company is there. */
-export const withoutSample = (page: Page) =>
+/** Call this right before the click that creates a company. Its sample job is
+ * gone before the page after it opens. */
+export const withoutSample = (page: Page, company: string) =>
   page.route(
-    '**/api/auth/organization/create',
+    '**/dashboard',
     async (route) => {
-      const response = await route.fetch()
-      if (response.ok()) {
-        const { id } = (await response.json()) as { id: string }
-        await Promise.all(
-          servers.map((server) =>
-            queryDatabase(
-              server,
-              `with people as (
-                 delete from candidate where organization_id = $1 and is_sample
-               )
-               delete from job where organization_id = $1 and is_sample`,
-              [id],
-            ),
+      await Promise.all(
+        servers.map((server) =>
+          queryDatabase(
+            server,
+            `with company as (select id from organization where name = $1),
+             people as (
+               delete from candidate
+               where organization_id in (table company) and is_sample
+             )
+             delete from job
+             where organization_id in (table company) and is_sample`,
+            [company],
           ),
-        )
-      }
-      await route.fulfill({ response })
+        ),
+      )
+      await route.continue()
     },
     { times: 1 },
   )
@@ -145,7 +144,6 @@ export async function signUpWithCompany(
   company: string,
   { sample = false } = {},
 ) {
-  if (!sample) await withoutSample(page)
   const email = uniqueEmail('owner')
   await page.goto('/sign-up')
   await fillSignUp(page, name, email)
@@ -155,6 +153,7 @@ export async function signUpWithCompany(
   await expect(next).toBeEnabled()
   await page.getByLabel('Company name').fill(company)
   await expect(page.getByText(/is available\./)).toBeVisible()
+  if (!sample) await withoutSample(page, company)
   await next.click()
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
   return email
