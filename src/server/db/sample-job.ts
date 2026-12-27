@@ -1,5 +1,4 @@
 import { systemSources } from '#/lib/application.ts'
-import { keysOf } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import { insertJob } from '#/server/db/jobs.ts'
 import { activity, application, candidate } from '#/server/db/schema.ts'
@@ -65,9 +64,8 @@ export async function createSampleJob(orgId: string, userId: string) {
     for (const { fullName, source: name, daysAgo, coverLetter } of people) {
       const times = daysAgo.map((days) => new Date(now - days * DAY))
       const appliedAt = times[0]!
-      const applied = keysOf(systemSources).some(
-        (key) => systemSources[key] === name,
-      )
+      // Only those who applied have a cover letter.
+      const applied = coverLetter !== undefined
       const origin = applied ? 'applied' : 'sourced'
       const [person] = await tx
         .insert(candidate)
