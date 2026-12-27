@@ -116,6 +116,28 @@ async function payElsewhere(page: Page) {
   expect(paid.status()).toBe(303)
 }
 
+/**
+ * Lets the page look for its plan only once a choice has its answer. Returns
+ * the checkouts that the page opens.
+ */
+async function chooseBeforeLooking(page: Page) {
+  const answered = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') {
+      const response = await route.fetch()
+      answered.resolve()
+      return route.fulfill({ response })
+    }
+    await answered.promise
+    return route.continue()
+  })
+  const checkouts: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/fake-checkout')) checkouts.push(request.url())
+  })
+  return checkouts
+}
+
 test.describe('with billing on', () => {
   test.use({ baseURL: 'http://localhost:3105' })
 
@@ -292,7 +314,7 @@ test.describe('with billing on', () => {
     )
     const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
     await page.getByRole('button', { name: 'Choose Growth' }).click()
-    await checkout
+    expect((await checkout).url()).toContain('product=prod_e2e_growth_monthly')
 
     // A later visit after a checkout waits again, and no other page does.
     await page.getByRole('link', { name: 'Home', exact: true }).click()
@@ -526,6 +548,132 @@ test.describe('with billing on', () => {
       ).toEqual([{ plan: 'growth', interval: 'monthly', status: 'active' }])
     })
   }
+
+  for (const plan of ['Scale', 'Growth']) {
+    test(`going on to the checkout for ${plan} changes nothing when Growth has just been paid for`, async ({
+      page,
+    }) => {
+      const company = `Unseen ${plan} Co`
+      const slug = company.toLowerCase().replaceAll(' ', '-')
+      await signUpWithCompany(page, 'Owner', company)
+      await comeBackWaiting(page)
+      await page.setViewportSize({ width: 375, height: 667 })
+      await page.getByRole('button', { name: `Choose ${plan}` }).click()
+      const checkouts = await chooseBeforeLooking(page)
+      await payElsewhere(page)
+      await chooseAgain(page)
+        .getByRole('button', { name: 'Continue to checkout' })
+        .click()
+
+      const message = toasts(page)
+      await expect(message).toHaveText([
+        'Thank you. Your Growth plan is active.',
+      ])
+      await expect(message).toBeInViewport({ ratio: 1 })
+      await expectNoSidewaysScroll(page)
+      await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+      await expect(planMessage(page)).toHaveText(thankYou)
+      await expect(page.getByText('14 days left in your trial.')).toHaveCount(0)
+      await expect(chooseAgain(page)).toHaveCount(0)
+      const card = page.getByRole('listitem', { name: plan })
+      await expect(
+        card.or(card.getByRole('button')).and(page.locator(':focus')),
+      ).toHaveCount(1)
+      expect(await subscriptionOf(slug)).toEqual([
+        { plan: 'growth', interval: 'monthly', status: 'active' },
+      ])
+
+      // It does not come back when the page looks for the plan again.
+      await expect(message).toHaveCount(0)
+      await page.waitForResponse((response) =>
+        response.url().includes('/_serverFn/'),
+      )
+      await expect(message).toHaveCount(0)
+
+      // Now the page knows about the plan.
+      await page.getByRole('button', { name: 'Choose Scale' }).click()
+      await expect(message).toHaveText(['Your plan was changed.'])
+      await expect(page.getByText('Scale, paid monthly')).toBeVisible()
+      expect(await subscriptionOf(slug)).toMatchObject([{ plan: 'scale' }])
+      expect(checkouts).toEqual([])
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+  }
+
+  for (const { company, plan, openJobs, status } of [
+    { company: 'Tab Co', plan: 'Scale', openJobs: 0, status: 'active' },
+    { company: 'Tab Jobs Co', plan: 'Starter', openJobs: 8, status: 'active' },
+    { company: 'Tab Card Co', plan: 'Scale', openJobs: 0, status: 'past_due' },
+  ]) {
+    test(`choosing ${plan} with ${openJobs} open jobs on a page that still shows the trial leaves a plan that is ${status} as it is`, async ({
+      page,
+    }) => {
+      const slug = company.toLowerCase().replaceAll(' ', '-')
+      await signUpWithCompany(page, 'Owner', company)
+      await page.goto('/settings/billing')
+      await chooseHowToPay(page, 'Yearly')
+      await page.setViewportSize({ width: 375, height: 667 })
+      const checkouts = await chooseBeforeLooking(page)
+      await payElsewhere(page)
+      await addOpenJobs('billing', slug, openJobs)
+      await queryDatabase(
+        'billing',
+        `update subscription set status = $2 where organization_id = ${organizationOf}`,
+        [slug, status],
+      )
+
+      await page.getByRole('button', { name: `Choose ${plan}` }).click()
+      await expect(toasts(page)).toHaveText([
+        status === 'active'
+          ? 'Thank you. Your Growth plan is active.'
+          : 'Nothing was changed. The payment for your Growth plan failed. Update your card under Manage subscription.',
+      ])
+      await expect(toasts(page)).toBeInViewport({ ratio: 1 })
+      await expectNoSidewaysScroll(page)
+      await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+      await expect(page.getByText('Payment failed.')).toHaveCount(
+        status === 'active' ? 0 : 1,
+      )
+      await expect(page.getByText('14 days left in your trial.')).toHaveCount(0)
+      await expect(
+        page.getByRole('button', { name: `Choose ${plan}` }),
+      ).toBeEnabled()
+      expect(await subscriptionOf(slug)).toEqual([
+        { plan: 'growth', interval: 'monthly', status },
+      ])
+      expect(checkouts).toEqual([])
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+  }
+
+  test('a running plan that is found after the owner has left the page is said there', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Tab Left Co')
+    await page.goto('/settings/billing')
+    await chooseHowToPay(page, 'Yearly')
+    await payElsewhere(page)
+    const left = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') await left.promise
+      await route.continue()
+    })
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    // The address changes before the page does.
+    await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+      'Settings',
+    )
+    const trial = page.getByText('14 days left in your trial.')
+    await expect(trial).toBeVisible()
+    left.resolve()
+    await expect(toasts(page)).toHaveText([
+      'Thank you. Your Growth plan is active.',
+    ])
+    await expect(trial).toHaveCount(0)
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 
   test('a plan that arrives with a failed payment closes the question without thanks', async ({
     page,
