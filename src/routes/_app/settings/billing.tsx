@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
 import { errorMessage } from '#/components/form.tsx'
@@ -16,6 +16,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '#/components/ui/alert-dialog.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   billingPageQuery,
@@ -145,6 +146,16 @@ function Billing() {
   }, [asking, waiting, data])
   const pressed = useRef<HTMLButtonElement>(null)
   const act = useAction(billingPageQuery.queryKey)
+  // "Your plan" gets higher or lower when a plan appears. The browser can keep
+  // the settings menu in place instead of the cards beside it.
+  const cards = useRef<HTMLUListElement>(null)
+  const topBefore = cards.current?.getBoundingClientRect().top
+  useLayoutEffect(() => {
+    if (!cards.current || topBefore === undefined) return
+    if (window.scrollY === 0 || topBefore >= window.innerHeight) return
+    const moved = cards.current.getBoundingClientRect().top - topBefore
+    if (moved) window.scrollBy({ top: moved, behavior: 'instant' })
+  })
   if (!data) return null
 
   // Follows the plan until the owner chooses.
@@ -263,12 +274,10 @@ function Billing() {
             { value: 'annual', label: 'Yearly: 2 months free' },
           ]}
         />
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul ref={cards} className="grid gap-4 sm:grid-cols-2">
           {data.plans.map((plan) => {
-            const isCurrent =
-              data.hasSubscription &&
-              plan.id === data.plan &&
-              interval === data.interval
+            const runs = data.hasSubscription && plan.id === data.plan
+            const isCurrent = runs && interval === data.interval
             return (
               <li
                 key={plan.id}
@@ -278,7 +287,10 @@ function Billing() {
                 className="flex flex-col gap-4 rounded-2xl border border-border p-5"
               >
                 <div>
-                  <h3 className="text-lg font-bold">{plan.name}</h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-bold">{plan.name}</h3>
+                    {runs && !isCurrent && <Badge>Your plan</Badge>}
+                  </div>
                   <p className="text-2xl font-bold">
                     $
                     {(interval === 'annual'
@@ -308,10 +320,20 @@ function Billing() {
                     if (waiting) {
                       pressed.current = event.currentTarget
                       setAsking(plan.id)
-                    } else void choose(plan.id, data.hasSubscription)
+                    } else {
+                      // Before the button is disabled, which loses the focus.
+                      event.currentTarget
+                        .closest('li')
+                        ?.focus({ preventScroll: true })
+                      void choose(plan.id, data.hasSubscription)
+                    }
                   }}
                 >
-                  {isCurrent ? 'Your plan' : `Choose ${plan.name}`}
+                  {isCurrent
+                    ? 'Your plan'
+                    : runs
+                      ? `Switch to ${interval === 'annual' ? 'yearly' : 'monthly'}`
+                      : `Choose ${plan.name}`}
                 </Button>
               </li>
             )
