@@ -4,6 +4,7 @@ import type { Locator, Page } from '@playwright/test'
 import {
   createBoard,
   expect,
+  holdReload,
   queryDatabase,
   setStatus,
   signUpWithCompany,
@@ -102,6 +103,9 @@ test('each tab has its people, its count and its place in the address', async ({
       await expect(page.getByRole('table')).toHaveCount(0)
     }
     const left = name === 'Rejected' || name === 'Withdrawn'
+    await expect(page.getByText('Nobody selected')).toHaveCount(
+      left || people.length === 0 ? 0 : 1,
+    )
     await expect(page.getByRole('checkbox')).toHaveCount(
       left || people.length === 0 ? 0 : people.length + 1,
     )
@@ -206,6 +210,7 @@ test('every change in the table updates the counts', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Offer' }).click()
   await expect(tab(page, 'Offer')).toHaveText('Offer 3')
   await expect(tab(page, 'Applied')).toHaveText('Applied 0')
+  await expect(page.getByText('Nobody selected')).toBeVisible()
   await page.getByLabel('Select Ann One').check()
   await page.getByLabel('Select Ben Two').check()
   await page.getByRole('button', { name: 'Reject…' }).click()
@@ -401,6 +406,132 @@ test('a view that could not load is tried again the next time', async ({
     await view(page, to).click()
     await expect(there).toBeVisible()
   }
+})
+
+const many = (name: string) =>
+  Array.from({ length: 60 }, (_, index) => `${name} ${index + 11}`)
+
+test('Next waits for the new tab, and typing does not scroll', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Many Pages')
+  const board = await createBoard(page, 'Cook', {
+    Applied: many('Ann'),
+    Interview: many('Ben'),
+  })
+  await page.goto(`${board}?view=table`)
+  await page.waitForLoadState('networkidle')
+  const release = await holdReload(page)
+  const next = page.getByRole('button', { name: 'Next' })
+  await expect(page.getByText('1–50 of 120')).toBeVisible()
+  await tab(page, 'Applied').click()
+  await expect(chosen(page)).toContainText('Applied')
+  await next.focus()
+  await page.keyboard.press('Enter')
+  await next.click({ force: true })
+  await expect(next).toHaveAttribute('aria-disabled', 'true')
+  await expect(next).toBeFocused()
+  await expect(page.getByText('1–50 of 120')).toBeVisible()
+  expect(new URL(page.url()).searchParams.has('page')).toBe(false)
+  release()
+  await expect(page.getByText('1–50 of 60')).toBeVisible()
+  await expect(next).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('51–60 of 60')).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('page')).toBe('2')
+  await page.unroute('**/_serverFn/**')
+
+  await page.setViewportSize({ width: 375, height: 700 })
+  for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+    await page.goto(table)
+    await page.waitForLoadState('networkidle')
+    await search(page).evaluate((field) =>
+      window.scrollBy(0, field.getBoundingClientRect().top - 30),
+    )
+    const scrolled = await page.evaluate(() => window.scrollY)
+    expect(scrolled).toBeGreaterThan(50)
+    await search(page).pressSequentially('ann')
+    await expect(names(page).filter({ hasText: 'Ben' })).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+  }
+})
+
+test('ticking people moves no row, and lasts through a reload', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Steady Rows')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two', 'Cas Three', 'Dee Four'],
+  })
+  const box = (name: string) => page.getByLabel(`Select ${name}`)
+  const bar = page.getByRole('group', { name: 'Selected candidates' })
+  const press = (name: string) => bar.getByRole('button', { name })
+  const place = (name: string) => box(name).boundingBox()
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto(`${board}?view=table`)
+    await page.waitForLoadState('networkidle')
+    await expect(bar).toContainText('Nobody selected')
+    for (const name of ['Move to…', 'Reject…']) {
+      await expect(press(name)).toBeDisabled()
+      await press(name).press('Enter')
+    }
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const axe = async () =>
+      (
+        await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+          .analyze()
+      ).violations
+    expect(await axe()).toEqual([])
+    // The last row, below the fold on a phone.
+    await box('Ann One').scrollIntoViewIfNeeded()
+    const ann = (await place('Ann One'))!
+    const ben = (await place('Ben Two'))!
+    for (const { x, y } of [ann, ben]) await page.mouse.click(x + 8, y + 8)
+    await expect(box('Ann One')).toBeChecked()
+    await expect(box('Ben Two')).toBeChecked()
+    await expect(bar).toContainText('2 candidates selected')
+    expect(await place('Ann One')).toEqual(ann)
+    expect(await axe()).toEqual([])
+    await box('Ann One').uncheck()
+    await box('Ben Two').uncheck()
+    await expect(bar).toContainText('Nobody selected')
+    expect(await place('Ann One')).toEqual(ann)
+  }
+
+  await box('Ann One').check()
+  let release = await holdReload(page)
+  await press('Move to…').focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: 'Offer' }).press('Enter')
+  await expect(press('Reject…')).toBeDisabled()
+  await expect(press('Move to…')).toBeFocused()
+  await box('Ben Two').check()
+  release()
+  await expect(page.getByText('1 candidate moved to Offer')).toBeVisible()
+  await expect(bar).toContainText('1 candidate selected')
+  await expect(box('Ben Two')).toBeChecked()
+  await expect(box('Ann One')).not.toBeChecked()
+  await page.unroute('**/_serverFn/**')
+
+  release = await holdReload(page)
+  await press('Reject…').click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Reject', exact: true })
+    .click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await box('Cas Three').check()
+  release()
+  await expect(page.getByText('1 candidate rejected')).toBeVisible()
+  await expect(box('Ben Two')).toHaveCount(0)
+  await expect(box('Cas Three')).toBeChecked()
+  await expect(bar).toContainText('1 candidate selected')
 })
 
 test('the chosen tab is in view on a phone, and the page does not jump', async ({

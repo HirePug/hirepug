@@ -204,6 +204,7 @@ export function Pages({
   total,
   page,
   pages,
+  loading,
   onPage,
 }: {
   /** How many rows are on the pages before this one. */
@@ -212,9 +213,18 @@ export function Pages({
   total: number
   page: number
   pages: number
+  /** These are still the numbers of the list before. */
+  loading: boolean
   onPage: (page: number) => void
 }) {
   if (total === 0) return null
+  const buttonProps = {
+    variant: 'secondary',
+    size: 'sm',
+    // Not disabled, which would lose the focus. Dimmed when loading takes long.
+    'aria-disabled': loading,
+    className: 'transition aria-disabled:opacity-50 aria-disabled:delay-300',
+  } as const
   return (
     <nav
       aria-label="Pages"
@@ -222,18 +232,16 @@ export function Pages({
     >
       {first + 1}–{first + shown} of {total.toLocaleString('en-US')}
       <Button
-        variant="secondary"
-        size="sm"
+        {...buttonProps}
         disabled={page === 1}
-        onClick={() => onPage(page - 1)}
+        onClick={() => !loading && onPage(page - 1)}
       >
         Previous
       </Button>
       <Button
-        variant="secondary"
-        size="sm"
+        {...buttonProps}
         disabled={page === pages}
-        onClick={() => onPage(page + 1)}
+        onClick={() => !loading && onPage(page + 1)}
       >
         Next
       </Button>

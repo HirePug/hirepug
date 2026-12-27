@@ -4,6 +4,7 @@ import {
   createBoard,
   createDraft,
   expect,
+  publishDraft,
   publishJob,
   signUpWithCompany,
   test,
@@ -25,7 +26,9 @@ test('the empty board of an open job copies its link', async ({ page }) => {
   await applicants(page)
   await expect(title(page)).toBeVisible()
   await expect(
-    page.getByText('Share the job link to get the first ones.'),
+    page.getByText(
+      'People who apply appear here. Share the job link to reach more people.',
+    ),
   ).toBeVisible()
   await expect(add(page)).toHaveCount(1)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -103,7 +106,9 @@ test('rejecting the last person empties the board, and Undo fills it', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Owner', 'Last Person')
-  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await publishDraft(page)
+  await page.goto(board)
   const card = page.getByRole('link', { name: 'Ann One' })
   await expect(card).toBeVisible()
   await expect(title(page)).toHaveCount(0)
@@ -112,6 +117,12 @@ test('rejecting the last person empties the board, and Undo fills it', async ({
     await page.getByRole('menuitem', { name: 'Reject' }).click({ timeout: 500 })
   }).toPass()
   await expect(title(page)).toBeVisible()
+  await expect(
+    page.getByText('Share the job link to reach more people.'),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Copy job link' }),
+  ).toBeVisible()
   await expect(card).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(card).toBeVisible()

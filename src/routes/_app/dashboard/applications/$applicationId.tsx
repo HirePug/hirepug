@@ -124,11 +124,17 @@ function Application() {
   )
 }
 
+// Not disabled while saving, which would lose the focus.
+const whileBusy = 'transition aria-disabled:opacity-50 aria-disabled:delay-300'
+
 function Header({ application }: { application: ApplicationDetails }) {
   const { id, candidate, job, stages, status, stageId, canWork } = application
   const run = useAction(jobsKey)
   const [rejecting, setRejecting] = useState(false)
   const [emailing, setEmailing] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const emailButton = useRef<HTMLButtonElement>(null)
+  const rejectButton = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const open = status === 'active' || status === 'hired'
   const at = stages.findIndex((stage) => stage.id === stageId)
@@ -207,30 +213,50 @@ function Header({ application }: { application: ApplicationDetails }) {
               {open && (
                 <Select
                   value={stageId}
+                  open={choosing}
+                  onOpenChange={(next) => setChoosing(next && !busy)}
                   onValueChange={(value) => {
                     const stage = stages.find((row) => row.id === value)
-                    if (stage && !busy) void moveTo(stage)
+                    if (stage) void moveTo(stage)
                   }}
                 >
                   <SelectTrigger
                     ref={stageMenu}
                     aria-label="Stage"
-                    className="min-w-44 rounded-full font-semibold"
+                    aria-disabled={busy}
+                    className={`max-w-full min-w-44 rounded-full font-semibold ${whileBusy}`}
                     savesAtOnce
                   >
-                    <SelectValue />
+                    <SelectValue>
+                      {current && (
+                        <>
+                          <StageDot kind={current.kind} position={at} />
+                          <span className="truncate">{current.name}</span>
+                        </>
+                      )}
+                    </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[calc(100vw-3rem)]">
                     {stages.map((stage, position) => (
-                      <SelectItem key={stage.id} value={stage.id}>
+                      <SelectItem
+                        key={stage.id}
+                        value={stage.id}
+                        className="py-1.5"
+                      >
                         <StageDot kind={stage.kind} position={position} />
-                        {stage.name}
+                        <span className="min-w-0 wrap-anywhere">
+                          {stage.name}
+                        </span>
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               )}
-              <Button variant="outline" onClick={() => setEmailing(true)}>
+              <Button
+                ref={emailButton}
+                variant="outline"
+                onClick={() => setEmailing(true)}
+              >
                 Send email
               </Button>
               {open ? (
@@ -245,6 +271,7 @@ function Header({ application }: { application: ApplicationDetails }) {
                     Mark withdrawn
                   </Button>
                   <Button
+                    ref={rejectButton}
                     variant="destructive-outline"
                     disabled={busy}
                     onClick={() => setRejecting(true)}
@@ -297,12 +324,14 @@ function Header({ application }: { application: ApplicationDetails }) {
       {canWork && emailing && (
         <EmailDialog
           application={application}
+          returnFocus={emailButton}
           onClose={() => setEmailing(false)}
         />
       )}
       {canWork && rejecting && (
         <RejectDialog
           who={candidate.fullName}
+          returnFocus={rejectButton}
           onReject={(what) =>
             change(what, 'Rejected', () => setRejecting(false))
           }
@@ -335,9 +364,6 @@ function RejectionBanner({
     { id: '', name: 'No reason' },
     ...(reasons?.filter((row) => !row.archived) ?? []),
   ]
-  // Not disabled while saving, which would lose the focus.
-  const whileBusy =
-    'transition aria-disabled:opacity-50 aria-disabled:delay-300'
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl bg-ended px-5 py-3.5">
       <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-3.5 gap-y-2">

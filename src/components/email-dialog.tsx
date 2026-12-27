@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
 import {
@@ -81,9 +82,12 @@ export function EmailFields({
 
 export function EmailDialog({
   application: { id, candidate, job, company },
+  returnFocus,
   onClose,
 }: {
   application: ApplicationDetails
+  /** The button that opens it. */
+  returnFocus: RefObject<HTMLElement | null>
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
@@ -111,7 +115,13 @@ export function EmailDialog({
   )
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto">
+      <DialogContent
+        className="max-h-[90svh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Email {candidate.fullName}</DialogTitle>
           <DialogDescription>

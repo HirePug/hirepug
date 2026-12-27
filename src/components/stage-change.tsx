@@ -31,7 +31,12 @@ export type Card = {
 export type BoardCard = Awaited<ReturnType<typeof getPipeline>>[number]
 /** Where a card goes: a stage, out of the pipeline, or back into it. */
 export type Target = Stage | 'reject' | 'restore'
-export type StageChange = { card: Card; to: Target; undo?: boolean }
+export type StageChange = {
+  card: Card
+  to: Target
+  /** The change that this one reverses. */
+  undoes?: Last
+}
 /** The last change, which can be undone. */
 type Last = StageChange & { from: Stage }
 export type StageChanges = ReturnType<typeof useStageChanges>
@@ -121,11 +126,11 @@ export function useStageChanges(
     },
     onSuccess: (_, done) => {
       // An undo needs no undo of its own.
-      if (done.undo) return
+      if (done.undoes) return
       const from = stages.find((stage) => stage.id === done.card.stageId)
       setLast(from && { ...done, from })
     },
-    onError: (error, { card, to }, rejected) => {
+    onError: (error, { card, to, undoes }, rejected) => {
       if (rejected) {
         update(card.jobId, (cards) => [
           ...cards.filter((c) => c.id !== card.id),
@@ -134,6 +139,8 @@ export function useStageChanges(
       } else if (typeof to === 'object') {
         place(card, card.stageId)
       }
+      // To try again. A newer change still on its way replaces it.
+      if (undoes) setLast(undoes)
       toast.error(errorMessage(error))
     },
     onSettled: (_data, _error, { card }) => {
@@ -153,17 +160,37 @@ export function useStageChanges(
     if (!last) return
     clear()
     if (last.to === 'reject') {
-      change({ card: last.card, to: 'restore', undo: true })
+      change({ card: last.card, to: 'restore', undoes: last })
     } else if (last.to !== 'restore') {
       change({
         card: { ...last.card, stageId: last.to.id },
         to: last.from,
-        undo: true,
+        undoes: last,
       })
     }
   }
 
-  return { last, saving, change, undo, clear }
+  // :focus-visible does not tell: it also fits a menu that a click has opened.
+  const keyboard = useRef(false)
+  useEffect(() => {
+    const listener = new AbortController()
+    for (const type of ['keydown', 'pointerdown'] as const) {
+      window.addEventListener(
+        type,
+        () => (keyboard.current = type === 'keydown'),
+        { capture: true, signal: listener.signal },
+      )
+    }
+    return () => listener.abort()
+  }, [])
+  /** Gives a menu in a table the focus. With a mouse or a tap, the page stays
+   * where it is. With the keyboard, it scrolls as far as needed to show it. */
+  function focusMenu(menu: HTMLElement) {
+    menu.focus({ preventScroll: true })
+    if (keyboard.current) menu.scrollIntoView({ block: 'nearest' })
+  }
+
+  return { last, saving, change, undo, clear, focusMenu }
 }
 
 /** What changed last, with an Undo button. Goes in an element with a status
@@ -213,7 +240,7 @@ export function TableChangeNote({
   rows: { id: string }[]
   loading: boolean
 }) {
-  const { last, saving } = changes
+  const { last, saving, focusMenu } = changes
   const button = useRef<HTMLButtonElement>(null)
   const changed = useRef<string>(undefined)
   // The focus is lost when its row moves or leaves, and when Undo goes away.
@@ -222,13 +249,18 @@ export function TableChangeNote({
     if (!changed.current) return
     if (document.activeElement === document.body) {
       const menu = document.getElementById(stageMenuId(changed.current))
-      if (menu) menu.focus()
+      if (menu) focusMenu(menu)
       // It is in view already, but scrolling to it would go down the page.
       else button.current?.focus({ preventScroll: true })
     }
     // Later reloads leave the focus alone.
     if (saving.length === 0 && !loading) changed.current = undefined
   }, [last, saving, rows, loading])
+  // The note comes over the lowest rows.
+  useEffect(() => {
+    const menu = last && document.getElementById(stageMenuId(last.card.id))
+    if (menu && menu === document.activeElement) focusMenu(menu)
+  }, [last])
 
   return (
     <div

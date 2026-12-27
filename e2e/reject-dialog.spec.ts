@@ -5,6 +5,7 @@ import {
   chooseReason,
   createDraft,
   expect,
+  holdReload,
   queryDatabase,
   reasonField,
   recordedEmails,
@@ -41,17 +42,6 @@ const rejections = (email: string) =>
      join candidate on candidate.id = candidate_id where candidate.email = $1`,
     [email],
   )
-
-/** Lets the page save, but load nothing until the function it returns runs. */
-async function holdReload(page: Page) {
-  let release = () => {}
-  const held = new Promise<void>((resolve) => (release = resolve))
-  await page.route('**/_serverFn/**', async (route) => {
-    if (route.request().method() === 'GET') await held
-    await route.continue()
-  })
-  return () => release()
-}
 
 async function expectNothingHappened(email: string) {
   expect(await rejections(email)).toEqual([{ status: 'active', details: null }])
@@ -325,8 +315,16 @@ test('several people are rejected with a reason and their own email', async ({
   await page.getByRole('link', { name: 'Baker' }).click()
   await page.getByRole('button', { name: 'Table' }).click()
   await page.getByLabel('Select all on this page').check()
-  await page.getByRole('button', { name: 'Reject…' }).click()
+  const rejecting = page.getByRole('button', { name: 'Reject…' })
+  await rejecting.focus()
+  await page.keyboard.press('Enter')
   await expect(title(page, 'Reject 2 candidates?')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(rejecting).toBeFocused()
+  await rejecting.click()
+  await button(page, 'Cancel').click()
+  await expect(rejecting).toBeFocused()
+  await rejecting.click()
   await chooseReason(page, 'Missing skills')
   await details(page).fill('No sourdough')
   await sendEmail(page).check()
@@ -344,6 +342,7 @@ test('several people are rejected with a reason and their own email', async ({
   await expect(page.getByText('2 candidates rejected')).toHaveCount(0)
   release()
   await expect(page.getByText('2 candidates rejected')).toBeVisible()
+  // Nobody is left in this tab.
   await expect(selected).toHaveCount(0)
   for (const [email, name] of [
     [rosa, 'Rosa Rye'],
@@ -422,6 +421,31 @@ test('rejecting with an email works without any reasons', async ({ page }) => {
   await expect(options(page)).toHaveText(['No reason'])
   await page.keyboard.press('Escape')
   await rejectWithEmail(page, email)
+})
+
+test('the focus goes back to the button that opened a dialog', async ({
+  page,
+}) => {
+  await openDialog(page, 'Returners')
+  await page.keyboard.press('Escape')
+  for (const name of ['Reject…', 'Send email']) {
+    const opener = page.getByRole('main').getByRole('button', { name })
+    for (const close of ['Escape', 'Cancel', 'Close']) {
+      await opener.focus()
+      await page.keyboard.press('Enter')
+      await expect(dialog(page)).toBeVisible()
+      if (close === 'Escape') await page.keyboard.press('Escape')
+      else await button(page, close).click()
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(opener).toBeFocused()
+    }
+  }
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await field(page, 'Subject').fill('Hi')
+  await field(page, 'Message').fill('Hello')
+  await button(page, 'Send email').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Send email' })).toBeFocused()
 })
 
 test('the dialog closes once the rejection is saved', async ({ page }) => {

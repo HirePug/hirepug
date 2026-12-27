@@ -52,7 +52,7 @@ describe('appliedAgo', () => {
       appliedAgo({ origin, appliedAt: new Date(appliedAt) }, now)
     expect(ago('2026-12-21T01:00:00Z')).toBe(`${verb} today`)
     expect(ago('2026-12-20T23:00:00Z')).toBe(`${verb} yesterday`)
-    expect(ago('2026-12-14T12:00:00Z')).toBe(`${verb} 7 days ago`)
+    expect(ago('2026-12-14T12:00:00Z')).toBe(`${verb} 7d ago`)
   })
 })
 

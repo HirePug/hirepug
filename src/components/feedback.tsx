@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { cn } from 'cn'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import {
   ConfirmButton,
@@ -45,6 +46,8 @@ type Note = ApplicationDetails['notes'][number]
 
 export function Notes({ application }: { application: ApplicationDetails }) {
   const [editing, setEditing] = useState<string>()
+  // The note whose form closed. Its Edit button gets the focus.
+  const edited = useRef<string>(undefined)
   // A new key empties the form.
   const [added, setAdded] = useState(0)
   return (
@@ -65,7 +68,11 @@ export function Notes({ application }: { application: ApplicationDetails }) {
                 <NoteForm
                   application={application}
                   note={note}
-                  onSaved={() => setEditing(undefined)}
+                  onSaved={() => {
+                    edited.current = note.id
+                    // Another note can be open by now.
+                    setEditing((id) => (id === note.id ? undefined : id))
+                  }}
                 />
               </li>
             ) : (
@@ -73,6 +80,7 @@ export function Notes({ application }: { application: ApplicationDetails }) {
                 key={note.id}
                 note={note}
                 own={note.authorId === application.viewerId}
+                edited={edited}
                 onEdit={() => setEditing(note.id)}
               />
             ),
@@ -88,13 +96,22 @@ export function Notes({ application }: { application: ApplicationDetails }) {
 function NoteItem({
   note,
   own,
+  edited,
   onEdit,
 }: {
   note: Note
   own: boolean
+  edited: RefObject<string | undefined>
   onEdit: () => void
 }) {
   const run = useAction(jobsKey)
+  const edit = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (edited.current !== note.id) return
+    edited.current = undefined
+    // Someone can be in another field by now.
+    if (document.activeElement === document.body) edit.current?.focus()
+  }, [edited, note.id])
   return (
     <li className="grid gap-1.5 rounded-2xl bg-tint px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-2.5">
@@ -108,6 +125,7 @@ function NoteItem({
         {own && (
           <span className="-my-1 ml-auto flex">
             <Button
+              ref={edit}
               variant="ghost"
               size="sm"
               aria-label="Edit note"
@@ -148,6 +166,13 @@ function NoteForm({
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const editing = note !== undefined
+  useEffect(() => {
+    // Browsers put the cursor before the text.
+    const field = textarea.current
+    if (editing)
+      field?.setSelectionRange(field.value.length, field.value.length)
+  }, [editing])
   function mention(name: string) {
     const field = textarea.current!
     const { selectionStart: start, selectionEnd: end, value } = field

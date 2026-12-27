@@ -281,6 +281,14 @@ it('puts everyone of a job in the right tabs, and counts them', async () => {
     total: 0,
     tabCounts: {},
   })
+  // The export only needs the totals.
+  const counted = await applications.listApplications(asOwner(orgA), {
+    ...everything,
+    jobId,
+    tab: 'rejected',
+    size: 1,
+  })
+  expect(counted).toMatchObject({ total: 1, people: 1, tabCounts: undefined })
 })
 
 it('records who added a candidate, and refuses the same person twice', async () => {

@@ -92,7 +92,7 @@ function Candidates() {
     navigate({
       search: (previous) => ({ ...previous, shown: STEP, ...changes }),
       replace: 'q' in changes || 'shown' in changes,
-      resetScroll: !('shown' in changes),
+      resetScroll: !('q' in changes || 'shown' in changes),
     })
   const clear = () => change({ q: '', job: '', stage: '', status: '', page: 1 })
 

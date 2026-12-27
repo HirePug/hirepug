@@ -43,7 +43,8 @@ const utcDay = (date: Date) =>
       DAY,
   )
 
-/** "Applied 3 days ago", or "Added" by the team, in whole calendar days. */
+/** "Applied 3d ago", or "Added" by the team, in whole calendar days. Short, to
+ * fit on one line of a card. */
 export function appliedAgo(
   { origin, appliedAt }: { origin: ApplicationOrigin; appliedAt: Date },
   now = new Date(),
@@ -52,7 +53,7 @@ export function appliedAgo(
   const days = utcDay(now) - utcDay(appliedAt)
   if (days <= 0) return `${verb} today`
   if (days === 1) return `${verb} yesterday`
-  return `${verb} ${days} days ago`
+  return `${verb} ${days}d ago`
 }
 
 export const boardOrders = {
