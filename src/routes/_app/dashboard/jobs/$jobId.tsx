@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import {
   Link,
   Navigate,
@@ -7,10 +7,13 @@ import {
   redirect,
   useMatch,
   useMatches,
+  useRouter,
 } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
+import { errorMessage } from '#/components/form.tsx'
 import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
 import { UnsavedContext } from '#/components/job-form.tsx'
@@ -37,6 +40,7 @@ import {
   duplicateJob,
   jobQuery,
   jobsKey,
+  removeSampleData,
 } from '#/lib/functions/jobs.ts'
 import { jobActions, jobStatuses, jobVisibilities } from '#/lib/jobs.ts'
 import type { JobRight } from '#/lib/jobs.ts'
@@ -270,7 +274,7 @@ function JobLayout() {
                 {job.status === 'open' ? 'View job post' : 'Preview job post'}
               </a>
             </Button>
-            {can('publish') && (
+            {can('publish') && !job.isSample && (
               <Button
                 disabled={disabled}
                 onClick={async () => {
@@ -286,7 +290,7 @@ function JobLayout() {
                 Publish job
               </Button>
             )}
-            {onApplicants && rights.workWithCandidates && (
+            {onApplicants && rights.workWithCandidates && !job.isSample && (
               <Button ref={addButton} onClick={() => setAdding(true)}>
                 <PlusIcon className="size-5" />
                 Add candidate
@@ -300,6 +304,7 @@ function JobLayout() {
           </p>
         )}
       </div>
+      {job.isSample && <SampleNotice canRemove={job.canRemoveSample} />}
       {shownTabs.length > 1 && (
         <Tabs label="Job sections">
           {shownTabs.map(({ to, label }) => (
@@ -344,5 +349,85 @@ function JobLayout() {
         />
       )}
     </UnsavedContext>
+  )
+}
+
+/** On every tab of the sample job. Only owners and admins can remove it. */
+function SampleNotice({ canRemove }: { canRemove: boolean }) {
+  const queryClient = useQueryClient()
+  const navigate = Route.useNavigate()
+  const router = useRouter()
+  const { jobId } = Route.useParams()
+  const [removing, setRemoving] = useState(false)
+
+  async function remove() {
+    setRemoving(true)
+    try {
+      await removeSampleData()
+    } catch (error) {
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      toast.error(errorMessage(error))
+      setRemoving(false)
+      return
+    }
+    // The next pages then load their lists again. Settings show the sample's
+    // sources and newest applicant too. Never what is still loading: the page
+    // that waits for it would fail.
+    queryClient.removeQueries({ type: 'inactive', fetchStatus: 'idle' })
+    // That can be from before, so wait for it and load it again.
+    await Promise.allSettled(
+      queryClient
+        .getQueryCache()
+        .findAll({ fetchStatus: 'fetching' })
+        .map((query) => query.promise),
+    )
+    // They did not wait, and may be typing elsewhere by now.
+    if (!router.latestLocation.pathname.includes(jobId)) {
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      toast.success('Sample data removed')
+      return
+    }
+    queryClient.removeQueries({ type: 'inactive', fetchStatus: 'idle' })
+    // Leave before the rest: reloading this page's data would fail now. What is
+    // not saved here belongs to the job that is gone.
+    await navigate({ to: '/dashboard/jobs', ignoreBlocker: true })
+    queryClient.removeQueries({
+      queryKey: jobsKey,
+      type: 'inactive',
+      fetchStatus: 'idle',
+    })
+    toast.success('Sample data removed')
+    // The button had it, and is gone.
+    const title = document.querySelector('h1')
+    if (title && document.activeElement === document.body) {
+      title.tabIndex = -1
+      title.focus({ preventScroll: true })
+    }
+  }
+
+  return (
+    <section
+      aria-label="About this sample job"
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-2xl bg-cream px-5 py-3.5"
+    >
+      <p className="min-w-0 flex-[1_1_320px] leading-normal">
+        This is a sample job with made-up candidates. Try anything: they never
+        get an email, and they do not count in reports or exports.
+      </p>
+      {canRemove && (
+        <Button
+          variant="outline"
+          size="sm"
+          // Not disabled, which would lose the focus.
+          aria-disabled={removing}
+          className="transition aria-disabled:opacity-50"
+          onClick={() => {
+            if (!removing) void remove()
+          }}
+        >
+          Remove sample data
+        </Button>
+      )}
+    </section>
   )
 }

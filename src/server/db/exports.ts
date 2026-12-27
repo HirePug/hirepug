@@ -3,7 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import { applicationStatuses } from '#/lib/application.ts'
 import { csvLine } from '#/server/csv.ts'
 import type { CsvValue } from '#/server/csv.ts'
-import { matchingApplications } from '#/server/db/applications.ts'
+import { isRealJob, matchingApplications } from '#/server/db/applications.ts'
 import type { ApplicationConditions } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -22,7 +22,8 @@ import {
 import { sourceName } from '#/server/db/sources.ts'
 
 // CSV files, made in pieces so that large ones need little memory. As
-// everywhere, the viewer comes from the caller's verified membership.
+// everywhere, the viewer comes from the caller's verified membership. The sample
+// job is left out, and with it the sample candidates.
 
 const BATCH = 500
 
@@ -46,6 +47,7 @@ export async function* exportCandidates(
   viewer: Viewer,
   filter: ApplicationConditions,
 ) {
+  const isReal = isRealJob(viewer.orgId, application.jobId)
   yield csvLine([
     'Name',
     'Email',
@@ -61,7 +63,7 @@ export async function* exportCandidates(
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(stage, eq(stage.id, application.stageId))
-    .where(matchingApplications(viewer, filter))
+    .where(and(matchingApplications(viewer, filter), isReal))
   const batches = inBatches<
     typeof candidate.$inferSelect & { applications: number; position: string }
   >(async (last) => {
@@ -77,6 +79,7 @@ export async function* exportCandidates(
         and(
           eq(candidate.organizationId, viewer.orgId),
           inArray(candidate.id, matching),
+          isReal,
           before(sql`${candidate.createdAt}`, sql`${candidate.id}`, last),
         ),
       )
@@ -173,6 +176,7 @@ export async function* exportApplications(
       .where(
         and(
           matchingApplications(viewer, filter),
+          isRealJob(viewer.orgId, application.jobId),
           before(sql`${application.appliedAt}`, sql`${application.id}`, last),
         ),
       )

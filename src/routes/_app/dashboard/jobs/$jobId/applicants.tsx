@@ -197,7 +197,8 @@ function Applicants() {
             job.status === 'open' ? (
               <CopyButton text={job.publicUrl} what="job link" />
             ) : (
-              workWithCandidates && (
+              workWithCandidates &&
+              !job.isSample && (
                 <Button ref={addButton} onClick={() => setAdding(true)}>
                   Add candidate
                 </Button>
@@ -205,11 +206,13 @@ function Applicants() {
             )
           }
         >
-          {job.status === 'open'
-            ? 'People who apply appear here. Share the job link to reach more people.'
-            : job.status === 'draft'
-              ? `People who apply appear here once the job is published.${workWithCandidates ? ' You can already add people yourself.' : ''}`
-              : `This job takes no new applications.${workWithCandidates ? ' You can still add people yourself.' : ''}`}
+          {job.isSample
+            ? 'This is a sample job, so nobody can be added to it.'
+            : job.status === 'open'
+              ? 'People who apply appear here. Share the job link to reach more people.'
+              : job.status === 'draft'
+                ? `People who apply appear here once the job is published.${workWithCandidates ? ' You can already add people yourself.' : ''}`
+                : `This job takes no new applications.${workWithCandidates ? ' You can still add people yourself.' : ''}`}
         </EmptyState>
       )}
       {view === 'board' ? (
@@ -373,6 +376,7 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
         stages={job.stages}
         canWork={job.rights.workWithCandidates}
         jobId={jobId}
+        isSample={job.isSample}
         changes={moves}
       />
       {job.rights.workWithCandidates && (

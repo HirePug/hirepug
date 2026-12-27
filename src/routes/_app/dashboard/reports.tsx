@@ -107,11 +107,13 @@ function Filters({ filter }: { filter: ReportFilter }) {
         onChange={(event) => change({ job: event.target.value })}
       >
         <option value="">All jobs</option>
-        {jobs.map(({ id, title }) => (
-          <option key={id} value={id}>
-            {title}
-          </option>
-        ))}
+        {jobs
+          .filter((job) => !job.isSample)
+          .map(({ id, title }) => (
+            <option key={id} value={id}>
+              {title}
+            </option>
+          ))}
       </select>
     </>
   )

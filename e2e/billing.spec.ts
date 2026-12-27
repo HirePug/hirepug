@@ -82,6 +82,8 @@ const choosePlanButtons = (page: Page) =>
 const chooseAgain = (page: Page) =>
   page.getByRole('alertdialog', { name: 'Choose a plan again?' })
 
+const toasts = (page: Page) => page.locator('[data-sonner-toast]')
+
 /** Back to a page that waits for a payment, where plans can be chosen at once. */
 async function comeBackWaiting(page: Page) {
   await page.goto('/settings/billing?checkout=done')
@@ -382,6 +384,7 @@ test.describe('with billing on', () => {
     await expect(dialog).toHaveCount(0)
     await expect(growth).toBeFocused()
     expect(sent).toEqual([])
+    await expect(toasts(page)).toHaveCount(0)
     await page.setViewportSize({ width: 1280, height: 720 })
 
     // Going on starts a checkout, and the browser stays on this page.
@@ -403,6 +406,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(planMessage(page)).toHaveText(thankYou)
     await expect(trial).toHaveCount(0)
+    await expect(toasts(page)).toHaveCount(0)
   })
 
   test('Back from the checkout without paying, a plan can be chosen', async ({
@@ -468,7 +472,7 @@ test.describe('with billing on', () => {
     await chooseAgain(page)
       .getByRole('button', { name: 'Continue to checkout' })
       .click()
-    await expect(page.locator('[data-sonner-toast]')).toBeVisible()
+    await expect(toasts(page)).toBeVisible()
     await expect(chooseAgain(page)).toHaveCount(0)
     for (const button of await choosePlanButtons(page).all()) {
       await expect(button).toBeEnabled()
@@ -476,27 +480,77 @@ test.describe('with billing on', () => {
     await expect(page.locator('body')).not.toBeFocused()
   })
 
-  test('a payment that arrives while the page asks closes the question', async ({
+  for (const plan of ['Growth', 'Scale']) {
+    test(`a payment for Growth that arrives while the page asks about ${plan} closes the question, and a message says so`, async ({
+      page,
+    }) => {
+      const company = `Asked ${plan} Co`
+      await signUpWithCompany(page, 'Owner', company)
+      await comeBackWaiting(page)
+      await page.setViewportSize({ width: 375, height: 667 })
+      const pressed = page.getByRole('button', { name: `Choose ${plan}` })
+      const card = page.getByRole('listitem', {
+        name: plan,
+        // Behind the question.
+        includeHidden: true,
+      })
+      await pressed.click()
+      await expect(chooseAgain(page)).toBeVisible()
+      const before = await card.boundingBox()
+      let sent = 0
+      page.on('request', (request) => {
+        if (request.method() === 'POST') sent++
+      })
+
+      await payElsewhere(page)
+      await expect(chooseAgain(page)).toHaveCount(0)
+      const message = toasts(page)
+      await expect(message).toHaveText('Thank you. Your Growth plan is active.')
+      await expect(message).toBeInViewport({ ratio: 1 })
+      await expect(planMessage(page)).toHaveText(thankYou)
+      // The button of Growth is now the disabled "Your plan".
+      await expect(plan === 'Growth' ? card : pressed).toBeFocused()
+      // The bar at the top, above the plans, has gone.
+      await expect(page.getByText('14 days left in your trial.')).toHaveCount(0)
+      expect((await card.boundingBox())!.y).toBeCloseTo(before!.y, 0)
+
+      // It does not come back when the page looks for the plan again.
+      await expect(message).toHaveCount(0)
+      await page.waitForResponse((response) =>
+        response.url().includes('/_serverFn/'),
+      )
+      await expect(message).toHaveCount(0)
+      expect(sent).toBe(0)
+      expect(
+        await subscriptionOf(company.toLowerCase().replaceAll(' ', '-')),
+      ).toEqual([{ plan: 'growth', interval: 'monthly', status: 'active' }])
+    })
+  }
+
+  test('a plan that arrives with a failed payment closes the question without thanks', async ({
     page,
   }) => {
-    await signUpWithCompany(page, 'Owner', 'Question Co')
+    await signUpWithCompany(page, 'Owner', 'Declined Co')
     await comeBackWaiting(page)
-    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
     await expect(chooseAgain(page)).toBeVisible()
-    let sent = 0
-    page.on('request', (request) => {
-      if (request.method() === 'POST') sent++
+    // The page hears of the plan once its payment has failed.
+    const failed = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      await failed.promise
+      await route.continue()
     })
-
     await payElsewhere(page)
+    await queryDatabase(
+      'billing',
+      `update subscription set status = 'past_due' where organization_id = ${organizationOf}`,
+      ['declined-co'],
+    )
+    failed.resolve()
     await expect(chooseAgain(page)).toHaveCount(0)
-    await expect(planMessage(page)).toHaveText(thankYou)
-    // Its button is now the disabled "Your plan".
-    await expect(page.getByRole('listitem', { name: 'Growth' })).toBeFocused()
-    expect(sent).toBe(0)
-    expect(await subscriptionOf('question-co')).toEqual([
-      { plan: 'growth', interval: 'monthly', status: 'active' },
-    ])
+    await expect(page.getByText('Payment failed.')).toBeVisible()
+    await expect(toasts(page)).toHaveCount(0)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
   test('the bar at the top follows a payment that arrives after the checkout', async ({
@@ -574,7 +628,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText('14 days left in your trial.')).toBeVisible()
     await expect(barLink(page)).toHaveCount(0)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
-    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+    await expect(toasts(page)).toHaveCount(0)
     expect(errors).toEqual([])
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
@@ -770,6 +824,45 @@ test.describe('with billing on', () => {
     expect(await subscriptionOf('follow-co')).toEqual([
       { plan: 'scale', interval: 'annual', status: 'active' },
     ])
+  })
+
+  test('"How to pay" fits on a narrow phone, and is one row on a wide screen', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Narrow Co')
+    await page.goto('/settings/billing')
+    const group = page.getByRole('group', { name: 'How to pay' })
+    const plans = page.getByRole('list').filter({ hasText: 'Starter' })
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 667 })
+      for (const [name, price] of [
+        ['Yearly', '$490 a year'],
+        ['Monthly', '$49 a month'],
+      ] as const) {
+        await chooseHowToPay(page, name)
+        await expect(page.getByText(price)).toBeVisible()
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width)
+        for (const part of [
+          group,
+          ...(await group.getByRole('button').all()),
+        ]) {
+          expect((await part.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+          expect(
+            await part.evaluate((node) => node.scrollWidth - node.clientWidth),
+          ).toBe(0)
+        }
+      }
+      const box = (await group.boundingBox())!
+      const list = (await plans.boundingBox())!
+      expect(box.x).toBe(list.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(list.x + list.width)
+      if (width === 1280) {
+        expect(box.height).toBeLessThan(60)
+        expect(box.width).toBeLessThan(400)
+      }
+    }
   })
 
   test.describe('far from the server', () => {

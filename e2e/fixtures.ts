@@ -110,20 +110,50 @@ export async function fillSignUp(page: Page, name: string, email?: string) {
   await page.getByRole('button', { name: 'Create account' }).click()
 }
 
-/** Signs up a new owner and creates their company. Ends on the dashboard. */
+/** Call this right before the click that creates a company. Its sample job is
+ * gone before the page after it opens. */
+export const withoutSample = (page: Page, company: string) =>
+  page.route(
+    '**/dashboard',
+    async (route) => {
+      await Promise.all(
+        servers.map((server) =>
+          queryDatabase(
+            server,
+            `with company as (select id from organization where name = $1),
+             people as (
+               delete from candidate
+               where organization_id in (table company) and is_sample
+             )
+             delete from job
+             where organization_id in (table company) and is_sample`,
+            [company],
+          ),
+        ),
+      )
+      await route.continue()
+    },
+    { times: 1 },
+  )
+
+/** Signs up a new owner and creates their company, without the sample job
+ * unless a test is about that. Ends on the dashboard. */
 export async function signUpWithCompany(
   page: Page,
   name: string,
   company: string,
+  { sample = false } = {},
 ) {
   const email = uniqueEmail('owner')
   await page.goto('/sign-up')
   await fillSignUp(page, name, email)
-  // Enabled once React is ready, which then suggests an address.
-  const next = page.getByRole('button', { name: 'Continue' })
+  // Enabled once React is ready, which then suggests an address. Exact, or it is
+  // "Continue with Google" on the page before.
+  const next = page.getByRole('button', { name: 'Continue', exact: true })
   await expect(next).toBeEnabled()
   await page.getByLabel('Company name').fill(company)
   await expect(page.getByText(/is available\./)).toBeVisible()
+  if (!sample) await withoutSample(page, company)
   await next.click()
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
   return email
