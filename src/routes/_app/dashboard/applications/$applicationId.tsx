@@ -42,7 +42,7 @@ import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
-import { LocalTime, formatDate } from '#/components/time.tsx'
+import { LocalTime, formatDate, useTimeZone } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -138,6 +138,7 @@ const whileBusy = 'transition aria-disabled:opacity-50 aria-disabled:delay-300'
 function Header({ application }: { application: ApplicationDetails }) {
   const { id, candidate, job, stages, status, stageId, canWork } = application
   const run = useAction(jobsKey)
+  const timeZone = useTimeZone()
   const [rejecting, setRejecting] = useState(false)
   const [emailing, setEmailing] = useState(false)
   const [choosing, setChoosing] = useState(false)
@@ -149,6 +150,8 @@ function Header({ application }: { application: ApplicationDetails }) {
   if (choosing && !(open && canWork)) setChoosing(false)
   const at = stages.findIndex((stage) => stage.id === stageId)
   const current = stages[at]
+  const applied = (zone: string) =>
+    `Applied ${formatDate(application.appliedAt, zone)}, ${application.source}`
 
   const change = async (
     what: ApplicationChange,
@@ -212,8 +215,18 @@ function Header({ application }: { application: ApplicationDetails }) {
               </span>
             )}
             {status !== 'rejected' && <StatusBadge status={status} />}
-            <span className="min-w-0 wrap-anywhere">
-              Applied {formatDate(application.appliedAt)}, {application.source}
+            <span className="grid min-w-0 wrap-anywhere *:[grid-area:1/1]">
+              <span>{applied(timeZone)}</span>
+              {/* As large as on any day it can be in the world, so that nothing
+                  moves when the browser fills in the viewer's. */}
+              {['Etc/GMT+12', 'UTC', 'Etc/GMT-14'].map((zone) => (
+                <span
+                  key={zone}
+                  aria-hidden
+                  data-text={applied(zone)}
+                  className="invisible before:content-[attr(data-text)]"
+                />
+              ))}
             </span>
           </>
         }

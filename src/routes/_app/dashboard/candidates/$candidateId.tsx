@@ -14,7 +14,7 @@ import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { NotFoundPart, Section, notFoundTitle } from '#/components/page.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
-import { formatDate } from '#/components/time.tsx'
+import { formatDate, useTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Table,
@@ -50,6 +50,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
 )
 
 function Candidate() {
+  const timeZone = useTimeZone()
   const { candidateId } = Route.useParams()
   const { data: candidate } = useSuspenseQuery(candidateQuery(candidateId))
   const { data: viewer } = useSuspenseQuery(viewerQuery)
@@ -168,7 +169,11 @@ function Candidate() {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>{formatDate(application.appliedAt)}</TableCell>
+                  {/* Room for every date, so that the title does not wrap when
+                      the browser fills in the viewer's day. */}
+                  <TableCell className="min-w-29">
+                    {formatDate(application.appliedAt, timeZone)}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
