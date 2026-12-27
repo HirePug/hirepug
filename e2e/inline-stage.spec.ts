@@ -502,10 +502,10 @@ test('nobody exports the filter before while the next one loads', async ({
     await expect(exportButton).toHaveText(label)
     await expect(exportButton).toHaveAttribute('aria-disabled', 'false')
     await exportButton.click()
+    await expect(items).toHaveCount(2)
     for (const item of await items.all()) {
       await expect(item).toHaveAttribute('href', new RegExp(filter))
     }
-    await expect(items).toHaveCount(2)
     await page.keyboard.press('Escape')
     await expect(items).toHaveCount(0)
   }
@@ -547,6 +547,72 @@ test('nobody exports the filter before while the next one loads', async ({
   await search.press('Backspace')
   await page.clock.resume()
   await exportsFilter('Export 1 application as CSV', 'q=two&')
+})
+
+test('an open export menu closes when the next filter loads', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Early Exports')
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'Ben Two'] })
+  const exportButton = page.getByRole('button', { name: /^Export/ })
+  const search = page.getByLabel('Search by name or email')
+  const items = page.getByRole('menuitem')
+  const downloads: string[] = []
+  page.on('download', (file) => downloads.push(file.url()))
+
+  await page.clock.install()
+  await page.goto('/dashboard/candidates?status=active')
+  await expect(exportButton).toHaveText('Export 2 applications as CSV')
+  await page.waitForLoadState('networkidle')
+
+  for (const [text, elsewhere] of [
+    ['two', false],
+    ['one', true],
+  ] as const) {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    // Only the rows are late, not the check of the viewer before a download.
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().url().includes('payload')) await held
+      await route.continue()
+    })
+    const fade = await page.addStyleTag({
+      content: '[role=menu][data-state=closed] { animation-duration: 60s }',
+    })
+    // The search starts a moment after the last letter.
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000)
+    await search.fill(text)
+    await exportButton.click()
+    await expect(items).toHaveCount(2)
+    await page.clock.runFor(250)
+    await expect(page).toHaveURL(new RegExp(`q=${text}`))
+    await expect(page.getByRole('menu')).toHaveAttribute('data-state', 'closed')
+    // Forced, because Playwright waits until the menu stands still.
+    await items.first().click({ force: true })
+    await expect(items.first()).toBeFocused()
+    await page.keyboard.press('Enter')
+    if (elsewhere) await search.focus()
+    await fade.evaluate((style: HTMLStyleElement) => style.remove())
+    await expect(items).toHaveCount(0)
+    // Radix gives the focus back in a timer.
+    await page.clock.runFor(1)
+    await expect(elsewhere ? search : exportButton).toBeFocused()
+
+    release()
+    await page.clock.resume()
+    await expect(exportButton).toHaveText('Export 1 application as CSV')
+    await expect(exportButton).toHaveAttribute('aria-disabled', 'false')
+    await expect(items).toHaveCount(0)
+    await expect(elsewhere ? search : exportButton).toBeFocused()
+    await exportButton.click()
+    const download = page.waitForEvent('download')
+    await items.first().click()
+    await download
+    await expect(items).toHaveCount(0)
+    // The first one since the search.
+    expect(downloads.splice(0)).toEqual([expect.stringContaining(`q=${text}&`)])
+    await page.unroute('**/_serverFn/**')
+  }
 })
 
 test('fits a phone, and has no accessibility problems axe can find', async ({

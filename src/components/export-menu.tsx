@@ -29,6 +29,8 @@ export function ExportMenu({
   loading?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  // Its links have the filter before. It does not open again by itself.
+  if (loading && open) setOpen(false)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   if (!viewer?.organization?.canManage) return null
   const filters = new URLSearchParams({ q, stage, status })
@@ -51,7 +53,15 @@ export function ExportMenu({
           <span className="min-w-0">{label}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align="end"
+        // While it fades out, its items would still download. Enter is a click too.
+        onClickCapture={(event) => {
+          if (open) return
+          event.preventDefault()
+          event.stopPropagation()
+        }}
+      >
         <DropdownMenuItem asChild>
           <ExportLink path="applications" filters={filters}>
             Applications
