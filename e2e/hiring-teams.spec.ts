@@ -358,7 +358,8 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
     'Owners and admins can do everything on every job, also when they are not on its team.',
   )
   for (const text of [
-    'Job lead and Full access: can do everything on this job.',
+    'Job lead: can do everything on this job, and reads private notes.',
+    'Full access: can do everything on this job, except read the private notes of others.',
     'Can hire: works with the candidates, but cannot change the job.',
     'Can review: sees the candidates, and adds notes and evaluations.',
     'Can create: edits and publishes the job post and its form, but does not see candidates.',

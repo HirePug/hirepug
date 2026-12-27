@@ -1,4 +1,9 @@
-import { useHydrated, useRouter, useRouterState } from '@tanstack/react-router'
+import {
+  useBlocker,
+  useHydrated,
+  useRouter,
+  useRouterState,
+} from '@tanstack/react-router'
 import { useEffect, useId, useRef } from 'react'
 import { NextIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -51,17 +56,14 @@ function Stepper({
     const from = steps.findIndex((id) => pathname.endsWith(id))
     const to = from < 0 ? undefined : steps[from + by]
     if (!to) return
-    if (
-      hasUnsavedText() &&
-      !window.confirm('You have unsaved changes. Leave without saving?')
-    ) {
-      return
-    }
+    if (wantsToStay()) return
     refocus = keepFocus ? { applicationId: to, by } : undefined
     void router.navigate({
       to: '/dashboard/applications/$applicationId',
       params: { applicationId: to },
       state: { steps },
+      // Asked above.
+      ignoreBlocker: true,
     })
   }
 
@@ -140,6 +142,15 @@ const usesArrowKeys = (target: Element) =>
   document.querySelector(
     '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]',
   ) !== null
+
+const wantsToStay = () =>
+  hasUnsavedText() &&
+  !window.confirm('You have unsaved changes. Leave without saving?')
+
+/** Asks before a link, Back, a reload or closing the tab drops a note or an
+ * evaluation that is not saved. */
+export const useUnsavedQuestion = () =>
+  useBlocker({ shouldBlockFn: wantsToStay, enableBeforeUnload: hasUnsavedText })
 
 /** Whether a form on the page differs from what is saved. React keeps the
  * default values up to date after saving. */

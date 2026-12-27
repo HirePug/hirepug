@@ -59,6 +59,7 @@ export function Notes({ application }: { application: ApplicationDetails }) {
       <NoteForm
         key={added}
         application={application}
+        afterAdding={added > 0}
         onSaved={() => setAdded(added + 1)}
       />
       {application.notes.length > 0 ? (
@@ -107,11 +108,15 @@ function NoteItem({
 }) {
   const run = useAction(jobsKey)
   const edit = useRef<HTMLButtonElement>(null)
+  // On a wide screen the buttons stay beside the name, also when "Private"
+  // leaves too little room for everything on one line.
+  const beside = own && note.isPrivate
   useEffect(() => {
     if (edited.current !== note.id) return
     edited.current = undefined
-    // Someone can be in another field by now.
-    if (document.activeElement === document.body) edit.current?.focus()
+    // Someone can be in another field by now. A click beside one focuses the tab
+    // or the page around it.
+    if (document.activeElement?.contains(edit.current)) edit.current?.focus()
   }, [edited, note.id])
   return (
     <li
@@ -120,20 +125,33 @@ function NoteItem({
         note.isPrivate ? 'bg-cream' : 'bg-tint',
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-2.5">
-        <Initials name={personName(note.author)} />
-        <span className="min-w-0 font-semibold wrap-anywhere">
-          {personName(note.author)}
-        </span>
-        <span className="text-sm text-muted-foreground">
-          <LocalTime at={note.createdAt} />
-        </span>
-        {note.isPrivate && (
-          <span className="flex items-center gap-1 text-sm font-semibold">
-            <LockIcon className="size-4" />
-            Private
-          </span>
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-x-2.5',
+          beside && 'sm:flex-nowrap sm:items-start',
         )}
+      >
+        <div
+          className={cn(
+            'contents',
+            beside &&
+              'sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-x-2.5 sm:pt-0.5',
+          )}
+        >
+          <Initials name={personName(note.author)} />
+          <span className="min-w-0 font-semibold wrap-anywhere">
+            {personName(note.author)}
+          </span>
+          <span className="text-sm text-muted-foreground">
+            <LocalTime at={note.createdAt} />
+          </span>
+          {note.isPrivate && (
+            <span className="flex items-center gap-1 text-sm font-semibold">
+              <LockIcon className="size-4" />
+              Private
+            </span>
+          )}
+        </div>
         {own && (
           <span className="-my-1 ml-auto flex">
             <Button
@@ -169,10 +187,13 @@ function NoteItem({
 function NoteForm({
   application: { id: applicationId, team },
   note,
+  afterAdding = false,
   onSaved,
 }: {
   application: ApplicationDetails
   note?: Note
+  /** Whether it takes the place of the form of a note that was just added. */
+  afterAdding?: boolean
   onSaved: () => void
 }) {
   const queryClient = useQueryClient()
@@ -186,13 +207,19 @@ function NoteForm({
     if (editing)
       field?.setSelectionRange(field.value.length, field.value.length)
   }, [editing])
+  useEffect(() => {
+    // As above, someone can be in another field by now.
+    if (afterAdding && document.activeElement?.contains(textarea.current))
+      textarea.current?.focus({ preventScroll: true })
+  }, [afterAdding])
   function mention(name: string) {
     const field = textarea.current!
     const { selectionStart: start, selectionEnd: end, value } = field
     const space = start > 0 && !/\s/.test(value[start - 1]!) ? ' ' : ''
     field.setRangeText(`${space}@${name} `, start, end, 'end')
+    setErrors({})
   }
-  const { form, errors, formError, pending } = useForm(
+  const { form, errors, setErrors, formError, pending } = useForm(
     noteSchema,
     async ({ body }) => {
       await orRefused(
@@ -219,18 +246,33 @@ function NoteForm({
         ref={textarea}
         autoFocus={editing}
         defaultValue={note?.body}
+        disabled={pending}
+        className="transition disabled:delay-300"
+        onChange={() => setErrors({})}
         hint={
           isPrivate
             ? 'Only you, the job lead, owners and admins see this. Nobody else gets an email when you mention them.'
-            : !note && 'Teammates you mention get an email.'
+            : !note
+              ? 'Teammates you mention get an email.'
+              : note.isPrivate &&
+                'Everyone who can see this application will see this note. Teammates you mention get an email if they did not get one yet.'
         }
         error={errors.body}
         // Above the text, so that a longer hint does not move it.
         action={
-          <label className="-my-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-full text-[15px] font-semibold has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
+          // The ring is inside, or the text field would cover a part of it.
+          <label className="-mx-2 -my-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-full px-2 text-[15px] font-semibold has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ring">
             <LockIcon />
             Private note
-            <Switch checked={isPrivate} onCheckedChange={setIsPrivate} />
+            <Switch
+              checked={isPrivate}
+              onCheckedChange={(checked) => {
+                setIsPrivate(checked)
+                setErrors({})
+              }}
+              disabled={pending}
+              className="focus-visible:border-transparent focus-visible:ring-0 disabled:delay-300"
+            />
           </label>
         }
       />
@@ -240,7 +282,7 @@ function NoteForm({
           {note ? 'Save' : 'Add note'}
         </SubmitButton>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+          <DropdownMenuTrigger asChild disabled={pending}>
             <Button type="button" variant="outline" size="sm">
               Mention
             </Button>

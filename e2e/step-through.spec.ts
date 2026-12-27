@@ -1,7 +1,9 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import {
+  addCandidate,
   createBoard,
+  createDraft,
   expect,
   openTab,
   signUpWithCompany,
@@ -275,4 +277,122 @@ test('fits a phone, and has no accessibility problems axe can find', async ({
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze()
   expect(violations).toEqual([])
+})
+
+test('asks before leaving with something unsaved', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Asking First')
+  await createBoard(page, 'Baker', four)
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expectPerson(page, 'Ann One', '1 of 4')
+
+  const asked: string[] = []
+  let leave = false
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type() === 'confirm' ? dialog.message() : dialog.type())
+    return leave ? dialog.accept() : dialog.dismiss()
+  })
+  const question = 'You have unsaved changes. Leave without saving?'
+  const expectQuestions = async (...questions: string[]) => {
+    await expect.poll(() => asked).toEqual(questions)
+    asked.length = 0
+  }
+  const note = page.getByLabel('Add a note')
+  const newSwitch = page.getByRole('switch', { name: 'Private note' }).first()
+  const candidates = page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Candidates' })
+  const reload = () => page.evaluate(() => window.location.reload())
+
+  await openTab(page, 'Notes')
+  await note.fill('Good questions')
+  await newSwitch.click()
+  const expectStillThere = async () => {
+    await expectPerson(page, 'Ann One', '1 of 4')
+    await expect(note).toHaveValue('Good questions')
+    await expect(newSwitch).toBeChecked()
+  }
+  await candidates.click()
+  await expectQuestions(question)
+  await expectStillThere()
+  await page.evaluate(() => window.history.back())
+  await expectQuestions(question)
+  await expectStillThere()
+  await reload()
+  await expectQuestions('beforeunload')
+  await expectStillThere()
+  await next(page).click()
+  await expectQuestions(question)
+  await expectStillThere()
+
+  // Another tab of the timeline is not another page.
+  await openTab(page, 'Emails')
+  await openTab(page, 'Notes')
+  await page.getByRole('button', { name: 'Add note' }).click()
+  await expect(note).toHaveValue('')
+
+  // Only spaces, which nobody misses.
+  await note.fill('  ')
+  await candidates.click()
+  await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
+  await page.goBack()
+  await expectPerson(page, 'Ann One', '1 of 4')
+  await expectQuestions()
+
+  // Only the switch of a note that is being edited.
+  await openTab(page, 'Notes')
+  await page.getByRole('button', { name: 'Edit note' }).click()
+  await page.getByRole('switch', { name: 'Private note' }).last().click()
+  await candidates.click()
+  await expectQuestions(question)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // An evaluation.
+  await page.getByLabel('Yes', { exact: true }).check()
+  await candidates.click()
+  await expectQuestions(question)
+  await page.getByRole('button', { name: 'Save evaluation' }).click()
+  await expect(page.getByText('Olga Owner: Yes')).toBeVisible()
+  await page.getByLabel('Comment').fill('Knows bread')
+  await candidates.click()
+  await expectQuestions(question)
+  await expect(page.getByLabel('Comment')).toHaveValue('Knows bread')
+
+  leave = true
+  await next(page).click()
+  await expectPerson(page, 'Ben Two', '2 of 4')
+  await expectQuestions(question)
+  await openTab(page, 'Notes')
+  await note.fill('Dropped')
+  await page.evaluate(() => window.history.back())
+  await expectPerson(page, 'Ann One', '1 of 4')
+  await expectQuestions(question)
+  await openTab(page, 'Notes')
+  await note.fill('Dropped')
+  await candidates.click()
+  await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
+  await expectQuestions(question)
+})
+
+test('downloading the resume does not count as leaving', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Staying Here')
+  await createDraft(page, 'Baker', 'Work')
+  await addCandidate(page, 'Ann One', true)
+  await openTab(page, 'Notes')
+  const note = page.getByLabel('Add a note')
+  await note.click()
+  await note.fill('Good questions')
+  let asked = 0
+  page.on('dialog', (dialog) => {
+    asked++
+    return dialog.accept()
+  })
+  const download = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download cv.pdf' }).click()
+  await download
+  await expect(note).toHaveValue('Good questions')
+  // The next question is the first one.
+  await page.getByRole('link', { name: 'Reports' }).click()
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
+  expect(asked).toBe(1)
 })

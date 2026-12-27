@@ -23,7 +23,10 @@ import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
-import { CandidateStepper } from '#/components/candidate-stepper.tsx'
+import {
+  CandidateStepper,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import { EmailDialog } from '#/components/email-dialog.tsx'
 import { Evaluations, Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
@@ -93,6 +96,7 @@ function Application() {
   const { data: application } = useSuspenseQuery(
     applicationQuery(applicationId),
   )
+  useUnsavedQuestion()
   return (
     // A new key empties the forms when going to another application.
     <div key={applicationId} className="flex flex-col gap-6">
@@ -495,6 +499,8 @@ function Resume({
         <>
           <a
             href={`/api/files/${resume.id}`}
+            // Or the browser asks about unsaved changes, as if this left the page.
+            download
             className="flex items-center gap-2 self-start font-semibold break-all text-link hover:text-primary"
           >
             <DownloadIcon />

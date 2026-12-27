@@ -531,8 +531,9 @@ export const note = pgTable(
     body: text().notNull(),
     /** Only for its author and who has the right `seePrivateNotes`. */
     isPrivate: boolean().notNull().default(false),
-    /** Who got an email about a mention that is still in the text, so that
-     * sharing the note again sends no second one. */
+    /** Who was emailed about a mention that is still in the text, so that
+     * sharing the note again sends no second one. Also who did not get it,
+     * because it was stopped: see `emailMentions`. */
     emailedIds: uuid().array().notNull().default([]),
     ...timestamps,
   },
@@ -634,6 +635,9 @@ export const emailMessage = pgTable(
     interviewId: uuid().references(() => interview.id, {
       onDelete: 'set null',
     }),
+    // Set for mentions, so that those still waiting can be stopped when the note
+    // becomes private.
+    noteId: uuid().references(() => note.id, { onDelete: 'set null' }),
     // Empty when HirePug sent it by itself.
     sentBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     // The timeline shows these. The others went to the team.
@@ -651,6 +655,7 @@ export const emailMessage = pgTable(
     index().on(table.organizationId),
     index().on(table.applicationId),
     index().on(table.interviewId),
+    index().on(table.noteId),
   ],
 )
 

@@ -383,7 +383,11 @@ function Team({
 }
 
 const roleTexts = [
-  ['Job lead and Full access', 'can do everything on this job.'],
+  ['Job lead', 'can do everything on this job, and reads private notes.'],
+  [
+    'Full access',
+    'can do everything on this job, except read the private notes of others.',
+  ],
   ['Can hire', 'works with the candidates, but cannot change the job.'],
   ['Can review', 'sees the candidates, and adds notes and evaluations.'],
   [
