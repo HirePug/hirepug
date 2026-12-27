@@ -37,12 +37,12 @@ export async function readResume(file: File | null): Promise<Upload | null> {
   return { name: file.name, content, type }
 }
 
-/** Saves an application with its resume. Returns its id. */
+/** Saves an application with its resume. Returns what `createApplication` does. */
 export async function saveApplication(
   orgId: string,
   jobId: string,
   { resume, ...input }: Input,
-): Promise<string> {
+) {
   const storage = getStorageDriver()
   const storageKey = `${orgId}/resumes/${crypto.randomUUID()}.${resume?.type.extension}`
   if (resume) await storage.put(storageKey, resume.content)
@@ -72,7 +72,7 @@ export async function receiveApplication(
   appliedTo: Job,
   input: Input,
 ): Promise<void> {
-  const id = await saveApplication(org.id, appliedTo.id, input)
+  const { id } = await saveApplication(org.id, appliedTo.id, input)
   try {
     await notify(org, appliedTo, { ...input, id })
   } catch (error) {

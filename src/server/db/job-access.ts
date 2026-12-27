@@ -7,6 +7,8 @@ import {
   exists,
   gt,
   inArray,
+  not,
+  notExists,
   notInArray,
   or,
   sql,
@@ -103,6 +105,24 @@ export const hasRightOnCandidate = (
           .select({ id: application.candidateId })
           .from(application)
           .where(hasRight(viewer, right, application.jobId)),
+      )
+
+/** Whether they may change a candidate's details, which all jobs share, for a
+ * column with the candidate's id: only with the right to work with candidates on
+ * every job that the person applied for, also those the viewer cannot see. */
+export const canEditDetails = (viewer: Viewer, candidateId: Column) =>
+  canManage(viewer.role)
+    ? sql`true`
+    : notExists(
+        getDb()
+          .select({ id: application.id })
+          .from(application)
+          .where(
+            and(
+              eq(application.candidateId, candidateId),
+              not(hasRight(viewer, 'workWithCandidates', application.jobId)),
+            ),
+          ),
       )
 
 /** What the viewer may do on a job. Fails for one that they cannot see. */

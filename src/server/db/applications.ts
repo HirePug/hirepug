@@ -18,12 +18,13 @@ import type {
   SystemSource,
   candidateSchema,
 } from '#/lib/application.ts'
-import { roleRefused } from '#/lib/jobs.ts'
+import { detailsRefused, keysOf, roleRefused } from '#/lib/jobs.ts'
 import type { z } from 'zod'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { emailCandidates } from '#/server/db/emails.ts'
 import {
+  canEditDetails,
   checkRight,
   hasRight,
   hasRightOnCandidate,
@@ -80,7 +81,30 @@ export type NewApplication = {
   answers: { questionId: string; value: string }[]
 }
 
-/** Adds an application in the Applied stage. Fails if this email has one. */
+/** Makes other changes to a candidate and new applications of theirs wait, then
+ * reads what the viewer may do. */
+async function lockCandidate(
+  tx: Tx,
+  viewer: Viewer,
+  condition: SQL | undefined,
+) {
+  await tx
+    .select({ id: candidate.id })
+    .from(candidate)
+    .where(condition)
+    .for('no key update')
+  // Not in one query: Postgres would leave out an application that was added
+  // while this waited for the lock.
+  const [person] = await tx
+    .select({ canWork: canWork(viewer), canEdit: canEdit(viewer) })
+    .from(candidate)
+    .where(condition)
+  return person
+}
+
+/** Adds an application in the Applied stage. Fails if this email has one.
+ * `keptDetails`: whether something that the team entered was not stored, because
+ * they may not change the details that this person already had. */
 export function createApplication(
   orgId: string,
   jobId: string,
@@ -111,28 +135,30 @@ export function createApplication(
       .insert(candidate)
       .values({ organizationId: orgId, fullName, email, ...details })
       .onConflictDoNothing()
+    const isPerson = and(
+      eq(candidate.organizationId, orgId),
+      eq(sql`lower(${candidate.email})`, sql`lower(${email})`),
+    )
     // Anyone can type in any email address, so an application only completes a
-    // returning candidate's details. What the team enters replaces them.
+    // returning candidate's details. What the team enters replaces them, if it
+    // comes from someone who may edit them.
+    const replaces =
+      addedBy && (await lockCandidate(tx, addedBy, isPerson))?.canEdit
     const merge = (column: Column, value: string | null) =>
-      actorId
+      replaces
         ? sql`coalesce(${value}, ${column})`
         : sql`coalesce(${column}, ${value})`
     const [person] = await tx
       .update(candidate)
       .set({
-        fullName: actorId ? fullName : undefined,
+        fullName: replaces ? fullName : undefined,
         phone: merge(candidate.phone, phone),
         location: merge(candidate.location, location),
         linkedinUrl: merge(candidate.linkedinUrl, linkedinUrl),
         websiteUrl: merge(candidate.websiteUrl, websiteUrl),
       })
-      .where(
-        and(
-          eq(candidate.organizationId, orgId),
-          eq(sql`lower(${candidate.email})`, sql`lower(${email})`),
-        ),
-      )
-      .returning({ id: candidate.id })
+      .where(isPerson)
+      .returning()
     // Deleted at this very moment. The next attempt adds a new candidate.
     if (!person) throw new Error('Something went wrong. Please try again.')
 
@@ -188,7 +214,13 @@ export function createApplication(
       // Its own copy, because sources can be renamed.
       data: { origin, source: from?.name ?? ADDED_BY_TEAM },
     })
-    return applicationId
+    const typed = { fullName, ...details }
+    const keptDetails =
+      addedBy !== undefined &&
+      keysOf(typed).some(
+        (key) => typed[key] !== null && typed[key] !== person[key],
+      )
+    return { id: applicationId, keptDetails }
   })
 }
 
@@ -438,13 +470,19 @@ const isCandidate = (viewer: Viewer, candidateId: string) =>
     hasRightOnCandidate(viewer, 'seeCandidates', candidate.id),
   )
 
-const canEdit = (viewer: Viewer) =>
+/** For queries with `candidate`: whether they may work with them on some job. */
+const canWork = (viewer: Viewer) =>
   sql<boolean>`${hasRightOnCandidate(viewer, 'workWithCandidates', candidate.id)}`
+
+/** The same for whether they may change their details. */
+const canEdit = (viewer: Viewer) =>
+  sql<boolean>`${canEditDetails(viewer, candidate.id)}`
 
 export async function findCandidate(viewer: Viewer, candidateId: string) {
   const [person] = await getDb()
     .select({
       ...getTableColumns(candidate),
+      canWork: canWork(viewer),
       canEdit: canEdit(viewer),
     })
     .from(candidate)
@@ -469,13 +507,14 @@ export async function updateCandidate(
 ) {
   await getDb().transaction(async (tx) => {
     // First, or the message below would tell who else is a candidate.
-    const [person] = await tx
-      .select({ canEdit: canEdit(viewer) })
-      .from(candidate)
-      .where(isCandidate(viewer, candidateId))
-      .for('no key update')
+    const person = await lockCandidate(
+      tx,
+      viewer,
+      isCandidate(viewer, candidateId),
+    )
     if (!person) throw new Error('This candidate does not exist.')
-    if (!person.canEdit) throw new Error(roleRefused)
+    if (!person.canWork) throw new Error(roleRefused)
+    if (!person.canEdit) throw new Error(detailsRefused)
     const others = await tx
       .select({ id: candidate.id })
       .from(candidate)
@@ -499,6 +538,7 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
     .select({
       id: application.id,
       canWork: sql<boolean>`${hasRight(viewer, 'workWithCandidates', application.jobId)}`,
+      canEditDetails: canEdit(viewer),
       status: application.status,
       rejectedReason,
       rejection: {

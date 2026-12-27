@@ -74,7 +74,8 @@ export type JobRight =
   | 'manageJob'
   /** See who applied, how many, and all about them. Add notes and ratings. */
   | 'seeCandidates'
-  /** Add, move, reject, edit, email and interview them. */
+  /** Add, move, reject, email and interview them. Editing someone's details
+   * takes this right on every job that they applied for. */
   | 'workWithCandidates'
   /** Read the private notes that others wrote about them. */
   | 'seePrivateNotes'
@@ -89,12 +90,16 @@ export const rolesWith: Record<JobRight, JobRole[]> = {
 }
 
 export const roleRefused = 'Your role on this job does not allow this.'
+/** For who may work with someone, but not on all of that person's jobs. */
+export const detailsRefused =
+  "Only people who can work with candidates on all of this person's jobs can change these details. Ask an owner or admin."
 
 /** Whether an error says that the viewer may not do something, or not see the
  * job or person that it is about. */
 export const isRefusal = (message: string) =>
   [
     roleRefused,
+    detailsRefused,
     'This job does not exist.',
     'This application does not exist.',
     'This candidate does not exist.',

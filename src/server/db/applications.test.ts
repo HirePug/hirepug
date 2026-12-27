@@ -113,7 +113,7 @@ describe('createApplication', () => {
       required: true,
     })
     const [question] = await jobs.listQuestions(asOwner(orgA.id), jobId)
-    const id = await applications.createApplication(orgA.id, jobId, {
+    const { id } = await applications.createApplication(orgA.id, jobId, {
       ...input,
       resume,
       answers: [{ questionId: question!.id, value: 'Because' }],
@@ -268,12 +268,14 @@ it('allows five applications per address in ten minutes', async () => {
 describe('listApplications', () => {
   it('sorts by a column, and shows as many rows as asked for', async () => {
     const add = (fullName: string, from: NewApplication['source']) =>
-      applications.createApplication(orgA.id, jobId, {
-        ...input,
-        fullName,
-        email: `${fullName}@example.com`,
-        source: from,
-      })
+      applications
+        .createApplication(orgA.id, jobId, {
+          ...input,
+          fullName,
+          email: `${fullName}@example.com`,
+          source: from,
+        })
+        .then(({ id }) => id)
     const event = (await listSources(orgA.id)).find(
       (row) => row.name === 'Event',
     )!
@@ -329,11 +331,13 @@ describe('listApplications', () => {
 
   it('gives the ids of all matches, in the order of the pages', async () => {
     const add = (orgId: string, job: string, fullName: string) =>
-      applications.createApplication(orgId, job, {
-        ...input,
-        fullName,
-        email: `${fullName}@example.com`,
-      })
+      applications
+        .createApplication(orgId, job, {
+          ...input,
+          fullName,
+          email: `${fullName}@example.com`,
+        })
+        .then(({ id }) => id)
     const ann = await add(orgA.id, jobId, 'Ann')
     const bea = await add(orgA.id, jobId, 'Bea')
     const cas = await add(orgA.id, jobId, 'Cas')

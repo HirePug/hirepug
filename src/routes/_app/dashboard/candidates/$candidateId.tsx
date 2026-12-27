@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, CopyButton } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
@@ -28,6 +28,7 @@ import { candidateQuery } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { deleteCandidate } from '#/lib/functions/privacy.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
+import { detailsRefused } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
   {
@@ -54,6 +55,23 @@ function Candidate() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const [editing, setEditing] = useState(false)
   const count = candidate.applications.length
+  const { canEdit, canWork } = candidate
+  // Or the dialog would open by itself when the right comes back.
+  if (editing && !canEdit) setEditing(false)
+
+  // "Edit details" goes away with the right to, and the focus with it.
+  const details = useRef<HTMLDivElement>(null)
+  const couldEdit = useRef(canEdit)
+  useEffect(() => {
+    if (
+      couldEdit.current &&
+      !canEdit &&
+      document.activeElement === document.body
+    )
+      details.current?.focus({ preventScroll: true })
+    couldEdit.current = canEdit
+  }, [canEdit])
+
   return (
     <>
       <PersonHeader
@@ -77,7 +95,7 @@ function Candidate() {
           </>
         }
         actions={
-          candidate.canEdit && (
+          canEdit && (
             <Button variant="outline" onClick={() => setEditing(true)}>
               Edit details
             </Button>
@@ -86,7 +104,18 @@ function Candidate() {
       />
       <div>
         <Section title="Details" description="What your team knows about them.">
-          <CandidateDetails candidate={candidate} />
+          <div
+            ref={details}
+            tabIndex={-1}
+            className="flex flex-col gap-5 outline-none"
+          >
+            <CandidateDetails candidate={candidate} />
+            {canWork && !canEdit && (
+              <p className="max-w-[60ch] text-pretty text-muted-foreground">
+                {detailsRefused}
+              </p>
+            )}
+          </div>
         </Section>
         <Section
           title="Applications"
@@ -134,7 +163,7 @@ function Candidate() {
           <PersonalData id={candidateId} name={candidate.fullName} />
         )}
       </div>
-      {candidate.canEdit && editing && (
+      {editing && (
         <EditCandidateDialog
           candidate={candidate}
           onClose={() => setEditing(false)}
