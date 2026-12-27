@@ -55,6 +55,19 @@ export function AuthNote({ children }: { children: ReactNode }) {
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
 
+/** Why it failed stands below the button, so that the button stays in place. */
+export function SubmitWithError({
+  error,
+  ...button
+}: ComponentProps<typeof SubmitButton> & { error?: ReactNode }) {
+  return (
+    <div className="grid gap-2">
+      <SubmitButton {...button} />
+      <FormError>{error}</FormError>
+    </div>
+  )
+}
+
 /** What to say about an error that Google sign-in came back with, by its code. */
 export const googleErrors = new Map([
   [
@@ -122,17 +135,15 @@ export function GoogleButton({
 
   return (
     <>
-      <div className="grid gap-2">
-        <SubmitButton
-          type="button"
-          variant="outline"
-          pending={pending}
-          onClick={openGoogle}
-        >
-          {pending ? 'Opening Google…' : 'Continue with Google'}
-        </SubmitButton>
-        <FormError>{message}</FormError>
-      </div>
+      <SubmitWithError
+        type="button"
+        variant="outline"
+        pending={pending}
+        error={message}
+        onClick={openGoogle}
+      >
+        {pending ? 'Opening Google…' : 'Continue with Google'}
+      </SubmitWithError>
       <div className="flex items-center gap-3 text-[15px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
         or
       </div>

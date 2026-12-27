@@ -91,23 +91,26 @@ function SignIn() {
             autoComplete="current-password"
             error={errors.password}
           />
-          {/* On its own, so a wrong password does not take the link away. */}
-          {noAccount && (
+          {/* The errors stand below the button, so that it stays in place. */}
+          <div className="grid gap-2">
+            <SubmitButton pending={pending}>Sign in</SubmitButton>
+            {/* On its own, so a wrong password does not take the link away. */}
+            {noAccount && (
+              <FormError>
+                There is no account for this Google address yet.{' '}
+                <Link to="/sign-up" search={{ invite }} className={authLink}>
+                  Create an account
+                </Link>
+              </FormError>
+            )}
             <FormError>
-              There is no account for this Google address yet.{' '}
-              <Link to="/sign-up" search={{ invite }} className={authLink}>
-                Create an account
-              </Link>
+              {formError ??
+                (error &&
+                  !noAccount &&
+                  (errorTexts.get(error.toLowerCase()) ??
+                    'That did not work. Please sign in again.'))}
             </FormError>
-          )}
-          <FormError>
-            {formError ??
-              (error &&
-                !noAccount &&
-                (errorTexts.get(error.toLowerCase()) ??
-                  'That did not work. Please sign in again.'))}
-          </FormError>
-          <SubmitButton pending={pending}>Sign in</SubmitButton>
+          </div>
         </form>
         <Link
           to="/forgot-password"

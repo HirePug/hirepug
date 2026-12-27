@@ -5,17 +5,12 @@ import {
   AuthNote,
   AuthPage,
   GoogleButton,
+  SubmitWithError,
   authLink,
   goTo,
   googleErrors,
 } from '#/components/auth-page.tsx'
-import {
-  Field,
-  FormError,
-  SubmitButton,
-  unwrap,
-  useForm,
-} from '#/components/form.tsx'
+import { Field, unwrap, useForm } from '#/components/form.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import {
   getAuthConfig,
@@ -208,8 +203,9 @@ function SignUp() {
             hint="At least 8 characters."
             error={errors.password}
           />
-          <FormError>{formError}</FormError>
-          <SubmitButton pending={pending}>Create account</SubmitButton>
+          <SubmitWithError pending={pending} error={formError}>
+            Create account
+          </SubmitWithError>
         </form>
       </AuthPage>
       {signInLink}

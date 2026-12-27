@@ -45,6 +45,7 @@ function Invite() {
   const here = `/invite/${id}`
 
   async function accept() {
+    setError(undefined)
     setPending(true)
     try {
       const answer = await authClient.organization.acceptInvitation({
@@ -78,8 +79,7 @@ function Invite() {
           </Button>
         </div>
       ) : viewerEmail.toLowerCase() === email.toLowerCase() ? (
-        <div className="grid gap-3">
-          <FormError>{error}</FormError>
+        <div className="grid gap-2">
           {joined ? (
             <Button asChild>
               {/* Loads fresh, like `goTo`. Takes over the focus of the button. */}
@@ -92,6 +92,7 @@ function Invite() {
               Accept invitation
             </Button>
           )}
+          <FormError>{error}</FormError>
         </div>
       ) : (
         <div className="grid gap-3">
