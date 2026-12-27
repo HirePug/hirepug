@@ -12,7 +12,7 @@ import {
 
 /** Downloads an export from the open page. Returns its lines. */
 async function download(page: Page, name: string) {
-  // "Export these 3 as CSV" while filtered.
+  // "Export 3 applications as CSV" while filtered.
   await page.getByRole('button', { name: /^Export .*CSV$/ }).click()
   const started = page.waitForEvent('download')
   await page.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click()

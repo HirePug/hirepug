@@ -164,6 +164,37 @@ test('the stage waits for the page to reload', async ({ page }) => {
   await expect(requalify(page)).toBeVisible()
 })
 
+test('the stage menu stays closed after someone comes back', async ({
+  page,
+}) => {
+  await openPerson(page, 'Closed Menus')
+  await page.waitForLoadState('networkidle')
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  const options = page.getByRole('option')
+  await stage.click()
+  await expect(options).toHaveCount(5)
+  await queryDatabase(
+    'open',
+    `update application set status = 'rejected' where id = $1`,
+    [page.url().split('/').at(-1)!],
+  )
+  // Data of less than a second old is not loaded again.
+  await expect(async () => {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange')),
+    )
+    await expect(requalify(page)).toBeVisible({ timeout: 500 })
+  }).toPass()
+  await expect(options).toHaveCount(0)
+  await requalify(page).click()
+  await expect(stage).toBeFocused()
+  await expect(stage).toHaveAttribute('aria-disabled', 'false')
+  await expect(stage).toHaveAttribute('aria-expanded', 'false')
+  await expect(options).toHaveCount(0)
+  await stage.click()
+  await expect(options).toHaveCount(5)
+})
+
 test('a long stage name fits the page', async ({ page }) => {
   await openPerson(page, 'Long Stages')
   const long = 'Offer and salary negotiation with founders'

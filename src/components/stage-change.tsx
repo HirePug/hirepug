@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import type { Ref } from 'react'
+import type { Ref, RefObject } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   changeApplication,
+  isFinalRefusal,
   pipelineQuery,
 } from '#/lib/functions/applications.ts'
 import type {
@@ -51,11 +52,14 @@ const tablesKey = [...jobsKey, 'applications']
 export function useStageChanges(
   /** All stages of the jobs that are shown. */
   stages: Stage[],
+  /** The Undo button of the board. A table looks after its own. */
+  undoButton?: RefObject<HTMLButtonElement | null>,
 ) {
   const queryClient = useQueryClient()
   const [last, setLast] = useState<Last>()
   // The applications with a change on its way, the latest one at the end.
   const [saving, setSaving] = useState<string[]>([])
+  const undoFailed = useRef(false)
 
   const update = (jobId: string, change: (cards: BoardCard[]) => BoardCard[]) =>
     queryClient.setQueryData(
@@ -129,6 +133,7 @@ export function useStageChanges(
       if (done.undoes) return
       const from = stages.find((stage) => stage.id === done.card.stageId)
       setLast(from && { ...done, from })
+      undoFailed.current = false
     },
     onError: (error, { card, to, undoes }, rejected) => {
       if (rejected) {
@@ -139,9 +144,13 @@ export function useStageChanges(
       } else if (typeof to === 'object') {
         place(card, card.stageId)
       }
+      const message = errorMessage(error)
       // To try again. A newer change still on its way replaces it.
-      if (undoes) setLast(undoes)
-      toast.error(errorMessage(error))
+      if (undoes && !isFinalRefusal(message)) {
+        setLast(undoes)
+        undoFailed.current = true
+      }
+      toast.error(message)
     },
     onSettled: (_data, _error, { card }) => {
       // Reloading during another move would make that card jump back.
@@ -183,12 +192,22 @@ export function useStageChanges(
     }
     return () => listener.abort()
   }, [])
-  /** Gives a menu in a table the focus. With a mouse or a tap, the page stays
-   * where it is. With the keyboard, it scrolls as far as needed to show it. */
+  /** Gives a menu in a table, or Undo, the focus. With a mouse or a tap, the
+   * page stays where it is. With the keyboard, it scrolls as far as needed to
+   * show it. */
   function focusMenu(menu: HTMLElement) {
     menu.focus({ preventScroll: true })
     if (keyboard.current) menu.scrollIntoView({ block: 'nearest' })
   }
+
+  // An Undo that fails comes back as a new button, without the focus.
+  useEffect(() => {
+    if (saving.length > 0 || !undoFailed.current) return
+    undoFailed.current = false
+    if (undoButton?.current && document.activeElement === document.body) {
+      focusMenu(undoButton.current)
+    }
+  }, [saving, undoButton])
 
   return { last, saving, change, undo, clear, focusMenu }
 }

@@ -132,7 +132,8 @@ function Applicants() {
   const [adding, setAdding] = useState(false)
   const addButton = useRef<HTMLButtonElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
-  const moves = useStageChanges(job.stages)
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const moves = useStageChanges(job.stages, undoButton)
   const { last, undo } = moves
   const { manageJob, workWithCandidates } = job.rights
 
@@ -151,6 +152,7 @@ function Applicants() {
           name={hired.card.fullName}
           canClose={job.status === 'open' && manageJob}
           closeButton={closeButton}
+          undoButton={undoButton}
           saving={moves.saving.length > 0}
           onUndo={undo}
           onClose={() => setClosing(true)}
@@ -168,7 +170,9 @@ function Applicants() {
         <div className="flex flex-wrap items-center gap-y-3">
           {view === 'board' && (
             <div role="status" className="mr-3 empty:mr-0">
-              {!hired && workWithCandidates && <ChangeNote changes={moves} />}
+              {!hired && workWithCandidates && (
+                <ChangeNote changes={moves} button={undoButton} />
+              )}
             </div>
           )}
           {view === 'board' && (
@@ -249,6 +253,7 @@ function HiredBanner({
   name,
   canClose,
   closeButton,
+  undoButton,
   saving,
   onUndo,
   onClose,
@@ -256,6 +261,7 @@ function HiredBanner({
   name: string
   canClose: boolean
   closeButton: Ref<HTMLButtonElement>
+  undoButton: Ref<HTMLButtonElement>
   saving: boolean
   onUndo: () => void
   onClose: () => void
@@ -285,6 +291,7 @@ function HiredBanner({
       </div>
       <div className="flex flex-wrap gap-3">
         <Button
+          ref={undoButton}
           variant="ghost"
           className="px-3.5"
           disabled={saving}
