@@ -102,10 +102,13 @@ function Billing() {
       clearTimeout(timer)
     }
   }, [])
+  // A plan that ends while the page is open is not one that is still awaited.
+  const [arrived, setArrived] = useState(false)
+  if (data?.hasSubscription && !arrived) setArrived(true)
   const act = useAction(billingPageQuery.queryKey)
   if (!data) return null
 
-  const waiting = checkout && !data.hasSubscription
+  const waiting = checkout === 'done' && !arrived
 
   // Follows the plan until the owner chooses.
   const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
@@ -182,7 +185,7 @@ function Billing() {
           </dd>
           <dt className="text-muted-foreground">Status</dt>
           <dd>
-            <PlanStatus {...data} />
+            <PlanStatus {...data} waiting={waiting} />
           </dd>
           <dt className="text-muted-foreground">Open jobs</dt>
           <dd>
@@ -309,17 +312,21 @@ function PlanStatus({
   trialDaysLeft,
   readOnly,
   currentPeriodEnd,
+  waiting,
 }: {
   status: 'trialing' | 'active' | 'past_due' | 'canceled'
   trialDaysLeft: number | null
   readOnly: boolean
   currentPeriodEnd: string | null
+  waiting: boolean
 }) {
   if (readOnly) {
     return (
       <>
-        <strong>Read-only.</strong> Choose a plan to make changes and take
-        applications again. Nothing has been deleted.
+        <strong>Read-only.</strong>{' '}
+        {!waiting &&
+          'Choose a plan to make changes and take applications again. '}
+        Nothing has been deleted.
       </>
     )
   }

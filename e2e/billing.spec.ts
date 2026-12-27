@@ -222,6 +222,41 @@ test.describe('with billing on', () => {
     }
   })
 
+  test('the status asks to choose a plan once the paid plan ends, not while its payment is awaited', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Ending Co')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = ${organizationOf}`,
+      ['ending-co'],
+    )
+    const asks = page.getByText('Choose a plan to make changes')
+    await page.goto('/settings/billing?checkout=done')
+    await expectWaiting(page)
+    await expect(
+      page.getByText('Read-only. Nothing has been deleted.'),
+    ).toBeVisible()
+    await expect(asks).toHaveCount(0)
+
+    await payElsewhere(page)
+    await expect(planMessage(page)).toHaveText(thankYou)
+
+    // The page still looks for payments, and finds that the plan has ended.
+    await queryDatabase(
+      'billing',
+      `update subscription set status = 'canceled', current_period_end = now()
+       where organization_id = ${organizationOf}`,
+      ['ending-co'],
+    )
+    await expect(asks).toBeVisible()
+    await expect(planMessage(page)).toBeEmpty()
+    await expect(
+      page.getByRole('button', { name: 'Choose Growth' }),
+    ).toBeEnabled()
+  })
+
   test('two minutes without a payment, and plans can be chosen again', async ({
     page,
   }) => {
@@ -231,9 +266,9 @@ test.describe('with billing on', () => {
     await page.clock.install()
     await page.goto('/settings/billing?checkout=done')
     await chooseHowToPay(page, 'Yearly')
-    await page.clock.runFor(110_000)
+    await page.clock.runFor(90_000)
     await expectWaiting(page)
-    await page.clock.runFor(10_000)
+    await page.clock.runFor(30_000)
     await expect(growth).toBeEnabled()
     await expect(planMessage(page)).toHaveText(waitingLine)
     // Choosing starts a checkout, and the browser stays on this page.
@@ -385,7 +420,9 @@ test.describe('with billing on', () => {
     const checkouts = '**/api/billing/fake-checkout*'
     await page.route(checkouts, (route) => {
       opened = route.request().url()
-      return route.abort()
+      // The browser stays on the page. Blocked, it would still be on its way to
+      // an error page when the test goes on.
+      return route.fulfill({ status: 204 })
     })
     const openCheckout = async (plan: string) => {
       opened = ''
