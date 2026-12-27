@@ -352,7 +352,7 @@ describe('with known dates', () => {
       [theirs, 5, 'embed'],
     ]
     for (const [job, day, from] of people) {
-      const id = await applications.createApplication(
+      const { id } = await applications.createApplication(
         job === theirs ? org!.id : orgId,
         job,
         {

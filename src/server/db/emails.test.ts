@@ -68,17 +68,19 @@ const apply = (
   fullName: string,
   source: NewApplication['source'] = 'careers_page',
 ) =>
-  applications.createApplication(orgA, jobId, {
-    fullName,
-    email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
-    phone: null,
-    linkedinUrl: null,
-    coverLetter: null,
-    source,
-    consentGivenAt: new Date(),
-    resume: null,
-    answers: [],
-  })
+  applications
+    .createApplication(orgA, jobId, {
+      fullName,
+      email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source,
+      consentGivenAt: new Date(),
+      resume: null,
+      answers: [],
+    })
+    .then(({ id }) => id)
 const find = async (id: string) =>
   (await applications.findApplication(asOwner(orgA), id))!
 

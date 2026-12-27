@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import {
+  detailsRefused,
   jobRoles,
   keysOf,
   newTeamMemberSchema,
@@ -118,23 +119,25 @@ const apply = (
   addedBy?: Viewer,
   answers: { questionId: string; value: string }[] = [],
 ) =>
-  applications.createApplication(orgId, jobId, {
-    fullName,
-    email: `${fullName}@example.com`,
-    phone: null,
-    linkedinUrl: null,
-    coverLetter: null,
-    source: addedBy ? {} : 'careers_page',
-    consentGivenAt: null,
-    addedBy,
-    resume: {
-      storageKey: `${jobId} ${fullName}`,
-      originalName: 'cv.pdf',
-      mimeType: 'application/pdf',
-      sizeBytes: 1,
-    },
-    answers,
-  })
+  applications
+    .createApplication(orgId, jobId, {
+      fullName,
+      email: `${fullName}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: addedBy ? {} : 'careers_page',
+      consentGivenAt: null,
+      addedBy,
+      resume: {
+        storageKey: `${jobId} ${fullName}`,
+        originalName: 'cv.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 1,
+      },
+      answers,
+    })
+    .then(({ id }) => id)
 
 const everything = { q: '', stage: '', status: '', page: 1 } as const
 const meeting = {
@@ -396,16 +399,6 @@ describe('a member who is not on a job', () => {
     expect(
       (await applications.findCandidate(ada, bob.id))!.applications,
     ).toHaveLength(2)
-    await setRole(jobA, cem, 'can_hire')
-    await applications.updateCandidate(cem, bob.id, {
-      ...details,
-      fullName: 'Bobby',
-      email: bob.email,
-    })
-    expect(await applications.findCandidate(ada, bob.id)).toMatchObject({
-      fullName: 'Bobby',
-      phone: '1',
-    })
   })
 
   it('gets no figures of it', async () => {
@@ -1275,36 +1268,185 @@ describe('what a role allows on a job', () => {
     })
   })
 
-  it('lets them edit a candidate if it does so on one of their jobs', async () => {
+  it('lets them edit a candidate if it does so on all of their jobs', async () => {
     await putOn(jobB, cem, 'can_review')
     await apply(jobA, 'Bob')
     const { id, email } = (await applications.findApplication(ada, inB))!
       .candidate
-    const edit = (address = email) =>
-      applications.updateCandidate(cem, id, {
+    const edit = (address = email, by = cem) =>
+      applications.updateCandidate(by, id, {
         ...details,
         fullName: 'Bobby',
         email: address,
       })
     const found = () => applications.findCandidate(cem, id)
+    const refused = async (message: string) => {
+      const before = await snapshot()
+      await expect(edit()).rejects.toThrow(message)
+      // Does not tell that this is someone else's address.
+      await expect(edit('Ann@example.com')).rejects.toThrow(message)
+      expect(await snapshot()).toEqual(before)
+    }
 
     expect(await found()).toMatchObject({
+      canWork: false,
       canEdit: false,
       applications: { length: 2 },
     })
-    await expect(edit()).rejects.toThrow(roleRefused)
-    // Does not tell that this is someone else's address.
-    await expect(edit('Ann@example.com')).rejects.toThrow(roleRefused)
+    await refused(roleRefused)
 
     await setRole(jobA, cem, 'can_hire')
-    expect(await found()).toMatchObject({ canEdit: true })
-    await edit()
-    expect(await found()).toMatchObject({ fullName: 'Bobby' })
+    // Also if job B is one that they do not see, or is over for this person.
+    for (const role of ['can_review', 'can_create', undefined] as const) {
+      if (role) await setRole(jobB, cem, role)
+      else await removeFromTeam(ada, jobB, cem.userId)
+      expect(await found()).toMatchObject({ canWork: true, canEdit: false })
+      await refused(detailsRefused)
+    }
+    await applications.changeApplications(ada, [inB], { action: 'reject' })
+    await refused(detailsRefused)
+    for (const status of ['closed', 'archived'] as const) {
+      await getDb().update(job).set({ status }).where(eq(job.id, jobB))
+      await refused(detailsRefused)
+    }
+    const [inJobA] = (await found())!.applications
+    expect(await applications.findApplication(cem, inJobA!.id)).toMatchObject({
+      canWork: true,
+      canEditDetails: false,
+    })
 
-    await setRole(jobB, cem, 'can_create')
-    expect(await found()).toMatchObject({
-      canEdit: true,
-      applications: [{ jobTitle: 'A' }],
+    for (const role of ['can_hire', 'full_access', 'lead'] as const) {
+      if (role === 'can_hire') await putOn(jobB, cem, role)
+      else await setRole(jobB, cem, role)
+      expect(await found()).toMatchObject({ canEdit: true })
+      await edit()
+    }
+    expect(await found()).toMatchObject({ fullName: 'Bobby', phone: '1' })
+    expect(await applications.findApplication(cem, inB)).toMatchObject({
+      canEditDetails: true,
+    })
+    await expect(edit('Ann@example.com')).rejects.toThrow('Another candidate')
+    // Neither of them is on job A.
+    await edit(email, ada)
+    await edit(email, bea)
+  })
+
+  it('stops an edit that waits while the person applies elsewhere', async () => {
+    await setRole(jobA, cem, 'can_hire')
+    const { id, email } = (await applications.findApplication(ada, inA))!
+      .candidate
+    const [first] = await jobs.listStages(ada, jobB)
+    let editing: Promise<unknown> | undefined
+    await getDb().transaction(async (tx) => {
+      // What `createApplication` does, slowly.
+      await tx.update(candidate).set({ phone: '7' }).where(eq(candidate.id, id))
+      editing = applications
+        .updateCandidate(cem, id, { ...details, fullName: 'Anna', email })
+        .catch((error: unknown) => error)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        expect(rows).toHaveLength(1)
+      })
+      await tx.insert(application).values({
+        organizationId: orgId,
+        jobId: jobB,
+        candidateId: id,
+        stageId: first!.id,
+        origin: 'applied',
+      })
+    })
+    expect(await editing).toEqual(new Error(detailsRefused))
+    expect(await applications.findCandidate(ada, id)).toMatchObject({
+      fullName: 'Ann',
+      phone: '7',
+    })
+  })
+
+  describe('for someone who adds a known address to their own job', () => {
+    const typed = {
+      fullName: 'Changed',
+      phone: '2',
+      location: 'Rome',
+      linkedinUrl: 'https://linkedin.com/in/changed',
+      websiteUrl: 'https://changed.example.com',
+    }
+    const stored = {
+      fullName: 'Bob',
+      phone: '1',
+      location: 'Paris',
+      linkedinUrl: 'https://linkedin.com/in/bob',
+      websiteUrl: 'https://bob.example.com',
+    }
+    const add = async (by: Viewer, input: Partial<typeof typed>, email = '') =>
+      applications.createApplication(
+        orgId,
+        await jobs.createJob(by, { ...newJob, title: 'Own' }),
+        {
+          ...{ phone: null, linkedinUrl: null, fullName: 'Bob' },
+          ...input,
+          email: email || 'Bob@example.com',
+          coverLetter: null,
+          source: {},
+          consentGivenAt: null,
+          addedBy: by,
+          resume: null,
+          answers: [],
+        },
+      )
+    const bob = async () =>
+      (await applications.findApplication(ada, inB))!.candidate
+    const store = (values: Partial<typeof candidate.$inferInsert>) =>
+      getDb()
+        .update(candidate)
+        .set(values)
+        .where(eq(candidate.email, 'Bob@example.com'))
+
+    it.each([undefined, 'can_review', 'can_create'] as const)(
+      'keeps the stored details with the role %s on the other',
+      async (role) => {
+        if (role) await putOn(jobB, cem, role)
+        await store(stored)
+        const { id, keptDetails } = await add(cem, typed, 'BOB@EXAMPLE.COM')
+        expect(keptDetails).toBe(true)
+        expect(await bob()).toMatchObject({
+          ...stored,
+          email: 'Bob@example.com',
+        })
+        const added = await applications.findApplication(cem, id)
+        expect(added).toMatchObject({ canWork: true, canEditDetails: false })
+        await expect(
+          applications.updateCandidate(cem, added!.candidate.id, {
+            ...typed,
+            email: 'Bob@example.com',
+          }),
+        ).rejects.toThrow(detailsRefused)
+        expect(await bob()).toMatchObject(stored)
+      },
+    )
+
+    it('fills in what was empty, and says when something was kept', async () => {
+      const { fullName, ...rest } = typed
+      expect((await add(cem, rest)).keptDetails).toBe(false)
+      expect(await bob()).toMatchObject({ ...rest, fullName: 'Bob' })
+      expect((await add(cem, rest)).keptDetails).toBe(false)
+      expect((await add(cem, {})).keptDetails).toBe(false)
+      for (const [key, value] of Object.entries({ ...stored, fullName })) {
+        expect((await add(cem, { [key]: value })).keptDetails, key).toBe(true)
+      }
+      expect(await bob()).toMatchObject({ ...rest, fullName: 'Bob' })
+      expect((await add(cem, typed, 'new@example.com')).keptDetails).toBe(false)
+    })
+
+    it('replaces them with the right on every other job', async () => {
+      await store(stored)
+      await putOn(jobB, cem, 'can_hire')
+      expect((await add(cem, typed)).keptDetails).toBe(false)
+      expect(await bob()).toMatchObject(typed)
+      // Bea, an admin, is on none of the jobs.
+      expect((await add(bea, stored)).keptDetails).toBe(false)
+      expect(await bob()).toMatchObject(stored)
     })
   })
 

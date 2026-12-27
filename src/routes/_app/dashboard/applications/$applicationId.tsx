@@ -107,7 +107,7 @@ function Application() {
                 params={{ candidateId: application.candidate.id }}
                 className="font-semibold text-link hover:text-primary"
               >
-                {application.canWork
+                {application.canEditDetails
                   ? 'Edit details and see all applications'
                   : 'See all applications'}
               </Link>

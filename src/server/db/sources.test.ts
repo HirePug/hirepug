@@ -41,18 +41,20 @@ async function createOrg(slug: string) {
 }
 
 const apply = (name: string, from: NewApplication['source']) =>
-  applications.createApplication(orgA, jobId, {
-    fullName: name,
-    email: `${name}@example.com`,
-    phone: null,
-    linkedinUrl: null,
-    coverLetter: null,
-    source: from,
-    consentGivenAt: null,
-    addedBy: typeof from === 'string' ? undefined : asOwner(orgA, ada),
-    resume: null,
-    answers: [],
-  })
+  applications
+    .createApplication(orgA, jobId, {
+      fullName: name,
+      email: `${name}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: from,
+      consentGivenAt: null,
+      addedBy: typeof from === 'string' ? undefined : asOwner(orgA, ada),
+      resume: null,
+      answers: [],
+    })
+    .then(({ id }) => id)
 
 const named = async (name: string, orgId = orgA) =>
   (await listSources(orgId)).find((row) => row.name === name)!

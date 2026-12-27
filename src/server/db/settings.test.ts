@@ -50,17 +50,19 @@ async function createUser(name: string) {
 }
 
 const apply = (fullName: string, jobId: string) =>
-  applications.createApplication(orgA, jobId, {
-    fullName,
-    email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
-    phone: null,
-    linkedinUrl: null,
-    coverLetter: null,
-    source: 'careers_page',
-    consentGivenAt: new Date(),
-    resume: null,
-    answers: [],
-  })
+  applications
+    .createApplication(orgA, jobId, {
+      fullName,
+      email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: 'careers_page',
+      consentGivenAt: new Date(),
+      resume: null,
+      answers: [],
+    })
+    .then(({ id }) => id)
 
 beforeEach(async () => {
   send.mockClear()

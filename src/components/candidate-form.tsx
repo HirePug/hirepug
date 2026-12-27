@@ -86,19 +86,23 @@ export function AddCandidateDialog({
     async (_, raw) => {
       raw.set('jobId', jobId)
       const reload = () => queryClient.invalidateQueries({ queryKey: jobsKey })
-      const applicationId = await orRefused(addCandidate({ data: raw })).catch(
-        (error) => {
-          // The source may be gone. The message does not wait for the new list.
-          void reload()
-          throw error
-        },
-      )
+      const { id, keptDetails } = await orRefused(
+        addCandidate({ data: raw }),
+      ).catch((error) => {
+        // The source may be gone. The message does not wait for the new list.
+        void reload()
+        throw error
+      })
       await reload()
-      toast.success('Candidate added')
+      toast.success(
+        keptDetails
+          ? 'Candidate added. Your team already had details for this person, and those were kept.'
+          : 'Candidate added',
+      )
       onClose()
       await navigate({
         to: '/dashboard/applications/$applicationId',
-        params: { applicationId },
+        params: { applicationId: id },
       })
     },
   )

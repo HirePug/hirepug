@@ -95,7 +95,7 @@ beforeEach(async () => {
 
 /** Someone with a resume. Returns ids and where the file is. */
 async function apply(name: string) {
-  const id = await saveApplication(orgA, jobId, {
+  const { id } = await saveApplication(orgA, jobId, {
     fullName: name,
     email: `${name.toLowerCase()}@example.com`,
     phone: null,

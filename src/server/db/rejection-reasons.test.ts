@@ -35,7 +35,7 @@ async function createOrg(slug: string) {
 }
 
 async function apply(name: string) {
-  const id = await applications.createApplication(orgA, jobId, {
+  const { id } = await applications.createApplication(orgA, jobId, {
     fullName: name,
     email: `${name}@example.com`,
     phone: null,

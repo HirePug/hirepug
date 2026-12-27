@@ -50,18 +50,20 @@ async function createOrg(slug: string) {
 }
 
 const apply = (name: string, job = jobId, actorId?: string) =>
-  applications.createApplication(orgA, job, {
-    fullName: name,
-    email: `${name.toLowerCase().replaceAll(' ', '.')}@example.com`,
-    phone: null,
-    linkedinUrl: null,
-    coverLetter: null,
-    source: actorId ? {} : 'careers_page',
-    consentGivenAt: actorId ? null : new Date(),
-    addedBy: actorId ? asOwner(orgA, actorId) : undefined,
-    resume: null,
-    answers: [],
-  })
+  applications
+    .createApplication(orgA, job, {
+      fullName: name,
+      email: `${name.toLowerCase().replaceAll(' ', '.')}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: actorId ? {} : 'careers_page',
+      consentGivenAt: actorId ? null : new Date(),
+      addedBy: actorId ? asOwner(orgA, actorId) : undefined,
+      resume: null,
+      answers: [],
+    })
+    .then(({ id }) => id)
 
 const find = async (id: string) =>
   (await applications.findApplication(asOwner(orgA), id))!
@@ -307,22 +309,24 @@ it('records who added a candidate, and refuses the same person twice', async () 
 
 it('keeps what the team enters about a returning candidate', async () => {
   const add = async (input: object) =>
-    applications.createApplication(
-      orgA,
-      await jobs.createJob(asOwner(orgA, ada), newJob),
-      {
-        fullName: 'Marie',
-        email: 'marie@example.com',
-        phone: '111',
-        linkedinUrl: null,
-        coverLetter: null,
-        source: {},
-        consentGivenAt: null,
-        resume: null,
-        answers: [],
-        ...input,
-      },
-    )
+    applications
+      .createApplication(
+        orgA,
+        await jobs.createJob(asOwner(orgA, ada), newJob),
+        {
+          fullName: 'Marie',
+          email: 'marie@example.com',
+          phone: '111',
+          linkedinUrl: null,
+          coverLetter: null,
+          source: {},
+          consentGivenAt: null,
+          resume: null,
+          answers: [],
+          ...input,
+        },
+      )
+      .then(({ id }) => id)
   await add({})
   const id = await add({
     addedBy: asOwner(orgA, ada),
