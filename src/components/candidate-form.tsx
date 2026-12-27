@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
@@ -29,6 +30,7 @@ import {
 import { addCandidate, updateCandidate } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { sourcesQuery } from '#/lib/functions/sources.ts'
+import { detailsRefused, isRefusal, roleRefused } from '#/lib/jobs.ts'
 
 type Details = {
   fullName: string
@@ -162,9 +164,12 @@ export function AddCandidateDialog({
 
 export function EditCandidateDialog({
   candidate,
+  returnFocus,
   onClose,
 }: {
-  candidate: Details & { id: string }
+  candidate: Details & { id: string; canEdit: boolean; canWork: boolean }
+  /** The button that opened it. Gets the focus afterwards. */
+  returnFocus: RefObject<HTMLElement | null>
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
@@ -179,9 +184,24 @@ export function EditCandidateDialog({
       onClose()
     },
   )
+  const { canEdit, canWork } = candidate
+  const told = isRefusal(formError ?? '')
+  useEffect(() => {
+    // The result of a save that is on its way says more than this.
+    if (canEdit || pending) return
+    if (!told) toast.error(canWork ? detailsRefused : roleRefused)
+    onClose()
+  }, [canEdit, canWork, pending, told, onClose])
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="max-h-[90svh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Edit details</DialogTitle>
         </DialogHeader>
