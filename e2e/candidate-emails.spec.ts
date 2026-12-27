@@ -1,6 +1,7 @@
 import {
   addCandidate,
   addTeammate,
+  composer,
   createDraft,
   expect,
   openTab,
@@ -42,22 +43,27 @@ test('the team edits templates, and writes to and rejects candidates', async ({
   await page.getByRole('button', { name: 'Send email' }).click()
   const dialog = page.getByRole('dialog')
   // Nobody should believe that an email went out when it did not.
-  await expect(dialog.getByText('Email is not set up')).toBeVisible()
-  await dialog.getByLabel('Template').selectOption('Interview invitation')
+  await expect(composer(page).getByText('Email is not set up')).toBeVisible()
+  await composer(page)
+    .getByLabel('Template')
+    .selectOption('Interview invitation')
   await expect(message).toHaveValue(/^Hi Petra,/)
   await message.fill('Hi Petra, are you free?')
-  await dialog.getByRole('button', { name: 'Send email' }).click()
-  const entry = page
-    .getByRole('group')
-    .filter({ hasText: 'Olga Owner sent an email: Your interview for Printer' })
-  await entry.click()
-  await expect(entry).toContainText('Hi Petra, are you free?')
+  await composer(page).getByRole('button', { name: 'Send' }).click()
+  const emails = page.getByRole('tabpanel', { name: 'Emails' })
+  const sent = emails.getByRole('listitem')
+  await expect(sent).toHaveCount(1)
+  await expect(sent).toContainText('Olga Owner')
+  await expect(sent).toContainText('Your interview for Printer')
+  await expect(sent).toContainText('Hi Petra, are you free?')
   // Without reloading the page.
-  await expect(entry.getByText('Sending')).toHaveCount(0, { timeout: 10_000 })
+  await expect(sent.getByText('Sending')).toHaveCount(0, { timeout: 10_000 })
+  await openTab(page, 'Activity')
+  await expect(
+    page.getByText('Olga Owner sent an email: Your interview for Printer'),
+  ).toBeVisible()
+  await expect(page.getByText('are you free?')).toBeHidden()
   await openTab(page, 'Emails')
-  await expect(entry).toBeVisible()
-  await entry.click()
-  await expect(entry).toContainText('Hi Petra, are you free?')
 
   await page.getByRole('button', { name: 'Reject…' }).click()
   await dialog.getByLabel('Send rejection email').check()
@@ -65,8 +71,7 @@ test('the team edits templates, and writes to and rejects candidates', async ({
   await expect(message).toHaveValue(/^Dear \[first name\]/)
   await dialog.getByRole('button', { name: 'Reject and send' }).click()
   // The tab stays open, and only has the emails.
-  const emails = page.getByRole('tabpanel', { name: 'Emails' })
-  await expect(emails.getByRole('listitem')).toHaveCount(2)
+  await expect(sent).toHaveCount(2)
   await expect(page.getByText('Olga Owner rejected Petra')).toHaveCount(0)
   await openTab(page, 'Activity')
   await expect(page.getByText('Olga Owner rejected Petra')).toBeVisible()
@@ -101,6 +106,9 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   await page.getByRole('button', { name: 'Add note' }).click()
   await expect(page.getByText('Note saved')).toBeVisible()
   await openTab(page, 'Emails')
+  const inTab = page
+    .getByRole('tabpanel', { name: 'Emails' })
+    .getByRole('listitem')
 
   await page.getByRole('button', { name: 'Add interview' }).click()
   const dialog = page.getByRole('dialog')
@@ -111,9 +119,7 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   await expect(tell).not.toBeChecked()
   await tell.check()
   await dialog.getByRole('button', { name: 'Save' }).click()
-  await expect(
-    page.getByText('Olga Owner sent an email: Your interview for Clerk'),
-  ).toBeVisible()
+  await expect(inTab).toContainText(['Your interview for Clerk'])
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await expect(tell).toBeChecked()
   await page.keyboard.press('Escape')
@@ -122,13 +128,11 @@ test('mentions and interviews reach teammates, who choose their emails', async (
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Cancel interview' })
     .click()
-  await expect(
-    page.getByText('sent an email: Canceled: interview for Clerk'),
-  ).toBeVisible()
-  // Not those to Mia.
-  await expect(
-    page.getByRole('tabpanel', { name: 'Emails' }).getByRole('listitem'),
-  ).toHaveCount(2)
+  // The latest at the bottom, and not those to Mia.
+  await expect(inTab).toContainText([
+    'Your interview for Clerk',
+    'Canceled: interview for Clerk',
+  ])
 
   const subjects = async (to: string) =>
     (await recordedEmails(to)).map((row) => row.subject)

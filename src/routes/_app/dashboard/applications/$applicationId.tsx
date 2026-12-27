@@ -1,4 +1,8 @@
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import {
   ArrowRight,
@@ -12,6 +16,7 @@ import {
   LogOut,
   Mail,
   NotebookPen,
+  Send,
   Star,
   Tag,
   Undo2,
@@ -19,7 +24,9 @@ import {
 } from 'lucide-react'
 import { Tabs } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { flushSync } from 'react-dom'
+import { z } from 'zod'
 import { useAction } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
@@ -27,7 +34,8 @@ import {
   CandidateStepper,
   useUnsavedQuestion,
 } from '#/components/candidate-stepper.tsx'
-import { EmailDialog } from '#/components/email-dialog.tsx'
+import { Conversation, EmailStatus } from '#/components/conversation.tsx'
+import { EmailComposer, goToComposer } from '#/components/email-composer.tsx'
 import { Evaluations, Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
 import {
@@ -62,6 +70,8 @@ import { arrival, resumeTypes } from '#/lib/application.ts'
 import {
   applicationQuery,
   changeApplication,
+  markEmailsRead,
+  showAsRead,
 } from '#/lib/functions/applications.ts'
 import type {
   ApplicationChange,
@@ -73,6 +83,10 @@ import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 export const Route = createFileRoute(
   '/_app/dashboard/applications/$applicationId',
 )({
+  validateSearch: z.object({
+    /** The tab of the timeline to start with. */
+    tab: z.enum(['emails']).optional().catch(undefined),
+  }),
   loader: ({ context, params }) =>
     context.queryClient.ensureQueryData(applicationQuery(params.applicationId)),
   head: ({ loaderData, match }) => ({
@@ -97,10 +111,28 @@ function Application() {
     applicationQuery(applicationId),
   )
   useUnsavedQuestion()
+  // A new key empties the forms when going to another application.
+  return <ApplicationParts key={applicationId} application={application} />
+}
+
+function ApplicationParts({
+  application,
+}: {
+  application: ApplicationDetails
+}) {
+  const search = Route.useSearch()
+  const [tab, setTab] = useState<string>(search.tab ?? 'activity')
+  const composer = useRef<HTMLFormElement>(null)
   return (
-    // A new key empties the forms when going to another application.
-    <div key={applicationId} className="flex flex-col gap-6">
-      <Header application={application} />
+    <div className="flex flex-col gap-6">
+      <Header
+        application={application}
+        onWriteEmail={() => {
+          // Now, because nothing in a hidden tab can get the focus.
+          flushSync(() => setTab('emails'))
+          goToComposer(composer)
+        }}
+      />
       <div className="grid items-start gap-x-12 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0">
           <Section
@@ -125,7 +157,7 @@ function Application() {
         <div className="min-w-0 border-t-[1.5px] border-foreground xl:border-t-0">
           <Evaluations application={application} />
           <Interviews application={application} />
-          <Timeline application={application} />
+          <Timeline {...{ application, tab, setTab, composer }} />
         </div>
       </div>
     </div>
@@ -135,14 +167,18 @@ function Application() {
 // Not disabled while saving, which would lose the focus.
 const whileBusy = 'transition aria-disabled:opacity-50 aria-disabled:delay-300'
 
-function Header({ application }: { application: ApplicationDetails }) {
+function Header({
+  application,
+  onWriteEmail,
+}: {
+  application: ApplicationDetails
+  onWriteEmail: () => void
+}) {
   const { id, candidate, job, stages, status, stageId, canWork } = application
   const run = useAction(jobsKey)
   const timeZone = useTimeZone()
   const [rejecting, setRejecting] = useState(false)
-  const [emailing, setEmailing] = useState(false)
   const [choosing, setChoosing] = useState(false)
-  const emailButton = useRef<HTMLButtonElement>(null)
   const rejectButton = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const open = status === 'active' || status === 'hired'
@@ -276,11 +312,7 @@ function Header({ application }: { application: ApplicationDetails }) {
                 </Select>
               )}
               {!job.isSample && (
-                <Button
-                  ref={emailButton}
-                  variant="outline"
-                  onClick={() => setEmailing(true)}
-                >
+                <Button variant="outline" onClick={onWriteEmail}>
                   Send email
                 </Button>
               )}
@@ -344,13 +376,6 @@ function Header({ application }: { application: ApplicationDetails }) {
             )
             if (!worked) requalified.current = false
           }}
-        />
-      )}
-      {canWork && emailing && (
-        <EmailDialog
-          application={application}
-          returnFocus={emailButton}
-          onClose={() => setEmailing(false)}
         />
       )}
       {canWork && rejecting && (
@@ -539,15 +564,59 @@ function Resume({
 
 const timelineTab = `${tabLink.className} focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
-function Timeline({ application }: { application: ApplicationDetails }) {
-  const { timeline, emails, candidate, canWork } = application
+/** Marks received emails as read while someone looks at them. Only those that
+ * the page has: later ones stay unread until it has them too. */
+function useReadEmails(application: ApplicationDetails, isOpen: boolean) {
+  const queryClient = useQueryClient()
+  const applicationId = application.id
+  const unread = application.emails
+    .filter((email) => email.isUnread)
+    .map(({ id }) => id)
+    .join()
+  useEffect(() => {
+    if (!isOpen || !unread) return
+    const read = async () => {
+      if (document.visibilityState !== 'visible') return
+      const emailIds = unread.split(',')
+      try {
+        await markEmailsRead({ data: { applicationId, emailIds } })
+      } catch {
+        // They stay unread, and nobody has to do anything about that.
+        return
+      }
+      showAsRead(queryClient, applicationId, emailIds)
+    }
+    void read()
+    document.addEventListener('visibilitychange', read)
+    return () => document.removeEventListener('visibilitychange', read)
+  }, [applicationId, isOpen, unread, queryClient])
+}
+
+function Timeline({
+  application,
+  tab,
+  setTab,
+  composer,
+}: {
+  application: ApplicationDetails
+  tab: string
+  setTab: (tab: string) => void
+  composer: RefObject<HTMLFormElement | null>
+}) {
+  const { timeline, emails, candidate, canWork, job } = application
+  const unread = emails.filter((email) => email.isUnread).length
+  useReadEmails(application, tab === 'emails')
+  // A new key starts the next email.
+  const [sent, setSent] = useState(0)
   const entries = [...timeline, ...emails].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
   )
   return (
-    <Section title="Timeline">
+    // The link in emails about an answer goes here.
+    <Section id="timeline" title="Timeline">
       <Tabs.Root
-        defaultValue="activity"
+        value={tab}
+        onValueChange={setTab}
         // As tall as the screen where this is the end of the page. Otherwise
         // opening a shorter tab moves the tabs.
         className="grid content-start gap-5 max-xl:min-h-lvh"
@@ -561,6 +630,12 @@ function Timeline({ application }: { application: ApplicationDetails }) {
           </Tabs.Trigger>
           <Tabs.Trigger value="emails" className={timelineTab}>
             Emails
+            {unread > 0 && (
+              <>
+                {' '}
+                <Badge className="ml-2">{unread} new</Badge>
+              </>
+            )}
           </Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content value="activity">
@@ -574,15 +649,28 @@ function Timeline({ application }: { application: ApplicationDetails }) {
         >
           <Notes application={application} />
         </Tabs.Content>
-        <Tabs.Content value="emails">
+        <Tabs.Content
+          value="emails"
+          forceMount
+          className="grid grid-cols-1 gap-5 data-[state=inactive]:hidden"
+        >
           {emails.length > 0 ? (
-            <Entries entries={emails} candidate={candidate.fullName} />
+            <Conversation emails={emails} candidateEmail={candidate.email} />
           ) : (
             <p className="text-muted-foreground">
               {canWork
                 ? 'No emails yet.'
                 : 'Your role on this job does not include reading emails.'}
             </p>
+          )}
+          {canWork && !job.isSample && (
+            <EmailComposer
+              key={sent}
+              application={application}
+              form={composer}
+              afterSending={sent > 0}
+              onSent={() => setSent(sent + 1)}
+            />
           )}
         </Tabs.Content>
       </Tabs.Root>
@@ -618,7 +706,12 @@ function Entries({
   return (
     <ol className="grid gap-5">
       {entries.map((entry) => {
-        const Icon = 'subject' in entry ? Mail : activityIcons[entry.type]
+        const Icon =
+          'subject' in entry
+            ? entry.direction === 'in'
+              ? Mail
+              : Send
+            : activityIcons[entry.type]
         return (
           <li key={entry.id} className="flex gap-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-tint-strong text-link">
@@ -641,12 +734,6 @@ function Entries({
   )
 }
 
-const emailStatuses = {
-  queued: 'Sending',
-  failed: 'Not delivered',
-  replaced: 'Replaced by a newer email',
-}
-
 /** Who wrote a received email. They choose the name, so it must not hide or turn
  * around the real address. */
 function Correspondent({ email: { fromName, fromAddress } }: { email: Email }) {
@@ -663,29 +750,16 @@ function Correspondent({ email: { fromName, fromAddress } }: { email: Email }) {
 
 function EmailEntry({ email }: { email: Email }) {
   return (
-    <details>
-      <summary className="cursor-pointer wrap-anywhere marker:text-link">
-        {email.direction === 'in' ? (
-          <Correspondent email={email} />
-        ) : email.sender ? (
-          `${email.sender} sent an email`
-        ) : (
-          'Automatic email'
-        )}
-        : {email.subject || '(no subject)'}{' '}
-        {email.direction === 'out' && email.status !== 'sent' && (
-          <Badge
-            variant={email.status === 'failed' ? 'destructive' : 'secondary'}
-            className="align-middle"
-          >
-            {emailStatuses[email.status]}
-          </Badge>
-        )}
-      </summary>
-      <p className="my-2 rounded-xl bg-tint px-4 py-3 wrap-anywhere whitespace-pre-line">
-        {email.body || 'This email has no text.'}
-      </p>
-    </details>
+    <p className="wrap-anywhere">
+      {email.direction === 'in' ? (
+        <Correspondent email={email} />
+      ) : email.sender ? (
+        `${email.sender} sent an email`
+      ) : (
+        'Automatic email'
+      )}
+      : {email.subject || '(no subject)'} <EmailStatus email={email} />
+    </p>
   )
 }
 

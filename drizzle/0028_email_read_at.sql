@@ -1,0 +1,1 @@
+ALTER TABLE "email_message" ADD COLUMN "read_at" timestamp with time zone;

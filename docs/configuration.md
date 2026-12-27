@@ -23,6 +23,7 @@ HirePug is configured with environment variables. The app checks them when it st
 | `RESEND_API_KEY`                                                                    | not set                 | Required with `resend`, and with `INBOUND_DOMAIN`. Verify the domain of `EMAIL_FROM` there first.                                                                 |
 | `INBOUND_DOMAIN`                                                                    | not set                 | Receives candidates' answers at this domain, such as `reply.example.com`. See [receiving email](#receiving-email).                                                |
 | `RESEND_WEBHOOK_SECRET`                                                             | not set                 | Required with `INBOUND_DOMAIN`. Signs the events Resend sends to `{APP_URL}/api/webhooks/resend`. Starts with `whsec_`.                                           |
+| `INBOUND_DRIVER`                                                                    | `resend`                | `resend`: gets answers from Resend. `fake`: asks nobody, for tests, and only with `APP_URL` on `localhost`.                                                       |
 | `BILLING_ENABLED`                                                                   | `false`                 | Plans, trials and the billing page, for HirePug Cloud. Leave it off to self-host: every feature then works with no limits. See [billing](#billing).               |
 | `BILLING_DRIVER`                                                                    | `creem`                 | `creem`: payments through [Creem](https://creem.io). `fake`: charges nobody, for tests, and only with `APP_URL` on `localhost`.                                   |
 | `CREEM_API_KEY`                                                                     | not set                 | Required with `creem`. Keys starting with `creem_test_` use Creem's test mode.                                                                                    |
@@ -92,7 +93,8 @@ Received emails count toward Resend's quota like sent ones. Resend's free plan h
 
 What to expect:
 
-- Answers are on the application, and no longer in the sender's own inbox. Nobody is notified of them yet.
+- Answers are on the application, and no longer in the sender's own inbox.
+- HirePug emails whoever wrote to the candidate, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
 - Owners, admins, and people who can work with candidates on the job can read them.
 - Attachments are not saved.
 - An email that belongs to no application is dropped. So are automatic replies and mailing lists.

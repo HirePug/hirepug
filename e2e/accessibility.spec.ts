@@ -99,15 +99,40 @@ test('the main pages have no accessibility problems axe can find', async ({
     found.push(...(await problems(page, `application, ${tab}`)))
   }
   await page.getByRole('button', { name: 'Send email' }).click()
-  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('[')
+  const message = page.getByRole('textbox', { name: 'Message' })
+  await message.pressSequentially('[')
   await expect(page.getByRole('listbox')).toBeVisible()
-  found.push(...(await problems(page, 'placeholders in a dialog')))
+  found.push(...(await problems(page, 'placeholders in an email')))
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
+  await message.fill('')
+  const applicationId = page.url().split('/').at(-1)!
+  await queryDatabase(
+    'open',
+    `insert into email_message
+       (organization_id, application_id, direction, to_candidate, "to", status,
+        from_name, from_address, subject, body)
+     select organization_id, id, direction, direction = 'out', '', t.status,
+       'Ada', address, 'Hello', $2
+     from application, (values
+       ('out', 'failed', null),
+       ('in', 'sent', 'ada@example.com'),
+       ('in', 'sent', 'other@example.com')
+     ) as t (direction, status, address)
+     where id = $1`,
+    [applicationId, `${'Line\n'.repeat(30)}\nOn 3 Apr 2026 Olga wrote:\n> Hi`],
+  )
+  await page.reload()
+  found.push(...(await problems(page, 'application with a new email')))
+  await openTab(page, 'Emails')
+  await page.getByRole('button', { name: 'Show quoted text' }).first().click()
+  await expect(page.getByText("Not the candidate's address.")).toHaveCount(2)
+  found.push(...(await problems(page, 'a conversation')))
   await page.getByRole('link', { name: /see all applications/ }).click()
   await expect(
     page.getByRole('button', { name: 'Copy email address' }),
   ).toBeVisible()
+  await page.getByRole('group').filter({ hasText: '3 emails' }).click()
+  await expect(page.getByRole('link', { name: 'Answer' })).toBeVisible()
   found.push(...(await problems(page, 'candidate')))
 
   await invite(page, 'someone.with.a.long.name@subsidiary.example.com')

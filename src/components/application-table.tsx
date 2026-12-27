@@ -14,6 +14,7 @@ import { stageMenuId } from '#/components/stage-change.tsx'
 import type { Stage, StageChanges } from '#/components/stage-change.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatAgo, formatDate, useTimeZone } from '#/components/time.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -374,6 +375,9 @@ export function ApplicationRows({
                     <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                       {row.email}
                     </span>
+                    {row.hasNewEmail && (
+                      <Badge className="mt-1">New email</Badge>
+                    )}
                   </div>
                 </div>
               </th>

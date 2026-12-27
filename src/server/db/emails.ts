@@ -364,6 +364,8 @@ export async function emailTeam(
     sentBy?: string
     interviewId?: string
     noteId?: string
+    /** Where the button leads, if not to the application. */
+    url?: string
   },
   attach?: (to: { name: string; email: string }) => EmailMessage['calendar'],
 ) {
@@ -390,7 +392,7 @@ export async function emailTeam(
           body,
           action: {
             label: 'View application',
-            url: applicationUrl(applicationId),
+            url: content.url ?? applicationUrl(applicationId),
           },
           footer: `You receive this because you are on the ${org!.name} team.`,
         }),

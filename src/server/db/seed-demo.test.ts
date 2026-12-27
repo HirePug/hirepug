@@ -60,6 +60,22 @@ it('makes a believable company that follows HirePug’s rules', async () => {
   ).toBe(0)
 })
 
+it('has one application with a conversation, and an unread answer', async () => {
+  const answers = sql`from email_message where direction = 'in'`
+  expect(await count(sql`select count(*) n ${answers}`)).toBe(2)
+  expect(
+    await count(sql`select count(distinct application_id) n ${answers}`),
+  ).toBe(1)
+  expect(
+    await count(sql`select count(*) n ${answers} and read_at is null`),
+  ).toBe(1)
+  expect(
+    await count(sql`select count(*) n from email_message e
+      join application a on a.id = e.application_id
+      where e.created_at < a.applied_at or e.created_at > now()`),
+  ).toBe(0)
+})
+
 it('has the whole team on every job, led by its creator', async () => {
   expect(
     await count(sql`select count(*) n from job j join member m

@@ -21,11 +21,14 @@ import * as jobs from '#/server/db/jobs.ts'
 import {
   application,
   emailMessage,
+  jobMember,
+  member,
   organization,
   subscription,
   user,
 } from '#/server/db/schema.ts'
 import type { ReceivedEmail } from '#/server/drivers/inbound/index.ts'
+import { getInboundDriver } from '#/server/drivers/inbound/index.ts'
 import { resendDriver } from '#/server/drivers/inbound/resend.ts'
 import { getEnv } from '#/server/env.ts'
 import { createEmailQueue } from '#/server/jobs/email.ts'
@@ -427,10 +430,196 @@ it.each(['<answer-1@mail.example>', ''])(
   },
 )
 
-it('no email is sent because of a received one', async () => {
-  await receive({ recipients: [replyTo('a')] })
-  await receiveEmail('resend-1').catch(() => {})
-  expect(await queued()).toEqual([])
+describe('the team hears of an answer', () => {
+  /** Who got an email about it, in the order of the alphabet. */
+  const notified = async () =>
+    (
+      await getDb().execute<{ to: string }>(
+        sql`select data->>'to' as to from pgboss.job where name = 'email' order by 1`,
+      )
+    ).rows.map((row) => row.to)
+  const jobOf = async (applicationId: string) =>
+    (await applications.findApplication(asOwner(orgA), applicationId))!.job.id
+  /** Someone on Ann's job, and the id of an email they sent her. */
+  async function colleague(
+    name: string,
+    role: 'lead' | 'full_access' | 'can_hire' | 'can_review' = 'can_hire',
+  ) {
+    const [person] = await getDb()
+      .insert(user)
+      .values({ name, email: `${name.toLowerCase()}@x.com` })
+      .returning()
+    const userId = person!.id
+    await getDb()
+      .insert(member)
+      .values({ organizationId: orgA, userId, role: 'member' })
+    await getDb()
+      .insert(jobMember)
+      .values({ organizationId: orgA, jobId: await jobOf(ann), userId, role })
+    return userId
+  }
+  const wrote = (sentBy: string, messageId: string) =>
+    getDb().insert(emailMessage).values({
+      organizationId: orgA,
+      applicationId: ann,
+      toCandidate: true,
+      sentBy,
+      to: 'ann@example.com',
+      subject: 'Hello',
+      body: 'Hello',
+      status: 'sent',
+      messageId,
+    })
+  const answer = (changes: Parameters<typeof email>[0] = {}) =>
+    receive({ recipients: [replyTo('a')], ...changes })
+
+  it('the lead and whoever wrote the email, with nothing from the answer', async () => {
+    await wrote(await colleague('Bea'), '<bea@x.com>')
+    await wrote(await colleague('Cem'), '<cem@x.com>')
+    await answer({
+      from: 'Ann@Example.com',
+      subject: 'Secret subject',
+      text: 'Secret text',
+      headers: {
+        from: 'Secret name <Ann@Example.com>',
+        'in-reply-to': '<bea@x.com>',
+      },
+    })
+    expect(await notified()).toEqual(['ada@x.com', 'bea@x.com'])
+    const mail = JSON.stringify(await queued())
+    expect(mail).toContain('New answer from Ann: Job of Ann')
+    expect(mail).toContain(
+      `http://localhost:3000/dashboard/applications/${ann}?tab=emails#timeline`,
+    )
+    expect(mail).not.toMatch(/secret|ann@example|aaaa/i)
+  })
+
+  it('whose answer it is, only when the address fits', async () => {
+    await answer({ from: 'other@example.com' })
+    const mail = JSON.stringify(await queued())
+    expect(mail).toContain('New answer about Ann: Job of Ann')
+    expect(mail).not.toContain('other@example.com')
+  })
+
+  it('whoever wrote last, when it answers an automatic email or none', async () => {
+    await wrote(await colleague('Bea'), '<bea@x.com>')
+    await wrote(await colleague('Cem'), '<cem@x.com>')
+    // Automatic, but it also refers to one of a colleague.
+    await answer({
+      headers: {
+        'in-reply-to': '<to-ann@reply.example.com>',
+        references: '<bea@x.com> <to-ann@reply.example.com>',
+      },
+    })
+    expect(await notified()).toEqual(['ada@x.com', 'cem@x.com'])
+    await boss.deleteAllJobs('email')
+    await getDb().delete(emailMessage).where(eq(emailMessage.direction, 'in'))
+    await answer()
+    expect(await notified()).toEqual(['ada@x.com', 'cem@x.com'])
+  })
+
+  it('once, when the lead wrote it', async () => {
+    await wrote(ada, '<ada@x.com>')
+    await answer({ headers: { 'in-reply-to': '<ada@x.com>' } })
+    expect(await notified()).toEqual(['ada@x.com'])
+  })
+
+  it('but not someone who can no longer read it', async () => {
+    const bea = await colleague('Bea', 'can_review')
+    const cem = await colleague('Cem')
+    const dan = await colleague('Dan')
+    await getDb().delete(jobMember).where(eq(jobMember.userId, cem))
+    await getDb().delete(jobMember).where(eq(jobMember.userId, dan))
+    await getDb().delete(member).where(eq(member.userId, dan))
+    for (const [index, id] of [bea, cem, dan].entries()) {
+      await wrote(id, `<${index}@x.com>`)
+      fetchEmail.mockResolvedValueOnce(
+        email({
+          recipients: [replyTo('a')],
+          messageId: `<answer-${index}@x.com>`,
+          headers: { 'in-reply-to': `<${index}@x.com>` },
+        }),
+      )
+      await receiveEmail('resend-1')
+    }
+    expect(await notified()).toEqual(['ada@x.com', 'ada@x.com', 'ada@x.com'])
+  })
+
+  it('at most ten times in 24 hours, also at once', async () => {
+    const receiveMany = async (from: number, count: number, hour: number) => {
+      for (let index = from; index < from + count; index++) {
+        fetchEmail.mockResolvedValueOnce(
+          email({
+            recipients: [replyTo('a')],
+            messageId: `<answer-${index}@x.com>`,
+            receivedAt: new Date(Date.UTC(2026, 3, 3, hour)),
+          }),
+        )
+      }
+      await Promise.all(
+        Array.from({ length: count }, () => receiveEmail('resend-1')),
+      )
+    }
+    await receiveMany(0, 8, 1)
+    await receiveMany(8, 6, 2)
+    expect(await notified()).toHaveLength(10)
+    const rows = await received()
+    expect(rows).toHaveLength(14)
+    expect(rows.every((row) => row.readAt === null)).toBe(true)
+    // Those of another application count for themselves.
+    fetchEmail.mockResolvedValueOnce(
+      email({ recipients: [replyTo('b')], messageId: '<ben@x.com>' }),
+    )
+    await receiveEmail('resend-1')
+    expect(await notified()).toHaveLength(11)
+    // The next day.
+    await receiveMany(14, 1, 27)
+    expect(await notified()).toHaveLength(12)
+  })
+
+  it('once, when it is delivered twice, and not when it is dropped', async () => {
+    fetchEmail.mockImplementation(async () =>
+      email({ recipients: [replyTo('a')] }),
+    )
+    await Promise.all([receiveEmail('resend-1'), receiveEmail('resend-1')])
+    await receiveEmail('resend-1')
+    expect(await notified()).toEqual(['ada@x.com'])
+    fetchEmail.mockImplementation(async () =>
+      email({
+        recipients: [replyTo('a')],
+        messageId: '<other@x.com>',
+        headers: { precedence: 'bulk' },
+      }),
+    )
+    await receiveEmail('resend-1')
+    expect(await notified()).toEqual(['ada@x.com'])
+  })
+})
+
+it('the fake driver reads an email from its id, and asks nobody', async () => {
+  const request = vi.spyOn(globalThis, 'fetch')
+  Object.assign(getEnv(), { INBOUND_DRIVER: 'fake' })
+  onTestFinished(() => {
+    Object.assign(getEnv(), { INBOUND_DRIVER: 'resend' })
+    request.mockRestore()
+  })
+  const id = Buffer.from(
+    JSON.stringify({
+      created_at: '2026-04-03T22:13:42Z',
+      from: 'ann@example.com',
+      to: [replyTo('a')],
+      subject: 'Hi',
+      text: 'Fake',
+      message_id: '<fake@x.com>',
+      headers: { From: 'Ann <ann@example.com>' },
+    }),
+  ).toString('base64url')
+  expect(getInboundDriver()).not.toBe(resendDriver)
+  await receiveEmail(id)
+  expect(await received()).toMatchObject([
+    { applicationId: ann, body: 'Fake', fromName: 'Ann' },
+  ])
+  expect(request).not.toHaveBeenCalled()
 })
 
 describe('what is stored', () => {
