@@ -149,8 +149,9 @@ export async function signUpWithCompany(
   const email = uniqueEmail('owner')
   await page.goto('/sign-up')
   await fillSignUp(page, name, email)
-  // Enabled once React is ready, which then suggests an address.
-  const next = page.getByRole('button', { name: 'Continue' })
+  // Enabled once React is ready, which then suggests an address. Exact, or it is
+  // "Continue with Google" on the page before.
+  const next = page.getByRole('button', { name: 'Continue', exact: true })
   await expect(next).toBeEnabled()
   await page.getByLabel('Company name').fill(company)
   await expect(page.getByText(/is available\./)).toBeVisible()
