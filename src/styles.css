@@ -166,6 +166,35 @@
   outline-offset: -2px;
 }
 
+/* The arrow of a plain browser menu, like the icon in ui/select.tsx, because the
+   browser draws its own against the edge. The two halves of a chevron, in the
+   colour of the text. */
+@utility select-arrow {
+  appearance: none;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.3px),
+      currentColor calc(50% + 0.2px) calc(50% + 1.2px),
+      transparent calc(50% + 1.7px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.3px),
+      currentColor calc(50% + 0.2px) calc(50% + 1.2px),
+      transparent calc(50% + 1.7px)
+    );
+  background-position:
+    right 22px top calc(50% + 0.5px),
+    right 17px top calc(50% + 0.5px);
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+  /* Forced colours hide gradients. */
+  @media (forced-colors: active) {
+    appearance: auto;
+  }
+}
+
 /* A shadow at the top or bottom of a menu while more is hidden there. The
    first two layers scroll along, and cover the shadow at the end. */
 @utility scroll-edges {
