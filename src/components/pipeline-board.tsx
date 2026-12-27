@@ -1,5 +1,6 @@
 import { Link, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { NextIcon, VideoIcon } from '#/components/icons.tsx'
 import { isLink } from '#/components/page.tsx'
 import { stageMenuId } from '#/components/stage-change.tsx'
@@ -81,6 +82,7 @@ export function PipelineBoard({
             canMove={canMove}
             dragging={dragged !== undefined}
             focusNext={focusNext}
+            focusMenu={focusMenu}
             cards={cards.filter((card) => card.stageId === stage.id)}
             onDrop={
               dragged && dragged.stageId !== stage.id
@@ -122,6 +124,7 @@ function Column({
   canMove,
   dragging,
   focusNext,
+  focusMenu,
   onDrop,
   children,
 }: {
@@ -131,6 +134,7 @@ function Column({
   canMove: boolean
   dragging: boolean
   focusNext: StageChanges['focusNext']
+  focusMenu: StageChanges['focusMenu']
   /** Missing when the dragged card cannot go here. */
   onDrop?: () => void
   children: (card: BoardCard) => React.ReactNode
@@ -144,6 +148,16 @@ function Column({
     const place = cards.findIndex((card) => card.id === next.id) + 1
     if (place > shown) setShown(Math.ceil(place / CARDS_SHOWN) * CARDS_SHOWN)
   }, [cards, shown, stage.id, focusNext])
+  const list = useRef<HTMLUListElement>(null)
+  function showMore() {
+    // Now, because the new cards must be there to get the focus.
+    flushSync(() => setShown(shown + CARDS_SHOWN))
+    // The button has gone, and the focus with it.
+    if (cards.length <= shown + CARDS_SHOWN) {
+      const name = list.current?.children[shown]?.querySelector('a')
+      if (name) focusMenu(name)
+    }
+  }
   const headingId = `stage-${stage.id}`
   const hint = stageHint(stage, canMove)
   return (
@@ -201,17 +215,12 @@ function Column({
           </p>
         )
       ) : (
-        <ul className="grid grid-cols-1 gap-2">
+        <ul ref={list} className="grid grid-cols-1 gap-2">
           {cards.slice(0, shown).map(children)}
         </ul>
       )}
       {cards.length > shown && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full"
-          onClick={() => setShown(shown + CARDS_SHOWN)}
-        >
+        <Button variant="ghost" size="sm" className="w-full" onClick={showMore}>
           Show more
         </Button>
       )}
@@ -268,7 +277,8 @@ function CardItem({
           : undefined
       }
       onDragEnd={() => onDrag(undefined)}
-      className={`flex min-h-[60px] flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pl-[11px] ${canMove ? 'cursor-grab pr-0.5 active:cursor-grabbing' : 'pr-[11px]'}`}
+      // The margin leaves room for the focus ring when the board scrolls to it.
+      className={`flex min-h-[60px] scroll-m-2 flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pl-[11px] ${canMove ? 'cursor-grab pr-0.5 active:cursor-grabbing' : 'pr-[11px]'}`}
     >
       <div
         // Without the button, all of the line, so that the interview wraps.

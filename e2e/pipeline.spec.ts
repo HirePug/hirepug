@@ -510,20 +510,24 @@ test('with the keyboard, the whole card is in view after a change and an Undo', 
   const note = page.getByRole('status').filter({ has: undo })
   const ann = page.getByRole('button', { name: 'Move Ann One' })
   const scroller = page.locator('div.peer.overflow-x-auto')
-  /** Whether all of the card is within the board, the window and above the note. */
+  /** Whether the card is within the board, the window and above the note, with
+   * the focus ring of its button and some room below. */
   const whole = async () => {
     const item = (await card(page, 'Ann One').boundingBox())!
+    const button = (await ann.boundingBox())!
     const box = (await scroller.boundingBox())!
     const { width, height } = page.viewportSize()!
     const low = (await note.count())
       ? (await note.boundingBox())!.y
       : Number.POSITIVE_INFINITY
+    const ring = 5
     // Half a pixel, for rounding.
     return (
       item.x >= Math.max(box.x, 0) - 0.5 &&
-      item.x + item.width <= Math.min(box.x + box.width, width) + 0.5 &&
-      item.y >= -0.5 &&
-      item.y + item.height <= Math.min(height, low) + 0.5
+      button.x + button.width + ring <=
+        Math.min(box.x + box.width, width) + 0.5 &&
+      button.y - ring >= -0.5 &&
+      item.y + item.height <= Math.min(height, low) - 6
     )
   }
   for (const width of [375, 1280]) {
@@ -640,6 +644,83 @@ test('an Undo opens the column for a card after "Show more"', async ({
     await expect(order).toBeFocused()
     await page.unroute('**/_serverFn/**')
   }
+})
+
+test('after "Show more" shows the last people, the first new one has the focus', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Every Person')
+  const mate = await addTeammate(page, browser, 'Mia Mate')
+  const names = (prefix: string, length: number) =>
+    Array.from({ length }, (_, index) => `${prefix} ${101 + index}`)
+  const board = await createBoard(page, 'Baker', {
+    Applied: names('Person', 55),
+    Interview: names('Other', 105),
+  })
+  await shareJobs('Every Person')
+  // May see people, but not move them.
+  await queryDatabase(
+    'open',
+    `update job_member set role = 'can_review'
+     from "user" where "user".id = user_id and job_id = $1
+       and "user".name = 'Mia Mate'`,
+    [board.split('/')[3]!],
+  )
+  const more = (on: Page, stage: string) =>
+    column(on, stage).getByRole('button', { name: 'Show more' })
+  const person = (on: Page, name: string) =>
+    on.getByRole('link', { name, exact: true })
+
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto(board)
+    await page.waitForLoadState('networkidle')
+    await more(page, 'Applied').press('Enter')
+    await expect(person(page, 'Person 151')).toBeFocused()
+    await expect(more(page, 'Applied')).toHaveCount(0)
+    await expect(column(page, 'Applied').getByRole('listitem')).toHaveCount(55)
+    await expect(card(page, 'Person 151')).toBeInViewport({ ratio: 0.99 })
+    await page.keyboard.press('Tab')
+    await expect(
+      page.getByRole('button', { name: 'Move Person 151' }),
+    ).toBeFocused()
+
+    // There are more than two times as many as it shows at once.
+    await more(page, 'Interview').press('Space')
+    await expect(column(page, 'Interview').getByRole('listitem')).toHaveCount(
+      100,
+    )
+    await expect(more(page, 'Interview')).toBeFocused()
+    await more(page, 'Interview').press('Space')
+    await expect(person(page, 'Other 201')).toBeFocused()
+    await expect(more(page, 'Interview')).toHaveCount(0)
+    await expect(card(page, 'Other 201')).toBeInViewport({ ratio: 0.99 })
+
+    // With the mouse, nothing scrolls.
+    await page.reload()
+    await page.waitForLoadState('networkidle')
+    await more(page, 'Applied').scrollIntoViewIfNeeded()
+    const scroller = page.locator('div.peer.overflow-x-auto')
+    await scroller.evaluate((element) => (element.scrollLeft = 30))
+    const scrolled = async () => [
+      await page.evaluate(() => window.scrollY),
+      await scroller.evaluate((element) => element.scrollLeft),
+    ]
+    const before = await scrolled()
+    // Not click(), which can scroll first.
+    const { x, y } = (await more(page, 'Applied').boundingBox())!
+    await page.mouse.click(x + 60, y + 20)
+    await expect(person(page, 'Person 151')).toBeFocused()
+    expect(await scrolled()).toEqual(before)
+  }
+
+  await mate.goto(board)
+  await mate.waitForLoadState('networkidle')
+  await more(mate, 'Applied').press('Enter')
+  await expect(person(mate, 'Person 151')).toBeFocused()
+  await expect(mate.getByRole('button', { name: /^Move / })).toHaveCount(0)
 })
 
 test('a drag is over once its card has gone', async ({ page }) => {
