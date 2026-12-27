@@ -70,8 +70,11 @@ export type JobRole = keyof typeof jobRoles
 export type JobRight =
   /** Change the details and the form, publish and duplicate. */
   | 'editPost'
-  /** Change the stages and the hiring team, close, reopen and archive. */
+  /** Change the stages and the hiring team except its lead, close, reopen and
+   * archive. */
   | 'manageJob'
+  /** Make someone else the lead, who then reads the private notes. */
+  | 'chooseLead'
   /** See who applied, how many, and all about them. Add notes and ratings. */
   | 'seeCandidates'
   /** Add, move, reject, email and interview them. Editing someone's details
@@ -84,6 +87,7 @@ export type JobRight =
 export const rolesWith: Record<JobRight, JobRole[]> = {
   editPost: ['lead', 'full_access', 'can_create'],
   manageJob: ['lead', 'full_access'],
+  chooseLead: ['lead'],
   seeCandidates: ['lead', 'full_access', 'can_hire', 'can_review'],
   workWithCandidates: ['lead', 'full_access', 'can_hire'],
   seePrivateNotes: ['lead'],

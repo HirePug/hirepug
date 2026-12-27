@@ -6,13 +6,14 @@ import {
   isNotFound,
   linkOptions,
   redirect,
+  useMatch,
   useParams,
   useRouter,
 } from '@tanstack/react-router'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
 import { goTo, signOut } from '#/components/auth-page.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
@@ -34,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
 import { authClient } from '#/lib/auth-client.ts'
+import { billingPageQuery } from '#/lib/functions/billing.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { getViewer, viewerQuery } from '#/lib/functions/session.ts'
 import {
@@ -107,6 +109,11 @@ const settingsLink = linkOptions({
 
 function AppLayout() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const checkout = useMatch({
+    from: '/_app/settings/billing',
+    shouldThrow: false,
+    select: ({ search }) => search.checkout,
+  })
   const outside = !viewer?.organization
   // Signed out in another tab, or no longer in any organization. The server then
   // sends them to the right page, and nothing of the account stays in memory. In
@@ -173,7 +180,13 @@ function AppLayout() {
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 rounded-[20px] bg-background px-[clamp(20px,3.4vw,48px)] pt-8 pb-7">
         {viewer.billing && (
-          <PlanBanner {...viewer.billing} isOwner={organization.isOwner} />
+          <PlanBanner
+            // Each visit after a checkout waits for a payment anew.
+            key={checkout}
+            {...viewer.billing}
+            isOwner={organization.isOwner}
+            afterCheckout={checkout === 'done'}
+          />
         )}
         <Outlet />
       </main>
@@ -265,14 +278,24 @@ function PlanBanner({
   trialDaysLeft,
   readOnly,
   isOwner,
+  afterCheckout,
 }: {
   trialDaysLeft: number | null
   readOnly: boolean
   isOwner: boolean
+  afterCheckout: boolean
 }) {
+  // Only what the Billing page has loaded.
+  const { data: page } = useQuery({ ...billingPageQuery, enabled: false })
+  const [arrived, setArrived] = useState(false)
+  if (page?.hasSubscription && !arrived) setArrived(true)
+  // Also when the plan has just arrived, until this bar knows and goes away. A
+  // plan that ends after that is not awaited.
+  const awaitsPayment =
+    afterCheckout && page && (page.hasSubscription || !arrived)
   if (!readOnly && trialDaysLeft === null) return null
   const text = readOnly
-    ? 'This account is read-only until a plan is chosen. You can still see, export and delete everything.'
+    ? `This account is read-only until ${awaitsPayment ? 'a payment arrives' : 'a plan is chosen'}. You can still see, export and delete everything.`
     : `${trialDaysLeft === 1 ? '1 day' : `${trialDaysLeft} days`} left in your trial.`
   return (
     <div
@@ -280,15 +303,16 @@ function PlanBanner({
       className="-mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-tint px-4 py-3 font-semibold"
     >
       <p>{text}</p>
-      {isOwner ? (
-        <Button asChild size="sm">
-          <Link to="/settings/billing">Choose a plan</Link>
-        </Button>
-      ) : (
-        readOnly && (
-          <p className="text-muted-foreground">Ask an owner to choose one.</p>
-        )
-      )}
+      {!awaitsPayment &&
+        (isOwner ? (
+          <Button asChild size="sm">
+            <Link to="/settings/billing">Choose a plan</Link>
+          </Button>
+        ) : (
+          readOnly && (
+            <p className="text-muted-foreground">Ask an owner to choose one.</p>
+          )
+        ))}
     </div>
   )
 }
