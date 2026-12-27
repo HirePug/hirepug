@@ -145,6 +145,7 @@ export async function queueEmail(
     | 'organizationId'
     | 'applicationId'
     | 'interviewId'
+    | 'noteId'
     | 'sentBy'
     | 'toCandidate'
     | 'body'

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { ActivityData, evaluationSchema } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
@@ -80,7 +80,9 @@ export function addNote(
 type Note = typeof note.$inferSelect
 
 /** Emails teammates who can see a note, that it mentions by name or in a group.
- * Not those who could read the same mention before, or got an email about it. */
+ * Not those who could read the same mention before, or got an email about it.
+ * When the note became private, stops the emails that still wait for people who
+ * can no longer read it. */
 async function emailMentions(
   tx: Tx,
   viewer: Viewer,
@@ -88,13 +90,44 @@ async function emailMentions(
   before: Pick<Note, 'body' | 'isPrivate'> = { body: '', isPrivate: false },
 ) {
   const { applicationId, body, emailedIds } = saved
-  if (!body.includes('@') && !before.body.includes('@')) return
+  const becamePrivate = saved.isPrivate && !before.isPrivate
+  // An email about an even older text can still be waiting.
+  if (!becamePrivate && !body.includes('@') && !before.body.includes('@'))
+    return
   const [about] = await tx
     .select({ candidate: candidate.fullName, jobId: application.jobId })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .where(eq(application.id, applicationId))
   const team = await listJobTeam(viewer.orgId, about!.jobId, tx)
+  if (becamePrivate) {
+    const readers = team.filter((person) => person.seesPrivateNotes)
+    await tx
+      .update(emailMessage)
+      .set({ status: 'replaced' })
+      .where(
+        and(
+          eq(emailMessage.noteId, saved.id),
+          eq(emailMessage.status, 'queued'),
+          notInArray(
+            emailMessage.to,
+            readers.map((person) => person.email),
+          ),
+        ),
+      )
+  }
+  // Read again each time: an email that was being sent when it was stopped still
+  // counts as sent.
+  const latest = await tx
+    .selectDistinctOn([emailMessage.to], {
+      to: emailMessage.to,
+      status: emailMessage.status,
+    })
+    .from(emailMessage)
+    .where(eq(emailMessage.noteId, saved.id))
+    .orderBy(emailMessage.to, desc(emailMessage.createdAt))
+  const wasStopped = ({ email }: { email: string }) =>
+    latest.some((row) => row.to === email && row.status === 'replaced')
   // Names are looked up in the whole team, or "@Ada" could become another Ada.
   const readersMentioned = (version: Pick<Note, 'body' | 'isPrivate'>) =>
     findMentions(version.body, team).filter(
@@ -105,7 +138,7 @@ async function emailMentions(
     (person) =>
       person.id !== viewer.userId &&
       !known.includes(person) &&
-      !emailedIds.includes(person.id),
+      (!emailedIds.includes(person.id) || wasStopped(person)),
   )
   await tx
     .update(note)
@@ -123,6 +156,7 @@ async function emailMentions(
     subject: `${author} mentioned you in a note about ${about!.candidate}`,
     body,
     sentBy: viewer.userId,
+    noteId: saved.id,
   })
 }
 

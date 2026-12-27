@@ -312,10 +312,11 @@ export async function emailTeam(
     body: string
     sentBy?: string
     interviewId?: string
+    noteId?: string
   },
   attach?: (to: { name: string; email: string }) => EmailMessage['calendar'],
 ) {
-  const { subject, body, sentBy, interviewId } = content
+  const { subject, body, sentBy, interviewId, noteId } = content
   const [org] = await tx
     .select({ name: organization.name })
     .from(organization)
@@ -323,7 +324,14 @@ export async function emailTeam(
   for (const person of people) {
     await queueEmail(
       tx,
-      { organizationId: orgId, applicationId, interviewId, sentBy, body },
+      {
+        organizationId: orgId,
+        applicationId,
+        interviewId,
+        noteId,
+        sentBy,
+        body,
+      },
       {
         to: person.email,
         subject: subject.replace(/\s+/g, ' '),

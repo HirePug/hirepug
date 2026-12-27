@@ -3,12 +3,14 @@ import ICAL from 'ical.js'
 import { PgBoss } from 'pg-boss'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import type { JobRole } from '#/lib/jobs.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
-import { addToTeam } from '#/server/db/job-access.ts'
+import { addToTeam, changeTeamRole } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   application,
@@ -343,6 +345,103 @@ describe('mentions', () => {
     expect(queue).toHaveBeenCalledTimes(1)
     // Emails to the team are not on the timeline.
     expect((await find(id)).emails).toEqual([])
+  })
+
+  describe('that wait when the note becomes private', () => {
+    const text = 'Hi @Eve and @Dan'
+    let id: string
+    let cem: Viewer
+
+    beforeEach(async () => {
+      const join = async (name: string, role: JobRole) => {
+        const userId = await createUser(name, orgA)
+        await getDb()
+          .update(member)
+          .set({ role: 'member' })
+          .where(eq(member.userId, userId))
+        await addToTeam(asOwner(orgA, ada), jobId, userId, 'full_access')
+        await changeTeamRole(asOwner(orgA, ada), jobId, userId, role)
+        return userId
+      }
+      const userId = await join('Cem', 'can_review')
+      cem = { orgId: orgA, userId, role: 'member' }
+      await join('Eve', 'full_access')
+      await join('Dan', 'lead')
+      id = await apply('Grace')
+      queue.mockClear()
+    })
+
+    /** Adds a shared note by Cem. Returns how to change it. */
+    const write = async (body = text) => {
+      await feedback.addNote(cem, id, body)
+      const { notes } = await find(id)
+      const noteId = notes.find((row) => row.body === body)!.id
+      return (to: string, isPrivate: boolean) =>
+        feedback.updateNote(cem, noteId, to, isPrivate)
+    }
+    /** Tries to send all that was queued so far. Returns who got one. */
+    const deliverAll = async () => {
+      const waiting = queued()
+      queue.mockClear()
+      driver.send.mockClear()
+      for (const message of waiting) await deliver('1', message, false)
+      return (driver.send.mock.calls as unknown as [EmailMessage][])
+        .map(([message]) => message.to)
+        .sort()
+    }
+
+    it('go only to who can still read it, and to the others once shared', async () => {
+      const save = await write()
+      expect(queued()).toHaveLength(2)
+      await save(text, true)
+      expect(await deliverAll()).toEqual(['dan@x.com'])
+      await save(`${text}!`, true)
+      expect(await deliverAll()).toEqual([])
+      await save(text, false)
+      expect(await deliverAll()).toEqual(['eve@x.com'])
+      // Nobody gets a second one for the same mention.
+      await save(text, true)
+      await save(text, false)
+      expect(await deliverAll()).toEqual([])
+    })
+
+    it('are not tried again after a failure', async () => {
+      const save = await write('Hi @Eve')
+      const [message] = queued()
+      driver.send.mockRejectedValueOnce(new Error('refused'))
+      await expect(deliver('1', message!, false)).rejects.toThrow()
+      await save('Hi @Eve', true)
+      expect(await deliverAll()).toEqual([])
+    })
+
+    it('are stopped with an earlier text too, also without a mention', async () => {
+      const save = await write('Old words @Eve')
+      await save('New words', false)
+      await save('New words', true)
+      expect(await deliverAll()).toEqual([])
+    })
+
+    it('count as sent when they were being sent at that moment', async () => {
+      const save = await write('Hi @Eve')
+      const [message] = queued()
+      driver.send.mockImplementationOnce(() => save('Hi @Eve', true))
+      await deliver('1', message!, false)
+      queue.mockClear()
+      await save('Hi @Eve', false)
+      expect(queued()).toEqual([])
+    })
+
+    it('are left alone when they are about another note', async () => {
+      const save = await write('Same @Eve')
+      const [first] = queued()
+      await feedback.addNote(cem, id, 'Same @Eve')
+      const [, second] = queued()
+      await save('Same @Eve', true)
+      await deliver('1', first!, false)
+      await deliver('2', second!, false)
+      expect(driver.send).toHaveBeenCalledTimes(1)
+      expect(driver.send).toHaveBeenCalledWith(expect.anything(), '2')
+    })
   })
 })
 

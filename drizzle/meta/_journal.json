@@ -169,6 +169,13 @@
       "when": 1798358774185,
       "tag": "0023_private_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798373683776,
+      "tag": "0024_mention_emails",
+      "breakpoints": true
     }
   ]
 }
