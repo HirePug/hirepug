@@ -1,4 +1,5 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
+import { ExportLink } from '#/components/export-link.tsx'
 import { DownloadIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -38,14 +39,14 @@ export function ExportMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem asChild>
-          <a href={`/api/export/applications?${filters}`} download>
+          <ExportLink path="applications" filters={filters}>
             Applications
-          </a>
+          </ExportLink>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <a href={`/api/export/candidates?${filters}`} download>
+          <ExportLink path="candidates" filters={filters}>
             Candidates, without their applications
-          </a>
+          </ExportLink>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

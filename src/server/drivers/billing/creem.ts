@@ -111,6 +111,7 @@ const statuses = new Map<string, SubscriptionState['status']>([
 
 function stateOf(
   subscription: z.infer<typeof subscriptionSchema>,
+  status: SubscriptionState['status'],
   organizationId?: string,
 ): SubscriptionState {
   return {
@@ -118,7 +119,7 @@ function stateOf(
     subscriptionId: subscription.id,
     customerId: id(subscription.customer),
     productId: id(subscription.product),
-    status: statuses.get(subscription.status) ?? 'active',
+    status,
     currentPeriodEnd: subscription.current_period_end_date
       ? new Date(subscription.current_period_end_date)
       : null,
@@ -178,12 +179,12 @@ export function parseCreemWebhook(
   } else {
     return undefined
   }
-  const state = stateOf(subscription, organizationId)
-  if (
-    ['subscription.canceled', 'subscription.expired'].includes(event.eventType)
-  ) {
-    state.status = 'canceled'
-  } else if (!statuses.has(subscription.status)) {
+  const status = ['subscription.canceled', 'subscription.expired'].includes(
+    event.eventType,
+  )
+    ? 'canceled'
+    : statuses.get(subscription.status)
+  if (!status) {
     console.warn(
       `[billing] ignored event ${event.id} with status ${subscription.status}`,
     )
@@ -193,7 +194,7 @@ export function parseCreemWebhook(
     id: event.id,
     at: new Date(event.created_at),
     createdAt: subscription.created_at,
-    state,
+    state: stateOf(subscription, status, organizationId),
   }
 }
 
@@ -221,7 +222,16 @@ export const creemDriver: BillingDriver = {
         },
       ),
     )
-    return stateOf(result)
+    const status = statuses.get(result.status)
+    if (!status) {
+      console.warn(
+        `[billing] ignored the plan change of ${result.id} with status ${result.status}`,
+      )
+      throw new Error(
+        'The payment provider has not confirmed the change yet. Your plan changes here once it does.',
+      )
+    }
+    return stateOf(result, status)
   },
 
   async cancelSubscription(subscriptionId) {

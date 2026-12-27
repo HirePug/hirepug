@@ -618,6 +618,73 @@ describe('more than one paid plan', () => {
     })
   })
 
+  describe('when Creem answers a plan change', () => {
+    /** As choosePlan does it. */
+    const changePlan = async (state: string) => {
+      answer = () =>
+        Response.json({
+          id: 'sub_b',
+          product: 'prod_unlimited_monthly',
+          customer: { id: 'cust_1', email: 'owner@example.com', name: 'Owner' },
+          status: state,
+          current_period_end_date: '2028-01-01T00:00:00.000Z',
+        })
+      const changed = await getBillingDriver().changePlan(
+        'sub_b',
+        'prod_unlimited_monthly',
+      )
+      await saveSubscriptionState(orgId, changed)
+    }
+    const upgrade = expect.stringContaining('/v1/subscriptions/sub_b/upgrade')
+
+    it.each([
+      ['active', 'active'],
+      ['trialing', 'active'],
+      ['scheduled_cancel', 'active'],
+      ['past_due', 'past_due'],
+      ['unpaid', 'past_due'],
+      ['paused', 'canceled'],
+    ])('saves the plan with status %s as %s', async (state, saved) => {
+      await send('sub_b')
+      await changePlan(state)
+      await expectPlan('unlimited', 'sub_b', saved)
+    })
+
+    it('saves nothing with an unknown status, until a message with a known one', async () => {
+      await send('sub_b')
+      const before = await row()
+      await expect(changePlan('mystery')).rejects.toThrow(
+        'The payment provider has not confirmed the change yet. Your plan changes here once it does.',
+      )
+      expect(await row()).toEqual(before)
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        ['[billing] ignored the plan change of sub_b with status mystery'],
+      ])
+
+      await send('sub_b', 'subscription.update', {
+        product: 'prod_unlimited_monthly',
+      })
+      await expectPlan('unlimited', 'sub_b')
+    })
+
+    it('does not take a plan with an unknown status for one that ran', async () => {
+      await send('sub_b', 'subscription.past_due', { state: 'past_due' })
+      await expect(changePlan('mystery')).rejects.toThrow()
+      await send('sub_a')
+      await expectPlan('starter', 'sub_a')
+      expect(asked).toEqual([upgrade])
+    })
+  })
+
+  it.each(['canceled', 'expired'])(
+    'ends a plan with the message %s, whatever its status says',
+    async (type) => {
+      await send('sub_a')
+      await send('sub_a', `subscription.${type}`, { state: 'mystery' })
+      await expectPlan('starter', 'sub_a', 'canceled')
+    },
+  )
+
   it.each([
     ['no signature', { organizationSignature: undefined }],
     ['a made-up signature', { organizationSignature: 'a'.repeat(64) }],
