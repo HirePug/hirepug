@@ -8,6 +8,7 @@ import {
   CandidateDetails,
   EditCandidateDialog,
 } from '#/components/candidate-form.tsx'
+import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { NotFoundPart, Section } from '#/components/page.tsx'
@@ -162,10 +163,10 @@ function PersonalData({ id, name }: { id: string; name: string }) {
     >
       <div className="flex flex-wrap gap-3">
         <Button asChild variant="outline">
-          <a href={`/api/export/candidates/${id}`} download>
+          <ExportLink path={`candidates/${id}`}>
             <DownloadIcon />
             Download data
-          </a>
+          </ExportLink>
         </Button>
         <ConfirmButton
           label="Delete candidate"
