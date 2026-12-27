@@ -411,7 +411,7 @@ export function ApplicationRows({
               <TableCell className="py-2.5">
                 {/* As wide on every day, so that no other column changes when the
                     browser fills in the viewer's. */}
-                <div className="grid min-w-23 gap-px tabular-nums">
+                <div className="grid min-w-23 gap-px">
                   <span suppressHydrationWarning>
                     {formatAgo(row.appliedAt, timeZone)}
                   </span>
