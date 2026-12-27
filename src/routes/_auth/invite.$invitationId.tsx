@@ -1,7 +1,12 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AuthPage, SignOutButton, goTo } from '#/components/auth-page.tsx'
-import { FormError, errorMessage, unwrap } from '#/components/form.tsx'
+import {
+  AuthPage,
+  ButtonError,
+  SignOutButton,
+  goTo,
+} from '#/components/auth-page.tsx'
+import { errorMessage, unwrap } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getInvitation, viewerQuery } from '#/lib/functions/session.ts'
@@ -45,6 +50,7 @@ function Invite() {
   const here = `/invite/${id}`
 
   async function accept() {
+    setError(undefined)
     setPending(true)
     try {
       const answer = await authClient.organization.acceptInvitation({
@@ -78,8 +84,7 @@ function Invite() {
           </Button>
         </div>
       ) : viewerEmail.toLowerCase() === email.toLowerCase() ? (
-        <div className="grid gap-3">
-          <FormError>{error}</FormError>
+        <div className="grid gap-2">
           {joined ? (
             <Button asChild>
               {/* Loads fresh, like `goTo`. Takes over the focus of the button. */}
@@ -92,6 +97,7 @@ function Invite() {
               Accept invitation
             </Button>
           )}
+          <ButtonError>{error}</ButtonError>
         </div>
       ) : (
         <div className="grid gap-3">

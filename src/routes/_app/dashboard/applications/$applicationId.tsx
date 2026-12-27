@@ -262,13 +262,15 @@ function Header({ application }: { application: ApplicationDetails }) {
                   </SelectContent>
                 </Select>
               )}
-              <Button
-                ref={emailButton}
-                variant="outline"
-                onClick={() => setEmailing(true)}
-              >
-                Send email
-              </Button>
+              {!job.isSample && (
+                <Button
+                  ref={emailButton}
+                  variant="outline"
+                  onClick={() => setEmailing(true)}
+                >
+                  Send email
+                </Button>
+              )}
               {open ? (
                 <>
                   <Button
@@ -341,6 +343,7 @@ function Header({ application }: { application: ApplicationDetails }) {
       {canWork && rejecting && (
         <RejectDialog
           who={candidate.fullName}
+          canEmail={!job.isSample}
           returnFocus={rejectButton}
           onReject={(what) =>
             change(what, 'Rejected', () => setRejecting(false))

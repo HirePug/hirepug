@@ -199,7 +199,8 @@ export const applicationUrl = (applicationId: string) =>
 
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
- * for each of them.
+ * for each of them. Leaves out the sample job, the only one with sample
+ * candidates. Returns how many emails there are.
  */
 export async function emailCandidates(
   tx: Tx,
@@ -251,6 +252,7 @@ export async function emailCandidates(
       and(
         eq(application.organizationId, orgId),
         inArray(application.id, applicationIds),
+        eq(job.isSample, false),
       ),
     )
 
@@ -287,6 +289,7 @@ export async function emailCandidates(
       },
     )
   }
+  return rows.length
 }
 
 export const sendCandidateEmail = (
@@ -296,9 +299,14 @@ export const sendCandidateEmail = (
 ) =>
   getDb().transaction(async (tx) => {
     await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
-    await emailCandidates(tx, viewer.orgId, [applicationId], text, {
-      senderId: viewer.userId,
-    })
+    const sent = await emailCandidates(
+      tx,
+      viewer.orgId,
+      [applicationId],
+      text,
+      { senderId: viewer.userId },
+    )
+    if (sent === 0) throw new Error('Sample candidates never get emails.')
   })
 
 /** Emails teammates about one application. */

@@ -317,16 +317,22 @@ function PlanBanner({
   )
 }
 
+/** The message of the last sign-out that failed. */
+let signOutMessage: string | number = ''
+
 /** Stays until it is closed: someone who is about to leave can miss a message of
  * a few seconds. */
 async function signOutOrSay() {
-  const id = 'sign-out'
+  const closeMessage = () => toast.dismiss(signOutMessage)
+  closeMessage()
   try {
     await signOut()
-    toast.dismiss(id)
+    closeMessage()
   } catch (error) {
-    toast.error(errorMessage(error), {
-      id,
+    // Of another try, when two were on their way.
+    closeMessage()
+    // Always a new one: with the same id, it would go away with the old one.
+    signOutMessage = toast.error(errorMessage(error), {
       duration: Infinity,
       closeButton: true,
       classNames: {

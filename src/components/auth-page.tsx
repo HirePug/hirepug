@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import {
   FormError,
@@ -54,6 +54,32 @@ export function AuthNote({ children }: { children: ReactNode }) {
 /** Links on these pages are blue and bold, as in the rest of the app. */
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
+
+/** Why a button failed. Stands below it, so that the button stays in place, and
+ * scrolls into view when it is not. */
+export function ButtonError({ children }: { children?: string }) {
+  const line = useRef<HTMLParagraphElement>(null)
+  // What came with the address is not the answer to a press.
+  const first = useRef(children)
+  useEffect(() => {
+    if (children && children !== first.current) {
+      line.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [children])
+  return <FormError ref={line}>{children}</FormError>
+}
+
+export function SubmitWithError({
+  error,
+  ...button
+}: ComponentProps<typeof SubmitButton> & { error?: string }) {
+  return (
+    <div className="grid gap-2">
+      <SubmitButton {...button} />
+      <ButtonError>{error}</ButtonError>
+    </div>
+  )
+}
 
 /** What to say about an error that Google sign-in came back with, by its code. */
 export const googleErrors = new Map([
@@ -122,17 +148,15 @@ export function GoogleButton({
 
   return (
     <>
-      <div className="grid gap-2">
-        <SubmitButton
-          type="button"
-          variant="outline"
-          pending={pending}
-          onClick={openGoogle}
-        >
-          {pending ? 'Opening Google…' : 'Continue with Google'}
-        </SubmitButton>
-        <FormError>{message}</FormError>
-      </div>
+      <SubmitWithError
+        type="button"
+        variant="outline"
+        pending={pending}
+        error={message}
+        onClick={openGoogle}
+      >
+        {pending ? 'Opening Google…' : 'Continue with Google'}
+      </SubmitWithError>
       <div className="flex items-center gap-3 text-[15px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
         or
       </div>
@@ -172,7 +196,7 @@ export function SignOutButton({
       >
         Sign out
       </Button>
-      <FormError>{error}</FormError>
+      <ButtonError>{error}</ButtonError>
     </div>
   )
 }

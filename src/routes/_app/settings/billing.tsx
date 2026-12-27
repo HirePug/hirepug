@@ -1,11 +1,21 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
 import { Segmented } from '#/components/segmented.tsx'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   billingPageQuery,
@@ -49,6 +59,12 @@ const email = (
   <a href="mailto:mohit@hirepug.com" className={link}>
     mohit@hirepug.com
   </a>
+)
+const late = (
+  <>
+    Your payment has not arrived yet. If you completed the checkout, email{' '}
+    {email} before you choose a plan again.
+  </>
 )
 
 /**
@@ -112,10 +128,13 @@ function Billing() {
   // A plan that ends while the page is open is not one that is still awaited.
   const [arrived, setArrived] = useState(false)
   if (data?.hasSubscription && !arrived) setArrived(true)
+  const waiting = checkout === 'done' && !arrived
+  // The plan to confirm, because it may have been paid for already.
+  const [asking, setAsking] = useState<Plan>()
+  if (asking && !waiting) setAsking(undefined)
+  const pressed = useRef<HTMLButtonElement>(null)
   const act = useAction(billingPageQuery.queryKey)
   if (!data) return null
-
-  const waiting = checkout === 'done' && !arrived
 
   // Follows the plan until the owner chooses.
   const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
@@ -168,14 +187,9 @@ function Billing() {
         <div role="status" className="grid gap-3 empty:-mb-5">
           {waiting && (
             <p className="font-semibold">
-              {mayPayAgain ? (
-                <>
-                  Your payment has not arrived yet. If you completed the
-                  checkout, email {email} before you choose a plan again.
-                </>
-              ) : (
-                'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'
-              )}
+              {mayPayAgain
+                ? late
+                : 'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'}
             </p>
           )}
           {checkout && data.status === 'active' && (
@@ -232,6 +246,8 @@ function Billing() {
               <li
                 key={plan.id}
                 aria-label={plan.name}
+                // Takes the focus when its button is disabled.
+                tabIndex={-1}
                 className="flex flex-col gap-4 rounded-2xl border border-border p-5"
               >
                 <div>
@@ -261,7 +277,12 @@ function Billing() {
                   disabled={
                     isCurrent || busy !== undefined || (waiting && !mayPayAgain)
                   }
-                  onClick={() => choose(plan.id)}
+                  onClick={(event) => {
+                    if (waiting) {
+                      pressed.current = event.currentTarget
+                      setAsking(plan.id)
+                    } else void choose(plan.id)
+                  }}
                 >
                   {isCurrent ? 'Your plan' : `Choose ${plan.name}`}
                 </Button>
@@ -270,6 +291,32 @@ function Billing() {
           })}
         </ul>
       </Section>
+      <AlertDialog
+        open={asking !== undefined}
+        onOpenChange={() => setAsking(undefined)}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            const button = pressed.current
+            if (button?.disabled) {
+              button.closest('li')?.focus({ preventScroll: true })
+            } else button?.focus()
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Choose a plan again?</AlertDialogTitle>
+            <AlertDialogDescription>{late}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            {/* Can still be clicked while the dialog fades out. */}
+            <AlertDialogAction onClick={() => asking && choose(asking)}>
+              Continue to checkout
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

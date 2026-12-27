@@ -323,9 +323,13 @@ export function SelectField<T extends string>({
   )
 }
 
-export function FormError({ children }: { children?: ReactNode }) {
+export function FormError({
+  children,
+  ref,
+}: Pick<ComponentProps<'p'>, 'children' | 'ref'>) {
   return (
     <p
+      ref={ref}
       role="alert"
       className="text-[15px] font-semibold wrap-anywhere text-destructive empty:hidden"
     >

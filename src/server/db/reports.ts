@@ -2,6 +2,7 @@ import { and, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { ApplicationOrigin, SystemSource } from '#/lib/application.ts'
 import type { ReportRange } from '#/lib/reports.ts'
+import { isRealJob } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { hasRight } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -16,11 +17,13 @@ const inRange = ({ from, to }: Scope, time: SQL) => sql`
   ${time} >= ${from}::date::timestamp at time zone 'UTC'
   and ${time} < (${to}::date + 1)::timestamp at time zone 'UTC'`
 
-/** Rows of jobs whose candidates the viewer can see, and of the job if there is one. */
+/** Rows of jobs whose candidates the viewer can see, and of the job if there is
+ * one. Never of the sample job. */
 const ofJobs = ({ viewer, jobId }: Scope, organizationId: SQL, id: SQL) =>
   and(
     sql`${organizationId} = ${viewer.orgId}`,
     hasRight(viewer, 'seeCandidates', id),
+    isRealJob(viewer.orgId, id),
     jobId ? sql`${id} = ${jobId}` : undefined,
   )
 

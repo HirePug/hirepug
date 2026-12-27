@@ -70,8 +70,11 @@ export type JobRole = keyof typeof jobRoles
 export type JobRight =
   /** Change the details and the form, publish and duplicate. */
   | 'editPost'
-  /** Change the stages and the hiring team, close, reopen and archive. */
+  /** Change the stages and the hiring team except its lead, close, reopen and
+   * archive. */
   | 'manageJob'
+  /** Make someone else the lead, who then reads the private notes. */
+  | 'chooseLead'
   /** See who applied, how many, and all about them. Add notes and ratings. */
   | 'seeCandidates'
   /** Add, move, reject, email and interview them. Editing someone's details
@@ -84,6 +87,7 @@ export type JobRight =
 export const rolesWith: Record<JobRight, JobRole[]> = {
   editPost: ['lead', 'full_access', 'can_create'],
   manageJob: ['lead', 'full_access'],
+  chooseLead: ['lead'],
   seeCandidates: ['lead', 'full_access', 'can_hire', 'can_review'],
   workWithCandidates: ['lead', 'full_access', 'can_hire'],
   seePrivateNotes: ['lead'],
@@ -93,6 +97,10 @@ export const roleRefused = 'Your role on this job does not allow this.'
 /** For who may work with someone, but not on all of that person's jobs. */
 export const detailsRefused =
   "Only people who can work with candidates on all of this person's jobs can change these details. Ask an owner or admin."
+
+/** For what would put real people in the sample job. */
+export const sampleRefused =
+  'This is a sample job. Create your own job to do this.'
 
 /** Whether an error says that the viewer may not do something, or not see the
  * job or person that it is about. */

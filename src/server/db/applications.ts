@@ -7,10 +7,11 @@ import {
   eq,
   getTableColumns,
   inArray,
+  notInArray,
   or,
   sql,
 } from 'drizzle-orm'
-import type { Column, SQL } from 'drizzle-orm'
+import type { Column, SQL, SQLWrapper } from 'drizzle-orm'
 import { ADDED_BY_TEAM, PAGE_SIZE } from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import type {
@@ -18,7 +19,12 @@ import type {
   SystemSource,
   candidateSchema,
 } from '#/lib/application.ts'
-import { detailsRefused, keysOf, roleRefused } from '#/lib/jobs.ts'
+import {
+  detailsRefused,
+  keysOf,
+  roleRefused,
+  sampleRefused,
+} from '#/lib/jobs.ts'
 import type { z } from 'zod'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -114,8 +120,9 @@ export function createApplication(
   const actorId = addedBy?.userId
   return getDb().transaction(async (tx) => {
     const [applied] = await tx
-      .select({ id: stage.id })
+      .select({ id: stage.id, isSample: job.isSample })
       .from(stage)
+      .innerJoin(job, eq(job.id, stage.jobId))
       .where(
         and(
           eq(stage.organizationId, orgId),
@@ -126,6 +133,7 @@ export function createApplication(
       )
     if (!applied) throw new Error('This job does not exist.')
     if (addedBy) await checkRight(tx, addedBy, 'workWithCandidates', jobId)
+    if (applied.isSample) throw new Error(sampleRefused)
 
     const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
     const from = await findSourceForUse(tx, orgId, input.source)
@@ -156,6 +164,8 @@ export function createApplication(
         location: merge(candidate.location, location),
         linkedinUrl: merge(candidate.linkedinUrl, linkedinUrl),
         websiteUrl: merge(candidate.websiteUrl, websiteUrl),
+        // Whoever is in a real job stays when the sample is removed.
+        isSample: false,
       })
       .where(isPerson)
       .returning()
@@ -304,6 +314,16 @@ export const matchingApplications = (
       : undefined,
   )
 
+/** Whether a job is not the sample, for a column with its id. */
+export const isRealJob = (orgId: string, jobId: SQLWrapper) =>
+  notInArray(
+    jobId,
+    getDb()
+      .select({ id: job.id })
+      .from(job)
+      .where(and(eq(job.organizationId, orgId), eq(job.isSample, true))),
+  )
+
 const sortColumns = {
   name: sql`lower(${candidate.fullName})`,
   job: sql`lower(${job.title})`,
@@ -359,17 +379,23 @@ export async function listApplications(
   },
 ) {
   const matches = matchingApplications(viewer, conditions)
+  const isExported = isRealJob(viewer.orgId, application.jobId)
   const [counted] = await getDb()
     .select({
       total: count(),
       // One person can apply to several jobs.
       people: countDistinct(application.candidateId),
+      exported: sql`count(*) filter (where ${isExported})`.mapWith(Number),
+      exportedPeople:
+        sql`count(distinct ${application.candidateId}) filter (where ${isExported})`.mapWith(
+          Number,
+        ),
     })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(stage, eq(stage.id, application.stageId))
     .where(matches)
-  const { total, people } = counted!
+  const { total, people, exported, exportedPeople } = counted!
   // The last page can disappear while someone is looking at it.
   const pages = Math.max(1, Math.ceil(total / size))
   const current = Math.min(page, pages)
@@ -397,6 +423,8 @@ export async function listApplications(
     ids: all?.map((row) => row.id),
     total,
     people,
+    /** How many of them are in the CSV files, which leave out the sample. */
+    exported: { applications: exported, people: exportedPeople },
     page: current,
     pages,
     tabCounts:
@@ -446,6 +474,7 @@ export function listJobStages(viewer: Viewer) {
       id: job.id,
       title: job.title,
       status: job.status,
+      isSample: job.isSample,
       canMove: sql<boolean>`${hasRight(viewer, 'workWithCandidates', job.id)}`,
       stages: sql<
         Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>[]
@@ -551,7 +580,7 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
       consentGivenAt: application.consentGivenAt,
       appliedAt: application.appliedAt,
       stageId: application.stageId,
-      job: { id: job.id, title: job.title },
+      job: { id: job.id, title: job.title, isSample: job.isSample },
       candidate,
       resume: {
         id: file.id,

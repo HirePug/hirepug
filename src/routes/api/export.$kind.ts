@@ -73,7 +73,7 @@ export const Route = createFileRoute('/api/export/$kind')({
 
         const { job, ...conditions } = filter.data
         // The same rows the file gets, counted for the audit log.
-        const { total, people } = await listApplications(manager, {
+        const { exported } = await listApplications(manager, {
           ...conditions,
           jobId: job,
           page: 1,
@@ -81,7 +81,7 @@ export const Route = createFileRoute('/api/export/$kind')({
         })
         await addAuditEntry(getDb(), orgId, userId, 'csv_exported', {
           kind,
-          count: kind === 'applications' ? total : people,
+          count: exported[kind === 'applications' ? kind : 'people'],
           job: job && (await findJob(manager, job))?.title,
           // Not the filters themselves: a search is often someone's name.
           filtered: Object.values(conditions).some(Boolean),

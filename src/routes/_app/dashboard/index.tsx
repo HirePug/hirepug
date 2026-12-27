@@ -138,6 +138,7 @@ function Home() {
 /** The first steps for a new organization, until they are done or hidden. */
 function Onboarding() {
   const { data: steps } = useSuspenseQuery(onboardingQuery)
+  const { data: overview } = useSuspenseQuery(jobsOverviewQuery)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const hydrated = useHydrated()
   // Per browser: it only hides a reminder.
@@ -228,6 +229,18 @@ function Onboarding() {
           </li>
         ))}
       </ol>
+      {overview.sampleJobId && (
+        <p>
+          Want to look around first?{' '}
+          <Link
+            to="/dashboard/jobs/$jobId/applicants"
+            params={{ jobId: overview.sampleJobId }}
+            className="inline-flex min-h-11 items-center font-semibold text-link underline hover:text-primary"
+          >
+            Open the sample job.
+          </Link>
+        </p>
+      )}
       <Button
         variant="ghost"
         size="sm"

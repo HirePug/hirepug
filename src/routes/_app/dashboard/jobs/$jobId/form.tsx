@@ -1,6 +1,6 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
 import { Field, NativeSelectField, TextareaField } from '#/components/form.tsx'
 import { LockIcon, PlusIcon } from '#/components/icons.tsx'
@@ -10,7 +10,9 @@ import {
   ListNote,
   MoveButtons,
   moved,
+  rowOf,
   useListChanges,
+  useListFocus,
 } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -161,6 +163,10 @@ function Questions() {
   // The question being edited, or "new" while adding one.
   const [editing, setEditing] = useState<string>()
   const [draft, setDraft] = useState(blank)
+  // Never busy: the buttons that get the focus are not disabled.
+  const { root, focusOn } = useListFocus(false, '[data-add]')
+  // The question that the note is about.
+  const changed = useRef('')
 
   const start = (id?: string, from = blank) => {
     setEditing(id)
@@ -168,8 +174,9 @@ function Questions() {
     changes.say()
   }
   const ids = questions.map((question) => question.id)
-  const move = (index: number, by: 1 | -1) => () =>
-    changes.run(
+  const move = (index: number, by: 1 | -1) => () => {
+    changed.current = ids[index]!
+    void changes.run(
       () =>
         reorder({
           data: { jobId, list: 'questions', ids: moved(ids, index, by) },
@@ -177,6 +184,16 @@ function Questions() {
       `Question moved ${by < 0 ? 'up' : 'down'}.`,
       () => reorder({ data: { jobId, list: 'questions', ids } }),
     )
+  }
+
+  async function undo() {
+    const id = changed.current
+    if (!(await changes.undo())) return
+    // Unless the person went on to something else than Undo, which goes away.
+    if (document.activeElement?.matches('body, [role=status] button')) {
+      void focusOn(`${rowOf(id)} [data-edit]`)
+    }
+  }
 
   async function save(question?: Question) {
     if (!draft.label.trim()) return changes.say('Write the question first.')
@@ -200,7 +217,9 @@ function Questions() {
           'Question added.',
           () => deleteQuestion({ data: { jobId, questionId: id } }),
         )
-    if (done) setEditing(undefined)
+    if (!done) return
+    changed.current = question?.id ?? id
+    setEditing(undefined)
   }
 
   const editor = (question?: Question) => (
@@ -219,10 +238,14 @@ function Questions() {
       title="Your questions"
       description="Shown after the standard fields, in this order. Changes are saved as you make them."
     >
-      <div className="flex flex-col">
+      <div ref={root} className="flex flex-col">
         <ol className="border-t-[1.5px] border-foreground">
           {questions.map((question, index) => (
-            <li key={question.id} className="border-b border-border">
+            <li
+              key={question.id}
+              data-item={question.id}
+              className="border-b border-border"
+            >
               {editing === question.id ? (
                 <div className="py-3">{editor(question)}</div>
               ) : (
@@ -254,6 +277,7 @@ function Questions() {
                   </span>
                   <div className="flex gap-2">
                     <Button
+                      data-edit
                       variant="ghost"
                       size="sm"
                       className="px-3.5 text-link"
@@ -296,7 +320,12 @@ function Questions() {
         {editing === 'new' && <div className="pt-4">{editor()}</div>}
         <div className="flex min-h-11 flex-wrap items-center gap-x-5 gap-y-3 pt-4">
           {editing !== 'new' && (
-            <Button variant="secondary" size="sm" onClick={() => start('new')}>
+            <Button
+              data-add
+              variant="secondary"
+              size="sm"
+              onClick={() => start('new')}
+            >
               <PlusIcon />
               Add question
             </Button>
@@ -304,7 +333,7 @@ function Questions() {
           <ListNote
             note={changes.note}
             canUndo={!editing}
-            onUndo={changes.undo}
+            onUndo={undo}
             quietUndo
           />
         </div>
