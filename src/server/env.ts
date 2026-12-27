@@ -59,6 +59,13 @@ const schema = z
       .hostname('must be a hostname, such as reply.example.com')
       .regex(/[^.]$/, 'must not end with a dot')
       .optional(),
+    RESEND_WEBHOOK_SECRET: z
+      .string()
+      .regex(
+        /^whsec_[A-Za-z0-9+/]{16,}={0,2}$/,
+        'must be the signing secret of the webhook in Resend, which starts with whsec_',
+      )
+      .optional(),
     BILLING_ENABLED: z.stringbool().default(false),
     // `fake` charges nobody and works only on localhost, for tests.
     BILLING_DRIVER: z.enum(['creem', 'fake']).default('creem'),
@@ -92,7 +99,10 @@ const schema = z
       requireAll('when EMAIL_DRIVER=resend', ['EMAIL_FROM', 'RESEND_API_KEY'])
     }
     if (env.INBOUND_DOMAIN) {
-      requireAll('when INBOUND_DOMAIN is set', ['RESEND_API_KEY'])
+      requireAll('when INBOUND_DOMAIN is set', [
+        'RESEND_API_KEY',
+        'RESEND_WEBHOOK_SECRET',
+      ])
     }
     if (env.STORAGE_DRIVER === 's3') {
       requireAll('when STORAGE_DRIVER=s3', [

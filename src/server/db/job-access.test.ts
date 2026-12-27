@@ -251,6 +251,35 @@ const changes: ((stageId: string) => ApplicationChange)[] = [
   () => ({ action: 'change_reason' }),
 ]
 
+it('only people who can work with candidates read the emails', async () => {
+  const email = { organizationId: orgId, applicationId: inB, body: 'x' }
+  await getDb()
+    .insert(emailMessage)
+    .values([
+      { ...email, to: 'Bob@example.com', subject: 'Sent', toCandidate: true },
+      { ...email, to: '', subject: 'Answer', direction: 'in', status: 'sent' },
+      { ...email, to: 'Dan@x.com', subject: 'For the team' },
+    ])
+  const subjects = async (viewer: Viewer) =>
+    (await applications.findApplication(viewer, inB))?.emails
+      .map((row) => row.subject)
+      .sort()
+  expect(await subjects(cem)).toBeUndefined()
+  await putOn(jobB, cem, 'full_access')
+  for (const [role, seen] of [
+    ['full_access', ['Answer', 'Sent']],
+    ['can_hire', ['Answer', 'Sent']],
+    ['can_review', []],
+    ['can_create', undefined],
+  ] as const) {
+    if (role !== 'full_access') await setRole(jobB, cem, role)
+    expect(await subjects(cem), role).toEqual(seen)
+  }
+  for (const viewer of [ada, bea, dan]) {
+    expect(await subjects(viewer)).toEqual(['Answer', 'Sent'])
+  }
+})
+
 describe('a member who is not on a job', () => {
   it('reads nothing of it, as with an id that does not exist', async () => {
     expect(await read(cem, jobB, inB)).toEqual(nothing)

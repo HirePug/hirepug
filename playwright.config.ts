@@ -68,10 +68,14 @@ export default defineConfig({
       APP_URL: 'http://hirepug.test:3103',
       AUTH_SECRET: 'only-for-tests-only-for-tests-only-for-tests',
     }),
-    // Careers pages on their own hostname, as on HirePug Cloud.
+    // Careers pages on their own hostname, and answers from candidates, as on
+    // HirePug Cloud. Nothing here ever reaches Resend.
     server('careers', 3104, {
       CAREERS_URL: 'http://jobs.localhost:3104',
       SHOW_POWERED_BY: 'false',
+      INBOUND_DOMAIN: 'reply.example.com',
+      RESEND_API_KEY: 'only-for-tests',
+      RESEND_WEBHOOK_SECRET: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
     }),
     // HirePug Cloud's plans, with the fake payment driver.
     server('billing', 3105, {

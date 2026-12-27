@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest'
-import { formatAgo, formatDate } from '#/components/time.tsx'
+import { expect, it, vi } from 'vitest'
+import { formatAgo, formatDate, viewerTimeZone } from '#/components/time.tsx'
 
 it('names the day in the given zone', () => {
   const at = new Date('2025-12-22T23:03:00Z')
@@ -20,4 +20,21 @@ it('counts days in the given zone', () => {
   expect(ago(at, '2025-12-25T19:00:00Z')).toBe('3 days ago')
   // Slightly in the future, also past midnight.
   expect(ago('2025-12-23T18:31:00Z', '2025-12-23T18:29:00Z')).toBe('Today')
+})
+
+it.each([
+  ['Asia/Kolkata', 'Asia/Kolkata'],
+  ['Etc/Unknown', 'UTC'],
+  [undefined, 'UTC'],
+])('reads the browser zone %s as %s', (timeZone, expected) => {
+  const options = Intl.DateTimeFormat().resolvedOptions()
+  const spy = vi
+    .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    // The types say there is always a zone, but a browser can leave it out.
+    .mockReturnValue(Object.assign(options, { timeZone }))
+  try {
+    expect(viewerTimeZone()).toBe(expected)
+  } finally {
+    spy.mockRestore()
+  }
 })

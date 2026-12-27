@@ -1,5 +1,6 @@
 import { useHydrated } from '@tanstack/react-router'
 import { NativeSelectField } from '#/components/form.tsx'
+import { isTimeZone } from '#/lib/interviews.ts'
 import { daysSince } from '#/lib/pipeline.ts'
 import { dayIn } from '#/lib/schedule.ts'
 
@@ -35,8 +36,12 @@ export function LocalTime({ at }: { at: Date }) {
   return <time dateTime={at.toISOString()}>{hydrated && formatLocal(at)}</time>
 }
 
-export const viewerTimeZone = () =>
-  Intl.DateTimeFormat().resolvedOptions().timeZone
+/** The browser's time zone, or UTC when it reports none, or one that `Intl`
+ * refuses, such as "Etc/Unknown". */
+export function viewerTimeZone() {
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions()
+  return timeZone && isTimeZone(timeZone) ? timeZone : 'UTC'
+}
 
 /** The viewer's time zone. UTC until React is ready, as the server does not
  * know it. */
