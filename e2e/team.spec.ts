@@ -541,6 +541,23 @@ test('on a phone, the buttons of an invitation are under its address', async ({
     await expect(
       pendingRow(page, late).getByRole('button', { name: /^Copy/ }),
     ).toHaveCount(0)
+    // The question fits as well.
+    const ask = page.getByRole('button', {
+      name: `Revoke invitation for ${long}`,
+    })
+    await ask.click()
+    const dialog = page.getByRole('alertdialog')
+    for (const name of ['Cancel', 'Revoke']) {
+      await expect(
+        dialog.getByRole('button', { name, exact: true }),
+      ).toBeInViewport({ ratio: 1 })
+    }
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth - node.clientWidth),
+      `${width}px`,
+    ).toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(ask).toBeFocused()
   }
 
   for (const width of [640, 768, 1280]) {
