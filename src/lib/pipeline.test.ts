@@ -25,12 +25,19 @@ describe('stageColors', () => {
 
 describe('stageHint', () => {
   it('knows the usual stages and has a fallback', () => {
-    expect(stageHint({ name: 'Applied', kind: 'applied' })).toMatch(/New/)
-    expect(stageHint({ name: 'Interview', kind: 'in_progress' })).toMatch(
+    expect(stageHint({ name: 'Applied', kind: 'applied' }, true)).toMatch(/New/)
+    expect(stageHint({ name: 'Interview', kind: 'in_progress' }, true)).toMatch(
       /meet/,
     )
-    expect(stageHint({ name: 'Test task', kind: 'in_progress' })).toBe(
+    expect(stageHint({ name: 'Test task', kind: 'in_progress' }, true)).toBe(
       'Move people here when they reach this step.',
+    )
+  })
+
+  it('asks nobody to move people who cannot', () => {
+    expect(stageHint({ name: 'Hired', kind: 'hired' }, false)).toBeUndefined()
+    expect(stageHint({ name: 'Applied', kind: 'applied' }, false)).toMatch(
+      /New/,
     )
   })
 })

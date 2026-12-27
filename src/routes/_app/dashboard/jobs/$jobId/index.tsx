@@ -1,7 +1,4 @@
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 
-export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/')({
-  beforeLoad: ({ params }) => {
-    throw redirect({ to: '/dashboard/jobs/$jobId/details', params })
-  },
-})
+/** The job's route sends everyone on to a tab. */
+export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/')()

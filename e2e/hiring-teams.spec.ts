@@ -85,9 +85,7 @@ test('a member sees only the jobs they are on', async ({ page, browser }) => {
   await expect(member.getByText('Moved to Screening')).toBeVisible()
   await openTab(member, 'Notes')
   await expect(
-    member.getByText(
-      "Only this job's hiring team, owners and admins see these.",
-    ),
+    member.getByText('Only people who can see this application see these.'),
   ).toBeVisible()
   await member.getByLabel('Add a note').fill('Looks good')
   await member.getByRole('button', { name: 'Add note' }).click()
@@ -265,6 +263,21 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   await expect(teamDialog(member).getByRole('combobox')).toHaveCount(0)
   await expect(teamDialog(member).getByRole('button')).toHaveText(['Close'])
   await expect(teamDialog(member).getByText('Everyone in your')).toHaveCount(0)
+  // Everyone reads what the roles mean, but not how to change them.
+  await expect(teamDialog(member)).toContainText(
+    'Owners and admins can do everything on every job, also when they are not on its team.',
+  )
+  for (const text of [
+    'Job lead and Full access: can do everything on this job.',
+    'Can hire: works with the candidates, but cannot change the job.',
+    'Can review: sees the candidates, and adds notes and evaluations.',
+    'Can create: edits and publishes the job post and its form, but does not see candidates.',
+    'Every job needs a lead.',
+  ]) {
+    await expect(teamDialog(member)).toContainText(text)
+  }
+  await expect(teamDialog(member)).not.toContainText('To change it')
+  await expect(teamDialog(member)).not.toContainText('For now')
 
   await setRole(page, 'Mia Mate', 'Can hire')
   await expect(
@@ -346,6 +359,25 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
     'They lose access to this job right away. Their notes and activity stay. They are still an interviewer in 2 planned interviews for this job, and will not hear about changes to them. Choose someone else for those first.',
   )
   await question.getByRole('button', { name: 'Cancel' }).click()
+  await setRole(page, 'Mia Mate', 'Can create')
+  await expect(
+    page.getByText(
+      'Mia Mate now has the role Can create. They are still an interviewer in 2 planned interviews, and will not hear about changes to them.',
+    ),
+  ).toBeVisible()
+  // The message goes away, the warning stays with the person.
+  const warning = teamDialog(page)
+    .getByRole('listitem')
+    .getByText(
+      'They are still an interviewer in 2 planned interviews, and will not hear about changes to them.',
+      { exact: true },
+    )
+  await expect(warning).toBeVisible()
+  await setRole(page, 'Mia Mate', 'Full access')
+  await expect(warning).toHaveCount(0)
+  await expect(
+    page.getByText('Mia Mate now has the role Full access'),
+  ).toBeVisible()
 
   await member.getByRole('button', { name: 'Leave this hiring team' }).click()
   await leaving.getByRole('button', { name: 'Leave' }).click()
@@ -401,6 +433,7 @@ test('someone with full access who lowers their own role loses the controls', as
   ).toBeVisible()
   await expect(teamDialog(member).getByRole('combobox')).toHaveCount(0)
   await expect(teamDialog(member).getByRole('button')).toHaveText(['Close'])
+  await expect(member).toHaveURL(/\/details$/)
 })
 
 test('the dialog works with the keyboard and on a phone', async ({ page }) => {

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { useRefusalToast } from '#/components/actions.tsx'
 import {
   FieldShell,
   FormError,
@@ -86,6 +87,7 @@ export function EmailDialog({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
   const { data } = useQuery(templatesQuery)
   const [templateId, setTemplateId] = useState('')
   const template = data?.templates.find((row) => row.id === templateId)
@@ -99,7 +101,9 @@ export function EmailDialog({
   const { form, errors, formError, pending } = useForm(
     emailSchema,
     async (text) => {
-      await sendCandidateEmail({ data: { applicationId: id, ...text } })
+      await orRefused(
+        sendCandidateEmail({ data: { applicationId: id, ...text } }),
+      )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Email queued')
       onClose()

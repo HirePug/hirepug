@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
-import { seesJob } from '#/server/db/job-access.ts'
+import { hasRight, seesJob } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
   application,
@@ -16,7 +16,8 @@ import {
 /**
  * What Home and the Jobs list say about the jobs that the viewer can see: how
  * many there are, the departments to filter by, and who is waiting for a first
- * look (active applications in the first stage of open jobs).
+ * look (active applications in the first stage of open jobs). Of jobs whose
+ * candidates they cannot see, it says nothing about people.
  */
 export async function getJobsOverview(viewer: Viewer) {
   const jobRows = getDb()
@@ -24,6 +25,7 @@ export async function getJobsOverview(viewer: Viewer) {
       title: job.title,
       status: job.status,
       departmentId: job.departmentId,
+      seesPeople: sql<boolean>`${hasRight(viewer, 'seeCandidates', job.id)}`,
       waiting:
         sql<number>`count(*) filter (where ${application.status} = 'active' and ${stage.kind} = 'applied')`.mapWith(
           Number,
@@ -39,12 +41,15 @@ export async function getJobsOverview(viewer: Viewer) {
     listDepartments(viewer.orgId),
   ])
   const open = rows.filter((row) => row.status === 'open')
-  const waiting = open
+  const seen = open.filter((row) => row.seesPeople)
+  const waiting = seen
     .filter((row) => row.waiting > 0)
     .sort((a, b) => b.waiting - a.waiting || a.title.localeCompare(b.title))
   return {
     jobs: rows.length,
     openJobs: open.length,
+    /** Whether they see the candidates of at least one open job. */
+    seesPeople: seen.length > 0,
     departments: departments
       .filter(({ id }) => rows.some((row) => row.departmentId === id))
       .map((row) => row.name),

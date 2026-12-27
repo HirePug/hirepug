@@ -227,7 +227,7 @@ describe('listJobs', () => {
 
     const find = async (title: string) =>
       (await jobs.listJobs(asOwner(orgA), { status: 'draft', q: title })).map(
-        (row) => [row.title, row.applicants],
+        (row) => [row.title, row.people?.applicants],
       )
     expect(await find('ENGIN')).toEqual([['Engineer', 2]])
     expect(await find('0%')).toEqual([['100% remote_job', 0]])

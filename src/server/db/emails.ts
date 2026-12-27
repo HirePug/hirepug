@@ -12,7 +12,10 @@ import type {
 } from '#/lib/email-templates.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { checkApplication, memberIsOnJob } from '#/server/db/job-access.ts'
+import {
+  checkApplication,
+  memberHearsOfApplications,
+} from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { isMember } from '#/server/db/organizations.ts'
 import {
@@ -292,7 +295,7 @@ export const sendCandidateEmail = (
   text: { subject: string; body: string },
 ) =>
   getDb().transaction(async (tx) => {
-    await checkApplication(tx, viewer, applicationId)
+    await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
     await emailCandidates(tx, viewer.orgId, [applicationId], text, {
       senderId: viewer.userId,
     })
@@ -383,7 +386,7 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
     .where(
       and(
         eq(member.id, memberId),
-        memberIsOnJob(application.jobId),
+        memberHearsOfApplications(application.jobId),
         // As with emails at once, not people the team added itself.
         eq(application.origin, 'applied'),
         sql`${application.createdAt} > ${member.digestedAt}`,

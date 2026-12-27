@@ -15,9 +15,9 @@ import {
 } from '#/server/db/emails.ts'
 import {
   checkApplication,
+  hasRight,
   listJobTeam,
   seesApplication,
-  seesJob,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
@@ -55,7 +55,7 @@ const record = (
 
 export function addNote(viewer: Viewer, applicationId: string, body: string) {
   return getDb().transaction(async (tx) => {
-    await checkApplication(tx, viewer, applicationId)
+    await checkApplication(tx, viewer, applicationId, 'seeCandidates')
     await tx.insert(note).values({
       organizationId: viewer.orgId,
       authorId: viewer.userId,
@@ -67,7 +67,7 @@ export function addNote(viewer: Viewer, applicationId: string, body: string) {
   })
 }
 
-/** Emails teammates who can see the job, that a note mentions and its
+/** Emails teammates who can see its candidates, that a note mentions and its
  * earlier version did not. */
 async function emailMentions(
   tx: Tx,
@@ -133,7 +133,7 @@ export function saveEvaluation(
   input: z.output<typeof evaluationSchema>,
 ) {
   return getDb().transaction(async (tx) => {
-    await checkApplication(tx, viewer, applicationId)
+    await checkApplication(tx, viewer, applicationId, 'seeCandidates')
     await tx
       .insert(evaluation)
       .values({
@@ -197,6 +197,7 @@ export function listUpcomingInterviews(viewer: Viewer) {
       candidateId: candidate.id,
       candidate: candidate.fullName,
       job: job.title,
+      canChange: sql<boolean>`${hasRight(viewer, 'workWithCandidates', job.id)}`,
     })
     .from(interview)
     .innerJoin(
@@ -210,7 +211,7 @@ export function listUpcomingInterviews(viewer: Viewer) {
       and(
         eq(interview.organizationId, viewer.orgId),
         eq(interviewInterviewer.userId, viewer.userId),
-        seesJob(viewer, job.id),
+        hasRight(viewer, 'seeCandidates', job.id),
         eq(interview.status, 'scheduled'),
         // Not for people who were rejected or withdrew.
         inArray(application.status, ['active', 'hired']),
@@ -239,7 +240,12 @@ export function saveInterview(
   },
 ) {
   return getDb().transaction(async (tx) => {
-    const jobId = await checkApplication(tx, viewer, applicationId)
+    const jobId = await checkApplication(
+      tx,
+      viewer,
+      applicationId,
+      'workWithCandidates',
+    )
     const team = (await listJobTeam(viewer.orgId, jobId, tx)).filter(({ id }) =>
       interviewerIds.includes(id),
     )
@@ -341,7 +347,7 @@ async function emailInterview(
     .select({ userId: interviewInterviewer.userId })
     .from(interviewInterviewer)
     .where(eq(interviewInterviewer.interviewId, interviewId))
-  // People who cannot see the job any more get nothing about its candidates.
+  // People who cannot see its candidates any more get nothing about them.
   const team = await listJobTeam(orgId, about!.jobId, tx)
   const interviewers = team.filter(({ id }) =>
     chosen.some((row) => row.userId === id),
@@ -452,6 +458,7 @@ export function closeInterview(
   status: 'completed' | 'canceled',
 ) {
   return getDb().transaction(async (tx) => {
+    await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
     const [row] = await tx
       .update(interview)
       .set({ status })

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
+import { useRefusalToast } from '#/components/actions.tsx'
 import { acceptedFiles } from '#/components/application-form.tsx'
 import {
   Field,
@@ -77,6 +78,7 @@ export function AddCandidateDialog({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
   const navigate = useNavigate()
   const { data: sources, isError } = useQuery(sourcesQuery)
   const { form, errors, formError, pending } = useForm(
@@ -84,11 +86,13 @@ export function AddCandidateDialog({
     async (_, raw) => {
       raw.set('jobId', jobId)
       const reload = () => queryClient.invalidateQueries({ queryKey: jobsKey })
-      const applicationId = await addCandidate({ data: raw }).catch((error) => {
-        // The source may be gone. The message does not wait for the new list.
-        void reload()
-        throw error
-      })
+      const applicationId = await orRefused(addCandidate({ data: raw })).catch(
+        (error) => {
+          // The source may be gone. The message does not wait for the new list.
+          void reload()
+          throw error
+        },
+      )
       await reload()
       toast.success('Candidate added')
       onClose()
@@ -160,11 +164,12 @@ export function EditCandidateDialog({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
   const { form, errors, formError, pending } = useForm(
     candidateSchema,
     async (_, raw) => {
       raw.set('candidateId', candidate.id)
-      await updateCandidate({ data: raw })
+      await orRefused(updateCandidate({ data: raw }))
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Details saved')
       onClose()

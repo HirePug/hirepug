@@ -19,9 +19,14 @@ export function stageColors(stages: { kind: StageKind }[]): string[] {
   )
 }
 
-/** What an empty column on the board says. */
-export function stageHint({ name, kind }: { name: string; kind: StageKind }) {
+/** What an empty column on the board says. Nothing for who cannot move people
+ * there. */
+export function stageHint(
+  { name, kind }: { name: string; kind: StageKind },
+  canMove: boolean,
+) {
   if (kind === 'applied') return 'New applicants show up here.'
+  if (!canMove) return undefined
   if (kind === 'hired') return 'Move people here when they say yes.'
   if (kind === 'offer') return 'Move people here when you make an offer.'
   if (/screen/i.test(name)) return 'Move people here to screen them.'

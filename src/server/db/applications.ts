@@ -5,6 +5,7 @@ import {
   countDistinct,
   desc,
   eq,
+  getTableColumns,
   inArray,
   or,
   sql,
@@ -17,13 +18,16 @@ import type {
   SystemSource,
   candidateSchema,
 } from '#/lib/application.ts'
+import { roleRefused } from '#/lib/jobs.ts'
 import type { z } from 'zod'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { emailCandidates } from '#/server/db/emails.ts'
 import {
-  memberSeesJob,
-  seesCandidate,
+  checkRight,
+  hasRight,
+  hasRightOnCandidate,
+  memberSeesCandidates,
   seesJob,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -96,6 +100,7 @@ export function createApplication(
         ),
       )
     if (!applied) throw new Error('This job does not exist.')
+    if (addedBy) await checkRight(tx, addedBy, 'workWithCandidates', jobId)
 
     const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
     const from = await findSourceForUse(tx, orgId, input.source)
@@ -232,7 +237,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
       and(
         eq(application.organizationId, viewer.orgId),
         eq(application.jobId, jobId),
-        seesJob(viewer, application.jobId),
+        hasRight(viewer, 'seeCandidates', application.jobId),
         inPipeline,
       ),
     )
@@ -252,7 +257,7 @@ export const matchingApplications = (
 ) =>
   and(
     eq(application.organizationId, viewer.orgId),
-    seesJob(viewer, application.jobId),
+    hasRight(viewer, 'seeCandidates', application.jobId),
     jobId ? eq(application.jobId, jobId) : undefined,
     status ? eq(application.status, status) : undefined,
     stageName ? eq(stage.name, stageName) : undefined,
@@ -396,20 +401,27 @@ const selectApplications = (
     .where(condition)
     .orderBy(...order)
 
-/** The jobs with their stages, to filter by and to move people to. */
+/** The jobs whose candidates the viewer sees, with their stages, to filter by
+ * and to move people to. */
 export function listJobStages(viewer: Viewer) {
   return getDb()
     .select({
       id: job.id,
       title: job.title,
       status: job.status,
+      canMove: sql<boolean>`${hasRight(viewer, 'workWithCandidates', job.id)}`,
       stages: sql<
         Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>[]
       >`json_agg(json_build_object('id', ${stage.id}, 'name', ${stage.name}, 'kind', ${stage.kind}) order by ${stage.position})`,
     })
     .from(job)
     .innerJoin(stage, eq(stage.jobId, job.id))
-    .where(and(eq(job.organizationId, viewer.orgId), seesJob(viewer, job.id)))
+    .where(
+      and(
+        eq(job.organizationId, viewer.orgId),
+        hasRight(viewer, 'seeCandidates', job.id),
+      ),
+    )
     .groupBy(job.id)
     .orderBy(asc(job.title), asc(job.id))
 }
@@ -418,12 +430,18 @@ const isCandidate = (viewer: Viewer, candidateId: string) =>
   and(
     eq(candidate.id, candidateId),
     eq(candidate.organizationId, viewer.orgId),
-    seesCandidate(viewer, candidate.id),
+    hasRightOnCandidate(viewer, 'seeCandidates', candidate.id),
   )
+
+const canEdit = (viewer: Viewer) =>
+  sql<boolean>`${hasRightOnCandidate(viewer, 'workWithCandidates', candidate.id)}`
 
 export async function findCandidate(viewer: Viewer, candidateId: string) {
   const [person] = await getDb()
-    .select()
+    .select({
+      ...getTableColumns(candidate),
+      canEdit: canEdit(viewer),
+    })
     .from(candidate)
     .where(isCandidate(viewer, candidateId))
   if (!person) return undefined
@@ -433,7 +451,7 @@ export async function findCandidate(viewer: Viewer, candidateId: string) {
       and(
         eq(application.organizationId, viewer.orgId),
         eq(application.candidateId, candidateId),
-        seesJob(viewer, application.jobId),
+        hasRight(viewer, 'seeCandidates', application.jobId),
       ),
     ),
   }
@@ -445,6 +463,14 @@ export async function updateCandidate(
   input: z.output<typeof candidateSchema>,
 ) {
   await getDb().transaction(async (tx) => {
+    // First, or the message below would tell who else is a candidate.
+    const [person] = await tx
+      .select({ canEdit: canEdit(viewer) })
+      .from(candidate)
+      .where(isCandidate(viewer, candidateId))
+      .for('no key update')
+    if (!person) throw new Error('This candidate does not exist.')
+    if (!person.canEdit) throw new Error(roleRefused)
     const others = await tx
       .select({ id: candidate.id })
       .from(candidate)
@@ -457,12 +483,7 @@ export async function updateCandidate(
     if (others.some((other) => other.id !== candidateId)) {
       throw new Error('Another candidate has this email address.')
     }
-    const rows = await tx
-      .update(candidate)
-      .set(input)
-      .where(isCandidate(viewer, candidateId))
-      .returning({ id: candidate.id })
-    if (rows.length === 0) throw new Error('This candidate does not exist.')
+    await tx.update(candidate).set(input).where(eq(candidate.id, candidateId))
   })
 }
 
@@ -472,6 +493,7 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
   const [found] = await db
     .select({
       id: application.id,
+      canWork: sql<boolean>`${hasRight(viewer, 'workWithCandidates', application.jobId)}`,
       status: application.status,
       rejectedReason,
       rejection: {
@@ -505,7 +527,7 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
       and(
         eq(application.id, applicationId),
         eq(application.organizationId, viewer.orgId),
-        seesJob(viewer, application.jobId),
+        hasRight(viewer, 'seeCandidates', application.jobId),
       ),
     )
   if (!found) return undefined
@@ -685,11 +707,14 @@ export function changeApplications(
       and(
         eq(application.organizationId, viewer.orgId),
         inArray(application.id, ids),
-        seesJob(viewer, application.jobId),
+        hasRight(viewer, 'seeCandidates', application.jobId),
       ),
     )
     if (found.length !== new Set(ids).size) {
       throw new Error('This application does not exist.')
+    }
+    for (const jobId of new Set(found.map((row) => row.jobId))) {
+      await checkRight(tx, viewer, 'workWithCandidates', jobId)
     }
     const isOpen = ({ status }: Locked[number]) =>
       status === 'active' || status === 'hired'
@@ -822,7 +847,7 @@ export async function findFileForUser(userId: string, fileId: string) {
       and(
         eq(file.id, fileId),
         eq(member.userId, userId),
-        memberSeesJob(application.jobId),
+        memberSeesCandidates(application.jobId),
       ),
     )
   return row

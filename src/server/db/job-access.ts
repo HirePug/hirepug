@@ -9,9 +9,11 @@ import {
   inArray,
   notInArray,
   or,
+  sql,
 } from 'drizzle-orm'
 import type { Column, SQLWrapper } from 'drizzle-orm'
-import type { JobRole } from '#/lib/jobs.ts'
+import { roleRefused, rolesWith } from '#/lib/jobs.ts'
+import type { JobRight, JobRole } from '#/lib/jobs.ts'
 import { canManage, roles } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -27,17 +29,22 @@ import {
   user,
 } from '#/server/db/schema.ts'
 
-// Who can see which jobs. Owners and admins see them all, members only those
-// they are on. Everything about jobs and applications goes through here. The
-// conditions come on top of the one on the organization's id.
+// Who can see and do what on which jobs. Owners and admins can do everything on
+// all of them. Members see only those they are on, and their role on a job
+// decides the rest: see `rolesWith`. Everything about jobs and applications goes
+// through here. The conditions come on top of the one on the organization's id.
 
 /** Who is asking, from their verified membership: see `findMembership`. */
 export type Viewer = { orgId: string; userId: string; role: string }
 
-/** Whether the viewer can see a job, for a column with its id. */
-export const seesJob = (viewer: Viewer, jobId: SQLWrapper) =>
+/** Whether the viewer has a right on a job, for a column with its id. */
+export const hasRight = (
+  viewer: Viewer,
+  right: JobRight | undefined,
+  jobId: SQLWrapper,
+) =>
   canManage(viewer.role)
-    ? undefined
+    ? sql`true`
     : inArray(
         jobId,
         getDb()
@@ -47,11 +54,17 @@ export const seesJob = (viewer: Viewer, jobId: SQLWrapper) =>
             and(
               eq(jobMember.organizationId, viewer.orgId),
               eq(jobMember.userId, viewer.userId),
+              right && inArray(jobMember.role, rolesWith[right]),
             ),
           ),
       )
 
-/** The same for a column with the id of an application. */
+/** Whether the viewer can see the job itself. Not who applied, or how many:
+ * that needs the right `seeCandidates`. */
+export const seesJob = (viewer: Viewer, jobId: SQLWrapper) =>
+  hasRight(viewer, undefined, jobId)
+
+/** Whether they can see an application, for a column with its id. */
 export const seesApplication = (viewer: Viewer, applicationId: Column) =>
   canManage(viewer.role)
     ? undefined
@@ -60,27 +73,76 @@ export const seesApplication = (viewer: Viewer, applicationId: Column) =>
         getDb()
           .select({ id: application.id })
           .from(application)
-          .where(seesJob(viewer, application.jobId)),
+          .where(hasRight(viewer, 'seeCandidates', application.jobId)),
       )
 
-/** The same for a column with the id of a candidate: one visible application
- * is enough. */
-export const seesCandidate = (viewer: Viewer, candidateId: Column) =>
+/** Whether they have a right on at least one job that a candidate applied for,
+ * for a column with the candidate's id. */
+export const hasRightOnCandidate = (
+  viewer: Viewer,
+  right: 'seeCandidates' | 'workWithCandidates',
+  candidateId: Column,
+) =>
   canManage(viewer.role)
-    ? undefined
+    ? sql`true`
     : inArray(
         candidateId,
         getDb()
           .select({ id: application.candidateId })
           .from(application)
-          .where(seesJob(viewer, application.jobId)),
+          .where(hasRight(viewer, right, application.jobId)),
       )
 
-/** Fails unless the viewer can see this application. Returns its job's id. */
+/** What the viewer may do on a job. Fails for one that they cannot see. */
+export async function getRights(
+  viewer: Viewer,
+  jobId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+): Promise<Record<JobRight, boolean>> {
+  const [row] = await db
+    .select({ role: jobMember.role })
+    .from(job)
+    .leftJoin(
+      jobMember,
+      and(eq(jobMember.jobId, job.id), eq(jobMember.userId, viewer.userId)),
+    )
+    .where(
+      and(
+        eq(job.id, jobId),
+        eq(job.organizationId, viewer.orgId),
+        seesJob(viewer, job.id),
+      ),
+    )
+  if (!row) throw new Error('This job does not exist.')
+  const has = (right: JobRight) =>
+    canManage(viewer.role) ||
+    (row.role !== null && rolesWith[right].includes(row.role))
+  return {
+    editPost: has('editPost'),
+    manageJob: has('manageJob'),
+    seeCandidates: has('seeCandidates'),
+    workWithCandidates: has('workWithCandidates'),
+  }
+}
+
+/** Fails unless the viewer, who can see the job, also has a right on it. */
+export async function checkRight(
+  tx: Tx,
+  viewer: Viewer,
+  right: JobRight,
+  jobId: string,
+) {
+  if (canManage(viewer.role)) return
+  if (!(await getRights(viewer, jobId, tx))[right]) throw new Error(roleRefused)
+}
+
+/** Fails unless the viewer can see this application, and has the right to work
+ * with it if that is needed. Returns its job's id. */
 export async function checkApplication(
   tx: Tx,
   viewer: Viewer,
   applicationId: string,
+  right: 'seeCandidates' | 'workWithCandidates',
 ) {
   const [row] = await tx
     .select({ jobId: application.jobId })
@@ -89,15 +151,17 @@ export async function checkApplication(
       and(
         eq(application.id, applicationId),
         eq(application.organizationId, viewer.orgId),
-        seesJob(viewer, application.jobId),
+        hasRight(viewer, 'seeCandidates', application.jobId),
       ),
     )
   if (!row) throw new Error('This application does not exist.')
+  await checkRight(tx, viewer, right, row.jobId)
   return row.jobId
 }
 
-/** For queries with `member`: whether that person is on a job's hiring team. */
-export const memberIsOnJob = (jobId: Column | string) =>
+/** For queries with `member`: whether that person is on a job's hiring team,
+ * with a role that has the right if there is one. */
+const memberIsOnJob = (jobId: Column | string, right?: JobRight) =>
   exists(
     getDb()
       .select({ id: jobMember.id })
@@ -107,15 +171,23 @@ export const memberIsOnJob = (jobId: Column | string) =>
           eq(jobMember.organizationId, member.organizationId),
           eq(jobMember.userId, member.userId),
           eq(jobMember.jobId, jobId),
+          right && inArray(jobMember.role, rolesWith[right]),
         ),
       ),
   )
 
-/** The same for whether they can see it. */
-export const memberSeesJob = (jobId: Column | string) =>
-  or(inArray(member.role, roles.filter(canManage)), memberIsOnJob(jobId))
+/** The same for whether they can see its candidates. */
+export const memberSeesCandidates = (jobId: Column | string) =>
+  or(
+    inArray(member.role, roles.filter(canManage)),
+    memberIsOnJob(jobId, 'seeCandidates'),
+  )
 
-/** Everyone who can see a job of this organization. */
+/** The same for whether they get emails about its new applications. */
+export const memberHearsOfApplications = (jobId: Column | string) =>
+  and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
+
+/** Everyone who can see the candidates of a job of this organization. */
 export const listJobTeam = (
   orgId: string,
   jobId: string,
@@ -125,7 +197,7 @@ export const listJobTeam = (
     .select({ id: user.id, name: user.name, email: user.email })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
-    .where(and(eq(member.organizationId, orgId), memberSeesJob(jobId)))
+    .where(and(eq(member.organizationId, orgId), memberSeesCandidates(jobId)))
     .orderBy(asc(member.createdAt))
 
 /** Who gets an email at once about a new application for a job. */
@@ -138,7 +210,7 @@ export const listApplicationRecipients = (orgId: string, jobId: string) =>
       and(
         eq(member.organizationId, orgId),
         eq(member.applicationEmails, 'immediate'),
-        memberIsOnJob(jobId),
+        memberHearsOfApplications(jobId),
       ),
     )
 
@@ -173,53 +245,31 @@ export const listHiringTeam = (viewer: Viewer, jobId: string) =>
       asc(jobMember.id),
     )
 
-/** Whether the viewer may change a job's hiring team. Fails for jobs that they
- * cannot see. */
-async function canChangeTeam(
-  db: Tx | ReturnType<typeof getDb>,
-  viewer: Viewer,
-  jobId: string,
-) {
-  const [row] = await db
-    .select({ role: jobMember.role })
-    .from(job)
-    .leftJoin(
-      jobMember,
-      and(eq(jobMember.jobId, job.id), eq(jobMember.userId, viewer.userId)),
-    )
-    .where(
-      and(
-        eq(job.id, jobId),
-        eq(job.organizationId, viewer.orgId),
-        seesJob(viewer, job.id),
-      ),
-    )
-  if (!row) throw new Error('This job does not exist.')
-  return (
-    canManage(viewer.role) || row.role === 'lead' || row.role === 'full_access'
-  )
-}
-
 /** The hiring team with what is needed to change it. */
 export async function getHiringTeam(viewer: Viewer, jobId: string) {
   const db = getDb()
-  const canChange = await canChangeTeam(db, viewer, jobId)
+  const { manageJob: canChange } = await getRights(viewer, jobId)
   const [team, planned, others] = await Promise.all([
     listHiringTeam(viewer, jobId),
-    db
-      .select({ userId: interviewInterviewer.userId, interviews: count() })
-      .from(interviewInterviewer)
-      .innerJoin(interview, eq(interview.id, interviewInterviewer.interviewId))
-      .innerJoin(application, eq(application.id, interview.applicationId))
-      .where(
-        and(
-          eq(application.organizationId, viewer.orgId),
-          eq(application.jobId, jobId),
-          eq(interview.status, 'scheduled'),
-          gt(interview.startsAt, new Date()),
-        ),
-      )
-      .groupBy(interviewInterviewer.userId),
+    canChange
+      ? db
+          .select({ userId: interviewInterviewer.userId, interviews: count() })
+          .from(interviewInterviewer)
+          .innerJoin(
+            interview,
+            eq(interview.id, interviewInterviewer.interviewId),
+          )
+          .innerJoin(application, eq(application.id, interview.applicationId))
+          .where(
+            and(
+              eq(application.organizationId, viewer.orgId),
+              eq(application.jobId, jobId),
+              eq(interview.status, 'scheduled'),
+              gt(interview.startsAt, new Date()),
+            ),
+          )
+          .groupBy(interviewInterviewer.userId)
+      : [],
     canChange
       ? db
           .select({ id: user.id, name: user.name, email: user.email })
@@ -244,8 +294,10 @@ export async function getHiringTeam(viewer: Viewer, jobId: string) {
     canChange,
     team: team.map((person) => ({
       ...person,
-      plannedInterviews:
-        planned.find((row) => row.userId === person.id)?.interviews ?? 0,
+      /** Null for who cannot change the team. */
+      plannedInterviews: canChange
+        ? (planned.find((row) => row.userId === person.id)?.interviews ?? 0)
+        : null,
     })),
     /** Who can be added. */
     others,
@@ -277,7 +329,7 @@ function changeTeam(
 ) {
   return getDb().transaction(async (tx) => {
     await lockTeams(tx, viewer.orgId)
-    if (!(await canChangeTeam(tx, viewer, jobId))) {
+    if (!(await getRights(viewer, jobId, tx)).manageJob) {
       throw new Error(
         'Only the job lead, people with full access, owners and admins can change the hiring team.',
       )

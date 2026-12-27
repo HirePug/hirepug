@@ -27,7 +27,7 @@ type Stage = {
   name: string
   kind: StageKind
   /** Leave out for stages that nobody can be in. */
-  applicants?: number
+  applicants?: number | null
 }
 
 /** A change to save, and how to take it back when that is possible. */
@@ -238,7 +238,7 @@ export function StageList({
         <div className="flex flex-col">
           <ol className="border-t-[1.5px] border-foreground">
             {stages.map((stage, index) => {
-              const { applicants = 0 } = stage
+              const applicants = stage.applicants ?? 0
               const fixed = index === 0 || index === last
               const mine = mode && 'id' in mode && mode.id === stage.id
               const renaming = mine && mode.kind === 'rename'
@@ -351,7 +351,7 @@ export function StageList({
                             )}
                           </div>
                         </div>
-                        {stage.applicants !== undefined && (
+                        {typeof stage.applicants === 'number' && (
                           <span className="text-muted-foreground sm:flex-[0_0_110px] sm:text-right">
                             {people(applicants)}
                           </span>

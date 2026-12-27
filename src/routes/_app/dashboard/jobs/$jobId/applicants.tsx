@@ -134,9 +134,13 @@ function Applicants() {
   const closeButton = useRef<HTMLButtonElement>(null)
   const moves = useStageChanges(job.stages)
   const { last, undo } = moves
+  const { manageJob, workWithCandidates } = job.rights
 
   const hired =
-    view === 'board' && typeof last?.to === 'object' && last.to.kind === 'hired'
+    workWithCandidates &&
+    view === 'board' &&
+    typeof last?.to === 'object' &&
+    last.to.kind === 'hired'
       ? last
       : undefined
 
@@ -145,7 +149,7 @@ function Applicants() {
       {hired && (
         <HiredBanner
           name={hired.card.fullName}
-          canClose={job.status === 'open'}
+          canClose={job.status === 'open' && manageJob}
           closeButton={closeButton}
           saving={moves.saving.length > 0}
           onUndo={undo}
@@ -164,7 +168,7 @@ function Applicants() {
         <div className="flex flex-wrap items-center gap-y-3">
           {view === 'board' && (
             <div role="status" className="mr-3 empty:mr-0">
-              {!hired && <ChangeNote changes={moves} />}
+              {!hired && workWithCandidates && <ChangeNote changes={moves} />}
             </div>
           )}
           {view === 'board' && (
@@ -198,17 +202,19 @@ function Applicants() {
             job.status === 'open' ? (
               <CopyButton text={job.publicUrl} what="job link" />
             ) : (
-              <Button ref={addButton} onClick={() => setAdding(true)}>
-                Add candidate
-              </Button>
+              workWithCandidates && (
+                <Button ref={addButton} onClick={() => setAdding(true)}>
+                  Add candidate
+                </Button>
+              )
             )
           }
         >
           {job.status === 'open'
             ? 'People who apply appear here. Share the job link to get the first ones.'
             : job.status === 'draft'
-              ? 'People who apply appear here once the job is published. You can already add people yourself.'
-              : 'This job takes no new applications. You can still add people yourself.'}
+              ? `People who apply appear here once the job is published.${workWithCandidates ? ' You can already add people yourself.' : ''}`
+              : `This job takes no new applications.${workWithCandidates ? ' You can still add people yourself.' : ''}`}
         </EmptyState>
       )}
       {view === 'board' ? (
@@ -228,7 +234,7 @@ function Applicants() {
         onClose={() => setClosing(false)}
         onDone={moves.clear}
       />
-      {adding && (
+      {adding && workWithCandidates && (
         <AddCandidateDialog
           jobId={jobId}
           returnFocus={addButton}
@@ -309,6 +315,8 @@ function Board({ onChange }: { onChange: (change: StageChange) => void }) {
     <PipelineBoard
       stages={job.stages}
       cards={sortCards(cards, order)}
+      canEdit={job.rights.manageJob}
+      canMove={job.rights.workWithCandidates}
       onChange={onChange}
     />
   )
@@ -355,14 +363,17 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
         result={result}
         loading={isPlaceholderData}
         stages={job.stages}
+        canWork={job.rights.workWithCandidates}
         jobId={jobId}
         changes={moves}
       />
-      <TableChangeNote
-        changes={moves}
-        rows={result.rows}
-        loading={isFetching}
-      />
+      {job.rights.workWithCandidates && (
+        <TableChangeNote
+          changes={moves}
+          rows={result.rows}
+          loading={isFetching}
+        />
+      )}
     </>
   )
 }

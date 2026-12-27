@@ -9,6 +9,7 @@ import { getDb } from '#/server/db/client.ts'
 import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { forRole } from '#/server/db/managed-list.ts'
 import { getReport } from '#/server/db/reports.ts'
 import {
   activity,
@@ -156,6 +157,11 @@ it('adds, orders, archives and restores', async () => {
   await sources.setSourceArchived(orgA, id, false)
   await apply('alan', { id })
   expect((await named('Local board')).inUse).toBe(2)
+  // The number includes people whom a member may not see.
+  const inUse = async (role: string) =>
+    forRole(role, await listSources(orgA)).find((row) => row.id === id)!.inUse
+  expect(await inUse('admin')).toBe(2)
+  expect(await inUse('member')).toBeNull()
 })
 
 it('keeps where someone came from, also in the timeline and exports', async () => {

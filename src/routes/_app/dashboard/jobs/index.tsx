@@ -122,7 +122,7 @@ function JobList() {
         description={summary}
         actions={!first && newJob}
       />
-      {overview && overview.openJobs > 0 && overview.waiting === 0 && (
+      {overview?.seesPeople && overview.waiting === 0 && (
         <EmptyState title="You're all caught up">
           Every applicant has had a first look. New ones will show up here.
         </EmptyState>
@@ -247,13 +247,21 @@ function JobTable({
   sort: { by: SortKey; dir: 1 | -1 }
   onSort: (sort: { by: SortKey; dir: 1 | -1 }) => void
 }) {
-  const sorted = [...jobs].sort(
-    (a, b) =>
-      (sort.by === 'title'
-        ? a.title.localeCompare(b.title)
-        : a[sort.by] - b[sort.by]) * sort.dir || b.inProgress - a.inProgress,
-  )
+  const sorted = [...jobs].sort((a, b) => {
+    const inProgress = (b.people?.inProgress ?? 0) - (a.people?.inProgress ?? 0)
+    if (sort.by === 'title') {
+      return a.title.localeCompare(b.title) * sort.dir || inProgress
+    }
+    // Jobs without numbers come last, whatever the direction.
+    if (!a.people || !b.people) return Number(!a.people) - Number(!b.people)
+    return (a.people[sort.by] - b.people[sort.by]) * sort.dir || inProgress
+  })
   const widths = ['w-[29%]', 'w-[20%]', 'w-[20%]', 'w-[9%]', 'w-[11%]']
+  const cells = [
+    { key: 'applied', label: 'applied', color: 'var(--primary)' },
+    { key: 'inProgress', label: 'in progress', color: '#5694D6' },
+    { key: 'offer', label: 'with an offer', color: 'var(--foreground)' },
+  ] as const
   return (
     <Table className="min-w-[980px]">
       <TableHeader>
@@ -319,37 +327,25 @@ function JobTable({
                 </span>
               </div>
             </th>
-            <TableCell className="py-2.5">
-              <Dots
-                count={job.applied}
-                label="applied"
-                color="var(--primary)"
-              />
-            </TableCell>
-            <TableCell className="py-2.5">
-              <Dots
-                count={job.inProgress}
-                label="in progress"
-                color="#5694D6"
-              />
-            </TableCell>
-            <TableCell className="py-2.5">
-              <Dots
-                count={job.offer}
-                label="with an offer"
-                color="var(--foreground)"
-              />
-            </TableCell>
+            {cells.map(({ key, ...dots }) => (
+              <TableCell key={key} className="py-2.5">
+                {job.people ? (
+                  <Dots count={job.people[key]} {...dots} />
+                ) : (
+                  <NotShown />
+                )}
+              </TableCell>
+            ))}
             <TableCell className="py-2.5 text-muted-foreground">
-              {job.applicants}
+              {job.people ? job.people.applicants : <NotShown />}
             </TableCell>
             <TableCell className="py-2.5 pr-0 text-right">
-              {job.applied > 0 && (
+              {job.people && job.people.applied > 0 && (
                 <Button asChild variant="secondary" size="sm">
                   <Link
                     to="/dashboard/jobs/$jobId/applicants"
                     params={{ jobId: job.id }}
-                    aria-label={`Review ${job.applied} new applicants for ${job.title}`}
+                    aria-label={`Review ${job.people.applied} new applicants for ${job.title}`}
                   >
                     Review
                   </Link>
@@ -362,6 +358,13 @@ function JobTable({
     </Table>
   )
 }
+
+const NotShown = () => (
+  <span className="text-muted-foreground">
+    <span aria-hidden>–</span>
+    <span className="sr-only">Not shown for your role</span>
+  </span>
+)
 
 /** A count with up to 30 dots, 10 to a row. */
 function Dots({

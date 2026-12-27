@@ -23,6 +23,7 @@ import {
 import type {
   JobAction,
   JobInput,
+  JobRight,
   JobStatus,
   QuestionInput,
   formSettingsSchema,
@@ -36,7 +37,12 @@ import {
   departmentName,
   lockDepartmentForUse,
 } from '#/server/db/departments.ts'
-import { holdMember, seesJob } from '#/server/db/job-access.ts'
+import {
+  checkRight,
+  hasRight,
+  holdMember,
+  seesJob,
+} from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
   addressColumns,
@@ -64,15 +70,16 @@ const isJob = (viewer: Viewer, jobId: string) =>
     seesJob(viewer, job.id),
   )
 
-/** Makes changes to one job wait for each other. Fails for jobs
- * that the viewer cannot see. */
-async function lockJob(tx: Tx, viewer: Viewer, jobId: string) {
+/** Makes changes to one job wait for each other. Fails for jobs that the viewer
+ * cannot see, or on which they do not have this right. */
+async function lockJob(tx: Tx, viewer: Viewer, jobId: string, right: JobRight) {
   const [row] = await tx
     .select()
     .from(job)
     .where(isJob(viewer, jobId))
     .for('no key update')
   if (!row) throw new Error('This job does not exist.')
+  await checkRight(tx, viewer, right, jobId)
   return row
 }
 
@@ -87,24 +94,28 @@ const inStages = (kind: (typeof stage.kind.enumValues)[number]) =>
  * always of kind "applied" and the last "hired", so Applied counts the people
  * nobody has looked at yet, In progress those in the stages in between, Offer
  * those with an offer, and `applicants` everyone, rejected and hired included.
- * Every word of `q` must be in the title, department or location.
+ * Every word of `q` must be in the title, department or location. `people` is
+ * null for jobs whose candidates the viewer cannot see.
  */
-export function listJobs(
+export async function listJobs(
   viewer: Viewer,
   filter: { status: JobStatus; q: string; department?: string },
 ) {
   const words = filter.q.split(/\s+/).filter(Boolean)
-  return getDb()
+  const rows = await getDb()
     .select({
       id: job.id,
       title: job.title,
       department: departmentName,
       location: locationName,
       visibility: job.visibility,
-      applied: inStages('applied'),
-      inProgress: inStages('in_progress'),
-      offer: inStages('offer'),
-      applicants: count(application.id),
+      seesPeople: sql<boolean>`${hasRight(viewer, 'seeCandidates', job.id)}`,
+      people: {
+        applied: inStages('applied'),
+        inProgress: inStages('in_progress'),
+        offer: inStages('offer'),
+        applicants: count(application.id),
+      },
     })
     .from(job)
     .leftJoin(department, eq(department.id, job.departmentId))
@@ -128,6 +139,10 @@ export function listJobs(
     )
     .groupBy(job.id, department.id, location.id)
     .orderBy(desc(job.createdAt))
+  return rows.map(({ seesPeople, people, ...row }) => ({
+    ...row,
+    people: seesPeople ? people : null,
+  }))
 }
 
 export async function findJob(viewer: Viewer, jobId: string) {
@@ -213,7 +228,7 @@ export function updateJob(
   original: JobInput,
 ) {
   return getDb().transaction(async (tx) => {
-    const current = await lockJob(tx, viewer, jobId)
+    const current = await lockJob(tx, viewer, jobId, 'editPost')
     const before = toColumns(original)
     const fields = Object.keys(before) as (keyof typeof before)[]
     if (
@@ -246,18 +261,16 @@ export async function updateFormSettings(
   jobId: string,
   settings: z.output<typeof formSettingsSchema>,
 ) {
-  const rows = await getDb()
-    .update(job)
-    .set(settings)
-    .where(isJob(viewer, jobId))
-    .returning({ id: job.id })
-  if (rows.length === 0) throw new Error('This job does not exist.')
+  await getDb().transaction(async (tx) => {
+    await lockJob(tx, viewer, jobId, 'editPost')
+    await tx.update(job).set(settings).where(eq(job.id, jobId))
+  })
 }
 
 /** Copies a job with its stages and questions into a new draft. */
 export function duplicateJob(viewer: Viewer, jobId: string) {
   return getDb().transaction(async (tx) => {
-    const original = await lockJob(tx, viewer, jobId)
+    const original = await lockJob(tx, viewer, jobId, 'editPost')
     // `undefined` lets the database fill in its default.
     const fresh = { id: undefined, createdAt: undefined, updatedAt: undefined }
     const [copy] = await tx
@@ -315,10 +328,11 @@ export function changeJobStatus(
       .from(organization)
       .where(eq(organization.id, viewer.orgId))
       .for('no key update')
-    const current = await lockJob(tx, viewer, jobId)
+    const { right, from }: { right: JobRight; from: readonly JobStatus[] } =
+      jobActions[action]
+    const current = await lockJob(tx, viewer, jobId, right)
 
-    const allowed: readonly JobStatus[] = jobActions[action].from
-    if (!allowed.includes(current.status)) {
+    if (!from.includes(current.status)) {
       throw new Error('Someone else changed this job. Reload the page.')
     }
     if (action === 'close' || action === 'archive') {
@@ -390,7 +404,10 @@ export function listStages(viewer: Viewer, jobId: string) {
       id: stage.id,
       name: stage.name,
       kind: stage.kind,
-      applicants: count(application.id),
+      /** Null for who cannot see the candidates. */
+      applicants: sql<
+        number | null
+      >`case when ${hasRight(viewer, 'seeCandidates', stage.jobId)} then count(${application.id})::int end`,
     })
     .from(stage)
     .leftJoin(application, eq(application.stageId, stage.id))
@@ -408,7 +425,7 @@ export function listStages(viewer: Viewer, jobId: string) {
 /** Adds a stage in front of Hired, the last one. Returns its id. */
 export function addStage(viewer: Viewer, jobId: string, name: string) {
   return getDb().transaction(async (tx) => {
-    await lockJob(tx, viewer, jobId)
+    await lockJob(tx, viewer, jobId, 'manageJob')
     const [hired] = await tx
       .select({ position: stage.position })
       .from(stage)
@@ -437,18 +454,22 @@ export async function renameStage(
   stageId: string,
   name: string,
 ) {
-  const rows = await getDb()
-    .update(stage)
-    .set({ name })
-    .where(
-      and(
-        eq(stage.id, stageId),
-        eq(stage.organizationId, viewer.orgId),
-        seesJob(viewer, stage.jobId),
-      ),
-    )
-    .returning({ id: stage.id })
-  if (rows.length === 0) throw new Error('This stage does not exist.')
+  await getDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ jobId: stage.jobId })
+      .from(stage)
+      .where(
+        and(
+          eq(stage.id, stageId),
+          eq(stage.organizationId, viewer.orgId),
+          seesJob(viewer, stage.jobId),
+        ),
+      )
+      .for('no key update')
+    if (!row) throw new Error('This stage does not exist.')
+    await checkRight(tx, viewer, 'manageJob', row.jobId)
+    await tx.update(stage).set({ name }).where(eq(stage.id, stageId))
+  })
 }
 
 /** Deletes a stage. Its applications, if any, move to `moveTo` first. */
@@ -459,7 +480,7 @@ export function deleteStage(
   moveTo?: string,
 ) {
   return getDb().transaction(async (tx) => {
-    await lockJob(tx, viewer, jobId)
+    await lockJob(tx, viewer, jobId, 'manageJob')
     const stages = await tx
       .select({ id: stage.id, name: stage.name, kind: stage.kind })
       .from(stage)
@@ -527,7 +548,7 @@ export function saveQuestion(
   input: QuestionInput,
 ) {
   return getDb().transaction(async (tx) => {
-    await lockJob(tx, viewer, jobId)
+    await lockJob(tx, viewer, jobId, 'editPost')
     if (questionId) {
       const rows = await tx
         .update(jobQuestion)
@@ -561,9 +582,14 @@ export async function deleteQuestion(
   jobId: string,
   questionId: string,
 ) {
-  await getDb()
-    .delete(jobQuestion)
-    .where(isQuestion(viewer, jobId, questionId))
+  await getDb().transaction(async (tx) => {
+    const deleted = await tx
+      .delete(jobQuestion)
+      .where(isQuestion(viewer, jobId, questionId))
+      .returning({ id: jobQuestion.id })
+    // Failing brings it back.
+    if (deleted.length > 0) await checkRight(tx, viewer, 'editPost', jobId)
+  })
 }
 
 /** Puts stages or questions in the order of `ids`, which must list them all. */
@@ -575,7 +601,8 @@ export function reorder(
 ) {
   const table = list === 'stages' ? stage : jobQuestion
   return getDb().transaction(async (tx) => {
-    await lockJob(tx, viewer, jobId)
+    const right = list === 'stages' ? 'manageJob' : 'editPost'
+    await lockJob(tx, viewer, jobId, right)
     const rows = await tx
       .select({ id: table.id })
       .from(table)

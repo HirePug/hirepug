@@ -2,6 +2,7 @@ import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useRef } from 'react'
 import { toast } from 'sonner'
+import { useRefusalToast } from '#/components/actions.tsx'
 import { JobForm } from '#/components/job-form.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { locationsQuery } from '#/lib/functions/locations.ts'
@@ -35,6 +36,7 @@ function DetailsForm({ jobId }: { jobId: string }) {
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const original = useRef<JobInput>(job)
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
 
   return (
     <JobForm
@@ -44,9 +46,11 @@ function DetailsForm({ jobId }: { jobId: string }) {
       status={job.status}
       submitLabel="Save changes"
       onSubmit={async (data) => {
-        original.current = await updateJob({
-          data: { jobId, job: data, original: original.current },
-        })
+        original.current = await orRefused(
+          updateJob({
+            data: { jobId, job: data, original: original.current },
+          }),
+        )
         await queryClient.invalidateQueries({ queryKey: jobsKey })
         toast.success('Changes saved')
       }}

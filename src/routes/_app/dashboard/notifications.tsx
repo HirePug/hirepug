@@ -25,7 +25,7 @@ function Notifications() {
       <div>
         <Section
           title="New applications"
-          description="You get these for the jobs whose hiring team you are on. This setting is only for you, and only for this organization. Emails about notes that mention you and about your interviews always come at once."
+          description="You get these for the jobs whose hiring team you are on, if you can see their candidates. This setting is only for you, and only for this organization. Emails about notes that mention you and about your interviews always come at once."
         >
           <fieldset className="border-t-[1.5px] border-foreground">
             <legend className="sr-only">New applications</legend>

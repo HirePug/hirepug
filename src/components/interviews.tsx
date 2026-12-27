@@ -1,7 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton, useAction } from '#/components/actions.tsx'
+import {
+  ConfirmButton,
+  useAction,
+  useRefusalToast,
+} from '#/components/actions.tsx'
 import { EmailNotSetUp } from '#/components/email-dialog.tsx'
 import {
   Field,
@@ -39,6 +43,7 @@ export function Interviews({
 }: {
   application: ApplicationDetails
 }) {
+  const { interviews, canWork } = application
   const run = useAction(jobsKey)
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
   const close = (interviewId: string, status: 'completed' | 'canceled') =>
@@ -52,11 +57,11 @@ export function Interviews({
 
   return (
     <Section id="interviews" title="Interviews">
-      {application.interviews.length > 0 && (
+      {interviews.length > 0 ? (
         <>
           <TimeZoneNote />
           <ul className="grid gap-3">
-            {application.interviews.map((interview) => (
+            {interviews.map((interview) => (
               <li
                 key={interview.id}
                 className="grid gap-1 rounded-2xl bg-tint px-4 py-3"
@@ -90,7 +95,7 @@ export function Interviews({
                     {interview.notes}
                   </p>
                 )}
-                {interview.status === 'scheduled' && (
+                {canWork && interview.status === 'scheduled' && (
                   <div className="-mx-3 -mb-1 flex flex-wrap">
                     <Button
                       variant="ghost"
@@ -123,17 +128,21 @@ export function Interviews({
             ))}
           </ul>
         </>
+      ) : (
+        !canWork && <p className="text-muted-foreground">No interviews yet.</p>
       )}
-      <Button
-        variant="secondary"
-        size="sm"
-        className="self-start"
-        onClick={() => setDialog({})}
-      >
-        <PlusIcon />
-        Add interview
-      </Button>
-      {dialog && (
+      {canWork && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="self-start"
+          onClick={() => setDialog({})}
+        >
+          <PlusIcon />
+          Add interview
+        </Button>
+      )}
+      {canWork && dialog && (
         <InterviewDialog
           application={application}
           interview={dialog.interview}
@@ -154,6 +163,7 @@ function InterviewDialog({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
   const start = interview && toZonedTime(interview.startsAt, interview.timeZone)
   const chosen = interview?.interviewers.map((person) => person.id) ?? [
     viewerId,
@@ -165,15 +175,17 @@ function InterviewDialog({
       if (interviewerIds.length === 0) {
         throw new Error('Choose at least one interviewer.')
       }
-      await saveInterview({
-        data: {
-          ...input,
-          applicationId,
-          interviewId: interview?.id,
-          interviewerIds,
-          sendEmail: raw.has('sendEmail'),
-        },
-      })
+      await orRefused(
+        saveInterview({
+          data: {
+            ...input,
+            applicationId,
+            interviewId: interview?.id,
+            interviewerIds,
+            sendEmail: raw.has('sendEmail'),
+          },
+        }),
+      )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Interview saved')
       onClose()

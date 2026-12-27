@@ -65,6 +65,39 @@ export const jobRoles = {
   can_create: 'Can create',
 }
 export type JobRole = keyof typeof jobRoles
+
+/** What a role can allow on its job. Everyone on a job sees the job itself. */
+export type JobRight =
+  /** Change the details and the form, publish and duplicate. */
+  | 'editPost'
+  /** Change the stages and the hiring team, close, reopen and archive. */
+  | 'manageJob'
+  /** See who applied, how many, and all about them. Add notes and ratings. */
+  | 'seeCandidates'
+  /** Add, move, reject, edit, email and interview them. */
+  | 'workWithCandidates'
+
+/** Owners and admins have every right on every job, whatever their role. */
+export const rolesWith: Record<JobRight, JobRole[]> = {
+  editPost: ['lead', 'full_access', 'can_create'],
+  manageJob: ['lead', 'full_access'],
+  seeCandidates: ['lead', 'full_access', 'can_hire', 'can_review'],
+  workWithCandidates: ['lead', 'full_access', 'can_hire'],
+}
+
+export const roleRefused = 'Your role on this job does not allow this.'
+
+/** Whether an error says that the viewer may not do something, or not see the
+ * job or person that it is about. */
+export const isRefusal = (message: string) =>
+  [
+    roleRefused,
+    'This job does not exist.',
+    'This application does not exist.',
+    'This candidate does not exist.',
+    'You can only edit your own notes.',
+  ].includes(message)
+
 export const jobRoleSchema = z.enum(keysOf(jobRoles))
 
 /** Someone new on a hiring team. They can become the lead after that. */
@@ -76,21 +109,37 @@ export const newTeamMemberSchema = z.object({
 export type JobStatus = keyof typeof jobStatuses
 export type JobVisibility = keyof typeof jobVisibilities
 
-/** Which statuses each action can start from, in the order of the buttons. */
+/** Which statuses each action can start from and the right that it needs, in
+ * the order of the buttons. */
 export const jobActions = {
   archive: {
+    right: 'manageJob',
     from: ['draft', 'open', 'closed'],
     label: 'Archive',
     done: 'Job archived',
   },
-  close: { from: ['open'], label: 'Close', done: 'Job closed' },
+  close: {
+    right: 'manageJob',
+    from: ['open'],
+    label: 'Close',
+    done: 'Job closed',
+  },
   reopen: {
+    right: 'manageJob',
     from: ['closed', 'archived'],
     label: 'Reopen',
     done: 'Job reopened',
   },
-  publish: { from: ['draft'], label: 'Publish', done: 'Job published' },
-} satisfies Record<string, { from: JobStatus[]; label: string; done: string }>
+  publish: {
+    right: 'editPost',
+    from: ['draft'],
+    label: 'Publish',
+    done: 'Job published',
+  },
+} satisfies Record<
+  string,
+  { right: JobRight; from: JobStatus[]; label: string; done: string }
+>
 
 export type JobAction = keyof typeof jobActions
 
