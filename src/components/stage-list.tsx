@@ -445,8 +445,9 @@ export function StageList({
               canUndo={!mode}
               onUndo={async () => {
                 const id = movedStage.current
-                await changes.undo()
-                if (id) void focusOn(`${rowOf(id)} [data-rename]`)
+                if ((await changes.undo()) && id) {
+                  void focusOn(`${rowOf(id)} [data-rename]`)
+                }
               }}
               className={changes.note ? 'shadow-md' : ''}
             />

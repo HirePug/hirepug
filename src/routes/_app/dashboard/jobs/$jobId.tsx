@@ -15,7 +15,13 @@ import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
 import { UnsavedContext } from '#/components/job-form.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
-import { NotFoundPart, PageTitle, Tabs, tabLink } from '#/components/page.tsx'
+import {
+  NotFoundPart,
+  PageTitle,
+  Tabs,
+  notFoundTitle,
+  tabLink,
+} from '#/components/page.tsx'
 import { ShareJobDialog } from '#/components/share-job-dialog.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -90,8 +96,15 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId')({
     if (cause === 'stay') void queryClient.prefetchQuery(query)
     return queryClient.ensureQueryData(query)
   },
-  head: ({ loaderData }) => ({
-    meta: [{ title: `${loaderData?.title ?? 'Job'} · HirePug` }],
+  head: ({ loaderData, match }) => ({
+    meta: [
+      {
+        title:
+          match.status === 'notFound'
+            ? notFoundTitle
+            : `${loaderData?.title ?? 'Job'} · HirePug`,
+      },
+    ],
   }),
   component: JobLayout,
   notFoundComponent: NotFoundPart,

@@ -586,8 +586,7 @@ export function ManagedList({
           canUndo={!changes.busy}
           onUndo={async () => {
             setLost(undefined)
-            await changes.undo()
-            void focusOn(inRow(changed.current))
+            if (await changes.undo()) void focusOn(inRow(changed.current))
           }}
           className={changes.note ? 'shadow-md' : lost ? 'min-h-0!' : ''}
         />

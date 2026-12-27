@@ -31,6 +31,7 @@ import {
   NotFoundPart,
   Section,
   TextOrLink,
+  notFoundTitle,
   tabLink,
   tabRow,
 } from '#/components/page.tsx'
@@ -71,12 +72,15 @@ export const Route = createFileRoute(
 )({
   loader: ({ context, params }) =>
     context.queryClient.ensureQueryData(applicationQuery(params.applicationId)),
-  head: ({ loaderData }) => ({
+  head: ({ loaderData, match }) => ({
     meta: [
       {
-        title: loaderData
-          ? `${loaderData.candidate.fullName}, ${loaderData.job.title} · HirePug`
-          : 'Application · HirePug',
+        title:
+          match.status === 'notFound'
+            ? notFoundTitle
+            : loaderData
+              ? `${loaderData.candidate.fullName}, ${loaderData.job.title} · HirePug`
+              : 'Application · HirePug',
       },
     ],
   }),
