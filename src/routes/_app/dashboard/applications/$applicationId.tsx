@@ -396,7 +396,6 @@ function RejectionBanner({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              collisionPadding={8}
               className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
             >
               {choices.map(({ id, name }) => {
