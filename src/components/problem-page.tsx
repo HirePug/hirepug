@@ -36,7 +36,10 @@ export function errorMessage(error: unknown): string {
   if (error instanceof TypeError && networkErrors.includes(error.message)) {
     return 'HirePug could not be reached. Check your connection and try again.'
   }
-  return error instanceof Error && error.message
+  // What TanStack says about an answer it cannot read, such as an empty one.
+  return error instanceof Error &&
+    error.message &&
+    !error.message.startsWith('Invariant failed')
     ? error.message
     : 'Something went wrong. Please try again.'
 }

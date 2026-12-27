@@ -1,6 +1,7 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, notFound, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, notFound, useRouter } from '@tanstack/react-router'
 import { useId, useState } from 'react'
+import { toast } from 'sonner'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon } from '#/components/icons.tsx'
 import {
@@ -52,7 +53,7 @@ function TemplateEditor() {
   const { data } = useSuspenseQuery(templatesQuery)
   const { data: sample } = useSuspenseQuery(templateSampleQuery)
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
+  const router = useRouter()
   const id = useId()
   const saved = data.templates.find((row) => row.id === templateId) ?? {
     ...blank,
@@ -88,11 +89,7 @@ function TemplateEditor() {
     setDraft({ ...draft, ...changes })
     setStatus(undefined)
   }
-  const leave = (message?: string) =>
-    navigate({
-      to: '/settings/templates',
-      state: message ? { templateMessage: message } : {},
-    })
+  const leave = () => router.navigate({ to: '/settings/templates' })
 
   function insert(name: string) {
     const at = cursor ?? draft.body.length
@@ -103,13 +100,16 @@ function TemplateEditor() {
 
   async function save() {
     setPending(true)
+    const { pathname } = router.latestLocation
     const name = draft.name.trim()
     try {
       await saveTemplate({
         data: { templateId: saved.id, template: { ...draft, name } },
       })
       await queryClient.invalidateQueries(templatesQuery)
-      await leave(`${name} saved.`)
+      // They did not wait, and may be typing elsewhere by now.
+      if (router.latestLocation.pathname === pathname) await leave()
+      toast.success(`${name} saved`)
     } catch (error) {
       setStatus({ text: errorMessage(error), loud: true })
     }

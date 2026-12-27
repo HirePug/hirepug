@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
@@ -53,16 +53,41 @@ export function PageHeader({
 export const tabRow =
   'flex gap-2 overflow-x-auto border-b border-input [scrollbar-width:none]'
 
-/** A row of tabs with a line under it. */
+/** A row of tabs with a line under it. The chosen one is kept in view. */
 export function Tabs({
   label,
+  layout,
   children,
 }: {
   label: string
+  /** Changes when a tab is chosen or gets wider without a new address. */
+  layout?: string
   children: ReactNode
 }) {
+  const nav = useRef<HTMLElement>(null)
+  const router = useRouter()
+  useEffect(() => {
+    // Only the row scrolls. scrollIntoView would also move the page.
+    const show = () => {
+      const row = nav.current
+      const chosen = row?.querySelector('[aria-current=page]')
+      if (!row || !chosen) return
+      const link = chosen.getBoundingClientRect()
+      const { left, right } = row.getBoundingClientRect()
+      if (link.left < left) row.scrollLeft += link.left - left
+      else if (link.right > right) {
+        // The start of a name that is longer than the row stays in view.
+        row.scrollLeft += Math.min(link.right - right, link.left - left)
+      }
+    }
+    show()
+    // The fonts can arrive later and make the tabs wider.
+    void document.fonts.ready.then(show)
+    // Going back, the router first puts the row where it was.
+    return router.subscribe('onRendered', show)
+  }, [layout, router])
   return (
-    <nav aria-label={label} className={tabRow}>
+    <nav ref={nav} aria-label={label} className={tabRow}>
       {children}
     </nav>
   )

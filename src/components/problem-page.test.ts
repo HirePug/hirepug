@@ -22,6 +22,15 @@ describe('errorMessage', () => {
     }
   })
 
+  it.each([
+    'Invariant failed',
+    'Invariant failed: expected content-type header to be set',
+  ])('does not show a text of the framework: %s', (message) => {
+    expect(errorMessage(new Error(message))).toBe(
+      'Something went wrong. Please try again.',
+    )
+  })
+
   it('has a text for an error without one', () => {
     for (const error of [new Error(), new TypeError(), undefined, 'x']) {
       expect(errorMessage(error)).toBe(
