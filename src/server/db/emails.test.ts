@@ -721,6 +721,26 @@ describe('answers to HirePug', () => {
       expect(toCandidates()).toHaveLength(1)
     })
 
+    it('are not asked for when the application is just being deleted', async () => {
+      const id = await apply('Grace')
+      let sending: Promise<unknown> | undefined
+      await getDb().transaction(async (tx) => {
+        await tx.delete(application).where(eq(application.id, id))
+        sending = send(id).catch((error: unknown) => error)
+        await vi.waitFor(async () => {
+          const { rows } = await getDb().execute(
+            sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+          )
+          expect(rows).toHaveLength(1)
+        })
+      })
+      expect(await sending).toEqual(
+        new Error('This application does not exist.'),
+      )
+      expect(queue).not.toHaveBeenCalled()
+      expect(await getDb().select().from(emailMessage)).toEqual([])
+    })
+
     it('have another address for each application, also of one person', async () => {
       const ids = [await apply('Grace'), await apply('Alan')]
       const first = jobId
