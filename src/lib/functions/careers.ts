@@ -10,10 +10,15 @@ import {
   TRAP_FIELD,
   answersSchema,
   applicationSchema,
+  jobLinkSchema,
 } from '#/lib/application.ts'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { isUuid } from '#/lib/schemas.ts'
-import { readResume, receiveApplication } from '#/server/applications.ts'
+import {
+  readResume,
+  receiveApplication,
+  sendJobLink,
+} from '#/server/applications.ts'
 import { getAuth } from '#/server/auth.ts'
 import { careersUrl } from '#/server/careers-url.ts'
 import { requestIp } from '#/server/client-ip.ts'
@@ -31,7 +36,7 @@ import {
   findOrganizationBySlug,
 } from '#/server/db/organizations.ts'
 import { getBilling, isReadOnly } from '#/server/db/billing.ts'
-import { allowApplication } from '#/server/db/rate-limit.ts'
+import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
 import type { organization as organizationTable } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -84,6 +89,9 @@ export const getCareersPage = createServerFn()
     }
   })
 
+/** The console driver only prints emails, so nobody may be promised one. */
+const deliversEmail = () => getEnv().EMAIL_DRIVER !== 'console'
+
 async function publicJob({
   job,
   organization,
@@ -101,13 +109,16 @@ async function publicJob({
     locationId,
     ...details
   } = job
+  const shown = await publicOrganization(organization)
   return {
     url: careersUrl(organization.slug, slug ?? job.id),
-    organization: await publicOrganization(organization),
+    organization: shown,
     job: { ...details, department, location },
     questions: await listPublicQuestions(job.id),
     // Sent back with the form, see MIN_FILL_MS.
     openedAt: Date.now(),
+    canEmailLink:
+      job.status === 'open' && shown.acceptingApplications && deliversEmail(),
   }
 }
 export type PublicJob = Awaited<ReturnType<typeof publicJob>>
@@ -162,35 +173,44 @@ export const getEmbeddedJob = createServerFn()
 // shortcut: a bot can send an old timestamp. Use a captcha if that happens.
 const MIN_FILL_MS = 3000
 
-export const submitApplication = createServerFn({ method: 'POST' })
-  .validator((data: unknown) => {
-    if (!(data instanceof FormData)) throw new Error('Expected a form.')
-    return Object.fromEntries(data)
-  })
-  .handler(async ({ data }) => {
-    const jobId = String(data.jobId)
-    const found = isUuid(jobId) ? await findOpenJob(jobId) : undefined
-    if (!found) {
-      setResponseStatus(409)
-      throw new Error('This job is no longer accepting applications.')
-    }
-    const { job, organization } = found
-    if (await isReadOnly(organization.id)) {
-      setResponseStatus(409)
-      throw new Error('This job is not accepting applications right now.')
-    }
+type VisitorForm = Record<string, FormDataEntryValue>
 
-    if (data[TRAP_FIELD]) {
-      setResponseStatus(400)
-      throw new Error(
-        'We could not send your application. Reload the page and try again.',
-      )
-    }
-    const openedAt = Number(data.openedAt)
-    if (!openedAt || Date.now() - openedAt < MIN_FILL_MS) {
-      setResponseStatus(400)
-      throw new Error('That was very fast. Wait a moment, then send it again.')
-    }
+function readForm(data: unknown): VisitorForm {
+  if (!(data instanceof FormData)) throw new Error('Expected a form.')
+  return Object.fromEntries(data)
+}
+
+/** The open job that a visitor's form is about. Refuses bots. */
+async function findJobOfForm(data: VisitorForm, what: 'application' | 'email') {
+  const jobId = String(data.jobId)
+  const found = isUuid(jobId) ? await findOpenJob(jobId) : undefined
+  if (!found) {
+    setResponseStatus(409)
+    throw new Error('This job is no longer accepting applications.')
+  }
+  if (await isReadOnly(found.organization.id)) {
+    setResponseStatus(409)
+    throw new Error('This job is not accepting applications right now.')
+  }
+
+  if (data[TRAP_FIELD]) {
+    setResponseStatus(400)
+    throw new Error(
+      `We could not send your ${what}. Reload the page and try again.`,
+    )
+  }
+  const openedAt = Number(data.openedAt)
+  if (!openedAt || Date.now() - openedAt < MIN_FILL_MS) {
+    setResponseStatus(400)
+    throw new Error('That was very fast. Wait a moment, then send it again.')
+  }
+  return found
+}
+
+export const submitApplication = createServerFn({ method: 'POST' })
+  .validator(readForm)
+  .handler(async ({ data }) => {
+    const { job, organization } = await findJobOfForm(data, 'application')
 
     const form = applicationSchema(job).safeParse(data)
     const answers = answersSchema(await listPublicQuestions(job.id)).safeParse(
@@ -223,4 +243,34 @@ export const submitApplication = createServerFn({ method: 'POST' })
         value ? [{ questionId, value }] : [],
       ),
     })
+  })
+
+/** Emails a visitor the link to a job. The address is not kept. */
+export const emailJobLink = createServerFn({ method: 'POST' })
+  .validator(readForm)
+  .handler(async ({ data }) => {
+    const { job, organization } = await findJobOfForm(data, 'email')
+    const form = jobLinkSchema.safeParse(data)
+    if (!form.success) {
+      setResponseStatus(400)
+      throw new Error('Enter a valid email address.')
+    }
+    const { email } = form.data
+
+    const failed =
+      'We could not send the email. Try again later, or copy the address of this page.'
+    if (!deliversEmail()) {
+      setResponseStatus(409)
+      throw new Error(failed)
+    }
+    const refused = await refuseJobLink(requestIp(), email)
+    if (refused) {
+      setResponseStatus(429)
+      throw new Error(
+        refused === 'email'
+          ? 'Too many emails to this address. Try again in an hour.'
+          : 'Too many requests from your network. Try again in ten minutes.',
+      )
+    }
+    if (!(await sendJobLink(organization, job, email))) throw new Error(failed)
   })

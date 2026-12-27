@@ -210,6 +210,8 @@ async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
     .set({ replyToken: sql`coalesce(${application.replyToken}, ${token})` })
     .where(eq(application.id, applicationId))
     .returning({ token: application.replyToken })
+  // Deleted since the caller found it.
+  if (!row) throw new Error('This application does not exist.')
   const earlier = await tx
     .select({ id: emailMessage.messageId })
     .from(emailMessage)
@@ -225,7 +227,7 @@ async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
     .limit(10)
   const references = earlier.flatMap(({ id }) => id ?? []).reverse()
   return {
-    replyTo: `reply+${row!.token}@${domain}`,
+    replyTo: `reply+${row.token}@${domain}`,
     messageId: `<${randomUUID()}@${domain}>`,
     ...(references.length > 0 && { inReplyTo: references.at(-1), references }),
   }
