@@ -106,6 +106,12 @@ export const newTeamMemberSchema = z.object({
   role: jobRoleSchema.exclude(['lead']),
 })
 
+/** What an invitation holds for someone who is invited straight into a job. */
+export const invitedJobSchema = z.object({
+  jobId: z.uuid(),
+  jobRole: newTeamMemberSchema.shape.role,
+})
+
 export type JobStatus = keyof typeof jobStatuses
 export type JobVisibility = keyof typeof jobVisibilities
 
