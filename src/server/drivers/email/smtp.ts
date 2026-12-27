@@ -1,12 +1,13 @@
 import { createTransport } from 'nodemailer'
 import type { Transporter } from 'nodemailer'
 import type { EmailDriver } from '#/server/drivers/email/index.ts'
+import { senderNamed } from '#/server/drivers/email/from.ts'
 import { getEnv } from '#/server/env.ts'
 
 let transport: Transporter | undefined
 
 export const smtpDriver: EmailDriver = {
-  async send({ calendar, ...message }) {
+  async send({ calendar, fromName, ...message }) {
     const env = getEnv()
     transport ??= createTransport({
       host: env.SMTP_HOST,
@@ -16,7 +17,7 @@ export const smtpDriver: EmailDriver = {
       auth: { user: env.SMTP_USER, pass: env.SMTP_PASSWORD },
     })
     await transport.sendMail({
-      from: env.EMAIL_FROM,
+      from: senderNamed(fromName),
       ...message,
       icalEvent: calendar && { ...calendar, filename: 'interview.ics' },
     })

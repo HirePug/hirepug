@@ -47,6 +47,41 @@ describe('parseEnv', () => {
     )
   })
 
+  it('requires the Resend key with INBOUND_DOMAIN, with any driver', () => {
+    const env = { ...valid, INBOUND_DOMAIN: 'reply.example.com' }
+    const smtp = {
+      EMAIL_DRIVER: 'smtp',
+      EMAIL_FROM: 'a@x.com',
+      SMTP_HOST: 'x',
+      SMTP_PORT: '25',
+      SMTP_USER: 'x',
+      SMTP_PASSWORD: 'x',
+    }
+    for (const driver of [{ EMAIL_DRIVER: 'console' }, smtp]) {
+      expect(() => parseEnv({ ...env, ...driver })).toThrow(
+        /RESEND_API_KEY: is required when INBOUND_DOMAIN is set/,
+      )
+      expect(
+        parseEnv({ ...env, ...driver, RESEND_API_KEY: 'x' }).INBOUND_DOMAIN,
+      ).toBe('reply.example.com')
+    }
+  })
+
+  it('accepts only a bare hostname as INBOUND_DOMAIN', () => {
+    for (const domain of [
+      'https://reply.example.com',
+      'reply.example.com/x',
+      'a@reply.example.com',
+      'reply.example.com:25',
+      'reply.example.com.',
+      'reply example.com',
+    ]) {
+      expect(() =>
+        parseEnv({ ...valid, RESEND_API_KEY: 'x', INBOUND_DOMAIN: domain }),
+      ).toThrow(/INBOUND_DOMAIN: must/)
+    }
+  })
+
   it('requires both Google settings or neither', () => {
     expect(() => parseEnv({ ...valid, GOOGLE_CLIENT_ID: 'id' })).toThrow(
       /GOOGLE_CLIENT_SECRET: is required for Google sign-in/,

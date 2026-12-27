@@ -1,9 +1,10 @@
 import { eq, sql } from 'drizzle-orm'
 import ICAL from 'ical.js'
 import { PgBoss } from 'pg-boss'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { JobRole } from '#/lib/jobs.ts'
+import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -21,6 +22,7 @@ import {
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
+import { getEnv } from '#/server/env.ts'
 import {
   createEmailQueue,
   deliver,
@@ -31,7 +33,9 @@ import { logError } from '#/server/log-error.ts'
 import { runtime } from '#/server/runtime.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
-const driver = vi.hoisted(() => ({ send: vi.fn(async () => {}) }))
+const driver = vi.hoisted(() => ({
+  send: vi.fn(async (): Promise<string | undefined> => undefined),
+}))
 vi.mock('#/server/drivers/email/index.ts', () => ({
   getEmailDriver: () => driver,
 }))
@@ -436,7 +440,10 @@ describe('mentions', () => {
     it('count as sent when they were being sent at that moment', async () => {
       const save = await write('Hi @Eve')
       const [message] = queued()
-      driver.send.mockImplementationOnce(() => save('Hi @Eve', true))
+      driver.send.mockImplementationOnce(async () => {
+        await save('Hi @Eve', true)
+        return undefined
+      })
       await deliver('1', message!, false)
       queue.mockClear()
       await save('Hi @Eve', false)
@@ -594,5 +601,227 @@ describe('interview invitations', () => {
       'grace@example.com',
       'ada@x.com',
     ])
+  })
+})
+
+describe('answers to HirePug', () => {
+  const text = { subject: 'x', body: 'x' }
+  const interviewInput = {
+    date: '2099-01-05',
+    time: '14:00',
+    timeZone: 'Asia/Kolkata',
+    durationMinutes: 45,
+    locationOrLink: '',
+    notes: '',
+    sendEmail: true,
+  }
+  const send = (id: string) =>
+    emails.sendCandidateEmail(asOwner(orgA, ada), id, text)
+  const invite = (id: string) =>
+    feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
+      ...interviewInput,
+      interviewerIds: [bob],
+    })
+  const receive = (fullName: string) =>
+    receiveApplication(
+      { id: orgA, name: 'Acme', slug: 'acme' },
+      { id: jobId, title: 'Cook', slug: null },
+      {
+        fullName,
+        email: 'grace@example.com',
+        phone: null,
+        linkedinUrl: null,
+        coverLetter: null,
+        source: 'careers_page',
+        consentGivenAt: new Date(),
+        resume: null,
+        answers: [],
+      },
+    )
+  const toCandidates = () =>
+    queued().filter(({ to }) => to.endsWith('@example.com'))
+  const stored = async (recordId: string) => {
+    const [row] = await getDb()
+      .select({ messageId: emailMessage.messageId })
+      .from(emailMessage)
+      .where(eq(emailMessage.id, recordId))
+    return row!.messageId
+  }
+
+  it('are off by default: the sender gets them, and nothing is stored', async () => {
+    await receive('Grace')
+    const [found] = await getDb().select().from(application)
+    await send(found!.id)
+    const [received, written] = toCandidates()
+    expect(written!.replyTo).toBe('ada@x.com')
+    expect(received!.replyTo).toBeUndefined()
+    for (const message of [received!, written!]) {
+      for (const key of ['fromName', 'messageId', 'inReplyTo', 'references']) {
+        expect(message).not.toHaveProperty(key)
+      }
+      await deliver('1', message, false)
+      expect(await stored(message.recordId)).toBeNull()
+    }
+    const [after] = await getDb().select().from(application)
+    expect(after!.replyToken).toBeNull()
+  })
+
+  describe('with INBOUND_DOMAIN', () => {
+    beforeEach(() => {
+      getEnv().INBOUND_DOMAIN = 'reply.example.com'
+    })
+    afterEach(() => {
+      getEnv().INBOUND_DOMAIN = undefined
+    })
+
+    it('go to an address of the application, also from an email by itself', async () => {
+      await receive('Grace')
+      const [found] = await getDb().select().from(application)
+      await send(found!.id)
+      const [received, written] = toCandidates()
+      expect(received!.replyTo).toMatch(
+        /^reply\+[a-z0-9]{32}@reply\.example\.com$/,
+      )
+      expect(received!.replyTo).toContain(found!.replyToken)
+      expect(received!.fromName).toBeUndefined()
+      expect(written).toMatchObject({
+        replyTo: received!.replyTo,
+        fromName: 'Ada Boss',
+      })
+      expect(JSON.stringify(written)).not.toContain('ada@x.com')
+      expect(JSON.stringify(await find(found!.id))).not.toContain(
+        found!.replyToken,
+      )
+    })
+
+    it('have one address, also when the first emails are sent at once', async () => {
+      const id = await apply('Grace')
+      await Promise.all([send(id), send(id), invite(id), invite(id)])
+      const sent = toCandidates()
+      expect(sent).toHaveLength(4)
+      expect(new Set(sent.map(({ replyTo }) => replyTo)).size).toBe(1)
+      expect(new Set(sent.map(({ messageId }) => messageId)).size).toBe(4)
+      // Each of them continues the thread of those before it.
+      expect(
+        sent.map(({ references = [] }) => references.length).sort(),
+      ).toEqual([0, 1, 2, 3])
+    })
+
+    it('do not wait for something that is being added to the application', async () => {
+      const id = await apply('Grace')
+      await getDb().transaction(async (tx) => {
+        await tx
+          .select({ id: application.id })
+          .from(application)
+          .where(eq(application.id, id))
+          // As Postgres does for a new interview or note.
+          .for('key share')
+        await send(id)
+      })
+      expect(toCandidates()).toHaveLength(1)
+    })
+
+    it('have another address for each application, also of one person', async () => {
+      const ids = [await apply('Grace'), await apply('Alan')]
+      const first = jobId
+      jobId = await jobs.createJob(asOwner(orgA, ada), {
+        ...newJob,
+        title: 'Baker',
+      })
+      const again = await apply('Grace')
+      jobId = first
+      await applications.changeApplications(asOwner(orgA, ada), ids, {
+        action: 'reject',
+        email: text,
+      })
+      await send(again)
+      const sent = toCandidates()
+      expect(new Set(sent.map(({ replyTo }) => replyTo)).size).toBe(3)
+      expect(sent.flatMap(({ inReplyTo }) => inReplyTo ?? [])).toEqual([])
+    })
+
+    it('change nothing for the team', async () => {
+      const id = await apply('Grace')
+      await invite(id)
+      await feedback.addNote(asOwner(orgA, ada), id, 'Hi @Bob')
+      const [invited, ...team] = queued()
+      expect(invited!.replyTo).toContain('@reply.example.com')
+      expect(team.map(({ to }) => to)).toEqual(['bob@x.com', 'bob@x.com'])
+      for (const message of team) {
+        expect(message.replyTo).toBeUndefined()
+        expect(message.fromName).toBeUndefined()
+        expect(message.messageId).toBeUndefined()
+      }
+      for (const { calendar } of [invited!, team[0]!]) {
+        expect(calendar!.content).toContain(
+          'ORGANIZER;CN="Acme":mailto:hirepug@localhost',
+        )
+      }
+      queue.mockClear()
+      await emails.sendTemplateTest(orgA, 'ada@x.com', text)
+      expect(Object.keys(queued()[0]!).sort()).toEqual([
+        'html',
+        'subject',
+        'text',
+        'to',
+      ])
+    })
+
+    it('are part of one thread, with the ids that the emails really got', async () => {
+      const id = await apply('Grace')
+      await send(id)
+      const [first] = queued()
+      expect(first).not.toHaveProperty('inReplyTo')
+      expect(first).not.toHaveProperty('references')
+      expect(await stored(first!.recordId)).toBe(first!.messageId)
+      driver.send.mockResolvedValueOnce('<real@ses.example>')
+      await deliver('1', first!, false)
+      expect(await stored(first!.recordId)).toBe('<real@ses.example>')
+
+      await send(id)
+      const second = queued()[1]!
+      expect(second.inReplyTo).toBe('<real@ses.example>')
+      expect(second.references).toEqual(['<real@ses.example>'])
+      // Without a reported id, our own stays.
+      await deliver('2', second, false)
+      expect(await stored(second.recordId)).toBe(second.messageId)
+
+      await send(id)
+      const third = queued()[2]!
+      expect(third.inReplyTo).toBe(second.messageId)
+      expect(third.references).toEqual(['<real@ses.example>', second.messageId])
+    })
+
+    it('never name emails that failed or were replaced, and at most ten', async () => {
+      const id = await apply('Grace')
+      await send(id)
+      await send(id)
+      for (const [index, status] of (['failed', 'replaced'] as const).entries())
+        await getDb()
+          .update(emailMessage)
+          .set({ status })
+          .where(eq(emailMessage.id, queued()[index]!.recordId))
+      queue.mockClear()
+      for (let count = 0; count < 12; count++) await send(id)
+      const sent = queued()
+      expect(sent[0]).not.toHaveProperty('references')
+      expect(sent[11]!.references).toEqual(
+        sent.slice(1, 11).map(({ messageId }) => messageId),
+      )
+    })
+
+    it('do not change an email that waits for its next attempt', async () => {
+      const id = await apply('Grace')
+      await send(id)
+      const [first] = queued()
+      driver.send.mockRejectedValueOnce(new Error('busy'))
+      await expect(deliver('1', first!, false)).rejects.toThrow('busy')
+      await send(id)
+      await deliver('2', queued()[1]!, false)
+      await deliver('1', first!, false)
+      const calls = driver.send.mock.calls as unknown as [EmailMessage][]
+      expect(calls[2]).toEqual(calls[0])
+      expect(calls[0]![0].messageId).toBe(await stored(first!.recordId))
+    })
   })
 })
