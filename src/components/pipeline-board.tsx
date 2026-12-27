@@ -338,7 +338,7 @@ function NextInterview({
           role="img"
           aria-hidden={undefined}
           aria-label="Video call"
-          className="size-4 text-link"
+          className="size-4"
         />
       )}
     </span>

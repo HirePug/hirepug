@@ -327,6 +327,17 @@ export async function createBoard(
   return board
 }
 
+/** Lets the page save, but load nothing until the function it returns runs. */
+export async function holdReload(page: Page) {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') await held
+    await route.continue()
+  })
+  return () => release()
+}
+
 /** Changes the status of someone on a board, without the timeline. */
 export const setStatus = (board: string, name: string, status: string) =>
   queryDatabase(

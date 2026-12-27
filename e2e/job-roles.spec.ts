@@ -84,7 +84,7 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   mia.on('request', (request) => {
     if (request.method() === 'POST') changes.push(request.url())
   })
-  const text = mia.getByText(/^Added \d+ days ago$/).first()
+  const text = mia.getByText(/^Added \d+d ago$/).first()
   const dataTransfer = await mia.evaluateHandle(() => new DataTransfer())
   await text.dispatchEvent('dragstart', { dataTransfer })
   await column.dispatchEvent('drop', { dataTransfer })
@@ -95,6 +95,7 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   )
   expect(changes).toEqual([])
   await expect(mia.getByRole('checkbox')).toHaveCount(0)
+  await expect(mia.getByText('Nobody selected')).toHaveCount(0)
   await expect(mia.getByRole('button', { name: /stage of/ })).toHaveCount(0)
   await mia.getByRole('link', { name: /^Rejected/ }).click()
   await mia.getByRole('link', { name: 'Cam Three' }).click()

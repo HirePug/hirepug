@@ -32,11 +32,14 @@ import { viewerQuery } from '#/lib/functions/session.ts'
 
 export function RejectDialog({
   who,
+  returnFocus,
   onReject,
   onClose,
 }: {
   /** Such as "Ada" or "3 candidates". */
   who: string
+  /** The button that opens it. */
+  returnFocus: RefObject<HTMLElement | null>
   /** Returns whether it worked. If not, the dialog keeps the text. */
   onReject: (change: ApplicationChange) => Promise<boolean>
   onClose: () => void
@@ -84,7 +87,13 @@ export function RejectDialog({
   )
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto">
+      <DialogContent
+        className="max-h-[90svh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle
             ref={title}

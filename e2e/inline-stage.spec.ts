@@ -253,6 +253,83 @@ test('keeps the note when the row leaves a filtered or long table', async ({
   await expect(undo(page)).toBeInViewport({ ratio: 1 })
 })
 
+for (const touch of [false, true]) {
+  test.describe(touch ? 'low rows on a phone' : 'low rows', () => {
+    test.use({
+      hasTouch: touch,
+      viewport: { width: touch ? 375 : 1280, height: 700 },
+    })
+
+    test('the page stays where it is', async ({ page }) => {
+      await signUpWithCompany(page, 'Olga Owner', `Low Rows ${touch}`)
+      const board = await createBoard(page, 'Cook', {
+        Applied: Array.from(
+          { length: 25 },
+          (_, index) => `Person ${String(index + 1).padStart(2, '0')}`,
+        ),
+      })
+      const scrolled = () => page.evaluate(() => window.scrollY)
+      const settle = async (name: string, stage: string) => {
+        await expect(page.getByText(`${name} moved to ${stage}`)).toBeVisible()
+        await expect(undo(page)).toBeEnabled()
+        await expect(menu(page, name)).toBeFocused()
+        await page.waitForLoadState('networkidle')
+      }
+      for (const [table, stage] of [
+        [`${board}?view=table`, 'Screening'],
+        ['/dashboard/candidates', 'Interview'],
+      ] as const) {
+        const open = async () => {
+          await page.goto(table)
+          await page.waitForLoadState('networkidle')
+          // The menu of this row is just in view, with others below it.
+          await menu(page, 'Person 09').evaluate((button) => {
+            const { left, bottom } = button.getBoundingClientRect()
+            button.closest('[data-slot=table-container]')!.scrollLeft +=
+              left - 60
+            window.scrollBy(0, bottom - window.innerHeight + 15)
+          })
+          return scrolled()
+        }
+        let before = await open()
+        expect(before).toBeGreaterThan(100)
+        // The note then covers the first, so the second is the one above it.
+        for (const name of ['Person 09', 'Person 10']) {
+          const option = page.getByRole('menuitem', { name: stage })
+          // Not click(), which can scroll first.
+          const { x, y } = (await menu(page, name).boundingBox())!
+          if (touch) {
+            await page.touchscreen.tap(x + 20, y + 20)
+            await option.tap()
+          } else {
+            await page.mouse.click(x + 20, y + 20)
+            await option.click()
+          }
+          await settle(name, stage)
+          expect(Math.abs((await scrolled()) - before)).toBeLessThanOrEqual(2)
+        }
+
+        before = await open()
+        for (const next of ['Offer', 'Applied']) {
+          await menu(page, 'Person 09').press('Enter')
+          await page.getByRole('menuitem', { name: next }).press('Enter')
+          await settle('Person 09', next)
+          const gap = () =>
+            page.evaluate(
+              () =>
+                document
+                  .querySelector('[data-table-note]')!
+                  .getBoundingClientRect().top -
+                document.activeElement!.getBoundingClientRect().bottom,
+            )
+          await expect.poll(gap).toBeGreaterThanOrEqual(0)
+          expect(Math.abs((await scrolled()) - before)).toBeLessThanOrEqual(130)
+        }
+      }
+    })
+  })
+}
+
 test('puts the row back when the change fails', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Bad Lines')
   const board = await createBoard(page, 'Driver', {
