@@ -42,6 +42,7 @@ import {
   removeFromTeam,
 } from '#/lib/functions/jobs.ts'
 import type { getHiringTeam } from '#/lib/functions/jobs.ts'
+import { isHiddenInvitation } from '#/lib/functions/organization.ts'
 import { jobRoleSchema, jobRoles, newTeamMemberSchema } from '#/lib/jobs.ts'
 import { canManage, inviteSchema } from '#/lib/schemas.ts'
 
@@ -170,7 +171,14 @@ function Team({
           jobId,
           jobRole,
         }),
-        inviteErrors,
+        {
+          USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION:
+            'This person is already in your company. Choose them from the list, or change their role below.',
+          USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: async () =>
+            (await isHiddenInvitation(queryClient, email))
+              ? 'This person already has an invitation, which only owners see. Add them to this job when they have joined, or ask an owner to revoke it first.'
+              : 'This person already has an invitation. Add them to this job when they have joined, or revoke it in Settings, Team first.',
+        },
       )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success(
@@ -459,14 +467,6 @@ const RoleField = () => (
 const newInvitationSchema = inviteSchema.extend({
   role: newTeamMemberSchema.shape.role,
 })
-
-/** Better Auth's codes, with what to do about them here. */
-const inviteErrors = {
-  USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION:
-    'This person is already in your company. Choose them from the list, or change their role below.',
-  USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION:
-    'This person already has an invitation. Add them to this job when they have joined, or revoke it in Settings, Team first.',
-}
 
 function InvitePerson({
   onInvite,

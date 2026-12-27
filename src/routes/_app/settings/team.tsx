@@ -1,6 +1,8 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { cn } from 'cn'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, CopyButton, useAction } from '#/components/actions.tsx'
 import {
@@ -30,7 +32,7 @@ import {
   TableRow,
 } from '#/components/ui/table.tsx'
 import { authClient } from '#/lib/auth-client.ts'
-import { teamQuery } from '#/lib/functions/organization.ts'
+import { isHiddenInvitation, teamQuery } from '#/lib/functions/organization.ts'
 import { jobRoles } from '#/lib/jobs.ts'
 import { inviteSchema, roles } from '#/lib/schemas.ts'
 import type { Role } from '#/lib/schemas.ts'
@@ -48,12 +50,15 @@ const roleLabels: Record<string, string> = {
 }
 const labelFor = (role: string | null) => roleLabels[role ?? ''] ?? role
 
+type EmailField = { emailField: RefObject<HTMLInputElement | null> }
+
 function TeamSettings() {
+  const emailField = useRef<HTMLInputElement>(null)
   return (
     <>
-      <InviteSection />
+      <InviteSection emailField={emailField} />
       <MembersSection />
-      <InvitationsSection />
+      <InvitationsSection emailField={emailField} />
     </>
   )
 }
@@ -97,29 +102,42 @@ function RoleSelect({
   )
 }
 
-function InviteSection() {
+function InviteSection({ emailField }: EmailField) {
   const { data: team } = useSuspenseQuery(teamQuery)
   const queryClient = useQueryClient()
-  const [formKey, setFormKey] = useState(0)
   const { form, errors, formError, pending } = useForm(
     inviteSchema,
     async ({ email, role }) => {
       // Or "Invitation created" of the last one stands above an error.
       toast.dismiss()
-      await unwrap(
-        authClient.organization.inviteMember({
-          organizationId: team.orgId,
-          email,
-          role,
-        }),
-      )
-      await queryClient.invalidateQueries({ queryKey: teamQuery.queryKey })
-      toast.success(
-        team.emailIsSetUp
-          ? `Invitation sent to ${email}`
-          : 'Invitation created',
-      )
-      setFormKey((key) => key + 1)
+      try {
+        await unwrap(
+          authClient.organization.inviteMember({
+            organizationId: team.orgId,
+            email,
+            role,
+          }),
+          {
+            USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: async () =>
+              (await isHiddenInvitation(queryClient, email))
+                ? 'This person already has an invitation, which only owners see. Ask an owner to revoke it first.'
+                : 'This person already has an invitation. Resend it below, or revoke it first.',
+          },
+        )
+        await queryClient.invalidateQueries({ queryKey: teamQuery.queryKey })
+        toast.success(
+          team.emailIsSetUp
+            ? `Invitation sent to ${email}`
+            : 'Invitation created',
+        )
+        emailField.current?.form?.reset()
+      } finally {
+        // The button loses the focus while it is disabled. Someone who went
+        // elsewhere meanwhile keeps their place.
+        if (document.activeElement?.matches('body, :disabled')) {
+          emailField.current?.focus()
+        }
+      }
     },
   )
 
@@ -128,13 +146,10 @@ function InviteSection() {
       title="Invite a teammate"
       description="Members see the jobs they are on, and their role on each job decides what they can do. Admins can do everything on every job, and also manage the team and settings."
     >
-      <form
-        key={formKey}
-        {...form}
-        className="flex flex-wrap items-start gap-3"
-      >
+      <form {...form} className="flex flex-wrap items-start gap-3">
         <div className="min-w-60 flex-1">
           <Field
+            ref={emailField}
             label="Email"
             name="email"
             type="email"
@@ -246,13 +261,32 @@ function MembersSection() {
   )
 }
 
-function InvitationsSection() {
+function InvitationsSection({ emailField }: EmailField) {
   const { data: team } = useSuspenseQuery(teamQuery)
   const queryClient = useQueryClient()
   const run = useAction(teamQuery.queryKey)
   const [resending, setResending] = useState(false)
   /** The invitation that replaced an expired one. Its new row takes the focus. */
   const renewed = useRef<string>(undefined)
+  /** The last "Resend" that was pressed. */
+  const pressed = useRef<HTMLButtonElement>(undefined)
+  const rows = useRef<HTMLTableSectionElement>(null)
+  useLayoutEffect(() => {
+    if (!pressed.current || pressed.current.isConnected) return
+    pressed.current = undefined
+    // It went away with its row, and nothing else has the focus.
+    if (document.activeElement !== document.body) return
+    const table = rows.current?.closest('table')
+    if (table) table.focus({ preventScroll: true })
+    else emailField.current?.focus()
+  }, [team.invitations, emailField])
+  /** Another row can be under the pointer now, so the next click is ignored. */
+  const [paused, setPaused] = useState(false)
+  useEffect(() => {
+    if (!paused || resending) return
+    const timer = setTimeout(() => setPaused(false), 1000)
+    return () => clearTimeout(timer)
+  }, [paused, resending])
   if (team.invitations.length === 0) return null
 
   const revoke = (invitationId: string) =>
@@ -271,9 +305,18 @@ function InvitationsSection() {
       // Offline it fails at once, instead of being sent some time later.
       networkMode: 'always',
     })
+    setPaused(true)
     const current = invitations.find((row) => row.id === id)
-    const works = current?.expired === false
-    const newer = invitations.some((row) => row.email === email && !row.expired)
+    const newer =
+      invitations.some((row) => row.email === email && !row.expired) &&
+      `${email} also has a newer invitation. Resend that one, or revoke it first.`
+    if (!current) {
+      throw new Error(
+        newer ||
+          `The invitation for ${email} was revoked or accepted in the meantime.`,
+      )
+    }
+    const works = !current.expired
     const sent = await unwrap(
       authClient.organization.inviteMember({
         organizationId: team.orgId,
@@ -285,15 +328,15 @@ function InvitationsSection() {
         ...(jobId && jobRole && { jobId, jobRole }),
       }),
       {
-        USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: newer
-          ? `${email} also has a newer invitation. Resend that one, or revoke it first.`
-          : // Admins do not see invitations for the owner role.
-            `${email} also has a newer invitation, which only owners see. Ask an owner to revoke it first.`,
+        USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION:
+          newer ||
+          // Admins do not see invitations for the owner role.
+          `${email} also has a newer invitation, which only owners see. Ask an owner to revoke it first.`,
       },
     )
     if (works) return
     // Last, or a failure loses both.
-    if (current) await revoke(id)
+    await revoke(id)
     renewed.current = sent?.id
   }
 
@@ -306,84 +349,100 @@ function InvitationsSection() {
           : 'This instance does not send email yet. Copy each link and share it yourself.'
       }
     >
-      <Table aria-label="Pending invitations">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Email</TableHead>
-            <TableHead>Role</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {team.invitations.map((invitation) => {
-            const { id, email, role, jobTitle, jobRole, expired, url } =
-              invitation
-            return (
-              <TableRow key={id}>
-                <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
-                  {email}{' '}
-                  {expired && <Badge variant="secondary">Expired</Badge>}
-                </TableCell>
-                <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
-                  {labelFor(role)}
-                  {jobTitle && jobRole && (
-                    <div className="text-muted-foreground">
-                      {jobRoles[jobRole]} on {jobTitle}
-                    </div>
-                  )}
-                </TableCell>
-                <TableCell className="text-right whitespace-normal xl:whitespace-nowrap">
-                  {!expired && (
-                    <CopyButton
-                      text={url}
+      {/* The box around the table would cut off its outline. */}
+      <div className="outline-offset-2 outline-ring has-[table:focus-visible]:outline-3">
+        <Table
+          aria-label="Pending invitations"
+          // Takes the focus when a row goes away.
+          tabIndex={-1}
+          className="outline-none"
+        >
+          <TableHeader>
+            <TableRow>
+              <TableHead>Email</TableHead>
+              <TableHead>Role</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody
+            ref={rows}
+            className={cn(
+              '[&_button]:transition',
+              // Not disabled: the keyboard stays with its row.
+              paused && '[&_button]:pointer-events-none [&_button]:opacity-50',
+            )}
+          >
+            {team.invitations.map((invitation) => {
+              const { id, email, role, jobTitle, jobRole, expired, url } =
+                invitation
+              return (
+                <TableRow key={id}>
+                  <TableCell className="min-w-48 font-semibold wrap-anywhere whitespace-normal">
+                    {email}{' '}
+                    {expired && <Badge variant="secondary">Expired</Badge>}
+                  </TableCell>
+                  <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
+                    {labelFor(role)}
+                    {jobTitle && jobRole && (
+                      <div className="text-muted-foreground">
+                        {jobRoles[jobRole]} on {jobTitle}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right whitespace-normal xl:whitespace-nowrap">
+                    {!expired && (
+                      <CopyButton
+                        text={url}
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Copy link for ${email}`}
+                      />
+                    )}
+                    <Button
+                      ref={(button) => {
+                        if (!button || renewed.current !== id) return
+                        renewed.current = undefined
+                        button.focus()
+                      }}
                       variant="ghost"
                       size="sm"
-                      aria-label={`Copy link for ${email}`}
+                      aria-label={`Resend invitation to ${email}`}
+                      // Not disabled, which would lose the focus.
+                      aria-disabled={resending}
+                      className="aria-disabled:opacity-50 aria-disabled:delay-300"
+                      onClick={async ({ currentTarget }) => {
+                        if (resending) return
+                        pressed.current = currentTarget
+                        setResending(true)
+                        await run(
+                          () => resend(invitation),
+                          team.emailIsSetUp
+                            ? `Invitation sent to ${email}`
+                            : 'Invitation renewed',
+                        )
+                        setResending(false)
+                      }}
+                    >
+                      Resend
+                    </Button>
+                    <ConfirmButton
+                      label="Revoke"
+                      ariaLabel={`Revoke invitation for ${email}`}
+                      title={`Revoke the invitation for ${email}?`}
+                      description="The link in their email stops working."
+                      onConfirm={() =>
+                        run(() => revoke(id), 'Invitation revoked')
+                      }
                     />
-                  )}
-                  <Button
-                    ref={(button) => {
-                      if (!button || renewed.current !== id) return
-                      renewed.current = undefined
-                      button.focus()
-                    }}
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Resend invitation to ${email}`}
-                    // Not disabled, which would lose the focus.
-                    aria-disabled={resending}
-                    className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
-                    onClick={async () => {
-                      if (resending) return
-                      setResending(true)
-                      await run(
-                        () => resend(invitation),
-                        team.emailIsSetUp
-                          ? `Invitation sent to ${email}`
-                          : 'Invitation renewed',
-                      )
-                      setResending(false)
-                    }}
-                  >
-                    Resend
-                  </Button>
-                  <ConfirmButton
-                    label="Revoke"
-                    ariaLabel={`Revoke invitation for ${email}`}
-                    title={`Revoke the invitation for ${email}?`}
-                    description="The link in their email stops working."
-                    onConfirm={() =>
-                      run(() => revoke(id), 'Invitation revoked')
-                    }
-                  />
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </Section>
   )
 }
