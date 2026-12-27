@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
 import { errorMessage } from '#/components/form.tsx'
@@ -12,6 +12,7 @@ import {
   choosePlan,
   openBillingPortal,
 } from '#/lib/functions/billing.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 import type { Interval, Plan } from '#/server/billing/plans.ts'
 
 export const Route = createFileRoute('/_app/settings/billing')({
@@ -55,6 +56,20 @@ function Billing() {
         ? 3000
         : false,
   })
+  const queryClient = useQueryClient()
+  // The bar at the top uses the viewer's copy of the plan, which is older when
+  // this page finds a payment.
+  useEffect(() => {
+    const bar = queryClient.getQueryData(viewerQuery.queryKey)?.billing
+    if (
+      data &&
+      bar &&
+      (data.readOnly !== bar.readOnly ||
+        data.trialDaysLeft !== bar.trialDaysLeft)
+    ) {
+      void queryClient.invalidateQueries({ queryKey: viewerQuery.queryKey })
+    }
+  }, [data, queryClient])
   const [chosen, setChosen] = useState<Interval>()
   const [busy, setBusy] = useState<string>()
   const act = useAction(billingPageQuery.queryKey)
@@ -231,7 +246,7 @@ function ReplacedPlan({
       {canceledAt ? (
         <>
           We canceled {name}, {paid(interval)}, on {day(canceledAt)}.{' '}
-          {keepsRunning}The canceled plan is not refunded automatically. Our{' '}
+          {keepsRunning}The plan we canceled is not refunded automatically. Our{' '}
           <a
             href="https://hirepug.com/terms"
             target="_blank"

@@ -2,16 +2,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, isNotFound, useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { toast } from 'sonner'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
 import {
+  Field,
+  FormError,
   NativeSelectField,
   SubmitButton,
   errorMessage,
+  unwrap,
   useForm,
 } from '#/components/form.tsx'
 import { WarningIcon } from '#/components/icons.tsx'
 import { Initials, InitialsRow } from '#/components/initials.tsx'
 import { LoadingPart } from '#/components/page.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
@@ -28,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '#/components/ui/select.tsx'
+import { authClient } from '#/lib/auth-client.ts'
 import {
   addToTeam,
   changeTeamRole,
@@ -37,7 +43,7 @@ import {
 } from '#/lib/functions/jobs.ts'
 import type { getHiringTeam } from '#/lib/functions/jobs.ts'
 import { jobRoleSchema, jobRoles, newTeamMemberSchema } from '#/lib/jobs.ts'
-import { canManage } from '#/lib/schemas.ts'
+import { canManage, inviteSchema } from '#/lib/schemas.ts'
 
 type HiringTeam = Awaited<ReturnType<typeof getHiringTeam>>
 type Person = HiringTeam['team'][number]
@@ -106,6 +112,7 @@ function Team({
   const navigate = useNavigate()
   const run = useAction(jobsKey)
   const [saving, setSaving] = useState(false)
+  const [inviting, setInviting] = useState(false)
   const root = useRef<HTMLDivElement>(null)
 
   if (!data) {
@@ -120,18 +127,64 @@ function Team({
       <LoadingPart />
     )
   }
-  const { team, others, viewerId, canChange, canInvite } = data
+  const {
+    team,
+    others,
+    invitations,
+    viewerId,
+    canChange,
+    canInvite,
+    orgId,
+    emailIsSetUp,
+  } = data
 
-  /** `next` selects what gets the focus afterwards, if it is still there. */
-  async function change(next: string, ...args: Parameters<typeof run>) {
-    setSaving(true)
-    const done = await run(...args)
-    // First, because nothing in here can have the focus until then.
-    flushSync(() => setSaving(false))
+  /** Focuses what `next` selects, if it is there once `update` is shown. */
+  function focusAfter(next: string, update: () => void) {
+    flushSync(update)
     const found = root.current?.querySelector<HTMLElement>(next)
     if (found) found.focus()
     else focusTitle()
+  }
+
+  /** `next` selects what gets the focus afterwards. */
+  async function change(next: string, ...args: Parameters<typeof run>) {
+    setSaving(true)
+    const done = await run(...args)
+    // Nothing in here can have the focus until then.
+    focusAfter(next, () => setSaving(false))
     return done
+  }
+
+  /** Fails with the message for the form. */
+  async function invite(email: string, jobRole: NewRole) {
+    setSaving(true)
+    try {
+      await unwrap(
+        authClient.organization.inviteMember({
+          organizationId: orgId,
+          email,
+          role: 'member',
+          jobId,
+          jobRole,
+        }),
+        inviteErrors,
+      )
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      toast.success(
+        emailIsSetUp ? `Invitation sent to ${email}` : 'Invitation created',
+      )
+    } catch (cause) {
+      // They may have joined, or the viewer may not invite any more.
+      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      const now = queryClient.getQueryState(hiringTeamQuery(jobId).queryKey)
+      // Then the form, and its message, are gone. Or the dialog was closed.
+      if (!root.current || !now?.data?.canInvite) {
+        toast.error(errorMessage(cause))
+      }
+      throw cause
+    } finally {
+      focusAfter('[name=email]', () => setSaving(false))
+    }
   }
 
   const remove = (person: Person) =>
@@ -172,33 +225,46 @@ function Team({
       className="grid gap-5 transition-opacity inert:opacity-50 inert:delay-300"
       inert={saving}
     >
-      {canChange &&
-        (others.length > 0 ? (
-          <AddPerson
-            others={others}
-            onAdd={(person, role) =>
-              change(
-                '[name=userId]',
-                () => addToTeam({ data: { jobId, userId: person.id, role } }),
-                `${person.name} was added to the hiring team`,
-              )
-            }
-          />
-        ) : (
-          <p>
-            Everyone in your company is on this team.{' '}
-            {canInvite ? (
-              <Link
-                to="/settings/team"
-                className="font-semibold text-link underline underline-offset-2"
-              >
-                Invite a teammate
-              </Link>
-            ) : (
-              'Ask an owner or admin to invite someone new.'
-            )}
-          </p>
-        ))}
+      {canChange && (
+        <div className="grid justify-items-start gap-3">
+          {others.length === 0 && (
+            <p>
+              Everyone in your company is on this team.
+              {!canInvite && ' Ask an owner or admin to invite someone new.'}
+            </p>
+          )}
+          {canInvite && inviting ? (
+            <InvitePerson onInvite={invite} />
+          ) : (
+            others.length > 0 && (
+              <AddPerson
+                others={others}
+                onAdd={(person, role) =>
+                  change(
+                    '[name=userId]',
+                    () =>
+                      addToTeam({ data: { jobId, userId: person.id, role } }),
+                    `${person.name} was added to the hiring team`,
+                  )
+                }
+              />
+            )
+          )}
+          {canInvite && (!inviting || others.length > 0) && (
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() =>
+                focusAfter(inviting ? '[name=userId]' : '[name=email]', () =>
+                  setInviting(!inviting),
+                )
+              }
+            >
+              {inviting ? 'Choose a colleague' : 'Invite someone new'}
+            </Button>
+          )}
+        </div>
+      )}
       <ul aria-label="People on this team" className="border-t border-border">
         {team.map((person) => {
           const warning =
@@ -266,6 +332,34 @@ function Team({
           )
         })}
       </ul>
+      {invitations.length > 0 && (
+        <section className="grid justify-items-start gap-2">
+          <h3 className="font-semibold">Invited</h3>
+          <ul aria-label="Invited" className="w-full border-t border-border">
+            {invitations.map(({ id, email, jobRole, expired }) => (
+              <li
+                key={id}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
+              >
+                <div className="min-w-0 flex-[1_1_200px] wrap-anywhere">
+                  {email}{' '}
+                  {expired && <Badge variant="secondary">Expired</Badge>}
+                </div>
+                <div className="sm:w-62">{jobRole && jobRoles[jobRole]}</div>
+              </li>
+            ))}
+          </ul>
+          {!emailIsSetUp && (
+            <p className="text-[15px] leading-[1.45] text-muted-foreground">
+              This instance does not send email yet. Copy the link in Settings,
+              Team and share it yourself.
+            </p>
+          )}
+          <Button asChild variant="link" size="sm">
+            <Link to="/settings/team">Manage invitations</Link>
+          </Button>
+        </section>
+      )}
       <div className="grid gap-2 text-[15px] leading-[1.45] text-muted-foreground">
         <dl className="grid gap-1">
           {roleTexts.map(([who, text]) => (
@@ -340,6 +434,70 @@ function removalText(person: Person, isViewer: boolean) {
 type NewRole = (typeof newRoles)[number]
 const newRoles = newTeamMemberSchema.shape.role.options
 
+const RoleField = () => (
+  <NativeSelectField label="Role" name="role" defaultValue="can_review">
+    {newRoles.map((role) => (
+      <option key={role} value={role}>
+        {jobRoles[role]}
+      </option>
+    ))}
+  </NativeSelectField>
+)
+
+const newInvitationSchema = inviteSchema.extend({
+  role: newTeamMemberSchema.shape.role,
+})
+
+/** Better Auth's codes, with what to do about them here. */
+const inviteErrors = {
+  USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION:
+    'This person is already in your company. Choose them from the list, or change their role below.',
+  USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION:
+    'This person already has an invitation. Add them to this job when they have joined, or revoke it in Settings, Team first.',
+}
+
+function InvitePerson({
+  onInvite,
+}: {
+  onInvite: (email: string, role: NewRole) => Promise<void>
+}) {
+  const ref = useRef<HTMLFormElement>(null)
+  const { form, errors, formError, pending } = useForm(
+    newInvitationSchema,
+    async ({ email, role }) => {
+      await onInvite(email, role)
+      ref.current?.reset()
+    },
+  )
+  return (
+    <>
+      <form
+        {...form}
+        ref={ref}
+        className="grid w-full items-start gap-3 sm:grid-cols-[9rem_1fr]"
+      >
+        <div className="sm:col-span-full">
+          <Field
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="off"
+            error={errors.email}
+          />
+        </div>
+        <RoleField />
+        <SubmitButton
+          pending={pending}
+          className="justify-self-start sm:mt-6.25"
+        >
+          Send invitation
+        </SubmitButton>
+      </form>
+      <FormError>{formError}</FormError>
+    </>
+  )
+}
+
 function AddPerson({
   others,
   onAdd,
@@ -363,7 +521,7 @@ function AddPerson({
     <form
       {...form}
       ref={ref}
-      className="grid items-start gap-3 sm:grid-cols-[1fr_9rem_auto]"
+      className="grid w-full items-start gap-3 sm:grid-cols-[1fr_9rem_auto]"
     >
       <NativeSelectField label="Person" name="userId" error={errors.userId}>
         <option value="">Choose a person</option>
@@ -373,13 +531,7 @@ function AddPerson({
           </option>
         ))}
       </NativeSelectField>
-      <NativeSelectField label="Role" name="role" defaultValue="can_review">
-        {newRoles.map((role) => (
-          <option key={role} value={role}>
-            {jobRoles[role]}
-          </option>
-        ))}
-      </NativeSelectField>
+      <RoleField />
       <SubmitButton pending={pending} className="justify-self-start sm:mt-6.25">
         Add
       </SubmitButton>
