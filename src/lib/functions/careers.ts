@@ -7,6 +7,7 @@ import {
 import { z } from 'zod'
 import { noAddress } from '#/lib/address.ts'
 import {
+  CAPTCHA_FIELD,
   TRAP_FIELD,
   answersSchema,
   applicationSchema,
@@ -21,6 +22,7 @@ import {
   sendJobLink,
 } from '#/server/applications.ts'
 import { getAuth } from '#/server/auth.ts'
+import { makeChallenge, passesCaptcha } from '#/server/captcha.ts'
 import { careersUrl } from '#/server/careers-url.ts'
 import { requestIp } from '#/server/client-ip.ts'
 import {
@@ -118,6 +120,8 @@ async function publicJob({
     questions: await listPublicQuestions(job.id),
     // Sent back with the form, see MIN_FILL_MS.
     openedAt: Date.now(),
+    /** Whether the forms need a solution, see lib/captcha.ts. */
+    captcha: getEnv().CAPTCHA_DRIVER !== 'none',
     canEmailLink:
       job.status === 'open' && shown.acceptingApplications && deliversEmail(),
   }
@@ -171,7 +175,7 @@ export const getEmbeddedJob = createServerFn()
   })
 
 // People need longer than this to apply. Bots do not.
-// shortcut: a bot can send an old timestamp. Use a captcha if that happens.
+// shortcut: a bot can send an old timestamp. CAPTCHA_DRIVER stops those.
 const MIN_FILL_MS = 3000
 
 type VisitorForm = Record<string, FormDataEntryValue>
@@ -205,8 +209,18 @@ async function findJobOfForm(data: VisitorForm, what: 'application' | 'email') {
     setResponseStatus(400)
     throw new Error('That was very fast. Wait a moment, then send it again.')
   }
+  if (!(await passesCaptcha(data[CAPTCHA_FIELD]))) {
+    setResponseStatus(400)
+    throw new Error('The spam check did not work. Please send it again.')
+  }
   return found
 }
+
+/** A new challenge for each time a form is sent. Undefined when the check is
+ * off. A POST, so that nothing on the way keeps the answer. */
+export const getChallenge = createServerFn({ method: 'POST' }).handler(() =>
+  makeChallenge(),
+)
 
 export const submitApplication = createServerFn({ method: 'POST' })
   .validator(readForm)

@@ -5,17 +5,19 @@ import type { Tx } from '#/server/db/client.ts'
 import { applicationAttempt } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
-// `application_attempt.ip` holds three kinds of keys: the bare IP address of an
-// application, and these two for "Email me this link", which no IP address
-// starts with.
+// `application_attempt.ip` holds four kinds of keys: the bare IP address of an
+// application, two for "Email me this link", and one for a used solution of the
+// spam check. No IP address starts with one of these.
 const LINK_FROM = 'link-from:'
 const LINK_TO = 'link-to:'
+const SOLUTION = 'solution:'
 
 const MAX_PER_IP = 5
 const MAX_PER_EMAIL = 3
 
 /** Deletes what no longer counts: after an hour for `LINK_TO`, and after ten
- * minutes for IP addresses. */
+ * minutes for the others. So no challenge may be valid for longer than that:
+ * its solution could be used again. */
 const forgetOld = (tx: Tx) =>
   tx
     .delete(applicationAttempt)
@@ -73,5 +75,19 @@ export function refuseJobLink(
     if (await isUsedUp(tx, to, MAX_PER_EMAIL)) return 'email'
     await tx.insert(applicationAttempt).values([{ ip: from }, { ip: to }])
     return undefined
+  })
+}
+
+/**
+ * Remembers that the solution of a challenge was used, by the challenge's
+ * signature. False when it already was.
+ */
+export function claimSolution(signature: string): Promise<boolean> {
+  const key = SOLUTION + signature
+  return getDb().transaction(async (tx) => {
+    await forgetOld(tx)
+    if (await isUsedUp(tx, key, 1)) return false
+    await tx.insert(applicationAttempt).values({ ip: key })
+    return true
   })
 }

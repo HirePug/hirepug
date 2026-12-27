@@ -1,3 +1,4 @@
+import { useRouter } from '@tanstack/react-router'
 import {
   Field,
   FormError,
@@ -13,6 +14,7 @@ import {
   resumeTypes,
 } from '#/lib/application.ts'
 import type { FormSettings, Question } from '#/lib/application.ts'
+import { addSolution } from '#/lib/captcha.ts'
 import { submitApplication } from '#/lib/functions/careers.ts'
 import type { JobStatus } from '#/lib/jobs.ts'
 
@@ -38,6 +40,7 @@ export function ApplicationForm({
   questions,
   organization,
   openedAt,
+  captcha,
   source,
   onApplied,
 }: {
@@ -45,17 +48,22 @@ export function ApplicationForm({
   questions: Question[]
   organization: { name: string; privacyPolicyUrl: string | null }
   openedAt: number
+  captcha: boolean
   source: 'careers_page' | 'embed'
   onApplied: () => Promise<void>
 }) {
+  const router = useRouter()
   const { form, errors, formError, pending } = useForm(
     applicationSchema(job).and(answersSchema(questions)),
     async (_, raw) => {
+      const { pathname } = router.latestLocation
       raw.set('jobId', job.id)
       raw.set('openedAt', String(openedAt))
       raw.set('source', source)
+      if (captcha) await addSolution(raw)
       await submitApplication({ data: raw })
-      await onApplied()
+      // Not when the visitor has gone on to another page.
+      if (router.latestLocation.pathname === pathname) await onApplied()
     },
   )
   const open = job.status === 'open'
