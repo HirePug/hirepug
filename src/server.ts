@@ -58,6 +58,17 @@ export default createServerEntry({
         headers.set('Cache-Control', 'private, no-store')
       }
     }
+    // Where these lead depends on who is signed in. Kept ones send Back in
+    // circles between the dashboard and Sign in.
+    if (
+      response.status >= 300 &&
+      response.status < 400 &&
+      !headers.has('Cache-Control') &&
+      !/^\/(jobs|embed)\//.test(url.pathname) &&
+      !isCareersHost(url)
+    ) {
+      headers.set('Cache-Control', 'private, no-store')
+    }
     // Other websites may show the widget, but nothing else.
     if (url.pathname.startsWith('/embed/') && !isCareersHost(url)) {
       policy.push('frame-ancestors *')

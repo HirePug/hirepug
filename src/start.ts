@@ -27,4 +27,10 @@ const refuseOtherSites = createCsrfMiddleware({
 export const startInstance = createStart(() => ({
   requestMiddleware: [refuseOtherSites],
   functionMiddleware: [hideDatabaseErrors],
+  serverFns: {
+    // Otherwise the browser keeps the answers, and Back shows those of another
+    // person or organization. Not with a header on the answer: after that,
+    // Chrome does not restore the page from memory, and typed text is lost.
+    fetch: (url, init) => fetch(url, { ...init, cache: 'no-store' }),
+  },
 }))

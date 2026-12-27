@@ -3,6 +3,12 @@ import {
   addCandidate,
   createDraft,
   expect,
+  expectNoAnswersKept,
+  newVisitor,
+  password,
+  publishJob,
+  queryDatabase,
+  signIn,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -97,4 +103,78 @@ test('the dashboard loads fresh after a page that browsers may keep', async ({
   await page.getByRole('link', { name: 'Back to sign in' }).click()
   expect((await loaded).headers()['cache-control']).toBe('private, no-store')
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
+
+test('someone who signs in next sees their own candidates after Back', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const visitor = await newVisitor(browser, baseURL)
+  const next = await signUpWithCompany(visitor, 'Nadia Next', 'Back Next')
+  await openCandidate(page, 'Back Before')
+  await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+  await expect(page.getByRole('row', { name })).toBeVisible()
+  await expectNoAnswersKept(page)
+  await signOut(page)
+  await signIn(page, next)
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await page.evaluate(() => localStorage.removeItem('seen'))
+  // Past the page to sign in.
+  await page.goBack()
+  await page.goBack()
+  await expect(page).toHaveURL(/\/dashboard\/candidates/)
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByRole('complementary')).toContainText('Back Next')
+  expect(await seen(page)).toBeNull()
+})
+
+test('Back does not run in circles between the dashboard and Sign in', async ({
+  page,
+}) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Back Circles')
+  await signOut(page)
+  const heading = (title: string) => page.getByRole('heading', { name: title })
+  const signInHere = async () => {
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(heading('Reports')).toBeVisible()
+  }
+  await page.goto('/dashboard/reports')
+  await expect(heading('Sign in')).toBeVisible()
+  const signInAddress = page.url()
+  await signInHere()
+  // Sent on to Reports.
+  await page.goto(signInAddress)
+  await expect(heading('Reports')).toBeVisible()
+  await signOut(page)
+  await page.goBack()
+  await expect(page).toHaveURL(signInAddress)
+  await expect(heading('Sign in')).toBeVisible()
+  await signInHere()
+})
+
+test('Go to Jobs on a page that was not found loads the dashboard fresh', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Back Missing')
+  await publishJob(page, 'Vanisher')
+  await page.goto('/jobs/back-missing', { waitUntil: 'networkidle' })
+  await queryDatabase('open', 'delete from job where title = $1', ['Vanisher'])
+  await page
+    .getByRole('link', { name: /Vanisher/ })
+    .last()
+    .click()
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  const loaded = page.waitForResponse(
+    (response) =>
+      response.request().isNavigationRequest() &&
+      new URL(response.url()).pathname === '/dashboard/jobs',
+  )
+  await page.getByRole('link', { name: 'Go to Jobs' }).click()
+  expect((await loaded).headers()['cache-control']).toBe('private, no-store')
+  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
 })

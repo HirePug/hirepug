@@ -5,7 +5,9 @@ import {
   addTeammate,
   createDraft,
   expect,
+  expectNoAnswersKept,
   invite,
+  publishJob,
   queryDatabase,
   signUpWithCompany,
   test,
@@ -659,6 +661,24 @@ test('the exports in the settings dialogs are refused above the dialog', async (
 
 test.describe('with billing on', () => {
   test.use({ baseURL: 'http://localhost:3105' })
+
+  test('Back after a switch counts the jobs of the current organization', async ({
+    page,
+  }) => {
+    await ownTwo(page, 'Count One', 'Count Two')
+    await publishJob(page, 'Counter')
+    await switchTo(page, 'Count Two')
+    await page.goto('/settings/billing', { waitUntil: 'networkidle' })
+    const count = page.getByText(/^\d+ of \d+$/)
+    await expect(count).toHaveText(/^0 of/)
+    await expectNoAnswersKept(page)
+    await switchTo(page, 'Count One')
+    await page.goBack()
+    await expect(switcher(page)).toContainText('Count One')
+    // The page asks again after it has opened.
+    await page.waitForLoadState('networkidle')
+    await expect(count).toHaveText(/^1 of/)
+  })
 
   test('a plan is not chosen for the other organization', async ({ page }) => {
     const other = await ownTwo(page, 'Plan One', 'Plan Two')
