@@ -35,7 +35,8 @@ const noWiderThanWindow = async (page: Page) =>
 test('the account menu says when signing out did not work', async ({
   page,
 }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Not Yet Out')
+  // A long name, which has to be cut off on a phone.
+  await signUpWithCompany(page, 'Christopher Montgomery', 'Not Yet Out')
   await page.clock.install()
   await open(page, '/dashboard/jobs')
   const address = page.url()
@@ -63,6 +64,11 @@ test('the account menu says when signing out did not work', async ({
     })
     .toBe(true)
   // The message leaves the menu free, to try again.
+  const button = (await accountMenu(page).boundingBox())!
+  // It slides in from the top.
+  await expect
+    .poll(async () => (await toasts(page).boundingBox())!.y)
+    .toBeGreaterThanOrEqual(button.y + button.height)
   await accountMenu(page).click()
   await page.keyboard.press('Escape')
   // The menu gives the focus back first. This shortcut goes to the messages.

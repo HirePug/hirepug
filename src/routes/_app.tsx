@@ -135,7 +135,7 @@ function AppLayout() {
                 organizations={viewer.organizations}
               />
             </div>
-            <div className="ml-auto md:hidden">
+            <div className="min-w-0 flex-1 md:hidden">
               <AccountMenu name={viewer.user.name} email={viewer.user.email} />
             </div>
           </div>
@@ -322,7 +322,7 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60"
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60 max-md:ml-auto max-md:w-fit max-md:max-w-full"
           // Starts with the visible name, so voice control finds it.
           aria-label={`${name}, account menu`}
         >
