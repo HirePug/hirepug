@@ -359,7 +359,9 @@ test('a refused order goes back to the saved one', async ({ page }) => {
   await openStages(page, `/dashboard/jobs/${jobId}/stages`)
   await addStages(jobId, ['Test task'])
   await drag(page, 'Screening', 'Offer', 10)
-  await expect(note(page)).toContainText('Reload')
+  await expect(note(page)).toContainText(
+    'The list has changed meanwhile, so its order was not saved.',
+  )
   await expect(button(page, 'Undo')).toHaveCount(0)
   await expectStages(page, [...five.slice(0, 4), 'Test task', 'Hired'])
 })
