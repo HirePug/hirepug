@@ -1,15 +1,15 @@
 import { Link, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
 import { NextIcon, VideoIcon } from '#/components/icons.tsx'
 import { isLink } from '#/components/page.tsx'
 import { stageMenuId } from '#/components/stage-change.tsx'
 import type {
   BoardCard,
   Stage,
-  StageChange,
+  StageChanges,
   Target,
 } from '#/components/stage-change.tsx'
+import { StageDot } from '#/components/stage-dot.tsx'
 import { formatDate, formatLocal, viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -20,7 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import { appliedAgo, stageColors, stageHint } from '#/lib/pipeline.ts'
+import { appliedAgo, stageHint } from '#/lib/pipeline.ts'
 import { dayIn, describeDay } from '#/lib/schedule.ts'
 
 // More cards at once make the page slow.
@@ -31,8 +31,7 @@ export function PipelineBoard({
   cards,
   canEdit,
   canMove,
-  onChange,
-  focusMenu,
+  changes: { change, focusNext, focusMenu },
 }: {
   stages: Stage[]
   /** In the order to show them. */
@@ -41,17 +40,14 @@ export function PipelineBoard({
   canEdit: boolean
   /** Whether they may move and reject people. */
   canMove: boolean
-  onChange: (change: StageChange) => void
-  focusMenu: (menu: HTMLElement) => void
+  changes: StageChanges
 }) {
-  const [dragged, setDragged] = useState<BoardCard>()
-  // The card moved with the menu. It keeps the focus in its new column.
-  const focused = useRef<string>(undefined)
-  const colors = stageColors(stages)
-  const targets = stages.map((stage, index) => ({
-    ...stage,
-    color: colors[index]!,
-  }))
+  const [picked, setDragged] = useState<BoardCard>()
+  // The browser does not say that a drag ended when its card has gone.
+  const dragged = cards.find(
+    (card) => card.id === picked?.id && card.stageId === picked.stageId,
+  )
+  const targets = stages.map((stage, position) => ({ ...stage, position }))
 
   // Down each column, one after the other.
   const steps = stages.flatMap((stage) =>
@@ -59,7 +55,11 @@ export function PipelineBoard({
   )
 
   return (
-    <div className="-mx-1 overflow-x-auto px-1 pb-1">
+    <div
+      // For the note, which lets a dragged card through to the columns.
+      data-dragging={dragged ? '' : undefined}
+      className="peer -mx-1 overflow-x-auto px-1 pb-1"
+    >
       <div
         className="grid min-h-[420px] gap-3"
         style={{
@@ -76,7 +76,10 @@ export function PipelineBoard({
             cards={cards.filter((card) => card.stageId === stage.id)}
             onDrop={
               dragged && dragged.stageId !== stage.id
-                ? () => onChange({ card: dragged, to: stage })
+                ? () => {
+                    setDragged(undefined)
+                    change({ card: dragged, to: stage })
+                  }
                 : undefined
             }
           >
@@ -88,12 +91,12 @@ export function PipelineBoard({
                 canMove={canMove}
                 targets={targets.filter((other) => other.id !== stage.id)}
                 next={targets[index + 1]?.id}
-                focused={focused}
+                focusNext={focusNext}
                 focusMenu={focusMenu}
                 onDrag={setDragged}
                 onChange={(to) => {
-                  focused.current = card.id
-                  onChange({ card, to })
+                  focusNext.current = card.id
+                  change({ card, to })
                 }}
               />
             )}
@@ -101,16 +104,6 @@ export function PipelineBoard({
         ))}
       </div>
     </div>
-  )
-}
-
-function Dot({ color }: { color: string }) {
-  return (
-    <span
-      aria-hidden
-      className="size-2.5 shrink-0 rounded-full"
-      style={{ background: color }}
-    />
   )
 }
 
@@ -123,7 +116,7 @@ function Column({
   onDrop,
   children,
 }: {
-  stage: Stage & { color: string }
+  stage: Stage & { position: number }
   cards: BoardCard[]
   canEdit: boolean
   canMove: boolean
@@ -158,7 +151,7 @@ function Column({
       }}
     >
       <div className="flex h-12 items-center gap-2 px-2">
-        <Dot color={stage.color} />
+        <StageDot kind={stage.kind} position={stage.position} />
         <h2
           id={headingId}
           title={stage.name}
@@ -215,7 +208,7 @@ function CardItem({
   canMove,
   targets,
   next,
-  focused,
+  focusNext,
   focusMenu,
   onDrag,
   onChange,
@@ -224,20 +217,23 @@ function CardItem({
   /** Everyone on the board, to step through on the application's page. */
   steps: string[]
   canMove: boolean
-  targets: (Stage & { color: string })[]
+  targets: (Stage & { position: number })[]
   /** The stage after this card's one. */
   next?: string
-  focused: RefObject<string | undefined>
-  focusMenu: (menu: HTMLElement) => void
+  focusNext: StageChanges['focusNext']
+  focusMenu: StageChanges['focusMenu']
   onDrag: (card: BoardCard | undefined) => void
   onChange: (to: Target) => void
 }) {
   const menu = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (focused.current !== card.id) return
-    focused.current = undefined
-    if (menu.current) focusMenu(menu.current)
-  }, [card.id, focused])
+    if (focusNext.current !== card.id) return
+    focusNext.current = undefined
+    // Someone can have gone on to another control.
+    if (menu.current && document.activeElement === document.body) {
+      focusMenu(menu.current)
+    }
+  }, [card.id, focusNext])
 
   return (
     <li
@@ -309,7 +305,7 @@ function CardItem({
                 className={`gap-2.5 focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
                 onSelect={() => onChange(stage)}
               >
-                <Dot color={stage.color} />
+                <StageDot kind={stage.kind} position={stage.position} />
                 <span className="min-w-0 flex-1 wrap-anywhere">
                   {stage.name}
                 </span>

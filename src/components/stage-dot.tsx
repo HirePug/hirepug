@@ -1,21 +1,20 @@
-import type { stageKinds } from '#/lib/jobs.ts'
+import type { StageKind } from '#/lib/jobs.ts'
+import { stageColor } from '#/lib/pipeline.ts'
 
-/** The dot before a stage's name. The stages in between share a kind, so
- * the first of them is light blue and the others tan. */
+/** The dot before a stage's name. */
 export function StageDot({
   kind,
   position,
 }: {
-  kind: (typeof stageKinds)[number]
+  kind: StageKind
+  /** The place in the job's list, where Applied is 0. */
   position: number
 }) {
-  const color = {
-    applied: 'bg-primary',
-    in_progress: position <= 1 ? 'bg-[#5694D6]' : 'bg-tan',
-    offer: 'bg-foreground',
-    hired: 'bg-success',
-  }[kind]
   return (
-    <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${color}`} />
+    <span
+      aria-hidden
+      className="size-2.5 shrink-0 rounded-full"
+      style={{ background: stageColor(kind, position) }}
+    />
   )
 }

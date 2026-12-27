@@ -59,7 +59,10 @@ export function useStageChanges(
   const [last, setLast] = useState<Last>()
   // The applications with a change on its way, the latest one at the end.
   const [saving, setSaving] = useState<string[]>([])
-  const undoFailed = useRef(false)
+  // On the board, the card that gets the focus when it comes into a column.
+  const focusNext = useRef<string>(undefined)
+  // The card whose Undo gets the focus once it can be clicked.
+  const undoNext = useRef<string>(undefined)
 
   const update = (jobId: string, change: (cards: BoardCard[]) => BoardCard[]) =>
     queryClient.setQueryData(
@@ -133,9 +136,18 @@ export function useStageChanges(
       if (done.undoes) return
       const from = stages.find((stage) => stage.id === done.card.stageId)
       setLast(from && { ...done, from })
-      undoFailed.current = false
+      // The card has not come into a column: it was rejected, or it is one of
+      // those after "Show more".
+      const gone = focusNext.current === done.card.id
+      undoNext.current = gone ? done.card.id : undefined
+      if (gone) focusNext.current = undefined
     },
     onError: (error, { card, to, undoes }, rejected) => {
+      undoNext.current = undefined
+      // It loses the focus when it goes back to its column.
+      if (document.activeElement?.id === stageMenuId(card.id)) {
+        focusNext.current = card.id
+      }
       if (rejected) {
         update(card.jobId, (cards) => [
           ...cards.filter((c) => c.id !== card.id),
@@ -148,7 +160,8 @@ export function useStageChanges(
       // To try again. A newer change still on its way replaces it.
       if (undoes && !isFinalRefusal(message)) {
         setLast(undoes)
-        undoFailed.current = true
+        undoNext.current = card.id
+        focusNext.current = undefined
       }
       toast.error(message)
     },
@@ -168,6 +181,7 @@ export function useStageChanges(
   function undo() {
     if (!last) return
     clear()
+    focusNext.current = last.card.id
     if (last.to === 'reject') {
       change({ card: last.card, to: 'restore', undoes: last })
     } else if (last.to !== 'restore') {
@@ -203,16 +217,21 @@ export function useStageChanges(
     }
   }
 
-  // An Undo that fails comes back as a new button, without the focus.
+  // Undo is a new button, without the focus.
   useEffect(() => {
-    if (saving.length > 0 || !undoFailed.current) return
-    undoFailed.current = false
-    if (undoButton?.current && document.activeElement === document.body) {
+    const id = undoNext.current
+    if (saving.length > 0 || !id) return
+    undoNext.current = undefined
+    if (
+      undoButton?.current &&
+      // An Undo that fails can come before the card leaves its column again.
+      document.activeElement?.matches(`body, #${stageMenuId(id)}`)
+    ) {
       focusMenu(undoButton.current)
     }
   }, [saving, undoButton])
 
-  return { last, saving, change, undo, clear, focusMenu }
+  return { last, saving, change, undo, clear, focusNext, focusMenu }
 }
 
 /** What changed last, with an Undo button. */
@@ -226,7 +245,7 @@ function ChangeNote({
   if (!last) return null
   return (
     <div className="flex min-h-12 items-center gap-2 rounded-3xl bg-tint py-0.5 pr-1 pl-[18px]">
-      <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+      <span className="min-w-0 py-1.5 font-semibold [overflow-wrap:anywhere]">
         {last.card.fullName}
         {typeof last.to === 'object'
           ? ` moved to ${last.to.name}`
@@ -280,7 +299,7 @@ export function FloatingChangeNote({
       ref={note}
       role="status"
       data-table-note
-      className="sticky bottom-3 z-20 max-w-full self-start rounded-3xl shadow-[0_8px_24px_rgb(20_50_90/0.18)] empty:-mt-6"
+      className="sticky bottom-3 z-20 max-w-full self-start rounded-3xl shadow-[0_8px_24px_rgb(20_50_90/0.18)] peer-data-dragging:pointer-events-none empty:-mt-6"
     >
       <ChangeNote changes={changes} button={button} />
     </div>

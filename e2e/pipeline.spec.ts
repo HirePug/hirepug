@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
@@ -299,6 +299,309 @@ test('an Undo that fails on the board keeps the focus', async ({ page }) => {
       'Ann One',
     )
     await page.waitForLoadState('networkidle')
+  }
+})
+
+test('the board keeps the focus after a rejection and an Undo', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Found Focus')
+  const people = Array.from(
+    { length: 55 },
+    (_, index) => `Person ${10 + index}`,
+  )
+  const board = await createBoard(page, 'Baker', {
+    Applied: [...people.slice(0, 20).map((name) => `Early ${name}`), 'Ann One'],
+    Interview: people,
+  })
+  await page.waitForLoadState('networkidle')
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const note = page.getByRole('status').filter({ has: undo })
+  const problem = page.locator('[data-sonner-toast][data-type="error"]')
+  const order = page.getByLabel('Order')
+  const ann = page.getByRole('button', { name: 'Move Ann One' })
+  const item = (name: string) => page.getByRole('menuitem', { name })
+  const applied = column(page, 'Applied 21')
+  const scrolled = () => page.evaluate(() => window.scrollY)
+  const choose = async (to: string) => {
+    await ann.press('Enter')
+    await item(to).press('Enter')
+  }
+  const hold = async (then: 'abort' | 'continue') => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await held
+      await route[then]()
+    })
+    return async () => {
+      release()
+      await page.waitForLoadState('networkidle')
+      await page.unroute('**/_serverFn/**')
+    }
+  }
+
+  for (const to of ['Reject', 'Screening', 'Hired']) {
+    // With the keyboard.
+    await choose(to)
+    await expect(undo).toBeEnabled()
+    await expect(to === 'Reject' ? undo : ann).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    await expect(to === 'Reject' ? undo : ann).toBeFocused()
+    await undo.press('Enter')
+    await expect(applied).toContainText('Ann One')
+    await expect(ann).toBeFocused()
+    await expect(ann).toBeInViewport({ ratio: 0.95 })
+    await page.waitForLoadState('networkidle')
+    await expect(ann).toBeFocused()
+
+    // With the mouse, the page stays where it is.
+    await ann.click()
+    await item(to).click()
+    await expect(undo).toBeEnabled()
+    await page.waitForLoadState('networkidle')
+    if (to === 'Reject') await expect(undo).toBeFocused()
+    // The banner is at the top.
+    if (to === 'Hired') await page.evaluate(() => window.scrollTo(0, 0))
+    const before = await scrolled()
+    // Not click(), which can scroll first.
+    const { x, y } = (await undo.boundingBox())!
+    await page.mouse.click(x + 20, y + 20)
+    await expect(ann).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    expect(await scrolled()).toBe(before)
+
+    // Someone who has gone on is left alone.
+    let release = await hold('continue')
+    await choose(to)
+    await expect(applied).toHaveCount(0)
+    await order.focus()
+    await release()
+    await expect(undo).toBeEnabled()
+    await expect(order).toBeFocused()
+    release = await hold('continue')
+    await undo.press('Enter')
+    await expect(undo).toHaveCount(0)
+    await order.focus()
+    await release()
+    await expect(applied).toContainText('Ann One')
+    await expect(order).toBeFocused()
+  }
+
+  // What fails puts the card back, also when it has a note already.
+  await choose('Screening')
+  await expect(undo).toBeEnabled()
+  await page.waitForLoadState('networkidle')
+  for (const to of ['Reject', 'Offer']) {
+    const release = await hold('abort')
+    await choose(to)
+    await expect(column(page, 'Screening 0')).toBeVisible()
+    await release()
+    await expect(problem.first()).toBeVisible()
+    await expect(column(page, 'Screening 1')).toContainText('Ann One')
+    await expect(ann).toBeFocused()
+  }
+
+  // The newest are on top here, so Ann comes after "Show more".
+  await page.goto(`${board}?order=newest`)
+  await page.waitForLoadState('networkidle')
+  await queryDatabase(
+    'open',
+    `update application set applied_at = now() - interval '20 days'
+     where job_id = $1 and candidate_id in
+       (select id from candidate where full_name = 'Ann One')`,
+    [board.split('/')[3]!],
+  )
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await choose('Interview')
+  await expect(note).toContainText('Ann One moved to Interview')
+  await expect(ann).toHaveCount(0)
+  await expect(undo).toBeFocused()
+})
+
+test('a card dropped on the note goes to the column behind it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Drop Through')
+  const people = Array.from(
+    { length: 20 },
+    (_, index) => `Person ${10 + index}`,
+  )
+  await createBoard(page, 'Baker', {
+    Applied: people,
+    Offer: ['Ann One', 'Ben Two', 'Cas Three'],
+  })
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.waitForLoadState('networkidle')
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const note = page.getByRole('status').filter({ has: undo })
+  await page.getByRole('button', { name: 'Move Ann One' }).click()
+  await page.getByRole('menuitem', { name: 'Hired' }).click()
+  await undo.click()
+  await expect(column(page, 'Offer 3')).toContainText('Ann One')
+  await page.getByRole('button', { name: 'Move Cas Three' }).click()
+  await page.getByRole('menuitem', { name: 'Interview' }).click()
+  await expect(note).toContainText('Cas Three moved to Interview')
+  await expect(undo).toBeEnabled()
+
+  const applied = column(page, 'Applied')
+  /** Holds a card over the note, where that covers Applied. */
+  const holdOverNote = async (name: string) => {
+    const start = (await card(page, name).boundingBox())!
+    const place = (await note.boundingBox())!
+    const { x, width } = (await applied.boundingBox())!
+    expect(place.x).toBeLessThan(x + width)
+    await page.mouse.move(start.x + 20, start.y + start.height - 8)
+    await page.mouse.down()
+    await page.mouse.move(start.x + 40, start.y + start.height, { steps: 5 })
+    await page.mouse.move(x + 40, place.y + 24, { steps: 10 })
+    // Playwright says that the card is over something only from its second move.
+    await page.mouse.move(x + 41, place.y + 24)
+    await expect(applied).toHaveClass(/ring-2/)
+    expect(await note.boundingBox()).toEqual(place)
+  }
+  await holdOverNote('Ann One')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(applied).not.toHaveClass(/ring-2/)
+  await expect(note).toContainText('Cas Three moved to Interview')
+  await undo.click()
+  await expect(column(page, 'Offer 3')).toContainText('Cas Three')
+
+  await page.getByRole('button', { name: 'Move Cas Three' }).click()
+  await page.getByRole('menuitem', { name: 'Interview' }).click()
+  await expect(undo).toBeEnabled()
+  await holdOverNote('Ann One')
+  await page.mouse.up()
+  await expect(column(page, 'Applied 21')).toContainText('Ann One')
+  await expect(note).toContainText('Ann One moved to Applied')
+  await undo.click()
+  await expect(column(page, 'Offer 2')).toContainText('Ann One')
+})
+
+test("a stage's dot has the same colour on every screen", async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Same Dots')
+  // May look at everything, but not move people.
+  const mate = await addTeammate(page, browser, 'Mia Mate')
+  const people = {
+    'Ann One': 'Call',
+    'Ben Two': 'Task',
+    'Cas Three': 'Portfolio',
+    'Dee Four': 'Screening',
+  }
+  const board = await createBoard(page, 'Baker', {
+    Applied: Object.keys(people),
+  })
+  const jobId = board.split('/')[3]!
+  const colors: Record<string, string> = {
+    Applied: 'rgb(29, 91, 208)',
+    Screening: 'rgb(86, 148, 214)',
+    Offer: 'rgb(47, 23, 14)',
+    Call: 'rgb(128, 100, 162)',
+    Task: 'rgb(46, 135, 148)',
+    Portfolio: 'rgb(180, 71, 95)',
+    Hired: 'rgb(44, 122, 83)',
+  }
+  /** Checks the colour of each dot, and that there is one for each stage. */
+  const check = async (within: Locator, stages = Object.keys(colors)) => {
+    const dots = () =>
+      within
+        .locator('span[aria-hidden].rounded-full.size-2\\.5')
+        .evaluateAll(
+          (all, names) =>
+            all.map((element) => [
+              names.find((name) =>
+                element.nextSibling?.textContent?.includes(name),
+              ),
+              getComputedStyle(element).backgroundColor,
+            ]),
+          Object.keys(colors),
+        )
+    await expect
+      .poll(async () => (await dots()).sort())
+      .toEqual(stages.map((name) => [name, colors[name]]).sort())
+  }
+
+  // Three stages after Offer, and one less before it.
+  await page.goto(`/dashboard/jobs/${jobId}/stages`)
+  await page.waitForLoadState('networkidle')
+  for (const name of ['Call', 'Task', 'Portfolio']) {
+    await page.getByRole('button', { name: 'Add stage' }).click()
+    await page.getByLabel('Name of the new stage').fill(name)
+    await page.getByRole('button', { name: 'Add stage' }).click()
+    await expect(page.getByText(`${name} added.`)).toBeVisible()
+  }
+  await page.getByRole('button', { name: 'Delete Interview' }).click()
+  await expect(page.getByText('Interview deleted.')).toBeVisible()
+  await check(page.getByRole('main'))
+  for (const [name, stage] of Object.entries(people)) {
+    await queryDatabase(
+      'open',
+      `update application set stage_id = stage.id from stage, candidate
+       where stage.job_id = $1 and stage.name = $3 and candidate.full_name = $2
+         and candidate.id = candidate_id and application.job_id = $1`,
+      [jobId, name, stage],
+    )
+  }
+  await setStatus(board, 'Ben Two', 'rejected')
+  await shareJobs('Same Dots')
+  await queryDatabase(
+    'open',
+    `update job_member set role = 'can_review'
+     where job_id = $1 and role <> 'lead'`,
+    [jobId],
+  )
+
+  const without = (stage: string) =>
+    Object.keys(colors).filter((name) => name !== stage)
+  const menu = page.getByRole('menu')
+  for (const viewer of [page, mate]) {
+    const main = viewer.getByRole('main')
+    await viewer.goto(board)
+    await check(main)
+    if (viewer === page) {
+      await viewer.waitForLoadState('networkidle')
+      await viewer.getByRole('button', { name: 'Move Ann One' }).click()
+      await check(menu, without('Call'))
+    }
+    for (const table of [`${board}?view=table`, '/dashboard/candidates']) {
+      await viewer.goto(table)
+      await check(
+        main,
+        table.startsWith(board)
+          ? ['Call', 'Portfolio', 'Screening']
+          : Object.values(people),
+      )
+      if (viewer === page) {
+        await viewer.waitForLoadState('networkidle')
+        await viewer.getByRole('button', { name: 'stage of Ann One' }).click()
+        await check(menu)
+      }
+    }
+    await viewer.goto(`${board}?view=table&tab=rejected`)
+    await check(main, ['Task'])
+
+    for (const [name, stage] of Object.entries(people)) {
+      await viewer.goto('/dashboard/candidates')
+      await viewer.getByRole('link', { name, exact: true }).click()
+      await expect(viewer.getByRole('heading', { name })).toBeVisible()
+      await check(main, [stage])
+      await main.getByRole('link', { name: 'Baker', exact: true }).click()
+      await expect(viewer).toHaveURL(/\/applications\//)
+      await check(main, [stage])
+      if (viewer === page && name === 'Ann One') {
+        await viewer.waitForLoadState('networkidle')
+        await viewer.getByLabel('Stage').click()
+        await check(viewer.getByRole('listbox'))
+      }
+    }
   }
 })
 

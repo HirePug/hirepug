@@ -1,24 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { appliedAgo, sortCards, stageColors, stageHint } from './pipeline.ts'
+import { appliedAgo, sortCards, stageColor, stageHint } from './pipeline.ts'
 
-describe('stageColors', () => {
-  it('gives the fixed stages their colour and the steps between their own', () => {
+describe('stageColor', () => {
+  it('gives the fixed stages their colour and the steps that of their place', () => {
+    expect(stageColor('applied', 0)).toBe('var(--primary)')
+    expect(stageColor('offer', 3)).toBe('var(--foreground)')
+    expect(stageColor('hired', 7)).toBe('var(--success)')
     expect(
-      stageColors([
-        { kind: 'applied' },
-        { kind: 'in_progress' },
-        { kind: 'in_progress' },
-        { kind: 'offer' },
-        { kind: 'in_progress' },
-        { kind: 'hired' },
-      ]),
+      [1, 2, 3, 4, 5, 6].map((place) => stageColor('in_progress', place)),
     ).toEqual([
-      '#1D5BD0',
       '#5694D6',
       '#C0814B',
-      '#2F170E',
       '#8064A2',
-      '#2C7A53',
+      '#2E8794',
+      '#B4475F',
+      '#5694D6',
     ])
   })
 })

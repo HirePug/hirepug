@@ -12,6 +12,7 @@ import {
   emailMessage,
   job,
   organization,
+  stage as stageTable,
   user,
 } from '#/server/db/schema.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
@@ -577,7 +578,18 @@ describe('stages', () => {
       .from(application)
       .where(eq(application.jobId, jobId))
     expect(moved?.stageId).toBe(interview)
-    expect(await names(jobId)).not.toContain('Screening')
+    expect(
+      await getDb()
+        .select({ name: stageTable.name, position: stageTable.position })
+        .from(stageTable)
+        .where(eq(stageTable.jobId, jobId))
+        .orderBy(stageTable.position),
+    ).toEqual([
+      { name: 'Applied', position: 0 },
+      { name: 'Interview', position: 1 },
+      { name: 'Offer', position: 2 },
+      { name: 'Hired', position: 3 },
+    ])
     // The timeline keeps the name of the deleted stage.
     expect(await getDb().select().from(activity)).toMatchObject([
       {

@@ -5,19 +5,15 @@ import type { StageKind } from '#/lib/jobs.ts'
 
 const STEP_COLORS = ['#5694D6', '#C0814B', '#8064A2', '#2E8794', '#B4475F']
 
-/** The dot colour of each stage, in the order given. */
-export function stageColors(stages: { kind: StageKind }[]): string[] {
-  let step = 0
-  return stages.map(({ kind }) =>
-    kind === 'applied'
-      ? '#1D5BD0'
-      : kind === 'hired'
-        ? '#2C7A53'
-        : kind === 'offer'
-          ? '#2F170E'
-          : STEP_COLORS[step++ % STEP_COLORS.length]!,
-  )
-}
+/** The dot colour of a stage. An in-between one gets its own from its place in
+ * the job's list, where Applied is 0. */
+export const stageColor = (kind: StageKind, position: number) =>
+  ({
+    applied: 'var(--primary)',
+    in_progress: STEP_COLORS.at((position - 1) % STEP_COLORS.length)!,
+    offer: 'var(--foreground)',
+    hired: 'var(--success)',
+  })[kind]
 
 /** What an empty column on the board says. Nothing for who cannot move people
  * there. */

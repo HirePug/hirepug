@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   gte,
   like,
   lte,
@@ -482,7 +483,12 @@ export function deleteStage(
   return getDb().transaction(async (tx) => {
     await lockJob(tx, viewer, jobId, 'manageJob')
     const stages = await tx
-      .select({ id: stage.id, name: stage.name, kind: stage.kind })
+      .select({
+        id: stage.id,
+        name: stage.name,
+        kind: stage.kind,
+        position: stage.position,
+      })
       .from(stage)
       .where(eq(stage.jobId, jobId))
     const target = stages.find((row) => row.id === stageId)
@@ -506,6 +512,11 @@ export function deleteStage(
       .limit(1)
     if (remaining) throw new Error('Choose where to move the applications.')
     await tx.delete(stage).where(eq(stage.id, stageId))
+    // Without a gap, a stage's position is its place in the list.
+    await tx
+      .update(stage)
+      .set({ position: sql`${stage.position} - 1` })
+      .where(and(eq(stage.jobId, jobId), gt(stage.position, target.position)))
   })
 }
 
