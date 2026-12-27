@@ -1,0 +1,569 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  addCandidate,
+  addTeammate,
+  createBoard,
+  createDraft,
+  expect,
+  newVisitor,
+  password,
+  publishDraft,
+  queryDatabase,
+  shareJobs,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const unreachable =
+  'HirePug could not be reached. Check your connection and try again.'
+const signedOut = 'You are signed out. Reload this page to sign in again.'
+const notManager = 'Only owners and admins can do this.'
+const lost = 'Page not found · HirePug'
+
+const button = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true })
+const toasts = (page: Page) => page.locator('[data-sonner-toast]')
+const offline = (page: Page, off = true) => page.context().setOffline(off)
+
+/** Opens a page once React is ready. */
+const open = (page: Page, path: string) =>
+  page.goto(path, { waitUntil: 'networkidle' })
+
+/** Comes back to a tab after more than the minute in which HirePug does not ask
+ * again who is signed in. Needs `page.clock`. */
+async function comeBack(page: Page) {
+  await page.clock.fastForward(61_000)
+  await page.bringToFront()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+}
+
+/** Signs out in another tab of the same browser. */
+async function signOutElsewhere(page: Page) {
+  const other = await page.context().newPage()
+  await open(other, '/dashboard')
+  await other
+    .getByRole('button', { name: /account menu$/ })
+    .last()
+    .click()
+  await other.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(button(other, 'Sign in')).toBeVisible()
+  await other.close()
+}
+
+async function fillSignIn(page: Page, email: string) {
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await button(page, 'Sign in').click()
+}
+
+const setRole = (company: string, role: string) =>
+  queryDatabase(
+    'open',
+    `update member set role = $2 from organization
+     where organization.id = organization_id and organization.name = $1`,
+    [company, role],
+  )
+
+test('without a connection, every message says so and nothing typed is lost', async ({
+  page,
+  browser,
+}) => {
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Cut Off')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url()
+
+  // A form, and a message at the top.
+  await open(page, job)
+  await page.getByLabel('Job title').fill('Chef')
+  await offline(page)
+  await button(page, 'Save changes').click()
+  await expect(page.getByText(unreachable).first()).toBeVisible()
+  await expect(page.getByLabel('Job title')).toHaveValue('Chef')
+  await expect(page.getByText('Failed to fetch')).toHaveCount(0)
+  await offline(page, false)
+  await open(page, '/dashboard/notifications')
+  await offline(page)
+  await page.getByRole('radio', { checked: false }).first().click()
+  await expect(toasts(page).getByText(unreachable)).toBeVisible()
+  await offline(page, false)
+
+  // The note of a list. What is typed stays beside it.
+  await open(page, '/settings/stages')
+  await button(page, 'Add stage').click()
+  await page.getByLabel('Name of the new stage').fill('Trial day')
+  await offline(page)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status').getByText(unreachable)).toBeVisible()
+  await expect(page.getByLabel('Name of the new stage')).toHaveValue(
+    'Trial day',
+  )
+  await offline(page, false)
+
+  const visitor = await newVisitor(browser, new URL(job).origin)
+  await open(visitor, '/sign-in')
+  await offline(visitor)
+  await fillSignIn(visitor, email)
+  await expect(visitor.getByRole('alert')).toHaveText(unreachable)
+  await expect(visitor.getByLabel('Email')).toHaveValue(email)
+  await offline(visitor, false)
+  await button(visitor, 'Sign in').click()
+  await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
+
+test('a failed Undo keeps its button, in every list', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Try Again')
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url().replace(/\/details.*/, '')
+  await queryDatabase(
+    'open',
+    `insert into job_question (organization_id, job_id, label, type, required, position)
+     select organization_id, id, label, 'short_text', false, position
+     from job, (values ('First?', 0), ('Second?', 1)) as q (label, position)
+     where title = 'Cook' and organization_id =
+       (select id from organization where name = $1)`,
+    ['Try Again'],
+  )
+  const main = page.getByRole('main')
+  const undo = button(page, 'Undo')
+
+  /** Undoes a change without a connection, and again with one. */
+  async function tryTwice(changed: Locator, before: Locator) {
+    await expect(changed).toBeVisible()
+    await offline(page)
+    await undo.click()
+    await expect(page.getByRole('status').getByText(unreachable)).toBeVisible()
+    await expect(undo).toBeFocused()
+    await expect(undo).toHaveCount(1)
+    // A second time without a connection.
+    await page.keyboard.press('Enter')
+    await expect(undo).toBeFocused()
+    await expect(page.getByText(unreachable)).toHaveCount(1)
+    await offline(page, false)
+    await undo.click()
+    await expect(before).toBeVisible()
+    await expect(undo).toHaveCount(0)
+    await expect(page.getByText(unreachable)).toHaveCount(0)
+  }
+
+  for (const path of ['/settings/stages', `${job}/stages`]) {
+    await open(page, path)
+    await button(page, 'Rename Screening').click()
+    await page.getByLabel('Stage name').fill('First call')
+    await page.keyboard.press('Enter')
+    await tryTwice(
+      button(page, 'Rename First call'),
+      button(page, 'Rename Screening'),
+    )
+
+    // After a move, the focus is elsewhere when it works.
+    await button(page, 'Move Screening down').click()
+    await expect(undo).toBeVisible()
+    await tryTwice(
+      page.getByText('Screening moved down.'),
+      button(page, 'Move Screening up').and(page.locator(':disabled')),
+    )
+    await expect(button(page, 'Rename Screening')).toBeFocused()
+  }
+
+  // A newer change replaces the note, and its Undo is for that change.
+  await button(page, 'Move Screening down').click()
+  await expect(undo).toBeVisible()
+  await offline(page)
+  await undo.click()
+  await expect(page.getByText(unreachable)).toBeVisible()
+  await offline(page, false)
+  await button(page, 'Rename Interview').click()
+  await expect(page.getByText(unreachable)).toHaveCount(0)
+  await page.getByLabel('Stage name').fill('Talk')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Interview is now called Talk.')).toBeVisible()
+  await undo.click()
+  await expect(button(page, 'Rename Interview')).toBeVisible()
+  // Screening stays where it was moved to.
+  await expect(button(page, 'Move Screening up')).toBeEnabled()
+
+  await open(page, `${job}/form`)
+  await button(page, 'Move down: First?').click()
+  await tryTwice(
+    page.getByText('Question moved down.'),
+    button(page, 'Move up: First?').and(page.locator(':disabled')),
+  )
+
+  await open(page, '/settings/departments')
+  await button(page, 'Add department').click()
+  await page.getByLabel('Name of the new department').fill('Sales')
+  await page.keyboard.press('Enter')
+  await button(page, 'Delete Sales').click()
+  await tryTwice(page.getByText('Sales deleted.'), button(page, 'Rename Sales'))
+  await expect(button(page, 'Rename Sales')).toBeFocused()
+
+  await queryDatabase(
+    'open',
+    `insert into email_template (organization_id, kind, name, subject, body)
+     select id, 'custom', t.name, 'Hi', '<p>Hi</p>'
+     from organization, (values ('Later'), ('Never')) as t (name)
+     where organization.name = $1`,
+    ['Try Again'],
+  )
+  await open(page, '/settings/templates')
+  await button(page, 'Delete Later').click()
+  await tryTwice(
+    page.getByText('Later deleted'),
+    main.getByRole('link', { name: 'Later', exact: true }),
+  )
+  // Two quick clicks bring back one template.
+  await button(page, 'Delete Never').click()
+  await undo.dblclick()
+  const never = main.getByRole('link', { name: 'Never', exact: true })
+  await expect(never).toBeVisible()
+  await button(page, 'Delete Never').click()
+  await expect(undo).toBeVisible()
+  await offline(page)
+  await undo.click()
+  await expect(page.getByText(unreachable)).toBeVisible()
+  await offline(page, false)
+  await undo.dblclick()
+  await expect(never).toBeVisible()
+  await open(page, '/settings/templates')
+  await expect(never).toHaveCount(1)
+})
+
+test('a newer deletion keeps its note when the Undo before it fails', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Two Gone')
+  await queryDatabase(
+    'open',
+    `insert into email_template (organization_id, kind, name, subject, body)
+     select id, 'custom', t.name, 'Hi', '<p>Hi</p>'
+     from organization, (values ('Later'), ('Never')) as t (name)
+     where organization.name = $1`,
+    ['Two Gone'],
+  )
+  await open(page, '/settings/templates')
+  await button(page, 'Delete Later').click()
+  await expect(page.getByText('Later deleted')).toBeVisible()
+  let fail = () => {}
+  const held = new Promise<void>((resolve) => (fail = resolve))
+  await page.route(
+    '**/_serverFn/**',
+    async (route) => {
+      await held
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await button(page, 'Undo').click()
+  await button(page, 'Delete Never').click()
+  await expect(page.getByText('Never deleted')).toBeVisible()
+  const failed = page.waitForEvent('requestfailed')
+  fail()
+  await failed
+  await button(page, 'Undo').click()
+  await expect(button(page, 'Delete Never')).toBeVisible()
+  await expect(button(page, 'Delete Later')).toHaveCount(0)
+  await expect(page.getByText(unreachable)).toHaveCount(0)
+})
+
+test('signing out in another tab leads to signing in, and back', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Tab Closed')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  const table = `${board}?view=table&q=Ann`
+  const row = page.getByRole('row', { name: 'Ann One' })
+  await page.clock.install()
+  await open(page, table)
+  await expect(row).toBeVisible()
+  const address = page.url()
+
+  // Without a connection is not the same as signed out.
+  await page.route('**/_serverFn/**', (route) => route.abort())
+  const failed = page.waitForEvent('requestfailed')
+  await comeBack(page)
+  await failed
+  await expect(row).toBeVisible()
+  await page.unroute('**/_serverFn/**')
+  await offline(page)
+  await comeBack(page)
+  await expect(row).toBeVisible()
+  await offline(page, false)
+
+  await signOutElsewhere(page)
+  await comeBack(page)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await fillSignIn(page, email)
+  await expect(row).toBeVisible()
+  expect(page.url()).toBe(address)
+  await expect(page.getByRole('row', { name: 'Ben Two' })).toHaveCount(0)
+
+  // With unsaved changes, without a question about them.
+  await open(page, board.replace('applicants', 'details'))
+  // Browsers only ask after a click on the page.
+  await page.getByLabel('Job title').click()
+  await page.getByLabel('Job title').fill('Chef')
+  let asked = 0
+  page.on('dialog', (dialog) => {
+    asked++
+    void dialog.accept()
+  })
+  await signOutElsewhere(page)
+  await comeBack(page)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  expect(asked).toBe(0)
+
+  // Someone of another company signs in there.
+  const visitor = await newVisitor(browser, new URL(address).origin)
+  const stranger = await signUpWithCompany(visitor, 'Sam Else', 'Other Desk')
+  await fillSignIn(page, stranger)
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await expect(page.getByText('Other Desk')).toBeVisible()
+  await expect(page.getByText(/Tab Closed|Cook|Olga/)).toHaveCount(0)
+  await page.getByRole('link', { name: 'Go to Jobs' }).click()
+  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
+  await expect(page.getByText('Cook')).toHaveCount(0)
+  await open(page, '/dashboard/notifications')
+  await page.getByRole('radio', { checked: false }).first().click()
+  await expect(page.getByText('Changes saved')).toBeVisible()
+})
+
+test('someone who left their last company gets the page to create one', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Last One')
+  await page.clock.install()
+  await open(page, '/dashboard/jobs')
+  await queryDatabase(
+    'open',
+    `delete from member using organization
+     where organization.id = organization_id and name = $1`,
+    ['Last One'],
+  )
+  await comeBack(page)
+  await expect(page).toHaveURL(/\/create-organization$/)
+  await expect(page.getByLabel('Company name')).toBeVisible()
+})
+
+test('after losing access, the page and its tab say so', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Gone Now')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await publishDraft(page)
+  const title = mia.getByRole('heading', { name: 'Page not found' })
+  const text = mia.getByText(
+    'It may have been removed, or you may no longer have access to it.',
+  )
+
+  for (const { at, act } of [
+    { at: board, act: () => button(mia, 'Move Ann One to another stage') },
+    { at: 'application', act: () => button(mia, 'Mark withdrawn') },
+  ]) {
+    await shareJobs('Gone Now')
+    await mia.setViewportSize({ width: 1280, height: 720 })
+    await open(mia, board)
+    if (at === 'application') {
+      await mia.getByRole('link', { name: 'Ann One' }).click()
+      await expect(mia).toHaveTitle('Ann One, Cook · HirePug')
+    } else {
+      await expect(mia).toHaveTitle('Cook · HirePug')
+    }
+    await queryDatabase(
+      'open',
+      `delete from job_member using "user", organization
+       where "user".id = user_id and "user".name = 'Mia Mate'
+         and organization.id = organization_id and organization.name = $1`,
+      ['Gone Now'],
+    )
+    await act().click()
+    if (at === board) {
+      await mia.getByRole('menuitem', { name: /Interview/ }).click()
+    }
+    await expect(title).toBeVisible()
+    await expect(mia).toHaveTitle(lost)
+    await expect(text).toBeVisible()
+    await expect(mia.getByText('Check the address.')).toHaveCount(0)
+
+    const toast = toasts(mia).first()
+    await expect(toast).toBeVisible()
+    // Stays while the pointer is on it, also when it is where it ends up.
+    await toast.hover()
+    for (const width of [768, 1280, 1440]) {
+      await mia.setViewportSize({ width, height: 720 })
+      await expect
+        .poll(async () => {
+          const box = (await toast.boundingBox())!
+          const heading = (await title.boundingBox())!
+          return [box.y > 0, box.y + box.height <= heading.y]
+        })
+        .toEqual([true, true])
+    }
+    await mia.setViewportSize({ width: 375, height: 667 })
+    expect(await mia.evaluate(() => document.documentElement.scrollWidth)).toBe(
+      375,
+    )
+
+    await mia.getByRole('link', { name: 'Go to Jobs' }).click()
+    await expect(mia).toHaveTitle('Jobs · HirePug')
+    await mia.goBack()
+    await expect(title).toBeVisible()
+    await expect(mia).toHaveTitle(lost)
+    await mia.goForward()
+    await expect(mia).toHaveTitle('Jobs · HirePug')
+  }
+
+  const unknown = crypto.randomUUID()
+  for (const path of [
+    `jobs/${unknown}/applicants`,
+    `jobs/${unknown}`,
+    `applications/${unknown}`,
+    `candidates/${unknown}`,
+  ]) {
+    const answer = await mia.goto(`/dashboard/${path}`)
+    expect(await answer!.text()).toContain(`<title>${lost}</title>`)
+    await expect(text).toBeVisible()
+    await expect(mia).toHaveTitle(lost)
+  }
+  await mia.goto('/dashboard/nothing')
+  await expect(mia.getByText('Check the address.')).toBeVisible()
+  await expect(mia).toHaveTitle('HirePug')
+})
+
+test('an export that is refused says why', async ({ page }) => {
+  test.slow()
+  const email = await signUpWithCompany(page, 'Olga Owner', 'No Files')
+  await createDraft(page, 'Cook', 'Work')
+  await addCandidate(page, 'Ann One')
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(page.getByText('Personal data')).toBeVisible()
+  const candidate = page.url()
+
+  const tab = async (path: string) => {
+    const opened = await page.context().newPage()
+    await open(opened, path)
+    return opened
+  }
+  const list = await tab('/dashboard/candidates')
+  const person = await tab(candidate)
+  const settings = await tab('/settings/organization')
+  await button(settings, 'Delete organization').click()
+
+  const cases = [
+    {
+      at: list,
+      click: async () => {
+        await list.getByRole('button', { name: /^Export .*CSV$/ }).click()
+        await list.getByRole('menuitem', { name: /^Candidates/ }).click()
+      },
+    },
+    {
+      at: person,
+      click: () => person.getByRole('link', { name: 'Download data' }).click(),
+    },
+    {
+      at: settings,
+      click: () =>
+        settings.getByRole('link', { name: 'Export them as CSV' }).click(),
+    },
+  ]
+  let files = 0
+  for (const { at } of cases) at.on('download', () => files++)
+  const refused = async (message: string) => {
+    for (const { at, click } of cases) {
+      const address = at.url()
+      for (let times = 0; times < 3; times++) await click()
+      await expect(toasts(at)).toHaveText([message])
+      expect(at.url()).toBe(address)
+    }
+    expect(files).toBe(0)
+  }
+
+  await setRole('No Files', 'member')
+  await refused(notManager)
+  await setRole('No Files', 'owner')
+  await offline(page)
+  await refused(unreachable)
+  await offline(page, false)
+  await signOutElsewhere(page)
+  await refused(signedOut)
+
+  await page.goto('/sign-in')
+  await fillSignIn(page, email)
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  for (const { at, click } of cases) {
+    // A message that is still there goes away.
+    await setRole('No Files', 'member')
+    await click()
+    await expect(toasts(at)).toHaveText([notManager])
+    await setRole('No Files', 'owner')
+    const started = at.waitForEvent('download')
+    await click()
+    await started
+    await expect(toasts(at)).toHaveCount(0, { timeout: 2000 })
+  }
+})
+
+test('an open menu keeps some space from the edges of a phone', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Edge One')
+  await page.goto('/create-organization')
+  await expect(button(page, 'Continue')).toBeEnabled()
+  await page.getByLabel('Company name').fill('Edge Two')
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await button(page, 'Continue').click()
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await createDraft(page, 'Cook', 'Work')
+  const job = page.url()
+  await addCandidate(page, 'Ann One')
+  await page.setViewportSize({ width: 375, height: 667 })
+  const menu = page.getByRole('menu')
+  const boxes = async (trigger: Locator) => {
+    // An open menu hides the rest of the page from Playwright's roles.
+    const at = (await trigger.boundingBox())!
+    await trigger.click()
+    await expect(menu).toBeVisible()
+    // Not while it grows.
+    await menu.evaluate((element) =>
+      Promise.all(element.getAnimations().map(({ finished }) => finished)),
+    )
+    const box = (await menu.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(8)
+    expect(box.x + box.width).toBeLessThanOrEqual(367)
+    return { box, at }
+  }
+
+  await open(page, '/dashboard/candidates')
+  await boxes(page.getByRole('button', { name: /^Export .*CSV$/ }))
+  for (const item of await menu.getByRole('menuitem').all()) {
+    expect(
+      await item.evaluate(
+        ({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth,
+      ),
+    ).toBe(true)
+  }
+
+  await open(page, job)
+  for (const trigger of [
+    page.getByRole('button', { name: /account menu$/ }).first(),
+    page.getByRole('button', { name: /Switch organization$/ }),
+    button(page, 'More'),
+  ]) {
+    const { box, at } = await boxes(trigger)
+    expect(Math.abs(box.y - at.y - at.height)).toBeLessThanOrEqual(8)
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+  }
+})

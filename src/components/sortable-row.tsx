@@ -247,7 +247,12 @@ export function DragHandle({
   )
 }
 
-type Note = { text: string; undo?: () => Promise<unknown> }
+type Note = {
+  text: string
+  undo?: () => Promise<unknown>
+  /** The text says why Undo failed. */
+  undoFailed?: boolean
+}
 
 /**
  * Runs changes to a list that save at once. What happened shows in a
@@ -294,10 +299,15 @@ export function useListChanges(queryKey: string[]) {
     busy,
     say: (text?: string) => setNote(text ? { text } : undefined),
     run,
+    /** Returns whether it worked. If not, the note keeps its button. */
     undo: async () => {
-      if (busy || !note?.undo) return
+      if (busy || !note?.undo) return false
       const { undo } = note
-      if (await run(undo, '')) setNote(undefined)
+      const done = await run(undo, '', undefined, (text) =>
+        setNote({ text, undo, undoFailed: true }),
+      )
+      if (done) setNote(undefined)
+      return done
     },
   }
 }
@@ -319,6 +329,13 @@ export function ListNote({
   className?: string
 }) {
   const undo = canUndo && note?.undo
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    // Someone can be somewhere else by now.
+    if (note?.undoFailed && document.activeElement === document.body) {
+      button.current?.focus({ preventScroll: true })
+    }
+  }, [note])
   return (
     <div
       role="status"
@@ -327,6 +344,7 @@ export function ListNote({
       {note && <span className="py-1.5">{note.text}</span>}
       {undo && (
         <button
+          ref={button}
           type="button"
           onClick={onUndo}
           className={`min-h-11 rounded-full font-semibold text-link ${quietUndo ? 'px-3.5 hover:bg-tint-strong' : 'bg-tint-strong px-[18px] hover:bg-[#c9e0f8]'}`}

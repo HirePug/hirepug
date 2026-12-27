@@ -24,7 +24,18 @@ export function ProblemPage({
   )
 }
 
+/** What browsers say when a request does not reach the server: Chrome and Edge,
+ * Safari, and Firefox. */
+const networkErrors = [
+  'Failed to fetch',
+  'Load failed',
+  'NetworkError when attempting to fetch resource.',
+]
+
 export function errorMessage(error: unknown): string {
+  if (error instanceof TypeError && networkErrors.includes(error.message)) {
+    return 'HirePug could not be reached. Check your connection and try again.'
+  }
   return error instanceof Error && error.message
     ? error.message
     : 'Something went wrong. Please try again.'

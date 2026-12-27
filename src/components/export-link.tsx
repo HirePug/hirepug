@@ -4,15 +4,25 @@ import { toast } from 'sonner'
 import { errorMessage } from '#/components/problem-page.tsx'
 import { getViewer, viewerQuery } from '#/lib/functions/session.ts'
 
+/** One message at a time: a new one takes the place of the one before. */
+const id = 'export'
+
 async function download(href: string) {
   try {
     // A failed download has no message. This fails with one if the page was
     // opened for another organization.
-    await getViewer()
+    const viewer = await getViewer()
+    if (!viewer) {
+      throw new Error('You are signed out. Reload this page to sign in again.')
+    }
+    if (!viewer.organization?.canManage) {
+      throw new Error('Only owners and admins can do this.')
+    }
   } catch (error) {
-    toast.error(errorMessage(error))
+    toast.error(errorMessage(error), { id })
     return
   }
+  toast.dismiss(id)
   // Not a fetch: the browser saves large files as they arrive.
   const link = document.createElement('a')
   link.href = href
