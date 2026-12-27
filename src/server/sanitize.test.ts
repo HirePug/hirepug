@@ -40,6 +40,7 @@ it.each([
     '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>',
     'a\nb\nc',
   ],
+  ['<section>a</section><section>b</section><center>c</center>', 'a\nb\nc'],
   ['a <b>bold</b>\n  word<br><br><br><br>end', 'a bold word\n\nend'],
   [
     '&lt;b&gt; &amp;lt; &quot;x&quot; &eacute;&nbsp;&#8364;',

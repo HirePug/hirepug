@@ -20,6 +20,8 @@ export function sanitizeDescription(html: string): string {
 const blocks = [
   ...['p', 'div', 'li', 'tr', 'td', 'th', 'blockquote', 'pre', 'hr'],
   ...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+  ...['section', 'article', 'header', 'footer', 'address', 'center'],
+  ...['dt', 'dd'],
 ]
 // shortcut: text after the first million characters is lost, more if a real
 // email ever needs it. Anyone can send one, and cleaning blocks the server.
