@@ -577,13 +577,16 @@ test('what is typed while an invitation is sent stays', async ({ page }) => {
   await page.goto('/settings/team')
   await expect(sendButton(page)).toBeEnabled()
   let answer = () => {}
+  let answered = Promise.resolve()
   await page.route('**/organization/invite-member', async (route) => {
-    await new Promise<void>((resolve) => (answer = resolve))
+    await answered
     await route.continue()
   })
   const [ann, bob] = [uniqueEmail('ann'), uniqueEmail('bob')]
   const role = page.getByRole('combobox', { name: 'Role', exact: true })
   async function send(email: string) {
+    // Before the request, which is seen here before the route gets it.
+    answered = new Promise((resolve) => (answer = resolve))
     await emailField(page).fill(email)
     const request = page.waitForRequest('**/organization/invite-member')
     await page.keyboard.press('Enter')
