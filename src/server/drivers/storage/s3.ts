@@ -30,10 +30,4 @@ export const s3Driver: StorageDriver = {
   async delete(key) {
     await getClient().delete(key)
   },
-  signedUrl: (key, { contentType, contentDisposition }) =>
-    getClient().presign(key, {
-      expiresIn: 60,
-      type: contentType,
-      contentDisposition,
-    }),
 }

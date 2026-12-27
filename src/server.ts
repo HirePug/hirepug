@@ -4,21 +4,16 @@ import { isCareersHost } from '#/server/careers-url.ts'
 import { getEnv } from '#/server/env.ts'
 
 /** What pages may load, apart from scripts. */
-function pagePolicy() {
-  const { STORAGE_DRIVER, S3_ENDPOINT } = getEnv()
-  // Resume previews are redirected to the storage, see api/files.$fileId.ts.
-  const storage = STORAGE_DRIVER === 's3' ? new URL(S3_ENDPOINT!).origin : ''
-  return [
-    "default-src 'self'",
-    // Components set sizes and colours with inline styles.
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    `frame-src 'self' ${storage}`.trim(),
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'self'",
-  ]
-}
+const pagePolicy = [
+  "default-src 'self'",
+  // Components set sizes and colours with inline styles.
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+]
 
 /** Whether a page is for someone who is signed in. The router also ignores
  * case, and opens /%64ashboard as /dashboard. */
@@ -51,7 +46,7 @@ export default createServerEntry({
     if (headers.get('Content-Type')?.startsWith('text/html')) {
       // Pages allow their own scripts, see the root route.
       policy.push(headers.get('Content-Security-Policy') ?? "script-src 'none'")
-      policy.push(...pagePolicy())
+      policy.push(...pagePolicy)
       // Otherwise Back shows them after signing out, from the browser's cache.
       // Previews of jobs say it themselves, see jobs/$orgSlug/$jobSlug.tsx.
       if (isSignedInPage(url.pathname) && !isCareersHost(url)) {

@@ -25,26 +25,12 @@ export const Route = createFileRoute('/api/files/$fileId')({
         const inline =
           new URL(request.url).searchParams.has('inline') &&
           file.mimeType === resumeTypes.pdf
-        const headers = {
-          contentType: file.mimeType,
-          contentDisposition: `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.originalName).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`)}`,
-        }
-        const storage = getStorageDriver()
-        if (storage.signedUrl) {
-          return new Response(null, {
-            status: 302,
-            headers: {
-              Location: storage.signedUrl(file.storageKey, headers),
-              'Cache-Control': 'no-store',
-            },
-          })
-        }
-        const body = await storage.get(file.storageKey)
+        const body = await getStorageDriver().get(file.storageKey)
         if (!body) return notFound()
         return new Response(body, {
           headers: {
-            'Content-Type': headers.contentType,
-            'Content-Disposition': headers.contentDisposition,
+            'Content-Type': file.mimeType,
+            'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.originalName).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`)}`,
             'Cache-Control': 'private, no-store',
           },
         })
