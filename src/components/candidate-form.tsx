@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
@@ -174,6 +174,7 @@ export function EditCandidateDialog({
 }) {
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
+  const formRef = useRef<HTMLFormElement>(null)
   const { form, errors, formError, pending } = useForm(
     candidateSchema,
     async (_, raw) => {
@@ -181,7 +182,8 @@ export function EditCandidateDialog({
       await orRefused(updateCandidate({ data: raw }))
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Details saved')
-      onClose()
+      // Without its form, this dialog is closed. Another can be open by now.
+      if (formRef.current) onClose()
     },
   )
   const { canEdit, canWork } = candidate
@@ -205,7 +207,7 @@ export function EditCandidateDialog({
         <DialogHeader>
           <DialogTitle>Edit details</DialogTitle>
         </DialogHeader>
-        <form {...form} className="grid gap-4">
+        <form {...form} ref={formRef} className="grid gap-4">
           <CandidateFields candidate={candidate} errors={errors} />
           <FormError>{formError}</FormError>
           <DialogFooter>
@@ -235,6 +237,9 @@ export function CandidateDetails({ candidate }: { candidate: Details }) {
       <a
         key="email"
         href={`mailto:${email}`}
+        // Some people's email opens in the browser. This page then stays open.
+        target="_blank"
+        rel="noopener noreferrer"
         className="font-semibold break-all text-link underline underline-offset-2"
       >
         {email}

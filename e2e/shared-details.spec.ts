@@ -180,6 +180,44 @@ test('the button has the focus after the edit dialog', async ({ page }) => {
   }
 })
 
+test('a late answer leaves a dialog that was opened since alone', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Second Opening')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await openCandidate(page, board, 'Ann One')
+  const button = editButton(page)
+  const dialog = page.getByRole('dialog')
+  const phone = dialog.getByLabel('Phone')
+  const location = dialog.getByLabel('Location')
+
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  await button.click()
+  await phone.fill('222')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await button.click()
+  await location.fill('Paris')
+  held.resolve()
+  await expect(toast(page, 'Details saved')).toBeVisible()
+  await expect(phone).toHaveValue('222')
+  await expect(location).toHaveValue('Paris')
+  await expect(location).toBeFocused()
+
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(button).toBeFocused()
+  const main = page.getByRole('main')
+  await expect(main.getByText('222', { exact: true })).toBeVisible()
+  await expect(main.getByText('Paris').first()).toBeVisible()
+})
+
 test('the edit dialog fits a short screen', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Short Screen')
   const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
