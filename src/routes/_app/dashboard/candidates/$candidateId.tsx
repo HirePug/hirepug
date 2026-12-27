@@ -158,7 +158,8 @@ function Candidate() {
                           kind={application.stageKind}
                           position={application.stagePosition}
                         />
-                        <span className="min-w-0 wrap-anywhere">
+                        {/* Only a word longer than this breaks. */}
+                        <span className="max-w-64 min-w-0 break-words">
                           {application.stage}
                         </span>
                       </span>

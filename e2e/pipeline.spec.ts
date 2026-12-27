@@ -774,6 +774,21 @@ test("a long stage name stands beside the stage's dot", async ({
       }
     }
   }
+
+  // A long word in the job's title does not break an ordinary stage name.
+  await queryDatabase('open', 'update job set title = $2 where id = $1', [
+    board.split('/')[3]!,
+    'Kitchen'.repeat(17),
+  ])
+  await queryDatabase(
+    'open',
+    "update stage set name = 'Phonescreen' where job_id = $1 and name = $2",
+    [board.split('/')[3]!, names.Interview],
+  )
+  await page.reload()
+  const stage = page.getByRole('cell').getByText('Phonescreen')
+  await expect(stage).toBeVisible()
+  expect((await stage.boundingBox())!.height).toBeLessThan(30)
 })
 
 test("a stage's dot has the same colour on every screen", async ({
