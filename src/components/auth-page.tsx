@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
-import { FormError, SubmitButton, unwrap } from '#/components/form.tsx'
+import type { ComponentProps, ReactNode } from 'react'
+import {
+  FormError,
+  SubmitButton,
+  errorMessage,
+  unwrap,
+} from '#/components/form.tsx'
+import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 
 /** The pug and the name, as at the top of the sidebar. */
@@ -139,7 +145,34 @@ export function goTo(path: string) {
   window.location.assign(path)
 }
 
+/** Stays on the page when it fails, with an error that says so. */
 export async function signOut(next = '/sign-in') {
-  await authClient.signOut()
+  try {
+    await unwrap(authClient.signOut())
+  } catch (error) {
+    throw new Error(`You are not signed out yet. ${errorMessage(error)}`)
+  }
   goTo(next)
+}
+
+/** For pages that have no messages at the top. */
+export function SignOutButton({
+  next,
+  ...button
+}: ComponentProps<typeof Button> & { next?: string }) {
+  const [error, setError] = useState<string>()
+  return (
+    <div className="grid gap-2">
+      <Button
+        {...button}
+        onClick={() => {
+          setError(undefined)
+          signOut(next).catch((cause) => setError(errorMessage(cause)))
+        }}
+      >
+        Sign out
+      </Button>
+      <FormError>{error}</FormError>
+    </div>
+  )
 }

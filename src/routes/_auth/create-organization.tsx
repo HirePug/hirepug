@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AuthPage, goTo, signOut } from '#/components/auth-page.tsx'
+import { AuthPage, SignOutButton, goTo } from '#/components/auth-page.tsx'
 import {
   Field,
   FormError,
@@ -9,7 +9,6 @@ import {
   useForm,
 } from '#/components/form.tsx'
 import { SlugField } from '#/components/slug-field.tsx'
-import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getAuthConfig, viewerQuery } from '#/lib/functions/session.ts'
 import { createOrganizationSchema, slugify } from '#/lib/schemas.ts'
@@ -38,9 +37,9 @@ function CreateOrganization() {
   )
 
   const signOutButton = (
-    <Button variant="link" className="self-center" onClick={() => signOut()}>
-      Sign out
-    </Button>
+    <div className="text-center">
+      <SignOutButton variant="link" className="justify-self-center" />
+    </div>
   )
 
   if (!config.canCreateOrganization) {

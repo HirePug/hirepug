@@ -109,7 +109,7 @@ function TemplateEditor() {
         data: { templateId: saved.id, template: { ...draft, name } },
       })
       await queryClient.invalidateQueries(templatesQuery)
-      await leave(`${name} saved`)
+      await leave(`${name} saved.`)
     } catch (error) {
       setStatus({ text: errorMessage(error), loud: true })
     }

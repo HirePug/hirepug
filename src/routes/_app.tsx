@@ -178,7 +178,10 @@ function AppLayout() {
         <Outlet />
       </main>
       {/* At the top: the bottom right is where the pages keep Save buttons. */}
-      <Toaster position="top-center" />
+      <Toaster
+        position="top-center"
+        toastOptions={{ closeButtonAriaLabel: 'Close message' }}
+      />
     </div>
   )
 }
@@ -290,6 +293,29 @@ function PlanBanner({
   )
 }
 
+/** Stays until it is closed: someone who is about to leave can miss a message of
+ * a few seconds. */
+async function signOutOrSay() {
+  const id = 'sign-out'
+  try {
+    await signOut()
+    toast.dismiss(id)
+  } catch (error) {
+    toast.error(errorMessage(error), {
+      id,
+      duration: Infinity,
+      closeButton: true,
+      classNames: {
+        // On a phone, below the button of the menu that it came from.
+        toast: 'max-md:mt-12!',
+        // At the end of the message, and large enough for a finger.
+        closeButton:
+          'static! order-last -my-3! -mr-3! ml-auto size-11! shrink-0 transform-none! border-0! bg-transparent! hover:bg-tint! [&_svg]:size-4',
+      },
+    })
+  }
+}
+
 function AccountMenu({ name, email }: { name: string; email: string }) {
   return (
     <DropdownMenu>
@@ -304,7 +330,8 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
           <UpDownIcon />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-60">
+      {/* Above the message of a sign-out that failed, to try it again. */}
+      <DropdownMenuContent align="start" className="z-1000000000 w-60">
         <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
           {email}
         </DropdownMenuLabel>
@@ -314,7 +341,7 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
             Email notifications
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => signOut()}>
+        <DropdownMenuItem onSelect={signOutOrSay}>
           <LogOut aria-hidden />
           Sign out
         </DropdownMenuItem>
