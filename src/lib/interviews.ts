@@ -9,7 +9,7 @@ export const interviewStatuses = {
   canceled: 'Canceled',
 }
 
-function isTimeZone(timeZone: string) {
+export function isTimeZone(timeZone: string) {
   try {
     new Intl.DateTimeFormat('en', { timeZone })
     return true
