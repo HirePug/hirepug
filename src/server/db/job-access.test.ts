@@ -550,6 +550,172 @@ describe('group mentions', () => {
   })
 })
 
+describe('private notes', () => {
+  // On job B: Dan leads, Cem writes and Eve has another role. Fay leads job A.
+  let eve: Viewer
+  let fay: Viewer
+  beforeEach(async () => {
+    eve = await join('Eve', 'member')
+    fay = await join('Fay', 'member')
+    await putOn(jobB, cem, 'can_review')
+    await putOn(jobB, eve, 'full_access')
+    await putOn(jobB, fay, 'full_access')
+    await putOn(jobA, fay, 'can_review')
+    await setRole(jobA, fay, 'lead')
+  })
+  const write = async (body: string, isPrivate = true) => {
+    await feedback.addNote(cem, inB, body, isPrivate)
+    const [row] = await getDb()
+      .select({ id: note.id })
+      .from(note)
+      .where(eq(note.body, body))
+    return row!.id
+  }
+  const readers = async (noteId: string) => {
+    const names: string[] = []
+    for (const [name, viewer] of Object.entries({
+      ada,
+      bea,
+      cem,
+      dan,
+      eve,
+      fay,
+    })) {
+      const found = (await applications.findApplication(viewer, inB))!
+      if (found.notes.some((row) => row.id === noteId)) names.push(name)
+    }
+    return names
+  }
+  const everyone = ['ada', 'bea', 'cem', 'dan', 'eve', 'fay']
+  const emailedBy = async (change: Promise<unknown>) => {
+    queueEmail.mockClear()
+    await change
+    return emailed()
+  }
+
+  it('are only for the author, the lead, owners and admins', async () => {
+    const hidden = await write('Asks too much')
+    const shared = await write('Nice person', false)
+    for (const role of ['full_access', 'can_hire', 'can_review'] as const) {
+      await setRole(jobB, eve, role)
+      expect(await readers(hidden), role).toEqual(['ada', 'bea', 'cem', 'dan'])
+      expect(await readers(shared), role).toEqual(everyone)
+      const answer = JSON.stringify(
+        await applications.findApplication(eve, inB),
+      )
+      expect(answer).toContain('Nice person')
+      for (const secret of ['Asks too much', hidden]) {
+        expect(answer).not.toContain(secret)
+      }
+    }
+    const other = await join('Zed', 'owner', await createOrg('other'))
+    expect(await applications.findApplication(other, inB)).toBeUndefined()
+
+    // An author who may no longer see the application.
+    await setRole(jobB, cem, 'can_create')
+    expect(await applications.findApplication(cem, inB)).toBeUndefined()
+  })
+
+  it('do not show who wrote them when nothing else does', async () => {
+    await write('Asks too much')
+    expect(
+      JSON.stringify(await applications.findApplication(eve, inB)),
+    ).not.toContain(cem.userId)
+  })
+
+  it('follow the lead of the job', async () => {
+    const hidden = await write('Asks too much')
+    await feedback.addNote(dan, inB, 'From Dan', true)
+    await setRole(jobB, eve, 'lead')
+    expect(await readers(hidden)).toEqual(['ada', 'bea', 'cem', 'eve'])
+    const seenByDan = (await applications.findApplication(dan, inB))!.notes
+    expect(seenByDan.map((row) => row.body).sort()).toEqual([
+      'From Dan',
+      'Secret',
+    ])
+  })
+
+  it('are changed and deleted by their author only', async () => {
+    const hidden = await write('Asks too much')
+    const before = await snapshot()
+    for (const viewer of [ada, bea, dan, eve]) {
+      await expect(
+        feedback.updateNote(viewer, hidden, 'x', false),
+      ).rejects.toThrow('You can only edit your own notes.')
+      await expect(feedback.deleteNote(viewer, hidden)).rejects.toThrow(
+        'You can only delete your own notes.',
+      )
+    }
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it('can become shared, and shared ones private', async () => {
+    const id = await write('Nice person', false)
+    await feedback.updateNote(cem, id, 'Nice person', true)
+    expect(await readers(id)).toEqual(['ada', 'bea', 'cem', 'dan'])
+    // Only the text changes.
+    await feedback.updateNote(cem, id, 'Very nice person')
+    expect(await readers(id)).toEqual(['ada', 'bea', 'cem', 'dan'])
+    await feedback.updateNote(cem, id, 'Very nice person', false)
+    expect(await readers(id)).toEqual(everyone)
+  })
+
+  it('leave no trace in the activity', async () => {
+    const added = async () =>
+      (await applications.findApplication(ada, inB))!.timeline.filter(
+        (row) => row.type === 'note_added',
+      ).length
+    const before = await added()
+    const id = await write('Asks too much')
+    expect(await added()).toBe(before)
+    await feedback.updateNote(cem, id, 'Asks too much', false)
+    expect(await added()).toBe(before)
+    await write('Nice person', false)
+    expect(await added()).toBe(before + 1)
+  })
+
+  it('email only who can see them, and the others once shared', async () => {
+    const body = 'Hi @Eve, @Dan and @Ada'
+    queueEmail.mockClear()
+    const id = await write(body)
+    expect(emailed()).toEqual(['Ada@x.com', 'Dan@x.com'])
+    const save = (text: string, isPrivate: boolean) =>
+      emailedBy(feedback.updateNote(cem, id, text, isPrivate))
+    expect(await save(body, false)).toEqual(['Eve@x.com'])
+    // Nobody hears of the same mention twice.
+    expect(await save(body, true)).toEqual([])
+    expect(await save(`${body}!`, true)).toEqual([])
+    expect(await save(body, false)).toEqual([])
+    // It is a new one after it was gone.
+    await save('Hi', false)
+    expect(await save('Hi @Eve', false)).toEqual(['Eve@x.com'])
+  })
+
+  it('email nobody about a new mention of who cannot see them', async () => {
+    const id = await write('Hi')
+    const save = (text: string, isPrivate: boolean) =>
+      emailedBy(feedback.updateNote(cem, id, text, isPrivate))
+    expect(await save('Hi @Eve', true)).toEqual([])
+    expect(await save('Hi @Eve @everyone', true)).toEqual([
+      'Ada@x.com',
+      'Bea@x.com',
+      'Dan@x.com',
+    ])
+    expect(await save('Hi @Eve @everyone', false)).toEqual([
+      'Eve@x.com',
+      'Fay@x.com',
+    ])
+  })
+
+  it('do not email a former lead again once shared', async () => {
+    const id = await write('Hi @Dan')
+    await setRole(jobB, eve, 'lead')
+    expect(
+      await emailedBy(feedback.updateNote(cem, id, 'Hi @Dan', false)),
+    ).toEqual([])
+  })
+})
+
 describe('emails about new applications', () => {
   /** Applies as a visitor does. Returns who is emailed. */
   const receive = async (jobId: string, title: string, fullName: string) => {
@@ -942,7 +1108,16 @@ async function expectChange(before: unknown, name: string) {
 
 describe('what a role allows on a job', () => {
   it.each<[JobRole, JobRight[]]>([
-    ['lead', ['editPost', 'manageJob', 'seeCandidates', 'workWithCandidates']],
+    [
+      'lead',
+      [
+        'editPost',
+        'manageJob',
+        'seeCandidates',
+        'workWithCandidates',
+        'seePrivateNotes',
+      ],
+    ],
     [
       'full_access',
       ['editPost', 'manageJob', 'seeCandidates', 'workWithCandidates'],

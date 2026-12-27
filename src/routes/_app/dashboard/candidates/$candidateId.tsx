@@ -166,7 +166,7 @@ function PersonalData({ id, name }: { id: string; name: string }) {
   return (
     <Section
       title="Personal data"
-      description="The download has everything about this person, including your team’s notes and evaluations. Read it before you pass it on."
+      description="The download has everything about this person, including your team’s notes, also private ones, and evaluations. Read it before you pass it on."
     >
       <div className="flex flex-wrap gap-3">
         <Button asChild variant="outline">
