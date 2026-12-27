@@ -153,11 +153,15 @@ function Candidate() {
                   </th>
                   <TableCell className="whitespace-normal">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <StageDot
-                        kind={application.stageKind}
-                        position={application.stagePosition}
-                      />
-                      {application.stage}
+                      <span className="flex min-w-0 items-center gap-2">
+                        <StageDot
+                          kind={application.stageKind}
+                          position={application.stagePosition}
+                        />
+                        <span className="min-w-0 wrap-anywhere">
+                          {application.stage}
+                        </span>
+                      </span>
                       {application.status !== 'active' && (
                         <StatusBadge status={application.status} />
                       )}

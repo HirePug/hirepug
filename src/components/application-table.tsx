@@ -391,13 +391,16 @@ export function ApplicationRows({
                       who={`${row.fullName}${allJobs ? `, ${row.jobTitle}` : ''}`}
                     />
                   ) : (
-                    <>
+                    <span className="flex min-w-0 items-center gap-2">
                       <StageDot
                         kind={row.stageKind}
                         position={row.stagePosition}
                       />
-                      {row.stage}
-                    </>
+                      {/* Only a word longer than this breaks. */}
+                      <span className="max-w-64 min-w-0 break-words">
+                        {row.stage}
+                      </span>
+                    </span>
                   )}
                   {row.status !== 'active' && (
                     <StatusBadge status={row.status} />

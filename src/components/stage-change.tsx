@@ -60,7 +60,8 @@ export function useStageChanges(
   // The applications with a change on its way, the latest one at the end.
   const [saving, setSaving] = useState<string[]>([])
   // On the board, the card that gets the focus when it comes into a column.
-  const focusNext = useRef<string>(undefined)
+  // After an Undo, the column of that stage opens for it as far as needed.
+  const focusNext = useRef<{ id: string; backTo?: string }>(undefined)
   // The card whose Undo gets the focus once it can be clicked.
   const undoNext = useRef<string>(undefined)
 
@@ -138,7 +139,7 @@ export function useStageChanges(
       setLast(from && { ...done, from })
       // The card has not come into a column: it was rejected, or it is one of
       // those after "Show more".
-      const gone = focusNext.current === done.card.id
+      const gone = focusNext.current?.id === done.card.id
       undoNext.current = gone ? done.card.id : undefined
       if (gone) focusNext.current = undefined
     },
@@ -146,7 +147,7 @@ export function useStageChanges(
       undoNext.current = undefined
       // It loses the focus when it goes back to its column.
       if (document.activeElement?.id === stageMenuId(card.id)) {
-        focusNext.current = card.id
+        focusNext.current = { id: card.id }
       }
       if (rejected) {
         update(card.jobId, (cards) => [
@@ -181,7 +182,7 @@ export function useStageChanges(
   function undo() {
     if (!last) return
     clear()
-    focusNext.current = last.card.id
+    focusNext.current = { id: last.card.id, backTo: last.from.id }
     if (last.to === 'reject') {
       change({ card: last.card, to: 'restore', undoes: last })
     } else if (last.to !== 'restore') {
@@ -208,12 +209,13 @@ export function useStageChanges(
   }, [])
   /** Gives the menu of a card or a row, or Undo, the focus. With a mouse or a
    * tap, the page stays where it is. With the keyboard, it scrolls as far as
-   * needed to show it. */
+   * needed to show it, on the board with the whole card. */
   function focusMenu(menu: HTMLElement) {
     menu.focus({ preventScroll: true })
     // The note is in view already, but scrolling to it would go down the page.
     if (keyboard.current && !menu.closest('[data-table-note]')) {
-      menu.scrollIntoView({ block: 'nearest' })
+      const shown = menu.closest('li') ?? menu
+      shown.scrollIntoView({ block: 'nearest' })
     }
   }
 

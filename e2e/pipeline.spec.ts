@@ -420,6 +420,9 @@ test('the board keeps the focus after a rejection and an Undo', async ({
   await expect(note).toContainText('Ann One moved to Interview')
   await expect(ann).toHaveCount(0)
   await expect(undo).toBeFocused()
+  await undo.press('Enter')
+  await expect(column(page, 'Screening 1')).toContainText('Ann One')
+  await expect(ann).toBeFocused()
 })
 
 test('a card dropped on the note goes to the column behind it', async ({
@@ -480,6 +483,297 @@ test('a card dropped on the note goes to the column behind it', async ({
   await expect(note).toContainText('Ann One moved to Applied')
   await undo.click()
   await expect(column(page, 'Offer 2')).toContainText('Ann One')
+})
+
+test('with the keyboard, the whole card is in view after a change and an Undo', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Whole Cards')
+  const people = Array.from(
+    { length: 20 },
+    (_, index) => `Person ${10 + index}`,
+  )
+  const board = await createBoard(page, 'Baker', {
+    Applied: [...people, 'Ann One'],
+    Interview: people.map((name) => `Other ${name}`),
+  })
+  // More than fit beside each other at 1280 pixels.
+  await queryDatabase(
+    'open',
+    `insert into stage (organization_id, job_id, name, kind, position)
+     select organization_id, id, 'Extra ' || number, 'in_progress', 100 + number
+     from job, generate_series(1, 5) as number where id = $1`,
+    [board.split('/')[3]!],
+  )
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const note = page.getByRole('status').filter({ has: undo })
+  const ann = page.getByRole('button', { name: 'Move Ann One' })
+  const scroller = page.locator('div.peer.overflow-x-auto')
+  /** Whether all of the card is within the board, the window and above the note. */
+  const whole = async () => {
+    const item = (await card(page, 'Ann One').boundingBox())!
+    const box = (await scroller.boundingBox())!
+    const { width, height } = page.viewportSize()!
+    const low = (await note.count())
+      ? (await note.boundingBox())!.y
+      : Number.POSITIVE_INFINITY
+    // Half a pixel, for rounding.
+    return (
+      item.x >= Math.max(box.x, 0) - 0.5 &&
+      item.x + item.width <= Math.min(box.x + box.width, width) + 0.5 &&
+      item.y >= -0.5 &&
+      item.y + item.height <= Math.min(height, low) + 0.5
+    )
+  }
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto(board)
+    await page.waitForLoadState('networkidle')
+    for (const to of ['Interview', 'Reject']) {
+      await ann.press('Enter')
+      await page.getByRole('menuitem', { name: to }).press('Enter')
+      await expect(undo).toBeEnabled()
+      await page.waitForLoadState('networkidle')
+      if (to === 'Interview') {
+        await expect(ann).toBeFocused()
+        await expect.poll(whole).toBe(true)
+      }
+      const end = await scroller.evaluate((element) => {
+        element.scrollLeft = element.scrollWidth
+        return element.scrollLeft
+      })
+      expect(end).toBeGreaterThan(0)
+      await undo.press('Enter')
+      await expect(column(page, 'Applied 21')).toContainText('Ann One')
+      await expect(ann).toBeFocused()
+      await page.waitForLoadState('networkidle')
+      await expect(ann).toBeFocused()
+      await expect.poll(whole).toBe(true)
+    }
+
+    // With the mouse, nothing scrolls.
+    await ann.click()
+    await page.getByRole('menuitem', { name: 'Interview' }).click()
+    await expect(undo).toBeEnabled()
+    await page.waitForLoadState('networkidle')
+    await scroller.evaluate((element) => (element.scrollLeft = 150))
+    const scrolled = async () => [
+      await page.evaluate(() => window.scrollY),
+      await scroller.evaluate((element) => element.scrollLeft),
+    ]
+    const before = await scrolled()
+    // Not click(), which can scroll first.
+    const { x, y } = (await undo.boundingBox())!
+    await page.mouse.click(x + 20, y + 20)
+    await expect(ann).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    expect(await scrolled()).toEqual(before)
+  }
+})
+
+test('an Undo opens the column for a card after "Show more"', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Open Columns')
+  const people = Array.from(
+    { length: 54 },
+    (_, index) => `Person ${10 + index}`,
+  )
+  await createBoard(page, 'Baker', { Applied: [...people, 'Ann One'] })
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const ann = page.getByRole('button', { name: 'Move Ann One' })
+  const more = page.getByRole('button', { name: 'Show more' })
+  const order = page.getByLabel('Order')
+  const view = page.getByRole('group', { name: 'View' })
+  /** Changes Ann, and folds the column by a look at the table. */
+  const change = async (to: string) => {
+    await page.waitForLoadState('networkidle')
+    if (await more.count()) await more.click()
+    await ann.click()
+    await page.getByRole('menuitem', { name: to }).click()
+    await expect(undo).toBeEnabled()
+    await page.waitForLoadState('networkidle')
+    await view.getByRole('button', { name: 'Table' }).click()
+    await expect(order).toHaveCount(0)
+    await view.getByRole('button', { name: 'Board' }).click()
+    await expect(more).toBeVisible()
+    await expect(undo).toBeEnabled()
+    await page.waitForLoadState('networkidle')
+  }
+  for (const to of ['Reject', 'Interview']) {
+    await change(to)
+    await undo.press('Enter')
+    await expect(column(page, 'Applied 55')).toContainText('Ann One')
+    await expect(ann).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    await expect(ann).toBeFocused()
+    await expect(card(page, 'Ann One')).toBeInViewport({ ratio: 0.99 })
+    await expect(more).toHaveCount(0)
+
+    // With the mouse, the page stays where it is.
+    await change(to)
+    const scrolled = () => page.evaluate(() => window.scrollY)
+    const before = await scrolled()
+    // Not click(), which can scroll first.
+    const { x, y } = (await undo.boundingBox())!
+    await page.mouse.click(x + 20, y + 20)
+    await expect(ann).toBeFocused()
+    await page.waitForLoadState('networkidle')
+    expect(await scrolled()).toBe(before)
+
+    // Someone who has gone on is left alone.
+    await change(to)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') await held
+      await route.continue()
+    })
+    await undo.press('Enter')
+    await expect(undo).toHaveCount(0)
+    await order.focus()
+    release()
+    await expect(column(page, 'Applied 55')).toContainText('Ann One')
+    await page.waitForLoadState('networkidle')
+    await expect(order).toBeFocused()
+    await page.unroute('**/_serverFn/**')
+  }
+})
+
+test('a drag is over once its card has gone', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Lost Drags')
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  await page.waitForLoadState('networkidle')
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const dragging = page.locator('[data-dragging]')
+  const move = async (name: string, to: string) => {
+    await page.getByRole('button', { name: `Move ${name}` }).click()
+    await page.getByRole('menuitem', { name: to }).click()
+  }
+
+  // Dragged on before the move is saved, which then fails.
+  let fail = () => {}
+  const failing = new Promise<void>((resolve) => (fail = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await failing
+    await route.abort()
+  })
+  await move('Ann One', 'Interview')
+  await expect(column(page, 'Interview 1')).toContainText('Ann One')
+  const { x, y, height } = (await card(page, 'Ann One').boundingBox())!
+  await page.mouse.move(x + 20, y + height - 8)
+  await page.mouse.down()
+  await page.mouse.move(x + 40, y + height, { steps: 5 })
+  await expect(dragging).toHaveCount(1)
+  fail()
+  await expect(column(page, 'Applied 2')).toContainText('Ann One')
+  await page.mouse.up()
+  await expect(dragging).toHaveCount(0)
+  await page.unroute('**/_serverFn/**')
+  await page.waitForLoadState('networkidle')
+
+  // It comes back to the column where the drag began.
+  await move('Ann One', 'Interview')
+  await expect(undo).toBeEnabled()
+  await expect(column(page, 'Interview 1')).toContainText('Ann One')
+  await expect(dragging).toHaveCount(0)
+  await undo.click()
+  await expect(column(page, 'Applied 2')).toContainText('Ann One')
+
+  await move('Ann One', 'Interview')
+  await expect(undo).toBeEnabled()
+  await drag(page, card(page, 'Ann One'), column(page, 'Offer'))
+  await expect(column(page, 'Offer 1')).toContainText('Ann One')
+  await expect(dragging).toHaveCount(0)
+  await expect(undo).toBeEnabled()
+  await undo.click()
+  await expect(column(page, 'Interview 1')).toContainText('Ann One')
+})
+
+test("a long stage name stands beside the stage's dot", async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Long Stages')
+  // May look at everything, but not move people.
+  const mate = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Ann One', 'Cas Three'],
+    Interview: ['Ben Two', 'Dee Four'],
+  })
+  const names = {
+    Applied: 'Conversation with everybody who works in the kitchen at nights',
+    Interview: 'Kitchenconversation'.repeat(4).slice(0, 60),
+  }
+  for (const [name, long] of Object.entries(names)) {
+    await queryDatabase(
+      'open',
+      'update stage set name = $3 where job_id = $1 and name = $2',
+      [board.split('/')[3]!, name, long],
+    )
+  }
+  await setStatus(board, 'Ann One', 'rejected')
+  await setStatus(board, 'Ben Two', 'rejected')
+  await shareJobs('Long Stages')
+  await queryDatabase(
+    'open',
+    `update job_member set role = 'can_review'
+     where job_id = $1 and role <> 'lead'`,
+    [board.split('/')[3]!],
+  )
+  /** Checks each dot that has a long name, and that there are so many. */
+  const check = async (viewer: Page, count: number) => {
+    const cells = viewer
+      .getByRole('cell')
+      .filter({ hasText: /Conversation with|Kitchenconv/ })
+      .filter({ hasNot: viewer.getByRole('button') })
+    await expect(cells).toHaveCount(count)
+    const places = await cells.evaluateAll((all) =>
+      all.map((cell) => {
+        const dot = cell.querySelector('span[aria-hidden].rounded-full')!
+        const range = document.createRange()
+        range.selectNodeContents(dot.nextSibling!)
+        const at = dot.getBoundingClientRect()
+        const name = range.getBoundingClientRect()
+        return {
+          left: at.right <= name.left,
+          beside: at.top >= name.top && at.bottom <= name.bottom,
+          within: name.right <= cell.getBoundingClientRect().right,
+        }
+      }),
+    )
+    for (const place of places) {
+      expect(place).toEqual({ left: true, beside: true, within: true })
+    }
+    expect(
+      await viewer.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true)
+  }
+  for (const viewer of [page, mate]) {
+    for (const width of [1280, 375]) {
+      await viewer.setViewportSize({ width, height: 800 })
+      await viewer.goto(`${board}?view=table&tab=rejected`)
+      await check(viewer, 2)
+      if (viewer === mate) {
+        await viewer.goto(`${board}?view=table`)
+        await check(viewer, 2)
+      }
+      for (const name of ['Ann One', 'Ben Two', 'Cas Three', 'Dee Four']) {
+        await viewer.goto('/dashboard/candidates')
+        // The owner has a menu for people in process.
+        await check(viewer, viewer === mate ? 4 : 2)
+        await viewer.getByRole('link', { name, exact: true }).click()
+        await expect(viewer.getByRole('heading', { name })).toBeVisible()
+        await check(viewer, 1)
+      }
+    }
+  }
 })
 
 test("a stage's dot has the same colour on every screen", async ({
@@ -640,6 +934,9 @@ test('the note with Undo moves nothing on the board', async ({ page }) => {
     await page.setViewportSize({ width, height: 700 })
     await page.goto(board)
     await page.waitForLoadState('networkidle')
+    // The board opens where it was left, and a click on a button that is cut
+    // off there scrolls it.
+    await move('Ann One').scrollIntoViewIfNeeded()
     const before = await columns()
     for (const [to, text] of [
       ['Screening', 'Ann One moved to Screening'],

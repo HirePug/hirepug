@@ -43,10 +43,12 @@ export function PipelineBoard({
   changes: StageChanges
 }) {
   const [picked, setDragged] = useState<BoardCard>()
-  // The browser does not say that a drag ended when its card has gone.
   const dragged = cards.find(
     (card) => card.id === picked?.id && card.stageId === picked.stageId,
   )
+  // The browser does not say that a drag ended when its card has gone. The
+  // card can come back later.
+  if (picked && !dragged) setDragged(undefined)
   const targets = stages.map((stage, position) => ({ ...stage, position }))
 
   // Down each column, one after the other.
@@ -73,6 +75,7 @@ export function PipelineBoard({
             canEdit={canEdit}
             canMove={canMove}
             dragging={dragged !== undefined}
+            focusNext={focusNext}
             cards={cards.filter((card) => card.stageId === stage.id)}
             onDrop={
               dragged && dragged.stageId !== stage.id
@@ -95,7 +98,7 @@ export function PipelineBoard({
                 focusMenu={focusMenu}
                 onDrag={setDragged}
                 onChange={(to) => {
-                  focusNext.current = card.id
+                  focusNext.current = { id: card.id }
                   change({ card, to })
                 }}
               />
@@ -113,6 +116,7 @@ function Column({
   canEdit,
   canMove,
   dragging,
+  focusNext,
   onDrop,
   children,
 }: {
@@ -121,12 +125,20 @@ function Column({
   canEdit: boolean
   canMove: boolean
   dragging: boolean
+  focusNext: StageChanges['focusNext']
   /** Missing when the dragged card cannot go here. */
   onDrop?: () => void
   children: (card: BoardCard) => React.ReactNode
 }) {
   const [over, setOver] = useState(false)
   const [shown, setShown] = useState(CARDS_SHOWN)
+  // An Undo can bring back a card that comes after "Show more".
+  useEffect(() => {
+    const next = focusNext.current
+    if (next?.backTo !== stage.id) return
+    const place = cards.findIndex((card) => card.id === next.id) + 1
+    if (place > shown) setShown(Math.ceil(place / CARDS_SHOWN) * CARDS_SHOWN)
+  }, [cards, shown, stage.id, focusNext])
   const headingId = `stage-${stage.id}`
   const hint = stageHint(stage, canMove)
   return (
@@ -227,7 +239,7 @@ function CardItem({
 }) {
   const menu = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (focusNext.current !== card.id) return
+    if (focusNext.current?.id !== card.id) return
     focusNext.current = undefined
     // Someone can have gone on to another control.
     if (menu.current && document.activeElement === document.body) {
