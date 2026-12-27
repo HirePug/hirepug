@@ -286,18 +286,24 @@ function CardItem({
               <NextIcon />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-46">
+          <DropdownMenuContent
+            align="end"
+            collisionPadding={8}
+            className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+          >
             <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">
               Move to
             </DropdownMenuLabel>
             {targets.map((stage) => (
               <DropdownMenuItem
                 key={stage.id}
-                className={`gap-2.5 whitespace-nowrap focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
+                className={`gap-2.5 focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
                 onSelect={() => onChange(stage)}
               >
                 <Dot color={stage.color} />
-                <span className="flex-1">{stage.name}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {stage.name}
+                </span>
                 {stage.id === next && (
                   <span className="text-sm text-link">Next</span>
                 )}

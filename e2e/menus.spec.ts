@@ -9,6 +9,7 @@ import {
   locationField,
   openTab,
   publishDraft,
+  queryDatabase,
   reasonField,
   recordedEmails,
   setStatus,
@@ -327,6 +328,73 @@ test('one item in a menu is clearly marked', async ({ page }) => {
   await expect(options(page)).toHaveCount(4)
   await expect.poll(() => marked(options(page))).toEqual([`First name ${blue}`])
   expect(await axeProblems(page)).toEqual([])
+})
+
+test('the menu of a card shows long names in full', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Long Names')
+  const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  const words = 'Interview with everyone who works in the kitchen every night'
+  const word = 'Probearbeitstagvorstellungsgespraechsterminvereinbarungsrund'
+  for (const [from, to] of [
+    ['Screening', word],
+    ['Interview', words],
+  ] as const) {
+    await queryDatabase(
+      'open',
+      'update stage set name = $3 where job_id = $1 and name = $2',
+      [board.split('/')[3]!, from, to],
+    )
+  }
+  const items = page.getByRole('menuitem')
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.goto(board)
+    await open(page, cardMenu(page, 'Rosa Rye'))
+    await expect(items.filter({ hasText: word })).toHaveText(`${word}Next`)
+    await expect(items.filter({ hasText: words })).toBeInViewport({ ratio: 1 })
+    expect(
+      await menu(page).evaluate((element) => {
+        const { left, right } = element.getBoundingClientRect()
+        return {
+          inside: left >= 8 && right <= window.innerWidth - 8,
+          cutOff: [element, ...element.querySelectorAll('*')]
+            .filter((part) => part.scrollWidth > part.clientWidth)
+            // Inline parts have no width of their own.
+            .filter((part) => part.clientWidth > 0)
+            .map((part) => part.textContent),
+          sideways: document.documentElement.scrollWidth > window.innerWidth,
+        }
+      }),
+    ).toEqual({ inside: true, cutOff: [], sideways: false })
+    // "Next" stays on one line.
+    const next = (await menu(page)
+      .getByText('Next', { exact: true })
+      .boundingBox())!
+    expect(next.height).toBeLessThan(30)
+    await page.keyboard.press('Escape')
+    await expect(menu(page)).toHaveCount(0)
+  }
+
+  await open(page, cardMenu(page, 'Rosa Rye'))
+  await items.filter({ hasText: words }).click()
+  await expect(page.getByRole('region', { name: words })).toContainText(
+    'Rosa Rye',
+  )
+  // Without a mouse. The first of the others is Applied.
+  await expect(cardMenu(page, 'Rosa Rye')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(items.first()).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(items.filter({ hasText: word })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('region', { name: word })).toContainText(
+    'Rosa Rye',
+  )
+  await expect(menu(page)).toHaveCount(0)
+  await open(page, cardMenu(page, 'Rosa Rye'))
+  await items.filter({ hasText: 'Reject' }).click()
+  await expect(page.getByText('Rosa Rye rejected')).toBeVisible()
 })
 
 test('a letter on the closed menu of stages moves nobody', async ({ page }) => {
