@@ -79,6 +79,17 @@ const readOnlyUntil = (page: Page, what: string) =>
 const choosePlanButtons = (page: Page) =>
   page.getByRole('button', { name: /^Choose / })
 
+const chooseAgain = (page: Page) =>
+  page.getByRole('alertdialog', { name: 'Choose a plan again?' })
+
+/** Back to a page that waits for a payment, where plans can be chosen at once. */
+async function comeBackWaiting(page: Page) {
+  await page.goto('/settings/billing?checkout=done')
+  await page.goto('/dashboard')
+  await page.goBack()
+  await expect(planMessage(page)).toHaveText(lateLine)
+}
+
 async function expectWaiting(page: Page) {
   await expect(planMessage(page)).toHaveText(waitingLine)
   await expect(choosePlanButtons(page)).toHaveCount(4)
@@ -273,9 +284,13 @@ test.describe('with billing on', () => {
     await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
     await expect(barLink(page)).toBeVisible()
     await expect(planMessage(page)).toBeEmpty()
-    await expect(
-      page.getByRole('button', { name: 'Choose Growth' }),
-    ).toBeEnabled()
+    // No payment is awaited any more, so choosing does not ask first.
+    await page.route('**/api/billing/fake-checkout*', (route) =>
+      route.fulfill({ status: 204 }),
+    )
+    const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    await checkout
 
     // A later visit after a checkout waits again, and no other page does.
     await page.getByRole('link', { name: 'Home', exact: true }).click()
@@ -334,13 +349,53 @@ test.describe('with billing on', () => {
     await expect(email).toBeFocused()
     await expectNoSidewaysScroll(page)
     await page.setViewportSize({ width: 1280, height: 720 })
-    // Choosing starts a checkout, and the browser stays on this page.
-    await page.route('**/api/billing/fake-checkout*', (route) =>
-      route.fulfill({ status: 204 }),
-    )
-    const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+
+    // Choosing asks first, because they may have paid already.
+    const sent: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST') sent.push(request.url())
+    })
+    const dialog = chooseAgain(page)
+    const cancel = dialog.getByRole('button', { name: 'Cancel' })
     await growth.click()
-    await checkout
+    await expect(dialog).toHaveAccessibleDescription(lateLine)
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    const dialogEmail = dialog.getByRole('link', { name: 'mohit@hirepug.com' })
+    await expect(dialogEmail).toBeFocused()
+    await expect(dialogEmail).toHaveAttribute(
+      'href',
+      'mailto:mohit@hirepug.com',
+    )
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(growth).toBeFocused()
+
+    await page.setViewportSize({ width: 375, height: 667 })
+    await growth.click()
+    const proceed = dialog.getByRole('button', { name: 'Continue to checkout' })
+    for (const part of [dialog, dialogEmail, cancel, proceed]) {
+      await expect(part).toBeInViewport({ ratio: 1 })
+    }
+    await expectNoSidewaysScroll(page)
+    await cancel.click()
+    await expect(dialog).toHaveCount(0)
+    await expect(growth).toBeFocused()
+    expect(sent).toEqual([])
+    await page.setViewportSize({ width: 1280, height: 720 })
+
+    // Going on starts a checkout, and the browser stays on this page.
+    const checkouts: string[] = []
+    await page.route('**/api/billing/fake-checkout*', (route) => {
+      checkouts.push(route.request().url())
+      return route.fulfill({ status: 204 })
+    })
+    await growth.click()
+    await proceed.click()
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(() => checkouts).toHaveLength(1)
+    expect(checkouts[0]).toContain('product=prod_e2e_growth_annual')
+    expect(sent).toHaveLength(1)
 
     // A payment that comes this late still counts.
     await payElsewhere(page)
@@ -386,12 +441,62 @@ test.describe('with billing on', () => {
     await expect(planMessage(page)).toBeEmpty()
 
     // Also to a page that waited for an earlier checkout.
-    await page.goto('/settings/billing?checkout=done')
-    await expectWaiting(page)
-    await page.goto('/dashboard')
+    await comeBackWaiting(page)
+    await growth.click()
+    await expect(chooseAgain(page)).toBeVisible()
+    await expect(page.getByText('At the checkout')).toHaveCount(0)
+
+    // It asks every time, also after Back from that checkout.
+    await chooseAgain(page)
+      .getByRole('button', { name: 'Continue to checkout' })
+      .click()
+    await expect(page.getByText('At the checkout')).toBeVisible()
     await page.goBack()
-    await expect(planMessage(page)).toHaveText(lateLine)
-    await expect(growth).toBeEnabled()
+    await growth.click()
+    await expect(chooseAgain(page)).toBeVisible()
+  })
+
+  test('a checkout that does not start after the question can be tried again', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Refused Checkout Co')
+    await comeBackWaiting(page)
+    await page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    )
+    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    await chooseAgain(page)
+      .getByRole('button', { name: 'Continue to checkout' })
+      .click()
+    await expect(page.locator('[data-sonner-toast]')).toBeVisible()
+    await expect(chooseAgain(page)).toHaveCount(0)
+    for (const button of await choosePlanButtons(page).all()) {
+      await expect(button).toBeEnabled()
+    }
+    await expect(page.locator('body')).not.toBeFocused()
+  })
+
+  test('a payment that arrives while the page asks closes the question', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Question Co')
+    await comeBackWaiting(page)
+    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    await expect(chooseAgain(page)).toBeVisible()
+    let sent = 0
+    page.on('request', (request) => {
+      if (request.method() === 'POST') sent++
+    })
+
+    await payElsewhere(page)
+    await expect(chooseAgain(page)).toHaveCount(0)
+    await expect(planMessage(page)).toHaveText(thankYou)
+    // Its button is now the disabled "Your plan".
+    await expect(page.getByRole('listitem', { name: 'Growth' })).toBeFocused()
+    expect(sent).toBe(0)
+    expect(await subscriptionOf('question-co')).toEqual([
+      { plan: 'growth', interval: 'monthly', status: 'active' },
+    ])
   })
 
   test('the bar at the top follows a payment that arrives after the checkout', async ({
