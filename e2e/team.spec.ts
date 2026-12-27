@@ -16,6 +16,9 @@ test('a founder creates a company and a new teammate joins it', async ({
   baseURL,
 }) => {
   await signUpWithCompany(page, 'Ada Founder', 'Analytical Engines')
+  await expect(
+    page.getByRole('link', { name: 'Choose someone to interview' }),
+  ).toBeVisible()
   const email = uniqueEmail('grace')
   const link = await invite(page, email)
 

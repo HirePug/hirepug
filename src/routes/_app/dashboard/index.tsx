@@ -73,15 +73,17 @@ function Home() {
             <p className="max-w-[56ch] leading-normal">
               Your interviews show up here, with the time and the call link.
             </p>
-            <Button
-              asChild
-              variant="ghost"
-              className="mt-2 bg-background hover:bg-tint"
-            >
-              <Link to="/dashboard/candidates">
-                Choose someone to interview
-              </Link>
-            </Button>
+            {overview.plansInterviews && (
+              <Button
+                asChild
+                variant="ghost"
+                className="mt-2 bg-background hover:bg-tint"
+              >
+                <Link to="/dashboard/candidates">
+                  Choose someone to interview
+                </Link>
+              </Button>
+            )}
           </div>
         </section>
       )}
