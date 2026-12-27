@@ -26,11 +26,11 @@ export function AuthPage({
   return (
     <div className="grid gap-6 rounded-[20px] bg-card p-6 sm:p-10">
       <div className="grid gap-2">
-        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] text-balance">
+        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere text-balance">
           {title}
         </h1>
         {description && (
-          <p className="leading-normal break-words text-muted-foreground">
+          <p className="leading-normal wrap-anywhere text-muted-foreground">
             {description}
           </p>
         )}

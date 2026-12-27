@@ -316,7 +316,7 @@ export function FormError({ children }: { children?: ReactNode }) {
   return (
     <p
       role="alert"
-      className="text-[15px] font-semibold text-destructive empty:hidden"
+      className="text-[15px] font-semibold wrap-anywhere text-destructive empty:hidden"
     >
       {children}
     </p>

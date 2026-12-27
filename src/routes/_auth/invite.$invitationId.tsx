@@ -30,6 +30,7 @@ function Invite() {
   const { viewerEmail, invitation } = Route.useLoaderData()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
+  const [joined, setJoined] = useState(false)
 
   if (!invitation) {
     return (
@@ -46,9 +47,11 @@ function Invite() {
   async function accept() {
     setPending(true)
     try {
-      await unwrap(
-        authClient.organization.acceptInvitation({ invitationId: id }),
-      )
+      const answer = await authClient.organization.acceptInvitation({
+        invitationId: id,
+      })
+      setJoined(answer.error?.code === 'JOINED_WITHOUT_JOB')
+      await unwrap(Promise.resolve(answer))
       goTo('/dashboard')
     } catch (cause) {
       setError(errorMessage(cause))
@@ -77,13 +80,22 @@ function Invite() {
       ) : viewerEmail.toLowerCase() === email.toLowerCase() ? (
         <div className="grid gap-3">
           <FormError>{error}</FormError>
-          <Button onClick={accept} disabled={pending}>
-            Accept invitation
-          </Button>
+          {joined ? (
+            <Button asChild>
+              {/* Loads fresh, like `goTo`. Takes over the focus of the button. */}
+              <a href="/dashboard" ref={(link) => link?.focus()}>
+                Go to Home
+              </a>
+            </Button>
+          ) : (
+            <Button onClick={accept} disabled={pending}>
+              Accept invitation
+            </Button>
+          )}
         </div>
       ) : (
         <div className="grid gap-3">
-          <p className="leading-normal break-words">
+          <p className="leading-normal wrap-anywhere">
             You are signed in as {viewerEmail}. Sign out, then open this
             invitation with {email}.
           </p>

@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { canManage } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
 import { hasRight, seesJob } from '#/server/db/job-access.ts'
@@ -26,6 +27,7 @@ export async function getJobsOverview(viewer: Viewer) {
       status: job.status,
       departmentId: job.departmentId,
       seesPeople: sql<boolean>`${hasRight(viewer, 'seeCandidates', job.id)}`,
+      plansInterviews: sql<boolean>`${hasRight(viewer, 'workWithCandidates', job.id)}`,
       waiting:
         sql<number>`count(*) filter (where ${application.status} = 'active' and ${stage.kind} = 'applied')`.mapWith(
           Number,
@@ -50,6 +52,10 @@ export async function getJobsOverview(viewer: Viewer) {
     openJobs: open.length,
     /** Whether they see the candidates of at least one open job. */
     seesPeople: seen.length > 0,
+    /** Whether they may plan interviews on at least one job, open or not. Owners
+     * and admins may before there is one. */
+    plansInterviews:
+      canManage(viewer.role) || rows.some((row) => row.plansInterviews),
     departments: departments
       .filter(({ id }) => rows.some((row) => row.departmentId === id))
       .map((row) => row.name),

@@ -31,6 +31,7 @@ import * as schema from '#/server/db/schema.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
 import { sendEmail } from '#/server/jobs/email.ts'
+import { logError } from '#/server/log-error.ts'
 
 // The "Last updated" date of https://hirepug.com/terms. Change it whenever that
 // date changes, or new accounts are recorded with the wrong version.
@@ -288,8 +289,16 @@ function createAuth() {
             organization: org,
           }) => {
             const { data } = invitedJobSchema.safeParse(invitation)
-            if (data) {
+            if (!data) return
+            try {
               await joinInvitedJob(org.id, user.id, data.jobId, data.jobRole)
+            } catch (error) {
+              logError('[invitation] could not add to the job:', error)
+              throw new APIError('INTERNAL_SERVER_ERROR', {
+                // They are in the company by now, so the page cannot try again.
+                code: 'JOINED_WITHOUT_JOB',
+                message: `You joined ${org.name}, but could not be added to the job. Ask an owner or admin to add you.`,
+              })
             }
           },
           beforeUpdateMemberRole: async ({ organization: org }) =>

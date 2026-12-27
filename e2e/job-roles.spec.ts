@@ -164,9 +164,18 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   ).toBeVisible()
   await expect(header(mia, 'Add candidate')).toHaveCount(0)
 
+  const interviewSomeone = mia.getByRole('link', {
+    name: 'Choose someone to interview',
+  })
+  await mia.goto('/dashboard')
+  await expect(mia.getByText('No interviews coming up')).toBeVisible()
+  await expect(interviewSomeone).toHaveCount(0)
+
   // The role changed since this page was opened.
   await setRole('Look Only', 'can_hire', 'Waiter')
   await mia.reload()
+  await expect(interviewSomeone).toBeVisible()
+  await mia.goto(empty)
   await mia.getByRole('button', { name: 'Add candidate' }).first().click()
   const add = mia.getByRole('dialog')
   await add.getByLabel('Full name').fill('Dee Four')

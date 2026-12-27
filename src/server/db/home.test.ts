@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationStatus } from '#/lib/application.ts'
@@ -157,6 +157,7 @@ describe('getJobsOverview', () => {
       jobs: 4,
       openJobs: 3,
       seesPeople: true,
+      plansInterviews: true,
       departments: ['Kitchen', 'Floor'],
       waiting: 7,
       jobsWaiting: 3,
@@ -179,6 +180,42 @@ describe('getJobsOverview', () => {
       seesPeople: false,
       waiting: 0,
     })
+  })
+})
+
+describe('plansInterviews', () => {
+  it('needs a role that allows it on at least one job of the company', async () => {
+    const [mate] = await getDb()
+      .insert(user)
+      .values({ name: 'Mate', email: 'mate@x.com' })
+      .returning()
+    const may = async (role: string) =>
+      (await getJobsOverview({ orgId: orgA, userId: mate!.id, role }))
+        .plansInterviews
+    const join = (orgId: string, jobId: string, role: JobRole) =>
+      getDb()
+        .insert(jobMember)
+        .values({ organizationId: orgId, jobId, userId: mate!.id, role })
+    expect(await may('owner')).toBe(true)
+    expect(await may('admin')).toBe(true)
+    expect(await may('member')).toBe(false)
+
+    await join(orgB, await jobWith(orgB, { title: 'Other' }, []), 'full_access')
+    await join(orgA, await jobWith(orgA, { title: 'Cook' }, []), 'can_review')
+    // A draft counts too.
+    const jobId = await jobWith(orgA, { title: 'Waiter' }, [], false)
+    await join(orgA, jobId, 'can_create')
+    expect(await may('member')).toBe(false)
+    await getDb()
+      .delete(jobMember)
+      .where(and(eq(jobMember.jobId, jobId), eq(jobMember.role, 'lead')))
+    for (const role of ['can_hire', 'full_access', 'lead'] as const) {
+      await getDb()
+        .update(jobMember)
+        .set({ role })
+        .where(eq(jobMember.jobId, jobId))
+      expect(await may('member'), role).toBe(true)
+    }
   })
 })
 

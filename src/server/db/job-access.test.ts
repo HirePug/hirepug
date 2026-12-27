@@ -421,6 +421,7 @@ describe('a member who is not on a job', () => {
       jobs: 1,
       openJobs: 1,
       seesPeople: true,
+      plansInterviews: false,
       departments: [],
       waiting: 1,
       jobsWaiting: 1,
@@ -1039,6 +1040,7 @@ describe('what a role allows on a job', () => {
     expect(await getJobsOverview(cem)).toEqual({
       ...overview,
       seesPeople: true,
+      plansInterviews: false,
       waiting: 1,
       jobsWaiting: 1,
       mostWaiting: { title: 'A', count: 1 },
@@ -1056,6 +1058,7 @@ describe('what a role allows on a job', () => {
     expect(await getJobsOverview(cem)).toEqual({
       ...overview,
       seesPeople: false,
+      plansInterviews: false,
       waiting: 0,
       jobsWaiting: 0,
       mostWaiting: null,
