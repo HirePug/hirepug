@@ -13,13 +13,7 @@ import {
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
 import { goTo, signOut } from '#/components/auth-page.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
@@ -214,31 +208,31 @@ function YourJobs() {
   const list = useRef<HTMLUListElement>(null)
   const place = useRef(0)
   const marked = jobs?.find(({ id }) => id === jobId)
-  const showMarked = useCallback(() => {
-    // Hidden in a narrow window.
-    if (!list.current?.clientHeight) return
-    const link = list.current.querySelector('[aria-current]')
-    if (link) {
-      // Not scrollIntoView, which can scroll the page too.
-      const edges = list.current.getBoundingClientRect()
-      const { top, bottom } = link.getBoundingClientRect()
-      // The next job, or the shadow, stays in view beside it.
-      if (top < edges.top - 1) {
-        list.current.scrollTop += top - edges.top - 16
-      } else if (bottom > edges.bottom + 1) {
-        list.current.scrollTop += bottom - edges.bottom + 16
-      }
-    }
-    place.current = list.current.scrollTop
-  }, [])
   // A new title can have another place in the list.
-  useLayoutEffect(showMarked, [showMarked, marked?.id, marked?.title])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const showMarked = () => {
+      // Hidden in a narrow window.
+      if (!list.current?.clientHeight) return
+      const link = list.current.querySelector('[aria-current]')
+      if (link) {
+        // Not scrollIntoView, which can scroll the page too.
+        const edges = list.current.getBoundingClientRect()
+        const { top, bottom } = link.getBoundingClientRect()
+        // The next job, or the shadow, stays in view beside it.
+        if (top < edges.top - 1) {
+          list.current.scrollTop += top - edges.top - 16
+        } else if (bottom > edges.bottom + 1) {
+          list.current.scrollTop += bottom - edges.bottom + 16
+        }
+      }
+      place.current = list.current.scrollTop
+    }
+    showMarked()
     // Tailwind's md, from which the list is shown.
     const wide = matchMedia('(width >= 48rem)')
     wide.addEventListener('change', showMarked)
     return () => wide.removeEventListener('change', showMarked)
-  }, [showMarked])
+  }, [marked?.id, marked?.title])
   // The router puts back where the list was when a page was open before.
   useEffect(
     () =>
