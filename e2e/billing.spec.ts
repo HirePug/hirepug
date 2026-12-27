@@ -82,6 +82,22 @@ const choosePlanButtons = (page: Page) =>
 const chooseAgain = (page: Page) =>
   page.getByRole('alertdialog', { name: 'Choose a plan again?' })
 
+const planCard = (page: Page, plan: string) =>
+  page.getByRole('listitem', { name: plan })
+
+/** The card of the running plan, when the other way of paying is chosen. */
+async function expectSwitch(
+  page: Page,
+  plan: string,
+  to: 'yearly' | 'monthly',
+) {
+  const card = planCard(page, plan)
+  await expect(card.getByText('Your plan', { exact: true })).toBeVisible()
+  await expect(card.getByRole('button')).toHaveText(`Switch to ${to}`)
+  await expect(choosePlanButtons(page)).toHaveCount(3)
+  await expect(page.getByText('Your plan', { exact: true })).toHaveCount(2)
+}
+
 const toasts = (page: Page) => page.locator('[data-sonner-toast]')
 
 /** Back to a page that waits for a payment, where plans can be chosen at once. */
@@ -638,6 +654,8 @@ test.describe('with billing on', () => {
       await expect(
         page.getByRole('button', { name: `Choose ${plan}` }),
       ).toBeEnabled()
+      await expectSwitch(page, 'Growth', 'yearly')
+      await expect(planCard(page, plan)).toBeFocused()
       expect(await subscriptionOf(slug)).toEqual([
         { plan: 'growth', interval: 'monthly', status },
       ])
@@ -951,7 +969,7 @@ test.describe('with billing on', () => {
       'true',
     )
     await chooseHowToPay(other, 'Monthly')
-    await other.getByRole('button', { name: 'Choose Growth' }).click()
+    await other.getByRole('button', { name: 'Switch to monthly' }).click()
     await expect(other.getByText('Growth, paid monthly')).toBeVisible()
     await expect(howToPay(page, 'Monthly')).toHaveAttribute(
       'aria-pressed',
@@ -967,12 +985,209 @@ test.describe('with billing on', () => {
       'aria-pressed',
       'true',
     )
-    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await page.getByRole('button', { name: 'Switch to yearly' }).click()
     await expect(page.getByText('Scale, paid yearly')).toBeVisible()
     expect(await subscriptionOf('follow-co')).toEqual([
       { plan: 'scale', interval: 'annual', status: 'active' },
     ])
   })
+
+  test('the card of the running plan says how a press changes the way of paying', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Switch Co')
+    await page.goto('/settings/billing')
+    const yourPlan = page
+      .getByRole('listitem')
+      .getByText('Your plan', { exact: true })
+    const expectNoneRuns = async () => {
+      for (const name of ['Yearly', 'Monthly'] as const) {
+        await chooseHowToPay(page, name)
+        await expect(choosePlanButtons(page)).toHaveCount(4)
+        await expect(yourPlan).toHaveCount(0)
+      }
+    }
+    await expectNoneRuns()
+
+    await choosePlan(page, 'Growth')
+    const checkouts: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/fake-checkout'))
+        checkouts.push(request.url())
+    })
+    for (const [name, to, interval] of [
+      ['Yearly', 'yearly', 'annual'],
+      ['Monthly', 'monthly', 'monthly'],
+    ] as const) {
+      await chooseHowToPay(page, name)
+      await expectSwitch(page, 'Growth', to)
+      await page.getByRole('button', { name: `Switch to ${to}` }).click()
+      await expect(toasts(page).first()).toHaveText('Your plan was changed.')
+      await expect(page.getByText(`Growth, paid ${to}`)).toBeVisible()
+      await expect(yourPlan).toHaveCount(1)
+      await expect(
+        planCard(page, 'Growth').getByRole('button', { name: 'Your plan' }),
+      ).toBeDisabled()
+      expect(await subscriptionOf('switch-co')).toEqual([
+        { plan: 'growth', interval, status: 'active' },
+      ])
+      await expect(toasts(page)).toHaveCount(0)
+    }
+    expect(checkouts).toEqual([])
+
+    const setStatus = async (status: string) => {
+      await queryDatabase(
+        'billing',
+        `update subscription set status = $2 where organization_id = ${organizationOf}`,
+        ['switch-co', status],
+      )
+      await page.reload()
+    }
+    await setStatus('past_due')
+    await chooseHowToPay(page, 'Yearly')
+    await expectSwitch(page, 'Growth', 'yearly')
+    await setStatus('canceled')
+    await expectNoneRuns()
+  })
+
+  test('the words on the card of the running plan fit on a phone', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Switch Phone Co')
+    await choosePlan(page, 'Unlimited')
+    const card = planCard(page, 'Unlimited')
+    for (const width of [320, 375, 1280]) {
+      await page.setViewportSize({ width, height: 667 })
+      await chooseHowToPay(page, 'Monthly')
+      const heights = () =>
+        page
+          .getByRole('listitem', { name: /^(Starter|Growth|Scale|Unlimited)$/ })
+          .evaluateAll((all) =>
+            all.map((item) => item.getBoundingClientRect().height),
+          )
+      const before = await heights()
+      expect(before).toHaveLength(4)
+      await chooseHowToPay(page, 'Yearly')
+      await expectSwitch(page, 'Unlimited', 'yearly')
+      expect(await heights()).toEqual(before)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width)
+      const box = (await card.boundingBox())!
+      for (const part of [
+        card.getByText('Your plan', { exact: true }),
+        card.getByRole('button'),
+      ]) {
+        const { x, width: wide } = (await part.boundingBox())!
+        expect(x + wide).toBeLessThanOrEqual(box.x + box.width - 20)
+        expect(
+          await part.evaluate((node) => node.scrollWidth - node.clientWidth),
+        ).toBeLessThanOrEqual(0)
+      }
+    }
+  })
+
+  test('after a press on a plan, the focus is on its card, or where the owner moved it', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Focus Co')
+    await choosePlan(page, 'Growth')
+    const starter = planCard(page, 'Starter')
+    const scale = planCard(page, 'Scale')
+    // Holds the answer to the next press.
+    const hold = async (fails = false) => {
+      const answer = Promise.withResolvers<void>()
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.route('**/_serverFn/**', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue()
+        await answer.promise
+        return fails ? route.abort() : route.continue()
+      })
+      return answer.resolve
+    }
+
+    let answer = await hold(true)
+    await scale.getByRole('button').press('Enter')
+    await expect(scale.getByRole('button')).toBeDisabled()
+    await expect(scale).toBeFocused()
+    answer()
+    await expect(toasts(page)).toBeVisible()
+    await expect(scale.getByRole('button')).toBeEnabled()
+    await expect(scale).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(scale.getByRole('button')).toBeFocused()
+
+    answer = await hold()
+    await page.keyboard.press('Enter')
+    await expect(scale).toBeFocused()
+    answer()
+    await expect(page.getByText('Scale, paid monthly')).toBeVisible()
+    await expect(starter.getByRole('button')).toBeEnabled()
+    await expect(scale).toBeFocused()
+    // The button of this card is now the disabled "Your plan".
+    await page.keyboard.press('Tab')
+    await expect(planCard(page, 'Unlimited').getByRole('button')).toBeFocused()
+
+    answer = await hold()
+    await starter.getByRole('button').press('Enter')
+    await expect(starter).toBeFocused()
+    await howToPay(page, 'Monthly').focus()
+    answer()
+    await expect(page.getByText('Starter, paid monthly')).toBeVisible()
+    await expect(scale.getByRole('button')).toBeEnabled()
+    await expect(howToPay(page, 'Monthly')).toBeFocused()
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+  for (const { asked, width, height } of [
+    { asked: false, width: 1280, height: 720 },
+    { asked: true, width: 1280, height: 720 },
+    // The title of the page is in view too.
+    { asked: false, width: 1280, height: 1100 },
+    { asked: false, width: 375, height: 667 },
+    { asked: true, width: 375, height: 667 },
+  ]) {
+    test(`the cards stay in place when a plan appears ${asked ? 'while the page asks' : 'after a press'}, at ${width} x ${height}`, async ({
+      page,
+    }) => {
+      await signUpWithCompany(
+        page,
+        'Owner',
+        `Still ${asked ? 'Asked' : 'Pressed'} ${width} ${height} Co`,
+      )
+      if (asked) await comeBackWaiting(page)
+      else await page.goto('/settings/billing')
+      await page.setViewportSize({ width, height })
+      // Works only once React is ready.
+      await chooseHowToPay(page, 'Monthly')
+      await page.evaluate(() =>
+        window.scrollTo(0, document.documentElement.scrollHeight),
+      )
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY))
+        .toBeGreaterThan(0)
+      const top = () =>
+        page
+          .locator('li[aria-label="Scale"]')
+          .evaluate((card) => card.getBoundingClientRect().top)
+      const before = await top()
+      const choose = page.getByRole('button', { name: 'Choose Scale' })
+      if (asked) {
+        await choose.click()
+        await expect(chooseAgain(page)).toBeVisible()
+        await payElsewhere(page)
+      } else {
+        await payElsewhere(page)
+        await choose.click()
+      }
+      await expect(toasts(page)).toHaveText(
+        'Thank you. Your Growth plan is active.',
+      )
+      await expect(page.getByText('14 days left in your trial.')).toHaveCount(0)
+      await expect(chooseAgain(page)).toHaveCount(0)
+      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
+    })
+  }
 
   test('"How to pay" fits on a narrow phone, and is one row on a wide screen', async ({
     page,
