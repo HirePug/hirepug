@@ -35,11 +35,23 @@ const addOpenJobs = (server: 'billing' | 'open', slug: string, n: number) =>
     [slug, String(n)],
   )
 
+const howToPay = (page: Page, name: 'Monthly' | 'Yearly') =>
+  page.getByRole('group', { name: 'How to pay' }).getByRole('button', { name })
+
+async function chooseHowToPay(page: Page, name: 'Monthly' | 'Yearly') {
+  const button = howToPay(page, name)
+  // Does nothing until React is ready.
+  await expect(async () => {
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 500,
+    })
+  }).toPass()
+}
+
 async function choosePlan(page: Page, plan: string, yearly = false) {
   await page.goto('/settings/billing')
-  if (yearly) {
-    await page.getByRole('button', { name: 'Yearly: 2 months free' }).click()
-  }
+  if (yearly) await chooseHowToPay(page, 'Yearly')
   await page.getByRole('button', { name: `Choose ${plan}` }).click()
   await expect(
     page.getByText(`${plan}, paid ${yearly ? 'yearly' : 'monthly'}`),
@@ -265,41 +277,44 @@ test.describe('with billing on', () => {
     await signUpWithCompany(page, 'Owner', 'Follow Co')
     // Looks for a payment every few seconds, as after a checkout.
     await page.goto('/settings/billing?checkout=done')
-    const how = (tab: Page, name: string) =>
-      tab
-        .getByRole('group', { name: 'How to pay' })
-        .getByRole('button', { name })
     const growth = page.getByRole('listitem', { name: 'Growth' })
     const yourPlan = growth.getByRole('button', { name: 'Your plan' })
-    await expect(how(page, 'Monthly')).toHaveAttribute('aria-pressed', 'true')
+    await expect(howToPay(page, 'Monthly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
 
     const other = await context.newPage()
     await choosePlan(other, 'Growth', true)
-    await expect(how(page, 'Yearly')).toHaveAttribute('aria-pressed', 'true')
+    await expect(howToPay(page, 'Yearly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     await expect(yourPlan).toBeDisabled()
     await expect(growth.getByText('$990 a year')).toBeVisible()
 
     await other.reload()
-    await expect(how(other, 'Yearly')).toHaveAttribute('aria-pressed', 'true')
-    // Does nothing until React is ready.
-    await expect(async () => {
-      await how(other, 'Monthly').click()
-      await expect(how(other, 'Monthly')).toHaveAttribute(
-        'aria-pressed',
-        'true',
-        { timeout: 500 },
-      )
-    }).toPass()
+    await expect(howToPay(other, 'Yearly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await chooseHowToPay(other, 'Monthly')
     await other.getByRole('button', { name: 'Choose Growth' }).click()
     await expect(other.getByText('Growth, paid monthly')).toBeVisible()
-    await expect(how(page, 'Monthly')).toHaveAttribute('aria-pressed', 'true')
+    await expect(howToPay(page, 'Monthly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     await expect(yourPlan).toBeDisabled()
 
     // A choice stays, and is what is bought.
-    await how(page, 'Yearly').click()
+    await howToPay(page, 'Yearly').click()
     await other.getByRole('button', { name: 'Choose Scale' }).click()
     await expect(page.getByText('Scale, paid monthly')).toBeVisible()
-    await expect(how(page, 'Yearly')).toHaveAttribute('aria-pressed', 'true')
+    await expect(howToPay(page, 'Yearly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     await page.getByRole('button', { name: 'Choose Scale' }).click()
     await expect(page.getByText('Scale, paid yearly')).toBeVisible()
     expect(await subscriptionOf('follow-co')).toEqual([
