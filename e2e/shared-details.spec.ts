@@ -188,6 +188,8 @@ test('a late answer leaves a dialog that was opened since alone', async ({
   await openCandidate(page, board, 'Ann One')
   const button = editButton(page)
   const dialog = page.getByRole('dialog')
+  // The name has a value from the start. Only an empty field follows by itself.
+  const name = dialog.getByLabel('Full name')
   const phone = dialog.getByLabel('Phone')
   const location = dialog.getByLabel('Location')
 
@@ -197,6 +199,7 @@ test('a late answer leaves a dialog that was opened since alone', async ({
     await route.continue()
   })
   await button.click()
+  await name.fill('Ann Married')
   await phone.fill('222')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
@@ -206,6 +209,7 @@ test('a late answer leaves a dialog that was opened since alone', async ({
   await location.fill('Paris')
   held.resolve()
   await expect(toast(page, 'Details saved')).toBeVisible()
+  await expect(name).toHaveValue('Ann Married')
   await expect(phone).toHaveValue('222')
   await expect(location).toHaveValue('Paris')
   await expect(location).toBeFocused()
@@ -216,6 +220,7 @@ test('a late answer leaves a dialog that was opened since alone', async ({
   const main = page.getByRole('main')
   await expect(main.getByText('222', { exact: true })).toBeVisible()
   await expect(main.getByText('Paris').first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Ann Married' })).toBeVisible()
 })
 
 test('the edit dialog fits a short screen', async ({ page }) => {

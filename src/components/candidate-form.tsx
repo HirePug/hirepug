@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
@@ -30,7 +30,7 @@ import {
 import { addCandidate, updateCandidate } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { sourcesQuery } from '#/lib/functions/sources.ts'
-import { detailsRefused, isRefusal, roleRefused } from '#/lib/jobs.ts'
+import { detailsRefused, isRefusal, keysOf, roleRefused } from '#/lib/jobs.ts'
 
 type Details = {
   fullName: string
@@ -186,6 +186,20 @@ export function EditCandidateDialog({
       if (formRef.current) onClose()
     },
   )
+  // A field that starts with a value does not follow a new `defaultValue`, and
+  // saving would put the old one back. What someone typed stays.
+  const shown = useRef(candidate)
+  useLayoutEffect(() => {
+    for (const name of keysOf(candidateSchema.shape)) {
+      const field = formRef.current?.elements.namedItem(name)
+      if (
+        field instanceof HTMLInputElement &&
+        field.value === (shown.current[name] ?? '')
+      )
+        field.value = candidate[name] ?? ''
+    }
+    shown.current = candidate
+  }, [candidate])
   const { canEdit, canWork } = candidate
   const told = isRefusal(formError ?? '')
   useEffect(() => {
