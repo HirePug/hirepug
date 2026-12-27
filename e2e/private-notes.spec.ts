@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -14,6 +14,8 @@ import {
 const shared = 'Teammates you mention get an email.'
 const hidden =
   'Only you, the job lead, owners and admins see this. Nobody else gets an email when you mention them.'
+const willShare =
+  'Everyone who can see this application will see this note. Teammates you mention get an email if they did not get one yet.'
 const cream = 'rgb(255, 240, 217)'
 
 const notes = (page: Page) =>
@@ -153,6 +155,18 @@ test('the switch works with the keyboard, on a phone and in both forms', async (
     await expect(
       box.locator('label').filter({ has: page.getByRole('switch') }),
     ).toHaveCSS('outline-style', 'solid')
+    // One ring, which the text field does not cover.
+    const ring = (await box
+      .locator('label')
+      .filter({ has: page.getByRole('switch') })
+      .boundingBox())!
+    expect(ring.y + ring.height).toBeLessThanOrEqual(
+      (await field.boundingBox())!.y,
+    )
+    await expect(toggle(page, form)).not.toHaveCSS(
+      'box-shadow',
+      /0px 0px 0px 3px/,
+    )
     await expect(box).not.toHaveCSS('background-color', cream)
     const { y } = (await toggle(page, form).boundingBox())!
     await page.keyboard.press('Space')
@@ -186,7 +200,7 @@ test('the switch works with the keyboard, on a phone and in both forms', async (
   await page.getByRole('button', { name: 'Edit note' }).click()
   await expect(edited(page)).toHaveAccessibleDescription(hidden)
   await toggle(page, 'edit').click()
-  await expect(edited(page)).toHaveAccessibleDescription('')
+  await expect(edited(page)).toHaveAccessibleDescription(willShare)
   await check('edit', edited(page))
 
   await page.getByRole('link', { name: /see all applications/ }).click()
@@ -195,4 +209,123 @@ test('the switch works with the keyboard, on a phone and in both forms', async (
       'The download has everything about this person, including your team’s notes, also private ones, and evaluations. Read it before you pass it on.',
     ),
   ).toBeVisible()
+})
+
+test('nothing in the form changes while a note is being saved', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Hushed Saves')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openTab(page, 'Notes')
+
+  let release = () => {}
+  const saveSlowly = async (form: 'new' | 'edit', field = text(page)) => {
+    const held = new Promise<void>((done) => (release = done))
+    await page.route('**/_serverFn/**', async (route) => {
+      await held
+      await route.continue()
+    })
+    await formOf(page, form)
+      .getByRole('button', { name: form === 'new' ? 'Add note' : 'Save' })
+      .click()
+    await expect(field).toBeDisabled()
+    await expect(toggle(page, form)).toBeDisabled()
+    await expect(
+      formOf(page, form).getByRole('button', { name: 'Mention' }),
+    ).toBeDisabled()
+    await toggle(page, form).click({ force: true })
+    release()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+  await text(page).fill('Shared words')
+  await saveSlowly('new')
+  await expect(notes(page)).toContainText('Shared words')
+  await expect(notes(page).getByText('Private')).toHaveCount(0)
+  // Ready for the next one.
+  await expect(text(page)).toBeFocused()
+  await expect(text(page)).toHaveValue('')
+
+  await page.getByRole('button', { name: 'Edit note' }).click()
+  // A shared note says nothing until the switch is on.
+  await expect(edited(page)).toHaveAccessibleDescription('')
+  await toggle(page, 'edit').click()
+  await saveSlowly('edit', edited(page))
+  await expect(edited(page)).toHaveCount(0)
+  await expect(notes(page).getByText('Private')).toBeVisible()
+
+  // Not when they went to another field meanwhile.
+  await text(page).fill('More words')
+  await page.route('**/_serverFn/**', async (route) => {
+    await new Promise((done) => setTimeout(done, 500))
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Add note' }).click()
+  await page.getByLabel('Comment').focus()
+  await expect(notes(page)).toHaveCount(2)
+  await expect(text(page)).toHaveValue('')
+  await expect(page.getByLabel('Comment')).toBeFocused()
+  await page.unrouteAll({ behavior: 'wait' })
+})
+
+test('"Write a note." makes room for who sees the note', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Hushed Hints')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openTab(page, 'Notes')
+
+  const check = async (
+    form: 'new' | 'edit',
+    field: Locator,
+    [off, on]: [string, string],
+  ) => {
+    const box = formOf(page, form)
+    const fail = async () => {
+      await field.fill('')
+      await box
+        .getByRole('button', { name: form === 'new' ? 'Add note' : 'Save' })
+        .click()
+      await expect(field).toBeFocused()
+      await expect(field).toHaveAccessibleDescription('Write a note.')
+    }
+    await fail()
+    await page.keyboard.press('a')
+    await expect(field).toHaveAccessibleDescription(off)
+    await fail()
+    await box.getByRole('button', { name: 'Mention' }).click()
+    await page.getByRole('menuitem', { name: '@team' }).click()
+    await expect(field).toHaveAccessibleDescription(off)
+    await expect(field).toBeFocused()
+    await fail()
+    await toggle(page, form).click()
+    await expect(field).toHaveAccessibleDescription(on)
+    await expect(field).not.toHaveAttribute('aria-invalid')
+  }
+  await check('new', text(page), [shared, hidden])
+  await text(page).fill('Asks too much')
+  await page.getByRole('button', { name: 'Add note' }).click()
+  await page.getByRole('button', { name: 'Edit note' }).click()
+  await check('edit', edited(page), [hidden, willShare])
+})
+
+test('the buttons of a private note are beside the name', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Ownerly', 'Hushed Rows')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openTab(page, 'Notes')
+  await text(page).fill('Asks too much')
+  await toggle(page).click()
+  await page.getByRole('button', { name: 'Add note' }).click()
+
+  const row = notes(page)
+  const middle = async (what: Locator) => {
+    const { y, height } = (await what.boundingBox())!
+    return y + height / 2
+  }
+  const name = await middle(row.getByText('Olga Ownerly'))
+  for (const button of ['Edit note', 'Delete note']) {
+    const at = await middle(row.getByRole('button', { name: button }))
+    expect(Math.abs(at - name)).toBeLessThan(3)
+  }
 })
