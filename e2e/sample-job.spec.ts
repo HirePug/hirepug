@@ -254,6 +254,97 @@ test('leaving while it is removed keeps what is typed elsewhere', async ({
   await expect(sampleLink(page)).toHaveCount(0)
 })
 
+test.describe('while it is removed', () => {
+  /** Holds back the removal, and what the page loads meanwhile, which is then
+   * from before the removal. */
+  async function hold(page: Page) {
+    const removal = Promise.withResolvers<void>()
+    const lists = Promise.withResolvers<void>()
+    let asked = 0
+    let answered = 0
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') {
+        await removal.promise
+        return route.continue()
+      }
+      asked++
+      const response = await route.fetch()
+      answered++
+      await lists.promise
+      await route.fulfill({ response })
+    })
+    return async () => {
+      await expect.poll(() => asked > 0 && asked === answered).toBe(true)
+      const removed = page.waitForResponse(
+        (response) => response.request().method() === 'POST',
+      )
+      removal.resolve()
+      await (await removed).finished()
+      // The page handles that answer before the lists arrive.
+      await page.waitForTimeout(500)
+      lists.resolve()
+    }
+  }
+
+  /** The board as the first page, so that no other is in memory. */
+  async function openAlone(page: Page, company: string) {
+    await openSample(page, company)
+    await page.reload({ waitUntil: 'networkidle' })
+    return hold(page)
+  }
+
+  for (const [name, company] of [
+    ['Home', 'Sample To Home'],
+    ['Jobs', 'Sample To Jobs'],
+    ['Candidates', 'Sample To Candidates'],
+    ['Reports', 'Sample To Reports'],
+  ] as const) {
+    test(`leaving for ${name}, which still loads`, async ({ page }) => {
+      const release = await openAlone(page, company)
+      await remove(page).click()
+      await page.getByRole('link', { name, exact: true }).click()
+      await release()
+      await expect(toast(page, 'Sample data removed')).toBeVisible()
+      await expect(heading(page, name)).toBeVisible()
+      await expect(sampleLink(page)).toHaveCount(0)
+      await expect(page.getByText('Amara Okafor')).toHaveCount(0)
+    })
+  }
+
+  test('coming back before the other page has loaded', async ({ page }) => {
+    const release = await openAlone(page, 'Sample Back')
+    await remove(page).click()
+    await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+    await expect(page).toHaveURL(/candidates$/)
+    await page.goBack()
+    await expect(page).toHaveURL(/applicants$/)
+    await release()
+    await expect(toast(page, 'Sample data removed')).toBeVisible()
+    await expect(heading(page, 'Jobs')).toBeVisible()
+    await expect(sampleLink(page)).toHaveCount(0)
+  })
+
+  test('going to another part of the sample job', async ({ page }) => {
+    const release = await openAlone(page, 'Sample Parts')
+    await remove(page).click()
+    await button(page, 'Table').click()
+    await page.getByRole('link', { name: 'Details', exact: true }).click()
+    await release()
+    await expect(toast(page, 'Sample data removed')).toBeVisible()
+    await expect(heading(page, 'Jobs')).toBeVisible()
+    await expect(sampleLink(page)).toHaveCount(0)
+  })
+
+  test('opening one of its people', async ({ page }) => {
+    const release = await openAlone(page, 'Sample Person')
+    await remove(page).click()
+    await page.getByRole('link', { name: 'Sofia Rossi' }).click()
+    await release()
+    await expect(toast(page, 'Sample data removed')).toBeVisible()
+    await expect(heading(page, 'Page not found')).toBeVisible()
+  })
+})
+
 test('only owners and admins can remove it', async ({ page, browser }) => {
   test.slow()
   const company = 'Sample Members'

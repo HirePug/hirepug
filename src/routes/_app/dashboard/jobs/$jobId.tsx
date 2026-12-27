@@ -370,19 +370,32 @@ function SampleNotice({ canRemove }: { canRemove: boolean }) {
       setRemoving(false)
       return
     }
-    // Jobs then loads its lists again. Settings show the sample's sources and
-    // newest applicant too.
-    queryClient.removeQueries({ type: 'inactive' })
+    // The next pages then load their lists again. Settings show the sample's
+    // sources and newest applicant too. Never what is still loading: the page
+    // that waits for it would fail.
+    queryClient.removeQueries({ type: 'inactive', fetchStatus: 'idle' })
+    // That can be from before, so wait for it and load it again.
+    await Promise.allSettled(
+      queryClient
+        .getQueryCache()
+        .findAll({ fetchStatus: 'fetching' })
+        .map((query) => query.promise),
+    )
     // They did not wait, and may be typing elsewhere by now.
     if (!router.latestLocation.pathname.includes(jobId)) {
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Sample data removed')
       return
     }
+    queryClient.removeQueries({ type: 'inactive', fetchStatus: 'idle' })
     // Leave before the rest: reloading this page's data would fail now. What is
     // not saved here belongs to the job that is gone.
     await navigate({ to: '/dashboard/jobs', ignoreBlocker: true })
-    queryClient.removeQueries({ queryKey: jobsKey, type: 'inactive' })
+    queryClient.removeQueries({
+      queryKey: jobsKey,
+      type: 'inactive',
+      fetchStatus: 'idle',
+    })
     toast.success('Sample data removed')
     // The button had it, and is gone.
     const title = document.querySelector('h1')
