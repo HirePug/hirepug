@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import type { InboundDriver } from '#/server/drivers/inbound/index.ts'
+import type {
+  InboundDriver,
+  ReceivedEmail,
+} from '#/server/drivers/inbound/index.ts'
 import { getEnv } from '#/server/env.ts'
 
 // See https://resend.com/docs/dashboard/receiving and, for the signature,
@@ -70,6 +73,27 @@ const emailSchema = z.object({
   headers: z.record(z.string(), z.unknown()).nullish(),
 })
 
+/** Reads what Resend answers about an email. */
+export function readEmail(id: string, answer: unknown): ReceivedEmail {
+  const email = emailSchema.parse(answer)
+  return {
+    id,
+    receivedAt: email.created_at,
+    recipients: allOf(email),
+    from: email.from,
+    subject: email.subject,
+    text: email.text,
+    html: email.html,
+    messageId: email.message_id,
+    headers: new Map(
+      Object.entries(email.headers ?? {}).map(([name, value]) => [
+        name.toLowerCase(),
+        String(value ?? ''),
+      ]),
+    ),
+  }
+}
+
 export const resendDriver: InboundDriver = {
   parseWebhook(body, headers) {
     verify(body, headers)
@@ -89,28 +113,12 @@ export const resendDriver: InboundDriver = {
       },
     )
     if (!response.ok) throw new Error(`Resend: HTTP ${response.status}`)
-    const email = await response
+    return response
       .json()
-      .then((answer) => emailSchema.parse(answer))
+      .then((answer) => readEmail(emailId, answer))
       .catch(() => {
         // The error itself can quote the email, and this one is logged.
         throw new Error('Resend: unreadable answer')
       })
-    return {
-      id: emailId,
-      receivedAt: email.created_at,
-      recipients: allOf(email),
-      from: email.from,
-      subject: email.subject,
-      text: email.text,
-      html: email.html,
-      messageId: email.message_id,
-      headers: new Map(
-        Object.entries(email.headers ?? {}).map(([name, value]) => [
-          name.toLowerCase(),
-          String(value ?? ''),
-        ]),
-      ),
-    }
   },
 }

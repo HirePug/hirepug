@@ -1,4 +1,6 @@
+import { fakeDriver } from '#/server/drivers/inbound/fake.ts'
 import { resendDriver } from '#/server/drivers/inbound/resend.ts'
+import { getEnv } from '#/server/env.ts'
 
 export { WebhookSignatureError } from '#/server/drivers/inbound/resend.ts'
 
@@ -33,4 +35,5 @@ export type InboundDriver = {
   fetchEmail: (emailId: string) => Promise<ReceivedEmail>
 }
 
-export const getInboundDriver = (): InboundDriver => resendDriver
+export const getInboundDriver = (): InboundDriver =>
+  getEnv().INBOUND_DRIVER === 'fake' ? fakeDriver : resendDriver

@@ -137,6 +137,21 @@ export function firstName(fullName: string): string {
   return /^[\p{L}\p{M}'’-]{1,40}$/u.test(first) ? first : 'there'
 }
 
+const MAX_SUBJECT = 200
+
+/** The subject of an answer to an email. */
+export function replySubject(subject: string) {
+  const own = subject.replace(/^(\s*re\s*:)+/i, '').trim()
+  if (!own) return ''
+  return (
+    `Re: ${own}`
+      // Someone else's brackets, as in "[External]", are no placeholders.
+      .replaceAll('[', '(')
+      .replaceAll(']', ')')
+      .slice(0, MAX_SUBJECT)
+  )
+}
+
 const text = (max: number) =>
   z
     .string()
@@ -152,7 +167,7 @@ const text = (max: number) =>
       }
     })
 
-const subject = text(200)
+const subject = text(MAX_SUBJECT)
 const body = text(10_000)
 
 /** The subject and text of an email that is about to be sent. */

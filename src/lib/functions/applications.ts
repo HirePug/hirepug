@@ -1,4 +1,5 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -19,7 +20,7 @@ import { emailSchema } from '#/lib/email-templates.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
-import { requireMember } from '#/lib/middleware.ts'
+import { requireMember, requireMemberEvenIfReadOnly } from '#/lib/middleware.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import { readResume, saveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -141,7 +142,13 @@ export const getCandidate = createServerFn()
       ? await applications.findCandidate(context.membership, data.id)
       : undefined
     if (!candidate) throw notFound()
-    return candidate
+    return {
+      ...candidate,
+      emails: await applications.listCandidateEmails(
+        context.membership,
+        candidate.id,
+      ),
+    }
   })
 
 export const candidateQuery = (candidateId: string) =>
@@ -249,6 +256,69 @@ export const sendCandidateEmail = createServerFn({ method: 'POST' })
   .handler(({ data: { applicationId, ...text }, context }) =>
     emails.sendCandidateEmail(context.membership, applicationId, text),
   )
+
+// More at once than anyone reads. The page marks the others after these.
+const MAX_READ = 500
+
+export const markEmailsRead = createServerFn({ method: 'POST' })
+  .middleware([requireMemberEvenIfReadOnly])
+  .validator(
+    z.object({
+      applicationId: id,
+      emailIds: z
+        .array(id)
+        .min(1)
+        .transform((ids) => ids.slice(0, MAX_READ)),
+    }),
+  )
+  .handler(({ data: { applicationId, emailIds }, context }) =>
+    applications.markEmailsRead(context.membership, applicationId, emailIds),
+  )
+
+/** Takes the "New email" mark of an application away from the lists that the
+ * browser remembers, so that it is gone at once on the way back to them. */
+export function showAsRead(
+  queryClient: QueryClient,
+  applicationId: string,
+  emailIds: string[],
+) {
+  const clear = <T extends { id: string; hasNewEmail: boolean }>(rows: T[]) =>
+    rows.map((row) =>
+      row.id === applicationId ? { ...row, hasNewEmail: false } : row,
+    )
+  const clearEmails = <T extends { id: string; isUnread: boolean }>(
+    rows: T[],
+  ) =>
+    rows.map((row) =>
+      emailIds.includes(row.id) ? { ...row, isUnread: false } : row,
+    )
+  queryClient.setQueryData(
+    applicationQuery(applicationId).queryKey,
+    (found) => found && { ...found, emails: clearEmails(found.emails) },
+  )
+  queryClient.setQueriesData<Awaited<ReturnType<typeof getPipeline>>>(
+    { predicate: ({ queryKey }) => queryKey.at(-1) === 'pipeline' },
+    (cards) => cards && clear(cards),
+  )
+  queryClient.setQueriesData<Awaited<ReturnType<typeof listApplications>>>(
+    { queryKey: [...jobsKey, 'applications'] },
+    (result) => result && { ...result, rows: clear(result.rows) },
+  )
+  queryClient.setQueriesData<Awaited<ReturnType<typeof getCandidate>>>(
+    { queryKey: [...jobsKey, 'candidate'] },
+    (person) =>
+      person && {
+        ...person,
+        applications: clear(person.applications),
+        emails: clearEmails(person.emails),
+      },
+  )
+  // Also for what was on its way by then. But not while someone moves a card:
+  // that reloads everything itself, and before it is saved the card would jump.
+  if (queryClient.isMutating() === 0) {
+    void queryClient.invalidateQueries({ queryKey: jobsKey })
+  }
+}
 
 /** Adds a note, or changes the one with `noteId`. */
 export const saveNote = createServerFn({ method: 'POST' })

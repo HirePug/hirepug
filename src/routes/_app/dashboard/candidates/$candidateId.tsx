@@ -8,6 +8,7 @@ import {
   CandidateDetails,
   EditCandidateDialog,
 } from '#/components/candidate-form.tsx'
+import { Conversation } from '#/components/conversation.tsx'
 import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
@@ -15,6 +16,7 @@ import { NotFoundPart, Section, notFoundTitle } from '#/components/page.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatDate, useTimeZone } from '#/components/time.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Table,
@@ -25,6 +27,7 @@ import {
   TableRow,
 } from '#/components/ui/table.tsx'
 import { candidateQuery } from '#/lib/functions/applications.ts'
+import type { getCandidate } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { deleteCandidate } from '#/lib/functions/privacy.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
@@ -151,6 +154,9 @@ function Candidate() {
                     >
                       {application.jobTitle}
                     </Link>
+                    {application.hasNewEmail && (
+                      <Badge className="mt-1 flex">New email</Badge>
+                    )}
                   </th>
                   <TableCell className="whitespace-normal">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -179,6 +185,7 @@ function Candidate() {
             </TableBody>
           </Table>
         </Section>
+        {canWork && <Emails candidate={candidate} />}
         {viewer?.organization?.canManage && (
           <PersonalData id={candidateId} name={candidate.fullName} />
         )}
@@ -191,6 +198,72 @@ function Candidate() {
         />
       )}
     </>
+  )
+}
+
+/** The emails about each application, to read. They are answered there. */
+function Emails({
+  candidate: { email, emails, applications },
+}: {
+  candidate: Awaited<ReturnType<typeof getCandidate>>
+}) {
+  const conversations = applications
+    .map((application) => ({
+      ...application,
+      emails: emails.filter((row) => row.applicationId === application.id),
+    }))
+    .filter((application) => application.emails.length > 0)
+  return (
+    <Section
+      title="Emails"
+      description="To and from this person, for each job."
+    >
+      {conversations.length === 0 ? (
+        <p className="text-muted-foreground">No emails yet.</p>
+      ) : (
+        <div className="border-t border-border">
+          {conversations.map((application) => (
+            <details key={application.id} className="border-b border-border">
+              <summary className="min-h-11 cursor-pointer py-3 wrap-anywhere marker:text-link">
+                <span className="font-semibold">{application.jobTitle}</span>{' '}
+                <span className="text-muted-foreground">
+                  {application.emails.length}{' '}
+                  {application.emails.length === 1 ? 'email' : 'emails'}
+                </span>{' '}
+                {application.hasNewEmail && (
+                  <Badge className="align-middle">New email</Badge>
+                )}
+              </summary>
+              <div className="grid grid-cols-1 gap-4 pt-1 pb-5">
+                <Conversation
+                  emails={application.emails}
+                  candidateEmail={email}
+                />
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="justify-self-start"
+                >
+                  <Link
+                    to="/dashboard/applications/$applicationId"
+                    params={{ applicationId: application.id }}
+                    search={{ tab: 'emails' }}
+                    hash="timeline"
+                  >
+                    Answer
+                    <span className="sr-only">
+                      {' '}
+                      about {application.jobTitle}
+                    </span>
+                  </Link>
+                </Button>
+              </div>
+            </details>
+          ))}
+        </div>
+      )}
+    </Section>
   )
 }
 

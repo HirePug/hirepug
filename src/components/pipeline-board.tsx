@@ -17,6 +17,7 @@ import {
   useTimeZone,
   viewerTimeZone,
 } from '#/components/time.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -300,6 +301,7 @@ function CardItem({
         >
           {appliedAgo(card, timeZone)}
         </span>
+        {card.hasNewEmail && <Badge className="my-0.5">New email</Badge>}
       </div>
       {card.interview && <NextInterview {...card.interview} />}
       {/* The way to move a card with a keyboard or on a phone. */}

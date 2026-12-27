@@ -147,11 +147,34 @@ describe('parseEnv', () => {
     )
   })
 
-  it('allows the fake billing driver on localhost only', () => {
-    const fake = { ...valid, BILLING_DRIVER: 'fake' }
-    expect(() => parseEnv(fake)).not.toThrow()
+  it.each(['BILLING_DRIVER', 'INBOUND_DRIVER'])(
+    'allows the fake %s on localhost only',
+    (driver) => {
+      const fake = { ...valid, [driver]: 'fake' }
+      expect(() => parseEnv(fake)).not.toThrow()
+      for (const APP_URL of [
+        'https://hire.example.com',
+        'https://localhost.example.com',
+        'http://192.168.1.10:3000',
+      ]) {
+        expect(() => parseEnv({ ...fake, APP_URL })).toThrow(
+          `${driver}: fake is only for tests`,
+        )
+      }
+    },
+  )
+
+  it('receives emails through Resend unless told otherwise', () => {
+    expect(parseEnv(valid).INBOUND_DRIVER).toBe('resend')
+    const env = {
+      ...valid,
+      INBOUND_DOMAIN: 'reply.example.com',
+      INBOUND_DRIVER: 'fake',
+    }
+    // Still checks the signature, but has no use for a key.
+    expect(() => parseEnv(env)).toThrow(/RESEND_WEBHOOK_SECRET: is required/)
     expect(() =>
-      parseEnv({ ...fake, APP_URL: 'https://hire.example.com' }),
-    ).toThrow(/BILLING_DRIVER: fake is only for tests/)
+      parseEnv({ ...env, RESEND_WEBHOOK_SECRET: webhookSecret }),
+    ).not.toThrow()
   })
 })

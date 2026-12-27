@@ -193,6 +193,8 @@ describe('deleteCandidate', () => {
     }
     await receive(grace.id, 'kiwi')
     expect(await rowsWith('kiwi')).toHaveLength(1)
+    // The lead hears of it: the record, and the email in the queue.
+    expect((await rowsWith('New answer about Grace')).length).toBeGreaterThan(1)
     // A daily email that was sent, and names both.
     await getDb().transaction((tx) =>
       queueEmail(
@@ -233,6 +235,7 @@ describe('deleteCandidate', () => {
     expect(await rowsWith(grace.id)).toEqual([])
     expect(await rowsWith(replyToken!)).toEqual([])
     expect(await rowsWith('home.example')).toEqual([])
+    expect(await rowsWith('New answer')).toEqual([])
     expect(await rowsWith('linus')).toEqual(linusBefore)
     const storage = getStorageDriver()
     await expect

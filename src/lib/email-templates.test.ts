@@ -5,8 +5,26 @@ import {
   findMentions,
   firstName,
   matchingPlaceholders,
+  replySubject,
   templateSchema,
 } from './email-templates.ts'
+
+it.each([
+  ['Your interview', 'Re: Your interview'],
+  ['Re: Your interview', 'Re: Your interview'],
+  ['RE:re : Your interview', 'Re: Your interview'],
+  ['Regarding: you', 'Re: Regarding: you'],
+  ['[External] Hi', 'Re: (External) Hi'],
+  ['', ''],
+  ['Re: ', ''],
+])('answers "%s" with "%s"', (subject, answer) => {
+  expect(replySubject(subject)).toBe(answer)
+})
+
+it('answers any subject with one that can be sent', () => {
+  const subject = replySubject(`[a] ${'b'.repeat(1000)}`)
+  expect(emailSchema.safeParse({ subject, body: 'x' }).success).toBe(true)
+})
 
 it('fills in each placeholder once', () => {
   expect(

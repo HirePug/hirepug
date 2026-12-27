@@ -256,6 +256,30 @@ export const listApplicationRecipients = (orgId: string, jobId: string) =>
       ),
     )
 
+/** Who hears about an answer from a candidate: the lead of the job, and who wrote
+ * to them, if they can read it now. */
+export const listAnswerRecipients = (
+  tx: Tx,
+  orgId: string,
+  jobId: string,
+  writerId: string | null,
+) =>
+  tx
+    .select({ name: user.name, email: user.email })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        eq(member.organizationId, orgId),
+        memberHasRight(jobId, 'workWithCandidates'),
+        or(
+          // Only the lead has this right by their role on the job.
+          memberIsOnJob(jobId, 'chooseLead'),
+          writerId ? eq(member.userId, writerId) : undefined,
+        ),
+      ),
+    )
+
 /** Everyone on a job, the lead first. */
 export const listHiringTeam = (viewer: Viewer, jobId: string) =>
   getDb()

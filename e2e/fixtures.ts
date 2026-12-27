@@ -394,6 +394,10 @@ export const chooseDepartment = (page: Page, name: string) =>
 export const chooseLocation = (page: Page, name: string) =>
   chooseIn(locationField(page), name)
 
+/** The form for an email to the candidate, on the Emails tab. */
+export const composer = (page: Page) =>
+  page.getByRole('form', { name: 'New email' })
+
 /** Opens a tab of the timeline on an application. */
 export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>
   page.getByRole('tab', { name }).click()
