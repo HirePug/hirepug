@@ -385,6 +385,73 @@ test('the note with Undo moves nothing on the board', async ({ page }) => {
   }
 })
 
+test('the page stays put when the focus goes to a button beside the note', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Level Pages')
+  const people = Array.from(
+    { length: 25 },
+    (_, index) => `Person ${10 + index}`,
+  )
+  const board = await createBoard(page, 'Baker', { Applied: people })
+  const undo = page.getByRole('button', { name: 'Undo' })
+  const account = page.getByRole('button', { name: /account menu$/ })
+  const menu = page.getByRole('menu')
+  const scrolled = () => page.evaluate(() => window.scrollY)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  for (const table of [false, true]) {
+    await page.goto(table ? `${board}?view=table` : board)
+    await page.waitForLoadState('networkidle')
+    const person = (name: string) =>
+      page.getByRole('button', {
+        name: table ? `stage of ${name}` : `Move ${name} to another stage`,
+      })
+    const first = table ? 'Person 34' : 'Person 10'
+    await person(first).click()
+    await page.getByRole('menuitem', { name: 'Offer' }).click()
+    await expect(undo).toBeEnabled()
+    await expect(menu).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+    await page.evaluate(() => window.scrollTo(0, 0))
+
+    for (const close of ['key', 'click']) {
+      // Not click(), which can scroll first.
+      const { x, y } = (await account.boundingBox())!
+      await page.mouse.click(x + 20, y + 20)
+      await expect(menu).toBeVisible()
+      if (close === 'key') await page.keyboard.press('Escape')
+      else await page.mouse.click(700, 60)
+      await expect(menu).toHaveCount(0)
+      await expect(account).toBeFocused()
+      expect(await scrolled()).toBe(0)
+    }
+
+    // Without a mouse too, there and to Undo.
+    await page.keyboard.press('Shift+Tab')
+    await expect(account).not.toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(account).toBeFocused()
+    expect(await scrolled()).toBe(0)
+
+    // A card or row in the strip of the note, but beside or above it.
+    const low = person('Person 20')
+    await low.evaluate((button) =>
+      window.scrollBy(
+        0,
+        button.getBoundingClientRect().bottom - window.innerHeight + 70,
+      ),
+    )
+    const before = await scrolled()
+    const { x, y } = (await low.boundingBox())!
+    await page.mouse.click(x + 20, y + 10)
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(low).toBeFocused()
+    if (!table) expect(await scrolled()).toBe(before)
+  }
+})
+
 test('a rejected candidate is found again, and can come back', async ({
   page,
 }) => {

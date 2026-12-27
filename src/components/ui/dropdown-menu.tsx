@@ -88,7 +88,20 @@ function DropdownMenuContent({
         onAuxClickCapture={takeClickWhenClosed}
         // Someone can be in another field before the menu has faded out.
         onCloseAutoFocus={(event) => {
-          if (document.activeElement !== document.body) event.preventDefault()
+          if (document.activeElement !== document.body) {
+            event.preventDefault()
+            return
+          }
+          // The button was in view when the menu opened. Radix would scroll to
+          // it, away from the note that lies over the page, for example.
+          const button =
+            event.currentTarget instanceof Element &&
+            document.getElementById(
+              event.currentTarget.getAttribute('aria-labelledby') ?? '',
+            )
+          if (!button) return
+          event.preventDefault()
+          button.focus({ preventScroll: true })
         }}
         {...props}
       />

@@ -267,11 +267,11 @@ export function FloatingChangeNote({
     if (!last || !note.current) return
     const { style } = document.documentElement
     // Long names take more room than the style sheet leaves.
-    style.scrollPaddingBottom = `max(8rem, ${note.current.offsetHeight + 24}px)`
+    style.setProperty('--note-room', `${note.current.offsetHeight + 24}px`)
     const menu = document.getElementById(stageMenuId(last.card.id))
     if (menu && menu === document.activeElement) focusMenu(menu)
     return () => {
-      style.scrollPaddingBottom = ''
+      style.removeProperty('--note-room')
     }
   }, [last])
 
