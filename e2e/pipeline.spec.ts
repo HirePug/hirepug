@@ -698,7 +698,7 @@ test("a long stage name stands beside the stage's dot", async ({
   browser,
 }) => {
   test.slow()
-  await signUpWithCompany(page, 'Olga Owner', 'Long Stages')
+  await signUpWithCompany(page, 'Olga Owner', 'Wordy Stages')
   // May look at everything, but not move people.
   const mate = await addTeammate(page, browser, 'Mia Mate')
   const board = await createBoard(page, 'Baker', {
@@ -718,7 +718,7 @@ test("a long stage name stands beside the stage's dot", async ({
   }
   await setStatus(board, 'Ann One', 'rejected')
   await setStatus(board, 'Ben Two', 'rejected')
-  await shareJobs('Long Stages')
+  await shareJobs('Wordy Stages')
   await queryDatabase(
     'open',
     `update job_member set role = 'can_review'
