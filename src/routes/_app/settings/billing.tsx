@@ -3,7 +3,7 @@ import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
-import { useAction } from '#/components/actions.tsx'
+import { untilClosed, useAction } from '#/components/actions.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -84,8 +84,19 @@ const late = (
  */
 const LOOK_FOR = 120_000
 
-const thank = (planName: string, prices = '') =>
-  toast.success(`Thank you. Your ${planName} plan is active.${prices}`)
+/** The last message that stays, also when the owner leaves this page and comes
+ * back. */
+let lastMessage: string | number = ''
+
+/** Once the owner goes on, it is answered or no longer true. */
+const closeMessage = () => toast.dismiss(lastMessage)
+
+/** Says what the owner would not notice otherwise. */
+function sayUntilClosed(kind: 'success' | 'error', text: string) {
+  closeMessage()
+  // Always a new one: with the same id, it would go away with the old one.
+  lastMessage = toast[kind](text, untilClosed)
+}
 
 /** What a press on a plan asks for, and the running plan that it showed. */
 type Choice = {
@@ -172,7 +183,8 @@ function Billing() {
     // The thanks under "Your plan" can be off the screen, and the plan that
     // arrived can be another one than the owner asked for.
     if (data?.status === 'active') {
-      thank(data.plans.find((plan) => plan.id === data.plan)!.name)
+      const { name } = data.plans.find((plan) => plan.id === data.plan)!
+      toast.success(`Thank you. Your ${name} plan is active.`)
     }
   }, [asksAgain, waiting, data])
   // Gets the focus when the question closes.
@@ -196,6 +208,7 @@ function Billing() {
   const current = data.plans.find((plan) => plan.id === data.plan)!
 
   async function choose({ plan, interval: asked, shown }: Choice) {
+    closeMessage()
     setBusy(plan)
     try {
       const { url, found } = await choosePlan({
@@ -220,20 +233,30 @@ function Billing() {
             ? ` Prices are now shown per ${now === 'annual' ? 'year' : 'month'}.`
             : ''
         if (found.status === 'canceled') {
-          toast.error(
+          sayUntilClosed(
+            'error',
             `Nothing was changed. Your ${found.name} plan was canceled.${prices}`,
           )
         } else if (shown) {
-          toast.error(
+          sayUntilClosed(
+            'error',
             `Nothing was changed. Your plan is now ${found.name}, ${paid(found.interval)}.${prices}`,
           )
-        } else if (found.status === 'active') thank(found.name, prices)
-        else {
-          toast.error(
+        } else if (found.status === 'active') {
+          const thanks = `Thank you. Your ${found.name} plan is active.`
+          if (prices) sayUntilClosed('success', thanks + prices)
+          else toast.success(thanks)
+        } else {
+          sayUntilClosed(
+            'error',
             `Nothing was changed. The payment for your ${found.name} plan failed. Update your card under Manage subscription.${prices}`,
           )
         }
-      } else await act(async () => undefined, 'Your plan was changed.')
+      } else {
+        await act(async () => undefined, 'Your plan was changed.')
+        // Of an earlier press, answered while this one was on its way.
+        closeMessage()
+      }
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -241,6 +264,7 @@ function Billing() {
   }
 
   function ask(button: HTMLButtonElement, next: Question) {
+    closeMessage()
     focusAfter.current = button
     setQuestion(next)
     setAsking(true)
@@ -254,6 +278,7 @@ function Billing() {
   }
 
   async function portal() {
+    closeMessage()
     setBusy('portal')
     try {
       window.location.assign((await openBillingPortal()).url)
@@ -330,6 +355,7 @@ function Billing() {
           className="flex-wrap self-start"
           value={interval}
           onChange={(next) => {
+            closeMessage()
             lastChosen.current = next
             setChosen(next)
           }}

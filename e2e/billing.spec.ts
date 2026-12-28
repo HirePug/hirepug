@@ -122,6 +122,19 @@ async function expectSwitch(
 }
 
 const toasts = (page: Page) => page.locator('[data-sonner-toast]')
+const closeButton = (page: Page) =>
+  toasts(page).getByRole('button', { name: 'Close message' })
+
+/** Changes the plan behind the back of the open page. */
+const setPlan = (
+  slug: string,
+  { plan, interval, status }: Record<'plan' | 'interval' | 'status', string>,
+) =>
+  queryDatabase(
+    'billing',
+    `update subscription set plan = $2, interval = $3, status = $4 where organization_id = ${organizationOf}`,
+    [slug, plan, interval, status],
+  )
 
 /** Back to a page that waits for a payment, where plans can be chosen at once. */
 async function comeBackWaiting(page: Page) {
@@ -826,11 +839,7 @@ test.describe('with billing on', () => {
       await page.setViewportSize({ width: 375, height: 667 })
       const checkouts = await chooseBeforeLooking(page)
       await addOpenJobs('billing', slug, openJobs)
-      await queryDatabase(
-        'billing',
-        `update subscription set plan = $2, interval = $3, status = $4 where organization_id = ${organizationOf}`,
-        [slug, now.plan, now.interval, now.status],
-      )
+      await setPlan(slug, now)
 
       await expect(
         page.getByText(
@@ -857,8 +866,8 @@ test.describe('with billing on', () => {
       if (switches) {
         // Now the page knows about the plan.
         await expectSwitch(page, 'Scale', 'yearly')
-        await expect(toasts(page)).toHaveCount(0)
         await page.getByRole('button', { name: 'Switch to yearly' }).click()
+        await expect(toasts(page)).toHaveCount(0)
         await confirmChange(page)
         await expect(toasts(page)).toHaveText(['Your plan was changed.'])
         await expect(page.getByText('Scale, paid yearly')).toBeVisible()
@@ -1135,7 +1144,6 @@ test.describe('with billing on', () => {
       expect(checkouts).toEqual([])
 
       // Now the page knows that no plan runs, so a press buys one.
-      await expect(toasts(page)).toHaveCount(0)
       await page.route('**/api/billing/fake-checkout*', (route) =>
         route.fulfill({ status: 204 }),
       )
@@ -1144,10 +1152,250 @@ test.describe('with billing on', () => {
       expect((await checkout).url()).toContain(
         `product=prod_e2e_scale_${switches ? 'annual' : 'monthly'}`,
       )
+      await expect(toasts(page)).toHaveCount(0)
       await expect(page.getByRole('alertdialog')).toHaveCount(0)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
   }
+
+  const cardFailed =
+    'Nothing was changed. The payment for your Growth plan failed. Update your card under Manage subscription. Prices are now shown per year.'
+
+  // The page shows a trial, or Growth, paid monthly.
+  for (const { company, trial = false, now, message } of [
+    {
+      company: 'Stays Card Co',
+      trial: true,
+      now: { plan: 'growth', interval: 'annual', status: 'past_due' },
+      message: cardFailed,
+    },
+    {
+      company: 'Stays Thanks Co',
+      trial: true,
+      now: { plan: 'growth', interval: 'annual', status: 'active' },
+      message:
+        'Thank you. Your Growth plan is active. Prices are now shown per year.',
+    },
+    {
+      company: 'Stays Other Co',
+      now: { plan: 'unlimited', interval: 'monthly', status: 'active' },
+      message: 'Nothing was changed. Your plan is now Unlimited, paid monthly.',
+    },
+    {
+      company: 'Stays Ended Co',
+      now: { plan: 'growth', interval: 'monthly', status: 'canceled' },
+      message: 'Nothing was changed. Your Growth plan was canceled.',
+    },
+  ]) {
+    test(`"${message}" stays until it is closed`, async ({ page }) => {
+      const slug = company.toLowerCase().replaceAll(' ', '-')
+      await signUpWithCompany(page, 'Owner', company)
+      if (!trial) await payElsewhere(page)
+      await page.clock.install()
+      for (const way of ['mouse', 'keyboard']) {
+        await setPlan(slug, {
+          plan: trial ? 'starter' : 'growth',
+          interval: 'monthly',
+          status: trial ? 'trialing' : 'active',
+        })
+        if (trial) {
+          await queryDatabase(
+            'billing',
+            `update subscription set provider_subscription_id = null where organization_id = ${organizationOf}`,
+            [slug],
+          )
+        }
+        await openBilling(page)
+        if (trial) await payElsewhere(page, 'annual')
+        await setPlan(slug, now)
+        await page.getByRole('button', { name: 'Choose Scale' }).click()
+        if (!trial) await confirmChange(page)
+        await expect(toasts(page)).toHaveText([message])
+        await expect(planCard(page, 'Scale')).toBeFocused()
+        await page.clock.runFor(15_000)
+        await expect(toasts(page)).toHaveText([message])
+
+        if (way === 'mouse') await closeButton(page).click()
+        else {
+          // This shortcut goes to the messages.
+          await page.keyboard.press('Alt+KeyT')
+          await page.keyboard.press('Tab')
+          await page.keyboard.press('Tab')
+          await expect(closeButton(page)).toBeFocused()
+          await page.keyboard.press('Enter')
+        }
+        await expect(toasts(page)).toHaveCount(0)
+        await expect(planCard(page, 'Scale')).toBeFocused()
+        await page.clock.runFor(15_000)
+        await expect(toasts(page)).toHaveCount(0)
+      }
+    })
+  }
+
+  test('a message that stays goes away once the owner goes on, also after a visit to another page', async ({
+    page,
+  }) => {
+    const slug = 'goes-on-co'
+    await signUpWithCompany(page, 'Owner', 'Goes On Co')
+    await payElsewhere(page)
+    await page.clock.install()
+    await openBilling(page)
+    const unlimited = {
+      plan: 'unlimited',
+      interval: 'monthly',
+      status: 'active',
+    }
+    const scale = { ...unlimited, plan: 'scale' }
+    /** Confirms a change of a plan that is no longer the one on the page. */
+    const refuse = async (now: typeof scale, name: string) => {
+      await setPlan(slug, now)
+      await page.getByRole('button', { name: 'Choose Starter' }).click()
+      await expect(toasts(page)).toHaveCount(0)
+      await confirmChange(page)
+      await expect(toasts(page)).toHaveText([
+        `Nothing was changed. Your plan is now ${name}, paid monthly.`,
+      ])
+    }
+
+    // Of two refused presses, only the second one's message is left.
+    await refuse(scale, 'Scale')
+    await refuse(unlimited, 'Unlimited')
+    await howToPay(page, 'Yearly').click()
+    await expect(toasts(page)).toHaveCount(0)
+
+    await howToPay(page, 'Monthly').click()
+    await refuse(scale, 'Scale')
+    await page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    )
+    await page.getByRole('button', { name: 'Manage subscription' }).click()
+    await expect(toasts(page)).toHaveText([/^HirePug could not be reached/])
+    await expect(closeButton(page)).toHaveCount(0)
+    await page.clock.runFor(5000)
+    await expect(toasts(page)).toHaveCount(0)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    await refuse(unlimited, 'Unlimited')
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+      'Settings',
+    )
+    await page.clock.runFor(15_000)
+    await expect(toasts(page)).toHaveCount(1)
+    await page.goBack()
+    await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await expect(changeQuestion(page)).toBeVisible()
+    await expect(toasts(page)).toHaveCount(0)
+    await confirmChange(page)
+    await expect(toasts(page)).toHaveText(['Your plan was changed.'])
+    await expect(closeButton(page)).toHaveCount(0)
+    await page.clock.runFor(5000)
+    await expect(toasts(page)).toHaveCount(0)
+  })
+
+  test('messages that say all is well, or why a press failed, go away by themselves', async ({
+    page,
+  }) => {
+    const slug = 'brief-co'
+    await signUpWithCompany(page, 'Owner', 'Brief Co')
+    await page.clock.install()
+    await openBilling(page)
+    await payElsewhere(page)
+    const expectBrief = async (text: string | RegExp) => {
+      await expect(toasts(page)).toHaveText([text])
+      await expect(closeButton(page)).toHaveCount(0)
+      await page.clock.runFor(5000)
+      await expect(toasts(page)).toHaveCount(0)
+    }
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await expectBrief('Thank you. Your Growth plan is active.')
+
+    await addOpenJobs('billing', slug, 8)
+    await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await confirmChange(page)
+    await expectBrief('Starter allows 3 open jobs. Close 5 jobs first.')
+
+    await page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    )
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await confirmChange(page)
+    await expectBrief(/./)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+  test('on a phone, a message that stays leaves the account menu free', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Christopher Montgomery', 'Phone Card Co')
+    await openBilling(page)
+    await payElsewhere(page, 'annual')
+    await setPlan('phone-card-co', {
+      plan: 'growth',
+      interval: 'annual',
+      status: 'past_due',
+    })
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await expect(toasts(page)).toHaveText([cardFailed])
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const accountMenu = page.getByRole('button', { name: /account menu$/ })
+    // It slides in from the top.
+    await expect
+      .poll(async () => {
+        const box = (await toasts(page).boundingBox())!
+        const menu = (await accountMenu.boundingBox())!
+        return (
+          box.x >= 0 &&
+          box.x + box.width <= 375 &&
+          box.y >= menu.y + menu.height &&
+          box.y + box.height <= 667
+        )
+      })
+      .toBe(true)
+    await expectNoSidewaysScroll(page)
+    // Not its box, which is a hair smaller while the message slides.
+    const [width, height] = await closeButton(page).evaluate((button) => [
+      button.clientWidth,
+      button.clientHeight,
+    ])
+    expect(width).toBeGreaterThanOrEqual(44)
+    expect(height).toBeGreaterThanOrEqual(44)
+    await accountMenu.click()
+    await expect(
+      page.getByRole('menuitem', { name: 'My profile' }),
+    ).toBeVisible()
+  })
+
+  test('"How to pay" leaves the message that the page could not be updated', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Not Updated Co')
+    await payElsewhere(page)
+    await page.clock.install()
+    await openBilling(page)
+    await page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'GET' ? route.abort() : route.continue(),
+    )
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await confirmChange(page)
+    const message =
+      'Your plan was changed. This page could not be updated. Reload it to see the change.'
+    // The page asks a few times before it gives up.
+    await expect(async () => {
+      await page.clock.runFor(1000)
+      await expect(toasts(page)).toHaveText([message], { timeout: 500 })
+    }).toPass()
+    await howToPay(page, 'Yearly').click()
+    await expect(howToPay(page, 'Yearly')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    // Longer than a message takes to fade out.
+    await page.clock.runFor(1000)
+    await expect(toasts(page)).toHaveText([message])
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 
   test('the message does not say that the prices are per year when the owner pressed "Monthly" before the answer', async ({
     page,
