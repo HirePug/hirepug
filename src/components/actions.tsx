@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
+import { isNotFound } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { toast } from 'sonner'
@@ -21,27 +22,48 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 
 /**
- * Runs a change, then reloads the affected data and reports the outcome.
- * Returns whether it worked.
+ * Runs a change, reloads the affected data and reports the outcome. Returns
+ * whether the change worked, once the data has been asked for again.
  */
 export function useAction(queryKey: QueryKey) {
   const queryClient = useQueryClient()
-  // Reload first, so the message never appears next to outdated data.
   const reload = () => queryClient.invalidateQueries({ queryKey })
+  /** Whether the page still shows something from before the change. Not when the
+   * change took away the right to see it: the page itself says that. */
+  const isOutdated = () =>
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey, type: 'active' })
+      .some(
+        ({ state }) =>
+          state.isInvalidated &&
+          // For another change, which then reports it.
+          state.fetchStatus !== 'fetching' &&
+          !isNotFound(state.error) &&
+          !isRefusal(errorMessage(state.error)),
+      )
   return async <T,>(
     change: () => Promise<T>,
     message: string | ((result: T) => string),
   ) => {
+    let result: T
     try {
-      const result = await change()
-      await reload()
-      toast.success(typeof message === 'string' ? message : message(result))
-      return true
+      result = await change()
     } catch (error) {
-      await reload()
+      // At once: when nothing can be loaded, trying again takes seconds.
       toast.error(errorMessage(error))
+      await reload()
       return false
     }
+    // Reload first, so the message never appears next to outdated data.
+    await reload()
+    const text = typeof message === 'string' ? message : message(result)
+    toast.success(
+      isOutdated()
+        ? `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`
+        : text,
+    )
+    return true
   }
 }
 

@@ -13,6 +13,7 @@ import {
   termsMessage,
   updateOrganizationSchema,
 } from '#/lib/schemas.ts'
+import { shownIp } from '#/server/client-ip.ts'
 import {
   addAuditEntry,
   auditFailedSignIn,
@@ -385,8 +386,9 @@ export async function listSessions(userId: string, currentId: string) {
     .from(session)
     .where(and(eq(session.userId, userId), gt(session.expiresAt, new Date())))
     .orderBy(desc(eq(session.id, currentId)), desc(session.updatedAt))
-  return rows.map(({ userAgent, ...row }) => ({
+  return rows.map(({ userAgent, ipAddress, ...row }) => ({
     ...row,
+    ipAddress: shownIp(ipAddress),
     device: deviceName(userAgent),
     current: row.id === currentId,
   }))

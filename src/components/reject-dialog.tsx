@@ -55,7 +55,11 @@ export function RejectDialog({
   const reason = useRef<HTMLInputElement>(null)
   const { data } = useQuery(templatesQuery)
   const template = data?.templates.find((row) => row.kind === 'rejection')
-  const { data: signature } = useQuery({ ...signatureQuery, enabled: canEmail })
+  const { data: viewer } = useQuery(viewerQuery)
+  const { data: signature } = useQuery({
+    ...signatureQuery(viewer?.user.id ?? ''),
+    enabled: canEmail && Boolean(viewer),
+  })
 
   function goTo(step: 'reason' | 'email') {
     flushSync(() => setWriting(step === 'email'))

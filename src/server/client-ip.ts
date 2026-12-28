@@ -24,3 +24,13 @@ export const requestIp = () =>
     getRequestIP(),
     getEnv().TRUSTED_PROXIES,
   )
+
+/** A stored address, for people. Of an IPv6 address only the network is stored,
+ * the first half, see `clientIp`. */
+export function shownIp(ip: string | null) {
+  if (!ip) return 'Unknown'
+  // The browser's own rules for addresses leave out the zeros.
+  return ip.includes(':')
+    ? `${new URL(`http://[${ip}]`).hostname.slice(1, -1)}/64`
+    : ip
+}

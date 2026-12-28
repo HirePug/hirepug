@@ -147,7 +147,7 @@ test('signing out one browser leaves the others, also after a failure', async ({
   const email = await signUpWithCompany(page, 'Olga Owner', 'Three Browsers')
   const second = await signInElsewhere(browser, baseURL, email)
   const third = await signInElsewhere(browser, baseURL, email)
-  const ip = '2001:0db8:85a3:1234:5678:8a2e:0370:7334'
+  const ip = '2001:db8:85a3:1234::/64'
   // The third was used last, so it stands above the second.
   await queryDatabase(
     'open',
@@ -156,7 +156,7 @@ test('signing out one browser leaves the others, also after a failure', async ({
        select session.id from session join "user" on "user".id = user_id
        where email = $1 order by session.created_at offset 1 limit 1
      )`,
-    [email, ip],
+    [email, '2001:0db8:85a3:1234:0000:0000:0000:0000'],
   )
   await page.setViewportSize({ width: 375, height: 667 })
   await open(page)
@@ -189,7 +189,8 @@ test('signing out one browser leaves the others, also after a failure', async ({
   await page.unroute('**/_serverFn/**')
   await confirm()
   await expect(toasts(page)).toHaveText(['Signed out'])
-  await expect(rows(page)).toHaveCount(2)
+  // Not only a moment later.
+  expect(await rows(page).count()).toBe(2)
   await expect(list(page)).toBeFocused()
   await expectSignedIn(second, false)
   await expectSignedIn(third, true)
@@ -204,6 +205,280 @@ test('signing out one browser leaves the others, also after a failure', async ({
   await expect(toasts(page)).toHaveText(['Signed out'])
   await expect(rows(page)).toHaveCount(1)
   await expect(page.getByText(alone)).toBeVisible()
+})
+
+const sessionsOf = async (email: string) =>
+  (
+    await queryDatabase<{ id: string }>(
+      'open',
+      `select session.id from session join "user" on "user".id = user_id
+       where email = $1 order by session.id`,
+      [email],
+    )
+  ).map(({ id }) => id)
+
+const signatureOf = async (email: string) =>
+  (
+    await queryDatabase<{ email_signature: string }>(
+      'open',
+      'select email_signature from "user" where email = $1',
+      [email],
+    )
+  )[0]!.email_signature
+
+test('a page of someone who is no longer signed in here changes nothing', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  const loadRefused =
+    'Someone else is signed in on this browser now. Reload this page.'
+  const changeRefused =
+    'Someone else is signed in on this browser now, so nothing was changed. Reload this page.'
+  const ada = await signUpWithCompany(page, 'Ada Owner', 'Shared Browser')
+  await addTeammate(page, browser, 'Bea Mate')
+  const [{ email: bea }] = (await queryDatabase<{ email: string }>(
+    'open',
+    `select email from "user" join member on user_id = "user".id
+     join organization on organization.id = organization_id
+     where organization.name = $1 and role = 'member'`,
+    ['Shared Browser'],
+  )) as [{ email: string }]
+  await queryDatabase(
+    'open',
+    `update "user" set email_signature = name where email in ($1, $2)`,
+    [ada, bea],
+  )
+  await signInElsewhere(browser, baseURL, ada)
+  // Its address tells the rows of the two apart.
+  await queryDatabase(
+    'open',
+    `update session set ip_address = '9.9.9.9' from "user"
+     where "user".id = user_id and email = $1`,
+    [bea],
+  )
+
+  const signature = (tab: Page) => tab.getByLabel('Signature')
+  const openTab = async (path = '/dashboard/profile') => {
+    const tab = await page.context().newPage()
+    await tab.goto(path, { waitUntil: 'networkidle' })
+    return tab
+  }
+  const openFromMenu = async (tab: Page) => {
+    await tab.getByRole('button', { name: /account menu$/ }).click()
+    await tab.getByRole('menuitem', { name: 'My profile' }).click()
+  }
+  /** Comes back to a tab. Playwright's are always visible, so tell it. */
+  const comeBack = (tab: Page) =>
+    tab.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    )
+  const other = await openTab('/dashboard')
+  const signInHere = async (email: string) => {
+    await other.getByRole('button', { name: /account menu$/ }).click()
+    await other.getByRole('menuitem', { name: 'Sign out' }).click()
+    await expect(other.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+    await signIn(other, email)
+    await expect(other.getByRole('heading', { name: 'Home' })).toBeVisible()
+  }
+  /** Presses a button, which the server must refuse. */
+  const refusedPress = async (tab: Page, name: string) => {
+    const answered = tab.waitForResponse(
+      (response) => response.request().method() === 'POST',
+    )
+    if (name === 'Save') await button(tab, name).click()
+    else await answer(tab, name).click()
+    expect((await answered).status()).toBe(409)
+  }
+
+  const oneRow = await openTab()
+  const allRows = await openTab()
+  const typed = await openTab()
+  const back = await openTab()
+  const home = await openTab('/dashboard')
+  // This one has the profile in memory.
+  const visited = await openTab()
+  await visited.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(visited.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await signature(typed).fill('Typed by Ada')
+  await button(back, everywhere).focus()
+
+  await signInHere(bea)
+  const before = [await sessionsOf(ada), await sessionsOf(bea)]
+  expect(before.map(({ length }) => length)).toEqual([1, 2])
+
+  await oneRow.getByRole('button', { name: /^Sign out .*, 2 of 2$/ }).click()
+  await refusedPress(oneRow, 'Sign out')
+  await expect(toasts(oneRow)).toHaveText([changeRefused])
+  await button(allRows, everywhere).click()
+  await refusedPress(allRows, everywhere)
+  await expect(toasts(allRows)).toHaveText([changeRefused])
+  await refusedPress(typed, 'Save')
+  await expect(typed.getByRole('alert').getByText(changeRefused)).toBeVisible()
+  await expect(signature(typed)).toHaveValue('Typed by Ada')
+  expect([await sessionsOf(ada), await sessionsOf(bea)]).toEqual(before)
+  expect(await signatureOf(ada)).toBe('Ada Owner')
+  expect(await signatureOf(bea)).toBe('Bea Mate')
+
+  await comeBack(back)
+  for (const tab of [oneRow, allRows, back]) {
+    await expect(tab.getByText(loadRefused)).toBeVisible({ timeout: 2000 })
+    await expect(list(tab)).toHaveCount(0)
+    await expect(button(tab, everywhere)).toHaveCount(0)
+    await expect(tab.getByText('9.9.9.9')).toHaveCount(0)
+    await expect(signature(tab)).toHaveValue('Ada Owner')
+  }
+  await expect(back.getByText(loadRefused)).toBeFocused()
+
+  for (const tab of [home, visited]) {
+    await openFromMenu(tab)
+    await expect(
+      tab.getByRole('heading', { name: 'You can’t open this page' }),
+    ).toBeVisible()
+    await expect(tab.getByText(loadRefused)).toBeVisible()
+    await expect(tab.getByText(/9\.9\.9\.9|Bea Mate/)).toHaveCount(0)
+  }
+
+  // Ada is back, so her old tabs work again.
+  await signInHere(ada)
+  await button(typed, 'Save').click()
+  await expect(typed.getByText('Signature saved')).toBeVisible()
+  expect(await signatureOf(ada)).toBe('Typed by Ada')
+  await comeBack(back)
+  await expect(rows(back)).toHaveCount(2)
+  await expect(list(back)).toBeFocused()
+  await comeBack(oneRow)
+  await signInElsewhere(browser, baseURL, ada)
+  await comeBack(allRows)
+  await expect(rows(allRows)).toHaveCount(3)
+  await oneRow.getByRole('button', { name: /^Sign out .*, 2 of \d$/ }).click()
+  await answer(oneRow, 'Sign out').click()
+  await expect(toasts(oneRow).last()).toHaveText('Signed out')
+  expect(await sessionsOf(ada)).toHaveLength(2)
+  await button(allRows, everywhere).click()
+  await answer(allRows, everywhere).click()
+  await expect(toasts(allRows).last()).toHaveText('Signed out everywhere else')
+  expect(await sessionsOf(ada)).toHaveLength(1)
+
+  // After a reload, it is the page of whoever is signed in.
+  await signInHere(bea)
+  await signInElsewhere(browser, baseURL, bea)
+  await back.reload({ waitUntil: 'networkidle' })
+  await expect(rows(back)).toHaveCount(3)
+  await expect(signature(back)).toHaveValue('Bea Mate')
+  await signature(back).fill('Typed by Bea')
+  await button(back, 'Save').click()
+  await expect(back.getByText('Signature saved')).toBeVisible()
+  await back.getByRole('button', { name: /^Sign out .*, 3 of 3$/ }).click()
+  await answer(back, 'Sign out').click()
+  await expect(rows(back)).toHaveCount(2)
+  await button(back, everywhere).click()
+  await answer(back, everywhere).click()
+  await expect(rows(back)).toHaveCount(1)
+  expect(await signatureOf(bea)).toBe('Typed by Bea')
+})
+
+test('an action that fails says so at once', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Ended Session')
+  await signInElsewhere(browser, baseURL, email)
+  await open(page)
+  const settings = await page.context().newPage()
+  await settings.goto('/dashboard/notifications', { waitUntil: 'networkidle' })
+  await queryDatabase(
+    'open',
+    `delete from session using "user" where "user".id = user_id and email = $1`,
+    [email],
+  )
+  const expectRefusal = async (tab: Page, press: () => Promise<void>) => {
+    const refused = tab.waitForResponse((response) => response.status() === 401)
+    await press()
+    await refused
+    await expect(toasts(tab)).toHaveText(['Sign in to continue.'], {
+      timeout: 1000,
+    })
+  }
+  await page.getByRole('button', { name: /^Sign out .*, 2 of 2$/ }).click()
+  await expectRefusal(page, () => answer(page, 'Sign out').click())
+  await expectRefusal(settings, () =>
+    settings.getByRole('radio', { checked: false }).first().click(),
+  )
+})
+
+test('an action that works says when the page could not be updated', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Lost Updates')
+  await addTeammate(page, browser, 'Mia Mate')
+  await queryDatabase(
+    'open',
+    `update member set role = 'admin' from organization
+     where organization.id = organization_id and name = $1 and role = 'member'`,
+    ['Lost Updates'],
+  )
+  await signInElsewhere(browser, baseURL, email)
+  const team = await page.context().newPage()
+  await team.goto('/settings/team', { waitUntil: 'networkidle' })
+  await open(page)
+  for (const tab of [page, team]) {
+    await tab.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'GET' ? route.abort() : route.fallback(),
+    )
+  }
+  await page.getByRole('button', { name: /^Sign out .*, 2 of 2$/ }).click()
+  await answer(page, 'Sign out').click()
+  await team.getByRole('combobox', { name: 'Role of Mia Mate' }).click()
+  await team.getByRole('option', { name: 'Member' }).click()
+  // The page asks a few times first.
+  await expect(toasts(page)).toHaveText(
+    [
+      'Signed out. This page could not be updated. Reload it to see the change.',
+    ],
+    { timeout: 15_000 },
+  )
+  await expect(rows(page)).toHaveCount(2)
+  await expect(toasts(team)).toHaveText(
+    [
+      'Mia Mate is now Member. They now see only the jobs they are on. This page could not be updated. Reload it to see the change.',
+    ],
+    { timeout: 15_000 },
+  )
+  expect(await sessionsOf(email)).toHaveLength(1)
+})
+
+test('a device and an address that nobody knows have a small letter in a sentence', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Nameless Device')
+  await signInElsewhere(browser, baseURL, email)
+  await queryDatabase(
+    'open',
+    `update session set user_agent = '', ip_address = null
+     where id = (
+       select session.id from session join "user" on "user".id = user_id
+       where email = $1 order by session.created_at desc limit 1
+     )`,
+    [email],
+  )
+  await open(page)
+  await expect(rows(page).last()).toContainText(
+    /^Unknown deviceSign outIP addressUnknown/,
+  )
+  await button(page, 'Sign out unknown device, 2 of 2').click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(
+    dialog.getByRole('heading', { name: 'Sign out unknown device?' }),
+  ).toBeVisible()
+  await expect(dialog).toContainText('IP address unknown.')
 })
 
 test.describe('with billing on', () => {

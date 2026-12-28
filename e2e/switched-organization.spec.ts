@@ -219,7 +219,6 @@ test('changes through the sign-in library are refused the same way', async ({
   await details.goto('/settings/organization')
   await switchTo(other, 'Team Two')
 
-  // This one loads the team again before it says anything.
   await button(page, `Resend invitation to ${invited}`).click()
   await expectRefusal(page)
   await button(page, `Revoke invitation for ${invited}`).click()

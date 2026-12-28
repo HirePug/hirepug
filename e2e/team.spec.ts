@@ -407,6 +407,10 @@ test('a second click after Resend does not hit another person', async ({
     await page.mouse.click(place.x, place.y)
     expect(await isAt(under, place)).toBe(true)
     await expect.poll(() => opacity(under)).toBeLessThan(1)
+    // Why it failed shows before the page has loaded the team again. Only after
+    // that does the last second start.
+    while ((await under.getAttribute('aria-disabled')) === 'true')
+      await page.clock.runFor(20)
     await page.clock.runFor(1000)
     await expect.poll(() => opacity(under)).toBe(1)
   }
