@@ -6,7 +6,7 @@ import {
   SignOutButton,
   goTo,
 } from '#/components/auth-page.tsx'
-import { errorMessage, unwrap } from '#/components/form.tsx'
+import { SubmitButton, errorMessage, unwrap } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getInvitation, viewerQuery } from '#/lib/functions/session.ts'
@@ -93,9 +93,9 @@ function Invite() {
               </a>
             </Button>
           ) : (
-            <Button onClick={accept} disabled={pending}>
+            <SubmitButton onClick={accept} pending={pending}>
               Accept invitation
-            </Button>
+            </SubmitButton>
           )}
           <ButtonError>{error}</ButtonError>
         </div>
