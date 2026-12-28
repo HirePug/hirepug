@@ -202,6 +202,18 @@ describe('parseEnv', () => {
     )
   })
 
+  it.each([
+    ['EMAIL_DAILY_CAP_TRIAL', 50],
+    ['EMAIL_DAILY_CAP_PAID', 500],
+  ] as const)('accepts only whole numbers from 1 as %s', (name, usual) => {
+    expect(parseEnv(valid)[name]).toBe(usual)
+    expect(parseEnv({ ...valid, [name]: '' })[name]).toBe(usual)
+    expect(parseEnv({ ...valid, [name]: '1' })[name]).toBe(1)
+    for (const value of ['0', '-1', '2.5', 'abc']) {
+      expect(() => parseEnv({ ...valid, [name]: value }), value).toThrow(name)
+    }
+  })
+
   it.each(['BILLING_DRIVER', 'INBOUND_DRIVER'])(
     'allows the fake %s on localhost only',
     (driver) => {

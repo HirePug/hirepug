@@ -24,6 +24,8 @@ const productIds = {
   CREEM_PRODUCT_UNLIMITED_ANNUAL: z.string().optional(),
 }
 
+const dailyLimit = z.coerce.number().int().min(1)
+
 const schema = z
   .object({
     APP_URL: z
@@ -84,6 +86,9 @@ const schema = z
     CREEM_WEBHOOK_SECRET: z.string().optional(),
     ...productIds,
     TRIAL_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+    // Emails to candidates that one company can send per UTC day.
+    EMAIL_DAILY_CAP_TRIAL: dailyLimit.default(50),
+    EMAIL_DAILY_CAP_PAID: dailyLimit.default(500),
   })
   .superRefine((env, ctx) => {
     const requireAll = (reason: string, keys: (keyof typeof env)[]) => {

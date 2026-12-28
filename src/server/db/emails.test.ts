@@ -1,13 +1,23 @@
 import { eq, sql } from 'drizzle-orm'
 import ICAL from 'ical.js'
 import { PgBoss } from 'pg-boss'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { JobRole } from '#/lib/jobs.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
+import { findEmailsLeft } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
+import { deleteCandidate } from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { markNotDelivered } from '#/server/db/inbound.ts'
@@ -15,10 +25,14 @@ import { addToTeam, changeTeamRole } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
+  activity,
   application,
+  emailCount,
   emailMessage,
+  interview,
   member,
   organization,
+  subscription,
   user,
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
@@ -857,5 +871,252 @@ describe('answers to HirePug', () => {
       expect(calls[2]).toEqual(calls[0])
       expect(calls[0]![0].messageId).toBe(await stored(first!.recordId))
     })
+  })
+})
+
+describe('the daily limit on emails to candidates', () => {
+  const env = getEnv()
+  const text = { subject: 'x', body: 'x' }
+  const usedUp = (limit: number) =>
+    `Nothing was sent or saved. Your company has used its ${limit} emails to candidates for today. It can send more after midnight UTC.`
+
+  const turnOn = (trial: number, paid = 500) =>
+    Object.assign(env, {
+      BILLING_ENABLED: true,
+      EMAIL_DAILY_CAP_TRIAL: trial,
+      EMAIL_DAILY_CAP_PAID: paid,
+    })
+  afterEach(() => {
+    vi.useRealTimers()
+    turnOn(50)
+    env.BILLING_ENABLED = false
+    env.INBOUND_DOMAIN = undefined
+  })
+
+  const send = (id: string) =>
+    emails.sendCandidateEmail(asOwner(orgA, ada), id, text)
+  const reject = (ids: string[], email?: typeof text) =>
+    applications.changeApplications(asOwner(orgA, ada), ids, {
+      action: 'reject',
+      email,
+    })
+  const saveInterview = (id: string, sendEmail: boolean) =>
+    feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
+      date: '2099-01-05',
+      time: '14:00',
+      timeZone: 'Asia/Kolkata',
+      durationMinutes: 45,
+      locationOrLink: '',
+      notes: '',
+      interviewerIds: [bob],
+      sendEmail,
+    })
+  const applyAll = async (n: number) => {
+    const ids: string[] = []
+    for (let i = 0; i < n; i++) ids.push(await apply(`Person${i}`))
+    return ids
+  }
+  const counted = async () =>
+    (await getDb().select().from(emailCount)).map((row) => row.count)
+  const left = async () => (await findEmailsLeft(orgA))?.left
+
+  it('refuses the email after the last one, and records nothing of it', async () => {
+    turnOn(2)
+    const id = await apply('Grace')
+    expect(await findEmailsLeft(orgA)).toEqual({ left: 2, limit: 2 })
+    await send(id)
+    await send(id)
+    await expect(send(id)).rejects.toThrow(usedUp(2))
+    expect(queue).toHaveBeenCalledTimes(2)
+    expect((await find(id)).emails).toHaveLength(2)
+    expect(await counted()).toEqual([2])
+    expect(await left()).toBe(0)
+    expect(await findEmailsLeft(orgB)).toEqual({ left: 2, limit: 2 })
+  })
+
+  it('does not exist with billing off', async () => {
+    Object.assign(env, { EMAIL_DAILY_CAP_TRIAL: 1, EMAIL_DAILY_CAP_PAID: 1 })
+    const id = await apply('Grace')
+    for (let i = 0; i < 100; i++) await send(id)
+    expect(queue).toHaveBeenCalledTimes(100)
+    expect(await counted()).toEqual([])
+    expect(await findEmailsLeft(orgA)).toBeNull()
+  })
+
+  it('grows at once with a plan, and Unlimited has none', async () => {
+    turnOn(2, 5)
+    const id = await apply('Grace')
+    await send(id)
+    await send(id)
+    const choose = (plan: 'starter' | 'unlimited') =>
+      getDb().update(subscription).set({ status: 'active', plan })
+    await choose('starter')
+    expect(await left()).toBe(3)
+    for (let i = 0; i < 3; i++) await send(id)
+    await expect(send(id)).rejects.toThrow(usedUp(5))
+    await choose('unlimited')
+    expect(await findEmailsLeft(orgA)).toBeNull()
+    await send(id)
+    // It still counts, for a smaller plan on the same day.
+    await choose('starter')
+    expect(await left()).toBe(0)
+    expect(await counted()).toEqual([6])
+  })
+
+  it.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])(
+    'starts again at midnight UTC, also for a server in %s',
+    async (timeZone) => {
+      vi.stubEnv('TZ', timeZone)
+      onTestFinished(() => {
+        vi.unstubAllEnvs()
+      })
+      turnOn(1)
+      const id = await apply('Grace')
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 1, 23, 59) })
+      expect(new Date().getTimezoneOffset()).not.toBe(0)
+      await send(id)
+      await expect(send(id)).rejects.toThrow('has used its 1 email to')
+      vi.setSystemTime(Date.UTC(2026, 0, 2))
+      expect(await left()).toBe(1)
+      await send(id)
+      expect(
+        await getDb()
+          .select({ day: emailCount.day, count: emailCount.count })
+          .from(emailCount)
+          .orderBy(emailCount.day),
+      ).toEqual([
+        { day: '2026-01-01', count: 1 },
+        { day: '2026-01-02', count: 1 },
+      ])
+    },
+  )
+
+  it('gives the last email to one of two requests at once', async () => {
+    turnOn(1)
+    const ids = await applyAll(2)
+    const results = await Promise.allSettled(ids.map(send))
+    expect(results.map((result) => result.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ])
+    expect(
+      results.find((result) => result.status === 'rejected')?.reason,
+    ).toMatchObject({ message: expect.stringContaining('has used its 1') })
+    expect(queue).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let an email and a rejection block each other', async () => {
+    turnOn(500)
+    env.INBOUND_DOMAIN = 'reply.example.com'
+    for (const id of await applyAll(10)) {
+      await Promise.all([send(id), reject([id], text), send(id)])
+    }
+    expect(await counted()).toEqual([30])
+  }, 30_000)
+
+  it('refuses all of a rejection of too many, and changes nobody', async () => {
+    turnOn(3)
+    const ids = await applyAll(5)
+    const before = await getDb().$count(activity)
+    await expect(reject(ids, text)).rejects.toThrow(
+      'Nothing was sent or saved. This needs 5 emails to candidates, and your company has 3 left today. It can send more after midnight UTC.',
+    )
+    for (const id of ids) expect((await find(id)).status).toBe('active')
+    expect(await getDb().$count(activity)).toBe(before)
+    expect(await left()).toBe(3)
+    expect(await reject(ids.slice(0, 2))).toBe(2)
+    expect(await left()).toBe(3)
+    expect(await reject(ids.slice(2), text)).toBe(3)
+    expect(await left()).toBe(0)
+  })
+
+  it('refuses an invitation, but never a cancellation', async () => {
+    turnOn(1)
+    const id = await apply('Grace')
+    await saveInterview(id, true)
+    const [invited] = await feedback.listInterviews(asOwner(orgA), id)
+    queue.mockClear()
+    await expect(saveInterview(id, true)).rejects.toThrow('has used its 1')
+    expect(await getDb().$count(interview)).toBe(1)
+    expect(queue).not.toHaveBeenCalled()
+    expect(await getDb().$count(emailMessage)).toBe(2)
+    await saveInterview(id, false)
+    expect(await getDb().$count(interview)).toBe(2)
+
+    await feedback.closeInterview(
+      asOwner(orgA, ada),
+      id,
+      invited!.id,
+      'canceled',
+    )
+    expect(queued().map(({ to }) => to)).toEqual([
+      'grace@example.com',
+      'bob@x.com',
+    ])
+    expect(await counted()).toEqual([2])
+    expect(await left()).toBe(0)
+  })
+
+  it('is not about "application received", or emails to the team', async () => {
+    turnOn(1)
+    const id = await apply('Grace')
+    await send(id)
+    queue.mockClear()
+    await receiveApplication(
+      { id: orgA, name: 'Acme', slug: 'acme' },
+      { id: jobId, title: 'Cook', slug: null },
+      {
+        fullName: 'Alan',
+        email: 'alan@example.com',
+        phone: null,
+        linkedinUrl: null,
+        coverLetter: null,
+        source: 'careers_page',
+        consentGivenAt: new Date(),
+        resume: null,
+        answers: [],
+      },
+    )
+    await feedback.addNote(asOwner(orgA, ada), id, 'Hi @Bob')
+    await emails.sendTemplateTest(orgA, 'ada@x.com', text)
+    expect(queued().map(({ to }) => to)).toEqual([
+      'alan@example.com',
+      'ada@x.com',
+      'bob@x.com',
+      'ada@x.com',
+    ])
+    expect(await counted()).toEqual([1])
+  })
+
+  it('keeps counting what failed, was replaced or was about someone deleted', async () => {
+    turnOn(3)
+    const id = await apply('Grace')
+    await send(id)
+    driver.send.mockRejectedValueOnce(new Error('refused'))
+    await expect(deliver('1', queued()[0]!, true)).rejects.toThrow()
+    await saveInterview(id, true)
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
+    await feedback.closeInterview(asOwner(orgA, ada), id, row!.id, 'canceled')
+    expect((await find(id)).emails.map(({ status }) => status).sort()).toEqual([
+      'failed',
+      'queued',
+      'replaced',
+    ])
+    const boss = await startQueue()
+    await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
+    await boss.stop()
+    expect(await counted()).toEqual([3])
+  })
+
+  it('holds for every caller that does not say otherwise', async () => {
+    turnOn(1)
+    const id = await apply('Grace')
+    const call = () =>
+      getDb().transaction((tx) =>
+        emails.emailCandidates(tx, orgA, [id], text, {}),
+      )
+    expect(await call()).toBe(1)
+    await expect(call()).rejects.toThrow('has used its 1 email to candidates')
+    expect(await counted()).toEqual([1])
   })
 })

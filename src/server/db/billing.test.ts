@@ -7,6 +7,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
@@ -129,6 +130,26 @@ async function publishJobs(n: number, limit: number | null) {
     await jobs.changeJobStatus(asOwner(orgId), id, 'publish', limit)
   }
 }
+
+it('the plan decides how many emails to candidates a day has', async () => {
+  Object.assign(env, { EMAIL_DAILY_CAP_TRIAL: 2, EMAIL_DAILY_CAP_PAID: 5 })
+  onTestFinished(() => {
+    Object.assign(env, { EMAIL_DAILY_CAP_TRIAL: 50, EMAIL_DAILY_CAP_PAID: 500 })
+  })
+  await getBilling(orgId)
+  const trial = await row()
+  const later = new Date(Date.now() + 86_400_000)
+  const limit = (values: Partial<typeof trial>) =>
+    billingState({ ...trial, ...values }).dailyEmailLimit
+  expect(limit({})).toBe(2)
+  for (const status of ['active', 'past_due', 'canceled'] as const) {
+    const state = { status, currentPeriodEnd: later }
+    for (const plan of ['starter', 'growth', 'scale'] as const) {
+      expect(limit({ ...state, plan })).toBe(5)
+    }
+    expect(limit({ ...state, plan: 'unlimited' })).toBeNull()
+  }
+})
 
 describe('with billing off', () => {
   it('has no plan, no limits and nothing read-only', async () => {

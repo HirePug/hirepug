@@ -99,6 +99,8 @@ async function notify(
       [application.id],
       'application_received',
       {
+        // Nobody on the team wrote it, and it has a limit per IP address.
+        dailyLimit: 'does not count',
         action: {
           label: 'View the job',
           url: careersUrl(org.slug, appliedTo.slug ?? appliedTo.id),

@@ -24,6 +24,7 @@ import { requireMember, requireMemberEvenIfReadOnly } from '#/lib/middleware.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import { readResume, saveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
+import { findEmailsLeft } from '#/server/db/billing.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { listJobTeam } from '#/server/db/job-access.ts'
@@ -109,9 +110,10 @@ export const getApplication = createServerFn()
       ? await applications.findApplication(context.membership, data.id)
       : undefined
     if (!application) throw notFound()
-    const [interviews, team] = await Promise.all([
+    const [interviews, team, emailsLeft] = await Promise.all([
       feedback.listInterviews(context.membership, data.id),
       listJobTeam(context.orgId, application.job.id),
+      findEmailsLeft(context.orgId),
     ])
     return {
       ...application,
@@ -121,6 +123,8 @@ export const getApplication = createServerFn()
       company: context.membership.name,
       /** Or answers go to the inbox of whoever wrote. */
       receivesAnswers: getEnv().INBOUND_DOMAIN !== undefined,
+      /** To candidates, today. Null: there is no limit. */
+      emailsLeft,
     }
   })
 export type ApplicationDetails = Awaited<ReturnType<typeof getApplication>>

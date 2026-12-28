@@ -16,6 +16,7 @@ import {
   AlertDialogTrigger,
 } from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { isOverLimit } from '#/lib/email-limit.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 
@@ -47,15 +48,18 @@ export function useAction(queryKey: QueryKey) {
 /**
  * For forms that go away once the role of the viewer has changed: waits for a
  * change, and if it is refused for that reason, shows the message on the page
- * and reloads.
+ * and reloads. Also reloads after a refusal because of the daily limit on emails,
+ * before the form says so: the page shows how many are left.
  */
 export function useRefusalToast() {
   const queryClient = useQueryClient()
   return <T,>(change: Promise<T>) =>
-    change.catch((error: unknown) => {
+    change.catch(async (error: unknown) => {
       if (isRefusal(errorMessage(error))) {
         toast.error(errorMessage(error))
         void queryClient.invalidateQueries({ queryKey: jobsKey })
+      } else if (isOverLimit(errorMessage(error))) {
+        await queryClient.invalidateQueries({ queryKey: jobsKey })
       }
       throw error
     })
