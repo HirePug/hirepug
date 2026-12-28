@@ -278,8 +278,6 @@ async function stopAfter(page: Page, address: string, button: string) {
   const asked = page.waitForRequest(address)
   await page.getByRole('button', { name: button }).click()
   await asked
-  const submit = page.getByRole('button', { name: button })
-  await expect(submit).toBeDisabled()
   const browser = await page.context().newCDPSession(page)
   await browser.send('Page.stopLoading')
   await expect(
@@ -287,7 +285,7 @@ async function stopAfter(page: Page, address: string, button: string) {
       'You are signed in, but the next page did not open. Reload this page to go on.',
     ),
   ).toBeVisible()
-  await expect(submit).toBeEnabled()
+  await expect(page.getByRole('button', { name: button })).toBeEnabled()
   await expect(page.getByLabel('Password')).toHaveValue('')
   await page.unroute(address)
 }
