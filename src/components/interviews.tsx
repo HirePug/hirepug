@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ConfirmButton,
@@ -27,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
+import { orWithoutEmail } from '#/lib/email-limit.ts'
 import { closeInterview, saveInterview } from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
@@ -191,9 +192,15 @@ function InterviewDialog({
       onClose()
     },
   )
+  const content = useRef<HTMLDivElement>(null)
+  // The error makes the dialog longer, and would push the buttons out of view.
+  useEffect(() => {
+    if (formError) content.current?.scrollTo(0, content.current.scrollHeight)
+  }, [formError])
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
+        ref={content}
         aria-describedby={undefined}
         className="max-h-[90svh] overflow-y-auto"
       >
@@ -281,7 +288,7 @@ function InterviewDialog({
             </span>
           </label>
           <EmailNotSetUp />
-          <FormError>{formError}</FormError>
+          <FormError>{orWithoutEmail(formError, 'save it')}</FormError>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">

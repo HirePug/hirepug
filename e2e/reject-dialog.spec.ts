@@ -48,6 +48,18 @@ async function expectNothingHappened(email: string) {
   expect(await recordedEmails(email)).toEqual([])
 }
 
+const alert = (page: Page) => dialog(page).getByRole('alert')
+const toasts = (page: Page) =>
+  page.locator('[data-sonner-toast][data-type="error"]')
+const unreachable =
+  'HirePug could not be reached. Check your connection and try again.'
+
+/** Lets nothing that changes something reach the server. */
+const loseConnection = (page: Page) =>
+  page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+
 const axeProblems = async (page: Page) =>
   (
     await new AxeBuilder({ page })
@@ -229,13 +241,10 @@ test('the email is written in a second step', async ({ page }) => {
   await expectNothingHappened(email)
 
   // Without a connection, it stays on this step with everything typed.
-  await page.route('**/_serverFn/**', (route) =>
-    route.request().method() === 'POST' ? route.abort() : route.continue(),
-  )
+  await loseConnection(page)
   await button(page, 'Reject and send').click()
-  await expect(
-    page.locator('[data-sonner-toast][data-type="error"]'),
-  ).toBeVisible()
+  await expect(alert(page)).toHaveText(unreachable)
+  await expect(toasts(page)).toHaveCount(0)
   await expect(button(page, 'Reject and send')).toBeEnabled()
   await expect(field(page, 'Message')).toHaveValue('Sorry, [first name]')
   await page.unroute('**/_serverFn/**')
@@ -249,6 +258,97 @@ test('the email is written in a second step', async ({ page }) => {
   expect(await recordedEmails(email)).toMatchObject([
     { subject: 'About bread', body: 'Sorry, Rosa' },
   ])
+})
+
+test('the first step says why it failed too, until the next try', async ({
+  page,
+}) => {
+  const email = await openDialog(page, 'Lost Lines')
+  await details(page).fill('No sourdough')
+  await loseConnection(page)
+  await button(page, 'Reject').click()
+  await expect(alert(page)).toHaveText(unreachable)
+  await expect(toasts(page)).toHaveCount(0)
+  await expect(button(page, 'Reject')).toBeFocused()
+  await sendEmail(page).check()
+  await button(page, 'Next: write email').click()
+  await expect(alert(page)).toHaveCount(0)
+  await button(page, 'Reject and send').click()
+  await expect(alert(page)).toHaveText(unreachable)
+  await button(page, 'Back').click()
+  await expect(alert(page)).toHaveCount(0)
+  await sendEmail(page).uncheck()
+  await page.unroute('**/_serverFn/**')
+  await button(page, 'Reject').click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await rejections(email)).toEqual([
+    { status: 'rejected', details: 'No sourdough' },
+  ])
+})
+
+test('the dialog says that a teammate was faster', async ({ page }) => {
+  const email = await openDialog(page, 'Faster Friends')
+  await queryDatabase(
+    'open',
+    `update application set status = 'rejected' from candidate
+     where candidate.id = candidate_id and email = $1`,
+    [email],
+  )
+  await button(page, 'Reject').click()
+  await expect(alert(page)).toHaveText(
+    'Someone else changed this application first.',
+  )
+  await expect(toasts(page)).toHaveCount(0)
+  // The page behind it is up to date.
+  await button(page, 'Cancel').click()
+  await expect(page.getByRole('button', { name: 'Re-qualify' })).toBeVisible()
+})
+
+test('a note says it when the dialog goes away with the role', async ({
+  page,
+}) => {
+  const email = await openDialog(page, 'Former Bosses')
+  await queryDatabase(
+    'open',
+    `with person as (
+       update member set role = 'member' where organization_id =
+         (select organization_id from candidate where email = $1)
+       returning organization_id, user_id
+     )
+     insert into job_member (organization_id, job_id, user_id, role)
+     select person.organization_id, job_id, user_id, 'can_review'
+     from person, application join candidate on candidate.id = candidate_id
+     where email = $1
+     on conflict (job_id, user_id) do update set role = excluded.role`,
+    [email],
+  )
+  await button(page, 'Reject').click()
+  await expect(toasts(page)).toHaveText(
+    'Your role on this job does not allow this.',
+  )
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(toasts(page)).toBeVisible()
+  await expectNothingHappened(email)
+})
+
+test('a note says it when the dialog was closed before the answer', async ({
+  page,
+}) => {
+  const email = await openDialog(page, 'Hasty Closers')
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await held
+    await route.abort()
+  })
+  await button(page, 'Reject').click()
+  await expect(button(page, 'Reject')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+  release()
+  await expect(toasts(page)).toHaveText(unreachable)
+  await expectNothingHappened(email)
 })
 
 test('unticking the box after writing an email sends nothing', async ({
@@ -288,6 +388,8 @@ test('a reason that is archived during the second step is asked again', async ({
   await expect(reason).toHaveAccessibleDescription(
     '"Other" is no longer in the list. Choose another reason.',
   )
+  await expect(alert(page)).toHaveCount(0)
+  await expect(toasts(page)).toHaveCount(0)
   await expectNothingHappened(email)
 
   // The next step waits for another reason.
