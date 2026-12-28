@@ -102,7 +102,9 @@ export function ApplicationFilters({
   children?: ReactNode
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    // On a wide screen always one line, so that nothing below moves when "Clear
+    // filters" comes. The menus with long names share what the others leave.
+    <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap xl:[&>select]:max-w-max xl:[&>select]:flex-1">
       <SearchBox
         label="Search by name or email"
         value={filter.q}

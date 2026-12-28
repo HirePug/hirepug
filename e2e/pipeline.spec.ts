@@ -594,7 +594,8 @@ test('an Undo opens the column for a card after "Show more"', async ({
   /** Changes Ann, and folds the column by a look at the table. */
   const change = async (to: string) => {
     await page.waitForLoadState('networkidle')
-    if (await more.count()) await more.click()
+    // Not a click: the next one would count as its double click.
+    if (await more.count()) await more.press('Enter')
     await ann.click()
     await page.getByRole('menuitem', { name: to }).click()
     await expect(undo).toBeEnabled()
@@ -750,7 +751,11 @@ test('Enter pressed twice or held on the last "Show more" opens nobody', async (
       await more.focus()
       await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
       await press()
-      await expect(person).toBeFocused()
+      // The list on Candidates shows its rows in a timer after their answer.
+      await expect(async () => {
+        await page.clock.runFor(1)
+        await expect(person).toBeFocused({ timeout: 100 })
+      }).toPass()
       await expect(more).toHaveCount(0)
       address = page.url()
     }
@@ -810,6 +815,70 @@ test('Enter pressed twice or held on the last "Show more" opens nobody', async (
     await enter()
     await page.clock.resume()
     await expect(heading).toBeVisible()
+  }
+})
+
+test('a double click on "Show more" opens nobody', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Double Clicks')
+  const names = (prefix: string, length: number) =>
+    Array.from({ length }, (_, index) => `${prefix} ${101 + index}`)
+  const board = await createBoard(page, 'Baker', {
+    Applied: names('Person', 55),
+    Interview: names('Other', 105),
+  })
+  const pause = (time: number) => page.waitForTimeout(time)
+
+  for (const { list, stage, name } of [
+    { list: board, stage: 'Applied', name: 'Person 151' },
+    { list: board, stage: 'Interview', name: 'Other 151' },
+    { list: '/dashboard/candidates', stage: undefined, name: undefined },
+  ]) {
+    const area = stage ? column(page, stage) : page.locator('main')
+    const more = area.getByRole('button', { name: /^Show .*more$/ })
+    const items = stage
+      ? area.getByRole('listitem')
+      : area.locator('tbody').getByRole('row')
+    const open = async () => {
+      await page.goto(list)
+      await page.waitForLoadState('networkidle')
+      await more.scrollIntoViewIfNeeded()
+      return items.count()
+    }
+    // On the name, and on the button of the menu at the end of a card.
+    for (const side of [0.3, 0.9]) {
+      const before = await open()
+      const address = new URL(page.url()).pathname
+      const scrolled = await page.evaluate(() => window.scrollY)
+      const { x, y, width } = (await more.boundingBox())!
+      const at = [x + width * side, y + 20] as const
+      await page.mouse.click(...at)
+      await pause(90)
+      await expect.poll(() => items.count()).toBeGreaterThan(before)
+      // The press decides, however long it is held.
+      await page.mouse.down()
+      await pause(500)
+      await page.mouse.up()
+      await pause(300)
+      expect(new URL(page.url()).pathname).toBe(address)
+      await expect(page.getByRole('menu')).toHaveCount(0)
+      expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+    }
+
+    // Later, and after the keyboard, a click works.
+    for (const keyboard of [false, true]) {
+      const before = await open()
+      if (keyboard) await more.press('Enter')
+      else await more.click()
+      await expect.poll(() => items.count()).toBeGreaterThan(before)
+      if (!keyboard) await pause(600)
+      const person = name
+        ? page.getByRole('link', { name, exact: true })
+        : items.nth(before).getByRole('link').first()
+      const who = await person.textContent()
+      await person.click()
+      await expect(page.getByRole('heading', { name: who! })).toBeVisible()
+    }
   }
 })
 

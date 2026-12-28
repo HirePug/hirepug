@@ -4,7 +4,8 @@ import {
   stripSearchParams,
   useRouterState,
 } from '@tanstack/react-router'
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
 import { z } from 'zod'
 import {
   ApplicationFilters,
@@ -15,6 +16,7 @@ import { ExportMenu } from '#/components/export-menu.tsx'
 import { EmptyState, PageHeader } from '#/components/page.tsx'
 import {
   TableChangeNote,
+  ignoreDoubleClick,
   nameId,
   useStageChanges,
 } from '#/components/stage-change.tsx'
@@ -53,11 +55,20 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
   }),
   search: { middlewares: [stripSearchParams(defaults)] },
   loaderDeps: ({ search }) => search,
-  loader: ({ context: { queryClient }, deps }) =>
-    Promise.all([
+  loader: async ({ context: { queryClient }, deps, cause }) => {
+    // After "Show more", the page shows the rows it has and loads the others
+    // itself. Waiting here would replace it with "Loading…".
+    if (
+      cause === 'stay' &&
+      queryClient.getQueryData(applicationsQuery(listBefore(deps)).queryKey)
+    ) {
+      return
+    }
+    await Promise.all([
       queryClient.ensureQueryData(applicationsQuery(listOf(deps))),
       queryClient.ensureQueryData(jobStagesQuery),
-    ]),
+    ])
+  },
   head: () => ({ meta: [{ title: 'Candidates · HirePug' }] }),
   component: Candidates,
 })
@@ -73,6 +84,10 @@ const listOf = ({ job, sort, dir, shown, ...filter }: Search) => ({
   sort: { by: sort, dir },
 })
 
+/** The same list before the last "Show more". */
+const listBefore = (search: Search) =>
+  listOf({ ...search, shown: search.shown - STEP })
+
 const candidates = (count: number) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'candidate' : 'candidates'}`
 
@@ -82,9 +97,29 @@ function Candidates() {
   const navigate = Route.useNavigate()
   // The address has the next filter then, but `search` is still the one before.
   const loading = useRouterState({ select: (state) => state.isLoading })
-  const { data: result, isFetching } = useQuery(
-    applicationsQuery(listOf(search)),
-  )
+  const {
+    data: latest,
+    isPlaceholderData,
+    isFetching,
+  } = useQuery({
+    ...applicationsQuery(listOf(search)),
+    // Without a connection, "Show more" fails instead of waiting for one.
+    networkMode: 'always',
+    refetchOnReconnect: true,
+    // The page for errors, when there are no rows to show.
+    throwOnError: (_error, { state }) => state.data === undefined,
+  })
+  const loaded = isPlaceholderData ? undefined : latest
+  // Not the placeholder, which does not follow a change of stage.
+  const { data: before } = useQuery({
+    ...applicationsQuery(listBefore(search)),
+    enabled: !loaded && search.shown > STEP,
+    placeholderData: undefined,
+    staleTime: Infinity,
+  })
+  const result = loaded ?? before ?? latest
+  /** For the rows after "Show more". */
+  const waiting = !loaded && before !== undefined
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
@@ -98,36 +133,69 @@ function Candidates() {
   )
   const open = jobs.filter((row) => row.status === 'open').length
   const filtered = Boolean(job || filter.q || filter.stage || filter.status)
-  // How many rows there were at "Show more", until the new ones are there.
-  const shownBefore = useRef<number>(undefined)
-  // The button has gone after the last rows, and the focus with it. Before the
-  // note under the table looks for a lost focus.
-  useLayoutEffect(() => {
-    const before = shownBefore.current
-    shownBefore.current = undefined
-    if (
-      before === undefined ||
-      // Back can have opened another list instead.
-      search.shown !== before + STEP ||
-      !result ||
-      result.rows.length < result.total ||
-      // Someone can have gone on to another control.
-      document.activeElement !== document.body
-    ) {
-      return
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(() => setSlow(true), 300)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
     }
-    const first = result.rows[before]
-    const name = first && document.getElementById(nameId(first.id))
-    if (name) moves.focusName(name)
-  }, [search])
+  }, [waiting])
+  const moreButton = useRef<HTMLButtonElement>(null)
+  // The last click on "Show more", until the new rows are there.
+  const asked = useRef<{ shown: number; click: MouseEvent; left: boolean }>(
+    undefined,
+  )
+  useEffect(() => {
+    const onFocus = ({ target }: FocusEvent) => {
+      if (asked.current) asked.current.left = target !== moreButton.current
+    }
+    document.addEventListener('focusin', onFocus)
+    return () => document.removeEventListener('focusin', onFocus)
+  }, [])
+  // Before the note under the table looks for a lost focus.
+  useLayoutEffect(() => {
+    if (waiting) return
+    const from = asked.current
+    asked.current = undefined
+    // Back can have opened another list instead.
+    if (!from || !result || search.shown !== from.shown + STEP) return
+    const names = result.rows
+      .slice(from.shown)
+      .flatMap(({ id }) => document.getElementById(nameId(id)) ?? [])
+    ignoreDoubleClick(
+      from.click,
+      names.flatMap((name) => name.closest('tr') ?? []),
+    )
+    // The button has gone after the last rows, and the focus with it.
+    if (
+      names[0] &&
+      result.rows.length === result.total &&
+      // Someone can have gone on to another control.
+      !from.left &&
+      document.activeElement === document.body
+    ) {
+      moves.focusName(names[0])
+    }
+  }, [search, waiting])
   // A new filter or order starts again with the first rows.
   const change = (changes: Partial<Search>) => {
-    shownBefore.current = 'shown' in changes ? search.shown : undefined
+    if (!('shown' in changes)) asked.current = undefined
     return navigate({
       search: (previous) => ({ ...previous, shown: STEP, ...changes }),
       replace: 'q' in changes || 'shown' in changes,
       resetScroll: !('q' in changes || 'shown' in changes),
     })
+  }
+  const showMore = (click: MouseEvent) => {
+    if (waiting) {
+      // Its double click can land on the new rows too.
+      if (asked.current) asked.current.click = click
+      return
+    }
+    asked.current = { shown: search.shown, click, left: false }
+    void change({ shown: search.shown + STEP })
   }
   const clear = () => change({ q: '', job: '', stage: '', status: '', page: 1 })
 
@@ -220,18 +288,26 @@ function Candidates() {
       {rows.length < total && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <Button
+            ref={moreButton}
             variant="secondary"
             size="sm"
+            // Not disabled, which would lose the focus.
+            aria-disabled={waiting}
+            className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
             // shortcut: stops at MAX_SHOWN rows, page through them if teams get that big.
-            disabled={search.shown >= MAX_SHOWN}
-            onClick={() => change({ shown: search.shown + STEP })}
+            disabled={!waiting && search.shown >= MAX_SHOWN}
+            onClick={showMore}
           >
             Show {Math.min(STEP, total - rows.length)} more
           </Button>
-          <span className="text-muted-foreground">
-            Showing {rows.length.toLocaleString('en-US')} of{' '}
-            {total.toLocaleString('en-US')}{' '}
-            {total === 1 ? 'application' : 'applications'}
+          <span aria-live="polite" className="text-muted-foreground">
+            {waiting && slow && <span className="absolute">Loading…</span>}
+            {/* Keeps its room, which is a line of its own on a phone. */}
+            <span className={waiting && slow ? 'invisible' : undefined}>
+              Showing {rows.length.toLocaleString('en-US')} of{' '}
+              {total.toLocaleString('en-US')}{' '}
+              {total === 1 ? 'application' : 'applications'}
+            </span>
           </span>
         </div>
       )}

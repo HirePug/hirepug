@@ -169,6 +169,9 @@ export function useStageChanges(
     onSettled: (_data, _error, { card }) => {
       // Reloading during another move would make that card jump back.
       if (queryClient.isMutating({ mutationKey }) === 1) {
+        // Rows still loading for the first time can be from before the change,
+        // and invalidating does not ask for those again.
+        void queryClient.cancelQueries({ queryKey: tablesKey, type: 'active' })
         void queryClient.invalidateQueries({ queryKey: jobsKey })
       }
       setSaving((ids) =>
@@ -260,6 +263,40 @@ export function useStageChanges(
     focusNext,
     focusMenu,
     focusName,
+  }
+}
+
+/** Leaves the cards or rows that have come after a click on "Show more" alone
+ * when its double click lands on them. */
+export function ignoreDoubleClick(
+  showMore: { detail: number; timeStamp: number },
+  added: Element[],
+) {
+  // Pressed with the keyboard.
+  if (showMore.detail === 0) return
+  let ignored = false
+  const guard = new AbortController()
+  for (const type of ['pointerdown', 'mousedown', 'click'] as const) {
+    window.addEventListener(
+      type,
+      (event) => {
+        // The click belongs to the press before it, however long that was.
+        if (type === 'pointerdown') {
+          const { target, timeStamp } = event
+          const soon = timeStamp - showMore.timeStamp < 500
+          if (!soon) guard.abort()
+          ignored =
+            soon &&
+            target instanceof Node &&
+            added.some((element) => element.contains(target))
+        }
+        // Not a click made with the keyboard.
+        if (!ignored || (type === 'click' && event.detail === 0)) return
+        event.preventDefault()
+        event.stopPropagation()
+      },
+      { capture: true, signal: guard.signal },
+    )
   }
 }
 
