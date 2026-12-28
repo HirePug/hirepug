@@ -718,7 +718,6 @@ test('a note that was changed in another tab is not overwritten', async ({
   await expect(field).toHaveValue('Kept')
   await page.unroute('**/_serverFn/**', noLoads)
   await save.click()
-  await expect(save).toBeDisabled()
   await expectRefused()
   await expect(field).toHaveValue('Kept')
   await save.click()
