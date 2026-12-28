@@ -21,14 +21,10 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import { seedLarge } from '#/server/db/seed.ts'
+import { runtime } from '#/server/runtime.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
 // What the team does with applications after they arrive.
-
-vi.mock(import('#/server/runtime.ts'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getBoss: () => ({ send: vi.fn() }) as unknown as PgBoss,
-}))
 
 let ada: string
 let bob: string
@@ -411,6 +407,7 @@ describe('a note that was changed in another tab', () => {
   ) => feedback.updateNote(viewer, noteId, body, isPrivate, startedFrom)
 
   beforeEach(async () => {
+    runtime.boss = { send: vi.fn() } as unknown as PgBoss
     // Bob cannot read private notes.
     await getDb()
       .update(member)
