@@ -80,19 +80,16 @@ it('reaches localhost without a DNS server, on 127.0.0.1 only', async () => {
 
 it('tries every address of the name', async () => {
   const lines = await mailServer()
-  const { connect } = net
-  vi.spyOn(net, 'connect').mockImplementation(() =>
-    connect({
-      host: 'localhost',
-      port: env.SMTP_PORT,
-      // As a system does that gives the IPv6 address first.
-      lookup: (_host, _options, callback) =>
-        callback(null, [
-          { address: '::1', family: 6 },
-          { address: '127.0.0.1', family: 4 },
-        ]),
-    }),
-  )
+  // As a system does that gives the IPv6 address first.
+  vi.spyOn(dns, 'lookup').mockImplementation(((
+    _host: string,
+    _options: dns.LookupAllOptions,
+    callback: (error: null, addresses: dns.LookupAddress[]) => void,
+  ) =>
+    callback(null, [
+      { address: '::1', family: 6 },
+      { address: '127.0.0.1', family: 4 },
+    ])) as typeof dns.lookup)
   await send()
   expect(lines).toContain('To: b@x.com')
 })
