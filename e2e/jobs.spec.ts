@@ -573,6 +573,13 @@ for (const { letters, from, heading } of [
         await expectClear(row, row.getByRole('link', { name }), overlap)
         await expectClear(row, overlap, where.or(change))
         await expectClear(row, where)
+        // The first one keeps its time.
+        if (index > 0) {
+          await expectClear(row, change, where)
+          expect((await change.boundingBox())!.height).toBeGreaterThanOrEqual(
+            44,
+          )
+        }
         expect((await overlap.boundingBox())!.width).toBeLessThanOrEqual(230)
         for (const [text, size] of [
           [overlap, 16],

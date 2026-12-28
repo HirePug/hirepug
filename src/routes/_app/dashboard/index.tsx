@@ -423,7 +423,7 @@ function Row({
               <Link
                 {...profile}
                 hash="interviews"
-                className="inline-flex min-h-8 items-center pl-[22px] text-sm font-semibold text-link underline"
+                className="inline-flex min-h-11 items-center pl-[22px] text-sm font-semibold text-link underline"
               >
                 Change the time
               </Link>

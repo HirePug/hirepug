@@ -151,7 +151,19 @@ function AppLayout() {
           </div>
           <nav
             aria-label="Main"
-            className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0"
+            // The padding is room for the focus ring, which would be cut off.
+            className="-mx-1.5 -mt-1.5 -mb-0.5 flex gap-1 overflow-x-auto p-1.5 md:m-0 md:flex-col md:overflow-visible md:p-0"
+            // Browsers leave an entry that shows in part where it is. Not for a
+            // press, which must not move what is under the finger. Only the row
+            // scrolls: scrollIntoView would also move the page.
+            onFocus={({ currentTarget: row, target }) => {
+              if (!target.matches(':focus-visible')) return
+              const edge = row.getBoundingClientRect()
+              const { left, right } = target.getBoundingClientRect()
+              row.scrollLeft +=
+                Math.min(0, left - 6 - edge.left) +
+                Math.max(0, right + 6 - edge.right)
+            }}
           >
             <GlobalSearch />
             {[...links, ...(organization.canManage ? [settingsLink] : [])].map(
