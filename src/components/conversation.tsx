@@ -1,6 +1,7 @@
 import { cn } from 'cn'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import type { ReactNode } from 'react'
 import { personName } from '#/components/feedback.tsx'
 import { DownloadIcon, WarningIcon } from '#/components/icons.tsx'
 import { LocalTime } from '#/components/time.tsx'
@@ -9,7 +10,10 @@ import { Button } from '#/components/ui/button.tsx'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { splitQuote } from '#/lib/quoted-text.ts'
 
-type Email = ApplicationDetails['emails'][number]
+type Sent = 'applicationId' | 'sender' | 'sendAs'
+/** One under "Needs review" was not sent by anyone on the team. */
+type Email = Omit<ApplicationDetails['emails'][number], Sent> &
+  Partial<Pick<ApplicationDetails['emails'][number], Sent>>
 
 /** How many emails are shown at first. */
 const SHOWN = 5
@@ -103,24 +107,32 @@ export function Conversation({
           />
         ))}
       </ol>
-      {emails.some((email) => email.direction === 'in') && (
-        <p className="text-sm text-muted-foreground">
-          HirePug shows the address an email gives. It does not prove who wrote
-          it.
-        </p>
-      )}
+      {emails.some((email) => email.direction === 'in') && <AddressNote />}
     </div>
   )
 }
 
-function Message({
+export function AddressNote() {
+  return (
+    <p className="text-sm text-muted-foreground">
+      HirePug shows the address an email gives. It does not prove who wrote it.
+    </p>
+  )
+}
+
+export function Message({
   email,
-  isNew,
+  isNew = false,
   candidateEmail,
+  className,
+  children,
 }: {
   email: Email
-  isNew: boolean
+  isNew?: boolean
   candidateEmail: string
+  className?: string
+  /** Shown below the email. */
+  children?: ReactNode
 }) {
   const received = email.direction === 'in'
   const isOther =
@@ -135,6 +147,7 @@ function Message({
         received
           ? 'justify-self-start border-input bg-background'
           : 'justify-self-end border-transparent bg-tint-strong',
+        className,
       )}
     >
       <div className="grid gap-0.5 wrap-anywhere">
@@ -170,7 +183,7 @@ function Message({
         </p>
         {email.sendAs && (
           <p className="text-sm text-muted-foreground">
-            Sent by {personName(email.sender)}
+            Sent by {personName(email.sender ?? null)}
           </p>
         )}
         <p className="font-medium">{email.subject || '(no subject)'}</p>
@@ -190,6 +203,7 @@ function Message({
         <LocalTime at={email.createdAt} />
         <EmailStatus email={email} />
       </p>
+      {children}
     </li>
   )
 }

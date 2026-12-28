@@ -1,6 +1,8 @@
 import { queryOptions } from '@tanstack/react-query'
+import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import {
   emailSchema,
@@ -9,11 +11,16 @@ import {
 } from '#/lib/email-templates.ts'
 import {
   requireAdmin,
+  requireAdminEvenIfReadOnly,
   requireMember,
   requireMemberEvenIfReadOnly,
 } from '#/lib/middleware.ts'
 import { pagePersonSchema, refuseOtherPerson } from '#/lib/page-organization.ts'
+import { canManage } from '#/lib/schemas.ts'
+import * as applications from '#/server/db/applications.ts'
+import { discardEmail as deleteEmail } from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
+import { attachEmail as moveEmail } from '#/server/db/inbound.ts'
 import { getEnv } from '#/server/env.ts'
 
 /** Everyone can write to candidates, so everyone can read the templates. */
@@ -120,3 +127,49 @@ export const saveSignature = createServerFn({ method: 'POST' })
     await emails.saveSignature(context.user.id, signature)
     return signature
   })
+
+/** Received emails that belong to no application yet. */
+export const getEmailsToReview = createServerFn()
+  .middleware([requireMember])
+  .handler(({ context: { membership } }) => {
+    if (!canManage(membership.role)) throw notFound()
+    return applications.getEmailsToReview(membership)
+  })
+export type EmailToReview = Awaited<
+  ReturnType<typeof getEmailsToReview>
+>['emails'][number]
+
+export const countEmailsToReview = createServerFn()
+  .middleware([requireAdmin])
+  .handler(({ context }) =>
+    applications.countEmailsToReview(context.membership),
+  )
+
+const toReviewKey = [...jobsKey, 'emails-to-review']
+
+export const emailsToReviewCountQuery = queryOptions({
+  queryKey: [...toReviewKey, 'count'],
+  queryFn: () => countEmailsToReview(),
+})
+
+export const emailsToReviewQuery = queryOptions({
+  queryKey: toReviewKey,
+  queryFn: async ({ client }) => {
+    const result = await getEmailsToReview()
+    // The link on the Candidates page is right at once on the way back.
+    client.setQueryData(emailsToReviewCountQuery.queryKey, result.total)
+    return result
+  },
+})
+
+export const attachEmail = createServerFn({ method: 'POST' })
+  .middleware([requireAdmin])
+  .validator(z.object({ emailId: z.uuid(), applicationId: z.uuid() }))
+  .handler(({ data, context }) =>
+    moveEmail(context.membership, data.emailId, data.applicationId),
+  )
+
+export const discardEmail = createServerFn({ method: 'POST' })
+  .middleware([requireAdminEvenIfReadOnly])
+  .validator(z.object({ emailId: z.uuid() }))
+  .handler(({ data, context }) => deleteEmail(context.membership, data.emailId))

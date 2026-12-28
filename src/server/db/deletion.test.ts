@@ -157,6 +157,30 @@ async function receive(applicationId: string, text: string) {
   return key
 }
 
+/** Stores an email that answers none, for "Needs review", with a file. Returns
+ * where the file is. */
+async function receiveNew(from: string, text: string) {
+  const key = `${orgA}/attachments/${crypto.randomUUID()}.pdf`
+  await getStorageDriver().put(key, Buffer.from(`%PDF ${text}`))
+  const email = {
+    id: text,
+    receivedAt: new Date('2026-04-03T22:13:42Z'),
+    recipients: ['hello@reply.example.com'],
+    from,
+    subject: `About ${text}`,
+    text,
+    html: '',
+    messageId: `<${text}@home.example>`,
+    headers: new Map(),
+    attachments: [],
+  }
+  const saved = { storageKey: key, mimeType: 'application/pdf', sizeBytes: 9 }
+  expect(
+    await storeReceivedEmail(email, [{ name: `${text}.pdf`, saved }]),
+  ).toBe(true)
+  return key
+}
+
 /** Every row of every table that contains a text, as "table: row". */
 async function rowsWith(text: string) {
   const { rows: tables } = await getDb().execute<{ name: string }>(sql`
@@ -265,6 +289,31 @@ describe('deleteCandidate', () => {
     ])
   }, 20_000)
 })
+
+it('deleteCandidate deletes emails that belong to no application', async () => {
+  const grace = await apply('Grace')
+  await apply('Linus')
+  const fig = await receiveNew('grace@example.com', 'fig')
+  const lime = await receiveNew('linus@example.com', 'lime')
+  // The email, its attachment and the file.
+  expect(await rowsWith('fig')).toHaveLength(3)
+  const limeBefore = await rowsWith('lime')
+  await getDb()
+    .update(candidate)
+    .set({ email: 'new@example.com' })
+    .where(eq(candidate.id, grace.candidateId))
+  await deletion.deleteCandidate(orgA, ada, grace.candidateId)
+  expect(await rowsWith('fig')).toEqual([])
+  expect(await rowsWith('grace@')).toEqual([])
+  expect(await rowsWith('lime')).toEqual(limeBefore)
+  const storage = getStorageDriver()
+  await expect.poll(() => storage.get(fig), { timeout: 10_000 }).toBeNull()
+  expect(await storage.get(lime)).not.toBeNull()
+
+  await deletion.deleteOrganization(orgA, 'Acme')
+  expect(await rowsWith('lime')).toEqual([])
+  await expect.poll(() => storage.get(lime), { timeout: 10_000 }).toBeNull()
+}, 25_000)
 
 it('deleteCandidate waits for an email that is being written', async () => {
   const { id, candidateId } = await apply('Grace')
@@ -376,6 +425,17 @@ describe('the time limit', () => {
       { type: 'candidates_expired', actor: null, data: { count: 1 } },
       { type: 'retention_changed', data: { from: null, to: 30 } },
     ])
+  }, 20_000)
+
+  it('also deletes their emails that belong to no application', async () => {
+    await rejected('Old', 31)
+    const key = await receiveNew('old@example.com', 'quince')
+    await deletion.setRetention(orgA, ada, 30)
+    await deletion.deleteExpiredCandidates()
+    expect(await rowsWith('quince')).toEqual([])
+    await expect
+      .poll(() => getStorageDriver().get(key), { timeout: 10_000 })
+      .toBeNull()
   }, 20_000)
 
   it('waits for someone who is undoing a rejection', async () => {
@@ -904,6 +964,7 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   )
   await receive(id, 'kiwi')
   await getStorageDriver().delete(await receive(id, 'lost'))
+  await receiveNew('grace@example.com', 'fig')
   expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
@@ -925,6 +986,23 @@ it('exportCandidate has the data and the resume, and only for the team', async (
       },
     ],
   })
+  expect(data.emailsWithoutApplication).toEqual([
+    {
+      direction: 'in',
+      fromName: null,
+      fromAddress: 'grace@example.com',
+      subject: 'About fig',
+      body: 'fig',
+      createdAt: '2026-04-03T22:13:42.000Z',
+      attachments: [{ name: 'fig.pdf', file: 'attachments/2 fig.pdf' }],
+    },
+  ])
+  expect(
+    readFileSync(
+      join(folder, data.emailsWithoutApplication[0].attachments[0].file),
+      'utf8',
+    ),
+  ).toBe('%PDF fig')
   const [first, ...answers] = data.applications[0].emails
   const [kiwi, lost] = ['About kiwi', 'About lost'].map((subject) =>
     answers.find((email: { subject: string }) => email.subject === subject),

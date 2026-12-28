@@ -52,10 +52,10 @@ const shown = (page: Page, address: string) =>
       response.headers()['content-disposition']!.startsWith('inline'),
   )
 
-async function signInHere(page: Page, email: string) {
+async function signInHere(page: Page, email: string, secret = password) {
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill(password)
+  await page.getByLabel('Password').fill(secret)
   await page.getByRole('button', { name: 'Sign in' }).click()
 }
 
@@ -144,13 +144,14 @@ test('the address of a resume leads through Sign in to the resume', async ({
   }
 })
 
-test('after the session ends, the frame links to Sign in and Download saves nothing', async ({
+test('after the session ends, the frame leads through Sign in to the application and Download saves nothing', async ({
   page,
 }) => {
   const { email, address, download, frame } = await openResume(
     page,
     'Resume Session',
   )
+  const application = page.url()
   await page.context().clearCookies()
 
   const saved = page.waitForEvent('download')
@@ -164,9 +165,13 @@ test('after the session ends, the frame links to Sign in and Download saves noth
   // Stays there: Sign in does not open in a frame.
   await frame.getByRole('link', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/\/sign-in\?redirect=/)
+  await signInHere(page, email, 'wrong-password')
+  await expect(page.getByRole('alert')).toBeVisible()
   const resume = shown(page, address)
   await signInHere(page, email)
   await resume
+  await expect(page).toHaveURL(application)
+  await expect(download).toBeVisible()
 })
 
 test('Back to the address of a resume after signing out leads to Sign in', async ({
