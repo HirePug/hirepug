@@ -54,6 +54,7 @@ import { Route as JobsOrgSlugSitemapDotxmlRouteImport } from './routes/jobs/$org
 import { Route as AppDashboardApplicationsApplicationIdRouteImport } from './routes/_app/dashboard/applications/$applicationId'
 import { Route as AppDashboardCandidatesIndexRouteImport } from './routes/_app/dashboard/candidates/index'
 import { Route as AppDashboardCandidatesCandidateIdRouteImport } from './routes/_app/dashboard/candidates/$candidateId'
+import { Route as AppDashboardCandidatesNeedsReviewRouteImport } from './routes/_app/dashboard/candidates/needs-review'
 import { Route as AppDashboardJobsIndexRouteImport } from './routes/_app/dashboard/jobs/index'
 import { Route as AppDashboardJobsJobIdRouteImport } from './routes/_app/dashboard/jobs/$jobId'
 import { Route as AppDashboardJobsNewRouteImport } from './routes/_app/dashboard/jobs/new'
@@ -296,6 +297,12 @@ const AppDashboardCandidatesCandidateIdRoute =
     path: '/dashboard/candidates/$candidateId',
     getParentRoute: () => AppRoute,
   } as any)
+const AppDashboardCandidatesNeedsReviewRoute =
+  AppDashboardCandidatesNeedsReviewRouteImport.update({
+    id: '/dashboard/candidates/needs-review',
+    path: '/dashboard/candidates/needs-review',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppDashboardJobsIndexRoute = AppDashboardJobsIndexRouteImport.update({
   id: '/dashboard/jobs/',
   path: '/dashboard/jobs/',
@@ -409,6 +416,7 @@ export interface FileRoutesByFullPath {
   '/jobs/$orgSlug/': typeof JobsOrgSlugIndexRoute
   '/dashboard/applications/$applicationId': typeof AppDashboardApplicationsApplicationIdRoute
   '/dashboard/candidates/$candidateId': typeof AppDashboardCandidatesCandidateIdRoute
+  '/dashboard/candidates/needs-review': typeof AppDashboardCandidatesNeedsReviewRoute
   '/dashboard/jobs/$jobId': typeof AppDashboardJobsJobIdRouteWithChildren
   '/dashboard/jobs/new': typeof AppDashboardJobsNewRoute
   '/settings/templates/$templateId': typeof AppSettingsTemplatesTemplateIdRoute
@@ -464,6 +472,7 @@ export interface FileRoutesByTo {
   '/jobs/$orgSlug': typeof JobsOrgSlugIndexRoute
   '/dashboard/applications/$applicationId': typeof AppDashboardApplicationsApplicationIdRoute
   '/dashboard/candidates/$candidateId': typeof AppDashboardCandidatesCandidateIdRoute
+  '/dashboard/candidates/needs-review': typeof AppDashboardCandidatesNeedsReviewRoute
   '/dashboard/jobs/new': typeof AppDashboardJobsNewRoute
   '/settings/templates/$templateId': typeof AppSettingsTemplatesTemplateIdRoute
   '/api/export/candidates/$candidateId': typeof ApiExportCandidatesCandidateIdRoute
@@ -523,6 +532,7 @@ export interface FileRoutesById {
   '/jobs/$orgSlug/': typeof JobsOrgSlugIndexRoute
   '/_app/dashboard/applications/$applicationId': typeof AppDashboardApplicationsApplicationIdRoute
   '/_app/dashboard/candidates/$candidateId': typeof AppDashboardCandidatesCandidateIdRoute
+  '/_app/dashboard/candidates/needs-review': typeof AppDashboardCandidatesNeedsReviewRoute
   '/_app/dashboard/jobs/$jobId': typeof AppDashboardJobsJobIdRouteWithChildren
   '/_app/dashboard/jobs/new': typeof AppDashboardJobsNewRoute
   '/_app/settings/templates/$templateId': typeof AppSettingsTemplatesTemplateIdRoute
@@ -582,6 +592,7 @@ export interface FileRouteTypes {
     | '/jobs/$orgSlug/'
     | '/dashboard/applications/$applicationId'
     | '/dashboard/candidates/$candidateId'
+    | '/dashboard/candidates/needs-review'
     | '/dashboard/jobs/$jobId'
     | '/dashboard/jobs/new'
     | '/settings/templates/$templateId'
@@ -637,6 +648,7 @@ export interface FileRouteTypes {
     | '/jobs/$orgSlug'
     | '/dashboard/applications/$applicationId'
     | '/dashboard/candidates/$candidateId'
+    | '/dashboard/candidates/needs-review'
     | '/dashboard/jobs/new'
     | '/settings/templates/$templateId'
     | '/api/export/candidates/$candidateId'
@@ -695,6 +707,7 @@ export interface FileRouteTypes {
     | '/jobs/$orgSlug/'
     | '/_app/dashboard/applications/$applicationId'
     | '/_app/dashboard/candidates/$candidateId'
+    | '/_app/dashboard/candidates/needs-review'
     | '/_app/dashboard/jobs/$jobId'
     | '/_app/dashboard/jobs/new'
     | '/_app/settings/templates/$templateId'
@@ -1049,6 +1062,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDashboardCandidatesCandidateIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/dashboard/candidates/needs-review': {
+      id: '/_app/dashboard/candidates/needs-review'
+      path: '/dashboard/candidates/needs-review'
+      fullPath: '/dashboard/candidates/needs-review'
+      preLoaderRoute: typeof AppDashboardCandidatesNeedsReviewRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/dashboard/jobs/': {
       id: '/_app/dashboard/jobs/'
       path: '/dashboard/jobs'
@@ -1203,6 +1223,7 @@ interface AppRouteChildren {
   AppDashboardIndexRoute: typeof AppDashboardIndexRoute
   AppDashboardApplicationsApplicationIdRoute: typeof AppDashboardApplicationsApplicationIdRoute
   AppDashboardCandidatesCandidateIdRoute: typeof AppDashboardCandidatesCandidateIdRoute
+  AppDashboardCandidatesNeedsReviewRoute: typeof AppDashboardCandidatesNeedsReviewRoute
   AppDashboardJobsJobIdRoute: typeof AppDashboardJobsJobIdRouteWithChildren
   AppDashboardJobsNewRoute: typeof AppDashboardJobsNewRoute
   AppDashboardCandidatesIndexRoute: typeof AppDashboardCandidatesIndexRoute
@@ -1219,6 +1240,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppDashboardApplicationsApplicationIdRoute,
   AppDashboardCandidatesCandidateIdRoute:
     AppDashboardCandidatesCandidateIdRoute,
+  AppDashboardCandidatesNeedsReviewRoute:
+    AppDashboardCandidatesNeedsReviewRoute,
   AppDashboardJobsJobIdRoute: AppDashboardJobsJobIdRouteWithChildren,
   AppDashboardJobsNewRoute: AppDashboardJobsNewRoute,
   AppDashboardCandidatesIndexRoute: AppDashboardCandidatesIndexRoute,

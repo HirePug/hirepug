@@ -468,6 +468,24 @@ export async function holdReload(page: Page) {
   return () => release()
 }
 
+/** Lets the page load, but save nothing until `release` or `fail`. That stays so
+ * until the next call. */
+export async function holdSending(page: Page) {
+  const held = Promise.withResolvers<'continue' | 'abort'>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    await route[await held.promise]()
+  })
+  return {
+    release: () => held.resolve('continue'),
+    fail: () => held.resolve('abort'),
+  }
+}
+
+/** Asks before someone leaves while their application is being sent. */
+export const leaveQuestion = (at: Page | FrameLocator) =>
+  at.getByRole('alertdialog', { name: 'Your application is still being sent' })
+
 /** Changes the status of someone on a board, without the timeline. */
 export const setStatus = (board: string, name: string, status: string) =>
   queryDatabase(

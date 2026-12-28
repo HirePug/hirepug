@@ -3,6 +3,7 @@ import { CareersLayout, JobPage, ThankYou } from '#/components/careers.tsx'
 import {
   appliedSearch,
   jobPosting,
+  onlyOnEnter,
   pageHead,
   summarize,
 } from '#/lib/careers.ts'
@@ -12,6 +13,7 @@ import { BackIcon } from '#/components/icons.tsx'
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
   loader: ({ params }) => getPublicJob({ data: params }),
+  shouldReload: onlyOnEnter,
   // A preview is only for the team, see server.ts.
   headers: ({ loaderData }) =>
     loaderData && loaderData.job.status !== 'open'

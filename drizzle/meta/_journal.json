@@ -225,6 +225,13 @@
       "when": 1798433411709,
       "tag": "0031_send_as_and_signature",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798441842002,
+      "tag": "0032_emails_to_review",
+      "breakpoints": true
     }
   ]
 }

@@ -7,6 +7,7 @@ import {
   exists,
   gt,
   inArray,
+  ne,
   not,
   notExists,
   notInArray,
@@ -210,9 +211,12 @@ const memberIsOnJob = (jobId: Column | string, right?: JobRight) =>
       ),
   )
 
-/** The same for whether they have a right on it, also as an owner or admin. */
+/** For queries with `member`: whether that person is an owner or admin. */
+export const memberManages = inArray(member.role, roles.filter(canManage))
+
+/** The same for whether they have a right on a job, also as an owner or admin. */
 const memberHasRight = (jobId: Column | string, right: JobRight) =>
-  or(inArray(member.role, roles.filter(canManage)), memberIsOnJob(jobId, right))
+  or(memberManages, memberIsOnJob(jobId, right))
 
 /** The same for whether they can see its candidates. */
 export const memberSeesCandidates = (jobId: Column | string) =>
@@ -294,12 +298,14 @@ export const listSenders = (
     )
 
 /** Who hears about an answer from a candidate: the lead of the job, and who wrote
- * to them or gave their name to that, if they can read it now. */
+ * to them or gave their name to that, if they can read it now. Not who attached
+ * it to the application. */
 export const listAnswerRecipients = (
   tx: Tx,
   orgId: string,
   jobId: string,
   writerIds: string[],
+  attachedBy?: string,
 ) =>
   tx
     .select({ name: user.name, email: user.email })
@@ -314,6 +320,7 @@ export const listAnswerRecipients = (
           memberIsOnJob(jobId, 'chooseLead'),
           inArray(member.userId, writerIds),
         ),
+        attachedBy ? ne(member.userId, attachedBy) : undefined,
       ),
     )
 
