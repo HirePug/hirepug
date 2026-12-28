@@ -828,6 +828,7 @@ test('a double click on "Show more" opens nobody', async ({ page }) => {
     Interview: names('Other', 105),
   })
   const pause = (time: number) => page.waitForTimeout(time)
+  const mouse = await page.context().newCDPSession(page)
 
   for (const { list, stage, name } of [
     { list: board, stage: 'Applied', name: 'Person 151' },
@@ -851,14 +852,26 @@ test('a double click on "Show more" opens nobody', async ({ page }) => {
       const address = new URL(page.url()).pathname
       const scrolled = await page.evaluate(() => window.scrollY)
       const { x, y, width } = (await more.boundingBox())!
-      const at = [x + width * side, y + 20] as const
-      await page.mouse.click(...at)
+      const at = { x: x + width * side, y: y + 20 }
+      await page.mouse.move(at.x, at.y)
+      const start = Date.now()
+      // With times of their own, so a slow machine still makes a double click.
+      const send = (type: 'mousePressed' | 'mouseReleased', after: number) =>
+        mouse.send('Input.dispatchMouseEvent', {
+          type,
+          ...at,
+          button: 'left',
+          clickCount: 1,
+          timestamp: (start + after) / 1000,
+        })
+      await send('mousePressed', 0)
+      await send('mouseReleased', 0)
       await pause(90)
       await expect.poll(() => items.count()).toBeGreaterThan(before)
       // The press decides, however long it is held.
-      await page.mouse.down()
+      await send('mousePressed', 90)
       await pause(500)
-      await page.mouse.up()
+      await send('mouseReleased', 590)
       await pause(300)
       expect(new URL(page.url()).pathname).toBe(address)
       await expect(page.getByRole('menu')).toHaveCount(0)
