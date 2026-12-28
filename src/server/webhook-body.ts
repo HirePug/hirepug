@@ -6,17 +6,18 @@ export async function receiveWebhook(
   request: Request,
   handle: (body: string, headers: Headers) => Promise<Response>,
 ) {
-  const decoder = new TextDecoder()
+  // One buffer: a million tiny pieces kept apart take 60 times their size.
+  const bytes = new Uint8Array(MAX_WEBHOOK_BYTES)
   let size = 0
-  let body = ''
   // Anyone can send one, so it is counted before the signature is checked.
   for await (const chunk of request.body ?? []) {
-    size += chunk.byteLength
     // Leaving the loop also stops the reading.
-    if (size > MAX_WEBHOOK_BYTES) {
+    if (size + chunk.byteLength > MAX_WEBHOOK_BYTES) {
       return new Response('Body too large', { status: 413 })
     }
-    body += decoder.decode(chunk, { stream: true })
+    bytes.set(chunk, size)
+    size += chunk.byteLength
   }
-  return handle(body + decoder.decode(), request.headers)
+  const body = new TextDecoder().decode(bytes.subarray(0, size))
+  return handle(body, request.headers)
 }

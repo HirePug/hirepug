@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
 import { receiveWebhook } from './webhook-body.ts'
 
@@ -79,6 +81,32 @@ it('keeps characters that arrive in two pieces', async () => {
     handle,
   )
   expect(handle.mock.calls[0]?.[0]).toBe(text)
+})
+
+it('holds little more than the size of a body in tiny pieces', async () => {
+  // Without it, garbage that is not yet collected counts too.
+  setFlagsFromString('--expose-gc')
+  const gc: () => void = runInNewContext('gc')
+  const handle = handler()
+  let sent = 0
+  let held = Infinity
+  gc()
+  const before = process.memoryUsage().heapUsed
+  await receiveWebhook(
+    post(
+      new ReadableStream({
+        pull(controller) {
+          if (sent++ < MEGABYTE) return controller.enqueue(Uint8Array.of(97))
+          gc()
+          held = process.memoryUsage().heapUsed - before
+          controller.close()
+        },
+      }),
+    ),
+    handle,
+  )
+  expect(handle.mock.calls[0]?.[0]).toHaveLength(MEGABYTE)
+  expect(held).toBeLessThan(8 * MEGABYTE)
 })
 
 it('passes on an empty body', async () => {
