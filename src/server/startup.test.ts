@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { stopBoss } from './jobs/boss.ts'
 import startup from './startup.ts'
 
@@ -7,6 +7,51 @@ vi.mock('./jobs/boss.ts', () => ({
   startBoss: vi.fn(async () => {}),
   stopBoss: vi.fn(async () => {}),
 }))
+
+const consoleError = console.error
+afterEach(() => {
+  console.error = consoleError
+})
+
+/** What is still logged after startup. */
+function logAfterStartup(...args: Array<unknown>) {
+  const log = vi.fn()
+  console.error = log
+  startup({ hooks: { hook: vi.fn() } } as unknown as Parameters<
+    typeof startup
+  >[0])
+  console.error(...args)
+  return log.mock.calls
+}
+
+const closed = new DOMException('The connection was closed.', 'AbortError')
+
+it.each([
+  ['by itself', [closed]],
+  ['after a text', ['# SERVER_ERROR: ', closed]],
+  ['as a cause', [new Error('Unhandled', { cause: closed })]],
+])('does not log a connection that breaks off, %s', (_, args) => {
+  expect(logAfterStartup(...args)).toEqual([])
+})
+
+it.each([
+  ['an ordinary error', new Error('The connection was closed.')],
+  [
+    'another AbortError',
+    new DOMException('The operation was aborted.', 'AbortError'),
+  ],
+  [
+    'a TimeoutError',
+    new DOMException('The connection was closed.', 'TimeoutError'),
+  ],
+  ['a plain text', 'AbortError: The connection was closed.'],
+])('still logs %s, unchanged', (_, error) => {
+  const args = ['[test]', error, { status: 500 }]
+  const [logged, ...rest] = logAfterStartup(...args)
+  expect(rest).toEqual([])
+  expect(logged).toHaveLength(args.length)
+  args.forEach((arg, index) => expect(logged?.[index]).toBe(arg))
+})
 
 it('stops taking jobs as soon as shutdown begins', () => {
   const hook = vi.fn()
