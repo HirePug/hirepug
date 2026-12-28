@@ -293,10 +293,10 @@ test('an email that went in the meantime keeps what is typed', async ({
   await expect(dialog(page).getByRole('alert')).toHaveText(
     'This email has already been sent.',
   )
-  await expect(email.getByText('Scheduled')).toHaveCount(0)
   await expect(message(dialog(page))).toHaveValue('A better text')
   await button(dialog(page), 'Cancel').click()
   await expect(email).toBeFocused()
+  await expect(email.getByText('Scheduled')).toHaveCount(0)
   await expect(email).toContainText('Hi Rosa')
   expect(await queued(to)).toBe(1)
 })
@@ -324,7 +324,7 @@ test('its time passes while someone edits it', async ({ page }) => {
 
   await date(dialog(page)).fill(day)
   await message(dialog(page)).fill('A better text')
-  await expect(email.getByText('Scheduled')).toHaveCount(0, { timeout: 15_000 })
+  await expect.poll(() => queued(to), { timeout: 15_000 }).toBe(1)
   await button(dialog(page), 'Save').click()
   await expect(dialog(page).getByRole('alert')).toHaveText(
     'This email has already been sent.',
