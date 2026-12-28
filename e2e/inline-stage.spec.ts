@@ -257,6 +257,98 @@ test('keeps the note when the row leaves a filtered or long table', async ({
   await expect(undo(page)).toBeInViewport({ ratio: 1 })
 })
 
+test('after the last "Show more", the first new name has the focus', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Last Rows')
+  // The newest come first, so Person 111 is in row 21.
+  const list = async (job: string, prefix: string, length: number) => {
+    const board = await createBoard(page, job, {
+      Applied: Array.from({ length }, (_, index) => `${prefix} ${101 + index}`),
+    })
+    return `/dashboard/candidates?job=${jobOf(board)}`
+  }
+  const short = await list('Cook', 'Person', 31)
+  const long = await list('Baker', 'Other', 45)
+  const more = (count: number) =>
+    page.getByRole('button', { name: `Show ${count} more`, exact: true })
+  const person = (name: string) => page.getByRole('link', { name, exact: true })
+  const people = page.locator('tbody').getByRole('row')
+  const table = page.locator('[data-slot=table-container]')
+  const open = async (path: string) => {
+    await page.goto(path)
+    await page.waitForLoadState('networkidle')
+  }
+
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    for (const key of ['Enter', 'Space']) {
+      await open(short)
+      await table.evaluate((element) => (element.scrollLeft = 400))
+      await more(11).press(key)
+      await expect(person('Person 111')).toBeFocused()
+      await expect(people).toHaveCount(31)
+      await expect(people.nth(20)).toContainText('Person 111')
+      await expect(more(11)).toHaveCount(0)
+      await expect(person('Person 111')).toBeInViewport({ ratio: 1 })
+      // With room for the focus ring.
+      const left = (await person('Person 111').boundingBox())!.x
+      expect(left - (await table.boundingBox())!.x).toBeGreaterThanOrEqual(5)
+      await page.keyboard.press('Tab')
+      await expect(menu(page, 'Person 111')).toBeFocused()
+    }
+
+    await open(long)
+    await more(20).press('Enter')
+    await expect(people).toHaveCount(40)
+    await expect(more(5)).toBeFocused()
+    await more(5).press('Enter')
+    await expect(person('Other 105')).toBeFocused()
+    await expect(people.nth(40)).toContainText('Other 105')
+
+    // With the mouse, nothing scrolls.
+    await open(short)
+    await more(11).scrollIntoViewIfNeeded()
+    await table.evaluate((element) => (element.scrollLeft = 200))
+    const scrolled = async () => [
+      await page.evaluate(() => window.scrollY),
+      await table.evaluate((element) => element.scrollLeft),
+    ]
+    const before = await scrolled()
+    // Not click(), which can scroll first.
+    const { x, y } = (await more(11).boundingBox())!
+    await page.mouse.click(x + 20, y + 20)
+    await expect(person('Person 111')).toBeFocused()
+    expect(await scrolled()).toEqual(before)
+  }
+
+  // Someone who has gone on is left alone.
+  await open(short)
+  const search = page.getByLabel('Search by name or email')
+  await page.clock.install()
+  // Time stands still, or "Loading…" would replace the page after a second.
+  await page.clock.pauseAt(Date.now() + 1000)
+  let release = await holdReload(page)
+  await more(11).press('Enter')
+  await expect(page).toHaveURL(/shown=40/)
+  await expect(more(11)).toBeFocused()
+  await search.focus()
+  release()
+  await expect(people).toHaveCount(31)
+  await expect(search).toBeFocused()
+  await page.clock.resume()
+  await page.unroute('**/_serverFn/**')
+
+  // Also after "Loading…" has replaced the page.
+  await open(short)
+  release = await holdReload(page)
+  await more(11).press('Enter')
+  await expect(page.getByText('Loading…')).toBeVisible()
+  release()
+  await expect(person('Person 111')).toBeFocused()
+})
+
 for (const touch of [false, true]) {
   test.describe(touch ? 'low rows on a phone' : 'low rows', () => {
     test.use({

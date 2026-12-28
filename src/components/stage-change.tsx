@@ -207,7 +207,7 @@ export function useStageChanges(
     }
     return () => listener.abort()
   }, [])
-  /** Gives the menu of a card or a row, the name on a card, or Undo, the focus.
+  /** Gives the menu of a card or a row, a name, or Undo, the focus.
    * With a mouse or a tap, the page stays where it is. With the keyboard, it
    * scrolls as far as needed to show it, on the board with the whole card. */
   function focusMenu(menu: HTMLElement) {
@@ -217,6 +217,24 @@ export function useStageChanges(
       const shown = menu.closest('li') ?? menu
       shown.scrollIntoView({ block: 'nearest' })
     }
+  }
+
+  /** Gives a name the focus after the last "Show more". The Enter that pressed
+   * the button, held or pressed twice, does not open the person. */
+  function focusName(name: HTMLElement) {
+    focusMenu(name)
+    const start = performance.now()
+    const guard = new AbortController()
+    name.addEventListener(
+      'keydown',
+      (event) => {
+        // Chrome opens no link with a held key, but Firefox and Safari do.
+        const same = event.repeat || performance.now() - start < 500
+        if (event.key === 'Enter' && same) event.preventDefault()
+      },
+      { signal: guard.signal },
+    )
+    name.addEventListener('blur', () => guard.abort(), { once: true })
   }
 
   // Undo is a new button, without the focus.
@@ -233,7 +251,16 @@ export function useStageChanges(
     }
   }, [saving, undoButton])
 
-  return { last, saving, change, undo, clear, focusNext, focusMenu }
+  return {
+    last,
+    saving,
+    change,
+    undo,
+    clear,
+    focusNext,
+    focusMenu,
+    focusName,
+  }
 }
 
 /** What changed last, with an Undo button. */
@@ -271,6 +298,9 @@ function ChangeNote({
 
 /** The id of the menu that changes an application's stage. */
 export const stageMenuId = (applicationId: string) => `stage-${applicationId}`
+
+/** The id of the link with someone's name in a table. */
+export const nameId = (applicationId: string) => `name-${applicationId}`
 
 /** The note under the board or a table, in view wherever that is scrolled to.
  * It is there before it has text, for screen readers. */
