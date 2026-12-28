@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
-import { useRef } from 'react'
-import type { ComponentProps, ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '#/components/form.tsx'
 import {
@@ -61,12 +61,17 @@ export function useRefusalToast() {
     })
 }
 
+/**
+ * A button that asks first. When it goes away after confirming, for example
+ * with its row, the focus goes to what is left around it in its `Section`.
+ */
 export function ConfirmButton({
   label,
   ariaLabel,
   title,
   description,
   children,
+  focusWithoutSection,
   onConfirm,
 }: {
   label: string
@@ -74,11 +79,45 @@ export function ConfirmButton({
   title: string
   description: string
   children?: ReactNode
+  /** Gets the focus when the whole section goes away. */
+  focusWithoutSection?: RefObject<HTMLElement | null>
   onConfirm: () => void
 }) {
+  const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  /** What is around the button, up to its section, once confirmed. */
+  const around = useRef<HTMLElement[]>(undefined)
+  useEffect(
+    () => () => {
+      // Someone can be somewhere else by now.
+      if (!around.current || document.activeElement !== document.body) return
+      const left = around.current.find(
+        (box) => box.isConnected && box.childElementCount > 0,
+      )
+      const place =
+        left?.closest('table') ?? left ?? focusWithoutSection?.current
+      if (!place) return
+      if (!place.matches('input, [tabindex]')) place.tabIndex = -1
+      place.focus({ preventScroll: true })
+    },
+    [focusWithoutSection],
+  )
+
+  function confirm() {
+    // The dialog can still be clicked while it fades out.
+    if (!open) return
+    const section = trigger.current?.closest('section')
+    around.current = []
+    let box = section && trigger.current?.parentElement
+    while (box) {
+      around.current.push(box)
+      box = box === section ? null : box.parentElement
+    }
+    onConfirm()
+  }
+
   return (
-    <AlertDialog>
+    <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogTrigger asChild>
         <Button
           ref={trigger}
@@ -105,7 +144,7 @@ export function ConfirmButton({
         {children}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+          <AlertDialogAction variant="destructive" onClick={confirm}>
             {label}
           </AlertDialogAction>
         </AlertDialogFooter>

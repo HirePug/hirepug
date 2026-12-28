@@ -33,6 +33,7 @@ import {
 } from '#/components/ui/table.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { isHiddenInvitation, teamQuery } from '#/lib/functions/organization.ts'
+import type { getTeam } from '#/lib/functions/organization.ts'
 import { jobRoles } from '#/lib/jobs.ts'
 import { inviteSchema, roles } from '#/lib/schemas.ts'
 import type { Role } from '#/lib/schemas.ts'
@@ -55,23 +56,21 @@ type EmailField = { emailField: RefObject<HTMLInputElement | null> }
 const alreadyInvited =
   'This person already has an invitation. Resend it below, or revoke it first.'
 
-/** An address that already had an invitation, in small letters as Better Auth
- * saves it, and when the list was loaded. */
-type Refused = { email: string; loadedAt: number }
+/** Whether the list has a working invitation for an address, in small letters
+ * as Better Auth saves it. */
+const hasInvitation = (
+  team: Awaited<ReturnType<typeof getTeam>> | undefined,
+  email: string,
+) => team?.invitations.some((row) => row.email === email && !row.expired)
 
 function TeamSettings() {
-  const { data: team, dataUpdatedAt } = useSuspenseQuery(teamQuery)
+  const { data: team } = useSuspenseQuery(teamQuery)
   const emailField = useRef<HTMLInputElement>(null)
-  const [refused, setRefused] = useState<Refused>()
-  // A newer list has no working invitation for it. Cleared while rendering, so
-  // that the error leaves the screen together with the row.
-  if (
-    refused &&
-    dataUpdatedAt > refused.loadedAt &&
-    !team.invitations.some((row) => row.email === refused.email && !row.expired)
-  ) {
-    setRefused(undefined)
-  }
+  /** The address that already had an invitation. */
+  const [refused, setRefused] = useState<string>()
+  // Cleared while rendering, so that the error leaves the screen together with
+  // the row.
+  if (refused && !hasInvitation(team, refused)) setRefused(undefined)
   return (
     <>
       <InviteSection
@@ -83,7 +82,7 @@ function TeamSettings() {
       <InvitationsSection
         emailField={emailField}
         onSettled={(email) =>
-          setRefused((last) => (last?.email === email ? undefined : last))
+          setRefused((last) => (last === email ? undefined : last))
         }
       />
     </>
@@ -136,7 +135,7 @@ function InviteSection({
 }: EmailField & {
   /** Whether "already has an invitation" is still true. */
   isRefused: boolean
-  onRefused: (refused: Refused) => void
+  onRefused: (email: string) => void
 }) {
   const { data: team } = useSuspenseQuery(teamQuery)
   const queryClient = useQueryClient()
@@ -157,11 +156,12 @@ function InviteSection({
               if (await isHiddenInvitation(queryClient, email)) {
                 return 'This person already has an invitation, which only owners see. Ask an owner to revoke it first.'
               }
-              const list = queryClient.getQueryState(teamQuery.queryKey)
-              onRefused({
-                email: email.toLowerCase(),
-                loadedAt: list?.dataUpdatedAt ?? 0,
-              })
+              const list = queryClient.getQueryData(teamQuery.queryKey)
+              // A colleague was faster, or the list could not be loaded.
+              if (!hasInvitation(list, email.toLowerCase())) {
+                return 'The invitations have just changed. Try again.'
+              }
+              onRefused(email.toLowerCase())
               return alreadyInvited
             },
           },
@@ -229,81 +229,84 @@ function MembersSection() {
 
   return (
     <Section title="Members">
-      <Table aria-label="Members">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Role</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {team.members.map((member) => {
-            const isViewer = member.userId === team.viewerId
-            const editable =
-              !isViewer && (viewerIsOwner || member.role !== 'owner')
-            return (
-              <TableRow key={member.id}>
-                <TableCell className="min-w-48 wrap-anywhere whitespace-normal">
-                  <div className="font-semibold">
-                    {member.name}
-                    {isViewer && ' (you)'}
-                  </div>
-                  <div className="text-muted-foreground">{member.email}</div>
-                </TableCell>
-                <TableCell>
-                  {editable ? (
-                    <RoleSelect
-                      aria-label={`Role of ${member.name}`}
-                      value={member.role}
-                      allowOwner={viewerIsOwner}
-                      onValueChange={(role) =>
-                        run(
-                          () =>
-                            unwrap(
-                              authClient.organization.updateMemberRole({
-                                organizationId: team.orgId,
-                                memberId: member.id,
-                                role,
-                              }),
-                            ),
-                          `${member.name} is now ${labelFor(role)}${role === 'member' ? '. They now see only the jobs they are on.' : ''}`,
-                        )
-                      }
-                    />
-                  ) : (
-                    labelFor(member.role)
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
-                  {editable && (
-                    <ConfirmButton
-                      label="Remove"
-                      ariaLabel={`Remove ${member.name}`}
-                      title={`Remove ${member.name}?`}
-                      description="They lose access right away. Their notes and activity stay. An owner becomes the lead of the jobs they lead."
-                      onConfirm={() =>
-                        run(
-                          () =>
-                            unwrap(
-                              authClient.organization.removeMember({
-                                organizationId: team.orgId,
-                                memberIdOrEmail: member.id,
-                              }),
-                            ),
-                          `${member.name} was removed`,
-                        )
-                      }
-                    />
-                  )}
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
+      {/* As around the pending invitations. */}
+      <div className="outline-offset-2 outline-ring has-[table:focus-visible]:outline-3">
+        <Table aria-label="Members" tabIndex={-1} className="outline-none">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Role</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {team.members.map((member) => {
+              const isViewer = member.userId === team.viewerId
+              const editable =
+                !isViewer && (viewerIsOwner || member.role !== 'owner')
+              return (
+                <TableRow key={member.id}>
+                  <TableCell className="min-w-48 wrap-anywhere whitespace-normal">
+                    <div className="font-semibold">
+                      {member.name}
+                      {isViewer && ' (you)'}
+                    </div>
+                    <div className="text-muted-foreground">{member.email}</div>
+                  </TableCell>
+                  <TableCell>
+                    {editable ? (
+                      <RoleSelect
+                        aria-label={`Role of ${member.name}`}
+                        value={member.role}
+                        allowOwner={viewerIsOwner}
+                        onValueChange={(role) =>
+                          run(
+                            () =>
+                              unwrap(
+                                authClient.organization.updateMemberRole({
+                                  organizationId: team.orgId,
+                                  memberId: member.id,
+                                  role,
+                                }),
+                              ),
+                            `${member.name} is now ${labelFor(role)}${role === 'member' ? '. They now see only the jobs they are on.' : ''}`,
+                          )
+                        }
+                      />
+                    ) : (
+                      labelFor(member.role)
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {editable && (
+                      <ConfirmButton
+                        label="Remove"
+                        ariaLabel={`Remove ${member.name}`}
+                        title={`Remove ${member.name}?`}
+                        description="They lose access right away. Their notes and activity stay. An owner becomes the lead of the jobs they lead."
+                        onConfirm={() =>
+                          run(
+                            () =>
+                              unwrap(
+                                authClient.organization.removeMember({
+                                  organizationId: team.orgId,
+                                  memberIdOrEmail: member.id,
+                                }),
+                              ),
+                            `${member.name} was removed`,
+                          )
+                        }
+                      />
+                    )}
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </Section>
   )
 }
@@ -506,7 +509,8 @@ function InvitationsSection({
                       label="Revoke"
                       ariaLabel={`Revoke invitation for ${email}`}
                       title={`Revoke the invitation for ${email}?`}
-                      description="The link in their email stops working."
+                      description="The link stops working."
+                      focusWithoutSection={emailField}
                       onConfirm={async () => {
                         const worked = await run(
                           () => revoke(id),

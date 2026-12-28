@@ -493,6 +493,50 @@ export async function drag(page: Page, from: Locator, to: Locator) {
   await page.mouse.up()
 }
 
+/** Keeps how far the last change of the focus by a script scrolled the page.
+ * From the next page that loads on. */
+export const watchFocus = (page: Page) =>
+  page.addInitScript(() => {
+    const { focus } = HTMLElement.prototype
+    HTMLElement.prototype.focus = function (options) {
+      const before = window.scrollY
+      focus.call(this, options)
+      document.documentElement.dataset.focusScrolled = String(
+        window.scrollY - before,
+      )
+    }
+  })
+
+/** A place has the focus after `watchFocus`, with a whole outline around it, and
+ * the page did not scroll for it. */
+export async function expectConfirmedFocus(place: Locator) {
+  await expect(place).toBeFocused()
+  await expect(place.page().locator('html')).toHaveAttribute(
+    'data-focus-scrolled',
+    '0',
+  )
+  const outline = await place.evaluate((node) => {
+    let box: Element | null = node
+    // A table shows it on a box around it.
+    while (box && getComputedStyle(box).outlineStyle !== 'solid') {
+      box = box.parentElement
+    }
+    if (!box) return 'none'
+    const { outlineWidth, outlineOffset } = getComputedStyle(box)
+    const room = parseFloat(outlineWidth) + parseFloat(outlineOffset)
+    const { left, right } = box.getBoundingClientRect()
+    // What is around it and hides what does not fit.
+    for (let at = box.parentElement; at; at = at.parentElement) {
+      const isPage = at === document.documentElement
+      if (!isPage && getComputedStyle(at).overflowX === 'visible') continue
+      const edge = at.getBoundingClientRect()
+      if (left - room < edge.left || right + room > edge.right) return 'cut off'
+    }
+    return outlineWidth
+  })
+  expect(outline).toBe('3px')
+}
+
 /** Serves one page of a company's own website, on another origin. */
 export async function website(body: string) {
   const server = createServer((_, response) => {

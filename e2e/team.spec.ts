@@ -3,6 +3,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  expectConfirmedFocus,
   fillSignUp,
   invite,
   newVisitor,
@@ -11,6 +12,7 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
+  watchFocus,
 } from './fixtures.ts'
 
 test('a founder creates a company and a new teammate joins it', async ({
@@ -245,6 +247,11 @@ const resendTo = (page: Page, email: string) =>
 const emailField = (page: Page) => page.getByLabel('Email')
 const sendButton = (page: Page) =>
   page.getByRole('button', { name: 'Send invitation', exact: true })
+
+const changed = (page: Page) =>
+  page.getByText('The invitations have just changed. Try again.', {
+    exact: true,
+  })
 
 /** The addresses of the invitations that the page has asked for. */
 function countInvites(page: Page) {
@@ -738,9 +745,140 @@ test('the error about an invitation goes away with that invitation', async ({
   // The list that would show it cannot be loaded.
   await addInvitations(company, [cat])
   await page.route('**/_serverFn/**', (route) => route.abort())
-  await refuse(cat)
+  await emailField(page).fill(cat)
+  await page.keyboard.press('Enter')
+  await expect(changed(page)).toBeVisible()
   await expect(pendingTable(page)).toHaveCount(0)
-  await expect(error).toBeVisible()
+  await expect(error).toHaveCount(0)
+})
+
+test('an invitation that a colleague revokes meanwhile can be sent again', async ({
+  page,
+}) => {
+  const company = 'Faster Colleague'
+  await signUpWithCompany(page, 'Owner', company)
+  const [ivy, bob] = [uniqueEmail('ivy'), uniqueEmail('bob')]
+  await addInvitations(company, [ivy, bob])
+  await page.goto('/settings/team')
+  await expect(sendButton(page)).toBeEnabled()
+  // Between the refusal and the reload of the list.
+  await page.route(
+    '**/organization/invite-member',
+    async (route) => {
+      const response = await route.fetch()
+      await revoke(ivy)
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  await emailField(page).fill(ivy)
+  await page.keyboard.press('Enter')
+  await expect(changed(page)).toBeVisible()
+  await expect(page.getByText('Resend it below')).toHaveCount(0)
+  await expect(pendingRow(page, ivy)).toHaveCount(0)
+  await expect(emailField(page)).toHaveValue(ivy)
+  await sendButton(page).click()
+  await expect(pendingRow(page, ivy)).toBeVisible()
+  await expect(changed(page)).toHaveCount(0)
+})
+
+test('after Revoke, the focus goes to what is left', async ({ page }) => {
+  const company = 'Focus After Revoke'
+  await signUpWithCompany(page, 'Owner', company)
+  await watchFocus(page)
+  const revokeButton = (email: string) =>
+    page.getByRole('button', { name: `Revoke invitation for ${email}` })
+  const confirming = page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Revoke' })
+  for (const width of [1280, 375]) {
+    const [ann, bob] = [uniqueEmail('ann'), uniqueEmail('bob')]
+    await addInvitations(company, [ann, bob])
+    await page.setViewportSize({ width, height: 600 })
+    await page.goto('/settings/team')
+    await expect(sendButton(page)).toBeEnabled()
+
+    await revokeButton(ann).press('Enter')
+    await expect(page.getByRole('alertdialog')).toContainText(
+      'The link stops working.',
+    )
+    await confirming.press('Enter')
+    await expect(pendingRow(page, ann)).toHaveCount(0)
+    await expectConfirmedFocus(pendingTable(page))
+
+    await revokeButton(bob).press('Enter')
+    await confirming.press('Enter')
+    await expect(pendingTable(page)).toHaveCount(0)
+    await expectConfirmedFocus(emailField(page))
+  }
+})
+
+test('Revoke runs once, and leaves the focus of who went on', async ({
+  page,
+}) => {
+  const company = 'Revoked Once'
+  await signUpWithCompany(page, 'Owner', company)
+  const [ann, bob] = [uniqueEmail('ann'), uniqueEmail('bob')]
+  await addInvitations(company, [ann, bob])
+  await page.goto('/settings/team')
+  await expect(sendButton(page)).toBeEnabled()
+  const address = '**/organization/cancel-invitation'
+  let requests = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/organization/cancel-invitation')) requests++
+  })
+  const revokeButton = (email: string) =>
+    page.getByRole('button', { name: `Revoke invitation for ${email}` })
+  const dialog = page.getByRole('alertdialog')
+  const confirming = dialog.getByRole('button', { name: 'Revoke' })
+
+  // A failure can be tried again.
+  await page.route(address, (route) => route.abort())
+  await revokeButton(ann).click()
+  await confirming.dblclick()
+  await expect(
+    page.locator('[data-sonner-toast][data-type=error]'),
+  ).toHaveCount(1)
+  await expect(dialog).toHaveCount(0)
+  await expect(revokeButton(ann)).toBeFocused()
+  expect(requests).toBe(1)
+  await page.unroute(address)
+
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route(address, async (route) => {
+    await held
+    await route.continue()
+  })
+  await revokeButton(ann).click()
+  await confirming.dblclick()
+  await expect(dialog).toHaveCount(0)
+  await emailField(page).fill('someone')
+  await page.keyboard.press('ArrowLeft')
+  answer()
+  await expect(pendingRow(page, ann)).toHaveCount(0)
+  await expect(page.getByText('Invitation revoked')).toHaveCount(1)
+  expect(requests).toBe(2)
+  await expect(emailField(page)).toBeFocused()
+  // The cursor is still before the last letter.
+  await page.keyboard.press('Delete')
+  await expect(emailField(page)).toHaveValue('someon')
+
+  // Nor does a second Enter, or one right after Cancel.
+  await revokeButton(bob).press('Enter')
+  await dialog.getByRole('button', { name: 'Cancel' }).evaluate((cancel) => {
+    const click = () => new MouseEvent('click', { bubbles: true })
+    const action = cancel.nextElementSibling!
+    cancel.dispatchEvent(click())
+    setTimeout(() => action.dispatchEvent(click()), 50)
+  })
+  await expect(dialog).toHaveCount(0)
+  await revokeButton(bob).press('Enter')
+  await confirming.focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(pendingTable(page)).toHaveCount(0)
+  expect(requests).toBe(3)
 })
 
 test('all buttons dim together in the pause after Resend', async ({ page }) => {
