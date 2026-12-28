@@ -11,6 +11,7 @@ import {
   openTab,
   queryDatabase,
   shareDialog,
+  signIn,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -59,7 +60,7 @@ test('the main pages have no accessibility problems axe can find', async ({
   await expect(visitor.getByRole('button', { name: 'Sign in' })).toBeEnabled()
   found.push(...(await problems(visitor, 'sign in')))
 
-  await signUpWithCompany(page, 'Owner', 'Accessible Co')
+  const email = await signUpWithCompany(page, 'Owner', 'Accessible Co')
   found.push(...(await problems(page, 'home')))
 
   await createDraft(page, 'Gardener', 'Join us')
@@ -137,6 +138,10 @@ test('the main pages have no accessibility problems axe can find', async ({
 
   await invite(page, 'someone.with.a.long.name@subsidiary.example.com')
   await addAuditEntry('Accessible Co')
+  // For the buttons on the profile.
+  const elsewhere = await newVisitor(browser, baseURL)
+  await signIn(elsewhere, email)
+  await expect(elsewhere.getByRole('heading', { name: 'Home' })).toBeVisible()
   const pages = [
     ['/dashboard/jobs', 'Jobs'],
     [
@@ -145,6 +150,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ],
     ['/dashboard/candidates', 'Candidates'],
     ['/dashboard/reports', 'Reports'],
+    ['/dashboard/profile', 'My profile'],
     ['/settings/organization', 'Settings'],
     ['/settings/careers', 'Settings'],
     ['/settings/team', 'Settings'],

@@ -2,10 +2,19 @@ import { queryOptions } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import { sendPageOrganization } from '#/lib/middleware.ts'
+import {
+  requireMemberEvenIfReadOnly,
+  sendPageOrganization,
+} from '#/lib/middleware.ts'
 import { refuseOtherOrganization } from '#/lib/page-organization.ts'
 import { canManage, isUuid } from '#/lib/schemas.ts'
-import { canCreateOrganization, getAuth } from '#/server/auth.ts'
+import {
+  canCreateOrganization,
+  endOtherSessions,
+  endSession,
+  getAuth,
+  listSessions,
+} from '#/server/auth.ts'
 import { careersUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import {
@@ -67,6 +76,26 @@ export const viewerQuery = queryOptions({
   queryFn: () => getViewer(),
   staleTime: 60_000,
 })
+
+const getSessions = createServerFn()
+  .middleware([requireMemberEvenIfReadOnly])
+  .handler(({ context }) => listSessions(context.user.id, context.sessionId))
+
+export const sessionsQuery = queryOptions({
+  queryKey: ['sessions'],
+  queryFn: () => getSessions(),
+})
+
+export const signOutSession = createServerFn({ method: 'POST' })
+  .middleware([requireMemberEvenIfReadOnly])
+  .validator(z.object({ id: z.uuid() }))
+  .handler(({ data, context }) => endSession(context.user.id, data.id))
+
+export const signOutOtherSessions = createServerFn({ method: 'POST' })
+  .middleware([requireMemberEvenIfReadOnly])
+  .handler(({ context }) =>
+    endOtherSessions(context.user.id, context.sessionId),
+  )
 
 export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),

@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-router'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { Bell, Check, LogOut } from 'lucide-react'
+import { Bell, Check, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
 import { signOut } from '#/components/auth-page.tsx'
@@ -388,6 +388,12 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
         <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
           {email}
         </DropdownMenuLabel>
+        <DropdownMenuItem asChild>
+          <Link to="/dashboard/profile">
+            <User aria-hidden />
+            My profile
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link to="/dashboard/notifications">
             <Bell aria-hidden />
