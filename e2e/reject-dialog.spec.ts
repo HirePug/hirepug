@@ -263,7 +263,7 @@ test('the email is written in a second step', async ({ page }) => {
 test('the first step says why it failed too, until the next try', async ({
   page,
 }) => {
-  const email = await openDialog(page, 'Lost Lines')
+  const email = await openDialog(page, 'Torn Tickets')
   await details(page).fill('No sourdough')
   await loseConnection(page)
   await button(page, 'Reject').click()
