@@ -1,5 +1,9 @@
 <img src="public/logo.svg" alt="HirePug" height="64">
 
+> [!WARNING]
+> **HirePug is at an early stage and not ready yet. Do not use it in production.**
+> Anything can still change, and an update can break your setup or delete data. Try it out, but keep real candidates out of it for now.
+
 HirePug is an open-source applicant tracking system for small teams. Post jobs, receive applications on a hosted careers page, and move candidates through a hiring pipeline together.
 
 ![The pipeline of a job, with candidates in columns from Applied to Hired](docs/screenshots/pipeline.png)
