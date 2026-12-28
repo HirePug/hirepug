@@ -241,6 +241,16 @@ test('the question before leaving is where the visitor looks', async ({
     await expect(again).toBeFocused()
   }
 
+  // Nobody was asked, and the button gets the focus back. The website stays where
+  // the visitor scrolled to.
+  sending = await holdSending(visitor)
+  await again.press('Enter')
+  await expect(frame.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+  await scrollTo(0)
+  sending.fail()
+  await expect(again).toBeFocused()
+  expect(await visitor.evaluate(() => window.scrollY)).toBe(0)
+
   sending = await holdSending(visitor)
   await again.click()
   await back.click()
