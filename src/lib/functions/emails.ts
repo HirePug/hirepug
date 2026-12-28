@@ -12,6 +12,7 @@ import {
   requireMember,
   requireMemberEvenIfReadOnly,
 } from '#/lib/middleware.ts'
+import { pagePersonSchema, refuseOtherPerson } from '#/lib/page-organization.ts'
 import * as emails from '#/server/db/emails.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -98,18 +99,24 @@ export const saveNotificationSetting = createServerFn({ method: 'POST' })
 /** Of the person who asks, for all their organizations. */
 export const getSignature = createServerFn()
   .middleware([requireMemberEvenIfReadOnly])
-  .handler(({ context }) => emails.findSignature(context.user.id))
+  .validator(pagePersonSchema)
+  .handler(({ data, context }) => {
+    refuseOtherPerson(context.user.id, data.personId)
+    return emails.findSignature(context.user.id)
+  })
 
-export const signatureQuery = queryOptions({
-  queryKey: ['signature'],
-  queryFn: () => getSignature(),
-})
+export const signatureQuery = (personId: string) =>
+  queryOptions({
+    queryKey: ['signature', personId],
+    queryFn: () => getSignature({ data: { personId } }),
+  })
 
 /** Returns the signature as it was saved. */
 export const saveSignature = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(signatureSchema)
-  .handler(async ({ data: { signature }, context }) => {
+  .validator(signatureSchema.extend(pagePersonSchema.shape))
+  .handler(async ({ data: { signature, personId }, context }) => {
+    refuseOtherPerson(context.user.id, personId)
     await emails.saveSignature(context.user.id, signature)
     return signature
   })

@@ -6,7 +6,11 @@ import {
   requireMemberEvenIfReadOnly,
   sendPageOrganization,
 } from '#/lib/middleware.ts'
-import { refuseOtherOrganization } from '#/lib/page-organization.ts'
+import {
+  pagePersonSchema,
+  refuseOtherOrganization,
+  refuseOtherPerson,
+} from '#/lib/page-organization.ts'
 import { canManage, isUuid } from '#/lib/schemas.ts'
 import {
   canCreateOrganization,
@@ -77,25 +81,35 @@ export const viewerQuery = queryOptions({
   staleTime: 60_000,
 })
 
-const getSessions = createServerFn()
+export const getSessions = createServerFn()
   .middleware([requireMemberEvenIfReadOnly])
-  .handler(({ context }) => listSessions(context.user.id, context.sessionId))
+  .validator(pagePersonSchema)
+  .handler(({ data, context }) => {
+    refuseOtherPerson(context.user.id, data.personId)
+    return listSessions(context.user.id, context.sessionId)
+  })
 
-export const sessionsQuery = queryOptions({
-  queryKey: ['sessions'],
-  queryFn: () => getSessions(),
-})
+export const sessionsQuery = (personId: string) =>
+  queryOptions({
+    queryKey: ['sessions', personId],
+    queryFn: () => getSessions({ data: { personId } }),
+  })
 
 export const signOutSession = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(z.object({ id: z.uuid() }))
-  .handler(({ data, context }) => endSession(context.user.id, data.id))
+  .validator(pagePersonSchema.extend({ id: z.uuid() }))
+  .handler(({ data, context }) => {
+    refuseOtherPerson(context.user.id, data.personId)
+    return endSession(context.user.id, data.id)
+  })
 
 export const signOutOtherSessions = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .handler(({ context }) =>
-    endOtherSessions(context.user.id, context.sessionId),
-  )
+  .validator(pagePersonSchema)
+  .handler(({ data, context }) => {
+    refuseOtherPerson(context.user.id, data.personId)
+    return endOtherSessions(context.user.id, context.sessionId)
+  })
 
 export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),
