@@ -4,6 +4,7 @@ import {
   stripSearchParams,
   useRouterState,
 } from '@tanstack/react-router'
+import { useLayoutEffect, useRef } from 'react'
 import { z } from 'zod'
 import {
   ApplicationFilters,
@@ -12,7 +13,11 @@ import {
 } from '#/components/application-table.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { EmptyState, PageHeader } from '#/components/page.tsx'
-import { TableChangeNote, useStageChanges } from '#/components/stage-change.tsx'
+import {
+  TableChangeNote,
+  nameId,
+  useStageChanges,
+} from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { applicationFilterSchema } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
@@ -93,13 +98,37 @@ function Candidates() {
   )
   const open = jobs.filter((row) => row.status === 'open').length
   const filtered = Boolean(job || filter.q || filter.stage || filter.status)
+  // How many rows there were at "Show more", until the new ones are there.
+  const shownBefore = useRef<number>(undefined)
+  // The button has gone after the last rows, and the focus with it. Before the
+  // note under the table looks for a lost focus.
+  useLayoutEffect(() => {
+    const before = shownBefore.current
+    shownBefore.current = undefined
+    if (
+      before === undefined ||
+      // Back can have opened another list instead.
+      search.shown !== before + STEP ||
+      !result ||
+      result.rows.length < result.total ||
+      // Someone can have gone on to another control.
+      document.activeElement !== document.body
+    ) {
+      return
+    }
+    const first = result.rows[before]
+    const name = first && document.getElementById(nameId(first.id))
+    if (name) moves.focusName(name)
+  }, [search])
   // A new filter or order starts again with the first rows.
-  const change = (changes: Partial<Search>) =>
-    navigate({
+  const change = (changes: Partial<Search>) => {
+    shownBefore.current = 'shown' in changes ? search.shown : undefined
+    return navigate({
       search: (previous) => ({ ...previous, shown: STEP, ...changes }),
       replace: 'q' in changes || 'shown' in changes,
       resetScroll: !('q' in changes || 'shown' in changes),
     })
+  }
   const clear = () => change({ q: '', job: '', stage: '', status: '', page: 1 })
 
   if (!result) return null

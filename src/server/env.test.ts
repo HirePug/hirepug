@@ -5,6 +5,7 @@ const valid = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
   AUTH_SECRET: 'x'.repeat(32),
 }
+const webhookSecret = 'whsec_plJ3nmyCDGBKInavdOK15jsl'
 const exampleSecret = 'change-me-generate-with-openssl-rand-base64-32'
 
 describe('parseEnv', () => {
@@ -47,8 +48,13 @@ describe('parseEnv', () => {
     )
   })
 
-  it('requires the Resend key with INBOUND_DOMAIN, with any driver', () => {
+  it('requires the Resend settings with INBOUND_DOMAIN, with any driver', () => {
     const env = { ...valid, INBOUND_DOMAIN: 'reply.example.com' }
+    const settings = {
+      RESEND_API_KEY: 'x',
+      RESEND_WEBHOOK_SECRET: webhookSecret,
+    }
+    const resend = { EMAIL_DRIVER: 'resend', EMAIL_FROM: 'a@x.com' }
     const smtp = {
       EMAIL_DRIVER: 'smtp',
       EMAIL_FROM: 'a@x.com',
@@ -57,13 +63,30 @@ describe('parseEnv', () => {
       SMTP_USER: 'x',
       SMTP_PASSWORD: 'x',
     }
-    for (const driver of [{ EMAIL_DRIVER: 'console' }, smtp]) {
+    for (const driver of [{ EMAIL_DRIVER: 'console' }, smtp, resend]) {
       expect(() => parseEnv({ ...env, ...driver })).toThrow(
-        /RESEND_API_KEY: is required when INBOUND_DOMAIN is set/,
+        /RESEND_WEBHOOK_SECRET: is required when INBOUND_DOMAIN is set/,
       )
-      expect(
-        parseEnv({ ...env, ...driver, RESEND_API_KEY: 'x' }).INBOUND_DOMAIN,
-      ).toBe('reply.example.com')
+      expect(() =>
+        parseEnv({ ...env, ...driver, RESEND_WEBHOOK_SECRET: webhookSecret }),
+      ).toThrow(/RESEND_API_KEY: is required/)
+      expect(parseEnv({ ...env, ...driver, ...settings }).INBOUND_DOMAIN).toBe(
+        'reply.example.com',
+      )
+    }
+  })
+
+  it('accepts only a signing secret as RESEND_WEBHOOK_SECRET', () => {
+    for (const secret of [
+      'whsec_',
+      'whsec_short',
+      webhookSecret.replace('whsec_', ''),
+      `${webhookSecret} x`,
+      `whsec_${'!'.repeat(32)}`,
+    ]) {
+      expect(() =>
+        parseEnv({ ...valid, RESEND_WEBHOOK_SECRET: secret }),
+      ).toThrow(/RESEND_WEBHOOK_SECRET: must be the signing secret/)
     }
   })
 
@@ -124,11 +147,34 @@ describe('parseEnv', () => {
     )
   })
 
-  it('allows the fake billing driver on localhost only', () => {
-    const fake = { ...valid, BILLING_DRIVER: 'fake' }
-    expect(() => parseEnv(fake)).not.toThrow()
+  it.each(['BILLING_DRIVER', 'INBOUND_DRIVER'])(
+    'allows the fake %s on localhost only',
+    (driver) => {
+      const fake = { ...valid, [driver]: 'fake' }
+      expect(() => parseEnv(fake)).not.toThrow()
+      for (const APP_URL of [
+        'https://hire.example.com',
+        'https://localhost.example.com',
+        'http://192.168.1.10:3000',
+      ]) {
+        expect(() => parseEnv({ ...fake, APP_URL })).toThrow(
+          `${driver}: fake is only for tests`,
+        )
+      }
+    },
+  )
+
+  it('receives emails through Resend unless told otherwise', () => {
+    expect(parseEnv(valid).INBOUND_DRIVER).toBe('resend')
+    const env = {
+      ...valid,
+      INBOUND_DOMAIN: 'reply.example.com',
+      INBOUND_DRIVER: 'fake',
+    }
+    // Still checks the signature, but has no use for a key.
+    expect(() => parseEnv(env)).toThrow(/RESEND_WEBHOOK_SECRET: is required/)
     expect(() =>
-      parseEnv({ ...fake, APP_URL: 'https://hire.example.com' }),
-    ).toThrow(/BILLING_DRIVER: fake is only for tests/)
+      parseEnv({ ...env, RESEND_WEBHOOK_SECRET: webhookSecret }),
+    ).not.toThrow()
   })
 })

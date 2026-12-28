@@ -4,11 +4,14 @@ import {
   createDraft,
   expect,
   fillJobTitle,
+  fillSignUp,
+  invite,
   newVisitor,
   publishJob,
   queryDatabase,
   signUpWithCompany,
   test,
+  uniqueEmail,
 } from './fixtures.ts'
 
 const title = (page: Page) => page.getByLabel('Job title')
@@ -512,4 +515,27 @@ test('a form nobody touched has nothing to save', async ({
   await expect(page.getByLabel('Date', { exact: true })).toHaveValue(
     '2099-01-31',
   )
+})
+
+test('an invitation can be accepted once the page is ready', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Early Joiners')
+  const link = await invite(page, uniqueEmail('teammate'))
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(link)
+  await visitor.getByRole('link', { name: 'Create an account' }).click()
+  await fillSignUp(visitor, 'Teammate')
+  const accept = visitor.getByRole('button', { name: 'Accept invitation' })
+  await expect(accept).toBeEnabled()
+
+  const release = await holdScripts(visitor)
+  await visitor.goto(link, { waitUntil: 'commit' })
+  await expect(accept).toBeDisabled()
+  await release()
+  await expect(accept).toBeEnabled()
+  await accept.click()
+  await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
 })

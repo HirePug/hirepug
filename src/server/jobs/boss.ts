@@ -5,6 +5,10 @@ import { createEmailQueue, registerEmailWorker } from '#/server/jobs/email.ts'
 import { registerDailyEmails } from '#/server/jobs/daily-emails.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import { registerHeartbeat } from '#/server/jobs/heartbeat.ts'
+import {
+  createInboundQueue,
+  registerInboundWorker,
+} from '#/server/jobs/inbound.ts'
 import { registerRetention } from '#/server/jobs/retention.ts'
 import { runtime } from '#/server/runtime.ts'
 
@@ -27,12 +31,14 @@ export async function startBoss(): Promise<void> {
   await boss.start()
   await createEmailQueue(boss)
   await createFileQueue(boss)
+  await createInboundQueue(boss)
 
   if (worker) {
     await registerHeartbeat(boss)
     await registerEmailWorker(boss)
     await registerDailyEmails(boss)
     await registerFileWorker(boss)
+    await registerInboundWorker(boss)
     await registerRetention(boss)
     await registerClosingDates(boss)
     runtime.workerRunning = true

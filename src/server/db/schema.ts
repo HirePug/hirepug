@@ -651,13 +651,24 @@ export const emailMessage = pgTable(
     noteId: uuid().references(() => note.id, { onDelete: 'set null' }),
     // Empty when HirePug sent it by itself.
     sentBy: uuid().references(() => user.id, { onDelete: 'set null' }),
-    // The timeline shows these. The others went to the team.
+    /** `in` for an answer from a candidate, which has no status of its own. */
+    direction: text({ enum: ['out', 'in'] })
+      .notNull()
+      .default('out'),
+    // The timeline shows these and the answers. The others went to the team.
     toCandidate: boolean().notNull().default(false),
     to: text().notNull(),
     subject: text().notNull(),
     body: text().notNull(),
-    /** The header of that name, if HirePug set one. */
+    /** The header of that name. Empty if HirePug set none, and the provider's
+     * own id for an answer without one. */
     messageId: text(),
+    // These are for answers only.
+    inReplyTo: text(),
+    fromAddress: text(),
+    fromName: text(),
+    /** When someone on the team first saw it. Empty while it is unread. */
+    readAt: timestamp({ withTimezone: true }),
     status: text({ enum: ['queued', 'sent', 'failed', 'replaced'] })
       .notNull()
       .default('queued'),
@@ -669,6 +680,8 @@ export const emailMessage = pgTable(
     index().on(table.applicationId),
     index().on(table.interviewId),
     index().on(table.noteId),
+    // The id first: answers are matched by it alone.
+    uniqueIndex().on(table.messageId, table.organizationId),
   ],
 )
 

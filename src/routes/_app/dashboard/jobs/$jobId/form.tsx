@@ -10,7 +10,9 @@ import {
   ListNote,
   MoveButtons,
   moved,
+  movedButton,
   rowOf,
+  stillAtUndo,
   useListChanges,
   useListFocus,
 } from '#/components/sortable-row.tsx'
@@ -163,10 +165,12 @@ function Questions() {
   // The question being edited, or "new" while adding one.
   const [editing, setEditing] = useState<string>()
   const [draft, setDraft] = useState(blank)
-  // Never busy: the buttons that get the focus are not disabled.
-  const { root, focusOn } = useListFocus(false, '[data-add]')
+  const { root, focusOn } = useListFocus(changes.busy, '[data-add]')
   // The question that the note is about.
   const changed = useRef('')
+
+  // In sight on a long list, and never over the buttons of the editor.
+  const floating = changes.note && !editing
 
   const start = (id?: string, from = blank) => {
     setEditing(id)
@@ -174,9 +178,10 @@ function Questions() {
     changes.say()
   }
   const ids = questions.map((question) => question.id)
-  const move = (index: number, by: 1 | -1) => () => {
-    changed.current = ids[index]!
-    void changes.run(
+  const move = (index: number, by: 1 | -1) => async () => {
+    const id = ids[index]!
+    changed.current = id
+    await changes.run(
       () =>
         reorder({
           data: { jobId, list: 'questions', ids: moved(ids, index, by) },
@@ -184,13 +189,15 @@ function Questions() {
       `Question moved ${by < 0 ? 'up' : 'down'}.`,
       () => reorder({ data: { jobId, list: 'questions', ids } }),
     )
+    // Unless the person went on to something else.
+    if (document.activeElement?.matches('body, :disabled')) {
+      void focusOn(...movedButton(id, by))
+    }
   }
 
   async function undo() {
     const id = changed.current
-    if (!(await changes.undo())) return
-    // Unless the person went on to something else than Undo, which goes away.
-    if (document.activeElement?.matches('body, [role=status] button')) {
+    if ((await changes.undo()) && stillAtUndo()) {
       void focusOn(`${rowOf(id)} [data-edit]`)
     }
   }
@@ -250,18 +257,20 @@ function Questions() {
                 <div className="py-3">{editor(question)}</div>
               ) : (
                 <div className="flex min-h-[72px] flex-wrap items-center gap-x-3 gap-y-1">
-                  <MoveButtons
-                    upLabel={`Move up: ${question.label}`}
-                    downLabel={`Move down: ${question.label}`}
-                    onUp={
-                      index > 0 && !changes.busy ? move(index, -1) : undefined
-                    }
-                    onDown={
-                      index < questions.length - 1 && !changes.busy
-                        ? move(index, 1)
-                        : undefined
-                    }
-                  />
+                  <div data-move>
+                    <MoveButtons
+                      upLabel={`Move up: ${question.label}`}
+                      downLabel={`Move down: ${question.label}`}
+                      onUp={
+                        index > 0 && !changes.busy ? move(index, -1) : undefined
+                      }
+                      onDown={
+                        index < questions.length - 1 && !changes.busy
+                          ? move(index, 1)
+                          : undefined
+                      }
+                    />
+                  </div>
                   <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-0.5 sm:flex-[1_1_260px]">
                     <span className="text-[17px] font-semibold [overflow-wrap:anywhere]">
                       {question.label}
@@ -318,23 +327,28 @@ function Questions() {
           </p>
         )}
         {editing === 'new' && <div className="pt-4">{editor()}</div>}
-        <div className="flex min-h-11 flex-wrap items-center gap-x-5 gap-y-3 pt-4">
-          {editing !== 'new' && (
-            <Button
-              data-add
-              variant="secondary"
-              size="sm"
-              onClick={() => start('new')}
-            >
-              <PlusIcon />
-              Add question
-            </Button>
-          )}
+        {editing !== 'new' && (
+          <Button
+            data-add
+            variant="secondary"
+            size="sm"
+            className="mt-4 self-start"
+            onClick={() => start('new')}
+          >
+            <PlusIcon />
+            Add question
+          </Button>
+        )}
+        <div
+          data-table-note={floating ? '' : undefined}
+          className={`mt-4 flex flex-col self-start ${floating ? 'sticky bottom-4 z-10' : ''}`}
+        >
           <ListNote
             note={changes.note}
             canUndo={!editing}
             onUndo={undo}
             quietUndo
+            className={floating ? 'shadow-md' : ''}
           />
         </div>
       </div>

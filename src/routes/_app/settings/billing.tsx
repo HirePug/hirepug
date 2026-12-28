@@ -162,11 +162,14 @@ function Billing() {
   const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
   const current = data.plans.find((plan) => plan.id === data.plan)!
 
-  async function choose(planId: Plan, hasSubscription: boolean) {
+  async function choose(
+    planId: Plan,
+    shown: { plan: Plan; interval: Interval } | null,
+  ) {
     setBusy(planId)
     try {
       const { url, found } = await choosePlan({
-        data: { plan: planId, interval, hasSubscription },
+        data: { plan: planId, interval, shown },
       })
       if (url) {
         window.location.assign(url)
@@ -179,7 +182,11 @@ function Billing() {
         })
         // For the bar at the top, also when the owner has left this page.
         void queryClient.invalidateQueries({ queryKey: viewerQuery.queryKey })
-        if (found.status === 'active') thank(found.name)
+        if (shown) {
+          toast.error(
+            `Nothing was changed. Your plan is now ${found.name}, ${paid(found.interval)}.`,
+          )
+        } else if (found.status === 'active') thank(found.name)
         else {
           toast.error(
             `Nothing was changed. The payment for your ${found.name} plan failed. Update your card under Manage subscription.`,
@@ -325,7 +332,12 @@ function Billing() {
                       event.currentTarget
                         .closest('li')
                         ?.focus({ preventScroll: true })
-                      void choose(plan.id, data.hasSubscription)
+                      void choose(
+                        plan.id,
+                        data.hasSubscription
+                          ? { plan: data.plan, interval: data.interval }
+                          : null,
+                      )
                     }
                   }}
                 >
@@ -360,7 +372,7 @@ function Billing() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             {/* Can still be clicked while the dialog fades out. */}
-            <AlertDialogAction onClick={() => asking && choose(asking, false)}>
+            <AlertDialogAction onClick={() => asking && choose(asking, null)}>
               Continue to checkout
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -396,3 +396,30 @@ test('downloading the resume does not count as leaving', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
   expect(asked).toBe(1)
 })
+
+test('the email address does not count as leaving', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Writing Letters')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openTab(page, 'Notes')
+  const note = page.getByLabel('Add a note')
+  await note.click()
+  await note.fill('Good questions')
+  const asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type())
+    return dialog.dismiss()
+  })
+  const address = page.url()
+  const email = page.getByRole('main').getByRole('link', { name: /@example/ })
+  await expect(email).toHaveAttribute('href', 'mailto:Ann.One@example.com')
+  await email.click()
+  // Long enough for a question.
+  await page.waitForTimeout(500)
+  expect(asked).toEqual([])
+  expect(page.url()).toBe(address)
+  await expect(note).toHaveValue('Good questions')
+  await page.evaluate(() => window.location.reload())
+  await expect.poll(() => asked).toEqual(['beforeunload'])
+  await expect(note).toHaveValue('Good questions')
+})

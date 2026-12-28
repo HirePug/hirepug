@@ -1,0 +1,245 @@
+import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
+import type { Column } from 'drizzle-orm'
+import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
+import { applicationUrl, emailTeam } from '#/server/db/emails.ts'
+import { listAnswerRecipients } from '#/server/db/job-access.ts'
+import {
+  application,
+  candidate,
+  emailMessage,
+  job,
+  organization,
+} from '#/server/db/schema.ts'
+import type { ReceivedEmail } from '#/server/drivers/inbound/index.ts'
+import { getEnv } from '#/server/env.ts'
+import { htmlToText } from '#/server/sanitize.ts'
+
+// Emails that candidates send. Anyone can write to a reply address, so the
+// company and the application come only from the row that matches, never from
+// anything else in the email.
+
+const MAX_BODY = 100_000
+const MAX_LINE = 1000
+/** How many answers a day the team hears of, for each application. Anyone with
+ * the address could otherwise flood them. */
+const MAX_NOTIFICATIONS = 10
+
+/** Reads "Name <address>", or an address alone. */
+function parseAddress(value: string) {
+  const start = value.lastIndexOf('<')
+  if (start < 0) return { name: '', address: value.trim() }
+  return {
+    name: value.slice(0, start),
+    address: value
+      .slice(start + 1)
+      .split('>')[0]!
+      .trim(),
+  }
+}
+
+/** Those of the addresses that are at INBOUND_DOMAIN, in small letters. */
+export const ownAddresses = (recipients: string[]) =>
+  recipients
+    .map((recipient) => parseAddress(recipient).address.toLowerCase())
+    .filter((address) =>
+      address.endsWith(`@${getEnv().INBOUND_DOMAIN?.toLowerCase()}`),
+    )
+
+/** Prepares a text for the database. Postgres refuses NUL characters, and the
+ * token in a quoted reply address is only for the candidate. */
+function clean(text: string, max: number) {
+  const safe = text
+    .replaceAll('\0', '')
+    .replace(/reply(\+|%2b)[0-9a-f]{32}/gi, 'reply')
+  return safe.length > max ? `${safe.slice(0, max)}…` : safe
+}
+const cleanLine = (text: string) =>
+  clean(text.replace(/\s+/g, ' ').trim(), MAX_LINE)
+
+/** Ids as they are in headers. Not longer than an index of Postgres can take. */
+const messageIds = (header = '') => header.match(/<[!-;=?-~]{1,1000}>/g) ?? []
+
+/** Answers of a mail server or an app, and mailing lists. */
+function isAutomatic(headers: ReceivedEmail['headers']) {
+  const value = (name: string) =>
+    headers.get(name)?.split(';')[0]!.trim().toLowerCase()
+  return (
+    (value('auto-submitted') || 'no') !== 'no' ||
+    ['bulk', 'list'].includes(value('precedence') ?? '')
+  )
+}
+
+/** For queries: whether a column has one of these values, and which. As one
+ * parameter, because an email can have any number of them. */
+function oneOf(column: Column, values: string[]) {
+  const list = sql`${sql.param(values)}::text[]`
+  return {
+    isListed: sql`${column} = any(${list})`,
+    position: sql`array_position(${list}, ${column})`,
+  }
+}
+
+/** The emails that this one answers, the latest first. */
+const answeredBy = ({ headers }: ReceivedEmail) =>
+  oneOf(emailMessage.messageId, [
+    ...messageIds(headers.get('in-reply-to')),
+    ...messageIds(headers.get('references')).reverse(),
+  ])
+
+const isToCandidate = and(
+  eq(emailMessage.direction, 'out'),
+  eq(emailMessage.toCandidate, true),
+)
+
+/** The applications that an email may belong to, the best match first. */
+async function findMatches(tx: Tx, email: ReceivedEmail) {
+  const token = oneOf(
+    application.replyToken,
+    ownAddresses(email.recipients).flatMap(
+      (address) => address.match(/^reply\+([0-9a-f]{32})@/)?.[1] ?? [],
+    ),
+  )
+  const answered = answeredBy(email)
+  const byToken = await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(token.isListed)
+    .orderBy(token.position)
+  const byMessage = await tx
+    .select({ id: emailMessage.applicationId })
+    .from(emailMessage)
+    .where(and(answered.isListed, isToCandidate))
+    .orderBy(answered.position)
+  return new Set([...byToken, ...byMessage].flatMap(({ id }) => id ?? []))
+}
+
+/** Who wrote the email that this one answers. If nobody did, or that is not
+ * known, who wrote to the candidate last. */
+async function findWriter(
+  tx: Tx,
+  email: ReceivedEmail,
+  applicationId: string,
+): Promise<string | null> {
+  const isAboutThis = and(
+    eq(emailMessage.applicationId, applicationId),
+    isToCandidate,
+  )
+  const answered = answeredBy(email)
+  const [exact] = await tx
+    .select({ id: emailMessage.sentBy })
+    .from(emailMessage)
+    .where(and(isAboutThis, answered.isListed))
+    .orderBy(answered.position)
+    .limit(1)
+  if (exact?.id) return exact.id
+  const [last] = await tx
+    .select({ id: emailMessage.sentBy })
+    .from(emailMessage)
+    .where(and(isAboutThis, isNotNull(emailMessage.sentBy)))
+    .orderBy(desc(emailMessage.createdAt))
+    .limit(1)
+  return last?.id ?? null
+}
+
+/** Tells the team about an answer that was just stored. Nothing that the email
+ * says is in it: a copy would stay in their inboxes after the candidate is
+ * deleted, and anyone could put links in an email from HirePug. */
+async function notifyTeam(
+  tx: Tx,
+  email: ReceivedEmail,
+  stored: { id: string; applicationId: string; fromAddress: string | null },
+) {
+  const { applicationId } = stored
+  const [about] = await tx
+    .select({
+      orgId: application.organizationId,
+      jobId: application.jobId,
+      jobTitle: job.title,
+      name: candidate.fullName,
+      email: candidate.email,
+    })
+    .from(application)
+    .innerJoin(job, eq(job.id, application.jobId))
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .where(eq(application.id, applicationId))
+    // Two answers at once count each other. Whoever only refers to the
+    // application can go on.
+    .for('no key update', { of: application })
+  const recent = await tx.$count(
+    emailMessage,
+    and(
+      eq(emailMessage.applicationId, applicationId),
+      eq(emailMessage.direction, 'in'),
+      ne(emailMessage.id, stored.id),
+      sql`${emailMessage.createdAt} > ${email.receivedAt.toISOString()}::timestamptz - interval '24 hours'`,
+    ),
+  )
+  if (!about || recent >= MAX_NOTIFICATIONS) return
+  const people = await listAnswerRecipients(
+    tx,
+    about.orgId,
+    about.jobId,
+    await findWriter(tx, email, applicationId),
+  )
+  const isCandidate =
+    stored.fromAddress?.toLowerCase() === about.email.toLowerCase()
+  await emailTeam(tx, about.orgId, applicationId, people, {
+    subject: `New answer ${isCandidate ? 'from' : 'about'} ${about.name}: ${about.jobTitle}`,
+    body: 'There is a new answer to read in HirePug. Write back there too: an answer to this email does not reach the candidate.',
+    url: `${applicationUrl(applicationId)}?tab=emails#timeline`,
+  })
+}
+
+/** Stores an email with the application that it answers, and tells the team. Drops it when there is
+ * none, and when it is stored already. */
+export function storeReceivedEmail(email: ReceivedEmail): Promise<void> {
+  return getDb().transaction(async (tx) => {
+    if (isAutomatic(email.headers)) return
+    for (const applicationId of await findMatches(tx, email)) {
+      const [found] = await tx
+        .select({ organizationId: organization.id })
+        .from(organization)
+        .innerJoin(application, eq(application.organizationId, organization.id))
+        .where(eq(application.id, applicationId))
+        // Waits for a deletion, and then finds nothing. In the order in which
+        // deleting an organization locks them, or the two could deadlock.
+        .for('key share', { of: [organization, application] })
+      if (!found) continue
+
+      const sender = parseAddress(email.headers.get('from') || email.from)
+      const text = email.text.trim() ? email.text : htmlToText(email.html)
+      const [stored] = await tx
+        .insert(emailMessage)
+        .values({
+          ...found,
+          applicationId,
+          direction: 'in',
+          status: 'sent',
+          // Not the reply address, which has the token.
+          to: '',
+          fromAddress: cleanLine(
+            parseAddress(email.from).address || sender.address,
+          ),
+          fromName:
+            cleanLine(
+              sender.name.replace(/^\s*"|"\s*$/g, '').replace(/\\(.)/g, '$1'),
+            ) || null,
+          subject: cleanLine(email.subject),
+          body: clean(text.replace(/\r\n?/g, '\n').trim(), MAX_BODY),
+          messageId: messageIds(email.messageId)[0] ?? email.id,
+          inReplyTo: messageIds(email.headers.get('in-reply-to'))[0],
+          createdAt: email.receivedAt,
+        })
+        .onConflictDoNothing({
+          target: [emailMessage.messageId, emailMessage.organizationId],
+        })
+        .returning({
+          id: emailMessage.id,
+          fromAddress: emailMessage.fromAddress,
+        })
+      if (stored) await notifyTeam(tx, email, { ...stored, applicationId })
+      return
+    }
+  })
+}

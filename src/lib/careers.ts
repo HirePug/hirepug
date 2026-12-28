@@ -46,14 +46,31 @@ export function shareLinks(title: string, url: string) {
   }
 }
 
-/** Black or white, whichever is easier to read on this colour (WCAG). */
-export function textOn(hex: string): '#000000' | '#ffffff' {
+/** How light a colour is, from 0 to 1 (WCAG). */
+function luminance(hex: string) {
   const [r, g, b] = [1, 3, 5].map((start) => {
     const value = parseInt(hex.slice(start, start + 2), 16) / 255
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
   }) as [number, number, number]
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff'
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
+
+/** Black or white, whichever is easier to read on this colour (WCAG). */
+export const textOn = (hex: string) =>
+  luminance(hex) > 0.179 ? '#000000' : '#ffffff'
+
+/** The colour of the focus ring: the company's, or that of the text where the
+ * company's is hard to see on this background (WCAG). */
+export function ringOn(background: string, brandColor: string) {
+  const [dark, light] = [luminance(background), luminance(brandColor)].sort(
+    (a, b) => a - b,
+  ) as [number, number]
+  return (light + 0.05) / (dark + 0.05) >= 3 ? brandColor : 'var(--foreground)'
+}
+
+/** What the server says when the link to a job could not be emailed. */
+export const linkNotSent =
+  'We could not send the email. Try again later, or copy the address of this page.'
 
 /** The text of sanitised HTML, cut to a length that fits a search result. */
 export function summarize(html: string): string {

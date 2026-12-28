@@ -1,7 +1,10 @@
 import type { Page } from '@playwright/test'
 import { activityTypes } from '#/lib/application.ts'
 import {
+  addCandidate,
+  composer,
   createBoard,
+  createDraft,
   expect,
   openTab,
   queryDatabase,
@@ -41,7 +44,7 @@ test('has tabs for the activity, the notes and the emails', async ({
     await expect(panel(page, name)).toHaveCount(1)
   }
   await page.keyboard.press('ArrowRight')
-  await expect(panel(page, 'Emails')).toHaveText('No emails yet.')
+  await expect(panel(page, 'Emails')).toContainText('No emails yet.')
   await page.keyboard.press('ArrowLeft')
   await expect(page.getByText('No notes yet.')).toBeVisible()
   expect(page.url()).toBe(address)
@@ -71,6 +74,106 @@ test('has tabs for the activity, the notes and the emails', async ({
   await openTab(page, 'Notes')
   await page.reload()
   await expect(chosen(page)).toHaveText('Activity')
+})
+
+test('shows what the candidate answers, as plain text', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Answer Desk')
+  await createBoard(page, 'Tailor', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const long = 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'.repeat(3)
+  const markup =
+    '<img src="https://evil.example/a.png" onerror="document.title=1"><script>document.title=2</script>'
+  await queryDatabase(
+    'open',
+    `insert into email_message
+       (organization_id, application_id, direction, to_candidate, "to", status,
+        from_name, from_address, subject, body, created_at)
+     select organization_id, id, direction, direction = 'out', '', 'sent',
+       from_name, from_address, subject, t.body, now() - interval '1 hour' * position
+     from application, (values
+       ('in', 'Ann One', 'ann@example.com', 'Re: Your interview', E'First line\n\nSecond line', 1),
+       ('out', null, null, 'Your interview', 'Hello', 2),
+       ('in', null, 'bare@example.com', '', '', 3),
+       ('in', $2, $2 || '@example.com', $3, $3 || $2, 4)
+     ) as t (direction, from_name, from_address, subject, body, position)
+     where id = $1`,
+    [applicationId(page), long, markup],
+  )
+  const outside: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('evil.example')) outside.push(request.url())
+  })
+  await page.reload()
+
+  const activity = panel(page, 'Activity').getByRole('listitem')
+  await expect(activity.locator('p:first-child')).toHaveText([
+    'Email from Ann One (ann@example.com): Re: Your interview',
+    'Automatic email: Your interview',
+    'Email from bare@example.com: (no subject)',
+    `Email from ${long} (${long}@example.com): ${markup}`,
+  ])
+  // Reading is for the Emails tab.
+  await expect(page.getByText('First line')).toBeHidden()
+
+  await openTab(page, 'Emails')
+  // The latest at the bottom.
+  const emails = panel(page, 'Emails').getByRole('listitem')
+  await expect(emails).toContainText([
+    long,
+    'bare@example.com',
+    'Automatic email',
+    'Ann One ann@example.com',
+  ])
+  const text = emails.nth(3).getByText('First line')
+  expect(await text.innerText()).toBe('First line\n\nSecond line')
+  await expect(emails.nth(2)).toContainText('Your interview')
+  await expect(emails.nth(1)).toContainText('(no subject)')
+  await expect(emails.nth(1)).toContainText('This email has no text.')
+  await expect(
+    emails.nth(0).getByText(markup + long, { exact: true }),
+  ).toBeVisible()
+
+  for (const name of ['Activity', 'Emails'] as const) {
+    await openTab(page, name)
+    await expect(panel(page, name).locator('img, script, a')).toHaveCount(0)
+    await page.setViewportSize({ width: 375, height: 700 })
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true)
+    for (const item of await panel(page, name).getByRole('listitem').all()) {
+      expect(
+        await item.evaluate((li) => li.scrollWidth <= li.clientWidth),
+      ).toBe(true)
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
+  await expect(page).toHaveTitle(/^Ann One/)
+  expect(outside).toEqual([])
+
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await expect(composer(page)).toContainText('Answers go to your own inbox.')
+})
+
+test.describe('with INBOUND_DOMAIN', () => {
+  test.use({ baseURL: 'http://localhost:3104' })
+
+  test('says that answers appear in HirePug', async ({ page, request }) => {
+    const post = (server = '') =>
+      request.post(`${server}/api/webhooks/resend`, { data: {} })
+    expect((await post()).status()).toBe(401)
+    expect((await post('http://localhost:3100')).status()).toBe(404)
+
+    await signUpWithCompany(page, 'Olga Owner', 'Mail Room')
+    await createDraft(page, 'Porter', 'Carry')
+    const email = await addCandidate(page, 'Ann One')
+    await page.getByRole('button', { name: 'Send email' }).click()
+    await expect(composer(page)).toContainText(
+      `To ${email}. Answers appear here.`,
+    )
+  })
 })
 
 test('shows an icon per kind of event, and only emails to the candidate', async ({
@@ -108,6 +211,16 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
   )
   await queryDatabase(
     'open',
+    `insert into email_message
+       (organization_id, application_id, direction, "to", subject, body, status,
+        from_address, created_at)
+     select organization_id, id, 'in', '', 'Hi', 'Hi', 'sent', 'ann.one@example.com',
+       now() - interval '3 hours'
+     from application where id = $1`,
+    [id],
+  )
+  await queryDatabase(
+    'open',
     `insert into note (organization_id, application_id, body)
      select organization_id, id, $2 from application where id = $1`,
     [id, long],
@@ -116,27 +229,30 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
 
   // Emails and events in one list, the newest first.
   const entries = panel(page, 'Activity').getByRole('listitem')
-  await expect(entries).toHaveCount(activityTypes.length + 2)
+  await expect(entries).toHaveCount(activityTypes.length + 3)
   await expect(entries.nth(0)).toContainText('Automatic email: We got it')
   await expect(entries.nth(1)).toContainText('Replaced by a newer email')
-  await expect(entries.nth(2)).toContainText('Ann One applied')
-  await expect(entries.nth(3)).toContainText('moved Ann One from A to B')
-  // One email, and one of each kind of event.
+  await expect(entries.nth(2)).toContainText('Email from ann.one@example.com')
+  await expect(entries.nth(3)).toContainText('Ann One applied')
+  await expect(entries.nth(4)).toContainText('moved Ann One from A to B')
+  // One of each kind of event, of sent emails and of received ones.
   const icons = entries.locator('svg[aria-hidden=true]')
-  await expect(icons).toHaveCount(activityTypes.length + 2)
+  await expect(icons).toHaveCount(activityTypes.length + 3)
   const drawings = await icons.evaluateAll((all) =>
     all.map((svg) => svg.innerHTML),
   )
-  expect(new Set(drawings).size).toBe(activityTypes.length + 1)
+  expect(new Set(drawings).size).toBe(activityTypes.length + 2)
 
   await openTab(page, 'Emails')
   const emails = panel(page, 'Emails').getByRole('listitem')
-  await expect(emails).toHaveCount(2)
-  await expect(emails.nth(0)).toContainText('Automatic email: We got it')
-  await expect(emails.nth(0)).toContainText('Not delivered')
-  await expect(emails.nth(0).getByText('Hello Ann')).toBeHidden()
-  await emails.nth(0).getByRole('group').click()
-  await expect(emails.nth(0).getByText('Hello Ann')).toBeVisible()
+  await expect(emails).toContainText([
+    'ann.one@example.com',
+    'Replaced by a newer email',
+    'Not delivered',
+  ])
+  await expect(emails.nth(0)).not.toContainText(/Sending|Sent|Not delivered/)
+  await expect(emails.nth(2)).toContainText('Automatic email')
+  await expect(emails.nth(2)).toContainText('Hello Ann')
 
   // A teammate with a long name, who wrote and planned everything.
   await queryDatabase(
@@ -194,12 +310,22 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
   })
   await page.keyboard.press('Escape')
 
-  // The tabs stay where they are when a shorter one opens.
-  await openTab(page, 'Activity')
+  // The tabs stay where they are when a shorter one opens, also where the
+  // timeline is beside the rest of the page.
   const tabs = page.getByRole('tablist')
-  await tabs.evaluate((element) => element.scrollIntoView())
-  const { y } = (await tabs.boundingBox())!
-  expect(y).toBeLessThan(100)
-  await openTab(page, 'Emails')
-  expect((await tabs.boundingBox())!.y).toBeCloseTo(y, 0)
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    for (const [from, to] of [
+      ['Activity', 'Notes'],
+      ['Emails', 'Notes'],
+      ['Emails', 'Activity'],
+    ] as const) {
+      await openTab(page, from)
+      await tabs.evaluate((element) => element.scrollIntoView())
+      const { y } = (await tabs.boundingBox())!
+      expect(y).toBeLessThan(100)
+      await openTab(page, to)
+      expect((await tabs.boundingBox())!.y).toBeCloseTo(y, 0)
+    }
+  }
 })

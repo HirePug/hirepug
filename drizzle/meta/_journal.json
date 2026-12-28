@@ -190,6 +190,20 @@
       "when": 1798389880592,
       "tag": "0026_reply_addresses",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798392403719,
+      "tag": "0027_received_emails",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798395067691,
+      "tag": "0028_email_read_at",
+      "breakpoints": true
     }
   ]
 }

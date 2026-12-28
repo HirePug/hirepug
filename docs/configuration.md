@@ -20,7 +20,10 @@ HirePug is configured with environment variables. The app checks them when it st
 | `EMAIL_DRIVER`                                                                      | `console`               | `console`: prints emails to the log instead of sending them. `smtp`: sends them through a mail server. `resend`: sends them through [Resend](https://resend.com). |
 | `EMAIL_FROM`                                                                        | not set                 | Sender, such as `HirePug <hiring@example.com>`. Required with `smtp` and `resend`.                                                                                |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`                              | not set                 | Mail server. Required with `smtp`. Port 465 uses TLS from the start; other ports upgrade with STARTTLS.                                                           |
-| `RESEND_API_KEY`                                                                    | not set                 | Required with `resend`. Verify the domain of `EMAIL_FROM` there first.                                                                                            |
+| `RESEND_API_KEY`                                                                    | not set                 | Required with `resend`, and with `INBOUND_DOMAIN`. Verify the domain of `EMAIL_FROM` there first.                                                                 |
+| `INBOUND_DOMAIN`                                                                    | not set                 | Receives candidates' answers at this domain, such as `reply.example.com`. See [receiving email](#receiving-email).                                                |
+| `RESEND_WEBHOOK_SECRET`                                                             | not set                 | Required with `INBOUND_DOMAIN`. Signs the events Resend sends to `{APP_URL}/api/webhooks/resend`. Starts with `whsec_`.                                           |
+| `INBOUND_DRIVER`                                                                    | `resend`                | `resend`: gets answers from Resend. `fake`: asks nobody, for tests, and only with `APP_URL` on `localhost`.                                                       |
 | `BILLING_ENABLED`                                                                   | `false`                 | Plans, trials and the billing page, for HirePug Cloud. Leave it off to self-host: every feature then works with no limits. See [billing](#billing).               |
 | `BILLING_DRIVER`                                                                    | `creem`                 | `creem`: payments through [Creem](https://creem.io). `fake`: charges nobody, for tests, and only with `APP_URL` on `localhost`.                                   |
 | `CREEM_API_KEY`                                                                     | not set                 | Required with `creem`. Keys starting with `creem_test_` use Creem's test mode.                                                                                    |
@@ -71,11 +74,32 @@ With `EMAIL_DRIVER=console` nothing is delivered, so new accounts skip email ver
 
 With `smtp` and `resend`, people must verify their email address before they can sign in. Accounts created earlier with `console` are asked to verify at their next sign-in. Failed emails are retried for about 15 minutes, and each failure is logged with its error code. After the last attempt, an email to a candidate shows as "Not delivered" on their timeline.
 
-Emails that a team member sends to a candidate carry that person's address as `Reply-To`, so answers arrive in their own inbox. HirePug does not receive email. Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
+Without `INBOUND_DOMAIN`, HirePug does not receive email. Emails that a team member sends to a candidate then carry that person's address as `Reply-To`, so answers arrive in their own inbox. To get them in HirePug instead, see [receiving email](#receiving-email). Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
 
 "Email me this link" on a job page sends its email at once, without the queue, so that the visitor's address is not stored. If that fails, the visitor sees it and can try again; HirePug does not retry. With `console` the button is hidden.
 
 People who choose one email a day get it at 07:00 UTC.
+
+## Receiving email
+
+With `INBOUND_DOMAIN` set, every email to a candidate has a reply address of its own at that domain, and the answer appears on the application, under Emails. [Resend](https://resend.com) receives the emails, whatever `EMAIL_DRIVER` is.
+
+1. Choose a subdomain that is only for this, such as `reply.example.com`. Never use a domain that already receives email: its mail would go to Resend instead.
+2. Add the subdomain in Resend, turn on receiving, and copy the `MX` record that Resend shows to your DNS.
+3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the event `email.received`. Resend must be able to reach that address.
+4. Set `INBOUND_DOMAIN` to the subdomain, `RESEND_WEBHOOK_SECRET` to the webhook's signing secret, and `RESEND_API_KEY` to a key with full access. A key that may only send cannot read received emails.
+
+Received emails count toward Resend's quota like sent ones. Resend's free plan has 100 a day and 3,000 a month for both together.
+
+What to expect:
+
+- Answers are on the application, and no longer in the sender's own inbox.
+- HirePug emails whoever wrote to the candidate, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
+- Owners, admins, and people who can work with candidates on the job can read them.
+- Attachments are not saved.
+- An email that belongs to no application is dropped. So are automatic replies and mailing lists.
+- If HirePug cannot get an email from Resend, it tries again for about 17 hours. Each failure is in the log.
+- Resend keeps its own copy for 30 days, also after the candidate is deleted in HirePug.
 
 ## Billing
 

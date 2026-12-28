@@ -65,7 +65,13 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
           interviewers: interviewers.map(({ name }) => name),
         }),
       ),
-      emails: found.emails.map(({ id: _, ...message }) => message),
+      emails: found.emails.map(
+        ({ id: _, applicationId: __, isUnread: ___, status, ...message }) => ({
+          ...message,
+          // Left out for a received email, which has none.
+          status: message.direction === 'out' ? status : undefined,
+        }),
+      ),
       timeline: found.timeline.map(({ actor, type, data, createdAt }) => ({
         actor,
         type,

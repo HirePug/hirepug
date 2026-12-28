@@ -1,20 +1,24 @@
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
-import type { Page } from '@playwright/test'
+import type { FrameLocator, Page } from '@playwright/test'
 import {
   closeJob,
   createDraft,
   emailedLink,
   expect,
+  expectToFit,
   fillSignUp,
   newVisitor,
   publishJob,
   queryDatabase,
+  script,
   signIn,
   signUpVerified,
   signUpWithCompany,
   test,
   uniqueEmail,
+  website,
+  widget,
 } from './fixtures.ts'
 
 /** Listens where the server `verify` sends its emails, and keeps them. */
@@ -75,9 +79,9 @@ async function tablesWith(text: string) {
   return found
 }
 
-const linkButton = (page: Page) =>
+const linkButton = (page: Page | FrameLocator) =>
   page.getByRole('button', { name: 'Email me this link' })
-const sendButton = (page: Page) =>
+const sendButton = (page: Page | FrameLocator) =>
   page.getByRole('button', { name: 'Send link' })
 
 /** Opens the form, fills it in and sends it. Returns what the browser asked. */
@@ -248,6 +252,114 @@ test.describe('with a mail server configured', () => {
     expect(await tablesWith(email)).toEqual([])
   })
 
+  test('nothing moves when the link has been sent', async ({
+    page,
+    browser,
+  }) => {
+    test.slow()
+    await signUpVerified(page, 'Steady Shelves')
+    const address = await publishJob(page, 'Joiner')
+    using mail = await mailServer()
+    using site = await website(
+      `<input aria-label="Search">${script(baseURL, 'data-org="steady-shelves"')}<div style="height: 1500px">More</div>`,
+    )
+    for (const place of ['page', 'widget'] as const) {
+      const visitor = await newVisitor(browser, baseURL)
+      const at = place === 'page' ? visitor : widget(visitor)
+      if (place === 'page') {
+        await visitor.goto(address)
+        // Safari does not correct the scroll position by itself.
+        await visitor.evaluate(() => {
+          document.documentElement.style.overflowAnchor = 'none'
+        })
+      } else {
+        await visitor.goto(site.url)
+        await widget(visitor)
+          .getByRole('link', { name: /Joiner/ })
+          .click()
+      }
+      const name = at.getByLabel('Full name')
+      const status = at.getByRole('status')
+      // On the page before the text arrives, and without a gap.
+      await expect(status).toHaveText('')
+      const top = async () => (await name.boundingBox())!.y
+      const pageHeight = async () =>
+        place === 'page'
+          ? visitor.evaluate(() => document.documentElement.scrollHeight)
+          : (await visitor.locator('iframe').boundingBox())!.height
+      const below = async () => {
+        const button = (await linkButton(at).boundingBox())!
+        const text = (await at.getByText('Join us').boundingBox())!
+        return text.y - button.y - button.height
+      }
+      expect(await below()).toBe(32)
+      const closed = await pageHeight()
+      // Faster than any person, the form counts as spam.
+      await visitor.waitForTimeout(3000)
+
+      let held = Promise.withResolvers<void>()
+      await visitor.route('**/_serverFn/**', async (route) => {
+        if (route.request().method() === 'POST') await held.promise
+        await route.fallback()
+      })
+      /** Sends the link, and lets the email finish after `meanwhile`. */
+      const send = async (meanwhile: () => Promise<void>) => {
+        held = Promise.withResolvers<void>()
+        const email = uniqueEmail('steady')
+        await linkButton(at).click()
+        await expect(status).toHaveText('')
+        await at.getByLabel('Email address').fill(email)
+        await sendButton(at).click()
+        await expect(at.getByRole('button', { name: 'Sending…' })).toBeVisible()
+        await meanwhile()
+        const before = [await top(), await pageHeight()] as const
+        held.resolve()
+        const sent = `We sent the link to ${email}. Check your inbox.`
+        await expect(status).toHaveText(sent)
+        await expect(at.getByLabel('Email address')).toHaveCount(0)
+        if (place === 'widget') await expectToFit(widget(visitor))
+        expect(Math.abs((await top()) - before[0])).toBeLessThanOrEqual(2)
+        expect(Math.abs((await pageHeight()) - before[1])).toBeLessThanOrEqual(
+          2,
+        )
+        expect(mail.to(email)).toHaveLength(1)
+        return at.getByText(sent)
+      }
+
+      await send(async () => {
+        await name.click()
+        await name.pressSequentially('Ada Steady')
+      })
+      await expect(name).toBeFocused()
+      await expect(name).toHaveValue('Ada Steady')
+
+      const text = await send(async () => {
+        await visitor.mouse.move(300, 300)
+        await visitor.mouse.wheel(0, 250)
+        await expect
+          .poll(() => visitor.evaluate(() => window.scrollY))
+          .toBeGreaterThan(200)
+      })
+      await expect(text).toBeFocused()
+
+      if (place === 'widget') {
+        const search = visitor.getByLabel('Search')
+        await send(() => search.click())
+        await expect(search).toBeFocused()
+      }
+
+      // The button brings the form back, and then takes the room away.
+      await linkButton(at).click()
+      await expect(at.getByLabel('Email address')).toBeVisible()
+      await expect(status).toHaveText('')
+      await linkButton(at).click()
+      await expect(at.getByLabel('Email address')).toHaveCount(0)
+      if (place === 'widget') await expectToFit(widget(visitor))
+      expect(await below()).toBe(32)
+      expect(await pageHeight()).toBe(closed)
+    }
+  })
+
   test('a link that cannot be emailed is refused with the reason', async ({
     page,
     browser,
@@ -274,6 +386,39 @@ test.describe('with a mail server configured', () => {
       ),
     ).toBeVisible()
     await expect(visitor.getByLabel('Email address')).toHaveValue(email)
+    const jobPage = { name: "open this job's page" }
+    await expect(visitor.getByRole('link', jobPage)).toHaveCount(0)
+
+    // In the widget, the address of the page is that of the company's website.
+    using site = await website(script(baseURL, 'data-org="lost-letters"'))
+    const reader = await newVisitor(browser)
+    await reader.goto(site.url)
+    const frame = widget(reader)
+    await frame.getByRole('link', { name: /Postman/ }).click()
+    await linkButton(frame).click()
+    const field = frame.getByLabel('Email address')
+    await field.fill(email)
+    await reader.waitForTimeout(3000)
+    const link = frame.getByRole('link', jobPage)
+    for (let attempt = 2; attempt <= 3; attempt++) {
+      await sendButton(frame).click()
+      await expect(
+        frame.getByText(
+          "We could not send the email. Try again later, or open this job's page and copy its address.",
+        ),
+      ).toBeVisible()
+      await expect(link).toHaveAttribute('href', address)
+      await expect(sendButton(frame)).toBeEnabled()
+    }
+    const popup = reader.waitForEvent('popup')
+    await link.click()
+    await expect(await popup).toHaveURL(address)
+    await sendButton(frame).click()
+    await expect(
+      frame.getByText('Too many emails to this address. Try again in an hour.'),
+    ).toBeVisible()
+    await expect(link).toHaveCount(0)
+    await expect(field).toHaveValue(email)
     expect(await tablesWith(email)).toEqual([])
 
     const { pathname, search } = new URL(request.url())

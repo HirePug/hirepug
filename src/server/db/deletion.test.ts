@@ -26,6 +26,7 @@ import { getDb } from '#/server/db/client.ts'
 import * as deletion from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
+import { storeReceivedEmail } from '#/server/db/inbound.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
@@ -119,6 +120,31 @@ async function apply(name: string) {
   return { id, candidateId: found.candidate.id, key: stored!.key }
 }
 
+/** Stores an answer from a candidate, sent to the address of an application. */
+async function receive(applicationId: string, text: string) {
+  getEnv().INBOUND_DOMAIN = 'reply.example.com'
+  onTestFinished(() => {
+    getEnv().INBOUND_DOMAIN = undefined
+  })
+  const token = applicationId.replaceAll('-', '')
+  const [row] = await getDb()
+    .update(application)
+    .set({ replyToken: sql`coalesce(${application.replyToken}, ${token})` })
+    .where(eq(application.id, applicationId))
+    .returning({ token: application.replyToken })
+  await storeReceivedEmail({
+    id: text,
+    receivedAt: new Date('2026-04-03T22:13:42Z'),
+    recipients: [`reply+${row!.token}@reply.example.com`],
+    from: 'private@home.example',
+    subject: `About ${text}`,
+    text: `${text}, to reply+${row!.token}@reply.example.com`,
+    html: '',
+    messageId: `<${text}@home.example>`,
+    headers: new Map([['from', 'At Home <private@home.example>']]),
+  })
+}
+
 /** Every row of every table that contains a text, as "table: row". */
 async function rowsWith(text: string) {
   const { rows: tables } = await getDb().execute<{ name: string }>(sql`
@@ -165,6 +191,10 @@ describe('deleteCandidate', () => {
         body: 'Hi',
       })
     }
+    await receive(grace.id, 'kiwi')
+    expect(await rowsWith('kiwi')).toHaveLength(1)
+    // The lead hears of it: the record, and the email in the queue.
+    expect((await rowsWith('New answer about Grace')).length).toBeGreaterThan(1)
     // A daily email that was sent, and names both.
     await getDb().transaction((tx) =>
       queueEmail(
@@ -204,6 +234,8 @@ describe('deleteCandidate', () => {
     expect(await rowsWith(grace.candidateId)).toEqual([])
     expect(await rowsWith(grace.id)).toEqual([])
     expect(await rowsWith(replyToken!)).toEqual([])
+    expect(await rowsWith('home.example')).toEqual([])
+    expect(await rowsWith('New answer')).toEqual([])
     expect(await rowsWith('linus')).toEqual(linusBefore)
     const storage = getStorageDriver()
     await expect
@@ -289,6 +321,14 @@ describe('the time limit', () => {
       resume: null,
       answers: [],
     })
+    for (const name of ['Old', 'Recent']) {
+      const [found] = await getDb()
+        .select({ id: application.id })
+        .from(application)
+        .innerJoin(candidate, eq(candidate.id, application.candidateId))
+        .where(eq(candidate.fullName, name))
+      await receive(found!.id, `From ${name}`)
+    }
     // Rejected long ago, but considered again.
     const again = await rejected('Again', 100)
     await applications.changeApplications(asOwner(orgA, ada), [again.id], {
@@ -305,6 +345,8 @@ describe('the time limit', () => {
     expect(await deletion.countExpiring(orgB, 30, 30)).toBe(0)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Again', 'Both', 'Recent'])
+    expect(await rowsWith('From Old')).toEqual([])
+    expect(await rowsWith('From Recent')).toHaveLength(1)
 
     const { rows } = await listAuditLog(orgA)
     expect(rows).toMatchObject([
@@ -343,7 +385,8 @@ describe('the time limit', () => {
 })
 
 it('deleteOrganization needs the name, and leaves other organizations alone', async () => {
-  const { key } = await apply('Grace')
+  const { id, key } = await apply('Grace')
+  await receive(id, 'kiwi')
   const logo = `${orgA}/logo.png`
   await getStorageDriver().put(logo, new Uint8Array([1]))
   await getDb()
@@ -383,6 +426,7 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
   // Only the job that deletes the files.
   expect(left.filter((row) => !row.includes('delete-files'))).toEqual([])
   expect(await rowsWith('grace')).toEqual([])
+  expect(await rowsWith('home.example')).toEqual([])
   const { rows: invitations } = await getDb().execute(
     sql`select data->>'subject' as subject from pgboss.job where data->>'to' = 'guest@example.com'`,
   )
@@ -797,6 +841,11 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   const { id, candidateId } = await apply('Grace')
   await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
   await feedback.addNote(asOwner(orgA, ada), id, 'Costs a lot', true)
+  await emails.sendCandidateEmail(asOwner(orgA, ada), id, {
+    subject: 'Hi',
+    body: 'Dear Grace',
+  })
+  await receive(id, 'kiwi')
   expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
@@ -818,6 +867,18 @@ it('exportCandidate has the data and the resume, and only for the team', async (
       },
     ],
   })
+  expect(data.applications[0].emails).toEqual([
+    expect.objectContaining({ direction: 'out', status: 'queued' }),
+    {
+      direction: 'in',
+      sender: null,
+      fromName: 'At Home',
+      fromAddress: 'private@home.example',
+      subject: 'About kiwi',
+      body: 'kiwi, to reply@reply.example.com',
+      createdAt: '2026-04-03T22:13:42.000Z',
+    },
+  ])
   expect(
     readFileSync(join(folder, data.applications[0].resume.file), 'utf8'),
   ).toBe('%PDF Grace')

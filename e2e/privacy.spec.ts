@@ -202,6 +202,55 @@ test('a choice made during a save does not count as saved', async ({
   )
 })
 
+test('after a failed save of a time limit, the focus is back on Save', async ({
+  page,
+}) => {
+  await openTimeLimit(page, 'Failed Save')
+  const save = saveButton(page)
+  const warning = page.getByRole('alertdialog')
+  const wrong = page.getByRole('status').getByText(/went wrong/)
+  const requests = '**/_serverFn/**'
+  const failSaves = (until?: Promise<void>) =>
+    page.route(requests, async (route) => {
+      if (route.request().method() === 'GET') return route.fallback()
+      await until
+      await route.fulfill({ status: 500 })
+    })
+  await failSaves()
+  await save.focus()
+  await page.keyboard.press('Enter')
+  await expect(wrong).toBeVisible()
+  await expect(save).toBeFocused()
+
+  // Through the question, with an answer at once and one after it has closed.
+  await choose(page, '1')
+  await expect(save).toBeEnabled()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  for (const until of [undefined, promise]) {
+    await page.unroute(requests)
+    await failSaves(until)
+    await save.focus()
+    await page.keyboard.press('Enter')
+    await expect(warning).toBeVisible()
+    await warning
+      .getByRole('button', { name: 'Save and delete tonight' })
+      .focus()
+    await page.keyboard.press('Enter')
+    await expect(warning).toHaveCount(0)
+    if (until) {
+      await expect(save).toBeDisabled()
+      resolve()
+    }
+    await expect(wrong).toBeVisible()
+    await expect(save).toBeFocused()
+  }
+
+  await page.keyboard.press('Enter')
+  await warning.getByRole('button', { name: 'Go back' }).click()
+  await expect(warning).toHaveCount(0)
+  await expect(save).toBeFocused()
+})
+
 test('a time limit cannot be saved when the count fails', async ({ page }) => {
   test.slow()
   await openTimeLimit(page, 'Failed Count')

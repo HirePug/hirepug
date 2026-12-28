@@ -5,8 +5,10 @@ import {
   countDistinct,
   desc,
   eq,
+  exists,
   getTableColumns,
   inArray,
+  isNull,
   notInArray,
   or,
   sql,
@@ -31,6 +33,7 @@ import type { Tx } from '#/server/db/client.ts'
 import { emailCandidates } from '#/server/db/emails.ts'
 import {
   canEditDetails,
+  checkApplication,
   checkRight,
   hasRight,
   hasRightOnCandidate,
@@ -240,6 +243,25 @@ const inPipeline = inArray(application.status, ['active', 'hired'])
 /** Until it ends, also when nobody marked it. */
 export const isNotOver = sql`${interview.startsAt} + make_interval(mins => ${interview.durationMinutes}) > now()`
 
+/** For queries with `email_message`. */
+const isUnread = and(
+  eq(emailMessage.direction, 'in'),
+  isNull(emailMessage.readAt),
+)
+
+/** For queries with `application`: whether it has an answer that nobody on the
+ * team has seen yet. Never for who cannot read emails. */
+const hasNewEmail = (viewer: Viewer) =>
+  sql<boolean>`(${and(
+    hasRight(viewer, 'workWithCandidates', application.jobId),
+    exists(
+      getDb()
+        .select({ id: emailMessage.id })
+        .from(emailMessage)
+        .where(and(eq(emailMessage.applicationId, application.id), isUnread)),
+    ),
+  )})`
+
 /** Everyone in a job's pipeline, with their next interview. Rejected and
  * withdrawn people are not. */
 export function listPipeline(viewer: Viewer, jobId: string) {
@@ -268,6 +290,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
       stageId: application.stageId,
       origin: application.origin,
       appliedAt: application.appliedAt,
+      hasNewEmail: hasNewEmail(viewer),
       interview: {
         startsAt: next.startsAt,
         locationOrLink: next.locationOrLink,
@@ -404,7 +427,7 @@ export async function listApplications(
     ...(column ? [sort.dir === 'asc' ? asc(column) : desc(column)] : []),
     ...newestFirst,
   ]
-  const rows = await selectApplications(matches, order)
+  const rows = await selectApplications(viewer, matches, order)
     .limit(size)
     .offset((current - 1) * size)
   const all = withIds
@@ -438,6 +461,7 @@ export async function listApplications(
 const newestFirst = [desc(application.appliedAt), asc(application.id)]
 
 const selectApplications = (
+  viewer: Viewer,
   condition: SQL | undefined,
   order: SQL[] = newestFirst,
 ) =>
@@ -457,6 +481,7 @@ const selectApplications = (
       source: sourceName,
       appliedAt: application.appliedAt,
       resumeFileId: application.resumeFileId,
+      hasNewEmail: hasNewEmail(viewer),
     })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
@@ -520,6 +545,7 @@ export async function findCandidate(viewer: Viewer, candidateId: string) {
   return {
     ...person,
     applications: await selectApplications(
+      viewer,
       and(
         eq(application.organizationId, viewer.orgId),
         eq(application.candidateId, candidateId),
@@ -559,6 +585,64 @@ export async function updateCandidate(
     await tx.update(candidate).set(input).where(eq(candidate.id, candidateId))
   })
 }
+
+/** The emails to and from candidates that the viewer can read, the newest
+ * first. */
+const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
+  getDb()
+    .select({
+      id: emailMessage.id,
+      applicationId: application.id,
+      direction: emailMessage.direction,
+      sender: user.name,
+      fromName: emailMessage.fromName,
+      fromAddress: emailMessage.fromAddress,
+      subject: emailMessage.subject,
+      body: emailMessage.body,
+      status: emailMessage.status,
+      isUnread: sql<boolean>`(${isUnread})`,
+      createdAt: emailMessage.createdAt,
+    })
+    .from(emailMessage)
+    .innerJoin(application, eq(application.id, emailMessage.applicationId))
+    .leftJoin(user, eq(user.id, emailMessage.sentBy))
+    .where(
+      and(
+        eq(application.organizationId, viewer.orgId),
+        hasRight(viewer, 'workWithCandidates', application.jobId),
+        or(
+          eq(emailMessage.toCandidate, true),
+          eq(emailMessage.direction, 'in'),
+        ),
+        condition,
+      ),
+    )
+    .orderBy(desc(emailMessage.createdAt))
+
+/** The emails of all applications of a candidate, as far as the viewer can read
+ * them. */
+export const listCandidateEmails = (viewer: Viewer, candidateId: string) =>
+  selectEmails(viewer, eq(application.candidateId, candidateId))
+
+/** Marks received emails as read, for the whole team. */
+export const markEmailsRead = (
+  viewer: Viewer,
+  applicationId: string,
+  ids: string[],
+) =>
+  getDb().transaction(async (tx) => {
+    await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
+    await tx
+      .update(emailMessage)
+      .set({ readAt: sql`now()` })
+      .where(
+        and(
+          eq(emailMessage.applicationId, applicationId),
+          inArray(emailMessage.id, ids),
+          isUnread,
+        ),
+      )
+  })
 
 /** Everything the application page shows. */
 export async function findApplication(viewer: Viewer, applicationId: string) {
@@ -668,24 +752,7 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
         .leftJoin(user, eq(user.id, activity.actorId))
         .where(eq(activity.applicationId, applicationId))
         .orderBy(desc(activity.createdAt)),
-      db
-        .select({
-          id: emailMessage.id,
-          sender: user.name,
-          subject: emailMessage.subject,
-          body: emailMessage.body,
-          status: emailMessage.status,
-          createdAt: emailMessage.createdAt,
-        })
-        .from(emailMessage)
-        .leftJoin(user, eq(user.id, emailMessage.sentBy))
-        .where(
-          and(
-            eq(emailMessage.applicationId, applicationId),
-            eq(emailMessage.toCandidate, true),
-          ),
-        )
-        .orderBy(desc(emailMessage.createdAt)),
+      selectEmails(viewer, eq(application.id, applicationId)),
     ])
   return { ...found, stages, answers, notes, evaluations, timeline, emails }
 }

@@ -24,6 +24,8 @@ function server(
     SIGNUP_MODE: 'open',
     GOOGLE_CLIENT_ID: '',
     GOOGLE_CLIENT_SECRET: '',
+    INBOUND_DOMAIN: '',
+    RESEND_API_KEY: '',
     ...extra,
   }
   const start = image
@@ -68,10 +70,17 @@ export default defineConfig({
       APP_URL: 'http://hirepug.test:3103',
       AUTH_SECRET: 'only-for-tests-only-for-tests-only-for-tests',
     }),
-    // Careers pages on their own hostname, as on HirePug Cloud.
+    // Careers pages on their own hostname, and answers from candidates, as on
+    // HirePug Cloud. Nothing here ever reaches Resend: the fake driver asks
+    // nobody, there is no key, and requests to other sites end at a closed port.
     server('careers', 3104, {
       CAREERS_URL: 'http://jobs.localhost:3104',
       SHOW_POWERED_BY: 'false',
+      INBOUND_DOMAIN: 'reply.example.com',
+      INBOUND_DRIVER: 'fake',
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      RESEND_WEBHOOK_SECRET: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
     }),
     // HirePug Cloud's plans, with the fake payment driver.
     server('billing', 3105, {

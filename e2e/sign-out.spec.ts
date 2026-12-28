@@ -33,8 +33,8 @@ const noWiderThanWindow = async (page: Page) =>
     375,
   )
 
-/** Presses a button that fails, twice. It stays where it is, with the error
- * below it, when there is room for that in the window. */
+/** Presses a button that fails, twice. It stays where it is and keeps the focus,
+ * with the error below it, when there is room for that in the window. */
 async function failsInPlace(button: Locator) {
   const page = button.page()
   const alert = page.getByRole('alert').filter({ hasText: /./ })
@@ -43,6 +43,7 @@ async function failsInPlace(button: Locator) {
     await button.click()
     await expect(alert).toBeVisible()
     await expect(button).toBeEnabled()
+    await expect(button).toBeFocused()
     expect((await button.boundingBox())!.y).toBe(before.y)
     expect((await alert.boundingBox())!.y).toBeGreaterThanOrEqual(
       before.y + before.height,

@@ -4,7 +4,9 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { organization } from 'better-auth/plugins'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
+import { and, desc, eq, gt, ne } from 'drizzle-orm'
 import type { z } from 'zod'
+import { deviceName } from '#/lib/device.ts'
 import { invitedJobSchema } from '#/lib/jobs.ts'
 import {
   createOrganizationSchema,
@@ -108,13 +110,15 @@ function createAuth() {
     disabledPaths: [
       // Invitations are opened by their secret link only.
       '/organization/list-user-invitations',
-      // There is no profile page. Names are checked at sign-up only.
+      // Unused. Names are checked at sign-up only.
       '/update-user',
       // Unused. Their jobs would lose their lead, see `removeMember`.
       '/organization/leave',
       // Files and queued emails have to go too, see db/deletion.ts.
       '/organization/delete',
     ],
+    // How often "Last used" on the profile page is written, in seconds.
+    session: { updateAge: 60 * 60 },
     user: {
       additionalFields: {
         // The default makes Better Auth ignore values from the browser.
@@ -361,4 +365,44 @@ let instance: ReturnType<typeof createAuth> | undefined
 
 export function getAuth() {
   return (instance ??= createAuth())
+}
+
+// Better Auth's own endpoints for this name a session by its token, refuse the
+// list a day after signing in, and look at 100 sessions at most, also when they
+// have to end all of them.
+
+/** Where someone is signed in, the current session first. Without tokens. */
+export async function listSessions(userId: string, currentId: string) {
+  const { session } = schema
+  const rows = await getDb()
+    .select({
+      id: session.id,
+      ipAddress: session.ipAddress,
+      userAgent: session.userAgent,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    })
+    .from(session)
+    .where(and(eq(session.userId, userId), gt(session.expiresAt, new Date())))
+    .orderBy(desc(eq(session.id, currentId)), desc(session.updatedAt))
+  return rows.map(({ userAgent, ...row }) => ({
+    ...row,
+    device: deviceName(userAgent),
+    current: row.id === currentId,
+  }))
+}
+
+/** Does nothing when the session has ended already. */
+export async function endSession(userId: string, id: string) {
+  const { session } = schema
+  await getDb()
+    .delete(session)
+    .where(and(eq(session.userId, userId), eq(session.id, id)))
+}
+
+export async function endOtherSessions(userId: string, currentId: string) {
+  const { session } = schema
+  await getDb()
+    .delete(session)
+    .where(and(eq(session.userId, userId), ne(session.id, currentId)))
 }

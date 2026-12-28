@@ -23,6 +23,7 @@ import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as EmbedOrgSlugRouteImport } from './routes/embed/$orgSlug'
 import { Route as AppDashboardIndexRouteImport } from './routes/_app/dashboard/index'
 import { Route as AppDashboardNotificationsRouteImport } from './routes/_app/dashboard/notifications'
+import { Route as AppDashboardProfileRouteImport } from './routes/_app/dashboard/profile'
 import { Route as AppDashboardReportsRouteImport } from './routes/_app/dashboard/reports'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAuditRouteImport } from './routes/_app/settings/audit'
@@ -44,6 +45,7 @@ import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
 import { Route as ApiLogoOrgIdRouteImport } from './routes/api/logo.$orgId'
 import { Route as ApiWebhooksCreemRouteImport } from './routes/api/webhooks/creem'
+import { Route as ApiWebhooksResendRouteImport } from './routes/api/webhooks/resend'
 import { Route as EmbedOrgSlugIndexRouteImport } from './routes/embed/$orgSlug/index'
 import { Route as EmbedOrgSlugJobSlugRouteImport } from './routes/embed/$orgSlug/$jobSlug'
 import { Route as JobsOrgSlugIndexRouteImport } from './routes/jobs/$orgSlug/index'
@@ -134,6 +136,11 @@ const AppDashboardNotificationsRoute =
     path: '/dashboard/notifications',
     getParentRoute: () => AppRoute,
   } as any)
+const AppDashboardProfileRoute = AppDashboardProfileRouteImport.update({
+  id: '/dashboard/profile',
+  path: '/dashboard/profile',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppDashboardReportsRoute = AppDashboardReportsRouteImport.update({
   id: '/dashboard/reports',
   path: '/dashboard/reports',
@@ -238,6 +245,11 @@ const ApiLogoOrgIdRoute = ApiLogoOrgIdRouteImport.update({
 const ApiWebhooksCreemRoute = ApiWebhooksCreemRouteImport.update({
   id: '/api/webhooks/creem',
   path: '/api/webhooks/creem',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWebhooksResendRoute = ApiWebhooksResendRouteImport.update({
+  id: '/api/webhooks/resend',
+  path: '/api/webhooks/resend',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EmbedOrgSlugIndexRoute = EmbedOrgSlugIndexRouteImport.update({
@@ -366,6 +378,7 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
+  '/dashboard/profile': typeof AppDashboardProfileRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
   '/settings/audit': typeof AppSettingsAuditRoute
   '/settings/billing': typeof AppSettingsBillingRoute
@@ -386,6 +399,7 @@ export interface FileRoutesByFullPath {
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
+  '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -419,6 +433,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
+  '/dashboard/profile': typeof AppDashboardProfileRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
   '/settings/audit': typeof AppSettingsAuditRoute
   '/settings/billing': typeof AppSettingsBillingRoute
@@ -439,6 +454,7 @@ export interface FileRoutesByTo {
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
+  '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -476,6 +492,7 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
   '/_app/dashboard/notifications': typeof AppDashboardNotificationsRoute
+  '/_app/dashboard/profile': typeof AppDashboardProfileRoute
   '/_app/dashboard/reports': typeof AppDashboardReportsRoute
   '/_app/settings/audit': typeof AppSettingsAuditRoute
   '/_app/settings/billing': typeof AppSettingsBillingRoute
@@ -496,6 +513,7 @@ export interface FileRoutesById {
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
+  '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
   '/jobs/$orgSlug/$jobSlug': typeof JobsOrgSlugJobSlugRoute
   '/jobs/$orgSlug/sitemap.xml': typeof JobsOrgSlugSitemapDotxmlRoute
@@ -533,6 +551,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/embed/$orgSlug'
     | '/dashboard/notifications'
+    | '/dashboard/profile'
     | '/dashboard/reports'
     | '/settings/audit'
     | '/settings/billing'
@@ -553,6 +572,7 @@ export interface FileRouteTypes {
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
     | '/api/webhooks/creem'
+    | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -586,6 +606,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/version'
     | '/dashboard/notifications'
+    | '/dashboard/profile'
     | '/dashboard/reports'
     | '/settings/audit'
     | '/settings/billing'
@@ -606,6 +627,7 @@ export interface FileRouteTypes {
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
     | '/api/webhooks/creem'
+    | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -642,6 +664,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/embed/$orgSlug'
     | '/_app/dashboard/notifications'
+    | '/_app/dashboard/profile'
     | '/_app/dashboard/reports'
     | '/_app/settings/audit'
     | '/_app/settings/billing'
@@ -662,6 +685,7 @@ export interface FileRouteTypes {
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
     | '/api/webhooks/creem'
+    | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/$jobSlug'
     | '/jobs/$orgSlug/sitemap.xml'
@@ -700,6 +724,7 @@ export interface RootRouteChildren {
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
   ApiLogoOrgIdRoute: typeof ApiLogoOrgIdRoute
   ApiWebhooksCreemRoute: typeof ApiWebhooksCreemRoute
+  ApiWebhooksResendRoute: typeof ApiWebhooksResendRoute
   JobsOrgSlugJobSlugRoute: typeof JobsOrgSlugJobSlugRoute
   JobsOrgSlugSitemapDotxmlRoute: typeof JobsOrgSlugSitemapDotxmlRoute
   JobsOrgSlugIndexRoute: typeof JobsOrgSlugIndexRoute
@@ -805,6 +830,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard/notifications'
       fullPath: '/dashboard/notifications'
       preLoaderRoute: typeof AppDashboardNotificationsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/dashboard/profile': {
+      id: '/_app/dashboard/profile'
+      path: '/dashboard/profile'
+      fullPath: '/dashboard/profile'
+      preLoaderRoute: typeof AppDashboardProfileRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/dashboard/reports': {
@@ -952,6 +984,13 @@ declare module '@tanstack/react-router' {
       path: '/api/webhooks/creem'
       fullPath: '/api/webhooks/creem'
       preLoaderRoute: typeof ApiWebhooksCreemRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/webhooks/resend': {
+      id: '/api/webhooks/resend'
+      path: '/api/webhooks/resend'
+      fullPath: '/api/webhooks/resend'
+      preLoaderRoute: typeof ApiWebhooksResendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/embed/$orgSlug/': {
@@ -1159,6 +1198,7 @@ const AppDashboardJobsJobIdRouteWithChildren =
 interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppDashboardNotificationsRoute: typeof AppDashboardNotificationsRoute
+  AppDashboardProfileRoute: typeof AppDashboardProfileRoute
   AppDashboardReportsRoute: typeof AppDashboardReportsRoute
   AppDashboardIndexRoute: typeof AppDashboardIndexRoute
   AppDashboardApplicationsApplicationIdRoute: typeof AppDashboardApplicationsApplicationIdRoute
@@ -1172,6 +1212,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppDashboardNotificationsRoute: AppDashboardNotificationsRoute,
+  AppDashboardProfileRoute: AppDashboardProfileRoute,
   AppDashboardReportsRoute: AppDashboardReportsRoute,
   AppDashboardIndexRoute: AppDashboardIndexRoute,
   AppDashboardApplicationsApplicationIdRoute:
@@ -1234,6 +1275,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,
   ApiLogoOrgIdRoute: ApiLogoOrgIdRoute,
   ApiWebhooksCreemRoute: ApiWebhooksCreemRoute,
+  ApiWebhooksResendRoute: ApiWebhooksResendRoute,
   JobsOrgSlugJobSlugRoute: JobsOrgSlugJobSlugRoute,
   JobsOrgSlugSitemapDotxmlRoute: JobsOrgSlugSitemapDotxmlRoute,
   JobsOrgSlugIndexRoute: JobsOrgSlugIndexRoute,

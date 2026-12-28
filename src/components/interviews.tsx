@@ -6,7 +6,7 @@ import {
   useAction,
   useRefusalToast,
 } from '#/components/actions.tsx'
-import { EmailNotSetUp } from '#/components/email-dialog.tsx'
+import { EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
   Field,
   FormError,

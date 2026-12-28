@@ -143,9 +143,10 @@ const usesArrowKeys = (target: Element) =>
     '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]',
   ) !== null
 
-const wantsToStay = () =>
-  hasUnsavedText() &&
-  !window.confirm('You have unsaved changes. Leave without saving?')
+export const confirmLeaving = () =>
+  window.confirm('You have unsaved changes. Leave without saving?')
+
+const wantsToStay = () => hasUnsavedText() && !confirmLeaving()
 
 /** Asks before a link, Back, a reload or closing the tab drops a note or an
  * evaluation that is not saved. */

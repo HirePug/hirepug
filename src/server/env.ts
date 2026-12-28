@@ -59,6 +59,16 @@ const schema = z
       .hostname('must be a hostname, such as reply.example.com')
       .regex(/[^.]$/, 'must not end with a dot')
       .optional(),
+    RESEND_WEBHOOK_SECRET: z
+      .string()
+      .regex(
+        /^whsec_[A-Za-z0-9+/]{16,}={0,2}$/,
+        'must be the signing secret of the webhook in Resend, which starts with whsec_',
+      )
+      .optional(),
+    // `fake` never asks Resend for an email and works only on localhost, for
+    // tests.
+    INBOUND_DRIVER: z.enum(['resend', 'fake']).default('resend'),
     BILLING_ENABLED: z.stringbool().default(false),
     // `fake` charges nobody and works only on localhost, for tests.
     BILLING_DRIVER: z.enum(['creem', 'fake']).default('creem'),
@@ -92,7 +102,12 @@ const schema = z
       requireAll('when EMAIL_DRIVER=resend', ['EMAIL_FROM', 'RESEND_API_KEY'])
     }
     if (env.INBOUND_DOMAIN) {
-      requireAll('when INBOUND_DOMAIN is set', ['RESEND_API_KEY'])
+      requireAll('when INBOUND_DOMAIN is set', [
+        ...(env.INBOUND_DRIVER === 'resend'
+          ? (['RESEND_API_KEY'] as const)
+          : []),
+        'RESEND_WEBHOOK_SECRET',
+      ])
     }
     if (env.STORAGE_DRIVER === 's3') {
       requireAll('when STORAGE_DRIVER=s3', [
@@ -110,12 +125,14 @@ const schema = z
         ...(env.BILLING_DRIVER === 'creem' ? (['CREEM_API_KEY'] as const) : []),
       ])
     }
-    if (env.BILLING_DRIVER === 'fake' && !isLocal(env.APP_URL)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['BILLING_DRIVER'],
-        message: 'fake is only for tests, with APP_URL on localhost',
-      })
+    for (const driver of ['BILLING_DRIVER', 'INBOUND_DRIVER'] as const) {
+      if (env[driver] === 'fake' && !isLocal(env.APP_URL)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [driver],
+          message: 'fake is only for tests, with APP_URL on localhost',
+        })
+      }
     }
     if (env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET) {
       requireAll('for Google sign-in', [

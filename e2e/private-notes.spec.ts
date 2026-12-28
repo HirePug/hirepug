@@ -32,6 +32,8 @@ const formOf = (page: Page, form: 'new' | 'edit') =>
   })
 const toggle = (page: Page, form: 'new' | 'edit' = 'new') =>
   formOf(page, form).getByRole('switch', { name: 'Private note', exact: true })
+const cancel = (page: Page) =>
+  page.getByRole('button', { name: 'Cancel', exact: true })
 const scrollsSideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
 
@@ -234,6 +236,7 @@ test('nothing in the form changes while a note is being saved', async ({
     await expect(
       formOf(page, form).getByRole('button', { name: 'Mention' }),
     ).toBeDisabled()
+    if (form === 'edit') await expect(cancel(page)).toBeDisabled()
     await toggle(page, form).click({ force: true })
     release()
     await page.unrouteAll({ behavior: 'wait' })
@@ -252,6 +255,8 @@ test('nothing in the form changes while a note is being saved', async ({
   await toggle(page, 'edit').click()
   await saveSlowly('edit', edited(page))
   await expect(edited(page)).toHaveCount(0)
+  await expect(page.getByText('Note saved').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit note' })).toBeFocused()
   await expect(notes(page).getByText('Private')).toBeVisible()
 
   // Not when they went to another field meanwhile.
@@ -266,6 +271,66 @@ test('nothing in the form changes while a note is being saved', async ({
   await expect(text(page)).toHaveValue('')
   await expect(page.getByLabel('Comment')).toBeFocused()
   await page.unrouteAll({ behavior: 'wait' })
+})
+
+test('after a failed save of a note, Enter tries again', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Hushed Failures')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openTab(page, 'Notes')
+
+  const check = async (form: 'new' | 'edit', field: Locator) => {
+    const box = formOf(page, form)
+    const save = box.getByRole('button', {
+      name: form === 'new' ? 'Add note' : 'Save',
+    })
+    await field.fill(`Words of ${form}`)
+
+    // Someone who went to another control stays there.
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      await held.promise
+      await route.abort()
+    })
+    await save.press('Enter')
+    await expect(field).toBeDisabled()
+    await page.getByLabel('Comment').focus()
+    held.resolve()
+    await expect(box.getByRole('alert')).not.toBeEmpty()
+    await expect(save).toBeEnabled()
+    await expect(page.getByLabel('Comment')).toBeFocused()
+
+    const failed = page.waitForEvent('requestfailed')
+    await save.press('Enter')
+    await failed
+    await expect(save).toBeEnabled()
+    await expect(save).toBeFocused()
+    await expect(box.getByRole('alert')).not.toBeEmpty()
+    await expect(field).toHaveValue(`Words of ${form}`)
+    return async () => {
+      await page.unrouteAll({ behavior: 'wait' })
+      await page.keyboard.press('Enter')
+      await expect(notes(page)).toContainText(`Words of ${form}`)
+    }
+  }
+  await (
+    await check('new', text(page))
+  )()
+
+  const edit = page.getByRole('button', { name: 'Edit note' })
+  await edit.click()
+  await check('edit', edited(page))
+  await cancel(page).click()
+  await expect(edited(page)).toHaveCount(0)
+  await expect(notes(page)).toContainText('Words of new')
+  await page.unrouteAll({ behavior: 'wait' })
+
+  await edit.click()
+  await (
+    await check('edit', edited(page))
+  )()
+  await expect(edited(page)).toHaveCount(0)
+  await expect(edit).toBeFocused()
 })
 
 test('"Write a note." makes room for who sees the note', async ({ page }) => {
