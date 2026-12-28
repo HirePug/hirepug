@@ -97,11 +97,11 @@ test('the team says where a candidate came from, and reports count it', async ({
   await expect(
     page.getByText('Olga Owner added Grace Hopper (LinkedIn)'),
   ).toBeVisible()
-  await expect(page.getByText(/^Applied .*, LinkedIn$/)).toBeVisible()
+  await expect(page.getByText(/^Added .*, LinkedIn$/)).toBeVisible()
 
   await page.goto(job)
   await addCandidate(page, 'Alan Turing')
-  await expect(page.getByText(/^Applied .*, Added by the team$/)).toBeVisible()
+  await expect(page.getByText(/^Added .*, Added by the team$/)).toBeVisible()
   await page.getByRole('link', { name: 'Candidates' }).click()
   await expect(page.getByRole('row', { name: 'Grace Hopper' })).toContainText(
     'LinkedIn',
@@ -206,7 +206,7 @@ test('a candidate can be added when the sources are gone or do not load', async 
   await expect(dialog.getByLabel('Full name')).toHaveValue('Grace Hopper')
   await picker(page).selectOption('GitHub')
   await add.click()
-  await expect(page.getByText(/^Applied .*, GitHub$/)).toBeVisible()
+  await expect(page.getByText(/^Added .*, GitHub$/)).toBeVisible()
 
   // Without a connection while the list loads.
   await page.goto(job)
@@ -224,7 +224,7 @@ test('a candidate can be added when the sources are gone or do not load', async 
   await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 3000 })
   await page.unroute('**/_serverFn/**')
   await add.click()
-  await expect(page.getByText(/^Applied .*, Added by the team$/)).toBeVisible()
+  await expect(page.getByText(/^Added .*, Added by the team$/)).toBeVisible()
 })
 
 test('applying records the page, which a changed form cannot fake', async ({
@@ -295,6 +295,11 @@ test('applying records the page, which a changed form cannot fake', async ({
     { name: 'Mallory Tamper', origin: 'applied', source: 'Careers page' },
     { name: 'Wendy Widget', origin: 'applied', source: 'Widget' },
   ])
+
+  await page.goto('/dashboard/candidates')
+  await page.getByRole('link', { name: 'Cara Careers' }).click()
+  await page.getByRole('main').getByRole('link', { name: 'Glazier' }).click()
+  await expect(page.getByText(/^Applied \d.*, Careers page$/)).toBeVisible()
 })
 
 test('a new source is used, counted, renamed, archived and restored', async ({
@@ -315,7 +320,7 @@ test('a new source is used, counted, renamed, archived and restored', async ({
   const dialog = await startAdding(other, 'Rosa Rye')
   await picker(other).selectOption('Local board')
   await dialog.getByRole('button', { name: 'Add candidate' }).click()
-  await expect(other.getByText(/^Applied .*, Local board$/)).toBeVisible()
+  await expect(other.getByText(/^Added .*, Local board$/)).toBeVisible()
   const application = other.url()
 
   // The settings may still think that nobody has it.
@@ -334,7 +339,7 @@ test('a new source is used, counted, renamed, archived and restored', async ({
   await renameSource(page, 'Local board', 'Town board')
   await expect(note(page)).toContainText('is now called Town board.')
   await other.reload()
-  await expect(other.getByText(/^Applied .*, Town board$/)).toBeVisible()
+  await expect(other.getByText(/^Added .*, Town board$/)).toBeVisible()
   await expect(
     other.getByText('Olga Owner added Rosa Rye (Local board)'),
   ).toBeVisible()
@@ -357,7 +362,7 @@ test('a new source is used, counted, renamed, archived and restored', async ({
     ...defaults,
   ])
   await other.goto(application)
-  await expect(other.getByText(/^Applied .*, Town board$/)).toBeVisible()
+  await expect(other.getByText(/^Added .*, Town board$/)).toBeVisible()
 
   await press(page, 'Restore Town board')
   await expect(note(page)).toContainText('Town board restored.')
@@ -372,7 +377,7 @@ test('reports show the new name of a source', async ({ page }) => {
   const dialog = await startAdding(page, 'Rosa Rye')
   await picker(page).selectOption('Event')
   await dialog.getByRole('button', { name: 'Add candidate' }).click()
-  await expect(page.getByText(/^Applied .*, Event$/)).toBeVisible()
+  await expect(page.getByText(/^Added .*, Event$/)).toBeVisible()
   await openSources(page)
   await renameSource(page, 'Event', 'Job fair')
   await expect(note(page)).toContainText('Event is now called Job fair.')
@@ -481,7 +486,7 @@ test('system sources, search, refused names and an empty list', async ({
   const dialog = await startAdding(page, 'Rosa Rye')
   await expect(picker(page).locator('option')).toHaveText(['Added by the team'])
   await dialog.getByRole('button', { name: 'Add candidate' }).click()
-  await expect(page.getByText(/^Applied .*, Added by the team$/)).toBeVisible()
+  await expect(page.getByText(/^Added .*, Added by the team$/)).toBeVisible()
 })
 
 test('a member uses the sources but cannot change them', async ({
@@ -530,7 +535,7 @@ test('a member uses the sources but cannot change them', async ({
   const dialog = await startAdding(member, 'Rosa Rye')
   await picker(member).selectOption('Referral')
   await dialog.getByRole('button', { name: 'Add candidate' }).click()
-  await expect(member.getByText(/^Applied .*, Referral$/)).toBeVisible()
+  await expect(member.getByText(/^Added .*, Referral$/)).toBeVisible()
 })
 
 test('a long name without spaces fits on a phone', async ({ page }) => {

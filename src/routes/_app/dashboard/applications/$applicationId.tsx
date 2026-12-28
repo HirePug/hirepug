@@ -50,7 +50,12 @@ import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
-import { LocalTime, formatDate, useTimeZone } from '#/components/time.tsx'
+import {
+  LocalTime,
+  RoomForAnyDay,
+  formatDate,
+  useTimeZone,
+} from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -207,8 +212,12 @@ function Header({
   if (choosing && !(open && canWork)) setChoosing(false)
   const at = stages.findIndex((stage) => stage.id === stageId)
   const current = stages[at]
-  const applied = (zone: string) =>
-    `Applied ${formatDate(application.appliedAt, zone)}, ${application.source}`
+  const added = application.timeline.some(
+    ({ type, data }) =>
+      type === 'applied' && arrival(data).origin === 'sourced',
+  )
+  const arrived = (zone: string) =>
+    `${added ? 'Added' : 'Applied'} ${formatDate(application.appliedAt, zone)}, ${application.source}`
 
   const change = async (
     what: ApplicationChange,
@@ -273,17 +282,8 @@ function Header({
             )}
             {status !== 'rejected' && <StatusBadge status={status} />}
             <span className="grid min-w-0 wrap-anywhere *:[grid-area:1/1]">
-              <span>{applied(timeZone)}</span>
-              {/* As large as on any day it can be in the world, so that nothing
-                  moves when the browser fills in the viewer's. */}
-              {['Etc/GMT+12', 'UTC', 'Etc/GMT-14'].map((zone) => (
-                <span
-                  key={zone}
-                  aria-hidden
-                  data-text={applied(zone)}
-                  className="invisible before:content-[attr(data-text)]"
-                />
-              ))}
+              <span>{arrived(timeZone)}</span>
+              <RoomForAnyDay text={arrived} />
             </span>
           </>
         }
@@ -801,7 +801,8 @@ function describe(
   candidate: string,
 ): ReactNode {
   const who = personName(actor)
-  const when = data.startsAt && <LocalTime at={new Date(data.startsAt)} />
+  const time = (after?: string) =>
+    data.startsAt && <LocalTime at={new Date(data.startsAt)} after={after} />
   switch (type) {
     case 'applied': {
       const { origin, source } = arrival(data)
@@ -828,25 +829,25 @@ function describe(
     case 'interview_scheduled':
       return (
         <>
-          {who} scheduled an interview for {when}
+          {who} scheduled an interview for {time()}
         </>
       )
     case 'interview_changed':
       return (
         <>
-          {who} changed the interview, now {when}
+          {who} changed the interview, now {time()}
         </>
       )
     case 'interview_completed':
       return (
         <>
-          {who} marked the interview of {when} as completed
+          {who} marked the interview of {time(' as completed')}
         </>
       )
     case 'interview_canceled':
       return (
         <>
-          {who} canceled the interview of {when}
+          {who} canceled the interview of {time()}
         </>
       )
   }

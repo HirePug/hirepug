@@ -205,7 +205,7 @@ function AuditLog() {
                 )}
                 <span className="text-[15px] leading-[1.45] text-muted-foreground">
                   Times are in your time zone
-                  {hydrated && ` (${viewerTimeZone()})`}.
+                  {hydrated && ` (${viewerTimeZone().replaceAll('_', ' ')})`}.
                 </span>
               </div>
             </>
