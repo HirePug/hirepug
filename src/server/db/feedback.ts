@@ -321,16 +321,12 @@ export function saveInterview(
       'workWithCandidates',
     )
     // In the same order as `emailCandidates`. A deletion now waits, or was first.
-    await tx
-      .select({ id: organization.id })
-      .from(organization)
-      .where(eq(organization.id, viewer.orgId))
-      .for('key share')
     const [kept] = await tx
       .select({ id: application.id })
-      .from(application)
+      .from(organization)
+      .innerJoin(application, eq(application.organizationId, organization.id))
       .where(eq(application.id, applicationId))
-      .for('key share')
+      .for('key share', { of: [organization, application] })
     if (!kept) throw new Error('This application does not exist.')
     const team = (await listJobTeam(viewer.orgId, jobId, tx)).filter(({ id }) =>
       interviewerIds.includes(id),
