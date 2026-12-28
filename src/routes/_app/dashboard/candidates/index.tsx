@@ -128,11 +128,12 @@ function Candidates() {
   const waiting = !loaded && before !== undefined
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const canManage = viewer?.organization?.canManage === true
   const { data: toReview = 0 } = useQuery({
     ...emailsToReviewCountQuery,
-    enabled: viewer?.organization?.canManage === true,
+    enabled: canManage,
   })
-  const reviewLink = toReview > 0 && (
+  const reviewLink = canManage && toReview > 0 && (
     <Button
       asChild
       variant="link"
@@ -230,7 +231,7 @@ function Candidates() {
       <>
         <PageHeader title="Candidates" actions={reviewLink} />
         <EmptyState title="No candidates yet">
-          {jobs.length > 0 || viewer?.organization?.canManage
+          {jobs.length > 0 || canManage
             ? 'People who apply to your jobs will appear here.'
             : 'You see the people who apply to a job when your role on it includes candidates.'}
         </EmptyState>

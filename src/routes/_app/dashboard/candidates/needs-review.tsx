@@ -274,8 +274,10 @@ function AttachDialog({
                     <span className="font-semibold">
                       {application.jobTitle}
                     </span>
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] text-muted-foreground">
-                      <span className="min-w-0">{application.stage}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px]">
+                      <span className="min-w-0 text-muted-foreground">
+                        {application.stage}
+                      </span>
                       {application.status !== 'active' && (
                         <StatusBadge status={application.status} />
                       )}
