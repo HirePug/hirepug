@@ -49,6 +49,9 @@ export const defaultRejectionReasons = [
   'Other',
 ] as const
 
+/** Why an email under "Needs review" cannot be attached or discarded. */
+export const noLongerListed = 'This email is no longer on the list.'
+
 export const ratings = { 1: 'Strong no', 2: 'No', 3: 'Yes', 4: 'Strong yes' }
 export type Rating = keyof typeof ratings
 

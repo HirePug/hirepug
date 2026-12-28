@@ -4,6 +4,7 @@ import {
   findApplication,
   findCandidate,
   findFileForUser,
+  listEmailsToReview,
 } from '#/server/db/applications.ts'
 import { listInterviews } from '#/server/db/feedback.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -29,6 +30,27 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     files.push({ name: path, content })
     return path
   }
+  /** An email with its files, without what says nothing about it. */
+  async function exportEmail({
+    id: _,
+    isUnread: __,
+    status,
+    attachments,
+    ...message
+  }: Omit<
+    Awaited<ReturnType<typeof listEmailsToReview>>[number],
+    'candidate'
+  >) {
+    const received = message.direction === 'in'
+    const list = []
+    for (const { name, fileId } of attachments)
+      list.push({ name, file: await addFile('attachments', fileId, name) })
+    return {
+      ...message,
+      status: received ? undefined : status,
+      attachments: received ? list : undefined,
+    }
+  }
   const applications = []
   for (const { id, stage } of person.applications) {
     const found = await findApplication(viewer, id)
@@ -37,25 +59,8 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     const resumeFile =
       resume && (await addFile('resumes', resume.id, resume.name))
     const emails = []
-    for (const {
-      id: _,
-      applicationId: __,
-      isUnread: ___,
-      status,
-      attachments,
-      ...message
-    } of found.emails) {
-      const received = message.direction === 'in'
-      const list = []
-      for (const { name, fileId } of attachments)
-        list.push({ name, file: await addFile('attachments', fileId, name) })
-      emails.push({
-        ...message,
-        // Each is left out where it says nothing.
-        status: received ? undefined : status,
-        attachments: received ? list : undefined,
-      })
-    }
+    for (const { applicationId: _, ...message } of found.emails)
+      emails.push(await exportEmail(message))
     applications.push({
       job: found.job.title,
       stage,
@@ -99,6 +104,12 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       })),
     })
   }
+  const emailsWithoutApplication = []
+  for (const { candidate: _, ...message } of await listEmailsToReview(
+    viewer,
+    candidateId,
+  ))
+    emailsWithoutApplication.push(await exportEmail(message))
   const data = {
     exportedAt: new Date(),
     candidate: {
@@ -111,6 +122,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       addedAt: person.createdAt,
     },
     applications,
+    emailsWithoutApplication,
   }
   return zip([
     {
