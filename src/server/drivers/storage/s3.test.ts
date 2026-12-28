@@ -42,6 +42,11 @@ beforeAll(() => {
         return new Response(null, { status: 204 })
       }
       reads.push(pathname)
+      if (pathname.endsWith('/broken')) {
+        return new Response('<Error><Code>InternalError</Code></Error>', {
+          status: 500,
+        })
+      }
       const body = files.get(pathname)
       return body
         ? new Response(body)
@@ -68,12 +73,17 @@ it('stores, reads and deletes a file', async () => {
 
 const fileId = '00000000-0000-4000-8000-000000000001'
 
-async function askFor(query = '') {
+async function askFor(
+  query = '',
+  { id = fileId, headers }: { id?: string; headers?: HeadersInit } = {},
+) {
   const { handlers } = Route.options.server!
   if (typeof handlers !== 'object') throw new Error('The route has no handlers')
   const response = await handlers.GET?.({
-    request: new Request(`http://localhost:3000/api/files/${fileId}${query}`),
-    params: { fileId },
+    request: new Request(`http://localhost:3000/api/files/${id}${query}`, {
+      headers,
+    }),
+    params: { fileId: id },
     pathname: '/api/files/$fileId',
     context: undefined,
     next: () => {
@@ -91,7 +101,7 @@ it('sends a resume itself, and keeps it out of the cache', async () => {
   const answers = [
     [resumeTypes.pdf, '?inline', 'inline'],
     [resumeTypes.pdf, '', 'attachment'],
-    [resumeTypes.docx, '?inline', 'attachment'],
+    [resumeTypes.docx, '', 'attachment'],
   ] as const
   for (const [mimeType, query, disposition] of answers) {
     findFile.mockResolvedValue({
@@ -110,6 +120,23 @@ it('sends a resume itself, and keeps it out of the cache', async () => {
   }
 })
 
+const gone = 'This file is no longer here, or you do not have access to it.'
+
+/** Its status and its text, after checking what every page has in common. */
+async function pageFor(...asked: Parameters<typeof askFor>) {
+  const response = await askFor(...asked)
+  expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8')
+  expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+  const html = await response.text()
+  return {
+    status: response.status,
+    refresh: response.headers.get('Refresh'),
+    text: /<h1[^>]*>(.*)<\/h1>/.exec(html)?.[1],
+    link: /<a href="([^"]*)"/.exec(html)?.[1],
+    html,
+  }
+}
+
 it('says so when the storage no longer has the resume', async () => {
   getSession.mockResolvedValue({ user: { id: 'user' } })
   findFile.mockResolvedValue({
@@ -117,16 +144,81 @@ it('says so when the storage no longer has the resume', async () => {
     originalName: 'cv.pdf',
     mimeType: resumeTypes.pdf,
   })
-  expect((await askFor()).status).toBe(404)
+  expect(await pageFor()).toMatchObject({
+    status: 404,
+    text: gone,
+    link: undefined,
+  })
+})
+
+it('offers to try again when the storage fails, and logs only that', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  getSession.mockResolvedValue({ user: { id: 'user' } })
+  findFile.mockResolvedValue({
+    storageKey: 'org/broken',
+    originalName: 'Zoë CV.pdf',
+    mimeType: resumeTypes.pdf,
+  })
+  const page = await pageFor('?inline')
+  expect(page).toMatchObject({
+    status: 500,
+    text: 'This file could not be loaded.',
+    link: '?inline',
+  })
+  expect(page.html).not.toMatch(/org\/broken|HTTPError|InternalError/)
+  expect(page.html).not.toContain(storage.url.host)
+  expect(log).toHaveBeenCalledOnce()
+  expect(Bun.inspect(log.mock.calls)).toContain('[files]')
+  expect(Bun.inspect(log.mock.calls)).not.toContain('Zoë')
+  log.mockRestore()
+})
+
+it('offers a download of a resume that browsers cannot show', async () => {
+  reads.length = 0
+  getSession.mockResolvedValue({ user: { id: 'user' } })
+  findFile.mockResolvedValue({
+    storageKey: 'org/key',
+    originalName: 'cv.docx',
+    mimeType: resumeTypes.docx,
+  })
+  expect(await pageFor('?inline')).toMatchObject({
+    status: 200,
+    text: 'This file cannot be shown here.',
+    link: '?',
+  })
+  expect(reads).toEqual([])
 })
 
 it('reads nothing for someone who may not see the resume', async () => {
   reads.length = 0
+  findFile.mockClear()
   getSession.mockResolvedValue(null)
-  expect((await askFor()).status).toBe(401)
+  const signIn = `/sign-in?redirect=${encodeURIComponent(`/api/files/${fileId}?inline`)}`
+  for (const query of ['', '?inline']) {
+    const signedOut = {
+      status: 401,
+      text: 'You are signed out. Sign in to see this file.',
+      link: signIn,
+    }
+    // Only an opened address goes on by itself, not a frame, nor a browser that
+    // does not say which it is.
+    for (const [headers, refresh] of [
+      [{ 'Sec-Fetch-Dest': 'document' }, `0; url=${signIn}`],
+      [{ 'Sec-Fetch-Dest': 'iframe' }, null],
+      [undefined, null],
+    ] as const) {
+      expect(await pageFor(query, { headers })).toMatchObject({
+        ...signedOut,
+        refresh,
+      })
+    }
+  }
+  expect(findFile).not.toHaveBeenCalled()
   getSession.mockResolvedValue({ user: { id: 'user' } })
   findFile.mockResolvedValue(undefined)
-  expect((await askFor()).status).toBe(404)
+  const missing = { status: 404, text: gone, link: undefined }
+  expect(await pageFor()).toMatchObject(missing)
+  expect(await pageFor('', { id: 'not-an-id' })).toMatchObject(missing)
   expect(reads).toEqual([])
 })
 
