@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useHydrated } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
@@ -39,11 +40,21 @@ function DropdownMenuPortal({
 }
 
 function DropdownMenuTrigger({
+  className,
+  disabled,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
+  // A key pressed before Radix listens for keys would open the menu as a click
+  // does, with no item marked.
+  const hydrated = useHydrated()
   return (
     <DropdownMenuPrimitive.Trigger
       data-slot="dropdown-menu-trigger"
+      disabled={disabled || !hydrated}
+      className={cn(
+        'disabled:pointer-events-none disabled:opacity-50',
+        className,
+      )}
       {...props}
     />
   )

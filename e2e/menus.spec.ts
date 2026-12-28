@@ -16,6 +16,7 @@ import {
   setStatus,
   signUpWithCompany,
   test,
+  withoutSample,
 } from './fixtures.ts'
 
 const menu = (page: Page) => page.getByRole('menu')
@@ -48,6 +49,35 @@ const open = (page: Page, trigger: Locator) =>
     await trigger.click()
     await expect(menu(page)).toBeVisible({ timeout: 1000 })
   }).toPass()
+
+/** Presses a menu's button once on each page that loads, at the first moment that
+ * it is enabled. From inside the page: a press from outside comes later. */
+const pressWhenEnabled = (page: Page, label: string, how: 'click' | 'key') =>
+  page.addInitScript(
+    ([name, by]) => {
+      const observer = new MutationObserver(() => {
+        const trigger = document.querySelector<HTMLElement>(
+          `[aria-label="${name}"]:enabled`,
+        )
+        if (!trigger) return
+        observer.disconnect()
+        trigger.focus()
+        const init = { bubbles: true, cancelable: true }
+        trigger.dispatchEvent(
+          by === 'key'
+            ? new KeyboardEvent('keydown', { ...init, key: 'Enter' })
+            : new PointerEvent('pointerdown', init),
+        )
+        if (by === 'click') trigger.click()
+      })
+      observer.observe(document, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+      })
+    },
+    [label, how] as const,
+  )
 
 const axeProblems = async (page: Page, ...without: string[]) =>
   (
@@ -523,6 +553,105 @@ test('the menu of a card shows long names in full', async ({ page }) => {
   await open(page, cardMenu(page, 'Rosa Rye'))
   await items.filter({ hasText: 'Reject' }).click()
   await expect(page.getByText('Rosa Rye rejected')).toBeVisible()
+})
+
+test('a menu cannot be clicked before the page is ready', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Early Menus')
+  // The menu of companies is only there for someone with two.
+  await page.goto('/create-organization')
+  await expect(button(page, 'Continue')).toBeEnabled()
+  await page.getByLabel('Company name').fill('Early Menus Two')
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await withoutSample(page, 'Early Menus Two')
+  await button(page, 'Continue').click()
+  const companies = page.getByRole('button', { name: /Switch organization$/ })
+  await expect(companies).toContainText('Early Menus Two')
+  const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+
+  await pressWhenEnabled(page, 'Early Menus Two. Switch organization', 'click')
+  const held = Promise.withResolvers<void>()
+  await page.route('**/*.js', async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  // The page only counts as loaded once its scripts have run.
+  await page.goto(board, { waitUntil: 'commit' })
+  for (const trigger of [
+    companies,
+    page.getByRole('button', { name: /account menu$/ }),
+    cardMenu(page, 'Rosa Rye'),
+  ]) {
+    await expect(trigger).toBeDisabled()
+  }
+  held.resolve()
+  await expect(
+    page.getByRole('menuitem', { name: 'Early Menus Two' }),
+  ).toBeVisible()
+})
+
+test('a click on a stage before the page is ready does not open the row', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Early Rows')
+  const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  // The page never gets ready.
+  await page.route('**/*.js', (route) => route.abort())
+  const stage = page.getByRole('button', { name: 'stage of Rosa Rye' })
+  for (const path of ['/dashboard/candidates', `${board}?view=table`]) {
+    await page.goto(path, { waitUntil: 'commit' })
+    await expect(stage).toBeDisabled()
+    const links = await page.evaluateHandle(() => {
+      const clicked: string[] = []
+      document.addEventListener('click', ({ target }) => {
+        const link = target instanceof Element && target.closest('a')
+        if (link) clicked.push(link.href)
+      })
+      return clicked
+    })
+    await clickAt(page, stage)
+    expect(await links.jsonValue()).toEqual([])
+    await expect(page).toHaveURL(path)
+  }
+})
+
+test('the first key on a menu of a page that just loaded works', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'First Keys')
+  const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  await pressWhenEnabled(page, 'Move Rosa Rye to another stage', 'key')
+  await page.goto(board)
+  const first = page.getByRole('menuitem').first()
+  await expect(first).toBeFocused()
+  await expect(first).toContainText('Screening')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Rosa Rye moved to Screening')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Screening' })).toContainText(
+    'Rosa Rye',
+  )
+})
+
+test('menus are enabled at once on the next page', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Next Pages')
+  const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  await page.getByRole('link', { name: 'Rosa Rye' }).click()
+  await expect(button(page, 'Mark withdrawn')).toBeEnabled()
+  const disabled = await page.evaluateHandle(() => {
+    const seen: (string | null)[] = []
+    new MutationObserver(() => {
+      for (const trigger of document.querySelectorAll(
+        '[data-slot=dropdown-menu-trigger]:disabled',
+      )) {
+        seen.push(trigger.textContent)
+      }
+    }).observe(document, { attributes: true, childList: true, subtree: true })
+    return seen
+  })
+  await page.getByRole('link', { name: 'Baker' }).click()
+  await expect(cardMenu(page, 'Rosa Rye')).toBeEnabled()
+  expect(new URL(page.url()).pathname).toBe(board)
+  // Also fails after a full load, which would have taken the list away.
+  expect(await disabled.jsonValue()).toEqual([])
 })
 
 test('a letter on the closed menu of stages moves nobody', async ({ page }) => {
