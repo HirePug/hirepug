@@ -102,6 +102,7 @@ test('a page that does not exist keeps its own words', async ({ page }) => {
 test('a job fails in the widget, and without a connection', async ({
   page,
   browser,
+  baseURL,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Unlucky Pages')
   await publishJob(page, 'Juggler')
@@ -138,7 +139,7 @@ test('a job fails in the widget, and without a connection', async ({
 
   // The connection is really gone, also for scripts not loaded so far.
   // A new visitor has not seen the pug either.
-  const visitor = await newVisitor(browser)
+  const visitor = await newVisitor(browser, baseURL)
   await visitor.setViewportSize({ width: 375, height: 700 })
   for (const list of ['/jobs/unlucky-pages', '/embed/unlucky-pages']) {
     await visitor.goto(list)
