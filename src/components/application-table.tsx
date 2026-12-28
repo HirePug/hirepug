@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useHydrated } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Check, ChevronDown } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -257,6 +257,7 @@ export function ApplicationRows({
   changes: StageChanges
 }) {
   const timeZone = useTimeZone()
+  const hydrated = useHydrated()
   const shown = Object.entries(columns).filter(
     ([key]) => allJobs || key !== 'job',
   ) as [ApplicationSort['by'], string][]
@@ -419,7 +420,9 @@ export function ApplicationRows({
                 {/* As wide on every day, so that no other column changes when the
                     browser fills in the viewer's. */}
                 <div className="grid min-w-23 gap-px">
-                  <span suppressHydrationWarning>
+                  {/* The server's text can be from before midnight, and React
+                      keeps it. A new key replaces it. */}
+                  <span key={String(hydrated)} suppressHydrationWarning>
                     {formatAgo(row.appliedAt, timeZone)}
                   </span>
                   <span className="text-sm text-muted-foreground">

@@ -30,10 +30,35 @@ export function formatAgo(at: Date, timeZone: string, now = new Date()) {
 export const formatLocal = (at: Date) =>
   at.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 
+/**
+ * Unseen, as large as a text with a day in it is on any day it can be in the
+ * world. In one cell of a grid with that text, nothing moves when the browser
+ * fills in the viewer's day.
+ */
+export function RoomForAnyDay({ text }: { text: (zone: string) => string }) {
+  return ['Etc/GMT+12', 'UTC', 'Etc/GMT-14'].map((zone) => (
+    <span
+      key={zone}
+      aria-hidden
+      data-text={text(zone)}
+      className="invisible before:content-[attr(data-text)]"
+    />
+  ))
+}
+
 /** A moment in the viewer's time zone, which only the browser knows. */
 export function LocalTime({ at }: { at: Date }) {
   const hydrated = useHydrated()
-  return <time dateTime={at.toISOString()}>{hydrated && formatLocal(at)}</time>
+  return (
+    <time dateTime={at.toISOString()} className="inline-grid *:[grid-area:1/1]">
+      {/* First, as the line of text around it follows the first in the grid.
+          Browsers say "Sept", and all digits are as wide. */}
+      <RoomForAnyDay
+        text={(zone) => `${formatDate(at, zone).replace('Sep', 'Sept')}, 00:00`}
+      />
+      <span>{hydrated && formatLocal(at)}</span>
+    </time>
+  )
 }
 
 /** The browser's time zone, or UTC when it reports none, or one that `Intl`
@@ -88,9 +113,20 @@ export function TimeZoneField({
 export function TimeZoneNote() {
   const hydrated = useHydrated()
   return (
-    <p className="text-sm text-muted-foreground">
+    // On a phone always two lines, so that nothing below it moves when the
+    // browser fills in the zone.
+    <p className="text-sm text-muted-foreground max-sm:min-h-[2lh]">
       Times are in your time zone
-      {hydrated && ` (${viewerTimeZone().replaceAll('_', ' ')})`}.
+      {hydrated ? (
+        <>
+          {' '}
+          <span className="max-sm:block">
+            ({viewerTimeZone().replaceAll('_', ' ')}).
+          </span>
+        </>
+      ) : (
+        '.'
+      )}
     </p>
   )
 }
