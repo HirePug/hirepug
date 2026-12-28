@@ -103,6 +103,23 @@ const apply = (
       answers: [],
     })
     .then(({ id }) => id)
+/** What happens when a visitor applies, with the emails. */
+const receive = (fullName: string, id = jobId) =>
+  receiveApplication(
+    { id: orgA, name: 'Acme', slug: 'acme' },
+    { id, title: 'Cook', slug: null },
+    {
+      fullName,
+      email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: 'careers_page',
+      consentGivenAt: new Date(),
+      resume: null,
+      answers: [],
+    },
+  )
 const find = async (id: string) =>
   (await applications.findApplication(asOwner(orgA), id))!
 
@@ -241,21 +258,7 @@ describe('sending as a teammate', () => {
 
   it('signs rejections, but nothing that HirePug writes', async () => {
     await sign(ada, 'Ada, 555')
-    await receiveApplication(
-      { id: orgA, name: 'Acme', slug: 'acme' },
-      { id: jobId, title: 'Cook', slug: null },
-      {
-        fullName: 'Alan',
-        email: 'alan@example.com',
-        phone: null,
-        linkedinUrl: null,
-        coverLetter: null,
-        source: 'careers_page',
-        consentGivenAt: new Date(),
-        resume: null,
-        answers: [],
-      },
-    )
+    await receive('Alan')
     const ids = [await apply('Grace'), await apply('Mary')]
     await feedback.saveInterview(asOwner(orgA, ada), ids[0]!, undefined, {
       date: '2099-01-05',
@@ -307,22 +310,6 @@ describe('the confirmation email of a job', () => {
       ({ name }) => name === input.name,
     )!.id
   }
-  const receive = (id: string) =>
-    receiveApplication(
-      { id: orgA, name: 'Acme', slug: 'acme' },
-      { id, title: 'Cook', slug: 'cook' },
-      {
-        fullName: 'Grace Hopper',
-        email: 'grace@example.com',
-        phone: null,
-        linkedinUrl: null,
-        coverLetter: null,
-        source: 'careers_page',
-        consentGivenAt: new Date(),
-        resume: null,
-        answers: [],
-      },
-    )
 
   it('goes to whoever applies there, also when no emails are left', async () => {
     const env = getEnv()
@@ -335,8 +322,8 @@ describe('the confirmation email of a job', () => {
       ...newJob,
       title: 'Baker',
     })
-    await receive(jobId)
-    await receive(other)
+    await receive('Grace Hopper')
+    await receive('Grace Hopper', other)
     const [own, standard] = queued().filter(
       ({ to }) => to === 'grace@example.com',
     )
@@ -854,22 +841,6 @@ describe('answers to HirePug', () => {
       ...interviewInput,
       interviewerIds: [bob],
     })
-  const receive = (fullName: string) =>
-    receiveApplication(
-      { id: orgA, name: 'Acme', slug: 'acme' },
-      { id: jobId, title: 'Cook', slug: null },
-      {
-        fullName,
-        email: 'grace@example.com',
-        phone: null,
-        linkedinUrl: null,
-        coverLetter: null,
-        source: 'careers_page',
-        consentGivenAt: new Date(),
-        resume: null,
-        answers: [],
-      },
-    )
   const toCandidates = () =>
     queued().filter(({ to }) => to.endsWith('@example.com'))
   const stored = async (recordId: string) => {
@@ -1268,21 +1239,7 @@ describe('the daily limit on emails to candidates', () => {
     const id = await apply('Grace')
     await send(id)
     queue.mockClear()
-    await receiveApplication(
-      { id: orgA, name: 'Acme', slug: 'acme' },
-      { id: jobId, title: 'Cook', slug: null },
-      {
-        fullName: 'Alan',
-        email: 'alan@example.com',
-        phone: null,
-        linkedinUrl: null,
-        coverLetter: null,
-        source: 'careers_page',
-        consentGivenAt: new Date(),
-        resume: null,
-        answers: [],
-      },
-    )
+    await receive('Alan')
     await feedback.addNote(asOwner(orgA, ada), id, 'Hi @Bob')
     await emails.sendTemplateTest(orgA, 'ada@x.com', text)
     expect(queued().map(({ to }) => to)).toEqual([
