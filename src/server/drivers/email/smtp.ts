@@ -1,3 +1,4 @@
+import net from 'node:net'
 import { createTransport } from 'nodemailer'
 import type { Transporter } from 'nodemailer'
 import type { EmailDriver } from '#/server/drivers/email/index.ts'
@@ -15,6 +16,16 @@ export const smtpDriver: EmailDriver = {
       // Port 465 is TLS from the start. Others upgrade with STARTTLS.
       secure: env.SMTP_PORT === 465,
       auth: { user: env.SMTP_USER, pass: env.SMTP_PASSWORD },
+      // Connects with the system's own lookup. Nodemailer asks the DNS server
+      // itself, also for localhost, and waits 5 seconds when an answer is lost.
+      getSocket({ host, port }, callback) {
+        const connection = net.connect({ host, port: Number(port) })
+        connection.once('error', callback)
+        connection.once('connect', () => {
+          connection.off('error', callback)
+          callback(null, { connection })
+        })
+      },
     })
     await transport.sendMail({
       from: senderNamed(fromName),
