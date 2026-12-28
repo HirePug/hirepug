@@ -1,5 +1,7 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Browser, ConsoleMessage, Locator, Page } from '@playwright/test'
 import {
+  addTeammate,
+  createDraft,
   expect,
   newVisitor,
   publishJob,
@@ -17,6 +19,9 @@ const words = [
   'Try again',
 ]
 
+const isWide = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+
 async function expectFailed(page: Page, path: string, pug: boolean) {
   const answer = await page.goto(path)
   expect(answer!.status()).toBe(500)
@@ -33,11 +38,7 @@ async function expectWords(page: Page, pug: boolean) {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(words[0]!)
   await expect(main.locator('img')).toHaveCount(pug ? 1 : 0)
   await expect(page).toHaveTitle('HirePug')
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true)
+  expect(await isWide(page)).toBe(false)
 }
 
 const isHydrated = (main: Locator) =>
@@ -89,6 +90,106 @@ for (const [name, path, pug] of [
     await again
   })
 }
+
+/** Opens a page of the dashboard that is refused or fails, without scripts, and
+ * then before and after they have run. */
+async function expectClosed(
+  page: Page,
+  browser: Browser,
+  path: string,
+  status: number,
+  reason: string,
+) {
+  const expectPage = async (at: Page) => {
+    // Nothing else is there: no sidebar, no menu and nothing of the error.
+    await expect(at.locator('body')).toHaveText(
+      `You can’t open this page ${reason} Go to the dashboard`,
+      { useInnerText: true },
+    )
+    await expect(at.getByRole('main')).toHaveCount(1)
+    await expect(at.getByRole('heading', { level: 1 })).toHaveText(
+      'You can’t open this page',
+    )
+    expect(await isWide(at)).toBe(false)
+  }
+
+  const context = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    viewport: { width: 375, height: 700 },
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  })
+  const plain = await context.newPage()
+  const answer = await plain.goto(path)
+  expect(answer!.status()).toBe(status)
+  await expectPage(plain)
+  await plain.getByRole('link', { name: 'Go to the dashboard' }).focus()
+  await plain.keyboard.press('Enter')
+  await expect(plain.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await context.close()
+
+  // React says so when the server's page is not the one it makes itself.
+  const problems: string[] = []
+  const note = (message: ConsoleMessage) => {
+    if (/react|hydrat/i.test(message.text())) problems.push(message.text())
+  }
+  const fail = (error: Error) => problems.push(error.message)
+  page.on('console', note)
+  page.on('pageerror', fail)
+  const held = Promise.withResolvers<void>()
+  await page.route('**/*.js', async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  await page.goto(path, { waitUntil: 'commit' })
+  await expectPage(page)
+  const main = page.getByRole('main')
+  expect(await isHydrated(main)).toBe(false)
+  const before = await main.boundingBox()
+  // Still the same one afterwards, not a new one in its place.
+  const first = await main.elementHandle()
+  held.resolve()
+  await expect.poll(() => isHydrated(main)).toBe(true)
+  await expectPage(page)
+  expect(await main.boundingBox()).toEqual(before)
+  expect(await first.evaluate((node) => node.isConnected)).toBe(true)
+  await page.unroute('**/*.js')
+  page.off('console', note)
+  page.off('pageerror', fail)
+  expect(problems).toEqual([])
+}
+
+test('a page of the dashboard that is refused or fails says so from the start', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Barred Doors')
+  await createDraft(page, 'Doorman', 'Work')
+  const job = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  const member = await addTeammate(page, browser, 'Mia Member')
+
+  const failed = 'Something went wrong. Please try again.'
+  for (const path of [
+    `/dashboard/candidates?q=${refused}`,
+    `/dashboard/jobs/${job}/applicants?view=table&q=${refused}`,
+  ]) {
+    await expectClosed(page, browser, path, 500, failed)
+  }
+  for (const [path, reason] of [
+    ['/settings/team', 'Only owners and admins can do this.'],
+    ['/settings/audit', 'Only owners can do this.'],
+  ] as const) {
+    await expectClosed(member, browser, path, 403, reason)
+  }
+
+  // A page that is missing is still inside the dashboard.
+  const answer = await page.goto('/dashboard/jobs/abc/applicants')
+  expect(answer!.status()).toBe(404)
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
+})
 
 test('a page that does not exist keeps its own words', async ({ page }) => {
   const answer = await page.goto('/jobs/no-such-company')
