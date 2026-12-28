@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { and, eq, like, lt, notLike, or, sql } from 'drizzle-orm'
+import { and, eq, lt, notLike, or, sql } from 'drizzle-orm'
 import { getBilling } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -28,14 +28,11 @@ const forgetOld = (tx: Tx) =>
       and(
         lt(applicationAttempt.createdAt, sql`now() - interval '10 minutes'`),
         or(
-          and(
-            notLike(applicationAttempt.ip, `${LINK_TO}%`),
-            notLike(applicationAttempt.ip, `${VISITOR_EMAIL}%`),
-          ),
-          and(
-            like(applicationAttempt.ip, `${LINK_TO}%`),
-            lt(applicationAttempt.createdAt, sql`now() - interval '1 hour'`),
-          ),
+          notLike(applicationAttempt.ip, `${LINK_TO}%`),
+          lt(applicationAttempt.createdAt, sql`now() - interval '1 hour'`),
+        ),
+        or(
+          notLike(applicationAttempt.ip, `${VISITOR_EMAIL}%`),
           lt(applicationAttempt.createdAt, sql`now() - interval '24 hours'`),
         ),
       ),
