@@ -59,6 +59,9 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
     .click()
   await expect(page.getByText('Flora Field was deleted')).toBeVisible()
   await expect(page.getByText('No candidates yet')).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Candidates', exact: true }),
+  ).toBeFocused()
   expect((await page.request.get(resume)).status()).toBe(404)
 
   await page.goto('/settings/audit')

@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useHydrated } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { sayNotSaved } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
   Field,
@@ -101,6 +102,16 @@ const uncontrolled = [
   'closingTime',
 ] as const
 
+type Submit = (
+  job: JobInput,
+  form: {
+    /** Call it once the job is saved, so that leaving asks nothing any more. */
+    saved: () => void
+    /** Whether the form is still there, see `useIsOpen`. */
+    isOpen: () => boolean
+  },
+) => Promise<void>
+
 /**
  * A job's details in sections, with a bar at the bottom to save them.
  * `status` and the names `department` and `location` are missing for a job that
@@ -114,7 +125,7 @@ export function JobForm(props: {
   /** The sample job can never be published. */
   isSample?: boolean
   submitLabel: string
-  onSubmit: (job: JobInput) => Promise<void>
+  onSubmit: Submit
 }) {
   // Discarding starts the form again from the saved job.
   const [version, setVersion] = useState(0)
@@ -139,7 +150,7 @@ function Form({
   status?: JobStatus
   isSample?: boolean
   submitLabel: string
-  onSubmit: (job: JobInput) => Promise<void>
+  onSubmit: Submit
   onDiscard: () => void
 }) {
   const setUnsaved = useContext(UnsavedContext)
@@ -150,6 +161,8 @@ function Form({
   const saved = useRef('')
   // A ref, so that leaving right after saving sees the new value.
   const dirty = useRef(false)
+  // Until the answer, what is being saved can still be lost.
+  const saving = useRef(false)
   const [isDirty, setIsDirty] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
   const [tried, setTried] = useState(false)
@@ -229,8 +242,8 @@ function Form({
   }, [hydrated])
 
   useBlocker({
-    shouldBlockFn: () => dirty.current && !confirmLeaving(),
-    enableBeforeUnload: () => dirty.current,
+    shouldBlockFn: () => (dirty.current || saving.current) && !confirmLeaving(),
+    enableBeforeUnload: () => dirty.current || saving.current,
   })
   const queryClient = useQueryClient()
   const departmentRef = useRef<HTMLInputElement>(null)
@@ -254,26 +267,34 @@ function Form({
       (data) => canCloseAt(closingMoment(data), savedClosing.current),
       { path: ['closingTime'], error: closingDateInPast },
     ),
-    async (data) => {
+    async (data, _, isOpen) => {
       const before = saved.current
       saved.current = serialize(formRef.current)
       setDirty(false)
+      saving.current = true
+      const answered = () => {
+        saving.current = false
+      }
       try {
-        await onSubmit(data)
+        await onSubmit(data, { saved: answered, isOpen })
         savedClosing.current = closingMoment(data)
         setJustSaved(true)
       } catch (error) {
+        answered()
+        // They left. The page around it must not ask or wait for this form.
+        if (!formRef.current) throw error
         saved.current = before
         setDirty(true)
         const [noDepartment, noLocation] = await Promise.all([
           isGone(data.departmentId, job.departmentId, departmentsQuery),
           isGone(data.locationId, job.locationId, locationsQuery),
         ])
-        if (!noDepartment && !noLocation) throw error
+        if ((!noDepartment && !noLocation) || !isOpen()) throw error
         const { current } = noDepartment ? departmentRef : locationRef
         current?.focus()
       }
     },
+    (message, { title }) => sayNotSaved(`${title} was not saved.`, message),
   )
 
   const [workplace, setWorkplace] = useState(job.workplaceType)
@@ -585,6 +606,8 @@ function Form({
             <Button
               type="button"
               variant="outline"
+              // What is typed during a save. The saved job is not there yet.
+              disabled={pending}
               onClick={() => {
                 setDirty(false)
                 onDiscard()
