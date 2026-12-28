@@ -117,7 +117,7 @@ const networkErrors = [
   'NetworkError when attempting to fetch resource.',
 ]
 
-const isUnreachable = (error: unknown) =>
+export const isUnreachable = (error: unknown) =>
   error instanceof TypeError && networkErrors.includes(error.message)
 
 export function errorMessage(error: unknown): string {

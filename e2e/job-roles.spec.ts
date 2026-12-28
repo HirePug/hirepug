@@ -37,7 +37,7 @@ const refusal = (page: Page) =>
     .getByText('Your role on this job does not allow this.')
 const jobTabs = ['applicants', 'details', 'stages', 'form']
 
-test('Can review sees the candidates, and adds notes and evaluations', async ({
+test('Can review sees the candidates, and adds notes and reviews', async ({
   page,
   browser,
 }) => {
@@ -150,8 +150,8 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await expect(composer(mia)).toHaveCount(0)
   await openTab(mia, 'Activity')
   await mia.getByText('Strong yes', { exact: true }).click()
-  await mia.getByRole('button', { name: 'Save evaluation' }).click()
-  await expect(mia.getByText('Evaluation saved')).toBeVisible()
+  await mia.getByRole('button', { name: 'Submit review' }).click()
+  await expect(mia.getByText('Review submitted')).toBeVisible()
   await openTab(mia, 'Notes')
   await expect(
     mia.getByText(
@@ -476,8 +476,9 @@ test('an open application goes away when the role no longer shows candidates', a
 
   await open()
   await mia.getByText('Strong yes', { exact: true }).click()
+  await expect(mia.getByText('Draft saved')).toBeVisible()
   await setRole('Eyes Shut', 'can_create')
-  await mia.getByRole('button', { name: 'Save evaluation' }).click()
+  await mia.getByRole('button', { name: 'Submit review' }).click()
   await gone('application')
 
   await open()

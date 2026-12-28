@@ -5,6 +5,7 @@ import {
   createBoard,
   createDraft,
   expect,
+  holdSending,
   openTab,
   signUpWithCompany,
   test,
@@ -196,13 +197,16 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   // Nothing is asked after saving.
   await page.getByRole('button', { name: 'Add note' }).click()
   await expect(note).toHaveValue('')
+  // A draft that is still being saved.
+  const saving = await holdSending(page)
   await page.getByLabel('Yes', { exact: true }).check()
   await page.keyboard.press('ArrowRight')
   await expect(page.getByLabel('Strong yes')).toBeChecked()
   await next(page).click()
   expect(asked).toBe(3)
-  await page.getByLabel('Comment').fill('Knows bread ')
-  await page.getByRole('button', { name: 'Save evaluation' }).click()
+  saving.release()
+  await page.getByLabel('Takeaways').fill('Knows bread ')
+  await page.getByRole('button', { name: 'Submit review' }).click()
   await expect(page.getByText('Olga Owner: Strong yes')).toBeVisible()
   await next(page).click()
   await expectPerson(page, 'Ben Two', '2 of 4')
@@ -347,16 +351,15 @@ test('asks before leaving with something unsaved', async ({ page }) => {
   await expectQuestions(question)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-  // An evaluation.
+  // A submitted review that is being edited. Drafts save by themselves.
   await page.getByLabel('Yes', { exact: true }).check()
-  await candidates.click()
-  await expectQuestions(question)
-  await page.getByRole('button', { name: 'Save evaluation' }).click()
+  await page.getByRole('button', { name: 'Submit review' }).click()
   await expect(page.getByText('Olga Owner: Yes')).toBeVisible()
-  await page.getByLabel('Comment').fill('Knows bread')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByLabel('Takeaways').fill('Knows bread')
   await candidates.click()
   await expectQuestions(question)
-  await expect(page.getByLabel('Comment')).toHaveValue('Knows bread')
+  await expect(page.getByLabel('Takeaways')).toHaveValue('Knows bread')
 
   leave = true
   await next(page).click()

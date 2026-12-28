@@ -29,6 +29,7 @@ import * as feedback from '#/server/db/feedback.ts'
 import { storeReceivedEmail } from '#/server/db/inbound.ts'
 import { addToTeam } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { saveReview, skipReview } from '#/server/db/reviews.ts'
 import {
   activity,
   application,
@@ -208,10 +209,15 @@ describe('deleteCandidate', () => {
     for (const { id } of [grace, linus]) {
       await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
       await feedback.addNote(asOwner(orgA, ada), id, `${id} costs a lot`, true)
-      await feedback.saveEvaluation(asOwner(orgA, ada), id, {
-        rating: 4,
-        comment: 'x',
+      const { stageId } = (await applications.findApplication(
+        asOwner(orgA, ada),
+        id,
+      ))!
+      await saveReview(asOwner(orgA, spy), id, stageId, {
+        verdict: 4,
+        takeaways: `${id} is good`,
       })
+      await skipReview(asOwner(orgA, ada), id, stageId)
       await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
         date: '2099-01-02',
         time: '10:00',

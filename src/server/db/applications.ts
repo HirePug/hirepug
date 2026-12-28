@@ -59,7 +59,6 @@ import {
   candidate,
   emailAttachment,
   emailMessage,
-  evaluation,
   file,
   interview,
   job,
@@ -778,71 +777,55 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
     )
   if (!found) return undefined
 
-  const [stages, answers, notes, evaluations, timeline, emails] =
-    await Promise.all([
-      db
-        .select({ id: stage.id, name: stage.name, kind: stage.kind })
-        .from(stage)
-        .where(eq(stage.jobId, found.job.id))
-        .orderBy(asc(stage.position)),
-      db
-        .select({
-          id: jobQuestion.id,
-          question: jobQuestion.label,
-          value: applicationAnswer.value,
-        })
-        .from(applicationAnswer)
-        .innerJoin(
-          jobQuestion,
-          eq(jobQuestion.id, applicationAnswer.questionId),
-        )
-        .where(eq(applicationAnswer.applicationId, applicationId))
-        .orderBy(asc(jobQuestion.position)),
-      db
-        .select({
-          id: note.id,
-          authorId: note.authorId,
-          author: user.name,
-          body: note.body,
-          isPrivate: note.isPrivate,
-          createdAt: note.createdAt,
-        })
-        .from(note)
-        .leftJoin(user, eq(user.id, note.authorId))
-        .where(
-          and(
-            eq(note.applicationId, applicationId),
-            seesNote(viewer, found.job.id),
-          ),
-        )
-        .orderBy(desc(note.createdAt)),
-      db
-        .select({
-          id: evaluation.id,
-          authorId: evaluation.authorId,
-          author: user.name,
-          rating: evaluation.rating,
-          comment: evaluation.comment,
-        })
-        .from(evaluation)
-        .leftJoin(user, eq(user.id, evaluation.authorId))
-        .where(eq(evaluation.applicationId, applicationId))
-        .orderBy(asc(evaluation.createdAt)),
-      db
-        .select({
-          id: activity.id,
-          actor: user.name,
-          type: activity.type,
-          data: activity.data,
-          createdAt: activity.createdAt,
-        })
-        .from(activity)
-        .leftJoin(user, eq(user.id, activity.actorId))
-        .where(eq(activity.applicationId, applicationId))
-        .orderBy(desc(activity.createdAt)),
-      selectEmails(viewer, eq(application.id, applicationId)),
-    ])
-  return { ...found, stages, answers, notes, evaluations, timeline, emails }
+  const [stages, answers, notes, timeline, emails] = await Promise.all([
+    db
+      .select({ id: stage.id, name: stage.name, kind: stage.kind })
+      .from(stage)
+      .where(eq(stage.jobId, found.job.id))
+      .orderBy(asc(stage.position)),
+    db
+      .select({
+        id: jobQuestion.id,
+        question: jobQuestion.label,
+        value: applicationAnswer.value,
+      })
+      .from(applicationAnswer)
+      .innerJoin(jobQuestion, eq(jobQuestion.id, applicationAnswer.questionId))
+      .where(eq(applicationAnswer.applicationId, applicationId))
+      .orderBy(asc(jobQuestion.position)),
+    db
+      .select({
+        id: note.id,
+        authorId: note.authorId,
+        author: user.name,
+        body: note.body,
+        isPrivate: note.isPrivate,
+        createdAt: note.createdAt,
+      })
+      .from(note)
+      .leftJoin(user, eq(user.id, note.authorId))
+      .where(
+        and(
+          eq(note.applicationId, applicationId),
+          seesNote(viewer, found.job.id),
+        ),
+      )
+      .orderBy(desc(note.createdAt)),
+    db
+      .select({
+        id: activity.id,
+        actor: user.name,
+        type: activity.type,
+        data: activity.data,
+        createdAt: activity.createdAt,
+      })
+      .from(activity)
+      .leftJoin(user, eq(user.id, activity.actorId))
+      .where(eq(activity.applicationId, applicationId))
+      .orderBy(desc(activity.createdAt)),
+    selectEmails(viewer, eq(application.id, applicationId)),
+  ])
+  return { ...found, stages, answers, notes, timeline, emails }
 }
 
 type Stage = Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>

@@ -18,6 +18,8 @@ import {
   Check,
   ChevronDown,
   CircleX,
+  Download,
+  Eye,
   LogOut,
   Mail,
   NotebookPen,
@@ -41,7 +43,7 @@ import {
 } from '#/components/candidate-stepper.tsx'
 import { Conversation, EmailStatus } from '#/components/conversation.tsx'
 import { EmailComposer, goToComposer } from '#/components/email-composer.tsx'
-import { Evaluations, Notes, personName } from '#/components/feedback.tsx'
+import { Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
 import {
   NotFoundPart,
@@ -54,6 +56,7 @@ import {
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
+import { Reviews } from '#/components/reviews.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import {
   LocalTime,
@@ -200,7 +203,7 @@ function ApplicationParts({
           <Resume application={application} />
         </div>
         <div className="min-w-0 border-t-[1.5px] border-foreground xl:border-t-0">
-          <Evaluations application={application} />
+          <Reviews application={application} />
           <Interviews application={application} />
           <Timeline
             {...{ application, tab, setTab, composer }}
@@ -788,7 +791,9 @@ const activityIcons = {
   restored: Undo2,
   reason_changed: Tag,
   note_added: NotebookPen,
-  evaluated: Star,
+  review_submitted: Star,
+  reviews_opened: Eye,
+  reviews_downloaded: Download,
   interview_scheduled: CalendarPlus,
   interview_changed: CalendarClock,
   interview_completed: CalendarCheck,
@@ -893,8 +898,12 @@ function describe(
         : `${who} removed the rejection reason`
     case 'note_added':
       return `${who} added a note`
-    case 'evaluated':
-      return `${who} saved an evaluation`
+    case 'review_submitted':
+      return `${who} submitted a review for ${data.stage}`
+    case 'reviews_opened':
+      return `${who} skipped their own review and opened the reviews for ${data.stage}`
+    case 'reviews_downloaded':
+      return `${who} downloaded the candidate's data, with the reviews for ${data.stage}`
     case 'interview_scheduled':
       return (
         <>

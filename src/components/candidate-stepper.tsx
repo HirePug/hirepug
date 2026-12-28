@@ -148,22 +148,24 @@ export const confirmLeaving = () =>
 
 const wantsToStay = () => hasUnsavedText() && !confirmLeaving()
 
-/** Asks before a link, Back, a reload or closing the tab drops a note or an
- * evaluation that is not saved. */
+/** Asks before a link, Back, a reload or closing the tab drops a note or a
+ * review that is not saved. */
 export const useUnsavedQuestion = () =>
   useBlocker({ shouldBlockFn: wantsToStay, enableBeforeUnload: hasUnsavedText })
 
 /** Whether a form on the page differs from what is saved. React keeps the
- * default values up to date after saving. */
+ * default values up to date after saving. Nothing is saved any more in a form
+ * that says so with `data-lost`. */
 const hasUnsavedText = () =>
   [
     ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
       'main form :is(input, textarea)',
     ),
-  ].some((field) =>
+  ].some((field) => {
+    const isLost = field.closest('[data-lost]') !== null
     // A switch has a hidden checkbox in its form.
-    field.matches('[type=radio], [type=checkbox]') &&
-    field instanceof HTMLInputElement
-      ? field.checked !== field.defaultChecked
-      : field.value.trim() !== field.defaultValue.trim(),
-  )
+    return field.matches('[type=radio], [type=checkbox]') &&
+      field instanceof HTMLInputElement
+      ? field.checked !== (!isLost && field.defaultChecked)
+      : field.value.trim() !== (isLost ? '' : field.defaultValue.trim())
+  })

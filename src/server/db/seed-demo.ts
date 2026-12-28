@@ -23,7 +23,6 @@ import {
   applicationAnswer,
   candidate,
   emailMessage,
-  evaluation,
   file,
   interview,
   interviewInterviewer,
@@ -33,6 +32,7 @@ import {
   member,
   note,
   organization,
+  review,
   user,
 } from '#/server/db/schema.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
@@ -335,7 +335,7 @@ const NOTES = [
   'The take-home task was excellent.',
   'Prefers remote. Fine for this role.',
 ]
-const COMMENTS = [
+const TAKEAWAYS = [
   'Solid answers, would like to see more depth.',
   'Very strong, I would hire.',
   'Not the right fit for this role.',
@@ -522,6 +522,8 @@ export async function seedDemo(login: { email: string; password: string }) {
     return person
   }
 
+  // The owner has not finished one review.
+  let drafted = false
   for (const spec of JOBS) {
     const lead = r.pick(team)
     const viewer = { orgId, userId: lead, role: 'member' }
@@ -744,23 +746,44 @@ export async function seedDemo(login: { email: string; password: string }) {
         }
       }
       if (reached >= 2) {
-        for (const authorId of reviewers) {
+        // Each in the stage they got to know the person in. So some reviews are
+        // hidden from the owner, and some are not.
+        const last = Math.min(reached, 3)
+        for (const [index, authorId] of reviewers.entries()) {
           const good = ending === 'hired' || reached >= 3
-          const createdAt = at(Math.min(reached, 3))
-          await db.insert(evaluation).values({
+          const step = Math.max(1, last - (index % 2))
+          const createdAt = at(step)
+          await db.insert(review).values({
             organizationId: orgId,
             applicationId,
+            stageId: stages[step]!.id,
+            stageName: stages[step]!.name,
             authorId,
+            verdict: good ? r.pick([3, 4]) : r.pick([1, 2, 3]),
+            takeaways: r.pick(TAKEAWAYS),
+            status: 'submitted',
+            submittedAt: createdAt,
             createdAt,
-            rating: good ? r.int(3, 4) : r.int(1, 3),
-            comment: r.pick(COMMENTS),
           })
           await db.insert(activity).values({
             organizationId: orgId,
             applicationId,
             actorId: authorId,
-            type: 'evaluated',
+            type: 'review_submitted',
+            data: { stage: stages[step]!.name },
             createdAt,
+          })
+        }
+        if (!drafted && ending === 'active' && !reviewers.includes(owner.id)) {
+          drafted = true
+          await db.insert(review).values({
+            organizationId: orgId,
+            applicationId,
+            stageId: stage.id,
+            stageName: stage.name,
+            authorId: owner.id,
+            verdict: 3,
+            takeaways: 'Clear answers, and good questions about the team.',
           })
         }
         // An interview after reaching the Interview stage. Those of people who

@@ -403,7 +403,7 @@ const roleTexts = [
   ['Can hire', 'works with the candidates, but cannot change the job.'],
   [
     'Can review',
-    'sees the candidates but not their emails, and adds notes and evaluations.',
+    'sees the candidates but not their emails, and adds notes and reviews.',
   ],
   [
     'Can create',
