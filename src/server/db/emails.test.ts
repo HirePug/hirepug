@@ -102,7 +102,7 @@ const apply = (
   applications
     .createApplication(orgA, jobId, {
       fullName,
-      email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
+      email: `${fullName.split(/\s/)[0]!.toLowerCase()}@example.com`,
       phone: null,
       linkedinUrl: null,
       coverLetter: null,
@@ -119,7 +119,7 @@ const receive = (fullName: string, id = jobId) =>
     { id, title: 'Cook', slug: null },
     {
       fullName,
-      email: `${fullName.split(' ')[0]!.toLowerCase()}@example.com`,
+      email: `${fullName.split(/\s/)[0]!.toLowerCase()}@example.com`,
       phone: null,
       linkedinUrl: null,
       coverLetter: null,
@@ -349,6 +349,85 @@ describe('the confirmation email of a job', () => {
     )
     expect(standard!.subject).toBe('We got your application for Baker')
     expect(await getDb().select().from(emailCount)).toEqual([])
+  })
+
+  describe('for a visitor who typed a link as their name', () => {
+    const typed = 'Prize\nClaim your 500 EUR: https://evil.example/pay'
+    const withName = { subject: 'Hi [full name]!', body: 'Dear [full name],' }
+    const toCandidate = () =>
+      queued().filter(({ to }) => to === 'prize@example.com')
+
+    it.each(['own', 'standard'])('has no link in the %s one', async (which) => {
+      if (which === 'own') {
+        await choose(await add(orgA, withName))
+      } else {
+        const { id, name } = (await emails.listTemplates(orgA)).find(
+          ({ kind }) => kind === 'application_received',
+        )!
+        await emails.saveTemplate(orgA, id, { name, ...withName })
+      }
+      await receive(typed)
+      const [sent, ...others] = toCandidate()
+      expect(others).toEqual([])
+      expect(sent!.subject).toBe('Hi Prize!')
+      expect(sent!.text).toMatch(/^Dear Prize,\n/)
+      expect(sent!.html).toContain('Dear Prize,')
+      for (const part of [sent!.subject, sent!.text, sent!.html]) {
+        expect(part).not.toContain('evil.example')
+        expect(part).not.toContain('Claim')
+      }
+
+      // The team sees what was typed.
+      const [saved] = await getDb().select().from(candidate)
+      expect(saved!.fullName).toBe(typed)
+      expect(queued().find(({ to }) => to === 'ada@x.com')!.text).toContain(
+        `${typed} applied for Cook.`,
+      )
+    })
+
+    it('leaves the name whole in what the team sends', async () => {
+      const invitation = (await emails.listTemplates(orgA)).find(
+        ({ kind }) => kind === 'interview',
+      )!
+      await emails.saveTemplate(orgA, invitation.id, {
+        name: invitation.name,
+        ...withName,
+      })
+      const id = await apply(typed)
+      const viewer = asOwner(orgA, ada)
+      await emails.sendCandidateEmail(viewer, id, withName)
+      await emails.sendCandidateEmail(
+        viewer,
+        id,
+        withName,
+        undefined,
+        new Date(Date.now() + 86_400_000),
+      )
+      await feedback.saveInterview(viewer, id, undefined, {
+        date: '2099-01-05',
+        time: '14:00',
+        timeZone: 'UTC',
+        durationMinutes: 45,
+        locationOrLink: '',
+        notes: '',
+        interviewerIds: [bob],
+        sendEmail: true,
+      })
+      const { emails: before } = await find(id)
+      const scheduled = before.find(({ status }) => status === 'scheduled')!
+      expect(scheduled.body).toContain(`Dear ${typed},`)
+      // Before the rejection, which would cancel it.
+      await emails.sendScheduledNow(viewer, id, scheduled.id)
+      await applications.changeApplications(viewer, [id], {
+        action: 'reject',
+        email: withName,
+      })
+      expect(toCandidate()).toHaveLength(4)
+      for (const { subject, text: body } of toCandidate()) {
+        expect(subject).toBe(`Hi ${typed.replace('\n', ' ')}!`)
+        expect(body).toContain(`Dear ${typed},`)
+      }
+    })
   })
 
   it('is a template of the company with a subject and a message', async () => {

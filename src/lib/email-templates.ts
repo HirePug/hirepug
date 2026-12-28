@@ -148,6 +148,18 @@ export function firstName(fullName: string): string {
   return /^[\p{L}\p{M}'’-]{1,40}$/u.test(first) ? first : 'there'
 }
 
+/**
+ * The full name for an email that nobody on the team sends. Only the first name
+ * if it has anything that could be part of a link or an address.
+ */
+export function safeFullName(fullName: string): string {
+  const name = fullName.trim()
+  // A full stop only before a space or at the end, as in "J. Smith Jr."
+  return /^(?:[\p{L}\p{M} '’-]|\.(?= |$))+$/u.test(name)
+    ? name
+    : firstName(name)
+}
+
 const MAX_SUBJECT = 200
 
 /** The subject of an answer to an email. */

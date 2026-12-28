@@ -15,6 +15,7 @@ import {
   defaultTemplates,
   fillTemplate,
   firstName,
+  safeFullName,
   sendAtProblem,
   senderRefused,
   templateSchema,
@@ -413,7 +414,8 @@ export async function emailCandidates(
     dailyLimit,
     schedule,
   }: {
-    /** The team member who sends it. */
+    /** The team member who sends it. Without one, a full name that could contain
+     * a link is shortened. */
     senderId?: string
     /** Whose name it carries, if not theirs. The caller checks that it may. This
      * person gets the answers if no INBOUND_DOMAIN is set. */
@@ -474,7 +476,7 @@ export async function emailCandidates(
     const fill = (value: string) =>
       fillTemplate(value, {
         candidate_first_name: firstName(name),
-        candidate_full_name: name,
+        candidate_full_name: senderId ? name : safeFullName(name),
         job_title: jobTitle,
         company_name: company,
       })

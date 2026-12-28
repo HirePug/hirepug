@@ -97,9 +97,9 @@ async function notify(
   const recipients = await listApplicationRecipients(org.id, appliedTo.id)
   await getDb().transaction(async (tx) => {
     if (await allowVisitorEmail(tx, org.id)) {
-      // This goes to whatever address the visitor entered. Of their own words the
-      // standard one contains only the first name, see `firstName`. A template of
-      // the company can have the full name.
+      // This goes to whatever address the visitor entered. Of their own words it
+      // contains only their name, without links: see `firstName` and
+      // `safeFullName`.
       await emailCandidates(
         tx,
         org.id,
