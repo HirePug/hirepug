@@ -451,7 +451,6 @@ function ReviewForm({
         : errorMessage(error)
       setDraft({ text: `Draft not saved. ${why}`, failed: true })
     }
-    sending.current = undefined
   }
   const saveSoon = useEffectEvent(() => {
     if (!box.current) return
@@ -461,7 +460,10 @@ function ReviewForm({
       return setDraft({ text: saved ? SAVED : '' })
     }
     setDraft({ text: SAVING })
-    sending.current = saveDraft(box.current)
+    // Not in `saveDraft`: a text that is too long fails before this is set.
+    sending.current = saveDraft(box.current).finally(() => {
+      sending.current = undefined
+    })
   })
   // Again after "Submit review" has failed, which `pending` tells.
   const waits = changes > 0 && !pending && !isSubmitted && !isLost

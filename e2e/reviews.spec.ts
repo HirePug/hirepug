@@ -140,6 +140,14 @@ test('says when a draft is not saved, and asks before leaving', async ({
   await page.unroute('**/_serverFn/**')
   await takeaways(page).fill('Good cook')
   await expect(status).toHaveText('Draft saved')
+
+  // Also after a text that is too long.
+  await takeaways(page).fill('x'.repeat(5001))
+  await expect(status).toHaveText(
+    'Draft not saved. Use at most 5,000 characters.',
+  )
+  await takeaways(page).fill('Good chef')
+  await expect(status).toHaveText('Draft saved')
   await home.click()
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
   expect(asked).toEqual([question])
