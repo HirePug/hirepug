@@ -22,11 +22,18 @@ export const emailsLeftText = ({
 
 const nothingSent = 'Nothing was sent or saved.'
 
-/** Why the server refuses emails. */
-export const overLimitText = (needed: number, left: number, limit: number) =>
-  left > 0
-    ? `${nothingSent} This needs ${emails(needed)} to candidates, and your company has ${left} left today. ${again}`
-    : `${nothingSent} ${usedUp(limit)}`
+/** Why the server refuses emails. `day` is for emails that go later than today. */
+export const overLimitText = (
+  needed: number,
+  left: number,
+  limit: number,
+  day?: string,
+) =>
+  day
+    ? `${nothingSent} Your company has used its ${emails(limit)} to candidates for ${day} (UTC). Choose another day.`
+    : left > 0
+      ? `${nothingSent} This needs ${emails(needed)} to candidates, and your company has ${left} left today. ${again}`
+      : `${nothingSent} ${usedUp(limit)}`
 
 /** Whether an error is `overLimitText`. */
 export const isOverLimit = (message: string) => message.startsWith(nothingSent)

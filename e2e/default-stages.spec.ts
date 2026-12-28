@@ -250,6 +250,8 @@ test('an admin can change the default stages, and a member cannot', async ({
   const {
     cookie,
     'content-length': length,
+    // Or the server refuses it for that already.
+    'x-page-person': person,
     ...headers
   } = await request.allHeaders()
   const answer = await helper.request.post(request.url(), {

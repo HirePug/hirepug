@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   emailSchema,
   fillTemplate,
@@ -6,6 +6,8 @@ import {
   firstName,
   matchingPlaceholders,
   replySubject,
+  scheduledEmailSchema,
+  sendAtProblem,
   signatureSchema,
   templateSchema,
 } from './email-templates.ts'
@@ -137,5 +139,55 @@ describe('findMentions', () => {
     expect(findMentions('@Team Rocket', people)).toEqual([rocket])
     expect(findMentions('@team', people)).toEqual(team.slice(0, 2))
     expect(findMentions('@everyone', people)).toEqual(people)
+  })
+})
+
+describe('the time of a scheduled email', () => {
+  const at = (now: string) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+  }
+  const parse = (date: string, time: string, zone = 'Asia/Kolkata') =>
+    scheduledEmailSchema(zone).safeParse({
+      subject: 'x',
+      body: 'x',
+      date,
+      time,
+    })
+
+  it('is in the zone of whoever writes', () => {
+    at('2026-12-28T20:00:00Z')
+    expect(parse('2026-12-30', '09:00').data).toEqual({
+      subject: 'x',
+      body: 'x',
+      sendAt: new Date('2026-12-30T03:30:00Z'),
+    })
+  })
+
+  it.each([
+    // It is 01:30 on the 29th there.
+    ['2026-12-28', '23:00', 'date', 'Choose a time in the future.'],
+    ['2026-12-29', '01:30', 'time', 'Choose a time in the future.'],
+    ['2027-12-30', '09:00', 'date', 'Choose a date at most a year from now.'],
+    ['', '09:00', 'date', 'Choose a date.'],
+    ['2027-02-30', '09:00', 'date', 'Choose a date.'],
+    ['2026-12-30', '', 'time', 'Choose a time.'],
+  ])('is refused: %s %s', (date, time, field, message) => {
+    at('2026-12-28T20:00:00Z')
+    expect(parse(date, time).error?.issues).toMatchObject([
+      { path: [field], message },
+    ])
+  })
+
+  it('is checked by the server too', () => {
+    at('2026-12-28T20:00:00Z')
+    const problem = (value: string) => sendAtProblem(new Date(value))
+    expect(problem('2026-12-28T20:01:00Z')).toBeUndefined()
+    expect(problem('2027-12-28T20:00:00Z')).toBeUndefined()
+    expect(problem('2027-12-28T20:01:00Z')).toContain('at most a year')
+    for (const value of ['2026-12-28T20:00:00Z', ''])
+      expect(problem(value)).toBe('Choose a time in the future.')
   })
 })

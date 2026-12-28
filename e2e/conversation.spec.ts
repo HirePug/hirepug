@@ -536,7 +536,11 @@ test.describe('with INBOUND_DOMAIN', () => {
     await page.route(
       '**/_serverFn/**',
       async (route) => {
-        const { cookie: _, ...headers } = await route.request().allHeaders()
+        const {
+          cookie: _,
+          'x-page-person': __,
+          ...headers
+        } = await route.request().allHeaders()
         const refused = await member.request.post(route.request().url(), {
           headers: Object.fromEntries(
             Object.entries(headers).filter(([name]) => !name.startsWith(':')),

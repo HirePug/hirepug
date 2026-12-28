@@ -1,11 +1,11 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, useMatches } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { JobsIcon } from '#/components/icons.tsx'
 import { recentlyViewedQuery } from '#/lib/functions/search.ts'
-import { viewerQuery } from '#/lib/functions/session.ts'
+import { pageCheck, viewerQuery } from '#/lib/functions/session.ts'
 import { jobStatuses } from '#/lib/jobs.ts'
 import { readViewed, rememberViewed, viewedAt } from '#/lib/recently-viewed.ts'
 
@@ -25,13 +25,14 @@ export function RememberViewed() {
       return page?.status === 'success' ? page.pathname : ''
     },
   })
-  const last = useRef('')
   useEffect(() => {
-    // Someone else signed in from another tab. They did not open this page.
-    if (pathname === last.current) return
-    last.current = pathname
     const viewed = viewedAt(pathname)
-    if (viewed) rememberViewed(key, viewed)
+    if (!viewed) return
+    // A page in memory shows before the server refuses it.
+    pageCheck().then(
+      () => rememberViewed(key, viewed),
+      () => {},
+    )
   }, [key, pathname])
   return null
 }

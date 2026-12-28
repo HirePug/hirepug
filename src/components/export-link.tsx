@@ -10,7 +10,7 @@ const id = 'export'
 async function download(href: string) {
   try {
     // A failed download has no message. This fails with one if the page was
-    // opened for another organization.
+    // opened for another person or organization.
     const viewer = await getViewer()
     if (!viewer) {
       throw new Error('You are signed out. Reload this page to sign in again.')
@@ -30,8 +30,8 @@ async function download(href: string) {
   link.click()
 }
 
-/** Downloads from /api/export, only while the page's organization is the
- * current one. */
+/** Downloads from /api/export, only while the page's person is signed in and its
+ * organization is the current one. */
 export function ExportLink({
   path,
   filters,
@@ -44,7 +44,10 @@ export function ExportLink({
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const search = new URLSearchParams(filters)
   // The server checks it again, also for a click before React is ready.
-  if (viewer?.organization) search.set('organization', viewer.organization.id)
+  if (viewer?.organization) {
+    search.set('person', viewer.user.id)
+    search.set('organization', viewer.organization.id)
+  }
   const href = `/api/export/${path}?${search}`
   return (
     <a

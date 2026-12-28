@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import {
   isForOtherOrganization,
+  isForOtherPerson,
+  otherPersonMessageFor,
   outdatedMessage,
 } from '#/lib/page-organization.ts'
 import { getAuth } from '#/server/auth.ts'
@@ -8,28 +10,31 @@ import { requestIp } from '#/server/client-ip.ts'
 import { findMembership } from '#/server/db/organizations.ts'
 import { getEnv } from '#/server/env.ts'
 
-// These make another organization the current one, so they work on every page.
+// These make another organization the current one, so they work on every page of
+// the person who is signed in.
 const switching = ['set-active', 'create', 'accept-invitation'].map(
   (name) => `/api/auth/organization/${name}`,
 )
 
-/** Whether a page wants to change an organization that is no longer current. */
-async function isOutdated({ headers }: Request, pathname: string) {
-  if (
-    !pathname.startsWith('/api/auth/organization/') ||
-    switching.includes(pathname)
-  ) {
-    return false
-  }
+/** Why a page may not change an organization: someone else is signed in by now,
+ * or it is no longer the current one. Not for signing out, which works on every
+ * page. */
+async function refusal({ headers, method }: Request, pathname: string) {
+  if (!pathname.startsWith('/api/auth/organization/')) return
   const session = await getAuth().api.getSession({ headers })
   // Better Auth refuses those who are signed out or in no organization.
-  const membership =
-    session &&
-    (await findMembership(
-      session.user.id,
-      session.session.activeOrganizationId ?? undefined,
-    ))
-  return membership ? isForOtherOrganization(headers, membership.orgId) : false
+  if (!session) return
+  if (isForOtherPerson(headers, session.user.id)) {
+    return otherPersonMessageFor(method)
+  }
+  if (switching.includes(pathname)) return
+  const membership = await findMembership(
+    session.user.id,
+    session.session.activeOrganizationId ?? undefined,
+  )
+  if (membership && isForOtherOrganization(headers, membership.orgId)) {
+    return outdatedMessage
+  }
 }
 
 async function handle({ request }: { request: Request }) {
@@ -38,9 +43,8 @@ async function handle({ request }: { request: Request }) {
   if (pathname === '/api/auth/callback/google' && !getEnv().GOOGLE_CLIENT_ID) {
     return new Response('Not found', { status: 404 })
   }
-  if (await isOutdated(request, pathname)) {
-    return Response.json({ message: outdatedMessage }, { status: 409 })
-  }
+  const message = await refusal(request, pathname)
+  if (message) return Response.json({ message }, { status: 409 })
   // Better Auth limits attempts per address, and ignores lists of them.
   request.headers.set('X-Forwarded-For', requestIp())
   return getAuth().handler(request)

@@ -65,8 +65,9 @@ export const billingPageQuery = queryOptions({
 
 /**
  * Starts a checkout, or changes a paid plan right away. Returns the checkout
- * address, or null when the plan already changed. Changes nothing when another
- * plan runs than the page showed, and returns that plan as `found`.
+ * address, or null when the plan already changed. Does nothing when the running
+ * plan that the page showed has ended, or when another one runs, and returns the
+ * plan as `found`.
  */
 export const choosePlan = createServerFn({ method: 'POST' })
   .middleware([requireOwnerEvenIfReadOnly])
@@ -84,6 +85,8 @@ export const choosePlan = createServerFn({ method: 'POST' })
     const billing = await billingOr404(context.orgId)
     const product = productId(data.plan, data.interval)
     const driver = getBillingDriver()
+    const { interval, status } = billing
+    const found = { name: plans[billing.plan].name, interval, status }
 
     if (billing.hasSubscription && billing.subscriptionId) {
       // The owner did not choose to change this plan: it was just paid for, or
@@ -92,9 +95,7 @@ export const choosePlan = createServerFn({ method: 'POST' })
         data.shown?.plan !== billing.plan ||
         data.shown.interval !== billing.interval
       ) {
-        const { name } = plans[billing.plan]
-        const { interval, status } = billing
-        return { url: null, found: { name, interval, status } }
+        return { url: null, found }
       }
       if (billing.plan === data.plan && billing.interval === data.interval) {
         return { url: null }
@@ -110,6 +111,8 @@ export const choosePlan = createServerFn({ method: 'POST' })
       await saveSubscriptionState(context.orgId, state)
       return { url: null }
     }
+    // The owner confirmed a change of a running plan, not a new purchase.
+    if (data.shown) return { url: null, found }
     const url = await driver.createCheckout({
       organizationId: context.orgId,
       productId: product,

@@ -3,12 +3,12 @@ import {
   organizationClient,
 } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
-import { pageOrganizationHeaders } from '#/lib/page-organization.ts'
+import { pageOwnerHeaders } from '#/lib/page-organization.ts'
 
 export const authClient = createAuthClient({
   fetchOptions: {
     onRequest: ({ headers }) => {
-      for (const [name, value] of Object.entries(pageOrganizationHeaders()))
+      for (const [name, value] of Object.entries(pageOwnerHeaders()))
         headers.set(name, value)
     },
   },

@@ -524,7 +524,11 @@ test('a member uses the reasons but cannot change them', async ({
   await expect(note(page)).toContainText('From the owner added.')
 
   // The same request, with another name and the member's own session.
-  const { cookie: _, ...headers } = await request.allHeaders()
+  const {
+    cookie: _,
+    'x-page-person': __,
+    ...headers
+  } = await request.allHeaders()
   const response = await member.request.post(request.url(), {
     headers: Object.fromEntries(
       Object.entries(headers).filter(([name]) => !name.startsWith(':')),

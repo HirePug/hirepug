@@ -109,7 +109,7 @@ export async function isReadOnly(orgId: string) {
 }
 
 /** The day that the limit on emails is about, in UTC wherever this runs. */
-const today = () => new Date().toISOString().slice(0, 10)
+export const limitDay = (at = new Date()) => at.toISOString().slice(0, 10)
 
 /** How many emails to candidates are left today. Null: there is no limit. */
 export async function findEmailsLeft(orgId: string) {
@@ -119,27 +119,29 @@ export async function findEmailsLeft(orgId: string) {
     .select({ count: emailCount.count })
     .from(emailCount)
     .where(
-      and(eq(emailCount.organizationId, orgId), eq(emailCount.day, today())),
+      and(eq(emailCount.organizationId, orgId), eq(emailCount.day, limitDay())),
     )
   return { left: Math.max(0, limit - (row?.count ?? 0)), limit }
 }
 
 /**
- * Counts emails to candidates that are about to be queued. Fails when they are
- * more than the plan allows today, so the transaction must not go on after that.
- * Until it ends, others of the organization wait here.
+ * Counts emails to candidates that are about to be queued, or scheduled for
+ * `at`. Fails when they are more than the plan allows that day, so the
+ * transaction must not go on after that. Until it ends, others of the
+ * organization wait here.
  */
 export async function countEmails(
   tx: Tx,
   orgId: string,
   added: number,
-  { neverRefuse }: { neverRefuse: boolean },
+  { neverRefuse = false, at }: { neverRefuse?: boolean; at?: Date } = {},
 ) {
+  const day = limitDay(at)
   const billing = await getBilling(orgId, tx)
   if (!billing || added === 0) return
   const [row] = await tx
     .insert(emailCount)
-    .values({ organizationId: orgId, day: today(), count: added })
+    .values({ organizationId: orgId, day, count: added })
     .onConflictDoUpdate({
       target: [emailCount.organizationId, emailCount.day],
       set: { count: sql`${emailCount.count} + ${added}` },
@@ -147,7 +149,39 @@ export async function countEmails(
     .returning({ count: emailCount.count })
   const limit = billing.dailyEmailLimit
   if (neverRefuse || limit === null || row!.count <= limit) return
-  throw new Error(overLimitText(added, limit - (row!.count - added), limit))
+  const later =
+    day === limitDay()
+      ? undefined
+      : new Date(day).toLocaleDateString('en-GB', {
+          dateStyle: 'medium',
+          timeZone: 'UTC',
+        })
+  throw new Error(
+    overLimitText(added, limit - (row!.count - added), limit, later),
+  )
+}
+
+/** Gives back the places of scheduled emails that do not go at these times. Call
+ * it before `countEmails`. */
+export async function uncountEmails(tx: Tx, orgId: string, times: Date[]) {
+  if (!getEnv().BILLING_ENABLED || times.length === 0) return
+  // Two changes that each touch several days could block each other.
+  await tx
+    .select({ id: subscription.id })
+    .from(subscription)
+    .where(eq(subscription.organizationId, orgId))
+    .for('no key update')
+  for (const at of times) {
+    await tx
+      .update(emailCount)
+      .set({ count: sql`greatest(${emailCount.count} - 1, 0)` })
+      .where(
+        and(
+          eq(emailCount.organizationId, orgId),
+          eq(emailCount.day, limitDay(at)),
+        ),
+      )
+  }
 }
 
 export async function countOpenJobs(

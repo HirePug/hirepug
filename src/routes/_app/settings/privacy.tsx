@@ -28,7 +28,7 @@ import {
   privacySettingsQuery,
   saveRetention,
 } from '#/lib/functions/privacy.ts'
-import { isOutdatedError, outdatedMessage } from '#/lib/page-organization.ts'
+import { isOutdatedError } from '#/lib/page-organization.ts'
 import { daysOf } from '#/lib/settings.ts'
 
 export const Route = createFileRoute('/_app/settings/privacy')({
@@ -138,7 +138,7 @@ function PrivacySettings() {
     : failed
       ? {
           text: isOutdatedError(count.error)
-            ? outdatedMessage
+            ? count.error.message
             : `Could not count who would be deleted tonight${dirty ? ', so this cannot be saved yet' : ''}.`,
           loud: true,
         }

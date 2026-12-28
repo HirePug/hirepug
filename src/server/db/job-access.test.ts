@@ -69,7 +69,8 @@ const queueEmail = vi.hoisted(() =>
     async (_: unknown, __: unknown, ___: { to: string; text: string }) => {},
   ),
 )
-vi.mock('#/server/jobs/email.ts', () => ({ queueEmail }))
+const scheduleEmail = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('#/server/jobs/email.ts', () => ({ queueEmail, scheduleEmail }))
 const emailed = () => queueEmail.mock.calls.map(([, , { to }]) => to).sort()
 
 // Ada owns the company, Bea is an admin and Dan leads job B. Cem, a member, is
@@ -210,6 +211,7 @@ beforeEach(async () => {
   })
   await emails.sendCandidateEmail(dan, inB, { subject: 'x', body: 'x' })
   queueEmail.mockClear()
+  scheduleEmail.mockClear()
 })
 
 /** Everything that someone can read about one job. */
@@ -421,6 +423,119 @@ it('an email carries the name of who can hire on the job, or the own one', async
   for (const viewer of [cem, eve, reviews, creates]) {
     expect(await listSenders(viewer, jobB)).toEqual([])
   }
+})
+
+describe('a scheduled email', () => {
+  const text = { subject: 'x', body: 'x' }
+  const add = async (
+    values: Partial<typeof emailMessage.$inferInsert> = {},
+  ) => {
+    const [row] = await getDb()
+      .insert(emailMessage)
+      .values({
+        organizationId: orgId,
+        applicationId: inB,
+        toCandidate: true,
+        sentBy: dan.userId,
+        to: 'Bob@example.com',
+        subject: 'Later',
+        body: 'x',
+        status: 'scheduled',
+        scheduledFor: new Date(Date.now() + 86_400_000),
+        draft: { ...text, from: dan.userId },
+        ...values,
+      })
+      .returning()
+    return row!
+  }
+  const attempts = (
+    viewer: Viewer,
+    applicationId: string,
+    { id, createdAt }: { id: string; createdAt: Date },
+    sendAs?: string,
+  ) => [
+    () =>
+      emails.editScheduledEmail(
+        viewer,
+        applicationId,
+        id,
+        createdAt,
+        text,
+        new Date(Date.now() + 3_600_000),
+        sendAs,
+      ),
+    () => emails.sendScheduledNow(viewer, applicationId, id),
+    () => emails.cancelScheduledEmail(viewer, applicationId, id),
+  ]
+  async function expectRefused(
+    tries: (() => Promise<unknown>)[],
+    message: string,
+  ) {
+    const before = await snapshot()
+    for (const attempt of tries)
+      await expect(attempt()).rejects.toThrow(message)
+    expect(await snapshot()).toEqual(before)
+    expect(queueEmail).not.toHaveBeenCalled()
+    expect(scheduleEmail).not.toHaveBeenCalled()
+  }
+
+  it('is changed by everyone who can write to the candidate', async () => {
+    const hires = await join('Hires', 'member')
+    await putOn(jobB, hires, 'can_hire')
+    for (const viewer of [ada, bea, dan, hires]) {
+      for (const index of [0, 1, 2]) {
+        await getDb().delete(emailMessage)
+        await attempts(viewer, inB, await add())[index]!()
+      }
+    }
+    expect(scheduleEmail).toHaveBeenCalledTimes(4)
+    expect(queueEmail).toHaveBeenCalledTimes(4)
+  })
+
+  it('is left alone by all others', async () => {
+    const email = await add()
+    const unknown = 'This application does not exist.'
+    const spy = await join('Spy', 'owner', await createOrg('other'))
+    for (const viewer of [cem, spy])
+      await expectRefused(attempts(viewer, inB, email), unknown)
+    await putOn(jobB, cem, 'can_review')
+    await expectRefused(attempts(cem, inB, email), roleRefused)
+  })
+
+  it('is found only in its own application', async () => {
+    const email = await add()
+    const none = 'This email is not scheduled.'
+    await expectRefused(attempts(ada, inA, email), none)
+    await expectRefused(
+      attempts(ada, inB, { ...email, id: crypto.randomUUID() }),
+      none,
+    )
+  })
+
+  it('is not any other email', async () => {
+    const others = [
+      await add({ status: 'queued', scheduledFor: null, draft: null }),
+      await add({
+        status: 'sent',
+        scheduledFor: null,
+        draft: null,
+        direction: 'in',
+        toCandidate: false,
+      }),
+    ]
+    for (const email of others)
+      await expectRefused(
+        attempts(ada, inB, email),
+        'This email is not scheduled.',
+      )
+  })
+
+  it('carries only a name that an email sent at once can carry', async () => {
+    await expectRefused(
+      attempts(dan, inB, await add(), cem.userId).slice(0, 1),
+      senderRefused,
+    )
+  })
 })
 
 describe('a new answer', () => {

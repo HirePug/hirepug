@@ -15,7 +15,6 @@ import {
   requireMember,
   requireMemberEvenIfReadOnly,
 } from '#/lib/middleware.ts'
-import { pagePersonSchema, refuseOtherPerson } from '#/lib/page-organization.ts'
 import { canManage } from '#/lib/schemas.ts'
 import * as applications from '#/server/db/applications.ts'
 import { discardEmail as deleteEmail } from '#/server/db/deletion.ts'
@@ -106,24 +105,18 @@ export const saveNotificationSetting = createServerFn({ method: 'POST' })
 /** Of the person who asks, for all their organizations. */
 export const getSignature = createServerFn()
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(pagePersonSchema)
-  .handler(({ data, context }) => {
-    refuseOtherPerson(context.user.id, data.personId)
-    return emails.findSignature(context.user.id)
-  })
+  .handler(({ context }) => emails.findSignature(context.user.id))
 
-export const signatureQuery = (personId: string) =>
-  queryOptions({
-    queryKey: ['signature', personId],
-    queryFn: () => getSignature({ data: { personId } }),
-  })
+export const signatureQuery = queryOptions({
+  queryKey: ['signature'],
+  queryFn: () => getSignature(),
+})
 
 /** Returns the signature as it was saved. */
 export const saveSignature = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(signatureSchema.extend(pagePersonSchema.shape))
-  .handler(async ({ data: { signature, personId }, context }) => {
-    refuseOtherPerson(context.user.id, personId)
+  .validator(signatureSchema)
+  .handler(async ({ data: { signature }, context }) => {
     await emails.saveSignature(context.user.id, signature)
     return signature
   })
