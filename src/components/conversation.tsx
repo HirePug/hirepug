@@ -68,7 +68,7 @@ export function Conversation({
     0,
     ordered.findIndex(({ id }) => id === first),
   )
-  // Every new one is shown, because all of them count as read.
+  // Every new one is shown, because the page goes to the first of them.
   const firstNew = ordered.findIndex(({ id }) => fresh.includes(id))
   const hidden = all ? 0 : firstNew < 0 ? latest : Math.min(latest, firstNew)
   const list = useRef<HTMLOListElement>(null)

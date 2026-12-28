@@ -732,16 +732,32 @@ test('the link to new emails works after signing in, and after Back', async ({
       body: lines(12),
     })),
   ])
-  for (const width of [1280, 375]) {
-    await queryDatabase(
+  const link = `/dashboard/applications/${id}?tab=emails#timeline`
+  const makeNew = () =>
+    queryDatabase(
       'open',
       `update email_message set read_at = null
        where application_id = $1 and subject like 'New %'`,
       [id],
     )
+  for (const width of [1280, 375]) {
+    // Signed in already, and with a reload.
+    await page.setViewportSize({ width, height: 700 })
+    for (const open of [() => page.goto(link), () => page.reload()]) {
+      await makeNew()
+      await open()
+      await expect(emailsTab(page)).toHaveText(/^Emails [1-5] new$/)
+      await lookAtIt(page)
+      await expect(
+        messages(page).getByText('New 1', { exact: true }),
+      ).toBeInViewport()
+      expect((await isRead(id)).at(-1)).toBe(false)
+    }
+
+    await makeNew()
     const visitor = await newVisitor(browser, new URL(page.url()).origin)
     await visitor.setViewportSize({ width, height: 700 })
-    await visitor.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
+    await visitor.goto(link)
     await visitor.getByLabel('Email').fill(owner)
     await visitor.getByLabel('Password').fill(password)
     await visitor.getByRole('button', { name: 'Sign in' }).click()
