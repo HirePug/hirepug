@@ -3,9 +3,31 @@ import { getPool } from '#/server/db/client.ts'
 import { getEnv } from '#/server/env.ts'
 import { startBoss, stopBoss } from '#/server/jobs/boss.ts'
 
+/** Whether the other side closed the connection before it had an answer. Bun
+ * has no code for it, and HirePug's own calls can fail with an AbortError. */
+const isClosedConnection = (error: unknown) =>
+  error instanceof DOMException &&
+  error.name === 'AbortError' &&
+  error.message === 'The connection was closed.'
+
+/** Anyone can break off a request, as often as they like, and the libraries
+ * log that error themselves. So it is left out here, for every address. */
+function ignoreClosedConnections() {
+  const log = console.error
+  console.error = (...args: Array<unknown>) => {
+    const isIgnored = args.some(
+      (arg) =>
+        isClosedConnection(arg) ||
+        (arg instanceof Error && isClosedConnection(arg.cause)),
+    )
+    if (!isIgnored) log(...args)
+  }
+}
+
 // Nitro runs plugins once when the server process starts, but does not wait
 // for them, and it logs uncaught errors instead of exiting.
 export default definePlugin((nitroApp) => {
+  ignoreClosedConnections()
   getEnv()
 
   startBoss().catch((error: unknown) => {
