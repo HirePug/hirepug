@@ -136,10 +136,17 @@ const scrollFromBottom = (page: Page, distance: number) =>
 const topOfScale = (page: Page) =>
   planCard(page, 'Scale').evaluate((card) => card.getBoundingClientRect().top)
 
+/** Opens the page once React is ready, without a press on "How to pay". */
+const openBilling = (page: Page) =>
+  page.goto('/settings/billing', { waitUntil: 'networkidle' })
+
 /** A payment that HirePug hears of while the page stays as it is. */
-async function payElsewhere(page: Page) {
+async function payElsewhere(
+  page: Page,
+  interval: 'monthly' | 'annual' = 'monthly',
+) {
   const paid = await page.request.get(
-    '/api/billing/fake-checkout?product=prod_e2e_growth_monthly',
+    `/api/billing/fake-checkout?product=prod_e2e_growth_${interval}`,
     { maxRedirects: 0 },
   )
   expect(paid.status()).toBe(303)
@@ -629,21 +636,37 @@ test.describe('with billing on', () => {
     })
   }
 
-  for (const { company, plan, openJobs, status } of [
+  // Where "How to pay" is left alone, the prices turn yearly with the plan.
+  for (const { company, plan, openJobs, status, turns = false } of [
     { company: 'Tab Co', plan: 'Scale', openJobs: 0, status: 'active' },
     { company: 'Tab Jobs Co', plan: 'Starter', openJobs: 8, status: 'active' },
     { company: 'Tab Card Co', plan: 'Scale', openJobs: 0, status: 'past_due' },
+    {
+      company: 'Tab Yearly Co',
+      plan: 'Scale',
+      openJobs: 0,
+      status: 'active',
+      turns: true,
+    },
+    {
+      company: 'Tab Yearly Card Co',
+      plan: 'Scale',
+      openJobs: 0,
+      status: 'past_due',
+      turns: true,
+    },
   ]) {
-    test(`choosing ${plan} with ${openJobs} open jobs on a page that still shows the trial leaves a plan that is ${status} as it is`, async ({
+    test(`choosing ${plan} with ${openJobs} open jobs on a page that still shows the trial leaves a plan that is ${status} as it is${turns ? ', and says that the prices turned yearly' : ''}`, async ({
       page,
     }) => {
       const slug = company.toLowerCase().replaceAll(' ', '-')
       await signUpWithCompany(page, 'Owner', company)
-      await page.goto('/settings/billing')
-      await chooseHowToPay(page, 'Yearly')
+      await openBilling(page)
+      if (!turns) await chooseHowToPay(page, 'Yearly')
       await page.setViewportSize({ width: 375, height: 667 })
       const checkouts = await chooseBeforeLooking(page)
-      await payElsewhere(page)
+      const interval = turns ? 'annual' : 'monthly'
+      await payElsewhere(page, interval)
       await addOpenJobs('billing', slug, openJobs)
       await queryDatabase(
         'billing',
@@ -653,13 +676,16 @@ test.describe('with billing on', () => {
 
       await page.getByRole('button', { name: `Choose ${plan}` }).click()
       await expect(toasts(page)).toHaveText([
-        status === 'active'
+        (status === 'active'
           ? 'Thank you. Your Growth plan is active.'
-          : 'Nothing was changed. The payment for your Growth plan failed. Update your card under Manage subscription.',
+          : 'Nothing was changed. The payment for your Growth plan failed. Update your card under Manage subscription.') +
+          (turns ? ' Prices are now shown per year.' : ''),
       ])
       await expect(toasts(page)).toBeInViewport({ ratio: 1 })
       await expectNoSidewaysScroll(page)
-      await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+      await expect(
+        page.getByText(`Growth, paid ${turns ? 'yearly' : 'monthly'}`),
+      ).toBeVisible()
       await expect(page.getByText('Payment failed.')).toHaveCount(
         status === 'active' ? 0 : 1,
       )
@@ -667,18 +693,31 @@ test.describe('with billing on', () => {
       await expect(
         page.getByRole('button', { name: `Choose ${plan}` }),
       ).toBeEnabled()
-      await expectSwitch(page, 'Growth', 'yearly')
+      if (turns) {
+        await expect(planCard(page, plan)).toContainText('$2,490 a year')
+      } else await expectSwitch(page, 'Growth', 'yearly')
       await expect(planCard(page, plan)).toBeFocused()
       expect(await subscriptionOf(slug)).toEqual([
-        { plan: 'growth', interval: 'monthly', status },
+        { plan: 'growth', interval, status },
       ])
       expect(checkouts).toEqual([])
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
   }
 
-  // The page shows Growth, paid monthly, while a colleague changes the plan.
-  for (const { company, press, now, message, openJobs } of [
+  // The page shows Growth while a colleague changes the plan. The prices on it
+  // follow the new plan only where "How to pay" is left alone.
+  for (const {
+    company,
+    shows = 'monthly',
+    untouched = false,
+    press,
+    now,
+    message,
+    prices = '',
+    price,
+    openJobs,
+  } of [
     {
       company: 'Old Switch Co',
       press: { plan: 'Growth', button: 'Switch to yearly' },
@@ -691,6 +730,37 @@ test.describe('with billing on', () => {
       press: { plan: 'Scale', button: 'Choose Scale' },
       now: { plan: 'growth', interval: 'annual', status: 'active' },
       message: 'Growth, paid yearly',
+      price: '$249 a month',
+      openJobs: 0,
+    },
+    {
+      company: 'Turned Yearly Co',
+      untouched: true,
+      press: { plan: 'Unlimited', button: 'Choose Unlimited' },
+      now: { plan: 'scale', interval: 'annual', status: 'active' },
+      message: 'Scale, paid yearly',
+      prices: ' Prices are now shown per year.',
+      price: '$4,990 a year',
+      openJobs: 0,
+    },
+    {
+      company: 'Turned Monthly Co',
+      shows: 'annual' as const,
+      untouched: true,
+      press: { plan: 'Unlimited', button: 'Choose Unlimited' },
+      now: { plan: 'scale', interval: 'monthly', status: 'active' },
+      message: 'Scale, paid monthly',
+      prices: ' Prices are now shown per month.',
+      price: '$499 a month',
+      openJobs: 0,
+    },
+    {
+      company: 'Same Prices Co',
+      untouched: true,
+      press: { plan: 'Unlimited', button: 'Choose Unlimited' },
+      now: { plan: 'scale', interval: 'monthly', status: 'active' },
+      message: 'Scale, paid monthly',
+      price: '$499 a month',
       openJobs: 0,
     },
     {
@@ -715,15 +785,17 @@ test.describe('with billing on', () => {
       openJobs: 0,
     },
   ]) {
-    test(`"${press.button}" with ${openJobs} open jobs on a page that still shows Growth, paid monthly, leaves ${message}, that is ${now.status}, as it is`, async ({
+    test(`"${press.button}" with ${openJobs} open jobs on a page that still shows Growth, paid ${shows === 'annual' ? 'yearly' : 'monthly'}, leaves ${message}, that is ${now.status}, as it is${untouched ? ', with "How to pay" left alone' : ''}`, async ({
       page,
     }) => {
       const slug = company.toLowerCase().replaceAll(' ', '-')
       const switches = press.button === 'Switch to yearly'
       await signUpWithCompany(page, 'Owner', company)
-      await payElsewhere(page)
-      await page.goto('/settings/billing')
-      await chooseHowToPay(page, switches ? 'Yearly' : 'Monthly')
+      await payElsewhere(page, shows)
+      await openBilling(page)
+      if (!untouched) {
+        await chooseHowToPay(page, switches ? 'Yearly' : 'Monthly')
+      }
       await page.setViewportSize({ width: 375, height: 667 })
       const checkouts = await chooseBeforeLooking(page)
       await addOpenJobs('billing', slug, openJobs)
@@ -733,12 +805,18 @@ test.describe('with billing on', () => {
         [slug, now.plan, now.interval, now.status],
       )
 
-      await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+      await expect(
+        page.getByText(
+          `Growth, paid ${shows === 'annual' ? 'yearly' : 'monthly'}`,
+        ),
+      ).toBeVisible()
       const card = planCard(page, press.plan)
       await card.getByRole('button', { name: press.button }).click()
       await expect(toasts(page)).toHaveText([
-        `Nothing was changed. Your plan is now ${message}.`,
+        `Nothing was changed. Your plan is now ${message}.${prices}`,
       ])
+      // Already there when the message is.
+      if (price) expect(await card.innerText()).toContain(price)
       await expect(toasts(page)).toBeInViewport({ ratio: 1 })
       await expectNoSidewaysScroll(page)
       await expect(page.getByText(message, { exact: true })).toBeVisible()
@@ -763,6 +841,34 @@ test.describe('with billing on', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
   }
+
+  test('the message does not say that the prices are per year when the owner pressed "Monthly" before the answer', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Kept Prices Co')
+    await payElsewhere(page)
+    await openBilling(page)
+    await queryDatabase(
+      'billing',
+      `update subscription set plan = 'scale', interval = 'annual' where organization_id = ${organizationOf}`,
+      ['kept-prices-co'],
+    )
+    const pressed = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') await pressed.promise
+      await route.continue()
+    })
+    const card = planCard(page, 'Unlimited')
+    await card.getByRole('button').click()
+    await expect(card.getByRole('button')).toBeDisabled()
+    await howToPay(page, 'Monthly').click()
+    pressed.resolve()
+    await expect(toasts(page)).toHaveText([
+      'Nothing was changed. Your plan is now Scale, paid yearly.',
+    ])
+    await expect(card).toContainText('$499 a month')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 
   test('a running plan that is found after the owner has left the page is said there', async ({
     page,
