@@ -50,6 +50,35 @@ const open = (page: Page, trigger: Locator) =>
     await expect(menu(page)).toBeVisible({ timeout: 1000 })
   }).toPass()
 
+/** Presses a menu's button once on each page that loads, at the first moment that
+ * it is enabled. From inside the page: a press from outside comes later. */
+const pressWhenEnabled = (page: Page, label: string, how: 'click' | 'key') =>
+  page.addInitScript(
+    ([name, by]) => {
+      const observer = new MutationObserver(() => {
+        const trigger = document.querySelector<HTMLElement>(
+          `[aria-label="${name}"]:enabled`,
+        )
+        if (!trigger) return
+        observer.disconnect()
+        trigger.focus()
+        const init = { bubbles: true, cancelable: true }
+        trigger.dispatchEvent(
+          by === 'key'
+            ? new KeyboardEvent('keydown', { ...init, key: 'Enter' })
+            : new PointerEvent('pointerdown', init),
+        )
+        if (by === 'click') trigger.click()
+      })
+      observer.observe(document, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+      })
+    },
+    [label, how] as const,
+  )
+
 const axeProblems = async (page: Page, ...without: string[]) =>
   (
     await new AxeBuilder({ page })
@@ -539,6 +568,7 @@ test('a menu cannot be clicked before the page is ready', async ({ page }) => {
   await expect(companies).toContainText('Early Menus Two')
   const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
 
+  await pressWhenEnabled(page, 'Early Menus Two. Switch organization', 'click')
   const held = Promise.withResolvers<void>()
   await page.route('**/*.js', async (route) => {
     await held.promise
@@ -553,10 +583,7 @@ test('a menu cannot be clicked before the page is ready', async ({ page }) => {
   ]) {
     await expect(trigger).toBeDisabled()
   }
-  // Waits until the button is enabled, and clicks once.
-  const click = companies.click()
   held.resolve()
-  await click
   await expect(
     page.getByRole('menuitem', { name: 'Early Menus Two' }),
   ).toBeVisible()
@@ -567,29 +594,7 @@ test('the first key on a menu of a page that just loaded works', async ({
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'First Keys')
   const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
-  // From inside the page: a key from outside comes later than the first moment.
-  await page.addInitScript(() => {
-    const observer = new MutationObserver(() => {
-      const trigger = document.querySelector<HTMLElement>(
-        '[aria-label="Move Rosa Rye to another stage"]:enabled',
-      )
-      if (!trigger) return
-      observer.disconnect()
-      trigger.focus()
-      trigger.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
-    })
-    observer.observe(document, {
-      attributes: true,
-      childList: true,
-      subtree: true,
-    })
-  })
+  await pressWhenEnabled(page, 'Move Rosa Rye to another stage', 'key')
   await page.goto(board)
   const first = page.getByRole('menuitem').first()
   await expect(first).toBeFocused()
