@@ -30,3 +30,13 @@ export const overLimitText = (needed: number, left: number, limit: number) =>
 
 /** Whether an error is `overLimitText`. */
 export const isOverLimit = (message: string) => message.startsWith(nothingSent)
+
+/** An error of a form where the email can be left out. If it is
+ * `overLimitText`, adds what still works. */
+export const orWithoutEmail = (
+  message: string | undefined,
+  instead: 'reject them' | 'save it',
+) =>
+  message && isOverLimit(message)
+    ? `${message} You can still ${instead} without an email.`
+    : message

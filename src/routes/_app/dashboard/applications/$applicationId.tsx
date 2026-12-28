@@ -241,20 +241,15 @@ function Header({
   const arrived = (zone: string) =>
     `${added ? 'Added' : 'Applied'} ${formatDate(application.appliedAt, zone)}, ${application.source}`
 
-  const change = async (
-    what: ApplicationChange,
-    done: string,
-    /** Runs before the page has reloaded. */
-    onSaved?: () => void,
-  ) => {
+  /** Reloads the page after a change and says how it went. */
+  const report = async (saved: Promise<void>, done: string) => {
     setBusy(true)
-    const worked = await run(async () => {
-      await changeApplication(id, what)
-      onSaved?.()
-    }, done)
+    const worked = await run(() => saved, done)
     setBusy(false)
     return worked
   }
+  const change = (what: ApplicationChange, done: string) =>
+    report(changeApplication(id, what), done)
   const moveTo = (stage: { id: string; name: string }) =>
     change({ action: 'move', stageId: stage.id }, `Moved to ${stage.name}`)
   const hired = stages.find((stage) => stage.kind === 'hired')
@@ -426,9 +421,17 @@ function Header({
           who={candidate.fullName}
           canEmail={!job.isSample}
           returnFocus={rejectButton}
-          onReject={(what) =>
-            change(what, 'Rejected', () => setRejecting(false))
-          }
+          onReject={async (what) => {
+            setBusy(true)
+            const saved = changeApplication(id, what)
+            try {
+              await saved
+            } catch (error) {
+              setBusy(false)
+              throw error
+            }
+            void report(saved, 'Rejected')
+          }}
           onClose={() => setRejecting(false)}
         />
       )}

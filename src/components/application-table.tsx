@@ -611,33 +611,31 @@ function BulkActions({
   const whileLocked =
     'transition aria-disabled:pointer-events-none aria-disabled:delay-300'
 
-  const change = async (
-    people: string[],
-    what: ApplicationChange,
-    done: string,
-    /** Runs before the table has reloaded. */
-    onSaved?: () => void,
-  ) => {
+  const change = (people: string[], what: ApplicationChange) => {
     // Before too: undoing during the change could revert it.
     onChange()
     setChanging(true)
+    return changeApplications({ data: { ids: people, change: what } })
+  }
+  const ended = () => {
+    onChange()
+    setChanging(false)
+  }
+  /** Reloads the table after a change and says how it went. */
+  const report = async (
+    people: string[],
+    saved: Promise<number>,
+    done: string,
+  ) => {
     const worked = await run(
-      async () => {
-        const changed = await changeApplications({
-          data: { ids: people, change: what },
-        })
-        onSaved?.()
-        return changed
-      },
+      () => saved,
       (changed) =>
         changed === people.length
           ? `${candidates(changed)} ${done}`
           : `${changed} of ${candidates(people.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
     )
-    onChange()
-    setChanging(false)
+    ended()
     if (worked) onDone(people)
-    return worked
   }
 
   return (
@@ -674,9 +672,9 @@ function BulkActions({
               onSelect={() => {
                 // They can have left the table while the menu was open.
                 if (ids.length === 0) return
-                void change(
+                void report(
                   ids,
-                  { action: 'move', stageId: stage.id },
+                  change(ids, { action: 'move', stageId: stage.id }),
                   `moved to ${stage.name}`,
                 )
               }}
@@ -703,9 +701,16 @@ function BulkActions({
           who={candidates(rejecting.length)}
           canEmail={canEmail}
           returnFocus={rejectButton}
-          onReject={(what) =>
-            change(rejecting, what, 'rejected', () => setRejecting(undefined))
-          }
+          onReject={async (what) => {
+            const saved = change(rejecting, what)
+            try {
+              await saved
+            } catch (error) {
+              ended()
+              throw error
+            }
+            void report(rejecting, saved, 'rejected')
+          }}
           onClose={() => setRejecting(undefined)}
         />
       )}

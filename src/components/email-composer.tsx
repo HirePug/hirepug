@@ -16,7 +16,7 @@ import {
   PlaceholderInput,
   PlaceholderTextarea,
 } from '#/components/placeholder-picker.tsx'
-import { emailsLeftText } from '#/lib/email-limit.ts'
+import { emailsLeftText, isOverLimit } from '#/lib/email-limit.ts'
 import {
   emailSchema,
   fillTemplate,
@@ -24,7 +24,10 @@ import {
   replySubject,
   senderRefused,
 } from '#/lib/email-templates.ts'
-import { sendCandidateEmail } from '#/lib/functions/applications.ts'
+import {
+  applicationQuery,
+  sendCandidateEmail,
+} from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { templatesQuery } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
@@ -131,6 +134,12 @@ export function EmailComposer({
   // writes chooses someone else.
   const gone = listed ? undefined : chosen
   const from = listed ?? chosen
+  const leftText = (left: ApplicationDetails['emailsLeft'] | undefined) =>
+    left ? emailsLeftText(left) : ''
+  const left = leftText(emailsLeft)
+  const [shownLeft, setShownLeft] = useState(left)
+  // What was left when the limit refused an email.
+  const [refusedAt, setRefusedAt] = useState('')
   const refusal = (name: string) =>
     senderRefused.replace('This person', () => name)
   const { form, errors, clearErrors, formError, pending } = useForm(
@@ -143,6 +152,9 @@ export function EmailComposer({
           }),
         )
       } catch (error) {
+        // The page has loaded this by now, but may not show it yet.
+        const { queryKey } = applicationQuery(id)
+        setRefusedAt(leftText(queryClient.getQueryData(queryKey)?.emailsLeft))
         if (!from || errorMessage(error) !== senderRefused) throw error
         // First, so that the list is up to date when the form says so.
         await queryClient.invalidateQueries({ queryKey: jobsKey })
@@ -153,6 +165,12 @@ export function EmailComposer({
       onSent()
     },
   )
+  const overLimit = isOverLimit(formError ?? '')
+  // The refusal is about a number that has changed since.
+  if (left !== shownLeft) {
+    setShownLeft(left)
+    if (overLimit && left !== refusedAt) clearErrors()
+  }
   useEffect(() => {
     // Someone can be in another field or tab by now.
     if (afterSending && document.activeElement?.contains(element.current))
@@ -252,9 +270,9 @@ export function EmailComposer({
         errors={errors}
         readOnly={pending}
       />
-      {emailsLeft && (
+      {left && !overLimit && (
         <p className="text-[15px] leading-normal text-muted-foreground">
-          {emailsLeftText(emailsLeft)}
+          {left}
         </p>
       )}
       <FormError>{formError}</FormError>

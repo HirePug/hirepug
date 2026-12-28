@@ -1,14 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
+import { toast } from 'sonner'
 import { EmailFields, EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
   FieldShell,
   FormError,
   SubmitButton,
   TextareaField,
+  errorMessage,
   useForm,
   useManagedChoice,
 } from '#/components/form.tsx'
@@ -24,11 +26,18 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { rejectSchema } from '#/lib/application.ts'
+import { orWithoutEmail } from '#/lib/email-limit.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
 import type { ApplicationChange } from '#/lib/functions/applications.ts'
 import { signatureQuery, templatesQuery } from '#/lib/functions/emails.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
+import { isRefusal } from '#/lib/jobs.ts'
+
+/** What the server says about a reason that someone removed. */
+const reasonRefused =
+  'This reason is no longer in the list. Choose another one.'
 
 export function RejectDialog({
   who,
@@ -43,8 +52,9 @@ export function RejectDialog({
   canEmail: boolean
   /** The button that opens it. */
   returnFocus: RefObject<HTMLElement | null>
-  /** Returns whether it worked. If not, the dialog keeps the text. */
-  onReject: (change: ApplicationChange) => Promise<boolean>
+  /** Returns once it is saved, and reports that. Fails if it is not: the dialog
+   * then says why, and keeps the text. */
+  onReject: (change: ApplicationChange) => Promise<void>
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
@@ -62,7 +72,10 @@ export function RejectDialog({
   })
 
   function goTo(step: 'reason' | 'email') {
-    flushSync(() => setWriting(step === 'email'))
+    flushSync(() => {
+      setWriting(step === 'email')
+      clearErrors()
+    })
     title.current?.focus()
   }
   /** Whether someone removed the reason. Its field then says so. */
@@ -72,7 +85,7 @@ export function RejectDialog({
       .getQueryData(rejectionReasonsQuery.queryKey)
       ?.some((row) => row.id === reasonId && !row.archived) === false
 
-  const { form, errors, formError, pending } = useForm(
+  const { form, errors, clearErrors, formError, pending } = useForm(
     writing ? rejectSchema.extend(emailSchema.shape) : rejectSchema,
     async ({ reasonId, details, ...email }) => {
       if (sending && !writing) {
@@ -86,16 +99,34 @@ export function RejectDialog({
         details,
         email: 'subject' in email ? emailSchema.parse(email) : undefined,
       } as const
-      if (await onReject(change)) onClose()
-      else if (isGone(reasonId)) {
-        goTo('reason')
-        reason.current?.focus()
+      try {
+        await onReject(change)
+      } catch (error) {
+        const message = errorMessage(error)
+        const reloaded = queryClient.invalidateQueries({ queryKey: jobsKey })
+        // The field of the reason needs the new list to say so.
+        if (message === reasonRefused) await reloaded
+        // The dialog is closed by now, or can go away with the update.
+        if (!title.current || isRefusal(message)) toast.error(message)
+        else if (message === reasonRefused && isGone(reasonId)) {
+          goTo('reason')
+          reason.current?.focus()
+          return
+        }
+        throw error
       }
+      onClose()
     },
   )
+  const content = useRef<HTMLDivElement>(null)
+  // The error makes the dialog longer, and would push the buttons out of view.
+  useEffect(() => {
+    if (formError) content.current?.scrollTo(0, content.current.scrollHeight)
+  }, [formError])
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
+        ref={content}
         className="max-h-[90svh] overflow-y-auto"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -158,7 +189,7 @@ export function RejectDialog({
               />
             </div>
           )}
-          <FormError>{formError}</FormError>
+          <FormError>{orWithoutEmail(formError, 'reject them')}</FormError>
           <DialogFooter
             // The buttons change in place. The second click of a double click
             // must not reject anyone or close the dialog.
