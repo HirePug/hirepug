@@ -1,9 +1,12 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  addTeammate,
+  closeJob,
   createBoard,
   createDraft,
   expect,
   openTab,
+  publishDraft,
   queryDatabase,
   signUpWithCompany,
   test,
@@ -679,4 +682,311 @@ test('after a failed save, Save and the error are in view', async ({
     (await save.boundingBox())!,
   ]
   expect(last.y + last.height).toBeLessThanOrEqual(box.y + box.height)
+})
+
+const notUpdated =
+  'This page could not be updated. Reload it to see the change.'
+
+test('the message that a page could not be updated stays until it is closed', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const name = 'Christopher Montgomery'
+  await signUpWithCompany(page, name, 'Tardy Teams')
+  await addTeammate(page, browser, name)
+  await page.clock.install()
+  await open(page, '/settings/team')
+  const close = toasts(page).getByRole('button', { name: 'Close message' })
+  const accountMenu = page.getByRole('button', { name: /account menu$/ })
+  const roleMenu = page.getByRole('combobox', { name: `Role of ${name}` })
+  const choose = async (role: string) => {
+    await roleMenu.click()
+    await page.getByRole('option', { name: role }).click()
+  }
+  /** The page asks a few times before it gives up. */
+  const expectToasts = async (...texts: string[]) => {
+    await expect(async () => {
+      await page.clock.runFor(1000)
+      await expect(toasts(page)).toHaveText(texts, { timeout: 500 })
+    }).toPass()
+  }
+  const isAdmin = `${name} is now Admin`
+  const isMember = `${name} is now Member. They now see only the jobs they are on.`
+
+  let loads = false
+  let saves = true
+  await page.route('**/_serverFn/**', (route) =>
+    loads ? route.fallback() : route.abort(),
+  )
+  await page.route('**/api/auth/organization/update-member-role', (route) =>
+    saves ? route.fallback() : route.fulfill({ status: 500 }),
+  )
+
+  /** Coming back to the tab loads what is more than a second old. */
+  const update = async (shown: string) => {
+    loads = true
+    await page.clock.runFor(2000)
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange')),
+    )
+    await expect(roleMenu).toHaveText(shown)
+  }
+
+  await choose('Admin')
+  await expectToasts(`${isAdmin}. ${notUpdated}`)
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveText([`${isAdmin}. ${notUpdated}`])
+  await close.click()
+  await expect(toasts(page)).toHaveCount(0)
+
+  // Another one takes its place. The page still shows the role from before.
+  await choose('Admin')
+  await expectToasts(`${isAdmin}. ${notUpdated}`)
+  await update('Admin')
+  loads = false
+  await choose('Member')
+  await expectToasts(`${isMember} ${notUpdated}`)
+
+  await page.setViewportSize({ width: 375, height: 667 })
+  // It moves there from the middle of the wide window.
+  await expect
+    .poll(async () => {
+      const box = (await toasts(page).boundingBox())!
+      const menu = (await accountMenu.boundingBox())!
+      return (
+        box.x >= 0 &&
+        box.x + box.width <= 375 &&
+        box.y >= menu.y + menu.height &&
+        box.y + box.height <= 667
+      )
+    })
+    .toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+  const size = (await close.boundingBox())!
+  expect(size.width).toBeGreaterThanOrEqual(44)
+  expect(size.height).toBeGreaterThanOrEqual(44)
+  await accountMenu.click()
+  await expect(page.getByRole('menuitem', { name: 'My profile' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(accountMenu).toBeFocused()
+  // This shortcut goes to the messages.
+  await page.keyboard.press('Alt+KeyT')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(toasts(page)).toHaveCount(0)
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 720 })
+
+  // It is still true beside an error, and goes once an action updates the page.
+  await update('Member')
+  loads = false
+  await choose('Admin')
+  await expectToasts(`${isAdmin}. ${notUpdated}`)
+  await update('Admin')
+  saves = false
+  await choose('Member')
+  await expect(toasts(page)).toHaveCount(2)
+  await expect(toast(page, `${isAdmin}. ${notUpdated}`)).toBeVisible()
+  await expect(close).toHaveCount(1)
+  // On a phone, they still lie on top of each other.
+  await page.setViewportSize({ width: 375, height: 667 })
+  await expect
+    .poll(async () => {
+      const [front, behind] = await Promise.all(
+        ['true', 'false'].map((isFront) =>
+          page
+            .locator(`[data-sonner-toast][data-front=${isFront}]`)
+            .boundingBox(),
+        ),
+      )
+      return behind!.y - (front!.y + front!.height)
+    })
+    .toBeLessThan(0)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.clock.runFor(5000)
+  await expect(toasts(page)).toHaveText([`${isAdmin}. ${notUpdated}`])
+  saves = true
+  await choose('Member')
+  await expect(toasts(page)).toHaveText([isMember])
+  await expect(close).toHaveCount(0)
+  await page.clock.runFor(5000)
+  await expect(toasts(page)).toHaveCount(0)
+})
+
+for (const view of ['board', 'table']) {
+  test(`a reload that a move in the ${view} cancels is not one that failed`, async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', `Tardy Moves ${view}`)
+    const board = await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+    await open(page, board.replace('applicants', 'details'))
+    await publishDraft(page)
+    await open(page, `${board}?view=${view}`)
+    // The list of people waits. The rest of the page does not.
+    const held = Promise.withResolvers<void>()
+    let waiting = 0
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const response = await route.fetch()
+      if ((await response.text()).includes('Ann One')) {
+        waiting++
+        await held.promise
+      }
+      // The page no longer wants the one that it cancelled.
+      await route.fulfill({ response }).catch(() => {})
+    })
+    const main = page.locator('main')
+
+    await closeJob(page)
+    await expect(main.getByText('Closed', { exact: true })).toBeVisible()
+    await expect.poll(() => waiting).toBe(1)
+    await expect(toasts(page)).toHaveCount(0)
+    await main.getByRole('button', { name: /Ann One/ }).click()
+    await page.getByRole('menuitem', { name: 'Interview' }).click()
+    await expect(toasts(page)).toHaveText(['Job closed'])
+    // The move asks for the list again.
+    await expect.poll(() => waiting).toBe(2)
+    held.resolve()
+    await page.waitForLoadState('networkidle')
+    await expect(toasts(page)).toHaveText(['Job closed'])
+    await expect(main.getByText('Closed', { exact: true })).toBeVisible()
+    await expect(
+      view === 'table'
+        ? button(page, 'Interview, stage of Ann One')
+        : page.getByRole('region', { name: 'Interview' }).getByText('Ann One'),
+    ).toBeVisible()
+  })
+}
+
+test('without a connection, a page does not say that it is up to date', async ({
+  page,
+  context,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tardy Lines')
+  const board = await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await open(page, board.replace('applicants', 'details'))
+  await publishDraft(page)
+  await open(page, board)
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') return route.abort()
+    const response = await route.fetch()
+    await context.setOffline(true)
+    await route.fulfill({ response })
+  })
+  await closeJob(page)
+  await expect(toasts(page)).toHaveText([`Job closed. ${notUpdated}`])
+  await expect(
+    page.locator('main').getByText('Open', { exact: true }),
+  ).toBeVisible()
+})
+
+test('a message that stays can be closed over an open dialog', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Tardy Dialogs')
+  await createDraft(page, 'Baker', 'Bread')
+  await queryDatabase(
+    'open',
+    `with mate as (
+       insert into "user" (name, email)
+       values ('Mia Mate', gen_random_uuid() || '@example.com')
+       returning id
+     ), joined as (
+       insert into member (organization_id, user_id, role)
+       select organization.id, mate.id, 'member'
+       from mate, organization where organization.name = $1
+       returning organization_id, user_id
+     )
+     insert into job_member (organization_id, job_id, user_id, role)
+     select organization_id, job.id, user_id, 'can_review'
+     from joined join job using (organization_id)`,
+    ['Tardy Dialogs'],
+  )
+  await page.clock.install()
+  await open(page, page.url())
+  const team = page.getByRole('dialog', { name: 'Hiring team' })
+  const role = team.getByRole('combobox', { name: 'Role of Mia Mate' })
+  const close = toasts(page).getByRole('button', { name: 'Close message' })
+  const openTeam = async () => {
+    await page.getByRole('button', { name: /^Hiring team of / }).click()
+    await expect(role).toBeVisible()
+  }
+  /** In the hiring team dialog, which stays open. */
+  const failToUpdate = async () => {
+    await role.click()
+    await page.getByRole('option', { name: 'Can hire' }).click()
+    // The page asks a few times before it gives up.
+    await expect(async () => {
+      await page.clock.runFor(1000)
+      await expect(toasts(page)).toHaveText(
+        [`Mia Mate now has the role Can hire. ${notUpdated}`],
+        { timeout: 500 },
+      )
+    }).toPass()
+  }
+  const failAndLeave = async () => {
+    await openTeam()
+    await failToUpdate()
+    await page.keyboard.press('Escape')
+    await expect(team).toHaveCount(0)
+  }
+
+  await openTeam()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback(),
+  )
+  // On a phone, the message lies on the dialog.
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 667 })
+    await failToUpdate()
+    await close.click()
+    await expect(toasts(page)).toHaveCount(0)
+    await expect(team).toBeVisible()
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  // A press beside the dialog still closes it.
+  await page.mouse.click(5, 5)
+  await expect(team).toHaveCount(0)
+
+  // With the keyboard, once the dialog is closed.
+  await failAndLeave()
+  await page.keyboard.press('Alt+KeyT')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(toasts(page)).toHaveCount(0)
+
+  // Over the search, which keeps what is typed, and the focus.
+  await failAndLeave()
+  await button(page, 'Search').click()
+  const field = page
+    .getByRole('dialog', { name: 'Search' })
+    .getByRole('combobox')
+  await field.fill('Bak')
+  await close.click()
+  await expect(toasts(page)).toHaveCount(0)
+  await expect(field).toHaveValue('Bak')
+  await expect(field).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(field).toHaveCount(0)
+
+  // Over a question.
+  await failAndLeave()
+  await button(page, 'More').click()
+  await page.getByRole('menuitem', { name: 'Archive job' }).click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toBeVisible()
+  await close.click()
+  await expect(toasts(page)).toHaveCount(0)
+  await expect(question).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(question).toHaveCount(0)
 })

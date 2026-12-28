@@ -403,7 +403,7 @@ test('lowering your own role ends on a tab that you still have', async ({
     await mia.getByRole('combobox', { name: 'Role of Mia Mate' }).click()
     await mia.getByRole('option', { name: role }).click()
     await expect(
-      mia.getByText(`Mia Mate now has the role ${role}`),
+      mia.getByText(`Mia Mate now has the role ${role}`, { exact: true }),
     ).toBeVisible()
     await mia.keyboard.press('Escape')
   }

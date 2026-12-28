@@ -15,6 +15,7 @@ import { cn } from 'cn'
 import { Bell, Check, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
+import { untilClosed } from '#/components/actions.tsx'
 import { signOut } from '#/components/auth-page.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { GlobalSearch } from '#/components/global-search.tsx'
@@ -210,6 +211,9 @@ function AppLayout() {
       {/* At the top: the bottom right is where the pages keep Save buttons. */}
       <Toaster
         position="top-center"
+        // On a phone, a message that stays is below the button of the account
+        // menu. All of them move, because they lie on top of each other.
+        className="max-md:has-[[data-close-button]]:mt-12!"
         toastOptions={{ closeButtonAriaLabel: 'Close message' }}
       />
     </div>
@@ -370,17 +374,7 @@ async function signOutOrSay(router: ReturnType<typeof useRouter>) {
     // Of another try, when two were on their way.
     closeMessage()
     // Always a new one: with the same id, it would go away with the old one.
-    signOutMessage = toast.error(errorMessage(error), {
-      duration: Infinity,
-      closeButton: true,
-      classNames: {
-        // On a phone, below the button of the menu that it came from.
-        toast: 'max-md:mt-12!',
-        // At the end of the message, and large enough for a finger.
-        closeButton:
-          'static! order-last -my-3! -mr-3! ml-auto size-11! shrink-0 transform-none! border-0! bg-transparent! hover:bg-tint! [&_svg]:size-4',
-      },
-    })
+    signOutMessage = toast.error(errorMessage(error), untilClosed)
   }
 }
 

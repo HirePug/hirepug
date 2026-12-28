@@ -1,9 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { isNotFound } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { toast } from 'sonner'
+import type { ExternalToast } from 'sonner'
 import { errorMessage } from '#/components/form.tsx'
 import {
   AlertDialog,
@@ -21,6 +22,23 @@ import { isOverLimit } from '#/lib/email-limit.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 
+/** For a message that stays until it is closed, because someone who misses it
+ * would not know what happened. */
+export const untilClosed: ExternalToast = {
+  duration: Infinity,
+  closeButton: true,
+  classNames: {
+    // Over an open dialog, which turns off the pointer for all of the page.
+    toast: 'pointer-events-auto',
+    // At the end of the message, and large enough for a finger.
+    closeButton:
+      'static! order-last -my-3! -mr-3! ml-auto size-11! shrink-0 transform-none! border-0! bg-transparent! hover:bg-tint! [&_svg]:size-4',
+  },
+}
+
+/** The last message that a page could not be updated. */
+let outdatedMessage: string | number = ''
+
 /**
  * Runs a change, reloads the affected data and reports the outcome. Returns
  * whether the change worked, once the data has been asked for again.
@@ -28,9 +46,10 @@ import { isRefusal } from '#/lib/jobs.ts'
 export function useAction(queryKey: QueryKey) {
   const queryClient = useQueryClient()
   const reload = () => queryClient.invalidateQueries({ queryKey })
-  /** Whether the page still shows something from before the change. Not when the
-   * change took away the right to see it: the page itself says that. */
-  const isOutdated = () =>
+  /** Whether the page still shows something from before the change, because a
+   * reload since then failed. Not when the change took away the right to see it:
+   * the page itself says that. */
+  const isOutdated = (since: number) =>
     queryClient
       .getQueryCache()
       .findAll({ queryKey, type: 'active' })
@@ -39,6 +58,9 @@ export function useAction(queryKey: QueryKey) {
           state.isInvalidated &&
           // For another change, which then reports it.
           state.fetchStatus !== 'fetching' &&
+          // Not a reload that was cancelled, which has no new error: what
+          // cancelled it loads the data again, once there is a connection.
+          (state.errorUpdatedAt >= since || !onlineManager.isOnline()) &&
           !isNotFound(state.error) &&
           !isRefusal(errorMessage(state.error)),
       )
@@ -55,14 +77,20 @@ export function useAction(queryKey: QueryKey) {
       await reload()
       return false
     }
+    const since = Date.now()
     // Reload first, so the message never appears next to outdated data.
     await reload()
     const text = typeof message === 'string' ? message : message(result)
-    toast.success(
-      isOutdated()
-        ? `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`
-        : text,
-    )
+    toast.dismiss(outdatedMessage)
+    if (isOutdated(since)) {
+      // Always a new one: with the same id, it would go away with the old one.
+      outdatedMessage = toast.success(
+        `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`,
+        untilClosed,
+      )
+    } else {
+      toast.success(text)
+    }
     return true
   }
 }
