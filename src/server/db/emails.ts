@@ -1,5 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  lte,
+  ne,
+  sql,
+} from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import {
   defaultTemplates,
   fillTemplate,
@@ -12,7 +23,12 @@ import type {
   TemplateKind,
   TemplateValues,
 } from '#/lib/email-templates.ts'
-import { countEmails } from '#/server/db/billing.ts'
+import {
+  countEmails,
+  getBilling,
+  limitDay,
+  uncountEmails,
+} from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
@@ -36,7 +52,7 @@ import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import type { EmailAction } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
-import { queueEmail, sendEmail } from '#/server/jobs/email.ts'
+import { queueEmail, scheduleEmail, sendEmail } from '#/server/jobs/email.ts'
 import { logError } from '#/server/log-error.ts'
 
 // Data access for email templates and settings, and the emails about
@@ -313,6 +329,64 @@ async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
   }
 }
 
+/** Whose name an email to a candidate carries. */
+async function findSender(tx: Tx, userId: string | null | undefined) {
+  if (!userId) return undefined
+  const [row] = await tx
+    .select({
+      name: user.name,
+      email: user.email,
+      signature: user.emailSignature,
+    })
+    .from(user)
+    .where(eq(user.id, userId))
+  return row
+}
+
+const defaultFooter = (company: string) =>
+  `Sent by the hiring team of ${company}.`
+
+/** What an email to a candidate says about who sent it, and where answers go. */
+async function senderHeaders(
+  tx: Tx,
+  applicationId: string,
+  sender: { name: string; email: string } | undefined,
+) {
+  const domain = getEnv().INBOUND_DOMAIN
+  return {
+    fromName: sender?.name,
+    ...(domain
+      ? await replyHeaders(tx, applicationId, domain)
+      : { replyTo: sender?.email }),
+  }
+}
+
+/** Makes other emails to the candidates of these applications wait, and what
+ * changes, rejects or deletes them. Everyone locks these in the same order, and
+ * only then the count of the daily limit. */
+async function lockForEmails(tx: Tx, orgId: string, applicationIds: string[]) {
+  await tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    .for('key share')
+  const locked = await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(
+      and(
+        eq(application.organizationId, orgId),
+        inArray(application.id, applicationIds),
+      ),
+    )
+    .orderBy(asc(application.id))
+    .for('no key update')
+  // Deleted since the caller found it.
+  if (locked.length < applicationIds.length) {
+    throw new Error('This application does not exist.')
+  }
+}
+
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
  * for each of them. Leaves out the sample job, the only one with sample
@@ -336,6 +410,7 @@ export async function emailCandidates(
     interviewId,
     attach,
     dailyLimit,
+    schedule,
   }: {
     /** The team member who sends it. */
     senderId?: string
@@ -355,42 +430,15 @@ export async function emailCandidates(
     /** Without this, the emails count toward the daily limit and are refused
      * above it. */
     dailyLimit?: 'counts, but is never refused' | 'does not count'
+    /** Sends it at a later time, and counts it on that day. Only for emails with
+     * nothing more than a text. `id` is that of the email it replaces. */
+    schedule?: { at: Date; id?: string }
   },
 ) {
   const template =
     typeof text === 'string' ? await findTemplate(tx, orgId, text) : text
-  const [sender] = sendAs
-    ? await tx
-        .select({
-          name: user.name,
-          email: user.email,
-          signature: user.emailSignature,
-        })
-        .from(user)
-        .where(eq(user.id, sendAs))
-    : []
-  // Everyone locks these in the same order, and only then the count: whoever
-  // rejects or deletes someone has the lock on them already.
-  await tx
-    .select({ id: organization.id })
-    .from(organization)
-    .where(eq(organization.id, orgId))
-    .for('key share')
-  const locked = await tx
-    .select({ id: application.id })
-    .from(application)
-    .where(
-      and(
-        eq(application.organizationId, orgId),
-        inArray(application.id, applicationIds),
-      ),
-    )
-    .orderBy(asc(application.id))
-    .for('no key update')
-  // Deleted since the caller found it.
-  if (locked.length < applicationIds.length) {
-    throw new Error('This application does not exist.')
-  }
+  const sender = await findSender(tx, sendAs)
+  await lockForEmails(tx, orgId, applicationIds)
   const rows = await tx
     .select({
       applicationId: application.id,
@@ -414,10 +462,10 @@ export async function emailCandidates(
   if (dailyLimit !== 'does not count') {
     await countEmails(tx, orgId, rows.length, {
       neverRefuse: dailyLimit === 'counts, but is never refused',
+      at: schedule?.at,
     })
   }
 
-  const domain = getEnv().INBOUND_DOMAIN
   for (const { applicationId, name, email, jobTitle, company } of rows) {
     const fill = (value: string) =>
       fillTemplate(value, {
@@ -429,42 +477,65 @@ export async function emailCandidates(
     const body = [fill(template.body), signed && sender?.signature, details]
       .filter(Boolean)
       .join('\n\n')
-    await queueEmail(
-      tx,
-      {
-        organizationId: orgId,
-        applicationId,
-        interviewId,
-        sentBy: senderId,
-        sendAs: sendAs === senderId ? undefined : sendAs,
-        toCandidate: true,
+    // Line breaks are not allowed there.
+    const subject = (prefix + fill(template.subject)).replace(/\s+/g, ' ')
+    const record = {
+      id: schedule?.id,
+      organizationId: orgId,
+      applicationId,
+      interviewId,
+      sentBy: senderId,
+      sendAs: sendAs === senderId ? undefined : sendAs,
+      toCandidate: true,
+      body,
+    }
+    if (schedule) {
+      const draft = {
+        subject: template.subject,
+        body: template.body,
+        from: sendAs,
+      }
+      await scheduleEmail(
+        tx,
+        { ...record, to: email, subject, draft },
+        schedule.at,
+      )
+      continue
+    }
+    await queueEmail(tx, record, {
+      to: email,
+      subject,
+      ...renderEmail({
         body,
-      },
-      {
-        to: email,
-        // Line breaks are not allowed there.
-        subject: (prefix + fill(template.subject)).replace(/\s+/g, ' '),
-        ...renderEmail({
-          body,
-          action,
-          footer: footer ?? `Sent by the hiring team of ${company}.`,
-        }),
-        fromName: sender?.name,
-        ...(domain
-          ? await replyHeaders(tx, applicationId, domain)
-          : { replyTo: sender?.email }),
-        calendar: attach?.({ name, email }),
-      },
-    )
+        action,
+        footer: footer ?? defaultFooter(company),
+      }),
+      ...(await senderHeaders(tx, applicationId, sender)),
+      calendar: attach?.({ name, email }),
+    })
   }
   return rows.length
 }
 
+/** Fails unless the viewer's emails for a job can carry this person's name. */
+async function checkSender(
+  tx: Tx,
+  viewer: Viewer,
+  jobId: string,
+  sendAs: string,
+) {
+  if (sendAs === viewer.userId) return
+  const senders = await listSenders(viewer, jobId, tx)
+  if (!senders.some(({ id }) => id === sendAs)) throw new Error(senderRefused)
+}
+
+/** Sends an email to a candidate now, or at `sendAt`. */
 export const sendCandidateEmail = (
   viewer: Viewer,
   applicationId: string,
   text: { subject: string; body: string },
   sendAs = viewer.userId,
+  sendAt?: Date,
 ) =>
   getDb().transaction(async (tx) => {
     const jobId = await checkApplication(
@@ -473,20 +544,263 @@ export const sendCandidateEmail = (
       applicationId,
       'workWithCandidates',
     )
-    if (sendAs !== viewer.userId) {
-      const senders = await listSenders(viewer, jobId, tx)
-      if (!senders.some(({ id }) => id === sendAs)) {
-        throw new Error(senderRefused)
-      }
-    }
+    await checkSender(tx, viewer, jobId, sendAs)
     const sent = await emailCandidates(
       tx,
       viewer.orgId,
       [applicationId],
       text,
-      { senderId: viewer.userId, sendAs, signed: true },
+      {
+        senderId: viewer.userId,
+        sendAs,
+        signed: true,
+        schedule: sendAt && { at: sendAt },
+      },
     )
     if (sent === 0) throw new Error('Sample candidates never get emails.')
+  })
+
+const isScheduled = eq(emailMessage.status, 'scheduled')
+
+/** What is needed to send a scheduled email. Lock its application first. */
+async function findScheduled(tx: Tx, condition: SQL | undefined) {
+  const [row] = await tx
+    .select({
+      id: emailMessage.id,
+      organizationId: emailMessage.organizationId,
+      applicationId: application.id,
+      jobId: application.jobId,
+      sentBy: emailMessage.sentBy,
+      sendAs: emailMessage.sendAs,
+      subject: emailMessage.subject,
+      body: emailMessage.body,
+      draft: emailMessage.draft,
+      status: emailMessage.status,
+      scheduledFor: emailMessage.scheduledFor,
+      savedAt: emailMessage.createdAt,
+      to: candidate.email,
+      company: organization.name,
+    })
+    .from(emailMessage)
+    .innerJoin(application, eq(application.id, emailMessage.applicationId))
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(organization, eq(organization.id, application.organizationId))
+    .where(condition)
+  return row
+}
+type Scheduled = NonNullable<Awaited<ReturnType<typeof findScheduled>>>
+
+/** Who can't send a scheduled email any more: whoever scheduled it, or the person
+ * whose name it carries. By the same rules as when sending at once. */
+async function whoCannotSend(
+  tx: Tx,
+  { organizationId: orgId, jobId, sentBy, draft }: Scheduled,
+) {
+  const [person] = sentBy
+    ? await tx
+        .select({ userId: member.userId, role: member.role })
+        .from(member)
+        .where(isMember(orgId, sentBy))
+    : []
+  const senders = person
+    ? await listSenders({ orgId, ...person }, jobId, tx)
+    : []
+  const canSend = (userId: string) => senders.some(({ id }) => id === userId)
+  if (!person || !canSend(person.userId)) return 'sender'
+  // Not `sendAs`, which is empty once that account is deleted.
+  if (draft?.from && !canSend(draft.from)) return 'send_as'
+}
+
+/** Turns a scheduled email into one that is being sent, to the address that the
+ * candidate has now. */
+async function sendScheduled(tx: Tx, email: Scheduled) {
+  const { id, organizationId, applicationId, sentBy, sendAs } = email
+  const { subject, body, scheduledFor, to, company } = email
+  await tx.delete(emailMessage).where(eq(emailMessage.id, id))
+  await queueEmail(
+    tx,
+    {
+      id,
+      organizationId,
+      applicationId,
+      sentBy,
+      sendAs,
+      toCandidate: true,
+      body,
+      scheduledFor,
+    },
+    {
+      to,
+      subject,
+      ...renderEmail({ body, footer: defaultFooter(company) }),
+      ...(await senderHeaders(
+        tx,
+        applicationId,
+        await findSender(tx, sendAs ?? sentBy),
+      )),
+    },
+  )
+}
+
+/** Stops scheduled emails, and gives back their places in the daily limit. */
+async function stopScheduled(
+  tx: Tx,
+  orgId: string,
+  condition: SQL,
+  values: Pick<typeof emailMessage.$inferInsert, 'status' | 'unsentReason'>,
+) {
+  const stopped = await tx
+    .update(emailMessage)
+    // The conversation shows it where that happened.
+    .set({ ...values, draft: null, createdAt: sql`now()` })
+    .where(and(eq(emailMessage.organizationId, orgId), isScheduled, condition))
+    .returning({ at: emailMessage.scheduledFor })
+  await uncountEmails(
+    tx,
+    orgId,
+    stopped.flatMap(({ at }) => at ?? []),
+  )
+}
+
+/** Cancels what waits for people who were rejected or withdrew. The caller has
+ * locked their applications. */
+export const cancelScheduledEmails = (
+  tx: Tx,
+  orgId: string,
+  applicationIds: string[],
+  unsentReason: 'rejected' | 'withdrawn',
+) =>
+  stopScheduled(
+    tx,
+    orgId,
+    inArray(emailMessage.applicationId, applicationIds),
+    {
+      status: 'canceled',
+      unsentReason,
+    },
+  )
+
+/** Sends a scheduled email whose time has come, or records why not. Does nothing
+ * for one that was moved, canceled, sent or deleted since. */
+export const sendDueEmail = (emailId: string) =>
+  getDb().transaction(async (tx) => {
+    const isDue = and(
+      eq(emailMessage.id, emailId),
+      isScheduled,
+      lte(emailMessage.scheduledFor, sql`now()`),
+    )
+    const found = await findScheduled(tx, isDue)
+    if (!found) return
+    const { organizationId: orgId, applicationId } = found
+    await lockForEmails(tx, orgId, [applicationId])
+    const email = await findScheduled(tx, isDue)
+    if (!email) return
+    const unsentReason =
+      (await whoCannotSend(tx, email)) ??
+      ((await getBilling(orgId, tx))?.readOnly ? 'read_only' : undefined)
+    if (unsentReason) {
+      await stopScheduled(tx, orgId, eq(emailMessage.id, emailId), {
+        status: 'not_sent',
+        unsentReason,
+      })
+    } else await sendScheduled(tx, email)
+  })
+
+/** Finds an email that waits for its time, for a change. Its sending and other
+ * changes then wait. Fails when it does not wait any more. */
+async function lockScheduled(
+  tx: Tx,
+  viewer: Viewer,
+  applicationId: string,
+  emailId: string,
+) {
+  await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
+  await lockForEmails(tx, viewer.orgId, [applicationId])
+  const email = await findScheduled(
+    tx,
+    and(
+      eq(emailMessage.id, emailId),
+      eq(emailMessage.applicationId, applicationId),
+    ),
+  )
+  if (!email?.scheduledFor) throw new Error('This email is not scheduled.')
+  if (email.status === 'canceled') {
+    throw new Error('This email was already canceled.')
+  }
+  if (email.status === 'not_sent') {
+    throw new Error('This email is no longer scheduled.')
+  }
+  if (email.status !== 'scheduled') {
+    throw new Error('This email has already been sent.')
+  }
+  return { ...email, scheduledFor: email.scheduledFor }
+}
+
+/** Replaces a scheduled email. Whoever saves is the one who sends it. */
+export const editScheduledEmail = (
+  viewer: Viewer,
+  applicationId: string,
+  emailId: string,
+  /** When the version was saved that the viewer started from. */
+  savedAt: Date,
+  text: { subject: string; body: string },
+  sendAt: Date,
+  sendAs = viewer.userId,
+) =>
+  getDb().transaction(async (tx) => {
+    const email = await lockScheduled(tx, viewer, applicationId, emailId)
+    if (email.savedAt.getTime() !== savedAt.getTime()) {
+      throw new Error(
+        'Someone else changed this email in the meantime. Close this and edit it again.',
+      )
+    }
+    await checkSender(tx, viewer, email.jobId, sendAs)
+    const isSameDay = limitDay(email.scheduledFor) === limitDay(sendAt)
+    if (!isSameDay) await uncountEmails(tx, viewer.orgId, [email.scheduledFor])
+    await tx.delete(emailMessage).where(eq(emailMessage.id, emailId))
+    await emailCandidates(tx, viewer.orgId, [applicationId], text, {
+      senderId: viewer.userId,
+      sendAs,
+      signed: true,
+      schedule: { at: sendAt, id: emailId },
+      dailyLimit: isSameDay ? 'does not count' : undefined,
+    })
+  })
+
+export const sendScheduledNow = (
+  viewer: Viewer,
+  applicationId: string,
+  emailId: string,
+) =>
+  getDb().transaction(async (tx) => {
+    const email = await lockScheduled(tx, viewer, applicationId, emailId)
+    const refused = await whoCannotSend(tx, email)
+    if (refused) {
+      const person = await findSender(
+        tx,
+        refused === 'sender' ? email.sentBy : email.sendAs,
+      )
+      throw new Error(
+        `${person?.name ?? 'This person'} can't send emails for this job any more. Edit the email to choose someone else.`,
+      )
+    }
+    if (limitDay(email.scheduledFor) !== limitDay()) {
+      await uncountEmails(tx, viewer.orgId, [email.scheduledFor])
+      await countEmails(tx, viewer.orgId, 1)
+    }
+    await sendScheduled(tx, email)
+  })
+
+export const cancelScheduledEmail = (
+  viewer: Viewer,
+  applicationId: string,
+  emailId: string,
+) =>
+  getDb().transaction(async (tx) => {
+    await lockScheduled(tx, viewer, applicationId, emailId)
+    await stopScheduled(tx, viewer.orgId, eq(emailMessage.id, emailId), {
+      status: 'canceled',
+    })
   })
 
 /** Emails teammates about one application. */

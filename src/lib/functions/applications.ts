@@ -17,7 +17,7 @@ import {
 import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import { emailSchema } from '#/lib/email-templates.ts'
+import { emailSchema, sendAtSchema } from '#/lib/email-templates.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
@@ -34,6 +34,7 @@ import * as reviews from '#/server/db/reviews.ts'
 import { getEnv } from '#/server/env.ts'
 
 const id = z.uuid()
+const DAY = 86_400_000
 
 export const getPipeline = createServerFn()
   .middleware([requireMember])
@@ -141,9 +142,21 @@ export const applicationQuery = (applicationId: string) =>
   queryOptions({
     queryKey: [...jobsKey, 'application', applicationId],
     queryFn: () => getApplication({ data: { id: applicationId } }),
-    // Shows when the worker has sent an email.
-    refetchInterval: ({ state }) =>
-      state.data?.emails.some((email) => email.status === 'queued') && 3000,
+    // Shows when the worker has sent an email, also a scheduled one.
+    refetchInterval: ({ state }) => {
+      const waits = (state.data?.emails ?? []).flatMap(
+        ({ status, scheduledFor }) =>
+          status === 'queued'
+            ? 0
+            : status === 'scheduled' && scheduledFor
+              ? scheduledFor.getTime() - Date.now()
+              : [],
+      )
+      // Browsers cannot count further than 24 days.
+      return (
+        waits.length > 0 && Math.min(Math.max(3000, Math.min(...waits)), DAY)
+      )
+    },
   })
 
 export const getCandidate = createServerFn()
@@ -264,9 +277,63 @@ export const updateCandidate = createServerFn({ method: 'POST' })
 
 export const sendCandidateEmail = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(emailSchema.extend({ applicationId: id, sendAs: id.optional() }))
-  .handler(({ data: { applicationId, sendAs, ...text }, context }) =>
-    emails.sendCandidateEmail(context.membership, applicationId, text, sendAs),
+  .validator(
+    emailSchema.extend({
+      applicationId: id,
+      sendAs: id.optional(),
+      sendAt: sendAtSchema.optional(),
+    }),
+  )
+  .handler(({ data: { applicationId, sendAs, sendAt, ...text }, context }) =>
+    emails.sendCandidateEmail(
+      context.membership,
+      applicationId,
+      text,
+      sendAs,
+      sendAt,
+    ),
+  )
+
+const scheduled = z.object({ applicationId: id, emailId: id })
+
+export const editScheduledEmail = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    emailSchema.extend({
+      ...scheduled.shape,
+      sendAs: id.optional(),
+      sendAt: sendAtSchema,
+      savedAt: z.date(),
+    }),
+  )
+  .handler(
+    ({
+      data: { applicationId, emailId, sendAs, sendAt, savedAt, ...text },
+      context,
+    }) =>
+      emails.editScheduledEmail(
+        context.membership,
+        applicationId,
+        emailId,
+        savedAt,
+        text,
+        sendAt,
+        sendAs,
+      ),
+  )
+
+export const sendScheduledNow = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(scheduled)
+  .handler(({ data: { applicationId, emailId }, context }) =>
+    emails.sendScheduledNow(context.membership, applicationId, emailId),
+  )
+
+export const cancelScheduledEmail = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(scheduled)
+  .handler(({ data: { applicationId, emailId }, context }) =>
+    emails.cancelScheduledEmail(context.membership, applicationId, emailId),
   )
 
 // More at once than anyone reads. The page marks the others after these.

@@ -10,7 +10,13 @@ import { Button } from '#/components/ui/button.tsx'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { splitQuote } from '#/lib/quoted-text.ts'
 
-type Sent = 'applicationId' | 'sender' | 'sendAs'
+type Sent =
+  | 'applicationId'
+  | 'sender'
+  | 'sendAs'
+  | 'scheduledFor'
+  | 'draft'
+  | 'unsentReason'
 /** One under "Needs review" was not sent by anyone on the team. */
 type Email = Omit<ApplicationDetails['emails'][number], Sent> &
   Partial<Pick<ApplicationDetails['emails'][number], Sent>>
@@ -22,23 +28,58 @@ const emailStatuses = {
   queued: 'Sending',
   failed: 'Not delivered',
   replaced: 'Replaced by a newer email',
+  scheduled: 'Scheduled',
+  canceled: 'Canceled',
+  not_sent: 'Not sent',
+}
+
+/** Why HirePug stopped a scheduled email, if it did. */
+function whyNotSent({ unsentReason, sender, sendAs }: Email) {
+  switch (unsentReason) {
+    case 'rejected':
+      return 'because the candidate was rejected'
+    case 'withdrawn':
+      return 'because the application was withdrawn'
+    case 'sender':
+    case 'send_as':
+      return `${personName((unsentReason === 'sender' ? sender : sendAs) ?? null)} can't send emails for this job any more.`
+    case 'read_only':
+      return 'This account was read-only.'
+  }
 }
 
 /** What happened to a sent email, unless it simply arrived. */
 export function EmailStatus({ email }: { email: Email }) {
   if (email.direction === 'in' || email.status === 'sent') return null
+  const why = whyNotSent(email)
   return (
-    <Badge
-      variant={email.status === 'failed' ? 'destructive' : 'outline'}
-      className="align-middle"
-    >
-      {emailStatuses[email.status]}
-    </Badge>
+    <>
+      <Badge
+        variant={
+          email.status === 'failed' || email.status === 'not_sent'
+            ? 'destructive'
+            : 'outline'
+        }
+        className="align-middle"
+      >
+        {emailStatuses[email.status]}
+      </Badge>
+      {why && (
+        <>
+          {' '}
+          <span className="min-w-0 wrap-anywhere">{why}</span>
+        </>
+      )}
+    </>
   )
 }
 
+/** When an email was sent or received, or is to go. */
+export const timeOf = ({ status, scheduledFor, createdAt }: Email) =>
+  (status === 'scheduled' && scheduledFor) || createdAt
+
 /** Changes the page without moving an element that someone is looking at. */
-function keepInPlace(element: HTMLElement, change: () => void) {
+export function keepInPlace(element: HTMLElement, change: () => void) {
   const { top } = element.getBoundingClientRect()
   flushSync(change)
   const restore = () =>
@@ -53,10 +94,13 @@ function keepInPlace(element: HTMLElement, change: () => void) {
 export function Conversation({
   emails,
   candidateEmail,
+  scheduledButtons,
 }: {
-  /** The newest first. */
+  /** The newest first, and before them those that are scheduled. */
   emails: Email[]
   candidateEmail: string
+  /** What can be done with an email that is scheduled. */
+  scheduledButtons?: (emailId: string) => ReactNode
 }) {
   const ordered = [...emails].reverse()
   // "New" stays until the person leaves the page, also once they are read.
@@ -65,8 +109,11 @@ export function Conversation({
   if (unread.some((id) => !fresh.includes(id))) {
     setFresh([...new Set([...fresh, ...unread])])
   }
-  // Later emails come below these, and hide none of them.
-  const [first] = useState(ordered.at(-SHOWN)?.id)
+  // Later emails come below these, and hide none of them. Those that are
+  // scheduled are always shown.
+  const [first] = useState(
+    ordered.filter(({ status }) => status !== 'scheduled').at(-SHOWN)?.id,
+  )
   const [all, setAll] = useState(false)
   const latest = Math.max(
     0,
@@ -104,7 +151,9 @@ export function Conversation({
             email={email}
             isNew={fresh.includes(email.id)}
             candidateEmail={candidateEmail}
-          />
+          >
+            {email.status === 'scheduled' && scheduledButtons?.(email.id)}
+          </Message>
         ))}
       </ol>
       {emails.some((email) => email.direction === 'in') && <AddressNote />}
@@ -200,7 +249,7 @@ export function Message({
       <EmailText body={email.body} received={received} />
       {email.attachments.length > 0 && <Files files={email.attachments} />}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-        <LocalTime at={email.createdAt} />
+        <LocalTime at={timeOf(email)} />
         <EmailStatus email={email} />
       </p>
       {children}

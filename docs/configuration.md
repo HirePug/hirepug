@@ -37,7 +37,7 @@ HirePug is configured with environment variables. The app checks them when it st
 
 The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
 
-If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run: no email is sent, and jobs stay open after their closing date. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
+If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run: no email is sent, scheduled emails wait until a worker runs again, and jobs stay open after their closing date. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
 
 ## Careers pages on their own hostname
 
@@ -131,6 +131,7 @@ This setting also makes people agree to HirePug Cloud's Terms of Service when th
 With billing on, a company can send a limited number of emails to candidates per day: `EMAIL_DAILY_CAP_TRIAL` during the trial, `EMAIL_DAILY_CAP_PAID` on Starter, Growth and Scale, and any number on Unlimited. The whole company shares the limit. A day starts at 00:00 UTC, and a new plan counts at once.
 
 - What counts: emails that someone writes to a candidate, rejection emails (one per person), and interview invitations, changes and cancellations. An email counts when it is queued, and keeps counting when it fails, is replaced by a newer one, or its candidate is deleted.
+- An email that is scheduled for later counts on the day on which it is to go, from the moment it is scheduled. When it is canceled or moved to another day, or HirePug does not send it, it no longer counts on that day.
 - What does not count: the emails that visitors cause, which have the limit below, tests of a template, and emails to the team or about an account.
 - Above the limit, HirePug refuses the email and saves nothing. Only the cancellation of an interview is always sent.
 

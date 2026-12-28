@@ -12,13 +12,22 @@ import { logError } from '#/server/log-error.ts'
 import { getBoss } from '#/server/runtime.ts'
 
 const QUEUE = 'email'
+/** Has only the id of an email that waits for its time. */
+export const SCHEDULED_QUEUE = 'scheduled-email'
+const YEAR = 365 * 24 * 60 * 60
 
 export async function createEmailQueue(boss: PgBoss): Promise<void> {
-  await boss.createQueue(QUEUE, {
+  const retries = {
     retryLimit: 5,
     // Waits 30 seconds, then doubles: about 15 minutes in total.
     retryDelay: 30,
     retryBackoff: true,
+  }
+  await boss.createQueue(QUEUE, retries)
+  await boss.createQueue(SCHEDULED_QUEUE, {
+    ...retries,
+    // Counted from its time, or a longer stop of the worker would lose it.
+    retentionSeconds: YEAR,
   })
 }
 
@@ -105,7 +114,8 @@ export async function forgetEmails(
   records: SQL | undefined,
 ): Promise<void> {
   await tx.execute(sql`
-    delete from pgboss.job where name = ${QUEUE} and data->>'recordId' in (
+    delete from pgboss.job
+    where name in (${QUEUE}, ${SCHEDULED_QUEUE}) and data->>'recordId' in (
       select ${emailMessage.id}::text from ${emailMessage} where ${records}
     )`)
 }
@@ -138,6 +148,8 @@ export async function forgetInvitations(tx: Tx, orgId: string): Promise<void> {
       and data->>'text' like '%/invite/' || ${invitation.id} || '%'`)
 }
 
+type EmailRecord = typeof emailMessage.$inferInsert
+
 /**
  * Records and queues an email. Both are part of the transaction, so nothing is
  * sent if it fails.
@@ -145,7 +157,8 @@ export async function forgetInvitations(tx: Tx, orgId: string): Promise<void> {
 export async function queueEmail(
   tx: Tx,
   record: Pick<
-    typeof emailMessage.$inferInsert,
+    EmailRecord,
+    | 'id'
     | 'organizationId'
     | 'applicationId'
     | 'interviewId'
@@ -154,6 +167,7 @@ export async function queueEmail(
     | 'sendAs'
     | 'toCandidate'
     | 'body'
+    | 'scheduledFor'
   >,
   message: EmailMessage,
 ): Promise<void> {
@@ -164,4 +178,22 @@ export async function queueEmail(
     .returning({ id: emailMessage.id })
   const data: EmailMessage = { ...message, recordId: row!.id }
   await getBoss().send(QUEUE, data, { db: fromDrizzle(tx, sql) })
+}
+
+/** Records an email that waits for its time. An earlier job for the same email
+ * then finds that it is not due, or already gone. */
+export async function scheduleEmail(
+  tx: Tx,
+  record: EmailRecord,
+  at: Date,
+): Promise<void> {
+  const [row] = await tx
+    .insert(emailMessage)
+    .values({ ...record, status: 'scheduled', scheduledFor: at })
+    .returning({ id: emailMessage.id })
+  await getBoss().send(
+    SCHEDULED_QUEUE,
+    { recordId: row!.id },
+    { startAfter: at, db: fromDrizzle(tx, sql) },
+  )
 }

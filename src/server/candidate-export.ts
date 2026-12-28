@@ -61,8 +61,18 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     const resumeFile =
       resume && (await addFile('resumes', resume.id, resume.name))
     const emails = []
-    for (const { applicationId: _, ...message } of found.emails)
-      emails.push(await exportEmail(message))
+    for (const {
+      applicationId: _,
+      draft: __,
+      scheduledFor,
+      unsentReason,
+      ...message
+    } of found.emails)
+      emails.push({
+        ...(await exportEmail(message)),
+        scheduledFor: scheduledFor ?? undefined,
+        unsentReason: unsentReason ?? undefined,
+      })
     const reviews = (await findReviews(viewer, id)).filter(
       ({ status }) => status === 'submitted',
     )
