@@ -585,6 +585,17 @@ for (const [host, baseURL, server, company, path] of [
         if (answer === 'Leave') await expect(visitor).toHaveURL(list)
       }
       expect(reloads).toEqual([])
+
+      // Pressed again after scrolling up: the address already has #apply.
+      const scrolled = () => visitor.evaluate(() => scrollY)
+      await visitor.goto(`${address}#apply`)
+      await expect(
+        visitor.getByRole('button', { name: 'Send application' }),
+      ).toBeEnabled()
+      await expect.poll(scrolled).toBeGreaterThan(0)
+      await visitor.evaluate(() => scrollTo(0, 0))
+      await visitor.getByRole('link', { name: 'Apply for this job' }).click()
+      await expect.poll(scrolled).toBeGreaterThan(0)
     })
   })
 }

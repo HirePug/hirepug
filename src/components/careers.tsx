@@ -303,6 +303,8 @@ export function JobPage({
           hash="apply"
           activeOptions={{ includeHash: true }}
           preload={false}
+          // Otherwise a second press stays where the visitor has scrolled to.
+          resetScroll={false}
           // The next Tab goes on from there, as after a plain link.
           onClick={() => formTitle.current?.focus({ preventScroll: true })}
         >
