@@ -146,6 +146,8 @@ test('a job fails in the widget, and without a connection', async ({
         'HirePug could not be reached. Check your connection and try again.',
       ),
     ).toBeVisible()
+    // No box of an image that could not be loaded.
+    await expect(page.locator('main img')).toBeHidden()
     await page.context().setOffline(false)
     await page.getByRole('link', { name: 'Try again' }).click()
     await expect(page.getByRole('heading', { name: 'Juggler' })).toBeVisible()

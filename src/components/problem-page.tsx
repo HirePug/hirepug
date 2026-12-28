@@ -15,7 +15,13 @@ export function ProblemPage({
   return (
     <main className="flex min-h-svh flex-col items-center justify-center bg-sky px-3 py-10 text-foreground">
       <div className="grid w-full max-w-[440px] justify-items-center gap-4 rounded-[20px] bg-card p-6 text-center sm:p-10">
-        <img src="/pug.svg" alt="" className="h-[60px] w-[84px]" />
+        <img
+          src="/pug.svg"
+          alt=""
+          className="h-[60px] w-[84px]"
+          // Without a connection there is no pug, and no box of a broken image.
+          onError={(event) => (event.currentTarget.hidden = true)}
+        />
         <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] text-balance">
           {title}
         </h1>
