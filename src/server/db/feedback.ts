@@ -13,6 +13,7 @@ import {
   emailCandidates,
   emailTeam,
 } from '#/server/db/emails.ts'
+import { holdApplication } from '#/server/db/inbound.ts'
 import {
   checkApplication,
   hasRight,
@@ -321,13 +322,9 @@ export function saveInterview(
       'workWithCandidates',
     )
     // In the same order as `emailCandidates`. A deletion now waits, or was first.
-    const [kept] = await tx
-      .select({ id: application.id })
-      .from(organization)
-      .innerJoin(application, eq(application.organizationId, organization.id))
-      .where(eq(application.id, applicationId))
-      .for('key share', { of: [organization, application] })
-    if (!kept) throw new Error('This application does not exist.')
+    if (!(await holdApplication(tx, eq(application.id, applicationId)))) {
+      throw new Error('This application does not exist.')
+    }
     const team = (await listJobTeam(viewer.orgId, jobId, tx)).filter(({ id }) =>
       interviewerIds.includes(id),
     )
