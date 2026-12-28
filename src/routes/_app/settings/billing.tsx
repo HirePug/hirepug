@@ -149,6 +149,8 @@ function Billing() {
   // "Your plan" gets higher or lower when a plan appears. The browser can keep
   // the settings menu in place instead of the cards beside it.
   const cards = useRef<HTMLUListElement>(null)
+  // Renders this page together with the bar at the top, which moves the cards too.
+  useQuery({ ...viewerQuery, enabled: false })
   const topBefore = cards.current?.getBoundingClientRect().top
   useLayoutEffect(() => {
     if (!cards.current || topBefore === undefined) return
