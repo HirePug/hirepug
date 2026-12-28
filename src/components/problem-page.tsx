@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Button } from '#/components/ui/button.tsx'
 
 // Kept apart from auth-page.tsx: the root route shows these on every page,
 // public ones included, and should not load the sign-in client with them.
@@ -24,6 +25,46 @@ export function ProblemPage({
   )
 }
 
+export const failedTitle = 'This page could not be loaded'
+
+/** Nothing of the error itself: candidates see this too. */
+export const failedText = (error: unknown) =>
+  isUnreachable(error) ? errorMessage(error) : 'Please try again in a moment.'
+
+/** Loads the same address again. A link, so that it also works before the page's
+ * scripts have run. */
+export function TryAgain() {
+  return (
+    <Button asChild variant="outline">
+      <a href="">Try again</a>
+    </Button>
+  )
+}
+
+/** For a page without a dashboard that fails. The server only shows it for a
+ * route that names it itself: it does not look at the routes above. */
+export function FailedPage({ error }: { error: unknown }) {
+  return (
+    <ProblemPage title={failedTitle}>
+      <p className="mb-2 leading-normal text-muted-foreground">
+        {failedText(error)}
+      </p>
+      <TryAgain />
+    </ProblemPage>
+  )
+}
+
+/** The same in the widget, which stands in a company's own website. */
+export function FailedCard({ error }: { error: unknown }) {
+  return (
+    <div className="grid justify-items-start gap-1 rounded-2xl border border-border bg-card px-5 py-5">
+      <h1 className="font-semibold">{failedTitle}</h1>
+      <p className="mb-3 text-muted-foreground">{failedText(error)}</p>
+      <TryAgain />
+    </div>
+  )
+}
+
 /** What browsers say when a request does not reach the server: Chrome and Edge,
  * Safari, and Firefox. */
 const networkErrors = [
@@ -32,8 +73,11 @@ const networkErrors = [
   'NetworkError when attempting to fetch resource.',
 ]
 
+const isUnreachable = (error: unknown) =>
+  error instanceof TypeError && networkErrors.includes(error.message)
+
 export function errorMessage(error: unknown): string {
-  if (error instanceof TypeError && networkErrors.includes(error.message)) {
+  if (isUnreachable(error)) {
     return 'HirePug could not be reached. Check your connection and try again.'
   }
   // What TanStack says about an answer it cannot read, such as an empty one.

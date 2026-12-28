@@ -2,6 +2,7 @@ import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
+  AuthFailed,
   AuthNote,
   AuthPage,
   ButtonError,
@@ -39,6 +40,7 @@ export const Route = createFileRoute('/_auth/sign-in')({
   loader: () => getAuthConfig(),
   head: () => ({ meta: [{ title: 'Sign in · HirePug' }] }),
   component: SignIn,
+  errorComponent: AuthFailed,
 })
 
 const errorTexts = new Map([

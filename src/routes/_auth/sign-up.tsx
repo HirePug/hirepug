@@ -2,6 +2,7 @@ import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
+  AuthFailed,
   AuthNote,
   AuthPage,
   GoogleButton,
@@ -44,6 +45,7 @@ export const Route = createFileRoute('/_auth/sign-up')({
   },
   head: () => ({ meta: [{ title: 'Create an account · HirePug' }] }),
   component: SignUp,
+  errorComponent: AuthFailed,
 })
 
 function SignUp() {

@@ -6,6 +6,11 @@ import {
   errorMessage,
   unwrap,
 } from '#/components/form.tsx'
+import {
+  TryAgain,
+  failedText,
+  failedTitle,
+} from '#/components/problem-page.tsx'
 import type { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 
@@ -43,6 +48,15 @@ export function AuthPage({
       </div>
       {children}
     </div>
+  )
+}
+
+/** For a step that fails on the server. The logo above has the pug already. */
+export function AuthFailed({ error }: { error: unknown }) {
+  return (
+    <AuthPage title={failedTitle} description={failedText(error)}>
+      <TryAgain />
+    </AuthPage>
   )
 }
 

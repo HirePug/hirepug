@@ -1,6 +1,7 @@
 import { Outlet, createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import { brandStyle } from '#/components/careers.tsx'
+import { FailedCard } from '#/components/problem-page.tsx'
 import { embedSearch, onlyOnEnter, tellWebsite } from '#/lib/careers.ts'
 import { getCareersPage } from '#/lib/functions/careers.ts'
 
@@ -15,7 +16,17 @@ export const Route = createFileRoute('/embed/$orgSlug')({
   // Search engines should list the hosted pages instead.
   head: () => ({ meta: [{ name: 'robots', content: 'noindex' }] }),
   component: Widget,
+  errorComponent: FailedWidget,
 })
+
+function FailedWidget({ error }: { error: unknown }) {
+  const { theme } = Route.useSearch()
+  return (
+    <main data-embed className={`p-1 text-foreground ${theme ?? ''}`}>
+      <FailedCard error={error} />
+    </main>
+  )
+}
 
 function Widget() {
   const organization = Route.useLoaderData()

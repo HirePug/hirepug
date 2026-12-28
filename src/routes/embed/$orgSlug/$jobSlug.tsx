@@ -1,6 +1,7 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { BackIcon } from '#/components/icons.tsx'
 import { JobPage, PoweredBy, ThankYou } from '#/components/careers.tsx'
+import { FailedCard } from '#/components/problem-page.tsx'
 import { appliedSearch, onlyOnEnter } from '#/lib/careers.ts'
 import { getEmbeddedJob } from '#/lib/functions/careers.ts'
 
@@ -20,6 +21,7 @@ export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
         }
       : {},
   component: EmbeddedJob,
+  errorComponent: FailedCard,
   notFoundComponent: () => (
     <div className="grid justify-items-start gap-1 rounded-2xl border border-border px-5 py-5">
       <p className="font-semibold">This job is no longer open</p>

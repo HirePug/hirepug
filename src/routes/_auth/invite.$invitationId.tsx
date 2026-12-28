@@ -1,6 +1,7 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
+  AuthFailed,
   AuthPage,
   ButtonError,
   SignOutButton,
@@ -29,6 +30,7 @@ export const Route = createFileRoute('/_auth/invite/$invitationId')({
     ],
   }),
   component: Invite,
+  errorComponent: AuthFailed,
 })
 
 function Invite() {

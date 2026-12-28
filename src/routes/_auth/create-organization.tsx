@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
+  AuthFailed,
   AuthPage,
   SignOutButton,
   SubmitWithError,
@@ -21,6 +22,7 @@ export const Route = createFileRoute('/_auth/create-organization')({
   loader: () => getAuthConfig(),
   head: () => ({ meta: [{ title: 'Set up your company · HirePug' }] }),
   component: CreateOrganization,
+  errorComponent: AuthFailed,
 })
 
 function CreateOrganization() {

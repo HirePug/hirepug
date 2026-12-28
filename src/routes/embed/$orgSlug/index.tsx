@@ -1,5 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { JobList, PoweredBy } from '#/components/careers.tsx'
+import { FailedCard } from '#/components/problem-page.tsx'
 import { getCareersPage } from '#/lib/functions/careers.ts'
 
 export const Route = createFileRoute('/embed/$orgSlug/')({
@@ -16,6 +17,7 @@ export const Route = createFileRoute('/embed/$orgSlug/')({
         }
       : {},
   component: EmbeddedList,
+  errorComponent: FailedCard,
 })
 
 function EmbeddedList() {
