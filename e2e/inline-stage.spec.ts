@@ -35,6 +35,11 @@ async function choose(page: Page, name: string, stage: string) {
   await expect(page.getByRole('menu')).toHaveCount(0)
 }
 
+/** Waits until a change is saved, because leaving the page before that stops
+ * it. Only once the new stage is shown: until then the menu can still be enabled. */
+const expectSaved = (page: Page, name: string) =>
+  expect(menu(page, name)).toBeEnabled()
+
 /** The id of the job in a board's address. */
 const jobOf = (board: string) => board.split('/')[3]!
 
@@ -80,6 +85,7 @@ test('moves and undoes in both tables', async ({ page }) => {
     await expect(undo(page)).toHaveCount(0)
     await expect(menu(page, 'Ben Two')).toHaveText('Applied')
     await expect(menu(page, 'Ben Two')).toBeFocused()
+    await expectSaved(page, 'Ben Two')
     await page.reload()
     await expect(menu(page, 'Ben Two')).toHaveText('Applied')
     await expect(row(page, 'Ben Two')).not.toContainText('Hired')
@@ -169,6 +175,7 @@ test('keeps the note when the row leaves a filtered or long table', async ({
     await expect(menu(page, 'Zoe Offer')).toHaveText('Offer')
     await expect(menu(page, 'Zoe Offer')).toBeFocused()
     await expect(undo(page)).toHaveCount(0)
+    await expectSaved(page, 'Zoe Offer')
   }
 
   // The page stays where it is when a row leaves a long list.
@@ -186,6 +193,7 @@ test('keeps the note when the row leaves a filtered or long table', async ({
     expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
     await undo(page).click()
     await expect(menu(page, 'Person 24')).toHaveText('Applied')
+    await expectSaved(page, 'Person 24')
   }
 
   await page.goto(`${board}?view=table`)
@@ -247,6 +255,7 @@ test('keeps the note when the row leaves a filtered or long table', async ({
     await undo(page).click()
     await expect(undo(page)).toHaveCount(0)
     await expect(menu(page, 'Person 25')).toHaveText('Applied')
+    await expectSaved(page, 'Person 25')
   }
 
   // The focus follows a row to its new place.
@@ -985,6 +994,7 @@ test('fits a phone, and has no accessibility problems axe can find', async ({
       await undo(page).click()
       await expect(menu(page, 'Ben Two')).toHaveText('Applied')
       await expect(undo(page)).toHaveCount(0)
+      await expectSaved(page, 'Ben Two')
     }
   }
 })
@@ -1071,6 +1081,7 @@ test.describe('on a phone', () => {
       expect(new URL(page.url()).pathname).toBe(table.split('?')[0])
       await undo(page).tap()
       await expect(menu(page, 'Ann One')).toHaveText('Applied')
+      await expectSaved(page, 'Ann One')
     }
   })
 })
