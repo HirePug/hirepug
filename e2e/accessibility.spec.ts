@@ -170,6 +170,23 @@ test('the main pages have no accessibility problems axe can find', async ({
     ).toBeVisible()
     found.push(...(await problems(page, path)))
   }
+  await queryDatabase(
+    'open',
+    `insert into email_message
+       (organization_id, candidate_id, direction, "to", subject, body,
+        from_name, from_address)
+     select organization_id, candidate_id, 'in', '', 'Hello', 'Hi', 'Ada',
+       'ada@example.com'
+     from application where id = $1`,
+    [applicationId],
+  )
+  await page.goto('/dashboard/candidates/needs-review')
+  await page.getByRole('button', { name: 'Attach' }).click()
+  await expect(page.getByRole('radio')).toBeChecked()
+  found.push(...(await problems(page, 'attaching an email')))
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  found.push(...(await problems(page, 'emails to review')))
 
   await page.goto(new URL(jobPage).pathname.replace(/[a-z]+$/, 'stages'))
   const stages = page.getByRole('heading', { name: 'Pipeline stages' })

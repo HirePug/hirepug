@@ -698,6 +698,7 @@ test.describe('with billing on', () => {
       ['Plan Two'],
     )
     await button(page, 'Choose Scale').click()
+    await button(page, 'Change plan').click()
     await expectRefusal(page)
     await button(page, 'Manage subscription').click()
     await expect(page.getByText(message)).toHaveCount(2)

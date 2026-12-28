@@ -1,4 +1,5 @@
 import { useRouter } from '@tanstack/react-router'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Field,
   FormError,
@@ -8,6 +9,16 @@ import {
   useForm,
 } from '#/components/form.tsx'
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '#/components/ui/alert-dialog.tsx'
+import {
   TRAP_FIELD,
   answersSchema,
   applicationSchema,
@@ -15,6 +26,7 @@ import {
 } from '#/lib/application.ts'
 import type { FormSettings, Question } from '#/lib/application.ts'
 import { addSolution } from '#/lib/captcha.ts'
+import { tellWebsite } from '#/lib/careers.ts'
 import { submitApplication } from '#/lib/functions/careers.ts'
 import type { JobStatus } from '#/lib/jobs.ts'
 
@@ -35,6 +47,31 @@ export function SpamTrap() {
   )
 }
 
+/** The height that the question before leaving needs, with some room. */
+const QUESTION_HEIGHT = 280
+
+/**
+ * Where the middle of the question goes in the widget, whose frame can be much
+ * taller than the window. When too little of the frame is in view, the website
+ * scrolls to a place right beside that part.
+ */
+async function findMiddle() {
+  const seen = await new Promise<DOMRectReadOnly | undefined>((resolve) => {
+    const observer = new IntersectionObserver(([entry]) => {
+      observer.disconnect()
+      resolve(entry?.intersectionRect)
+    })
+    observer.observe(document.documentElement)
+    // Browsers do not observe a frame that is out of view.
+    setTimeout(resolve, 200)
+  })
+  const { top, bottom, height } = seen ?? new DOMRect()
+  if (height >= QUESTION_HEIGHT) return top + height / 2
+  const start = top > 0 ? Math.max(0, top - QUESTION_HEIGHT) : bottom + 1
+  tellWebsite({ show: start })
+  return start + QUESTION_HEIGHT / 2
+}
+
 export function ApplicationForm({
   job,
   questions,
@@ -53,20 +90,139 @@ export function ApplicationForm({
   onApplied: () => Promise<void>
 }) {
   const router = useRouter()
+  /** The last question before leaving. It stays while the dialog fades out. */
+  const [question, setQuestion] = useState<{
+    leave: () => void
+    /** In pixels, only in the widget. */
+    middle?: number
+  }>()
+  const [asking, setAsking] = useState(false)
+  /** Ends when the browser has gone back or forward. */
+  const travel = useRef<Promise<unknown>>(undefined)
+  const buttonRow = useRef<HTMLDivElement>(null)
+  const errorLine = useRef<HTMLParagraphElement>(null)
+  /** What had the focus when the form was sent. */
+  const pressed = useRef<Element>(null)
+  /** What had the focus when the question came. Undefined when nobody was asked
+   * since the form was sent, or when they chose to leave. */
+  const askedFrom = useRef<Element | null>(undefined)
   const { form, errors, formError, pending } = useForm(
     applicationSchema(job).and(answersSchema(questions)),
     async (_, raw) => {
       const { pathname } = router.latestLocation
+      setAsking(false)
+      askedFrom.current = undefined
       raw.set('jobId', job.id)
       raw.set('openedAt', String(openedAt))
       raw.set('source', source)
       if (captcha) await addSolution(raw)
       await submitApplication({ data: raw })
+      await travel.current
       // Not when the visitor has gone on to another page.
-      if (router.latestLocation.pathname === pathname) await onApplied()
+      if (router.latestLocation.pathname !== pathname) return
+      setAsking(false)
+      await onApplied()
     },
   )
-  const open = job.status === 'open'
+  const open = pending && asking
+
+  useEffect(() => {
+    if (!pending) return
+    const { history } = router
+    const { pathname } = history.location
+    const startTravel = () => {
+      travel.current = new Promise((resolve) =>
+        window.addEventListener('popstate', resolve, { once: true }),
+      )
+    }
+    const ask = async (leave: () => void) => {
+      askedFrom.current = document.activeElement
+      const middle = source === 'embed' ? await findMiddle() : undefined
+      setQuestion({ leave, middle })
+      setAsking(true)
+    }
+    // Not useBlocker: it keeps the other page's address while the question is
+    // open, and does not tell how far back that page is.
+    return history.block({
+      enableBeforeUnload: true,
+      blockerFn: ({ currentLocation, nextLocation, action }) => {
+        if (
+          currentLocation.pathname !== pathname ||
+          nextLocation.pathname === pathname
+        )
+          return false
+        if (action === 'PUSH') {
+          const { href, state } = nextLocation
+          void ask(() => history.push(href, state, { ignoreBlocker: true }))
+          return true
+        }
+        const steps =
+          nextLocation.state.__TSR_index - currentLocation.state.__TSR_index
+        // The router now goes back to this page's address by itself.
+        startTravel()
+        void ask(() => {
+          startTravel()
+          history.go(steps, { ignoreBlocker: true })
+        })
+        return true
+      },
+    })
+  }, [pending, router, source])
+
+  /** To the button's row if the place is locked, gone or nowhere. Not when the
+   * visitor has moved the focus by now, also to the website around the widget. */
+  function giveFocus(place: Element | null | undefined) {
+    const row = buttonRow.current
+    const now = document.activeElement
+    if (
+      !row ||
+      !(now?.contains(row) || now === askedFrom.current) ||
+      (window.parent !== window && !document.hasFocus())
+    )
+      return
+    const target =
+      place instanceof HTMLElement &&
+      place.isConnected &&
+      !place.matches('body, :disabled')
+        ? place
+        : row
+    if (target === row) row.tabIndex = -1
+    target.focus({ preventScroll: true })
+  }
+
+  /** For someone who was asked and stayed: the link that they followed can be far
+   * from the error. */
+  function showError() {
+    if (askedFrom.current === undefined || !formError) return
+    if (window.parent === window)
+      buttonRow.current?.scrollIntoView({ block: 'nearest' })
+    // The error last: it is above the button, and has to be in view.
+    else
+      for (const { current } of [buttonRow, errorLine])
+        if (current) tellWebsite({ show: current.getBoundingClientRect().top })
+  }
+
+  // The browser takes the focus away from a locked field, but only after this.
+  // SubmitButton does the same for itself.
+  useLayoutEffect(() => {
+    if (pending) {
+      pressed.current = document.activeElement
+      return
+    }
+    // While the question is open, `closed` does this.
+    const stayed = askedFrom.current !== undefined && !asking
+    if (stayed || pressed.current?.matches('input, select, textarea'))
+      giveFocus(pressed.current)
+    if (stayed) showError()
+  }, [pending])
+
+  function closed(event: Event) {
+    event.preventDefault()
+    giveFocus(pending ? askedFrom.current : pressed.current)
+    if (!pending) showError()
+  }
+
+  const canApply = job.status === 'open'
 
   /** The props that depend on whether a field has to be filled in. */
   const field = (name: string, label: string, required: boolean) => ({
@@ -77,131 +233,170 @@ export function ApplicationForm({
   })
 
   return (
-    <form {...form} className="grid gap-5">
-      <Field
-        {...field('fullName', 'Full name', true)}
-        autoComplete="name"
-        maxLength={120}
-      />
-      <Field
-        {...field('email', 'Email', true)}
-        type="email"
-        autoComplete="email"
-      />
-      {job.phoneField !== 'hidden' && (
+    <form {...form}>
+      <fieldset
+        disabled={pending}
+        className="grid min-w-0 gap-5 [&_select]:disabled:opacity-50"
+      >
         <Field
-          {...field('phone', 'Phone', job.phoneField === 'required')}
-          type="tel"
-          autoComplete="tel"
+          {...field('fullName', 'Full name', true)}
+          autoComplete="name"
+          maxLength={120}
         />
-      )}
-      {job.linkedinField !== 'hidden' && (
         <Field
-          {...field(
-            'linkedinUrl',
-            'LinkedIn URL',
-            job.linkedinField === 'required',
-          )}
-          inputMode="url"
-          autoCapitalize="none"
-          placeholder="linkedin.com/in/your-name"
+          {...field('email', 'Email', true)}
+          type="email"
+          autoComplete="email"
         />
-      )}
-      {job.resumeField !== 'hidden' && (
-        <Field
-          {...field('resume', 'Resume', job.resumeField === 'required')}
-          type="file"
-          accept={acceptedFiles}
-          className="py-[7px]"
-          hint="PDF, DOC or DOCX, up to 10 MB."
-        />
-      )}
-      {job.coverLetterField !== 'hidden' && (
-        <TextareaField
-          {...field(
-            'coverLetter',
-            'Cover letter',
-            job.coverLetterField === 'required',
-          )}
-          className="min-h-32"
-        />
-      )}
-      {questions.map(({ id, label, type, options, required }) => {
-        const props = field(id, label, required)
-        if (type === 'long_text')
-          return <TextareaField key={id} {...props} className="min-h-24" />
-        if (type === 'short_text') return <Field key={id} {...props} />
-        if (type === 'url') {
-          return (
-            <Field key={id} {...props} inputMode="url" autoCapitalize="none" />
-          )
-        }
-        return (
-          <NativeSelectField key={id} {...props} defaultValue="">
-            <option value="">Choose…</option>
-            {(type === 'yes_no' ? ['Yes', 'No'] : options).map((option) => (
-              // Without a value, the browser would merge double spaces.
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </NativeSelectField>
-        )
-      })}
-
-      <SpamTrap />
-
-      <div className="grid gap-2">
-        <label className="flex items-start gap-3 text-[15px] leading-[1.45]">
-          <input
-            type="checkbox"
-            name="consent"
-            required
-            aria-invalid={errors.consent ? true : undefined}
-            aria-describedby={errors.consent ? 'consent-message' : undefined}
-            className="mt-px size-5 shrink-0 accent-primary"
+        {job.phoneField !== 'hidden' && (
+          <Field
+            {...field('phone', 'Phone', job.phoneField === 'required')}
+            type="tel"
+            autoComplete="tel"
           />
-          <span>
-            I agree that {organization.name} stores and uses the details in this
-            form to handle my application.
-            {organization.privacyPolicyUrl && (
-              <>
-                {' '}
-                Read the{' '}
-                <a
-                  href={organization.privacyPolicyUrl}
-                  target="_blank"
-                  rel="noopener"
-                  className="font-semibold underline underline-offset-2"
-                >
-                  privacy policy
-                </a>
-                .
-              </>
+        )}
+        {job.linkedinField !== 'hidden' && (
+          <Field
+            {...field(
+              'linkedinUrl',
+              'LinkedIn URL',
+              job.linkedinField === 'required',
             )}
-          </span>
-        </label>
-        {errors.consent && (
-          <p
-            id="consent-message"
-            className="text-[15px] leading-[1.45] font-semibold text-destructive"
-          >
-            {errors.consent}
-          </p>
+            inputMode="url"
+            autoCapitalize="none"
+            placeholder="linkedin.com/in/your-name"
+          />
         )}
-      </div>
+        {job.resumeField !== 'hidden' && (
+          <Field
+            {...field('resume', 'Resume', job.resumeField === 'required')}
+            type="file"
+            accept={acceptedFiles}
+            className="py-[7px]"
+            hint="PDF, DOC or DOCX, up to 10 MB."
+          />
+        )}
+        {job.coverLetterField !== 'hidden' && (
+          <TextareaField
+            {...field(
+              'coverLetter',
+              'Cover letter',
+              job.coverLetterField === 'required',
+            )}
+            className="min-h-32"
+          />
+        )}
+        {questions.map(({ id, label, type, options, required }) => {
+          const props = field(id, label, required)
+          if (type === 'long_text')
+            return <TextareaField key={id} {...props} className="min-h-24" />
+          if (type === 'short_text') return <Field key={id} {...props} />
+          if (type === 'url') {
+            return (
+              <Field
+                key={id}
+                {...props}
+                inputMode="url"
+                autoCapitalize="none"
+              />
+            )
+          }
+          return (
+            <NativeSelectField key={id} {...props} defaultValue="">
+              <option value="">Choose…</option>
+              {(type === 'yes_no' ? ['Yes', 'No'] : options).map((option) => (
+                // Without a value, the browser would merge double spaces.
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </NativeSelectField>
+          )
+        })}
 
-      <FormError>{formError}</FormError>
-      <div className="flex flex-wrap items-center gap-3">
-        <SubmitButton pending={pending || !open}>
-          {pending ? 'Sending…' : 'Send application'}
-        </SubmitButton>
-        {!open && (
-          <p className="text-[15px] text-muted-foreground">
-            Candidates can apply while the job is open.
-          </p>
-        )}
-      </div>
+        <SpamTrap />
+
+        <div className="grid gap-2">
+          <label className="flex items-start gap-3 text-[15px] leading-[1.45]">
+            <input
+              type="checkbox"
+              name="consent"
+              required
+              aria-invalid={errors.consent ? true : undefined}
+              aria-describedby={errors.consent ? 'consent-message' : undefined}
+              className="mt-px size-5 shrink-0 accent-primary disabled:opacity-50"
+            />
+            <span>
+              I agree that {organization.name} stores and uses the details in
+              this form to handle my application.
+              {organization.privacyPolicyUrl && (
+                <>
+                  {' '}
+                  Read the{' '}
+                  <a
+                    href={organization.privacyPolicyUrl}
+                    target="_blank"
+                    rel="noopener"
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    privacy policy
+                  </a>
+                  .
+                </>
+              )}
+            </span>
+          </label>
+          {errors.consent && (
+            <p
+              id="consent-message"
+              className="text-[15px] leading-[1.45] font-semibold text-destructive"
+            >
+              {errors.consent}
+            </p>
+          )}
+        </div>
+
+        <FormError ref={errorLine}>{formError}</FormError>
+        <div
+          ref={buttonRow}
+          className="flex scroll-mt-24 flex-wrap items-center gap-3 justify-self-start rounded-full"
+        >
+          <SubmitButton pending={pending || !canApply}>
+            {pending ? 'Sending…' : 'Send application'}
+          </SubmitButton>
+          {!canApply && (
+            <p className="text-[15px] text-muted-foreground">
+              Candidates can apply while the job is open.
+            </p>
+          )}
+        </div>
+      </fieldset>
+      <AlertDialog open={open} onOpenChange={setAsking}>
+        <AlertDialogContent
+          style={{ top: question?.middle }}
+          onCloseAutoFocus={closed}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Your application is still being sent
+            </AlertDialogTitle>
+            <AlertDialogDescription>Leave anyway?</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Stay</AlertDialogCancel>
+            {/* It can still be clicked while it fades out. */}
+            <AlertDialogAction
+              onClick={() => {
+                if (!open) return
+                askedFrom.current = undefined
+                question?.leave()
+              }}
+            >
+              Leave
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   )
 }
