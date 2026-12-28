@@ -169,6 +169,17 @@ export function goTo(path: string) {
   window.location.assign(path)
 }
 
+/** Goes on after signing in or up. Back can restore the form as it was left, so
+ * the password goes first. The form waits until then: a press while the next
+ * page loads would ask for the password again. */
+export async function goOn(path: string, password: HTMLInputElement | null) {
+  if (password) password.value = ''
+  goTo(path)
+  await new Promise((resolve) =>
+    window.addEventListener('pageshow', resolve, { once: true }),
+  )
+}
+
 /** Leaves the page to the caller. When it fails, the error says so. */
 export async function signOut() {
   try {

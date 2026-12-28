@@ -1,5 +1,5 @@
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
@@ -7,7 +7,7 @@ import {
   ButtonError,
   GoogleButton,
   authLink,
-  goTo,
+  goOn,
   googleErrors,
 } from '#/components/auth-page.tsx'
 import {
@@ -56,11 +56,12 @@ function SignIn() {
   // On HirePug Cloud, Google here only signs in to accounts that exist.
   const noAccount = error === 'signup_disabled'
   const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
+  const password = useRef<HTMLInputElement>(null)
   const { form, errors, formError, clearErrors, pending } = useForm(
     signInSchema,
     async (data) => {
       await unwrap(authClient.signIn.email({ ...data, callbackURL: next }))
-      goTo(next)
+      await goOn(next, password.current)
     },
   )
 
@@ -90,6 +91,7 @@ function SignIn() {
             error={errors.email}
           />
           <Field
+            ref={password}
             label="Password"
             name="password"
             type="password"

@@ -4,6 +4,8 @@ import {
   createDraft,
   expect,
   expectNoAnswersKept,
+  fillSignUp,
+  invite,
   newVisitor,
   password,
   publishJob,
@@ -11,6 +13,7 @@ import {
   signIn,
   signUpWithCompany,
   test,
+  uniqueEmail,
 } from './fixtures.ts'
 
 const name = 'Greta Gone'
@@ -177,4 +180,79 @@ test('Go to Jobs on a page that was not found loads the dashboard fresh', async 
   await page.getByRole('link', { name: 'Go to Jobs' }).click()
   expect((await loaded).headers()['cache-control']).toBe('private, no-store')
   await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
+})
+
+/** Remembers how each form with a password was when the browser left it. */
+const watchLeaving = (page: Page) =>
+  page.addInitScript(() => {
+    for (const event of ['beforeunload', 'pagehide'])
+      window.addEventListener(event, () => {
+        const field =
+          document.querySelector<HTMLInputElement>('[name=password]')
+        const submit =
+          field?.form?.querySelector<HTMLButtonElement>('[type=submit]')
+        if (field && submit)
+          sessionStorage.setItem(
+            event,
+            submit.disabled ? field.value : 'could be pressed again',
+          )
+      })
+  })
+
+/** The password was gone before the browser went on, and the form waited. */
+async function expectLeftEmpty(page: Page) {
+  const left = await page.evaluate(() =>
+    ['beforeunload', 'pagehide'].map((event) => sessionStorage.getItem(event)),
+  )
+  expect(left).toEqual(['', ''])
+}
+
+test('signing in empties the password, but a wrong one stays', async ({
+  page,
+}) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Back Emptied')
+  await signOut(page)
+  await signIn(page, email, 'a wrong password')
+  await expect(page.getByText('Invalid email or password')).toBeVisible()
+  await expect(page.getByLabel('Email')).toHaveValue(email)
+  await expect(page.getByLabel('Password')).toHaveValue('a wrong password')
+
+  await watchLeaving(page)
+  await page.goto('/sign-in?redirect=/dashboard/reports')
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL('/dashboard/reports')
+  await expectLeftEmpty(page)
+})
+
+test('so does signing up, also through an invitation', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const visitor = await newVisitor(browser, baseURL)
+  await watchLeaving(visitor)
+  await visitor.goto('/sign-up')
+  const email = uniqueEmail('owner')
+  await fillSignUp(visitor, 'Owner', email)
+  await expect(visitor).toHaveURL('/create-organization')
+  await expectLeftEmpty(visitor)
+
+  await signUpWithCompany(page, 'Owner', 'Back Invited')
+  const link = await invite(page, uniqueEmail('teammate'))
+  const invited = await newVisitor(browser, baseURL)
+  await watchLeaving(invited)
+  await invited.goto(link)
+  await invited.getByRole('link', { name: 'Create an account' }).click()
+  await fillSignUp(invited, 'Teammate')
+  await expect(invited).toHaveURL(link)
+  await expectLeftEmpty(invited)
+
+  const taken = await newVisitor(browser, baseURL)
+  await taken.goto('/sign-up')
+  await fillSignUp(taken, 'Owner', email)
+  await expect(taken.getByText(/already exists/)).toBeVisible()
+  await expect(taken.getByLabel('Work email')).toHaveValue(email)
+  await expect(taken.getByLabel('Password')).toHaveValue(password)
 })
