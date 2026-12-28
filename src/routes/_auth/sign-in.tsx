@@ -3,7 +3,6 @@ import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
-  AuthPage,
   ButtonError,
   GoogleButton,
   authLink,
@@ -17,6 +16,7 @@ import {
   unwrap,
   useForm,
 } from '#/components/form.tsx'
+import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getAuthConfig, viewerQuery } from '#/lib/functions/session.ts'
 import { localPathSchema, signInSchema } from '#/lib/schemas.ts'
@@ -38,7 +38,9 @@ export const Route = createFileRoute('/_auth/sign-in')({
   },
   loader: () => getAuthConfig(),
   head: () => ({ meta: [{ title: 'Sign in · HirePug' }] }),
+  codeSplitGroupings: [['component']],
   component: SignIn,
+  errorComponent: AuthFailed,
 })
 
 const errorTexts = new Map([

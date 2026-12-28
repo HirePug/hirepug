@@ -1,12 +1,12 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
-  AuthPage,
   SignOutButton,
   SubmitWithError,
   goTo,
 } from '#/components/auth-page.tsx'
 import { Field, unwrap, useForm } from '#/components/form.tsx'
+import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
 import { SlugField } from '#/components/slug-field.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getAuthConfig, viewerQuery } from '#/lib/functions/session.ts'
@@ -20,7 +20,9 @@ export const Route = createFileRoute('/_auth/create-organization')({
   },
   loader: () => getAuthConfig(),
   head: () => ({ meta: [{ title: 'Set up your company · HirePug' }] }),
+  codeSplitGroupings: [['component']],
   component: CreateOrganization,
+  errorComponent: AuthFailed,
 })
 
 function CreateOrganization() {

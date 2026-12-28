@@ -1,13 +1,14 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { CareersLayout, CareersTitle, JobList } from '#/components/careers.tsx'
 import { filterSearch, pageHead } from '#/lib/careers.ts'
+import { FailedPage } from '#/components/problem-page.tsx'
 import { getCareersPage } from '#/lib/functions/careers.ts'
 
 export const Route = createFileRoute('/jobs/$orgSlug/')({
   validateSearch: filterSearch,
   loader: ({ params }) => getCareersPage({ data: params }),
   head: ({ loaderData }) => {
-    if (!loaderData) return { meta: [{ title: 'Page not found' }] }
+    if (!loaderData) return {}
     const { organization, intro, url } = loaderData
     return pageHead({
       title: `Jobs at ${organization.name}`,
@@ -17,7 +18,9 @@ export const Route = createFileRoute('/jobs/$orgSlug/')({
       image: organization.logoUrl,
     })
   },
+  codeSplitGroupings: [['component']],
   component: CareersPage,
+  errorComponent: FailedPage,
 })
 
 function CareersPage() {

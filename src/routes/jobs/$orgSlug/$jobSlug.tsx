@@ -9,6 +9,7 @@ import {
 } from '#/lib/careers.ts'
 import { getPublicJob } from '#/lib/functions/careers.ts'
 import { BackIcon } from '#/components/icons.tsx'
+import { FailedPage } from '#/components/problem-page.tsx'
 
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
@@ -20,7 +21,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
       ? { 'Cache-Control': 'private, no-store' }
       : undefined,
   head: ({ loaderData }) => {
-    if (!loaderData) return { meta: [{ title: 'Job not found' }] }
+    if (!loaderData) return {}
     const { job, organization, address, url } = loaderData
     const { meta, links } = pageHead({
       title: `${job.title} · ${organization.name}`,
@@ -52,7 +53,9 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
       ],
     }
   },
+  codeSplitGroupings: [['component']],
   component: PublicJob,
+  errorComponent: FailedPage,
 })
 
 function PublicJob() {
