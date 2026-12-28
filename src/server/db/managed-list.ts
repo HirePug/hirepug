@@ -76,7 +76,10 @@ export function managedList({
     and(eq(table.id, id), eq(table.organizationId, orgId))
   /** Everything but renaming is only for the items that are not HirePug's. */
   const isOwn = system && not(system)
-  const changed = () => new Error('Someone else changed this list. Try again.')
+  const changed = () =>
+    new Error(
+      'Someone else changed this list, so this was not saved. The list now shows theirs.',
+    )
   const gone = () => new Error(`This ${noun} does not exist any more.`)
 
   /**

@@ -688,6 +688,9 @@ test('Undo finds the old place in a list that a teammate changed', async ({
   }
 })
 
+const changedElsewhere =
+  'Someone else changed this list, so this was not saved. The list now shows theirs.'
+
 test('an Undo refused because the list has changed loses its button', async ({
   page,
   context,
@@ -705,9 +708,7 @@ test('an Undo refused because the list has changed loses its button', async ({
   await addReason(other, 'No work permit')
   await expect(note(other)).toContainText('No work permit added.')
   await undo.click()
-  await expect(note(page)).toHaveText(
-    'Someone else changed this list. Try again.',
-  )
+  await expect(note(page)).toHaveText(changedElsewhere)
   await expect(undo).toHaveCount(0)
   await expect(active(page)).toContainText(['No work permit'])
   await expect(control('Rename Missing skills')).toBeFocused()
@@ -718,11 +719,17 @@ test('an Undo refused because the list has changed loses its button', async ({
   await other.getByRole('button', { name: 'Delete Missing skills' }).click()
   await expect(note(other)).toContainText('Missing skills deleted.')
   await undo.click()
-  await expect(note(page)).toHaveText(
-    'Someone else changed this list. Try again.',
-  )
+  await expect(note(page)).toHaveText(changedElsewhere)
   await expect(undo).toHaveCount(0)
   await expect(control('Add reason')).toBeFocused()
+
+  // A move is refused in the same way.
+  await addReason(other, 'Moved away')
+  await expect(note(other)).toContainText('Moved away added.')
+  await control('Move Salary expectations down').click()
+  await expect(note(page)).toHaveText(changedElsewhere)
+  await expect(undo).toHaveCount(0)
+  await expect(active(page)).toContainText(['Moved away'])
 })
 
 test('a search typed during a save stays', async ({ page }) => {

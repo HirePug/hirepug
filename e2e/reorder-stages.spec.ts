@@ -6,6 +6,7 @@ import {
   queryDatabase,
   signUpWithCompany,
   test,
+  watchFocus,
 } from './fixtures.ts'
 
 const button = (page: Page, name: string) =>
@@ -292,6 +293,168 @@ test('the note stays in sight, and never covers the focus', async ({
   await drag(page, 'Interview', 'Offer', 20)
   await expect(note(page)).toContainText('Interview moved down.')
   await expect(undo).toBeInViewport({ ratio: 1 })
+})
+
+/** The page scrolls only when the arrow of a moved row is not wholly in view,
+ * and then only as far as needed. */
+async function expectSmallScrolls(page: Page, up: string, down: string) {
+  const noteBox = () =>
+    page.locator('[data-table-note]').evaluate((element) => {
+      const { top, height } = element.getBoundingClientRect()
+      return { top, height }
+    })
+  const html = page.locator('html')
+  /** Moves the row, after its arrow was put where it ends `at` this height when
+   * the page does not scroll. Returns how far the page scrolled, and the height
+   * of the row that it passed. */
+  async function move(by: 1 | -1, at?: { top?: number; bottom?: number }) {
+    const arrow = button(page, by > 0 ? down : up)
+    const passed = await arrow.evaluate(
+      (element, [step, place]) => {
+        const item = element.closest('li')!
+        const other =
+          step > 0 ? item.nextElementSibling! : item.previousElementSibling!
+        const { height } = other.getBoundingClientRect()
+        const { top, bottom } = element.getBoundingClientRect()
+        if (place?.top !== undefined) {
+          window.scrollBy(0, top + step * height - place.top)
+        }
+        if (place?.bottom !== undefined) {
+          window.scrollBy(0, bottom + step * height - place.bottom)
+        }
+        delete document.documentElement.dataset.focusScrolled
+        // As a tap does, without scrolling.
+        if (element instanceof HTMLElement) element.click()
+        return height
+      },
+      [by, at] as const,
+    )
+    const before = await page.evaluate(() => window.scrollY)
+    await expect(html).toHaveAttribute('data-focus-scrolled')
+    await expect(arrow).toBeFocused()
+    const box = (await arrow.boundingBox())!
+    const { top, height } = await noteBox()
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height).toBeLessThanOrEqual(top)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+    const after = await page.evaluate(() => window.scrollY)
+    return { scrolled: after - before, limit: passed + height + 24 }
+  }
+
+  const screen = page.viewportSize()!.height
+  for (const by of [1, -1] as const) {
+    for (const [place, moves] of [
+      ['just above the note', false],
+      ['at the top', false],
+      ['behind the note', true],
+      ['below the screen', true],
+      ['above the screen', true],
+    ] as const) {
+      // The note of this move is as tall as that of the next one.
+      await move(by)
+      const { top } = await noteBox()
+      const { scrolled, limit } = await move(
+        by,
+        {
+          'just above the note': { bottom: top - 2 },
+          'at the top': { top: 2 },
+          'behind the note': { bottom: top + 30 },
+          'below the screen': { bottom: screen + 30 },
+          'above the screen': { top: -30 },
+        }[place],
+      )
+      const what = `${place}, ${by > 0 ? 'down' : 'up'}`
+      if (moves) {
+        expect(Math.abs(scrolled), what).toBeGreaterThan(0)
+        expect(Math.abs(scrolled), what).toBeLessThanOrEqual(limit)
+      } else {
+        expect(scrolled, what).toBe(0)
+      }
+      // Back to the middle of the list.
+      await move(by > 0 ? -1 : 1)
+      await move(by > 0 ? -1 : 1)
+    }
+  }
+}
+
+test.describe('on a phone, a move scrolls no more than needed', () => {
+  test.use({ viewport: { width: 375, height: 667 } })
+  /** Twelve names, with this one in sixth place. */
+  const rows = (sixth: string) =>
+    Array.from({ length: 12 }, (_, at) =>
+      at === 5 ? sixth : `Row ${at + 1}`,
+    ).join(',')
+  const text = 'Which of these have you worked with before? '
+  const long = text.repeat(7).slice(0, 299) + '?'
+  const longName = `${text}And how long?`.padEnd(60, 'W').slice(0, 60)
+
+  test('in the questions', async ({ page }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Owner', 'Calm Questions')
+    await createDraft(page, 'Gardener', 'Plants')
+    const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+    await queryDatabase(
+      'open',
+      `insert into job_question
+         (organization_id, job_id, label, type, required, position)
+       select organization_id, id, label, 'short_text', false, at
+       from job, unnest(string_to_array($2, ',')) with ordinality as q (label, at)
+       where id = $1`,
+      [jobId, rows(long)],
+    )
+    await watchFocus(page)
+    await page.goto(`/dashboard/jobs/${jobId}/form`, {
+      waitUntil: 'networkidle',
+    })
+    for (const label of ['Row 7', long]) {
+      await expectSmallScrolls(page, `Move up: ${label}`, `Move down: ${label}`)
+    }
+    // Without the space before the dots.
+    await expect(note(page)).toContainText(
+      `“${long.slice(0, 40).trimEnd()}…” moved`,
+    )
+  })
+
+  test('in the stages', async ({ page }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Owner', 'Calm Stages')
+    await createDraft(page, 'Gardener', 'Plants')
+    const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+    await addStages(jobId, rows(longName).split(','))
+    await watchFocus(page)
+    await page.goto(`/dashboard/jobs/${jobId}/stages`, {
+      waitUntil: 'networkidle',
+    })
+    for (const name of ['Row 7', longName]) {
+      await expectSmallScrolls(page, `Move ${name} up`, `Move ${name} down`)
+    }
+  })
+
+  test('in the rejection reasons', async ({ page }) => {
+    test.slow()
+    const company = 'Calm Reasons'
+    await signUpWithCompany(page, 'Owner', company)
+    // The first visit adds the default ones.
+    const open = () =>
+      page.goto('/settings/rejection-reasons', { waitUntil: 'networkidle' })
+    await open()
+    await queryDatabase(
+      'open',
+      `insert into rejection_reason (organization_id, name, position)
+       select id, r.name, 100 + at
+       from organization,
+         unnest(string_to_array($2, ',')) with ordinality as r (name, at)
+       where organization.name = $1`,
+      [company, rows(longName)],
+    )
+    await watchFocus(page)
+    await open()
+    for (const name of ['Row 7', longName]) {
+      await expectSmallScrolls(page, `Move ${name} up`, `Move ${name} down`)
+    }
+  })
 })
 
 test('a quick drag near the bottom of the screen lands where it was let go', async ({

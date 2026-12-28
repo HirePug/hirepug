@@ -334,7 +334,7 @@ function InvitationsSection({
     if (document.activeElement !== document.body) return
     const table = rows.current?.closest('table')
     if (table) table.focus({ preventScroll: true })
-    else emailField.current?.focus()
+    else emailField.current?.focus({ preventScroll: true })
   }, [team.invitations, emailField])
   /** Another row can be under the pointer now, so the next click is ignored. */
   const [paused, setPaused] = useState(false)

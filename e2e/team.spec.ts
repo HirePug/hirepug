@@ -817,6 +817,39 @@ test('after Revoke, the focus goes to what is left', async ({ page }) => {
   }
 })
 
+test('after Resend finds the last invitation gone, the page stays', async ({
+  page,
+}) => {
+  const company = 'Focus After Resend'
+  await signUpWithCompany(page, 'Owner', company)
+  // Enough people to have "Email" above the screen.
+  await queryDatabase(
+    'open',
+    `with person as (
+       insert into "user" (name, email)
+       select 'Mate ' || at, $2 || at || '@example.com'
+       from generate_series(1, 12) as at
+       returning id
+     )
+     insert into member (organization_id, user_id, role)
+     select organization.id, person.id, 'member' from organization, person
+     where organization.name = $1`,
+    [company, uniqueEmail('mate').split('@')[0]!],
+  )
+  await watchFocus(page)
+  for (const width of [1280, 375]) {
+    const ann = uniqueEmail('ann')
+    await addInvitations(company, [ann])
+    await page.setViewportSize({ width, height: 600 })
+    await page.goto('/settings/team')
+    await expect(sendButton(page)).toBeEnabled()
+    await revoke(ann)
+    await resendTo(page, ann).click()
+    await expect(pendingTable(page)).toHaveCount(0)
+    await expectConfirmedFocus(emailField(page))
+  }
+})
+
 test('Revoke runs once, and leaves the focus of who went on', async ({
   page,
 }) => {

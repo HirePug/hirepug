@@ -226,7 +226,7 @@ test('a failed Undo keeps its button, in every list', async ({ page }) => {
   await open(page, `${job}/form`)
   await button(page, 'Move down: First?').click()
   await tryTwice(
-    page.getByText('Question moved down.'),
+    page.getByText('“First?” moved down.'),
     button(page, 'Move up: First?').and(page.locator(':disabled')),
   )
 
@@ -337,7 +337,7 @@ test('a failed Undo says so at once, and does not wait for the list', async ({
   await open(page, `${job}/form`)
   await button(page, 'Move down: First?').click()
   await twice(
-    page.getByText('Question moved down.'),
+    page.getByText('“First?” moved down.'),
     button(page, 'Move up: First?'),
     button(page, 'Move up: First?').and(page.locator(':disabled')),
   )
@@ -1242,16 +1242,18 @@ test('after moving a question, the focus is on its arrow', async ({ page }) => {
   const up = button(page, 'Move up: First?')
   const down = button(page, 'Move down: First?')
   await down.focus()
-  for (const [order, next] of [
-    [['Second?', 'First?', 'Third?'], down],
+  for (const [order, next, went] of [
+    [['Second?', 'First?', 'Third?'], down, 'down'],
     // It cannot go further, so the other arrow has the focus.
-    [['Second?', 'Third?', 'First?'], up],
-    [['Second?', 'First?', 'Third?'], up],
-    [['First?', 'Second?', 'Third?'], down],
+    [['Second?', 'Third?', 'First?'], up, 'down'],
+    [['Second?', 'First?', 'Third?'], up, 'up'],
+    [['First?', 'Second?', 'Third?'], down, 'up'],
   ] as const) {
     await page.keyboard.press('Enter')
     await expectQuestions(page, [...order])
     await expectRing(next)
+    await expect(page.getByText(`“First?” moved ${went}.`)).toBeVisible()
+    await expect(button(page, 'Undo')).toBeVisible()
   }
 
   // Someone who went on to another control stays there.
@@ -1294,7 +1296,7 @@ test('an Undo refused because the list has changed loses its button', async ({
     ['Fifth?', 'Second?'],
   ] as const) {
     await button(page, `Move down: ${first}`).click()
-    await expect(page.getByText('Question moved down.')).toBeVisible()
+    await expect(page.getByText(`“${first}” moved down.`)).toBeVisible()
     await addQuestions('Late Undos', added)
     let release = () => {}
     if (added === 'Fifth?') release = await holdSave(page)

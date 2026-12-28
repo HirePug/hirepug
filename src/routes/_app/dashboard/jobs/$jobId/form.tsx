@@ -276,14 +276,17 @@ function Questions() {
   }
   const ids = questions.map((question) => question.id)
   const move = (index: number, by: 1 | -1) => async () => {
-    const id = ids[index]!
+    const { id, label } = questions[index]!
+    // Short, or the note would cover much of a phone.
+    const start = [...label].slice(0, 40).join('')
+    const name = start === label ? label : `${start.trimEnd()}…`
     changed.current = id
     await changes.run(
       () =>
         reorder({
           data: { jobId, list: 'questions', ids: moved(ids, index, by) },
         }),
-      `Question moved ${by < 0 ? 'up' : 'down'}.`,
+      `“${name}” moved ${by < 0 ? 'up' : 'down'}.`,
       () => reorder({ data: { jobId, list: 'questions', ids } }),
     )
     // Unless the person went on to something else.
