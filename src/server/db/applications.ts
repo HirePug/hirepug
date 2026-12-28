@@ -622,8 +622,11 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
       ...emailColumns,
       applicationId: application.id,
       sender: user.name,
-      /** Whose name it carries, if not the sender's own. */
-      sendAs: namedSender.name,
+      /** Whose name it carries, if not the sender's own. A scheduled one still
+       * knows of an account that was deleted. */
+      sendAs: sql<
+        string | null
+      >`coalesce(${namedSender.name}, case when ${emailMessage.draft}->>'from' <> ${emailMessage.sentBy}::text then 'Deleted user' end)`,
       scheduledFor: emailMessage.scheduledFor,
       /** Only while it is scheduled. */
       draft: emailMessage.draft,

@@ -15,6 +15,7 @@ import {
   defaultTemplates,
   fillTemplate,
   firstName,
+  sendAtProblem,
   senderRefused,
   templateSchema,
 } from '#/lib/email-templates.ts'
@@ -435,6 +436,9 @@ export async function emailCandidates(
     schedule?: { at: Date; id?: string }
   },
 ) {
+  // Not in the validator, whose errors are not for people to read.
+  const problem = schedule && sendAtProblem(schedule.at)
+  if (problem) throw new Error(problem)
   const template =
     typeof text === 'string' ? await findTemplate(tx, orgId, text) : text
   const sender = await findSender(tx, sendAs)

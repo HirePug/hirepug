@@ -224,18 +224,13 @@ export type EmailDraft = {
 }
 
 /** What is wrong with the time of a scheduled email, if anything. */
-function sendAtProblem(at: Date) {
+export function sendAtProblem(at: Date) {
   const now = new Date()
-  if (at <= now) return 'Choose a time in the future.'
+  // Also for an invalid date.
+  if (!(at > now)) return 'Choose a time in the future.'
   now.setFullYear(now.getFullYear() + 1)
   if (at > now) return 'Choose a date at most a year from now.'
 }
-
-/** When a scheduled email is to go. */
-export const sendAtSchema = z.date().superRefine((at, ctx) => {
-  const message = sendAtProblem(at)
-  if (message) ctx.addIssue({ code: 'custom', message })
-})
 
 /** The form of a scheduled email, with a date and a time in this zone. */
 export const scheduledEmailSchema = (timeZone: string) =>

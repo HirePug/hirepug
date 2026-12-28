@@ -1535,6 +1535,24 @@ describe('scheduled emails', () => {
     })
   })
 
+  it('are refused, in words, for a time that cannot be', async () => {
+    const id = await apply('Grace')
+    const past = new Date(Date.now() - 1000)
+    const far = new Date(Date.now() + 367 * DAY)
+    const problems = [
+      [past, 'Choose a time in the future.'],
+      [far, 'Choose a date at most a year from now.'],
+    ] as const
+    for (const [at, message] of problems)
+      await expect(schedule(id, at)).rejects.toThrow(message)
+    expect(await getDb().$count(emailMessage)).toBe(0)
+    const email = await schedule(id)
+    const before = await row(email.id)
+    for (const [at, message] of problems)
+      await expect(edit(id, email.id, { at })).rejects.toThrow(message)
+    expect(await row(email.id)).toEqual(before)
+  })
+
   it('do not lose what someone else saved in the meantime', async () => {
     const id = await apply('Grace')
     const email = await schedule(id)
@@ -1659,12 +1677,12 @@ describe('scheduled emails', () => {
   })
 
   describe('of someone who can no longer write to the candidate', () => {
-    const asMember = async (userId: string, role: JobRole = 'can_hire') => {
+    const asMember = async (userId: string) => {
       await getDb()
         .update(member)
         .set({ role: 'member' })
         .where(eq(member.userId, userId))
-      if (role !== 'lead') await addToTeam(viewer(), jobId, userId, role)
+      await addToTeam(viewer(), jobId, userId, 'can_hire')
     }
     const asBob = (): Viewer => ({ orgId: orgA, userId: bob, role: 'member' })
     const scheduleBy = async (by: Viewer, sendAs?: string) => {
@@ -1674,14 +1692,23 @@ describe('scheduled emails', () => {
     }
 
     it.each([
-      ['is taken off the job', () => removeFromTeam(viewer(), jobId, bob)],
+      [
+        'is taken off the job',
+        'Bob Ray',
+        () => removeFromTeam(viewer(), jobId, bob),
+      ],
       [
         'gets another role',
+        'Bob Ray',
         () => changeTeamRole(viewer(), jobId, bob, 'can_review'),
       ],
-      ['leaves the company', () => removeMember(orgA, bob)],
-      ['is deleted', () => getDb().delete(user).where(eq(user.id, bob))],
-    ])('are not sent when that person %s', async (_, leave) => {
+      ['leaves the company', 'Bob Ray', () => removeMember(orgA, bob)],
+      [
+        'is deleted',
+        'Deleted user',
+        () => getDb().delete(user).where(eq(user.id, bob)),
+      ],
+    ])('are not sent when that person %s', async (_, name, leave) => {
       await asMember(bob)
       const own = await scheduleBy(asBob())
       await emails.sendCandidateEmail(viewer(), own.id, text, bob, tomorrow())
@@ -1693,6 +1720,10 @@ describe('scheduled emails', () => {
         "can't send emails for this job any more",
       )
       expect((await row(own.email.id)).status).toBe('scheduled')
+      // Never the name of who scheduled it, also when the account is gone.
+      expect(
+        (await find(own.id)).emails.find(({ id }) => id === other!.id)!.sendAs,
+      ).toBe(name)
       await isDue(own.email.id)
       await isDue(other!.id)
       expect(sent()).toEqual([])

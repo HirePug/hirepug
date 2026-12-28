@@ -7,7 +7,7 @@ import {
   matchingPlaceholders,
   replySubject,
   scheduledEmailSchema,
-  sendAtSchema,
+  sendAtProblem,
   signatureSchema,
   templateSchema,
 } from './email-templates.ts'
@@ -183,17 +183,11 @@ describe('the time of a scheduled email', () => {
 
   it('is checked by the server too', () => {
     at('2026-12-28T20:00:00Z')
-    const accepts = (value: unknown) => sendAtSchema.safeParse(value).success
-    expect(accepts(new Date('2026-12-28T20:01:00Z'))).toBe(true)
-    expect(accepts(new Date('2027-12-28T20:00:00Z'))).toBe(true)
-    for (const value of [
-      new Date('2026-12-28T20:00:00Z'),
-      new Date('2027-12-28T20:01:00Z'),
-      new Date(''),
-      '',
-      '2026-12-30T09:00:00Z',
-      undefined,
-    ])
-      expect(accepts(value)).toBe(false)
+    const problem = (value: string) => sendAtProblem(new Date(value))
+    expect(problem('2026-12-28T20:01:00Z')).toBeUndefined()
+    expect(problem('2027-12-28T20:00:00Z')).toBeUndefined()
+    expect(problem('2027-12-28T20:01:00Z')).toContain('at most a year')
+    for (const value of ['2026-12-28T20:00:00Z', ''])
+      expect(problem(value)).toBe('Choose a time in the future.')
   })
 })

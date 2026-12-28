@@ -17,7 +17,7 @@ import {
 import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import { emailSchema, sendAtSchema } from '#/lib/email-templates.ts'
+import { emailSchema } from '#/lib/email-templates.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
@@ -281,7 +281,7 @@ export const sendCandidateEmail = createServerFn({ method: 'POST' })
     emailSchema.extend({
       applicationId: id,
       sendAs: id.optional(),
-      sendAt: sendAtSchema.optional(),
+      sendAt: z.date().optional(),
     }),
   )
   .handler(({ data: { applicationId, sendAs, sendAt, ...text }, context }) =>
@@ -302,7 +302,7 @@ export const editScheduledEmail = createServerFn({ method: 'POST' })
     emailSchema.extend({
       ...scheduled.shape,
       sendAs: id.optional(),
-      sendAt: sendAtSchema,
+      sendAt: z.date(),
       savedAt: z.date(),
     }),
   )
