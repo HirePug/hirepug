@@ -4,6 +4,9 @@ import { senderNamed } from '#/server/drivers/email/from.ts'
 import type { EmailDriver } from '#/server/drivers/email/index.ts'
 import { getEnv } from '#/server/env.ts'
 
+/** Resend's events about an email name its row in `email_message` in this tag. */
+export const RECORD_TAG = 'record'
+
 /** Resend replaces our `Message-ID`, and tells the real one only when asked. */
 async function findMessageId(sent: Response): Promise<string | undefined> {
   try {
@@ -28,7 +31,7 @@ async function findMessageId(sent: Response): Promise<string | undefined> {
 export const resendDriver: EmailDriver = {
   async send(message, key) {
     const { to, subject, text, html, replyTo, calendar } = message
-    const { messageId, inReplyTo, references } = message
+    const { messageId, inReplyTo, references, recordId } = message
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       signal: AbortSignal.timeout(30_000),
@@ -50,6 +53,8 @@ export const resendDriver: EmailDriver = {
           'In-Reply-To': inReplyTo,
           References: references?.join(' '),
         },
+        // Emails to candidates, when HirePug receives events.
+        tags: messageId && recordId && [{ name: RECORD_TAG, value: recordId }],
         attachments: calendar && [
           {
             filename: 'interview.ics',

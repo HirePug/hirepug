@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto'
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
 import {
@@ -20,16 +23,24 @@ import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   application,
+  auditLog,
+  emailAttachment,
   emailMessage,
+  file,
   jobMember,
   member,
   organization,
   subscription,
   user,
 } from '#/server/db/schema.ts'
-import type { ReceivedEmail } from '#/server/drivers/inbound/index.ts'
+import type {
+  ReceivedAttachment,
+  ReceivedEmail,
+} from '#/server/drivers/inbound/index.ts'
 import { getInboundDriver } from '#/server/drivers/inbound/index.ts'
 import { resendDriver } from '#/server/drivers/inbound/resend.ts'
+import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { localDriver } from '#/server/drivers/storage/local.ts'
 import { getEnv } from '#/server/env.ts'
 import { createEmailQueue } from '#/server/jobs/email.ts'
 import { createFileQueue } from '#/server/jobs/files.ts'
@@ -44,9 +55,11 @@ import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // The rest of the driver is the real one.
 const fetchEmail = vi.spyOn(resendDriver, 'fetchEmail')
+const fetchFile = vi.spyOn(resendDriver, 'fetchFile')
 
 const domain = 'reply.example.com'
 const secret = 'whsec_plJ3nmyCDGBKInavdOK15jsl'
+const pdf = Buffer.from('%PDF-1.7 a real one')
 const token = (letter: string) => letter.repeat(32)
 const replyTo = (letter: string) => `reply+${token(letter)}@${domain}`
 
@@ -105,6 +118,8 @@ async function apply(orgId: string, name: string, letter: string) {
 
 beforeEach(async () => {
   fetchEmail.mockReset()
+  fetchFile.mockReset().mockImplementation(async () => pdf)
+  getEnv().STORAGE_LOCAL_PATH = mkdtempSync(join(tmpdir(), 'hirepug-inbound-'))
   vi.spyOn(console, 'error')
     .mockReset()
     .mockImplementation(() => {})
@@ -156,6 +171,7 @@ const email = ({
   text: 'See you then',
   html: '',
   messageId: '<answer-1@mail.example>',
+  attachments: [],
   ...changes,
   headers: new Map([
     ['from', 'Ann One <ann@example.com>'],
@@ -163,8 +179,8 @@ const email = ({
   ]),
 })
 
-const received = () =>
-  getDb().select().from(emailMessage).where(eq(emailMessage.direction, 'in'))
+const isReceived = eq(emailMessage.direction, 'in')
+const received = () => getDb().select().from(emailMessage).where(isReceived)
 /** Receives an email. Returns the application that has it. */
 async function receive(changes?: Parameters<typeof email>[0]) {
   fetchEmail.mockResolvedValueOnce(email(changes))
@@ -262,6 +278,97 @@ describe('the webhook', () => {
       expect(await post(event({ to }))).toBe(200)
     }
     expect(await queued()).toEqual([])
+  })
+
+  describe('about an email that did not arrive', () => {
+    const undelivered = (record: unknown, type = 'email.bounced') =>
+      event(
+        {
+          tags: { record },
+          bounce: { type: 'Transient', message: 'ann@example.com is full' },
+        },
+        type,
+      )
+    const rows = () =>
+      getDb().select().from(emailMessage).orderBy(emailMessage.id)
+    const toAnn = async () =>
+      (await rows()).find((row) => row.applicationId === ann)!
+
+    it.each(['email.bounced', 'email.suppressed', 'email.failed'])(
+      '%s marks that one only, and says nothing more',
+      async (type) => {
+        const { id } = await toAnn()
+        const before = await rows()
+        expect(await post(undelivered(id, type))).toBe(200)
+        expect(await post(undelivered(id, type))).toBe(200)
+        const after = await rows()
+        expect(after).toEqual(
+          before.map((row) =>
+            row.id === id
+              ? { ...row, status: 'failed', updatedAt: expect.any(Date) }
+              : row,
+          ),
+        )
+        const found = await applications.findApplication(asOwner(orgA), ann)
+        expect(found!.emails).toMatchObject([{ status: 'failed' }])
+        expect(await queued()).toEqual([])
+        expect(await getDb().$count(auditLog)).toBe(0)
+        expect(console.error).not.toHaveBeenCalled()
+      },
+    )
+
+    it('changes nothing else', async () => {
+      const { id } = await toAnn()
+      const other = {
+        organizationId: orgA,
+        applicationId: ann,
+        subject: 'x',
+        body: 'x',
+        status: 'sent' as const,
+      }
+      const others = await getDb()
+        .insert(emailMessage)
+        .values([
+          { ...other, to: 'ada@x.com' },
+          { ...other, to: '', direction: 'in' },
+        ])
+        .returning()
+      const before = await rows()
+      for (const body of [
+        ...others.map((row) => undelivered(row.id)),
+        undelivered(crypto.randomUUID()),
+        undelivered('x'),
+        undelivered(undefined),
+        undelivered(id, 'email.delivered'),
+        undelivered(id, 'email.complained'),
+      ]) {
+        expect(await post(body)).toBe(200)
+      }
+      const body = undelivered(id)
+      expect(await post(body, { 'svix-signature': 'v1,AAAA' })).toBe(401)
+      getEnv().INBOUND_DOMAIN = undefined
+      expect(await post(body)).toBe(404)
+      expect(await rows()).toEqual(before)
+    })
+
+    it('asks for another try when that cannot be saved', async () => {
+      const { id } = await toAnn()
+      await getDb().execute(
+        sql`alter table email_message rename column status to gone`,
+      )
+      try {
+        expect(await post(undelivered(id))).toBe(503)
+      } finally {
+        await getDb().execute(
+          sql`alter table email_message rename column gone to status`,
+        )
+      }
+      expect(await post(undelivered(id))).toBe(200)
+      expect((await toAnn()).status).toBe('failed')
+      expect(
+        JSON.stringify(vi.mocked(console.error).mock.calls.map(String)),
+      ).not.toContain('ann@')
+    })
   })
 
   it('refuses what is not a readable event', async () => {
@@ -596,6 +703,271 @@ describe('the team hears of an answer', () => {
   })
 })
 
+describe('attachments', () => {
+  const attachment = (
+    name: string,
+    changes: Partial<ReceivedAttachment> = {},
+  ): ReceivedAttachment => ({
+    id: name,
+    name,
+    type: 'application/pdf',
+    size: 100,
+    ...changes,
+  })
+  const answer = (...attachments: ReceivedAttachment[]) =>
+    email({ recipients: [replyTo('a')], attachments })
+  /** What the page shows. */
+  const shown = async () => {
+    const found = await applications.findApplication(asOwner(orgA), ann)
+    return found!.emails
+      .filter((row) => row.direction === 'in')
+      .map((row) => row.attachments)
+  }
+  const inStorage = () =>
+    readdirSync(getEnv().STORAGE_LOCAL_PATH, {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+  const nothingSaved = async () => {
+    expect(inStorage()).toEqual([])
+    expect(await getDb().$count(file)).toBe(0)
+  }
+  const teamEmails = async () =>
+    (await queued()).filter((row) => row.name === 'email')
+
+  it('that are documents are saved, and the others named, in their order', async () => {
+    const docx = Buffer.from('PK\x03\x04 word/document.xml', 'latin1')
+    const contents: Record<string, Buffer | undefined> = {
+      'false.pdf': Buffer.from('<script>'),
+      'cv.docx': docx,
+      // What the driver answers when it is larger than the email says.
+      'larger.pdf': undefined,
+      'empty.pdf': Buffer.alloc(0),
+    }
+    fetchFile.mockImplementation(async (_, id) =>
+      id in contents ? contents[id] : pdf,
+    )
+    const saved = [
+      attachment('cv.pdf'),
+      attachment('b.PDF', { type: 'application/octet-stream' }),
+      attachment('c.pdf', { type: 'Application/PDF; name="c.pdf"' }),
+      attachment('cv.docx', { type: '' }),
+    ]
+    const refused = [
+      attachment('false.pdf'),
+      attachment('photo.png', { type: 'image/png' }),
+      attachment('all.zip', { type: 'application/zip' }),
+      attachment('image.pdf', { type: 'image/png' }),
+      attachment('large.pdf', { size: 10 * 1024 * 1024 + 1 }),
+      attachment('larger.pdf'),
+      attachment('empty.pdf'),
+      attachment('', { id: 'x' }),
+    ]
+    const [first, ...others] = saved
+    fetchEmail.mockResolvedValueOnce(answer(first!, ...refused, ...others))
+    await receiveEmail('resend-1')
+    const id = expect.any(String)
+    expect(await shown()).toEqual([
+      [
+        { name: 'cv.pdf', fileId: id },
+        ...refused.map(({ name }) => ({
+          name: name || 'Unnamed file',
+          fileId: null,
+        })),
+        ...others.map(({ name }) => ({ name, fileId: id })),
+      ],
+    ])
+    const files = await getDb().select().from(file)
+    expect(
+      files.map((row) => [row.originalName, row.mimeType, row.sizeBytes]),
+    ).toEqual([
+      ['cv.pdf', 'application/pdf', pdf.length],
+      ['b.PDF', 'application/pdf', pdf.length],
+      ['c.pdf', 'application/pdf', pdf.length],
+      [
+        'cv.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        docx.length,
+      ],
+    ])
+    expect(files.every((row) => row.organizationId === orgA)).toBe(true)
+    expect(
+      Buffer.from((await getStorageDriver().get(files[0]!.storageKey))!),
+    ).toEqual(pdf)
+    expect(inStorage()).toHaveLength(4)
+    // Not downloaded, because their name or size already refuses them.
+    const fetched = fetchFile.mock.calls.map(([, fileId]) => fileId)
+    for (const name of ['photo.png', 'all.zip', 'large.pdf', 'x']) {
+      expect(fetched).not.toContain(name)
+    }
+  })
+
+  it('are saved up to 20, and listed up to 100', async () => {
+    fetchEmail.mockResolvedValueOnce(
+      answer(
+        attachment('photo.png'),
+        ...Array.from({ length: 110 }, (_, index) =>
+          attachment(`${index + 1}.pdf`),
+        ),
+      ),
+    )
+    await receiveEmail('resend-1')
+    const [list] = await shown()
+    expect(list).toHaveLength(100)
+    expect(list!.filter((row) => row.fileId).map((row) => row.name)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `${index + 1}.pdf`),
+    )
+    expect(inStorage()).toHaveLength(20)
+    expect(fetchFile).toHaveBeenCalledTimes(20)
+  })
+
+  it.each([
+    ['<b>cv</b>.pdf', '<b>cv</b>.pdf'],
+    ['a\u202Efdp.exe\u2066.pdf', 'afdp.exe.pdf'],
+    [' my\r\n  c\0v\x07.pdf ', 'my cv.pdf'],
+    [`${'x'.repeat(300)}.pdf`, `${'x'.repeat(196)}.pdf`],
+    [`${replyTo('a')}.pdf`, `reply@${domain}.pdf`],
+    // Not put together again by what is taken out.
+    [`rep\0ly+aaaa\u202E${'a'.repeat(28)}@x.com.pdf`, 'reply@x.com.pdf'],
+    // Nor cut so that only the start is lost.
+    [
+      `reply+${token('a')}${'x'.repeat(170)}.pdf`,
+      `reply${'x'.repeat(170)}.pdf`,
+    ],
+    ['\u202E\n', 'Unnamed file'],
+  ])('have a harmless name: %j', async (name, expected) => {
+    fetchEmail.mockResolvedValueOnce(answer(attachment(name)))
+    await receiveEmail('resend-1')
+    const [list] = await shown()
+    expect(list).toMatchObject([{ name: expected }])
+  })
+
+  it('are saved once when the email is delivered twice', async () => {
+    fetchEmail.mockImplementation(async () =>
+      answer(attachment('a.pdf'), attachment('b.pdf')),
+    )
+    await Promise.all([receiveEmail('resend-1'), receiveEmail('resend-1')])
+    fetchFile.mockClear()
+    await receiveEmail('resend-1')
+    expect(fetchFile).not.toHaveBeenCalled()
+    expect(await getDb().$count(emailMessage, isReceived)).toBe(1)
+    expect(await getDb().$count(emailAttachment)).toBe(2)
+    expect(await getDb().$count(file)).toBe(2)
+    expect(inStorage()).toHaveLength(2)
+  })
+
+  it('are not fetched for an email that is dropped', async () => {
+    for (const changes of [
+      { recipients: [replyTo('a')], headers: { precedence: 'bulk' } },
+      { recipients: [replyTo('f')] },
+    ]) {
+      fetchEmail.mockResolvedValueOnce(
+        email({ ...changes, attachments: [attachment('cv.pdf')] }),
+      )
+      await receiveEmail('resend-1')
+    }
+    expect(fetchFile).not.toHaveBeenCalled()
+    await nothingSaved()
+  })
+
+  it.each([
+    [
+      'fetched',
+      () =>
+        fetchFile
+          .mockResolvedValueOnce(pdf)
+          .mockRejectedValueOnce(new Error('Resend: no file (HTTP 500)')),
+    ],
+    [
+      'stored',
+      () => {
+        const put = localDriver.put
+        let calls = 0
+        const spy = vi.spyOn(localDriver, 'put').mockImplementation((...all) =>
+          ++calls === 2
+            ? // Written, but the answer was lost.
+              put(...all).then(() => Promise.reject(new Error('disk')))
+            : put(...all),
+        )
+        onTestFinished(() => spy.mockRestore())
+      },
+    ],
+  ])(
+    'that cannot be %s are tried again, and left out in the end',
+    async (_, fail) => {
+      fetchEmail.mockImplementation(async () =>
+        answer(attachment('Secret a.pdf'), attachment('Secret b.pdf')),
+      )
+      fail()
+      await expect(receiveEmail('resend-1')).rejects.toThrow(
+        /^Could not receive an email\.$/,
+      )
+      expect(await received()).toEqual([])
+      expect(await teamEmails()).toEqual([])
+      await nothingSaved()
+
+      await receiveEmail('resend-1')
+      expect(await shown()).toEqual([
+        [
+          { name: 'Secret a.pdf', fileId: expect.any(String) },
+          { name: 'Secret b.pdf', fileId: expect.any(String) },
+        ],
+      ])
+      expect(inStorage()).toHaveLength(2)
+      expect(await teamEmails()).toHaveLength(1)
+
+      await getDb().delete(emailMessage).where(isReceived)
+      fetchFile.mockRejectedValueOnce(new Error('Resend: no file (HTTP 500)'))
+      await receiveEmail('resend-1', true)
+      expect(await shown()).toEqual([
+        [
+          { name: 'Secret a.pdf', fileId: null },
+          { name: 'Secret b.pdf', fileId: expect.any(String) },
+        ],
+      ])
+      expect(await received()).toMatchObject([{ body: 'See you then' }])
+      expect(await teamEmails()).toHaveLength(2)
+      expect(
+        JSON.stringify(vi.mocked(console.error).mock.calls.map(String)),
+      ).not.toMatch(/secret|example\.com|aaaa/i)
+    },
+  )
+
+  it('are deleted again when the email cannot be stored', async () => {
+    let during = 0
+    fetchFile.mockImplementation(async () => {
+      during = inStorage().length
+      return pdf
+    })
+    fetchEmail.mockResolvedValueOnce({
+      ...answer(attachment('a.pdf'), attachment('b.pdf')),
+      receivedAt: new Date(NaN),
+    })
+    await expect(receiveEmail('resend-1')).rejects.toThrow()
+    expect(during).toBe(1)
+    await nothingSaved()
+  })
+
+  it('are deleted again when the candidate goes in the meantime', async () => {
+    const { candidate } = (await applications.findApplication(
+      asOwner(orgA),
+      ann,
+    ))!
+    fetchFile.mockResolvedValueOnce(pdf).mockImplementationOnce(async () => {
+      await deleteCandidate(orgA, ada, candidate.id)
+      return pdf
+    })
+    fetchEmail.mockResolvedValueOnce(
+      answer(attachment('a.pdf'), attachment('b.pdf')),
+    )
+    await receiveEmail('resend-1')
+    expect(await received()).toEqual([])
+    await nothingSaved()
+  })
+})
+
 it('the fake driver reads an email from its id, and asks nobody', async () => {
   const request = vi.spyOn(globalThis, 'fetch')
   Object.assign(getEnv(), { INBOUND_DRIVER: 'fake' })
@@ -612,6 +984,14 @@ it('the fake driver reads an email from its id, and asks nobody', async () => {
       text: 'Fake',
       message_id: '<fake@x.com>',
       headers: { From: 'Ann <ann@example.com>' },
+      attachments: [
+        {
+          id: '1',
+          filename: 'cv.pdf',
+          content_type: 'application/pdf',
+          content: pdf.toString('base64'),
+        },
+      ],
     }),
   ).toString('base64url')
   expect(getInboundDriver()).not.toBe(resendDriver)
@@ -619,6 +999,9 @@ it('the fake driver reads an email from its id, and asks nobody', async () => {
   expect(await received()).toMatchObject([
     { applicationId: ann, body: 'Fake', fromName: 'Ann' },
   ])
+  const [saved] = await getDb().select().from(file)
+  const path = join(getEnv().STORAGE_LOCAL_PATH, saved!.storageKey)
+  expect(readFileSync(path)).toEqual(pdf)
   expect(request).not.toHaveBeenCalled()
 })
 
@@ -715,6 +1098,38 @@ describe('the job', () => {
     await receiveEmail('resend-1')
     expect(await received()).toHaveLength(1)
   })
+
+  it('leaves out a file that fails only at its last attempt', async () => {
+    fetchEmail.mockImplementation(async (id) =>
+      email({
+        id,
+        recipients: [replyTo('a')],
+        messageId: `<${id}@x.com>`,
+        attachments: [
+          { id: '1', name: 'cv.pdf', type: 'application/pdf', size: 1 },
+        ],
+      }),
+    )
+    fetchFile.mockRejectedValue(new Error('Resend: no file (HTTP 500)'))
+    await boss.send('receive-email', { emailId: 'last' }, { retryLimit: 0 })
+    await boss.send('receive-email', { emailId: 'again' }, { retryDelay: 60 })
+    const worker = new PgBoss(process.env.DATABASE_URL!)
+    await worker.start()
+    await registerInboundWorker(worker)
+    await expect
+      .poll(
+        async () =>
+          (
+            await getDb().execute(
+              sql`select data->>'emailId' as id, state from pgboss.job where name = 'receive-email'`,
+            )
+          ).rows,
+        { timeout: 10_000 },
+      )
+      .toEqual([{ id: 'again', state: 'retry' }])
+    expect(await received()).toMatchObject([{ messageId: '<last@x.com>' }])
+    await worker.stop()
+  }, 25_000)
 
   it('is tried again, and leaves nothing in the queue', async () => {
     fetchEmail

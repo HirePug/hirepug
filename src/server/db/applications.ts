@@ -38,6 +38,7 @@ import {
   hasRight,
   hasRightOnCandidate,
   memberSeesCandidates,
+  memberWorksWithCandidates,
   seesJob,
   seesNote,
 } from '#/server/db/job-access.ts'
@@ -52,6 +53,7 @@ import {
   application,
   applicationAnswer,
   candidate,
+  emailAttachment,
   emailMessage,
   evaluation,
   file,
@@ -601,6 +603,15 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
       body: emailMessage.body,
       status: emailMessage.status,
       isUnread: sql<boolean>`(${isUnread})`,
+      /** In the order of the email. Without a `fileId` if it was not saved. */
+      attachments: sql<{ name: string; fileId: string | null }[]>`(
+        select coalesce(
+          json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}) order by ${emailAttachment.position}),
+          '[]'
+        )
+        from ${emailAttachment}
+        where ${emailAttachment.emailMessageId} = ${emailMessage.id}
+      )`,
       createdAt: emailMessage.createdAt,
     })
     .from(emailMessage)
@@ -979,7 +990,8 @@ export function changeApplications(
   })
 }
 
-/** The resume of an application, in any organization this user belongs to. */
+/** A resume, or a file that came with an email, in any organization this user
+ * belongs to. */
 export async function findFileForUser(userId: string, fileId: string) {
   const [row] = await getDb()
     .select({
@@ -989,13 +1001,21 @@ export async function findFileForUser(userId: string, fileId: string) {
     })
     .from(file)
     .innerJoin(member, eq(member.organizationId, file.organizationId))
-    .innerJoin(application, eq(application.resumeFileId, file.id))
-    .where(
-      and(
-        eq(file.id, fileId),
-        eq(member.userId, userId),
-        memberSeesCandidates(application.jobId),
+    .leftJoin(emailAttachment, eq(emailAttachment.fileId, file.id))
+    .leftJoin(emailMessage, eq(emailMessage.id, emailAttachment.emailMessageId))
+    .innerJoin(
+      application,
+      or(
+        and(
+          eq(application.resumeFileId, file.id),
+          memberSeesCandidates(application.jobId),
+        ),
+        and(
+          eq(application.id, emailMessage.applicationId),
+          memberWorksWithCandidates(application.jobId),
+        ),
       ),
     )
+    .where(and(eq(file.id, fileId), eq(member.userId, userId)))
   return row
 }

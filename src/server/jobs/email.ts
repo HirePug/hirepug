@@ -13,9 +13,6 @@ import { getBoss } from '#/server/runtime.ts'
 
 const QUEUE = 'email'
 
-/** `recordId` is the row in `email_message`, if the email has one. */
-type EmailJob = EmailMessage & { recordId?: string }
-
 export async function createEmailQueue(boss: PgBoss): Promise<void> {
   await boss.createQueue(QUEUE, {
     retryLimit: 5,
@@ -30,7 +27,7 @@ export async function registerEmailWorker(boss: PgBoss): Promise<void> {
     QUEUE,
     // One by one, without the usual two seconds in between.
     { includeMetadata: true, batchSize: 1, burstWhenBatchFull: true },
-    async (jobs: JobWithMetadata<EmailJob>[]) => {
+    async (jobs: JobWithMetadata<EmailMessage>[]) => {
       for (const job of jobs) {
         await deliver(job.id, job.data, job.retryCount >= job.retryLimit)
       }
@@ -41,9 +38,10 @@ export async function registerEmailWorker(boss: PgBoss): Promise<void> {
 /** Sends one email and keeps its record up to date. */
 export async function deliver(
   jobId: string,
-  { recordId, ...message }: EmailJob,
+  message: EmailMessage,
   lastAttempt: boolean,
 ): Promise<void> {
+  const { recordId } = message
   const update = (values: PgUpdateSetSource<typeof emailMessage>) =>
     getDb()
       .update(emailMessage)
@@ -79,9 +77,13 @@ export async function deliver(
   }
   if (recordId) {
     // Failing now would send the email again.
-    await update({ status: 'sent', error: null, messageId }).catch(
-      (error: unknown) =>
-        logError('[email] sent, but could not save that:', error),
+    await update({
+      // Unless the provider said in the meantime that it did not arrive.
+      status: sql`case ${emailMessage.status} when 'failed' then 'failed' else 'sent' end`,
+      error: null,
+      messageId,
+    }).catch((error: unknown) =>
+      logError('[email] sent, but could not save that:', error),
     )
   }
 }
@@ -159,6 +161,6 @@ export async function queueEmail(
     .insert(emailMessage)
     .values({ ...record, to, subject, messageId })
     .returning({ id: emailMessage.id })
-  const data: EmailJob = { ...message, recordId: row!.id }
+  const data: EmailMessage = { ...message, recordId: row!.id }
   await getBoss().send(QUEUE, data, { db: fromDrizzle(tx, sql) })
 }

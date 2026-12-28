@@ -4,11 +4,27 @@ import { getEnv } from '#/server/env.ts'
 
 export { WebhookSignatureError } from '#/server/drivers/inbound/resend.ts'
 
-/** What a webhook says about an email that came in. */
-export type InboundEvent = {
-  /** The provider's id, to get the email with. */
-  emailId: string
-  recipients: string[]
+/** What a webhook says. */
+export type InboundEvent =
+  | {
+      type: 'received'
+      /** The provider's id, to get the email with. */
+      emailId: string
+      recipients: string[]
+    }
+  | {
+      /** An email that HirePug sent did not reach its recipient. */
+      type: 'undelivered'
+      /** See `EmailMessage`. */
+      recordId: string
+    }
+
+/** A file of an email, without its content. All of it is what the sender says. */
+export type ReceivedAttachment = {
+  id: string
+  name: string
+  type: string
+  size: number
 }
 
 /** An email as the provider hands it over: nothing in it can be trusted. */
@@ -24,6 +40,7 @@ export type ReceivedEmail = {
   messageId: string
   /** With names in small letters. */
   headers: Map<string, string>
+  attachments: ReceivedAttachment[]
 }
 
 export type InboundDriver = {
@@ -33,6 +50,9 @@ export type InboundDriver = {
    */
   parseWebhook: (body: string, headers: Headers) => InboundEvent | undefined
   fetchEmail: (emailId: string) => Promise<ReceivedEmail>
+  /** The content of an attachment. Undefined if it is larger than a resume can
+   * be, whatever the email says. */
+  fetchFile: (emailId: string, fileId: string) => Promise<Buffer | undefined>
 }
 
 export const getInboundDriver = (): InboundDriver =>

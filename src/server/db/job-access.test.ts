@@ -39,8 +39,10 @@ import {
   application,
   applicationAnswer,
   candidate,
+  emailAttachment,
   emailMessage,
   evaluation,
+  file,
   interview,
   interviewInterviewer,
   job,
@@ -250,6 +252,69 @@ const changes: ((stageId: string) => ApplicationChange)[] = [
   () => ({ action: 'restore' }),
   () => ({ action: 'change_reason' }),
 ]
+
+it('only people who can work with candidates get the files of emails', async () => {
+  const [email] = await getDb()
+    .insert(emailMessage)
+    .values({
+      organizationId: orgId,
+      applicationId: inB,
+      to: '',
+      subject: 'Answer',
+      body: 'x',
+      direction: 'in',
+    })
+    .returning()
+  const [stored] = await getDb()
+    .insert(file)
+    .values({
+      organizationId: orgId,
+      storageKey: 'key',
+      originalName: 'offer.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 1,
+    })
+    .returning()
+  const row = { organizationId: orgId, emailMessageId: email!.id }
+  await getDb()
+    .insert(emailAttachment)
+    .values([
+      { ...row, name: 'photo.png', position: 1 },
+      { ...row, name: 'offer.pdf', position: 0, fileId: stored!.id },
+    ])
+  const names = async (viewer: Viewer) => {
+    const found = await applications.findApplication(viewer, inB)
+    return found?.emails[0]?.attachments.map(({ name }) => name)
+  }
+  const gets = async ({ userId }: Viewer, id: string) =>
+    (await applications.findFileForUser(userId, id)) !== undefined
+
+  const other = await createOrg('other')
+  const spy = await join('Spy', 'owner', other)
+  for (const viewer of [cem, spy]) {
+    expect(await gets(viewer, stored!.id)).toBe(false)
+    expect(await names(viewer)).toBeUndefined()
+  }
+  await putOn(jobB, cem, 'full_access')
+  // Whether they get the file of the email, and the resume.
+  for (const [role, attachment, resume] of [
+    ['full_access', true, true],
+    ['can_hire', true, true],
+    ['can_review', false, true],
+    ['can_create', false, false],
+  ] as const) {
+    if (role !== 'full_access') await setRole(jobB, cem, role)
+    expect(await gets(cem, stored!.id), role).toBe(attachment)
+    expect(await gets(cem, resumeB), role).toBe(resume)
+    expect(await names(cem), role).toEqual(
+      attachment ? ['offer.pdf', 'photo.png'] : undefined,
+    )
+  }
+  for (const viewer of [ada, bea, dan]) {
+    expect(await gets(viewer, stored!.id)).toBe(true)
+    expect(await names(viewer)).toEqual(['offer.pdf', 'photo.png'])
+  }
+})
 
 it('only people who can work with candidates read the emails', async () => {
   const email = { organizationId: orgId, applicationId: inB, body: 'x' }

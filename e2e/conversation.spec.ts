@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { APIRequestContext, Page } from '@playwright/test'
 import {
   addCandidate,
@@ -63,19 +64,13 @@ const site = 'http://localhost:3104'
 test.describe('with INBOUND_DOMAIN', () => {
   test.use({ baseURL: site })
 
-  /** What Resend does when an email comes in. The fake driver reads the email
-   * from its id. */
-  async function answer(
+  /** What Resend does when something happens to an email. */
+  async function report(
     request: APIRequestContext,
-    email: Record<string, unknown>,
+    type: string,
+    data: Record<string, unknown>,
   ) {
-    const data = {
-      email_id: Buffer.from(
-        JSON.stringify({ created_at: new Date().toISOString(), ...email }),
-      ).toString('base64url'),
-      to: email.to,
-    }
-    const body = JSON.stringify({ type: 'email.received', data })
+    const body = JSON.stringify({ type, data })
     const id = crypto.randomUUID()
     const timestamp = String(Math.floor(Date.now() / 1000))
     const signature = createHmac(
@@ -95,6 +90,137 @@ test.describe('with INBOUND_DOMAIN', () => {
     })
     expect(response.status()).toBe(200)
   }
+
+  /** The fake driver reads the email from its id. */
+  const answer = (request: APIRequestContext, email: Record<string, unknown>) =>
+    report(request, 'email.received', {
+      email_id: Buffer.from(
+        JSON.stringify({ created_at: new Date().toISOString(), ...email }),
+      ).toString('base64url'),
+      to: email.to,
+    })
+
+  test('an answer has its files, and an email that bounced says so', async ({
+    page,
+    request,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Filed Answers')
+    await createDraft(page, 'Filer', 'File')
+    const address = await addCandidate(page, 'Ann One')
+    const id = applicationId(page)
+    await page.getByRole('button', { name: 'Send email' }).click()
+    await subject(page).fill('Your papers')
+    await message(page).fill('Please send them')
+    await send(page).click()
+    await expect(messages(page)).toContainText(['Please send them'])
+    await expect(messages(page).getByText('Sending')).toHaveCount(0, {
+      timeout: 10_000,
+    })
+    const [sent] = await queryDatabase<{ token: string; id: string }>(
+      'careers',
+      `select reply_token as token, email_message.id from application
+       join email_message on application_id = application.id
+       where application.id = $1`,
+      [id],
+    )
+
+    const pdf = Buffer.from('%PDF-1.7 the real one')
+    const file = (filename: string, content = pdf) => ({
+      id: filename,
+      filename,
+      content_type: 'application/pdf',
+      content: content.toString('base64'),
+    })
+    const long = 'x'.repeat(200)
+    const email = (text: string, attachments: ReturnType<typeof file>[]) => ({
+      to: [`reply+${sent!.token}@reply.example.com`],
+      from: address,
+      subject: 'Re: Your papers',
+      text,
+      message_id: `<${crypto.randomUUID()}@mail.example>`,
+      attachments,
+    })
+    await answer(
+      request,
+      email('Here they are\n\nOn 3 Apr 2026, Olga wrote:\n> Please send them', [
+        file('cv.pdf'),
+        file('false.pdf', Buffer.from('<script>')),
+      ]),
+    )
+    const files = page.getByRole('list', { name: 'Attachments' })
+    await expect(async () => {
+      await page.reload()
+      await openTab(page, 'Emails')
+      await expect(files).toHaveCount(1, { timeout: 1000 })
+    }).toPass()
+    await expect(files.getByRole('listitem')).toHaveText([
+      'Download cv.pdf',
+      'false.pdf Not saved',
+    ])
+    await expect(files.getByRole('link')).toHaveCount(1)
+    const limits = page.getByText(
+      'HirePug could not save every file. It takes PDF, DOC and DOCX files of up to 10 MB, at most 20 per email.',
+    )
+    await expect(limits).toHaveCount(1)
+
+    const download = async () => {
+      // Does not leave the page, or the browser would ask about this.
+      const [saved] = await Promise.all([
+        page.waitForEvent('download'),
+        files.getByRole('link', { name: 'Download cv.pdf' }).click(),
+      ])
+      expect(saved.suggestedFilename()).toBe('cv.pdf')
+      expect(readFileSync(await saved.path())).toEqual(pdf)
+    }
+    await message(page).fill('A draft')
+    await download()
+    await expect(message(page)).toHaveValue('A draft')
+    await message(page).fill('')
+
+    // Only saved files, with names that try to break out, and no text.
+    await answer(
+      request,
+      email('', [file(`${long}.pdf`), file('<b>cv</b>\u202E.pdf')]),
+    )
+    await expect(async () => {
+      await page.reload()
+      await openTab(page, 'Emails')
+      await expect(files).toHaveCount(2, { timeout: 1000 })
+    }).toPass()
+    await expect(page.getByText('This email has no text.')).toHaveCount(1)
+    await expect(files.last().getByRole('link')).toHaveText([
+      `Download ${long.slice(4)}.pdf`,
+      'Download <b>cv</b>.pdf',
+    ])
+    await expect(limits).toHaveCount(1)
+    await page.setViewportSize({ width: 375, height: 700 })
+    expect(await fits(page)).toBe(true)
+    const link = (await files.last().getByRole('link').first().boundingBox())!
+    expect(link.x + link.width).toBeLessThan(375)
+    await page.setViewportSize({ width: 1280, height: 700 })
+
+    await report(request, 'email.bounced', { tags: { record: sent!.id } })
+    await page.reload()
+    await openTab(page, 'Emails')
+    await expect(page.getByText('Not delivered')).toHaveCount(1)
+    await expect(
+      messages(page).filter({ hasText: 'Not delivered' }),
+    ).toContainText('Please send them')
+    await openTab(page, 'Activity')
+    await expect(
+      page
+        .getByRole('tabpanel', { name: 'Activity' })
+        .getByText('Not delivered'),
+    ).toHaveCount(1)
+
+    await page.getByRole('link', { name: /see all applications/ }).click()
+    await page.getByRole('group').filter({ hasText: '3 emails' }).click()
+    await expect(page.getByText('Not delivered')).toHaveCount(1)
+    await expect(files).toHaveCount(2)
+    await download()
+    await page.setViewportSize({ width: 375, height: 700 })
+    expect(await fits(page)).toBe(true)
+  })
 
   test('an answer arrives, is marked, and is read', async ({
     page,

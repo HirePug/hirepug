@@ -14,6 +14,7 @@ import {
   application,
   candidate,
   deletedOrganization,
+  emailAttachment,
   emailMessage,
   file,
   job,
@@ -60,32 +61,38 @@ async function lockCandidates(tx: Tx, condition: ReturnType<typeof and>) {
 
 /** Deletes candidates that `lockCandidates` returned. */
 async function deleteLocked(tx: Tx, orgId: string, ids: string[]) {
-  const applications = await tx
-    .select({ id: application.id, resumeFileId: application.resumeFileId })
-    .from(application)
-    .where(inArray(application.candidateId, ids))
-  await forgetEmails(
-    tx,
-    inArray(
-      emailMessage.applicationId,
-      applications.map((row) => row.id),
-    ),
+  const isTheirs = inArray(application.candidateId, ids)
+  const isEmailOfTheirs = inArray(
+    emailMessage.applicationId,
+    tx.select({ id: application.id }).from(application).where(isTheirs),
   )
+  await forgetEmails(tx, isEmailOfTheirs)
   await forgetSentDailyEmails(tx, orgId)
-  await tx.delete(candidate).where(inArray(candidate.id, ids))
-  const files = await tx
-    .delete(file)
-    .where(
-      inArray(
-        file.id,
-        applications.flatMap((row) => row.resumeFileId ?? []),
-      ),
+  // Before the candidates, whose rows lead to the files.
+  for (const fileIds of [
+    tx
+      .select({ id: application.resumeFileId })
+      .from(application)
+      .where(isTheirs),
+    tx
+      .select({ id: emailAttachment.fileId })
+      .from(emailAttachment)
+      .innerJoin(
+        emailMessage,
+        eq(emailMessage.id, emailAttachment.emailMessageId),
+      )
+      .where(isEmailOfTheirs),
+  ]) {
+    const files = await tx
+      .delete(file)
+      .where(inArray(file.id, fileIds))
+      .returning({ key: file.storageKey })
+    await deleteFiles(
+      tx,
+      files.map((row) => row.key),
     )
-    .returning({ key: file.storageKey })
-  await deleteFiles(
-    tx,
-    files.map((row) => row.key),
-  )
+  }
+  await tx.delete(candidate).where(inArray(candidate.id, ids))
 }
 
 export function deleteCandidate(
