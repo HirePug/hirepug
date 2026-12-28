@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
 import { errorMessage } from '#/components/form.tsx'
@@ -49,8 +50,17 @@ const day = (iso: string) =>
     year: 'numeric',
   })
 
-const paid = (interval: Interval) =>
-  `paid ${interval === 'annual' ? 'yearly' : 'monthly'}`
+const often = (interval: Interval) =>
+  interval === 'annual' ? 'yearly' : 'monthly'
+
+const paid = (interval: Interval) => `paid ${often(interval)}`
+
+/** Such as "$2,490". */
+const price = (plan: { monthly: number; annual: number }, interval: Interval) =>
+  `$${(interval === 'annual' ? plan.annual : plan.monthly).toLocaleString('en-US')}`
+
+const per = (interval: Interval) =>
+  interval === 'annual' ? 'a year' : 'a month'
 
 const jobs = (n: number | null) =>
   n === null ? 'Unlimited open jobs' : `${n} open ${n === 1 ? 'job' : 'jobs'}`
@@ -76,6 +86,16 @@ const LOOK_FOR = 120_000
 
 const thank = (planName: string, prices = '') =>
   toast.success(`Thank you. Your ${planName} plan is active.${prices}`)
+
+/** What a press on a plan asks for, and the running plan that it showed. */
+type Choice = {
+  plan: Plan
+  interval: Interval
+  shown: { plan: Plan; interval: Interval } | null
+}
+
+/** Keeps its words while the page behind it gets newer data. */
+type Question = Choice & { title: string; text: ReactNode; confirm: string }
 
 /** The prices on the page follow the plan until the owner chooses. */
 const intervalShown = (
@@ -141,18 +161,22 @@ function Billing() {
   const [arrived, setArrived] = useState(false)
   if (data?.hasSubscription && !arrived) setArrived(true)
   const waiting = checkout === 'done' && !arrived
-  // The plan to confirm, because it may have been paid for already.
-  const [asking, setAsking] = useState<Plan>()
+  // Stays when it is closed, so that the dialog has its words while it fades out.
+  const [question, setQuestion] = useState<Question>()
+  const [asking, setAsking] = useState(false)
+  // About a plan that may have been paid for already, until that one arrives.
+  const asksAgain = asking && question?.shown === null
   useEffect(() => {
-    if (!asking || waiting) return
-    setAsking(undefined)
+    if (!asksAgain || waiting) return
+    setAsking(false)
     // The thanks under "Your plan" can be off the screen, and the plan that
     // arrived can be another one than the owner asked for.
     if (data?.status === 'active') {
       thank(data.plans.find((plan) => plan.id === data.plan)!.name)
     }
-  }, [asking, waiting, data])
-  const pressed = useRef<HTMLButtonElement>(null)
+  }, [asksAgain, waiting, data])
+  // Gets the focus when the question closes.
+  const focusAfter = useRef<HTMLElement>(null)
   const act = useAction(billingPageQuery.queryKey)
   // "Your plan" gets higher or lower when a plan appears. The browser can keep
   // the settings menu in place instead of the cards beside it.
@@ -171,14 +195,11 @@ function Billing() {
   const interval = intervalShown(chosen, data)
   const current = data.plans.find((plan) => plan.id === data.plan)!
 
-  async function choose(
-    planId: Plan,
-    shown: { plan: Plan; interval: Interval } | null,
-  ) {
-    setBusy(planId)
+  async function choose({ plan, interval: asked, shown }: Choice) {
+    setBusy(plan)
     try {
       const { url, found } = await choosePlan({
-        data: { plan: planId, interval, shown },
+        data: { plan, interval: asked, shown },
       })
       if (url) {
         window.location.assign(url)
@@ -195,7 +216,7 @@ function Billing() {
         const reloaded = queryClient.getQueryData(billingPageQuery.queryKey)
         const now = reloaded && intervalShown(lastChosen.current, reloaded)
         const prices =
-          now && now !== interval
+          now && now !== asked
             ? ` Prices are now shown per ${now === 'annual' ? 'year' : 'month'}.`
             : ''
         if (shown) {
@@ -213,6 +234,19 @@ function Billing() {
       toast.error(errorMessage(error))
     }
     setBusy(undefined)
+  }
+
+  function ask(button: HTMLButtonElement, next: Question) {
+    focusAfter.current = button
+    setQuestion(next)
+    setAsking(true)
+  }
+
+  function confirm() {
+    // The dialog can still be clicked while it fades out.
+    if (!asking || !question) return
+    focusAfter.current = focusAfter.current?.closest('li') ?? null
+    void choose(question)
   }
 
   async function portal() {
@@ -318,13 +352,9 @@ function Billing() {
                     {runs && !isCurrent && <Badge>Your plan</Badge>}
                   </div>
                   <p className="text-2xl font-bold">
-                    $
-                    {(interval === 'annual'
-                      ? plan.annual
-                      : plan.monthly
-                    ).toLocaleString('en-US')}
+                    {price(plan, interval)}
                     <span className="text-base font-normal text-muted-foreground">
-                      {interval === 'annual' ? ' a year' : ' a month'}
+                      {` ${per(interval)}`}
                     </span>
                   </p>
                 </div>
@@ -343,27 +373,38 @@ function Billing() {
                     isCurrent || busy !== undefined || (waiting && !mayPayAgain)
                   }
                   onClick={(event) => {
+                    const button = event.currentTarget
+                    const choice = { plan: plan.id, interval, shown: null }
                     if (waiting) {
-                      pressed.current = event.currentTarget
-                      setAsking(plan.id)
+                      ask(button, {
+                        ...choice,
+                        title: 'Choose a plan again?',
+                        text: late,
+                        confirm: 'Continue to checkout',
+                      })
+                    } else if (data.hasSubscription) {
+                      ask(button, {
+                        ...choice,
+                        shown: { plan: data.plan, interval: data.interval },
+                        title: runs
+                          ? `Change ${plan.name} from ${often(data.interval)} to ${often(interval)}?`
+                          : `Change from ${current.name} to ${plan.name}?`,
+                        text: `You now have ${current.name}, ${paid(data.interval)}. You change to ${plan.name}, ${paid(interval)}, for ${price(plan, interval)} ${per(interval)}. The change takes effect right away. If there is more to pay, you are charged now.`,
+                        confirm: runs
+                          ? `Switch to ${often(interval)}`
+                          : 'Change plan',
+                      })
                     } else {
                       // Before the button is disabled, which loses the focus.
-                      event.currentTarget
-                        .closest('li')
-                        ?.focus({ preventScroll: true })
-                      void choose(
-                        plan.id,
-                        data.hasSubscription
-                          ? { plan: data.plan, interval: data.interval }
-                          : null,
-                      )
+                      button.closest('li')?.focus({ preventScroll: true })
+                      void choose(choice)
                     }
                   }}
                 >
                   {isCurrent
                     ? 'Your plan'
                     : runs
-                      ? `Switch to ${interval === 'annual' ? 'yearly' : 'monthly'}`
+                      ? `Switch to ${often(interval)}`
                       : `Choose ${plan.name}`}
                 </Button>
               </li>
@@ -371,28 +412,27 @@ function Billing() {
           })}
         </ul>
       </Section>
-      <AlertDialog
-        open={asking !== undefined}
-        onOpenChange={() => setAsking(undefined)}
-      >
+      <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            const button = pressed.current
-            if (button?.disabled) {
-              button.closest('li')?.focus({ preventScroll: true })
-            } else button?.focus()
+            // The owner can have moved it while the dialog faded out.
+            if (document.activeElement !== document.body) return
+            const place = focusAfter.current
+            const target = place?.matches(':disabled')
+              ? place.closest('li')
+              : place
+            target?.focus({ preventScroll: true })
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>Choose a plan again?</AlertDialogTitle>
-            <AlertDialogDescription>{late}</AlertDialogDescription>
+            <AlertDialogTitle>{question?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{question?.text}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            {/* Can still be clicked while the dialog fades out. */}
-            <AlertDialogAction onClick={() => asking && choose(asking, null)}>
-              Continue to checkout
+            <AlertDialogAction onClick={confirm}>
+              {question?.confirm}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

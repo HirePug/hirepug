@@ -82,6 +82,37 @@ const choosePlanButtons = (page: Page) =>
 const chooseAgain = (page: Page) =>
   page.getByRole('alertdialog', { name: 'Choose a plan again?' })
 
+/** The question before a running plan is changed. */
+const changeQuestion = (page: Page) =>
+  page.getByRole('alertdialog', { name: /^Change / })
+
+async function confirmChange(page: Page) {
+  const dialog = changeQuestion(page)
+  await dialog
+    .getByRole('button', { name: /^(Change plan|Switch to \w+)$/ })
+    .click()
+  // It names the plans too.
+  await expect(dialog).toHaveCount(0)
+}
+
+const rightAway =
+  'The change takes effect right away. If there is more to pay, you are charged now.'
+
+/** Counts the changes that the page asks for. */
+function countChanges(page: Page) {
+  const sent: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent.push(request.url())
+  })
+  return sent
+}
+
+/** Comes back to the tab. Playwright's are always visible, so tell it. */
+const lookAgain = (page: Page) =>
+  page.evaluate(() =>
+    window.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+
 const planCard = (page: Page, plan: string) =>
   page.getByRole('listitem', { name: plan })
 
@@ -211,6 +242,7 @@ test.describe('with billing on', () => {
     await expect(page.getByText('8 of 10')).toBeVisible()
 
     await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await confirmChange(page)
     await expect(
       page.getByText('Starter allows 3 open jobs. Close 5 jobs first.'),
     ).toBeVisible()
@@ -224,6 +256,7 @@ test.describe('with billing on', () => {
     )
     await page.reload()
     await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await confirmChange(page)
     await expect(page.getByText('Your plan was changed.')).toBeVisible()
     await expect(page.getByText('Starter, paid monthly')).toBeVisible()
   })
@@ -578,6 +611,7 @@ test.describe('with billing on', () => {
         response.url().includes('/_serverFn/'),
       )
       await expect(message).toHaveCount(0)
+      await expect(page.getByRole('alertdialog')).toHaveCount(0)
       expect(sent).toBe(0)
       expect(
         await subscriptionOf(company.toLowerCase().replaceAll(' ', '-')),
@@ -628,6 +662,7 @@ test.describe('with billing on', () => {
 
       // Now the page knows about the plan.
       await page.getByRole('button', { name: 'Choose Scale' }).click()
+      await confirmChange(page)
       await expect(message).toHaveText(['Your plan was changed.'])
       await expect(page.getByText('Scale, paid monthly')).toBeVisible()
       expect(await subscriptionOf(slug)).toMatchObject([{ plan: 'scale' }])
@@ -812,6 +847,7 @@ test.describe('with billing on', () => {
       ).toBeVisible()
       const card = planCard(page, press.plan)
       await card.getByRole('button', { name: press.button }).click()
+      await confirmChange(page)
       await expect(toasts(page)).toHaveText([
         `Nothing was changed. Your plan is now ${message}.${prices}`,
       ])
@@ -831,6 +867,7 @@ test.describe('with billing on', () => {
         await expectSwitch(page, 'Scale', 'yearly')
         await expect(toasts(page)).toHaveCount(0)
         await page.getByRole('button', { name: 'Switch to yearly' }).click()
+        await confirmChange(page)
         await expect(toasts(page)).toHaveText(['Your plan was changed.'])
         await expect(page.getByText('Scale, paid yearly')).toBeVisible()
         expect(await subscriptionOf(slug)).toEqual([
@@ -841,6 +878,150 @@ test.describe('with billing on', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
   }
+
+  for (const { company, path } of [
+    { company: 'Just Paid Co', path: '/settings/billing' },
+    { company: 'Just Back Co', path: '/settings/billing?checkout=done' },
+  ]) {
+    test(`a press right after a plan has appeared on ${path} asks before it changes that plan`, async ({
+      page,
+    }) => {
+      const slug = company.toLowerCase().replaceAll(' ', '-')
+      await signUpWithCompany(page, 'Owner', company)
+      await page.goto(path, { waitUntil: 'networkidle' })
+      const choose = page.getByRole('button', { name: 'Choose Scale' })
+      await expect(choose).toBeVisible()
+      const sent = countChanges(page)
+      const checkouts: string[] = []
+      page.on('request', (request) => {
+        if (request.url().includes('/fake-checkout'))
+          checkouts.push(request.url())
+      })
+      await payElsewhere(page)
+      if (path === '/settings/billing') await lookAgain(page)
+      await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+      await choose.click()
+
+      const dialog = page.getByRole('alertdialog', {
+        name: 'Change from Growth to Scale?',
+      })
+      await expect(dialog).toHaveAccessibleDescription(
+        `You now have Growth, paid monthly. You change to Scale, paid monthly, for $249 a month. ${rightAway}`,
+      )
+      if (path !== '/settings/billing') {
+        // The page goes on looking, twice here.
+        for (let i = 0; i < 2; i++) {
+          await page.waitForResponse((response) =>
+            response.url().includes('/_serverFn/'),
+          )
+        }
+        await expect(dialog).toBeVisible()
+      }
+      const growth = { plan: 'growth', interval: 'monthly', status: 'active' }
+      expect(await subscriptionOf(slug)).toEqual([growth])
+
+      // Neither way out changes anything.
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(choose).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(choose).toBeFocused()
+      expect(sent).toEqual([])
+      expect(await subscriptionOf(slug)).toEqual([growth])
+
+      await choose.click()
+      await dialog.getByRole('button', { name: 'Change plan' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(toasts(page)).toHaveText(['Your plan was changed.'])
+      await expect(page.getByText('Scale, paid monthly')).toBeVisible()
+      await expect(planCard(page, 'Scale')).toBeFocused()
+      expect(sent).toHaveLength(1)
+      expect(checkouts).toEqual([])
+      expect(await subscriptionOf(slug)).toEqual([{ ...growth, plan: 'scale' }])
+    })
+  }
+
+  test('a plan whose payment failed is changed after a question that names the prices on the page, and fits on a phone', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Failed Change Co')
+    await payElsewhere(page)
+    await queryDatabase(
+      'billing',
+      `update subscription set status = 'past_due' where organization_id = ${organizationOf}`,
+      ['failed-change-co'],
+    )
+    await openBilling(page)
+    await expect(page.getByText('Payment failed.')).toBeVisible()
+    await chooseHowToPay(page, 'Yearly')
+    await expect(planCard(page, 'Scale')).toContainText('$2,490 a year')
+    const dialog = changeQuestion(page)
+    const cancel = dialog.getByRole('button', { name: 'Cancel' })
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 568 })
+      for (const press of ['Choose Scale', 'Switch to yearly']) {
+        await page.getByRole('button', { name: press }).click()
+        for (const part of [
+          dialog,
+          cancel,
+          dialog.getByRole('button', { name: /^(Change plan|Switch to)/ }),
+        ]) {
+          await expect(part).toBeInViewport({ ratio: 1 })
+        }
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width)
+        await cancel.click()
+        await expect(dialog).toHaveCount(0)
+      }
+    }
+
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await expect(dialog).toHaveAccessibleName('Change from Growth to Scale?')
+    await expect(dialog).toHaveAccessibleDescription(
+      `You now have Growth, paid monthly. You change to Scale, paid yearly, for $2,490 a year. ${rightAway}`,
+    )
+    await confirmChange(page)
+    await expect(toasts(page)).toHaveText(['Your plan was changed.'])
+    expect(await subscriptionOf('failed-change-co')).toMatchObject([
+      { plan: 'scale', interval: 'annual' },
+    ])
+  })
+
+  test('a question keeps its words when the plan changes behind it, and then changes nothing', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Changed Behind Co')
+    await payElsewhere(page)
+    await openBilling(page)
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    const dialog = changeQuestion(page)
+    const words = `You now have Growth, paid monthly. You change to Scale, paid monthly, for $249 a month. ${rightAway}`
+    await expect(dialog).toHaveAccessibleDescription(words)
+
+    await queryDatabase(
+      'billing',
+      `update subscription set plan = 'unlimited', interval = 'annual' where organization_id = ${organizationOf}`,
+      ['changed-behind-co'],
+    )
+    await lookAgain(page)
+    await expect(page.getByText('Unlimited, paid yearly')).toBeVisible()
+    await expect(page.getByText('$2,490 a year')).toBeVisible()
+    await expect(dialog).toHaveAccessibleName('Change from Growth to Scale?')
+    await expect(dialog).toHaveAccessibleDescription(words)
+
+    await confirmChange(page)
+    await expect(toasts(page)).toHaveText([
+      'Nothing was changed. Your plan is now Unlimited, paid yearly. Prices are now shown per year.',
+    ])
+    await expect(planCard(page, 'Scale')).toBeFocused()
+    expect(await subscriptionOf('changed-behind-co')).toEqual([
+      { plan: 'unlimited', interval: 'annual', status: 'active' },
+    ])
+  })
 
   test('the message does not say that the prices are per year when the owner pressed "Monthly" before the answer', async ({
     page,
@@ -860,6 +1041,7 @@ test.describe('with billing on', () => {
     })
     const card = planCard(page, 'Unlimited')
     await card.getByRole('button').click()
+    await confirmChange(page)
     await expect(card.getByRole('button')).toBeDisabled()
     await howToPay(page, 'Monthly').click()
     pressed.resolve()
@@ -1176,6 +1358,7 @@ test.describe('with billing on', () => {
     )
     await chooseHowToPay(other, 'Monthly')
     await other.getByRole('button', { name: 'Switch to monthly' }).click()
+    await confirmChange(other)
     await expect(other.getByText('Growth, paid monthly')).toBeVisible()
     await expect(howToPay(page, 'Monthly')).toHaveAttribute(
       'aria-pressed',
@@ -1186,12 +1369,14 @@ test.describe('with billing on', () => {
     // A choice stays, and is what is bought.
     await howToPay(page, 'Yearly').click()
     await other.getByRole('button', { name: 'Choose Scale' }).click()
+    await confirmChange(other)
     await expect(page.getByText('Scale, paid monthly')).toBeVisible()
     await expect(howToPay(page, 'Yearly')).toHaveAttribute(
       'aria-pressed',
       'true',
     )
     await page.getByRole('button', { name: 'Switch to yearly' }).click()
+    await confirmChange(page)
     await expect(page.getByText('Scale, paid yearly')).toBeVisible()
     expect(await subscriptionOf('follow-co')).toEqual([
       { plan: 'scale', interval: 'annual', status: 'active' },
@@ -1221,13 +1406,21 @@ test.describe('with billing on', () => {
       if (request.url().includes('/fake-checkout'))
         checkouts.push(request.url())
     })
-    for (const [name, to, interval] of [
-      ['Yearly', 'yearly', 'annual'],
-      ['Monthly', 'monthly', 'monthly'],
+    for (const [name, from, to, price, interval] of [
+      ['Yearly', 'monthly', 'yearly', '$990 a year', 'annual'],
+      ['Monthly', 'yearly', 'monthly', '$99 a month', 'monthly'],
     ] as const) {
       await chooseHowToPay(page, name)
       await expectSwitch(page, 'Growth', to)
       await page.getByRole('button', { name: `Switch to ${to}` }).click()
+      const dialog = page.getByRole('alertdialog', {
+        name: `Change Growth from ${from} to ${to}?`,
+      })
+      await expect(dialog).toHaveAccessibleDescription(
+        `You now have Growth, paid ${from}. You change to Growth, paid ${to}, for ${price}. ${rightAway}`,
+      )
+      await dialog.getByRole('button', { name: `Switch to ${to}` }).click()
+      await expect(dialog).toHaveCount(0)
       await expect(toasts(page).first()).toHaveText('Your plan was changed.')
       await expect(page.getByText(`Growth, paid ${to}`)).toBeVisible()
       await expect(yourPlan).toHaveCount(1)
@@ -1312,8 +1505,21 @@ test.describe('with billing on', () => {
       return answer.resolve
     }
 
+    const confirmWithKeyboard = async () => {
+      await expect(
+        changeQuestion(page).getByRole('button', { name: 'Cancel' }),
+      ).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(
+        changeQuestion(page).getByRole('button', { name: 'Change plan' }),
+      ).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(changeQuestion(page)).toHaveCount(0)
+    }
+
     let answer = await hold(true)
     await scale.getByRole('button').press('Enter')
+    await confirmWithKeyboard()
     await expect(scale.getByRole('button')).toBeDisabled()
     await expect(scale).toBeFocused()
     answer()
@@ -1325,6 +1531,7 @@ test.describe('with billing on', () => {
 
     answer = await hold()
     await page.keyboard.press('Enter')
+    await confirmWithKeyboard()
     await expect(scale).toBeFocused()
     answer()
     await expect(page.getByText('Scale, paid monthly')).toBeVisible()
@@ -1336,6 +1543,7 @@ test.describe('with billing on', () => {
 
     answer = await hold()
     await starter.getByRole('button').press('Enter')
+    await confirmWithKeyboard()
     await expect(starter).toBeFocused()
     await howToPay(page, 'Monthly').focus()
     answer()
@@ -1624,7 +1832,10 @@ test.describe('with billing on', () => {
     await expect(visitor.getByText('Painter')).toBeVisible()
     await expect(poweredBy).toHaveCount(0)
 
-    await choosePlan(page, 'Starter')
+    await page.goto('/settings/billing', { waitUntil: 'networkidle' })
+    await page.getByRole('button', { name: 'Choose Starter' }).click()
+    await confirmChange(page)
+    await expect(page.getByText('Starter, paid monthly')).toBeVisible()
     await visitor.reload()
     await expect(poweredBy).toBeVisible()
   })
