@@ -123,6 +123,19 @@ async function expectNoSidewaysScroll(page: Page) {
   )
 }
 
+/** As in a browser that does not keep what is in view in place by itself. */
+const stopScrollAnchoring = (page: Page) =>
+  page.addStyleTag({ content: '* { overflow-anchor: none !important }' })
+
+const scrollFromBottom = (page: Page, distance: number) =>
+  page.evaluate((fromBottom) => {
+    const { scrollHeight, clientHeight } = document.documentElement
+    window.scrollTo(0, scrollHeight - clientHeight - fromBottom)
+  }, distance)
+
+const topOfScale = (page: Page) =>
+  planCard(page, 'Scale').evaluate((card) => card.getBoundingClientRect().top)
+
 /** A payment that HirePug hears of while the page stays as it is. */
 async function payElsewhere(page: Page) {
   const paid = await page.request.get(
@@ -1226,38 +1239,41 @@ test.describe('with billing on', () => {
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
-  for (const { asked, width, height } of [
+  for (const { asked, width, height, fromBottom = 0, anchoring = true } of [
     { asked: false, width: 1280, height: 720 },
     { asked: true, width: 1280, height: 720 },
     // The title of the page is in view too.
     { asked: false, width: 1280, height: 1100 },
     { asked: false, width: 375, height: 667 },
     { asked: true, width: 375, height: 667 },
+    // Without scroll anchoring, only the page itself keeps the cards in place.
+    ...[{ anchoring: true }, { anchoring: false }].flatMap((browser) => [
+      { asked: false, width: 1280, height: 720, fromBottom: 60, ...browser },
+      { asked: false, width: 1280, height: 720, fromBottom: 120, ...browser },
+      { asked: true, width: 1280, height: 720, fromBottom: 40, ...browser },
+      { asked: false, width: 375, height: 667, fromBottom: 90, ...browser },
+      { asked: false, width: 375, height: 667, fromBottom: 130, ...browser },
+    ]),
   ]) {
-    test(`the cards stay in place when a plan appears ${asked ? 'while the page asks' : 'after a press'}, at ${width} x ${height}`, async ({
+    test(`the cards stay in place when a plan appears ${asked ? 'while the page asks' : 'after a press'}, at ${width} x ${height}, ${fromBottom} from the bottom${anchoring ? '' : ', without scroll anchoring'}`, async ({
       page,
     }) => {
       await signUpWithCompany(
         page,
         'Owner',
-        `Still ${asked ? 'Asked' : 'Pressed'} ${width} ${height} Co`,
+        `Still ${asked ? 'Asked' : 'Pressed'} ${width} ${height} ${fromBottom} ${anchoring ? '' : 'Loose '}Co`,
       )
       if (asked) await comeBackWaiting(page)
       else await page.goto('/settings/billing')
+      if (!anchoring) await stopScrollAnchoring(page)
       await page.setViewportSize({ width, height })
       // Works only once React is ready.
       await chooseHowToPay(page, 'Monthly')
-      await page.evaluate(() =>
-        window.scrollTo(0, document.documentElement.scrollHeight),
-      )
+      await scrollFromBottom(page, fromBottom)
       await expect
         .poll(() => page.evaluate(() => window.scrollY))
         .toBeGreaterThan(0)
-      const top = () =>
-        page
-          .locator('li[aria-label="Scale"]')
-          .evaluate((card) => card.getBoundingClientRect().top)
-      const before = await top()
+      const before = await topOfScale(page)
       const choose = page.getByRole('button', { name: 'Choose Scale' })
       if (asked) {
         await choose.click()
@@ -1265,16 +1281,67 @@ test.describe('with billing on', () => {
         await payElsewhere(page)
       } else {
         await payElsewhere(page)
-        await choose.click()
+        // Its top, or Playwright first scrolls a button that is cut off.
+        await choose.click({ position: { x: 60, y: 8 } })
       }
       await expect(toasts(page)).toHaveText(
         'Thank you. Your Growth plan is active.',
       )
       await expect(page.getByText('14 days left in your trial.')).toHaveCount(0)
       await expect(chooseAgain(page)).toHaveCount(0)
-      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1)
+      expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
     })
   }
+
+  for (const anchoring of [true, false]) {
+    test(`the cards stay in place when the bar at the top goes away later than the plan appears${anchoring ? '' : ', without scroll anchoring'}`, async ({
+      page,
+    }) => {
+      await signUpWithCompany(
+        page,
+        'Owner',
+        `Later Bar ${anchoring ? '' : 'Loose '}Co`,
+      )
+      await page.goto('/settings/billing')
+      if (!anchoring) await stopScrollAnchoring(page)
+      await chooseHowToPay(page, 'Monthly')
+      await scrollFromBottom(page, 60)
+      const before = await topOfScale(page)
+      // Holds every answer but those of the Billing page's own requests.
+      const held = Promise.withResolvers<void>()
+      await page.route('**/_serverFn/**', async (route) => {
+        if (route.request().method() === 'POST') return route.continue()
+        const response = await route.fetch()
+        if (!(await response.text()).includes('openJobLimit')) {
+          await held.promise
+        }
+        return route.fulfill({ response })
+      })
+      await payElsewhere(page)
+      await page.getByRole('button', { name: 'Choose Scale' }).click()
+      await expect(page.getByText('Growth, paid monthly')).toBeAttached()
+      const trial = page.getByText('14 days left in your trial.')
+      await expect(trial).toBeAttached()
+      expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
+      held.resolve()
+      await expect(trial).toHaveCount(0)
+      expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+  }
+
+  test('at the very top, the page stays there when the bar goes away', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Still Top Co')
+    await page.goto('/settings/billing?checkout=done')
+    const trial = page.getByText('14 days left in your trial.')
+    await expect(trial).toBeVisible()
+    await payElsewhere(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(trial).toHaveCount(0)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  })
 
   test('"How to pay" fits on a narrow phone, and is one row on a wide screen', async ({
     page,
