@@ -65,8 +65,8 @@ export const billingPageQuery = queryOptions({
 
 /**
  * Starts a checkout, or changes a paid plan right away. Returns the checkout
- * address, or null when the plan already changed. Changes nothing when a plan
- * runs that the page did not show yet, and returns that plan as `found`.
+ * address, or null when the plan already changed. Changes nothing when another
+ * plan runs than the page showed, and returns that plan as `found`.
  */
 export const choosePlan = createServerFn({ method: 'POST' })
   .middleware([requireOwnerEvenIfReadOnly])
@@ -74,8 +74,10 @@ export const choosePlan = createServerFn({ method: 'POST' })
     z.object({
       plan: z.enum(planIds),
       interval: z.enum(intervals),
-      /** Whether the page showed a running plan when the owner chose. */
-      hasSubscription: z.boolean(),
+      /** The running plan on the page when the owner chose, or null. */
+      shown: z
+        .object({ plan: z.enum(planIds), interval: z.enum(intervals) })
+        .nullable(),
     }),
   )
   .handler(async ({ data, context }) => {
@@ -84,10 +86,15 @@ export const choosePlan = createServerFn({ method: 'POST' })
     const driver = getBillingDriver()
 
     if (billing.hasSubscription && billing.subscriptionId) {
-      // The owner asked for a checkout, not to change what was just paid for.
-      if (!data.hasSubscription) {
+      // The owner did not choose to change this plan: it was just paid for, or
+      // another owner just changed to it.
+      if (
+        data.shown?.plan !== billing.plan ||
+        data.shown.interval !== billing.interval
+      ) {
         const { name } = plans[billing.plan]
-        return { url: null, found: { name, status: billing.status } }
+        const { interval, status } = billing
+        return { url: null, found: { name, interval, status } }
       }
       if (billing.plan === data.plan && billing.interval === data.interval) {
         return { url: null }

@@ -2,7 +2,12 @@ import { eq, inArray, ne, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { initialStages } from '#/lib/jobs.ts'
-import { getAuth } from '#/server/auth.ts'
+import {
+  endOtherSessions,
+  endSession,
+  getAuth,
+  listSessions,
+} from '#/server/auth.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
 import { getHiringTeam } from '#/server/db/job-access.ts'
@@ -21,6 +26,7 @@ import {
   jobMember,
   member,
   organization,
+  session,
   subscription,
   user,
 } from '#/server/db/schema.ts'
@@ -930,6 +936,108 @@ describe('organization details', () => {
         headers: team.owner.headers,
       }),
     ).rejects.toThrow('full address')
+  })
+})
+
+describe('sessions', () => {
+  const day = 86_400_000
+
+  /** Signs in once more. */
+  async function signInAgain(email: string) {
+    const { headers } = await api().signInEmail({
+      body: { email, password: 'correct horse' },
+      returnHeaders: true,
+    })
+    const [cookie] = headers.getSetCookie()
+    return new Headers({ cookie: cookie!.split(';')[0]! })
+  }
+  const current = async (headers: Headers) =>
+    (await api().getSession({ headers }))?.session
+
+  it('lists the sessions that still work, the current one first, without tokens', async () => {
+    const ann = await signUp('ann')
+    await signUp('ben')
+    const second = await current(await signInAgain(ann.email))
+    const expired = await current(await signInAgain(ann.email))
+    await getDb()
+      .update(session)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(session.id, expired!.id))
+    // Also long after signing in, when Better Auth's own list is refused.
+    const first = (await current(ann.headers))!
+    await getDb()
+      .update(session)
+      .set({ createdAt: new Date(Date.now() - 3 * day) })
+      .where(eq(session.id, first.id))
+    await expect(api().listSessions({ headers: ann.headers })).rejects.toThrow()
+
+    const rows = await listSessions(ann.id, first.id)
+    expect(rows.map((row) => [row.id, row.current])).toEqual([
+      [first.id, true],
+      [second!.id, false],
+    ])
+    expect(Object.keys(rows[0]!).sort()).toEqual([
+      'createdAt',
+      'current',
+      'device',
+      'id',
+      'ipAddress',
+      'updatedAt',
+    ])
+  })
+
+  it('ends one session, or all others', async () => {
+    const ann = await signUp('ann')
+    const others = [
+      await signInAgain(ann.email),
+      await signInAgain(ann.email),
+      await signInAgain(ann.email),
+    ]
+    const { id } = (await current(others[0]!))!
+    await endSession(ann.id, id)
+    // Ended already.
+    await endSession(ann.id, id)
+    expect(await current(others[0]!)).toBeUndefined()
+    expect(await current(others[1]!)).toBeDefined()
+
+    await endOtherSessions(ann.id, (await current(ann.headers))!.id)
+    expect(await current(others[1]!)).toBeUndefined()
+    expect(await current(others[2]!)).toBeUndefined()
+    expect(await current(ann.headers)).toBeDefined()
+  })
+
+  it('nobody sees or ends a session of someone else, also not an owner', async () => {
+    const team = await createTeam('org-a')
+    const mate = await join(team, 'mate', 'member')
+    const own = (await current(team.owner.headers))!
+    const { id } = (await current(mate.headers))!
+
+    expect(
+      (await listSessions(team.owner.id, own.id)).map((row) => row.id),
+    ).toEqual([own.id])
+    await endSession(team.owner.id, id)
+    await endOtherSessions(team.owner.id, own.id)
+    expect(await current(mate.headers)).toBeDefined()
+  })
+
+  it('writes when a session was last used once an hour', async () => {
+    const ann = await signUp('ann')
+    const { id } = (await current(ann.headers))!
+    const usedAfter = async (minutes: number) => {
+      const before = new Date(Date.now() - minutes * 60_000)
+      await getDb()
+        .update(session)
+        .set({
+          updatedAt: before,
+          expiresAt: new Date(before.getTime() + 7 * day),
+        })
+        .where(eq(session.id, id))
+      await current(ann.headers)
+      const [row] = await listSessions(ann.id, id)
+      return row!.updatedAt.getTime() > before.getTime()
+    }
+    expect(await usedAfter(59)).toBe(false)
+    expect(await usedAfter(61)).toBe(true)
   })
 })
 

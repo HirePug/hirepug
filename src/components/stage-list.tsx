@@ -10,6 +10,7 @@ import {
   moved,
   movedButton,
   rowOf,
+  stillAtUndo,
   useListFocus,
   useRowDrag,
 } from '#/components/sortable-row.tsx'
@@ -65,7 +66,7 @@ export function StageList({
   onDelete: (stage: Stage, moveTo?: string) => Change
 }) {
   const router = useRouter()
-  const { root, focusOn } = useListFocus(changes.busy)
+  const { root, focusOn } = useListFocus(changes.busy, '[data-add]')
   const [highlighted, setHighlighted] = useState(highlight)
   useLayoutEffect(() => {
     if (!highlight) return
@@ -219,6 +220,7 @@ export function StageList({
         </>
       ) : (
         <Button
+          data-add
           variant="secondary"
           size="sm"
           onClick={() => start({ kind: 'add' })}
@@ -440,9 +442,10 @@ export function StageList({
               canUndo={!mode}
               onUndo={async () => {
                 const id = movedStage.current
-                if ((await changes.undo()) && id) {
-                  void focusOn(`${rowOf(id)} [data-rename]`)
-                }
+                const ended = await changes.undo()
+                if (!ended || !stillAtUndo()) return
+                if (id) void focusOn(`${rowOf(id)} [data-rename]`)
+                else if (ended === 'refused') void focusOn('[data-add]')
               }}
               className={changes.note ? 'shadow-md' : ''}
             />

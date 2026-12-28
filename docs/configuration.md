@@ -13,6 +13,8 @@ HirePug is configured with environment variables. The app checks them when it st
 | `WORKER_MODE`                                                                       | `inline`                | `inline`: web and background worker in one process. `off`: web only. `only`: worker only; it answers nothing but `/api/health`.                                   |
 | `SIGNUP_MODE`                                                                       | `open`                  | `open`: anyone can create an organization. `single`: only the first user can; everyone else joins by invitation.                                                  |
 | `TRUSTED_PROXIES`                                                                   | `1`                     | How many reverse proxies a request passes before it reaches HirePug, from `0` to `10`. See [visitor addresses](#visitor-addresses).                               |
+| `CAPTCHA_DRIVER`                                                                    | `none`                  | `none`, or `altcha`: an extra check against spam on the forms for candidates. See [spam](#spam).                                                                  |
+| `ALTCHA_HMAC_KEY`                                                                   | not set                 | Required with `altcha`. Secret for signing its challenges, at least 32 characters. Generate one with `openssl rand -base64 32`.                                   |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                          | not set                 | Turns on Google sign-in. Set both or neither.                                                                                                                     |
 | `STORAGE_DRIVER`                                                                    | `local`                 | Where uploaded files are kept. `local`: on disk. `s3`: any S3-compatible storage.                                                                                 |
 | `STORAGE_LOCAL_PATH`                                                                | `/data/uploads`         | Folder for the `local` driver.                                                                                                                                    |
@@ -23,6 +25,7 @@ HirePug is configured with environment variables. The app checks them when it st
 | `RESEND_API_KEY`                                                                    | not set                 | Required with `resend`, and with `INBOUND_DOMAIN`. Verify the domain of `EMAIL_FROM` there first.                                                                 |
 | `INBOUND_DOMAIN`                                                                    | not set                 | Receives candidates' answers at this domain, such as `reply.example.com`. See [receiving email](#receiving-email).                                                |
 | `RESEND_WEBHOOK_SECRET`                                                             | not set                 | Required with `INBOUND_DOMAIN`. Signs the events Resend sends to `{APP_URL}/api/webhooks/resend`. Starts with `whsec_`.                                           |
+| `INBOUND_DRIVER`                                                                    | `resend`                | `resend`: gets answers from Resend. `fake`: asks nobody, for tests, and only with `APP_URL` on `localhost`.                                                       |
 | `BILLING_ENABLED`                                                                   | `false`                 | Plans, trials and the billing page, for HirePug Cloud. Leave it off to self-host: every feature then works with no limits. See [billing](#billing).               |
 | `BILLING_DRIVER`                                                                    | `creem`                 | `creem`: payments through [Creem](https://creem.io). `fake`: charges nobody, for tests, and only with `APP_URL` on `localhost`.                                   |
 | `CREEM_API_KEY`                                                                     | not set                 | Required with `creem`. Keys starting with `creem_test_` use Creem's test mode.                                                                                    |
@@ -67,6 +70,19 @@ Behind a reverse proxy, HirePug reads the visitor's address from the `X-Forwarde
 
 If the number is too low, all visitors share one limit and real candidates may be turned away. If it is too high, visitors can invent an address and avoid the limits.
 
+## Spam
+
+The application form and "Email me this link" have a hidden field that only bots fill in, refuse what is sent within three seconds, and have the limits above. If spam still gets through, set `CAPTCHA_DRIVER=altcha` and `ALTCHA_HMAC_KEY`.
+
+When someone sends one of these forms, their browser then first solves a small puzzle by itself, with [Altcha](https://altcha.org)'s open-source library. That usually takes less than three seconds. There is nothing to see or to do for candidates, but sending thousands of applications becomes slow and expensive.
+
+- Nothing goes to another company. HirePug makes the puzzles and checks the solutions, and its own pages contain the script that solves them.
+- Each solution works once, and for a few minutes. HirePug remembers for ten minutes that it was used, and nothing about the visitor with it.
+- It needs HTTPS, because browsers offer the cryptography only there. HirePug refuses to start when `APP_URL` or `CAREERS_URL` starts with `http://`, except on `localhost`.
+- On a website without HTTPS, the widget cannot solve the puzzle, even when HirePug itself has HTTPS. A job in the widget then shows a link to its own page instead of the application form, and no "Email me this link".
+
+It holds for all companies on the instance.
+
 ## Email
 
 With `EMAIL_DRIVER=console` nothing is delivered, so new accounts skip email verification. Owners and admins can copy invitation links from the team page, and password reset links appear in the app's log.
@@ -85,18 +101,20 @@ With `INBOUND_DOMAIN` set, every email to a candidate has a reply address of its
 
 1. Choose a subdomain that is only for this, such as `reply.example.com`. Never use a domain that already receives email: its mail would go to Resend instead.
 2. Add the subdomain in Resend, turn on receiving, and copy the `MX` record that Resend shows to your DNS.
-3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the event `email.received`. Resend must be able to reach that address.
+3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the events `email.received`, `email.bounced`, `email.suppressed` and `email.failed`. Resend must be able to reach that address.
 4. Set `INBOUND_DOMAIN` to the subdomain, `RESEND_WEBHOOK_SECRET` to the webhook's signing secret, and `RESEND_API_KEY` to a key with full access. A key that may only send cannot read received emails.
 
 Received emails count toward Resend's quota like sent ones. Resend's free plan has 100 a day and 3,000 a month for both together.
 
 What to expect:
 
-- Answers are on the application, and no longer in the sender's own inbox. Nobody is notified of them yet.
+- Answers are on the application, and no longer in the sender's own inbox.
+- HirePug emails whoever wrote to the candidate, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
 - Owners, admins, and people who can work with candidates on the job can read them.
-- Attachments are not saved.
+- PDF, DOC and DOCX files of up to 10 MB are saved with the answer, at most 20 per email. Other files are listed by name as "Not saved", up to 100 per email. If HirePug still cannot get a file from Resend after its last try, it stores the answer without it.
 - An email that belongs to no application is dropped. So are automatic replies and mailing lists.
 - If HirePug cannot get an email from Resend, it tries again for about 17 hours. Each failure is in the log.
+- An email to a candidate that did not arrive shows "Not delivered". An email that could not even be sent always does. A bounce after that shows only with `EMAIL_DRIVER=resend`, with an API key of the same Resend account as the webhook. With SMTP, the message about a bounce goes to the address in `EMAIL_FROM`.
 - Resend keeps its own copy for 30 days, also after the candidate is deleted in HirePug.
 
 ## Billing

@@ -15,6 +15,7 @@ it('sends the email with its calendar file and a key against doubles', async () 
     {
       ...message,
       replyTo: 'c@x.com',
+      recordId: 'row-1',
       calendar: { method: 'CANCEL', content: 'BEGIN:VCALENDAR' },
     },
     'job-1',
@@ -55,6 +56,7 @@ describe('an email with a Message-ID', () => {
     messageId: '<2@reply.x.com>',
     inReplyTo: '<1@reply.x.com>',
     references: ['<0@reply.x.com>', '<1@reply.x.com>'],
+    recordId: 'row-1',
   }
   const stub = (answer: () => Response) => {
     const fetch = vi.fn(async (..._: [string, RequestInit]) =>
@@ -74,6 +76,8 @@ describe('an email with a Message-ID', () => {
         'In-Reply-To': '<1@reply.x.com>',
         References: '<0@reply.x.com> <1@reply.x.com>',
       },
+      // Leads from an event back to our record of the email.
+      tags: [{ name: 'record', value: 'row-1' }],
     })
     expect(fetch.mock.calls[1]![0]).toBe('https://api.resend.com/emails/e1')
     expect(fetch).toHaveBeenCalledTimes(2)

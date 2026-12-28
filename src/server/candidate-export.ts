@@ -10,29 +10,51 @@ import type { Viewer } from '#/server/db/job-access.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { zip } from '#/server/zip.ts'
 
-/** Everything about a candidate: a JSON file and their resumes, as a zip. */
+/** Everything about a candidate: a JSON file and their files, as a zip. */
 export async function exportCandidate(viewer: Viewer, candidateId: string) {
   const person = await findCandidate(viewer, candidateId)
   if (!person) return undefined
   const { fullName, email, phone, location, linkedinUrl, websiteUrl } = person
 
-  const resumes: { name: string; content: Uint8Array }[] = []
+  const files: { name: string; content: Uint8Array }[] = []
+  /** Adds a file to a folder. Returns its path, or null if there is no such
+   * file or the storage has lost it. */
+  async function addFile(folder: string, id: string | null, name: string) {
+    const file = id && (await findFileForUser(viewer.userId, id))
+    const content = file && (await getStorageDriver().get(file.storageKey))
+    if (!content) return null
+    const number = files.filter((row) => row.name.startsWith(folder)).length + 1
+    // Candidates choose the names, which must stay inside the folder.
+    const path = `${folder}/${number} ${name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')}`
+    files.push({ name: path, content })
+    return path
+  }
   const applications = []
   for (const { id, stage } of person.applications) {
     const found = await findApplication(viewer, id)
     if (!found) continue
     const { resume } = found
-    // Stays null if the storage has lost the file.
-    let resumeFile: string | null = null
-    if (resume) {
-      const file = await findFileForUser(viewer.userId, resume.id)
-      const content = file && (await getStorageDriver().get(file.storageKey))
-      if (content) {
-        // Candidates choose the names, which must stay inside the folder.
-        const name = resume.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')
-        resumeFile = `resumes/${resumes.length + 1} ${name}`
-        resumes.push({ name: resumeFile, content })
-      }
+    const resumeFile =
+      resume && (await addFile('resumes', resume.id, resume.name))
+    const emails = []
+    for (const {
+      id: _,
+      applicationId: __,
+      isUnread: ___,
+      status,
+      attachments,
+      ...message
+    } of found.emails) {
+      const received = message.direction === 'in'
+      const list = []
+      for (const { name, fileId } of attachments)
+        list.push({ name, file: await addFile('attachments', fileId, name) })
+      emails.push({
+        ...message,
+        // Each is left out where it says nothing.
+        status: received ? undefined : status,
+        attachments: received ? list : undefined,
+      })
     }
     applications.push({
       job: found.job.title,
@@ -65,11 +87,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
           interviewers: interviewers.map(({ name }) => name),
         }),
       ),
-      emails: found.emails.map(({ id: _, status, ...message }) => ({
-        ...message,
-        // Left out for a received email, which has none.
-        status: message.direction === 'out' ? status : undefined,
-      })),
+      emails,
       timeline: found.timeline.map(({ actor, type, data, createdAt }) => ({
         actor,
         type,
@@ -99,6 +117,6 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       name: 'candidate.json',
       content: Buffer.from(JSON.stringify(data, null, 2)),
     },
-    ...resumes,
+    ...files,
   ])
 }

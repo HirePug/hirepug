@@ -117,7 +117,10 @@ function AlertDialogDescription({
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn('leading-normal text-muted-foreground', className)}
+      className={cn(
+        'leading-normal wrap-anywhere text-muted-foreground',
+        className,
+      )}
       {...props}
     />
   )

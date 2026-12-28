@@ -120,7 +120,8 @@ async function apply(name: string) {
   return { id, candidateId: found.candidate.id, key: stored!.key }
 }
 
-/** Stores an answer from a candidate, sent to the address of an application. */
+/** Stores an answer from a candidate, sent to the address of an application, with
+ * a file and one that was not saved. Returns where the file is. */
 async function receive(applicationId: string, text: string) {
   getEnv().INBOUND_DOMAIN = 'reply.example.com'
   onTestFinished(() => {
@@ -132,7 +133,9 @@ async function receive(applicationId: string, text: string) {
     .set({ replyToken: sql`coalesce(${application.replyToken}, ${token})` })
     .where(eq(application.id, applicationId))
     .returning({ token: application.replyToken })
-  await storeReceivedEmail({
+  const key = `${orgA}/attachments/${crypto.randomUUID()}.pdf`
+  await getStorageDriver().put(key, Buffer.from(`%PDF ${text}`))
+  const email = {
     id: text,
     receivedAt: new Date('2026-04-03T22:13:42Z'),
     recipients: [`reply+${row!.token}@reply.example.com`],
@@ -142,7 +145,14 @@ async function receive(applicationId: string, text: string) {
     html: '',
     messageId: `<${text}@home.example>`,
     headers: new Map([['from', 'At Home <private@home.example>']]),
-  })
+    attachments: [],
+  }
+  const saved = { storageKey: key, mimeType: 'application/pdf', sizeBytes: 9 }
+  await storeReceivedEmail(email, [
+    { name: `../${text} home.example.pdf`, saved },
+    { name: `${text} home.example.zip` },
+  ])
+  return key
 }
 
 /** Every row of every table that contains a text, as "table: row". */
@@ -191,8 +201,13 @@ describe('deleteCandidate', () => {
         body: 'Hi',
       })
     }
-    await receive(grace.id, 'kiwi')
-    expect(await rowsWith('kiwi')).toHaveLength(1)
+    const kiwi = await receive(grace.id, 'kiwi')
+    const plum = await receive(linus.id, 'plum')
+    // The email, its two attachments and the file.
+    expect(await rowsWith('kiwi')).toHaveLength(4)
+    const plumBefore = await rowsWith('plum')
+    // The lead hears of it: the record, and the email in the queue.
+    expect((await rowsWith('New answer about Grace')).length).toBeGreaterThan(1)
     // A daily email that was sent, and names both.
     await getDb().transaction((tx) =>
       queueEmail(
@@ -232,13 +247,17 @@ describe('deleteCandidate', () => {
     expect(await rowsWith(grace.candidateId)).toEqual([])
     expect(await rowsWith(grace.id)).toEqual([])
     expect(await rowsWith(replyToken!)).toEqual([])
-    expect(await rowsWith('home.example')).toEqual([])
+    expect(await rowsWith('kiwi')).toEqual([])
+    expect(await rowsWith('plum')).toEqual(plumBefore)
+    expect(await rowsWith('New answer about Grace')).toEqual([])
     expect(await rowsWith('linus')).toEqual(linusBefore)
     const storage = getStorageDriver()
     await expect
       .poll(() => storage.get(grace.key), { timeout: 10_000 })
       .toBeNull()
+    await expect.poll(() => storage.get(kiwi), { timeout: 10_000 }).toBeNull()
     expect(await storage.get(linus.key)).not.toBeNull()
+    expect(await storage.get(plum)).not.toBeNull()
     expect((await listAuditLog(orgA)).rows).toMatchObject([
       { type: 'candidate_deleted', actor: 'Acme owner', data: {} },
     ])
@@ -318,13 +337,14 @@ describe('the time limit', () => {
       resume: null,
       answers: [],
     })
+    const keys: string[] = []
     for (const name of ['Old', 'Recent']) {
       const [found] = await getDb()
         .select({ id: application.id })
         .from(application)
         .innerJoin(candidate, eq(candidate.id, application.candidateId))
         .where(eq(candidate.fullName, name))
-      await receive(found!.id, `From ${name}`)
+      keys.push(await receive(found!.id, `From ${name}`))
     }
     // Rejected long ago, but considered again.
     const again = await rejected('Again', 100)
@@ -343,14 +363,18 @@ describe('the time limit', () => {
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Again', 'Both', 'Recent'])
     expect(await rowsWith('From Old')).toEqual([])
-    expect(await rowsWith('From Recent')).toHaveLength(1)
+    expect(await rowsWith('From Recent')).toHaveLength(4)
+    await expect
+      .poll(() => getStorageDriver().get(keys[0]!), { timeout: 10_000 })
+      .toBeNull()
+    expect(await getStorageDriver().get(keys[1]!)).not.toBeNull()
 
     const { rows } = await listAuditLog(orgA)
     expect(rows).toMatchObject([
       { type: 'candidates_expired', actor: null, data: { count: 1 } },
       { type: 'retention_changed', data: { from: null, to: 30 } },
     ])
-  })
+  }, 20_000)
 
   it('waits for someone who is undoing a rejection', async () => {
     const { id } = await rejected('Lucky', 31)
@@ -383,7 +407,7 @@ describe('the time limit', () => {
 
 it('deleteOrganization needs the name, and leaves other organizations alone', async () => {
   const { id, key } = await apply('Grace')
-  await receive(id, 'kiwi')
+  const kiwi = await receive(id, 'kiwi')
   const logo = `${orgA}/logo.png`
   await getStorageDriver().put(logo, new Uint8Array([1]))
   await getDb()
@@ -434,6 +458,9 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
     .toBeNull()
   await expect
     .poll(() => getStorageDriver().get(logo), { timeout: 10_000 })
+    .toBeNull()
+  await expect
+    .poll(() => getStorageDriver().get(kiwi), { timeout: 10_000 })
     .toBeNull()
 }, 20_000)
 
@@ -843,6 +870,7 @@ it('exportCandidate has the data and the resume, and only for the team', async (
     body: 'Dear Grace',
   })
   await receive(id, 'kiwi')
+  await getStorageDriver().delete(await receive(id, 'lost'))
   expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
@@ -864,7 +892,16 @@ it('exportCandidate has the data and the resume, and only for the team', async (
       },
     ],
   })
-  expect(data.applications[0].emails).toEqual([
+  const [first, ...answers] = data.applications[0].emails
+  const [kiwi, lost] = ['About kiwi', 'About lost'].map((subject) =>
+    answers.find((email: { subject: string }) => email.subject === subject),
+  )
+  expect(lost.attachments).toEqual([
+    { name: '../lost home.example.pdf', file: null },
+    { name: 'lost home.example.zip', file: null },
+  ])
+  expect(first).not.toHaveProperty('attachments')
+  expect([first, kiwi]).toEqual([
     expect.objectContaining({ direction: 'out', status: 'queued' }),
     {
       direction: 'in',
@@ -874,8 +911,18 @@ it('exportCandidate has the data and the resume, and only for the team', async (
       subject: 'About kiwi',
       body: 'kiwi, to reply@reply.example.com',
       createdAt: '2026-04-03T22:13:42.000Z',
+      attachments: [
+        {
+          name: '../kiwi home.example.pdf',
+          file: 'attachments/1 .._kiwi home.example.pdf',
+        },
+        { name: 'kiwi home.example.zip', file: null },
+      ],
     },
   ])
+  expect(readFileSync(join(folder, kiwi.attachments[0].file), 'utf8')).toBe(
+    '%PDF kiwi',
+  )
   expect(
     readFileSync(join(folder, data.applications[0].resume.file), 'utf8'),
   ).toBe('%PDF Grace')

@@ -6,6 +6,12 @@ const EXAMPLE_AUTH_SECRET = 'change-me-generate-with-openssl-rand-base64-32'
 const isLocal = (url: string) =>
   ['localhost', '127.0.0.1'].includes(new URL(url).hostname)
 
+/** Whether browsers offer cryptography to a page at this address. */
+const isSecure = (url: string) => {
+  const { protocol, hostname } = new URL(url)
+  return protocol === 'https:' || /(^|\.)localhost$/.test(hostname)
+}
+
 // The Creem product for each plan and way of paying, see billing/plans.ts.
 const productIds = {
   CREEM_PRODUCT_STARTER_MONTHLY: z.string().optional(),
@@ -66,6 +72,11 @@ const schema = z
         'must be the signing secret of the webhook in Resend, which starts with whsec_',
       )
       .optional(),
+    // `fake` never asks Resend for an email and works only on localhost, for
+    // tests.
+    INBOUND_DRIVER: z.enum(['resend', 'fake']).default('resend'),
+    CAPTCHA_DRIVER: z.enum(['none', 'altcha']).default('none'),
+    ALTCHA_HMAC_KEY: z.string().min(32).optional(),
     BILLING_ENABLED: z.stringbool().default(false),
     // `fake` charges nobody and works only on localhost, for tests.
     BILLING_DRIVER: z.enum(['creem', 'fake']).default('creem'),
@@ -100,9 +111,24 @@ const schema = z
     }
     if (env.INBOUND_DOMAIN) {
       requireAll('when INBOUND_DOMAIN is set', [
-        'RESEND_API_KEY',
+        ...(env.INBOUND_DRIVER === 'resend'
+          ? (['RESEND_API_KEY'] as const)
+          : []),
         'RESEND_WEBHOOK_SECRET',
       ])
+    }
+    if (env.CAPTCHA_DRIVER === 'altcha') {
+      requireAll('when CAPTCHA_DRIVER=altcha', ['ALTCHA_HMAC_KEY'])
+      for (const key of ['APP_URL', 'CAREERS_URL'] as const) {
+        if (env[key] && !isSecure(env[key])) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message:
+              'must start with https:// when CAPTCHA_DRIVER=altcha, or be on localhost',
+          })
+        }
+      }
     }
     if (env.STORAGE_DRIVER === 's3') {
       requireAll('when STORAGE_DRIVER=s3', [
@@ -120,12 +146,14 @@ const schema = z
         ...(env.BILLING_DRIVER === 'creem' ? (['CREEM_API_KEY'] as const) : []),
       ])
     }
-    if (env.BILLING_DRIVER === 'fake' && !isLocal(env.APP_URL)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['BILLING_DRIVER'],
-        message: 'fake is only for tests, with APP_URL on localhost',
-      })
+    for (const driver of ['BILLING_DRIVER', 'INBOUND_DRIVER'] as const) {
+      if (env[driver] === 'fake' && !isLocal(env.APP_URL)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [driver],
+          message: 'fake is only for tests, with APP_URL on localhost',
+        })
+      }
     }
     if (env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET) {
       requireAll('for Google sign-in', [

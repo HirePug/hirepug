@@ -17,6 +17,7 @@ import {
   useTimeZone,
   viewerTimeZone,
 } from '#/components/time.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -37,7 +38,7 @@ export function PipelineBoard({
   cards,
   canEdit,
   canMove,
-  changes: { change, focusNext, focusMenu },
+  changes: { change, focusNext, focusMenu, focusName },
 }: {
   stages: Stage[]
   /** In the order to show them. */
@@ -82,7 +83,7 @@ export function PipelineBoard({
             canMove={canMove}
             dragging={dragged !== undefined}
             focusNext={focusNext}
-            focusMenu={focusMenu}
+            focusName={focusName}
             cards={cards.filter((card) => card.stageId === stage.id)}
             onDrop={
               dragged && dragged.stageId !== stage.id
@@ -124,7 +125,7 @@ function Column({
   canMove,
   dragging,
   focusNext,
-  focusMenu,
+  focusName,
   onDrop,
   children,
 }: {
@@ -134,7 +135,7 @@ function Column({
   canMove: boolean
   dragging: boolean
   focusNext: StageChanges['focusNext']
-  focusMenu: StageChanges['focusMenu']
+  focusName: StageChanges['focusName']
   /** Missing when the dragged card cannot go here. */
   onDrop?: () => void
   children: (card: BoardCard) => React.ReactNode
@@ -155,7 +156,7 @@ function Column({
     // The button has gone, and the focus with it.
     if (cards.length <= shown + CARDS_SHOWN) {
       const name = list.current?.children[shown]?.querySelector('a')
-      if (name) focusMenu(name)
+      if (name) focusName(name)
     }
   }
   const headingId = `stage-${stage.id}`
@@ -300,6 +301,7 @@ function CardItem({
         >
           {appliedAgo(card, timeZone)}
         </span>
+        {card.hasNewEmail && <Badge className="my-0.5">New email</Badge>}
       </div>
       {card.interview && <NextInterview {...card.interview} />}
       {/* The way to move a card with a keyboard or on a phone. */}

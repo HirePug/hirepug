@@ -664,6 +664,93 @@ test.describe('with billing on', () => {
     })
   }
 
+  // The page shows Growth, paid monthly, while a colleague changes the plan.
+  for (const { company, press, now, message, openJobs } of [
+    {
+      company: 'Old Switch Co',
+      press: { plan: 'Growth', button: 'Switch to yearly' },
+      now: { plan: 'scale', interval: 'monthly', status: 'active' },
+      message: 'Scale, paid monthly',
+      openJobs: 0,
+    },
+    {
+      company: 'Old Interval Co',
+      press: { plan: 'Scale', button: 'Choose Scale' },
+      now: { plan: 'growth', interval: 'annual', status: 'active' },
+      message: 'Growth, paid yearly',
+      openJobs: 0,
+    },
+    {
+      company: 'Old Same Co',
+      press: { plan: 'Scale', button: 'Choose Scale' },
+      now: { plan: 'scale', interval: 'monthly', status: 'active' },
+      message: 'Scale, paid monthly',
+      openJobs: 0,
+    },
+    {
+      company: 'Old Jobs Co',
+      press: { plan: 'Starter', button: 'Choose Starter' },
+      now: { plan: 'scale', interval: 'monthly', status: 'active' },
+      message: 'Scale, paid monthly',
+      openJobs: 8,
+    },
+    {
+      company: 'Old Card Co',
+      press: { plan: 'Unlimited', button: 'Choose Unlimited' },
+      now: { plan: 'scale', interval: 'monthly', status: 'past_due' },
+      message: 'Scale, paid monthly',
+      openJobs: 0,
+    },
+  ]) {
+    test(`"${press.button}" with ${openJobs} open jobs on a page that still shows Growth, paid monthly, leaves ${message}, that is ${now.status}, as it is`, async ({
+      page,
+    }) => {
+      const slug = company.toLowerCase().replaceAll(' ', '-')
+      const switches = press.button === 'Switch to yearly'
+      await signUpWithCompany(page, 'Owner', company)
+      await payElsewhere(page)
+      await page.goto('/settings/billing')
+      await chooseHowToPay(page, switches ? 'Yearly' : 'Monthly')
+      await page.setViewportSize({ width: 375, height: 667 })
+      const checkouts = await chooseBeforeLooking(page)
+      await addOpenJobs('billing', slug, openJobs)
+      await queryDatabase(
+        'billing',
+        `update subscription set plan = $2, interval = $3, status = $4 where organization_id = ${organizationOf}`,
+        [slug, now.plan, now.interval, now.status],
+      )
+
+      await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+      const card = planCard(page, press.plan)
+      await card.getByRole('button', { name: press.button }).click()
+      await expect(toasts(page)).toHaveText([
+        `Nothing was changed. Your plan is now ${message}.`,
+      ])
+      await expect(toasts(page)).toBeInViewport({ ratio: 1 })
+      await expectNoSidewaysScroll(page)
+      await expect(page.getByText(message, { exact: true })).toBeVisible()
+      await expect(page.getByText('Payment failed.')).toHaveCount(
+        now.status === 'active' ? 0 : 1,
+      )
+      await expect(card).toBeFocused()
+      expect(await subscriptionOf(slug)).toEqual([now])
+
+      if (switches) {
+        // Now the page knows about the plan.
+        await expectSwitch(page, 'Scale', 'yearly')
+        await expect(toasts(page)).toHaveCount(0)
+        await page.getByRole('button', { name: 'Switch to yearly' }).click()
+        await expect(toasts(page)).toHaveText(['Your plan was changed.'])
+        await expect(page.getByText('Scale, paid yearly')).toBeVisible()
+        expect(await subscriptionOf(slug)).toEqual([
+          { ...now, interval: 'annual' },
+        ])
+      }
+      expect(checkouts).toEqual([])
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+  }
+
   test('a running plan that is found after the owner has left the page is said there', async ({
     page,
   }) => {

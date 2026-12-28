@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useHydrated } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
   Field,
   NativeSelectField,
@@ -228,9 +229,7 @@ function Form({
   }, [hydrated])
 
   useBlocker({
-    shouldBlockFn: () =>
-      dirty.current &&
-      !window.confirm('You have unsaved changes. Leave without saving?'),
+    shouldBlockFn: () => dirty.current && !confirmLeaving(),
     enableBeforeUnload: () => dirty.current,
   })
   const queryClient = useQueryClient()

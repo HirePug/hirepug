@@ -218,6 +218,10 @@ const memberHasRight = (jobId: Column | string, right: JobRight) =>
 export const memberSeesCandidates = (jobId: Column | string) =>
   memberHasRight(jobId, 'seeCandidates')
 
+/** The same for whether they can work with them, and read their emails. */
+export const memberWorksWithCandidates = (jobId: Column | string) =>
+  memberHasRight(jobId, 'workWithCandidates')
+
 /** The same for whether they get emails about its new applications. */
 export const memberHearsOfApplications = (jobId: Column | string) =>
   and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
@@ -253,6 +257,30 @@ export const listApplicationRecipients = (orgId: string, jobId: string) =>
         eq(member.organizationId, orgId),
         eq(member.applicationEmails, 'immediate'),
         memberHearsOfApplications(jobId),
+      ),
+    )
+
+/** Who hears about an answer from a candidate: the lead of the job, and who wrote
+ * to them, if they can read it now. */
+export const listAnswerRecipients = (
+  tx: Tx,
+  orgId: string,
+  jobId: string,
+  writerId: string | null,
+) =>
+  tx
+    .select({ name: user.name, email: user.email })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        eq(member.organizationId, orgId),
+        memberWorksWithCandidates(jobId),
+        or(
+          // Only the lead has this right by their role on the job.
+          memberIsOnJob(jobId, 'chooseLead'),
+          writerId ? eq(member.userId, writerId) : undefined,
+        ),
       ),
     )
 

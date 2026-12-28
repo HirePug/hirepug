@@ -39,8 +39,10 @@ import {
   application,
   applicationAnswer,
   candidate,
+  emailAttachment,
   emailMessage,
   evaluation,
+  file,
   interview,
   interviewInterviewer,
   job,
@@ -251,6 +253,69 @@ const changes: ((stageId: string) => ApplicationChange)[] = [
   () => ({ action: 'change_reason' }),
 ]
 
+it('only people who can work with candidates get the files of emails', async () => {
+  const [email] = await getDb()
+    .insert(emailMessage)
+    .values({
+      organizationId: orgId,
+      applicationId: inB,
+      to: '',
+      subject: 'Answer',
+      body: 'x',
+      direction: 'in',
+    })
+    .returning()
+  const [stored] = await getDb()
+    .insert(file)
+    .values({
+      organizationId: orgId,
+      storageKey: 'key',
+      originalName: 'offer.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 1,
+    })
+    .returning()
+  const row = { organizationId: orgId, emailMessageId: email!.id }
+  await getDb()
+    .insert(emailAttachment)
+    .values([
+      { ...row, name: 'photo.png', position: 1 },
+      { ...row, name: 'offer.pdf', position: 0, fileId: stored!.id },
+    ])
+  const names = async (viewer: Viewer) => {
+    const found = await applications.findApplication(viewer, inB)
+    return found?.emails[0]?.attachments.map(({ name }) => name)
+  }
+  const gets = async ({ userId }: Viewer, id: string) =>
+    (await applications.findFileForUser(userId, id)) !== undefined
+
+  const other = await createOrg('other')
+  const spy = await join('Spy', 'owner', other)
+  for (const viewer of [cem, spy]) {
+    expect(await gets(viewer, stored!.id)).toBe(false)
+    expect(await names(viewer)).toBeUndefined()
+  }
+  await putOn(jobB, cem, 'full_access')
+  // Whether they get the file of the email, and the resume.
+  for (const [role, attachment, resume] of [
+    ['full_access', true, true],
+    ['can_hire', true, true],
+    ['can_review', false, true],
+    ['can_create', false, false],
+  ] as const) {
+    if (role !== 'full_access') await setRole(jobB, cem, role)
+    expect(await gets(cem, stored!.id), role).toBe(attachment)
+    expect(await gets(cem, resumeB), role).toBe(resume)
+    expect(await names(cem), role).toEqual(
+      attachment ? ['offer.pdf', 'photo.png'] : undefined,
+    )
+  }
+  for (const viewer of [ada, bea, dan]) {
+    expect(await gets(viewer, stored!.id)).toBe(true)
+    expect(await names(viewer)).toEqual(['offer.pdf', 'photo.png'])
+  }
+})
+
 it('only people who can work with candidates read the emails', async () => {
   const email = { organizationId: orgId, applicationId: inB, body: 'x' }
   await getDb()
@@ -278,6 +343,130 @@ it('only people who can work with candidates read the emails', async () => {
   for (const viewer of [ada, bea, dan]) {
     expect(await subjects(viewer)).toEqual(['Answer', 'Sent'])
   }
+})
+
+describe('a new answer', () => {
+  const email = () => ({
+    organizationId: orgId,
+    applicationId: inB,
+    to: '',
+    subject: 'Answer',
+    body: 'x',
+    direction: 'in' as const,
+    status: 'sent' as const,
+  })
+  const answer = async () => {
+    const [row] = await getDb().insert(emailMessage).values(email()).returning()
+    return row!.id
+  }
+  /** Where someone sees that Bob answered. */
+  async function marks(viewer: Viewer) {
+    const list = await applications.listApplications(viewer, everything)
+    const bob = (await applications.findApplication(ada, inB))!.candidate.id
+    const person = await applications.findCandidate(viewer, bob)
+    return {
+      board: (await applications.listPipeline(viewer, jobB)).some(
+        (row) => row.hasNewEmail,
+      ),
+      table: list.rows.some((row) => row.id === inB && row.hasNewEmail),
+      candidate: person?.applications.some((row) => row.hasNewEmail) ?? false,
+      emails: (await applications.listCandidateEmails(viewer, bob)).filter(
+        (row) => row.isUnread,
+      ).length,
+      application:
+        (await applications.findApplication(viewer, inB))?.emails.filter(
+          (row) => row.isUnread,
+        ).length ?? 0,
+    }
+  }
+  const none = {
+    board: false,
+    table: false,
+    candidate: false,
+    emails: 0,
+    application: 0,
+  }
+  const one = {
+    board: true,
+    table: true,
+    candidate: true,
+    emails: 1,
+    application: 1,
+  }
+
+  it('is marked for who can read it, until one of them has', async () => {
+    expect(await marks(ada)).toEqual(none)
+    const id = await answer()
+    await putOn(jobB, cem, 'can_review')
+    for (const viewer of [ada, bea, dan]) {
+      expect(await marks(viewer)).toEqual(one)
+    }
+    expect(await marks(cem)).toEqual(none)
+    await setRole(jobB, cem, 'can_hire')
+    expect(await marks(cem)).toEqual(one)
+    const later = await answer()
+    await applications.markEmailsRead(cem, inB, [id])
+    // Not the one that came in between.
+    expect(await marks(ada)).toEqual(one)
+    await applications.markEmailsRead(cem, inB, [later])
+    for (const viewer of [ada, bea, cem, dan]) {
+      expect(await marks(viewer)).toEqual(none)
+    }
+  })
+
+  it('counts only on the jobs whose emails someone reads', async () => {
+    const bobInA = await apply(jobA, 'Bob')
+    await setRole(jobA, cem, 'can_hire')
+    await answer()
+    await getDb()
+      .insert(emailMessage)
+      .values({ ...email(), applicationId: bobInA })
+    const bob = (await applications.findApplication(ada, inB))!.candidate.id
+    const seen = async (viewer: Viewer) =>
+      (await applications.listCandidateEmails(viewer, bob)).map(
+        (row) => row.applicationId,
+      )
+    const marked = async (viewer: Viewer) =>
+      (await applications.findCandidate(viewer, bob))!.applications
+        .filter((row) => row.hasNewEmail)
+        .map((row) => row.id)
+    for (const role of [undefined, 'can_review'] as const) {
+      if (role) await putOn(jobB, cem, role)
+      expect(await seen(cem)).toEqual([bobInA])
+      expect(await marked(cem)).toEqual([bobInA])
+    }
+    expect((await seen(ada)).sort()).toEqual([bobInA, inB].sort())
+    const other = { ...ada, orgId: await createOrg('other') }
+    expect(await seen(other)).toEqual([])
+  })
+
+  it('is marked as read only by who can read it', async () => {
+    const id = await answer()
+    const [elsewhere] = await getDb()
+      .insert(emailMessage)
+      .values({ ...email(), applicationId: inA })
+      .returning()
+    const other = { ...ada, orgId: await createOrg('other') }
+    const unknown = 'This application does not exist.'
+    await expect(applications.markEmailsRead(other, inB, [id])).rejects.toThrow(
+      unknown,
+    )
+    await expect(applications.markEmailsRead(cem, inB, [id])).rejects.toThrow(
+      unknown,
+    )
+    await putOn(jobB, cem, 'can_review')
+    await expect(applications.markEmailsRead(cem, inB, [id])).rejects.toThrow(
+      roleRefused,
+    )
+    // Nor through an application that they may read.
+    await applications.markEmailsRead(dan, inB, [elsewhere!.id])
+    expect(await marks(ada)).toEqual(one)
+    const [row] = await getDb()
+      .select({ readAt: emailMessage.readAt })
+      .from(emailMessage)
+      .where(eq(emailMessage.id, elsewhere!.id))
+    expect(row!.readAt).toBeNull()
+  })
 })
 
 describe('a member who is not on a job', () => {

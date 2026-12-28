@@ -5,6 +5,7 @@ import { SpamTrap } from '#/components/application-form.tsx'
 import { Field, FormError, SubmitButton, useForm } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { jobLinkSchema } from '#/lib/application.ts'
+import { addSolution } from '#/lib/captcha.ts'
 import { linkNotSent } from '#/lib/careers.ts'
 import { emailJobLink } from '#/lib/functions/careers.ts'
 
@@ -13,11 +14,13 @@ import { emailJobLink } from '#/lib/functions/careers.ts'
 export function ApplyLater({
   jobId,
   openedAt,
+  captcha,
   pageUrl,
   children,
 }: {
   jobId: string
   openedAt: number
+  captcha: boolean
   /** The job's public page, when this is not on it but in the widget. */
   pageUrl?: string
   /** Shown before the button. */
@@ -33,6 +36,7 @@ export function ApplyLater({
     async ({ email }, raw) => {
       raw.set('jobId', jobId)
       raw.set('openedAt', String(openedAt))
+      if (captcha) await addSolution(raw)
       await emailJobLink({ data: raw })
       setOpen(false)
       setSentTo({ email, height: box.current?.offsetHeight })

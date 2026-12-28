@@ -111,6 +111,61 @@ describe('parseEnv', () => {
     )
   })
 
+  describe('CAPTCHA_DRIVER', () => {
+    const key = 'k'.repeat(32)
+    const altcha = {
+      ...valid,
+      CAPTCHA_DRIVER: 'altcha',
+      ALTCHA_HMAC_KEY: key,
+    }
+
+    it('is off by default, and then needs no key and no HTTPS', () => {
+      const env = {
+        ...valid,
+        APP_URL: 'http://hire.example.com',
+        CAREERS_URL: 'http://jobs.example.com',
+      }
+      expect(parseEnv(env).CAPTCHA_DRIVER).toBe('none')
+      expect(() => parseEnv({ ...env, CAPTCHA_DRIVER: 'none' })).not.toThrow()
+      expect(() => parseEnv({ ...valid, CAPTCHA_DRIVER: 'other' })).toThrow(
+        /CAPTCHA_DRIVER/,
+      )
+    })
+
+    it('requires a key of 32 characters with altcha', () => {
+      expect(parseEnv(altcha).ALTCHA_HMAC_KEY).toBe(key)
+      expect(() => parseEnv({ ...altcha, ALTCHA_HMAC_KEY: '' })).toThrow(
+        /ALTCHA_HMAC_KEY: is required when CAPTCHA_DRIVER=altcha/,
+      )
+      expect(() =>
+        parseEnv({ ...altcha, ALTCHA_HMAC_KEY: key.slice(1) }),
+      ).toThrow(/ALTCHA_HMAC_KEY/)
+    })
+
+    it.each(['APP_URL', 'CAREERS_URL'])(
+      'requires HTTPS in %s with altcha, except on localhost',
+      (name) => {
+        for (const url of [
+          'https://hire.example.com',
+          'http://localhost:3001',
+          'http://jobs.localhost:3001',
+        ]) {
+          expect(() => parseEnv({ ...altcha, [name]: url }), url).not.toThrow()
+        }
+        for (const url of [
+          'http://hire.example.com',
+          'http://localhost.example.com',
+          'http://notlocalhost',
+          'http://192.168.1.10:3000',
+        ]) {
+          expect(() => parseEnv({ ...altcha, [name]: url }), url).toThrow(
+            `${name}: must start with https:// when CAPTCHA_DRIVER=altcha`,
+          )
+        }
+      },
+    )
+  })
+
   it('requires the S3 settings only for the s3 driver', () => {
     expect(() => parseEnv({ ...valid, STORAGE_DRIVER: 's3' })).toThrow(
       /S3_ENDPOINT: is required when STORAGE_DRIVER=s3\n.*S3_REGION/,
@@ -147,11 +202,34 @@ describe('parseEnv', () => {
     )
   })
 
-  it('allows the fake billing driver on localhost only', () => {
-    const fake = { ...valid, BILLING_DRIVER: 'fake' }
-    expect(() => parseEnv(fake)).not.toThrow()
+  it.each(['BILLING_DRIVER', 'INBOUND_DRIVER'])(
+    'allows the fake %s on localhost only',
+    (driver) => {
+      const fake = { ...valid, [driver]: 'fake' }
+      expect(() => parseEnv(fake)).not.toThrow()
+      for (const APP_URL of [
+        'https://hire.example.com',
+        'https://localhost.example.com',
+        'http://192.168.1.10:3000',
+      ]) {
+        expect(() => parseEnv({ ...fake, APP_URL })).toThrow(
+          `${driver}: fake is only for tests`,
+        )
+      }
+    },
+  )
+
+  it('receives emails through Resend unless told otherwise', () => {
+    expect(parseEnv(valid).INBOUND_DRIVER).toBe('resend')
+    const env = {
+      ...valid,
+      INBOUND_DOMAIN: 'reply.example.com',
+      INBOUND_DRIVER: 'fake',
+    }
+    // Still checks the signature, but has no use for a key.
+    expect(() => parseEnv(env)).toThrow(/RESEND_WEBHOOK_SECRET: is required/)
     expect(() =>
-      parseEnv({ ...fake, APP_URL: 'https://hire.example.com' }),
-    ).toThrow(/BILLING_DRIVER: fake is only for tests/)
+      parseEnv({ ...env, RESEND_WEBHOOK_SECRET: webhookSecret }),
+    ).not.toThrow()
   })
 })

@@ -667,6 +667,8 @@ export const emailMessage = pgTable(
     inReplyTo: text(),
     fromAddress: text(),
     fromName: text(),
+    /** When someone on the team first saw it. Empty while it is unread. */
+    readAt: timestamp({ withTimezone: true }),
     status: text({ enum: ['queued', 'sent', 'failed', 'replaced'] })
       .notNull()
       .default('queued'),
@@ -680,6 +682,29 @@ export const emailMessage = pgTable(
     index().on(table.noteId),
     // The id first: answers are matched by it alone.
     uniqueIndex().on(table.messageId, table.organizationId),
+  ],
+)
+
+/** The files of an answer from a candidate, also those that were not saved. */
+export const emailAttachment = pgTable(
+  'email_attachment',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    emailMessageId: uuid()
+      .notNull()
+      .references(() => emailMessage.id, { onDelete: 'cascade' }),
+    // Empty when it was not saved.
+    fileId: uuid().references(() => file.id, { onDelete: 'set null' }),
+    name: text().notNull(),
+    // Within the email.
+    position: integer().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.emailMessageId),
+    index().on(table.fileId),
   ],
 )
 
