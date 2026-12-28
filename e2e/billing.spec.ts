@@ -1944,6 +1944,26 @@ test.describe('with billing on', () => {
     await expect(onPlan).toHaveCount(0)
     await expect(page.getByLabel('Template', { exact: true })).toBeEnabled()
     await expectNoSidewaysScroll(page)
+
+    // The templates say so too, in the list and on the template's own page.
+    const templateNotSent = page.getByText(
+      /^Not sent during your trial\. Once you choose a plan, sent as soon as someone applies\.?$/,
+    )
+    const hearBack = page.getByText(
+      'HirePug sends these for you, so candidates always hear back.',
+      { exact: true },
+    )
+    await page.goto('/settings/templates')
+    await expect(templateNotSent).toBeVisible()
+    await expect(
+      page.getByText('HirePug sends these for you.', { exact: true }),
+    ).toBeVisible()
+    await expect(hearBack).toHaveCount(0)
+    await expectNoSidewaysScroll(page)
+    await page.getByRole('link', { name: 'Edit Application received' }).click()
+    await expect(page.getByLabel('Subject')).toBeVisible()
+    await expect(templateNotSent).toBeVisible()
+    await expectNoSidewaysScroll(page)
     await page.setViewportSize({ width: 1280, height: 720 })
 
     const visitor = await newVisitor(browser, baseURL)
@@ -1982,6 +2002,12 @@ test.describe('with billing on', () => {
     await page.goto(form)
     await expect(onPlan).toBeVisible()
     await expect(onTrial).toHaveCount(0)
+    await page.goto('/settings/templates')
+    await expect(hearBack).toBeVisible()
+    await expect(
+      page.getByText('Sent as soon as someone applies', { exact: true }),
+    ).toBeVisible()
+    await expect(templateNotSent).toHaveCount(0)
     await apply('Paula Plan')
     await expect.poll(confirmed).toEqual([{ full_name: 'Paula Plan' }])
   })

@@ -20,6 +20,7 @@ import {
   useListChanges,
   useListFocus,
 } from '#/components/sortable-row.tsx'
+import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
 import { templatesQuery } from '#/lib/functions/emails.ts'
 import {
@@ -30,7 +31,6 @@ import {
   saveQuestion,
   updateFormSettings,
 } from '#/lib/functions/jobs.ts'
-import { viewerQuery } from '#/lib/functions/session.ts'
 import {
   formFields,
   keysOf,
@@ -161,8 +161,7 @@ function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const { data, isError } = useQuery(templatesQuery)
-  const { data: viewer } = useSuspenseQuery(viewerQuery)
-  const onTrial = typeof viewer?.billing?.trialDaysLeft === 'number'
+  const onTrial = useOnTrial()
   const queryClient = useQueryClient()
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.

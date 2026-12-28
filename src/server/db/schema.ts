@@ -743,7 +743,7 @@ export const auditLog = pgTable(
   (table) => [index().on(table.organizationId, table.createdAt)],
 )
 
-/** Recent submissions per IP address, see db/rate-limit.ts. */
+/** What visitors recently did, for the limits in db/rate-limit.ts. */
 export const applicationAttempt = pgTable(
   'application_attempt',
   {

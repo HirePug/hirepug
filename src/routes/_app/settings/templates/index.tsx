@@ -9,8 +9,13 @@ import {
   useListFocus,
   useUndoFocus,
 } from '#/components/sortable-row.tsx'
+import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
-import { automaticKinds, templateKinds } from '#/lib/email-templates.ts'
+import {
+  automaticKinds,
+  templateKinds,
+  whenSent,
+} from '#/lib/email-templates.ts'
 import {
   deleteTemplate,
   listTemplates,
@@ -49,6 +54,7 @@ function Templates() {
   } = useSuspenseQuery(templatesQuery)
   const queryClient = useQueryClient()
   const [note, setNote] = useState<Note>()
+  const onTrial = useOnTrial()
 
   const undoButton = useUndoFocus(note)
   const { root, focusOn } = useListFocus(false, '[data-add]')
@@ -118,7 +124,11 @@ function Templates() {
     <div ref={root} className="flex flex-col gap-10">
       <Group
         title="Sent automatically"
-        description="HirePug sends these for you, so candidates always hear back."
+        description={
+          onTrial
+            ? 'HirePug sends these for you.'
+            : 'HirePug sends these for you, so candidates always hear back.'
+        }
       >
         {rows(true)}
       </Group>
@@ -204,6 +214,7 @@ function Row({
   template: Template
   onDelete: (template: Template) => void
 }) {
+  const onTrial = useOnTrial()
   const link = {
     to: '/settings/templates/$templateId',
     params: { templateId: template.id },
@@ -221,7 +232,7 @@ function Row({
           {template.name}
         </Link>
         <span className="text-[15px] text-muted-foreground">
-          {templateKinds[template.kind]}
+          {whenSent(template.kind, onTrial)}
         </span>
         <span className="text-[15px] [overflow-wrap:anywhere]">
           Subject: {template.subject || 'No subject yet'}

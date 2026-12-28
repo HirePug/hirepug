@@ -476,6 +476,12 @@ describe('the limit on emails that visitors cause', () => {
   it('gives the last email to one of several at once, and saves everyone', async () => {
     await choose()
     await addSent(limit - 1)
+    // Opens the connections first, or the requests come one after the other.
+    await Promise.all(Array.from({ length: 8 }, () => counted()))
+    const asked = await Promise.all(Array.from({ length: 5 }, () => askLink()))
+    expect(asked.filter((refused) => !refused)).toHaveLength(1)
+    await getDb().delete(applicationAttempt)
+    await addSent(limit - 1)
     const [link] = await Promise.all([
       askLink(),
       ...['ada', 'bob', 'cy', 'di'].map((name) => apply(name)),
