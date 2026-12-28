@@ -304,13 +304,8 @@ test('an email that went in the meantime keeps what is typed', async ({
 test('its time passes while someone edits it', async ({ page }) => {
   const to = await openCandidate(page, 'Overtaken Letters')
   await schedule(page, 'Later')
-  await comesSoon(to)
-  await page.reload()
-  await openTab(page, 'Emails')
-  const email = messages(page).filter({ hasText: 'Later' })
-  await button(email, 'Edit').click()
-  // Another time that cannot be is said at the field, as in the composer.
-  const day = await date(dialog(page)).inputValue()
+  await button(messages(page).first(), 'Edit').click()
+  // A time that cannot be is said at the field, as in the composer.
   await date(dialog(page)).fill('2020-01-01')
   await button(dialog(page), 'Save').click()
   await expect(dialog(page)).toContainText('Choose a time in the future.')
@@ -322,8 +317,9 @@ test('its time passes while someone edits it', async ({ page }) => {
   )
   expect(tops[0]).toBe(tops[1])
 
-  await date(dialog(page)).fill(day)
+  // The time in the dialog is still in the past when the email has gone.
   await message(dialog(page)).fill('A better text')
+  await comesSoon(to)
   await expect.poll(() => queued(to), { timeout: 15_000 }).toBe(1)
   await button(dialog(page), 'Save').click()
   await expect(dialog(page).getByRole('alert')).toHaveText(
