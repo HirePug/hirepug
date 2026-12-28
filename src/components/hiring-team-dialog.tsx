@@ -401,7 +401,10 @@ const roleTexts = [
     'can do everything on this job, except choose the job lead and read the private notes of others.',
   ],
   ['Can hire', 'works with the candidates, but cannot change the job.'],
-  ['Can review', 'sees the candidates, and adds notes and evaluations.'],
+  [
+    'Can review',
+    'sees the candidates but not their emails, and adds notes and evaluations.',
+  ],
   [
     'Can create',
     'edits and publishes the job post and its form, but does not see candidates.',

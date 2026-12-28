@@ -168,6 +168,8 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await expect(mia.getByRole('heading', { name: 'Ann One' })).toBeVisible()
   await expect(mia.getByText('What your team knows')).toBeVisible()
   await expect(header(mia, 'Edit details')).toHaveCount(0)
+  await expect(mia.getByRole('heading', { name: 'Applications' })).toBeVisible()
+  await expect(mia.getByRole('heading', { name: 'Emails' })).toHaveCount(0)
   await mia.getByRole('link', { name: 'All candidates' }).click()
   await expect(mia.getByRole('row', { name: /Ann One/ })).toBeVisible()
   await expect(mia.getByRole('button', { name: /stage of/ })).toHaveCount(0)
