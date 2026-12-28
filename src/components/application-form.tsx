@@ -1,5 +1,6 @@
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { takeRestOfClick } from '#/components/click-beside.ts'
 import {
   Field,
   FormError,
@@ -7,6 +8,7 @@ import {
   SubmitButton,
   TextareaField,
   useForm,
+  useIsOpen,
 } from '#/components/form.tsx'
 import {
   AlertDialog,
@@ -46,6 +48,14 @@ export function SpamTrap() {
     </div>
   )
 }
+
+/** The second click of a double click on "Leave" would land on the page that is
+ * there by then. */
+const ignoreDoubleClick = () =>
+  window.addEventListener('pointerdown', takeRestOfClick, {
+    capture: true,
+    signal: AbortSignal.timeout(400),
+  })
 
 /** The height that the question before leaving needs, with some room. */
 const QUESTION_HEIGHT = 280
@@ -90,6 +100,7 @@ export function ApplicationForm({
   onApplied: () => Promise<void>
 }) {
   const router = useRouter()
+  const isOpen = useIsOpen()
   /** The last question before leaving. It stays while the dialog fades out. */
   const [question, setQuestion] = useState<{
     leave: () => void
@@ -190,14 +201,14 @@ export function ApplicationForm({
     target.focus({ preventScroll: true })
   }
 
-  /** For someone who was asked and stayed: the link that they followed can be far
-   * from the error. */
+  /** The field or link that has the focus can be far from the error. The website
+   * around the widget only moves for someone who was asked and stayed. */
   function showError() {
-    if (askedFrom.current === undefined || !formError) return
+    if (!formError || !isOpen(buttonRow.current)) return
     if (window.parent === window)
       buttonRow.current?.scrollIntoView({ block: 'nearest' })
     // The error last: it is above the button, and has to be in view.
-    else
+    else if (askedFrom.current !== undefined)
       for (const { current } of [buttonRow, errorLine])
         if (current) tellWebsite({ show: current.getBoundingClientRect().top })
   }
@@ -213,7 +224,7 @@ export function ApplicationForm({
     const stayed = askedFrom.current !== undefined && !asking
     if (stayed || pressed.current?.matches('input, select, textarea'))
       giveFocus(pressed.current)
-    if (stayed) showError()
+    if (!asking) showError()
   }, [pending])
 
   function closed(event: Event) {
@@ -359,7 +370,7 @@ export function ApplicationForm({
         <FormError ref={errorLine}>{formError}</FormError>
         <div
           ref={buttonRow}
-          className="flex scroll-mt-24 flex-wrap items-center gap-3 justify-self-start rounded-full"
+          className="flex scroll-mt-24 scroll-mb-2 flex-wrap items-center gap-3 justify-self-start rounded-full"
         >
           <SubmitButton pending={pending || !canApply}>
             {pending ? 'Sending…' : 'Send application'}
@@ -388,6 +399,7 @@ export function ApplicationForm({
             <AlertDialogAction
               onClick={() => {
                 if (!open) return
+                ignoreDoubleClick()
                 askedFrom.current = undefined
                 question?.leave()
               }}

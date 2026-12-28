@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test'
 import {
+  chooseDepartment,
+  chooseLocation,
   createBoard,
   createDraft,
   expect,
@@ -7,6 +9,7 @@ import {
   fillSignUp,
   invite,
   newVisitor,
+  publishDraft,
   publishJob,
   queryDatabase,
   signIn,
@@ -670,5 +673,57 @@ test('Show all jobs can be pressed once the page is ready', async ({
     await showAll.click()
     await expect(page.getByRole('link', { name: /Baker/ })).toBeVisible()
     await expect(showAll).toHaveCount(0)
+  }
+})
+
+test('filters chosen before the list of jobs is ready count', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Early Filters')
+  for (const [job, department, location] of [
+    ['Baker', 'Kitchen', 'Berlin'],
+    ['Cook', 'Kitchen', 'Paris'],
+    ['Driver', 'Transport', 'Paris'],
+  ] as const) {
+    await createDraft(page, job, 'Text')
+    await chooseDepartment(page, department)
+    await chooseLocation(page, location)
+    await save(page).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+    await publishDraft(page)
+  }
+  for (const path of ['/jobs/early-filters', '/embed/early-filters']) {
+    for (const [from, chosen, search, jobs] of [
+      ['', [['Location', 'Paris']], '?location=Paris', ['Cook', 'Driver']],
+      [
+        '',
+        [
+          ['Department', 'Kitchen'],
+          ['Location', 'Paris'],
+        ],
+        '?department=Kitchen&location=Paris',
+        ['Cook'],
+      ],
+      [
+        '?department=Transport',
+        [['Department', '']],
+        '',
+        ['Baker', 'Cook', 'Driver'],
+      ],
+    ] as const) {
+      const release = await holdScripts(page)
+      await page.goto(path + from, { waitUntil: 'commit' })
+      for (const [label, value] of chosen)
+        await page.getByLabel(label).selectOption(value)
+      await release()
+      await expect(page).toHaveURL(path + search)
+      await expect(page.getByText(`${jobs.length} open job`)).toBeVisible()
+      const rows = page.getByRole('listitem')
+      await expect(rows).toHaveCount(jobs.length)
+      for (const job of jobs)
+        await expect(rows.filter({ hasText: job })).toBeVisible()
+      for (const [label, value] of chosen)
+        await expect(page.getByLabel(label)).toHaveValue(value)
+    }
   }
 })

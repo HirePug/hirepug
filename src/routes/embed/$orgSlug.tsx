@@ -37,7 +37,11 @@ function Widget() {
 
   useEffect(() => {
     const element = root.current!
-    const sendHeight = () => tellWebsite({ height: element.offsetHeight })
+    const sendHeight = () =>
+      // Rounded up, or the frame scrolls by what is missing.
+      tellWebsite({
+        height: Math.ceil(element.getBoundingClientRect().height),
+      })
     // Browsers do not observe an iframe until it is scrolled into view.
     sendHeight()
     const observer = new ResizeObserver(sendHeight)
@@ -73,7 +77,7 @@ function Widget() {
     <div
       ref={root}
       data-embed
-      className={`flow-root p-1 text-foreground ${theme ?? ''}`}
+      className={`flow-root p-1 text-foreground [&_[type=submit]:enabled]:shadow-[inset_0_0_0_1px_var(--button-line,transparent)] ${theme ?? ''}`}
       style={brandStyle(organization.brandColor, theme === 'dark')}
       onSubmit={showProblem}
     >

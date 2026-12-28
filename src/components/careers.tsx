@@ -1,4 +1,5 @@
 import { Link, useHydrated } from '@tanstack/react-router'
+import { useEffect, useRef } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ApplicationForm } from '#/components/application-form.tsx'
 import { ApplyLater } from '#/components/apply-later.tsx'
@@ -25,18 +26,22 @@ const lightTheme = {
 }
 
 /** Applies a company's colour, and the light greys unless the widget is dark. */
-export const brandStyle = (color: string | null, dark = false) =>
-  ({
+export function brandStyle(color: string | null, dark = false) {
+  // The widget cannot know the website's own background: see .dark.
+  const ring = color && ringOn(dark ? '#1e2329' : '#ffffff', color)
+  return {
     ...(!dark && lightTheme),
     ...(color && {
       '--primary': color,
       '--primary-foreground': textOn(color),
-      // The widget cannot know the website's own background: see .dark.
-      '--ring': ringOn(dark ? '#1e2329' : '#ffffff', color),
+      '--ring': ring,
       // Behind the text of a button under the mouse.
       '--link': color,
     }),
-  }) as CSSProperties
+    // Around the filled buttons of the widget that are hard to see there.
+    ...(dark && ring !== color && { '--button-line': ring }),
+  } as CSSProperties
+}
 
 /** The frame of every hosted page. */
 export function CareersLayout({
@@ -144,6 +149,16 @@ export function JobList({
   footer?: ReactNode
 }) {
   const hydrated = useHydrated()
+  const menus = useRef<HTMLDivElement>(null)
+  // What someone chose before the page was ready, which is still in the menus.
+  useEffect(() => {
+    const early: Filters = {}
+    for (const { name, value } of menus.current!.querySelectorAll('select')) {
+      const key = name === 'location' ? name : 'department'
+      if (value !== (filters[key] ?? '')) early[key] = value || undefined
+    }
+    if (Object.keys(early).length > 0) onFilter(early)
+  }, [])
   const shown = jobs.filter(
     (job) =>
       (!filters.department || job.department === filters.department) &&
@@ -183,7 +198,10 @@ export function JobList({
 
   return (
     <div className="overflow-clip rounded-2xl border border-border">
-      <div className="flex flex-wrap gap-3 border-b border-border px-4 py-4 empty:hidden sm:px-5">
+      <div
+        ref={menus}
+        className="flex flex-wrap gap-3 border-b border-border px-4 py-4 empty:hidden sm:px-5"
+      >
         {menu('department', 'Department', 'All departments', departments)}
         {menu('location', 'Location', 'All locations', locations)}
       </div>
@@ -263,6 +281,7 @@ export function JobPage({
   onApplied: () => Promise<void>
 }) {
   const hydrated = useHydrated()
+  const formTitle = useRef<HTMLHeadingElement>(null)
   // Browsers solve no challenge in the widget on a website without HTTPS.
   const cannotSend =
     captcha && source === 'embed' && hydrated && !window.isSecureContext
@@ -276,14 +295,26 @@ export function JobPage({
   const apply = source === 'careers_page' &&
     organization.acceptingApplications && (
       <Button asChild>
-        <a href="#apply">Apply for this job</a>
+        {/* Not a plain link: the router would not know how far back the pages
+            before it are. */}
+        <Link
+          to="."
+          search
+          hash="apply"
+          activeOptions={{ includeHash: true }}
+          preload={false}
+          // The next Tab goes on from there, as after a plain link.
+          onClick={() => formTitle.current?.focus({ preventScroll: true })}
+        >
+          Apply for this job
+        </Link>
       </Button>
     )
   return (
-    <div className="grid gap-8">
+    <div className="grid gap-8 wrap-anywhere">
       <div className="grid justify-items-start gap-3">
         <CareersTitle>{job.title}</CareersTitle>
-        <p className="text-[17px] wrap-anywhere text-muted-foreground">
+        <p className="text-[17px] text-muted-foreground">
           {jobFacts(job)}
           {salary && (
             <>
@@ -307,14 +338,18 @@ export function JobPage({
       </div>
       {/* Sanitised when saved, see server/sanitize.ts. */}
       <div
-        className="rich-text break-words"
+        className="rich-text"
         dangerouslySetInnerHTML={{ __html: description }}
       />
       <section
         id="apply"
         className="mt-4 grid scroll-mt-4 gap-6 rounded-2xl border border-border p-5 sm:p-8"
       >
-        <h2 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
+        <h2
+          ref={formTitle}
+          tabIndex={-1}
+          className="text-2xl leading-tight font-bold tracking-[-0.02em] outline-none"
+        >
           Apply
         </h2>
         {!organization.acceptingApplications ? (
