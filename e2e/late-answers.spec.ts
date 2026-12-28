@@ -46,7 +46,8 @@ async function holdSave(page: Page) {
 
 /** Coming back to a tab reloads what is more than a second old. */
 async function comeBack(page: Page) {
-  await page.clock.setFixedTime(Date.now() + 60_000)
+  const now = await page.evaluate(() => Date.now())
+  await page.clock.setFixedTime(now + 60_000)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
 }
 
@@ -572,8 +573,7 @@ test('a note that is open follows what is saved in another tab', async ({
   await button(page, 'Edit note').click()
   await field.fill('Typed here')
   await change('New', true)
-  await page.clock.setFixedTime(Date.now() + 120_000)
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await comeBack(page)
   await expect(isPrivate).toBeChecked()
   await expect(field).toHaveValue('Typed here')
   await button(page, 'Save').click()
@@ -584,8 +584,7 @@ test('a note that is open follows what is saved in another tab', async ({
   // What came from the other tab is no change to ask about.
   await button(page, 'Edit note').click()
   await change('Typed here', false)
-  await page.clock.setFixedTime(Date.now() + 180_000)
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await comeBack(page)
   await expect(isPrivate).not.toBeChecked()
   await link(page, 'Reports').click()
   await expect(heading(page, 'Reports')).toBeVisible()
