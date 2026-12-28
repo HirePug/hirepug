@@ -1353,16 +1353,19 @@ test('after a failed save in the settings, the focus is back on Save', async ({
     await expectRing(save)
     await expect(field).toHaveValue(typed)
 
-    // Someone who went on to a field stays there.
+    // Someone who went on to another control stays there. The fields of a
+    // template are off meanwhile.
+    const other =
+      name === 'Save template' ? button(page, 'Send me a test') : field
     const { promise, resolve } = Promise.withResolvers<void>()
     held = promise
     await page.keyboard.press('Enter')
     await expect(save).toBeDisabled()
-    await field.focus()
+    await other.focus()
     resolve()
     await expect(save).toBeEnabled()
     await expect(wrong).toBeVisible()
-    await expect(field).toBeFocused()
+    await expect(other).toBeFocused()
 
     await page.unrouteAll()
     await save.focus()

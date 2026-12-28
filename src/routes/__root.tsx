@@ -8,7 +8,7 @@ import {
   useLocation,
   useRouter,
 } from '@tanstack/react-router'
-import { ProblemPage, errorMessage } from '#/components/problem-page.tsx'
+import { FailedPage, ProblemPage } from '#/components/problem-page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { viewerQuery } from '#/lib/functions/session.ts'
 import appCss from '../styles.css?url'
@@ -32,20 +32,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     }),
     shellComponent: RootDocument,
     notFoundComponent: NotFound,
-    errorComponent: ({ error }) => (
-      <ProblemPage title="Something went wrong">
-        <p className="leading-normal break-words text-muted-foreground">
-          {errorMessage(error)}
-        </p>
-        <Button
-          variant="outline"
-          className="mt-2"
-          onClick={() => window.location.reload()}
-        >
-          Try again
-        </Button>
-      </ProblemPage>
-    ),
+    errorComponent: FailedPage,
   },
 )
 

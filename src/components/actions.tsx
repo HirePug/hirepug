@@ -87,6 +87,12 @@ export function useRefusalToast() {
     })
 }
 
+/** Says that a save failed when its form has gone. `useRefusalToast` has said it
+ * already when the viewer may not do it. */
+export function sayNotSaved(what: string, message: string) {
+  if (!isRefusal(message)) toast.error(`${what} ${message}`)
+}
+
 /**
  * A button that asks first. When it goes away after confirming, for example
  * with its row, the focus goes to what is left around it in its `Section`.

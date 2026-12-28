@@ -46,12 +46,13 @@ function DetailsForm({ jobId }: { jobId: string }) {
       status={job.status}
       isSample={job.isSample}
       submitLabel="Save changes"
-      onSubmit={async (data) => {
+      onSubmit={async (data, { saved }) => {
         original.current = await orRefused(
           updateJob({
             data: { jobId, job: data, original: original.current },
           }),
         )
+        saved()
         await queryClient.invalidateQueries({ queryKey: jobsKey })
         toast.success('Changes saved')
       }}

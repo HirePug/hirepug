@@ -19,33 +19,6 @@ export function Logo() {
   )
 }
 
-/** The white card on the blue page around every sign-in step. */
-export function AuthPage({
-  title,
-  description,
-  children,
-}: {
-  title: string
-  description?: ReactNode
-  children?: ReactNode
-}) {
-  return (
-    <div className="grid gap-6 rounded-[20px] bg-card p-6 sm:p-10">
-      <div className="grid gap-2">
-        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere text-balance">
-          {title}
-        </h1>
-        {description && (
-          <p className="leading-normal wrap-anywhere text-muted-foreground">
-            {description}
-          </p>
-        )}
-      </div>
-      {children}
-    </div>
-  )
-}
-
 /** A line of text under the card, such as "New to HirePug? Create an account". */
 export function AuthNote({ children }: { children: ReactNode }) {
   return <p className="text-center leading-normal">{children}</p>

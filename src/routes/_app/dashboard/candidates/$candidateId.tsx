@@ -1,5 +1,5 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, CopyButton } from '#/components/actions.tsx'
@@ -8,6 +8,7 @@ import {
   CandidateDetails,
   EditCandidateDialog,
 } from '#/components/candidate-form.tsx'
+import type { DetailsSave } from '#/components/candidate-form.tsx'
 import { Conversation } from '#/components/conversation.tsx'
 import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
@@ -47,6 +48,8 @@ export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
         },
       ],
     }),
+    // The dialog and its save are about one person.
+    remountDeps: ({ params }) => params.candidateId,
     component: Candidate,
     notFoundComponent: NotFoundPart,
   },
@@ -57,7 +60,12 @@ function Candidate() {
   const { candidateId } = Route.useParams()
   const { data: candidate } = useSuspenseQuery(candidateQuery(candidateId))
   const { data: viewer } = useSuspenseQuery(viewerQuery)
+  // The route sets its title only when it loads, not when the name changes.
+  useEffect(() => {
+    document.title = `${candidate.fullName} · HirePug`
+  }, [candidate.fullName])
   const [editing, setEditing] = useState(false)
+  const [save, setSave] = useState<DetailsSave>()
   const count = candidate.applications.length
   const { canEdit, canWork } = candidate
 
@@ -104,7 +112,10 @@ function Candidate() {
             <Button
               ref={editButton}
               variant="outline"
-              onClick={() => setEditing(true)}
+              onClick={() => {
+                if (save === 'refused') setSave(undefined)
+                setEditing(true)
+              }}
             >
               Edit details
             </Button>
@@ -193,6 +204,8 @@ function Candidate() {
       {editing && (
         <EditCandidateDialog
           candidate={candidate}
+          save={save}
+          onSave={setSave}
           returnFocus={editButton}
           onClose={() => setEditing(false)}
         />
@@ -270,7 +283,7 @@ function Emails({
 /** For candidates who ask for their data, or ask to be forgotten. */
 function PersonalData({ id, name }: { id: string; name: string }) {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
+  const router = useRouter()
 
   async function remove() {
     try {
@@ -279,9 +292,22 @@ function PersonalData({ id, name }: { id: string; name: string }) {
       toast.error(errorMessage(error))
       return
     }
-    // Leave first: reloading this page's data would fail now.
-    await navigate({ to: '/dashboard/candidates' })
-    queryClient.removeQueries({ queryKey: jobsKey, type: 'inactive' })
+    // Leave first: reloading this page's data would fail now. Someone who did not
+    // wait stays where they are.
+    const here = router.latestLocation.pathname.includes(id)
+    if (here) await router.navigate({ to: '/dashboard/candidates' })
+    // Never what is still loading: the page that waits for it would fail.
+    queryClient.removeQueries({
+      queryKey: jobsKey,
+      type: 'inactive',
+      fetchStatus: 'idle',
+    })
+    // The button had it, and is gone.
+    const title = document.querySelector('h1')
+    if (here && title && document.activeElement === document.body) {
+      title.tabIndex = -1
+      title.focus({ preventScroll: true })
+    }
     await queryClient.invalidateQueries({ queryKey: jobsKey })
     toast.success(`${name} was deleted`)
   }

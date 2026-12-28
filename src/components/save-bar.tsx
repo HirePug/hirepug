@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
+import { focusAgain, ringRoom } from '#/components/form.tsx'
 import { noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -33,11 +34,17 @@ export function SaveBar({
 }) {
   // The Save button, if it had the focus when it was pressed.
   const pressed = useRef<HTMLButtonElement>(null)
+  const status = useRef<HTMLSpanElement>(null)
+  const failed = note?.loud
   useEffect(() => {
     // It lost the focus while it was disabled. After a save that worked it still
     // is, so then this does nothing.
-    if (!pending && document.activeElement === document.body) {
-      pressed.current?.focus({ preventScroll: true })
+    if (
+      !pending &&
+      pressed.current &&
+      document.activeElement === document.body
+    ) {
+      focusAgain(pressed.current, failed ? status.current : undefined)
     }
   }, [pending])
   return (
@@ -45,7 +52,7 @@ export function SaveBar({
       <Button
         ref={saveRef}
         type="button"
-        className="px-6"
+        className={`px-6 ${ringRoom}`}
         disabled={!ready || pending}
         onClick={({ currentTarget }) => {
           pressed.current =
@@ -56,12 +63,17 @@ export function SaveBar({
         {label}
       </Button>
       {dirty && (
-        <Button type="button" variant="outline" onClick={onDiscard}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={onDiscard}
+        >
           Discard
         </Button>
       )}
       {children}
-      <span role="status" className={noteClass(note?.loud)}>
+      <span ref={status} role="status" className={noteClass(note?.loud)}>
         {note?.text}
       </span>
     </div>

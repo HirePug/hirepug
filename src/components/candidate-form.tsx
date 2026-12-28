@@ -3,13 +3,14 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
-import { useRefusalToast } from '#/components/actions.tsx'
+import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
 import { acceptedFiles } from '#/components/application-form.tsx'
 import {
   Field,
   FormError,
   ManagedSelectField,
   SubmitButton,
+  errorMessage,
   useForm,
 } from '#/components/form.tsx'
 import { TextOrLink } from '#/components/page.tsx'
@@ -27,7 +28,12 @@ import {
   addCandidateSchema,
   candidateSchema,
 } from '#/lib/application.ts'
-import { addCandidate, updateCandidate } from '#/lib/functions/applications.ts'
+import {
+  addCandidate,
+  candidateQuery,
+  updateCandidate,
+} from '#/lib/functions/applications.ts'
+import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { sourcesQuery } from '#/lib/functions/sources.ts'
 import { detailsRefused, isRefusal, keysOf, roleRefused } from '#/lib/jobs.ts'
@@ -83,9 +89,10 @@ export function AddCandidateDialog({
   const orRefused = useRefusalToast()
   const navigate = useNavigate()
   const { data: sources, isError } = useQuery(sourcesQuery)
+  const formRef = useRef<HTMLFormElement>(null)
   const { form, errors, formError, pending } = useForm(
     addCandidateSchema,
-    async (_, raw) => {
+    async (_, raw, isOpen) => {
       raw.set('jobId', jobId)
       const reload = () => queryClient.invalidateQueries({ queryKey: jobsKey })
       const { id, keptDetails } = await orRefused(
@@ -101,12 +108,17 @@ export function AddCandidateDialog({
           ? 'Candidate added. Your team already had details for this person, and those were kept.'
           : 'Candidate added',
       )
-      onClose()
+      const open = isOpen()
+      // Without its form, this dialog is closed. Another can be open by now.
+      if (formRef.current) onClose()
+      if (!open) return
       await navigate({
         to: '/dashboard/applications/$applicationId',
         params: { applicationId: id },
       })
     },
+    (message, { fullName }) =>
+      sayNotSaved(`${fullName} was not added.`, message),
   )
   return (
     <Dialog open onOpenChange={onClose}>
@@ -121,7 +133,7 @@ export function AddCandidateDialog({
         <DialogHeader>
           <DialogTitle>Add candidate</DialogTitle>
         </DialogHeader>
-        <form {...form} className="grid gap-4">
+        <form {...form} ref={formRef} className="grid gap-4">
           <CandidateFields errors={errors} />
           <Field
             label="Resume (optional)"
@@ -162,12 +174,21 @@ export function AddCandidateDialog({
   )
 }
 
+/** Undefined: it worked, it failed, or there was none. */
+export type DetailsSave = 'saving' | 'refused' | undefined
+
 export function EditCandidateDialog({
   candidate,
+  save,
+  onSave,
   returnFocus,
   onClose,
 }: {
   candidate: Details & { id: string; canEdit: boolean; canWork: boolean }
+  /** How the last save stands. Kept by the page, because this dialog can be
+   * closed and opened again before the answer. */
+  save: DetailsSave
+  onSave: (save: DetailsSave) => void
   /** The button that opened it. Gets the focus afterwards. */
   returnFocus: RefObject<HTMLElement | null>
   onClose: () => void
@@ -177,15 +198,41 @@ export function EditCandidateDialog({
   const formRef = useRef<HTMLFormElement>(null)
   const { form, errors, formError, pending } = useForm(
     candidateSchema,
-    async (_, raw) => {
+    async (data, raw) => {
       raw.set('candidateId', candidate.id)
-      await orRefused(updateCandidate({ data: raw }))
+      onSave('saving')
+      try {
+        await orRefused(updateCandidate({ data: raw }))
+      } catch (error) {
+        onSave(isRefusal(errorMessage(error)) ? 'refused' : undefined)
+        throw error
+      }
+      // Now, because loading them again can fail, and the title of an
+      // application that someone goes back to comes from what is remembered.
+      queryClient.setQueryData(
+        candidateQuery(candidate.id).queryKey,
+        (found) => found && { ...found, ...data },
+      )
+      queryClient.setQueriesData<ApplicationDetails>(
+        { queryKey: [...jobsKey, 'application'] },
+        (found) =>
+          found?.candidate.id === candidate.id
+            ? { ...found, candidate: { ...found.candidate, ...data } }
+            : found,
+      )
       await queryClient.invalidateQueries({ queryKey: jobsKey })
+      onSave(undefined)
       toast.success('Details saved')
       // Without its form, this dialog is closed. Another can be open by now.
       if (formRef.current) onClose()
     },
+    (message) =>
+      sayNotSaved(
+        `The details of ${candidate.fullName} were not saved.`,
+        message,
+      ),
   )
+  const saving = pending || save === 'saving'
   // A field that starts with a value does not follow a new `defaultValue`, and
   // saving would put the old one back. What someone typed stays.
   const shown = useRef(candidate)
@@ -201,13 +248,13 @@ export function EditCandidateDialog({
     shown.current = candidate
   }, [candidate])
   const { canEdit, canWork } = candidate
-  const told = isRefusal(formError ?? '')
+  const told = save === 'refused'
   useEffect(() => {
     // The result of a save that is on its way says more than this.
-    if (canEdit || pending) return
+    if (canEdit || saving) return
     if (!told) toast.error(canWork ? detailsRefused : roleRefused)
     onClose()
-  }, [canEdit, canWork, pending, told, onClose])
+  }, [canEdit, canWork, saving, told, onClose])
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
@@ -230,7 +277,7 @@ export function EditCandidateDialog({
                 Cancel
               </Button>
             </DialogClose>
-            <SubmitButton pending={pending}>Save</SubmitButton>
+            <SubmitButton pending={saving}>Save</SubmitButton>
           </DialogFooter>
         </form>
       </DialogContent>

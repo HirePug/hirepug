@@ -1,4 +1,5 @@
-import { useHydrated } from '@tanstack/react-router'
+import { useHydrated, useRouter } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, SubmitEvent } from 'react'
 import type { z } from 'zod'
@@ -17,11 +18,30 @@ import { Textarea } from '#/components/ui/textarea.tsx'
 
 type FieldErrors = Record<string, string | undefined>
 
-/** Validates a form against a schema, then runs `submit` and shows its error. */
+/** Tells whether a part of the page is still there, and nobody is on the way to
+ * another page. For answers that come late. */
+export function useIsOpen() {
+  const router = useRouter()
+  return (part: Element | null) =>
+    part?.isConnected === true &&
+    router.latestLocation.pathname === router.state.resolvedLocation?.pathname
+}
+
+/**
+ * Validates a form against a schema, then runs `submit` and shows its error.
+ * `onLost` gets the error instead when nobody sees the form any more.
+ */
 export function useForm<T extends z.ZodType>(
   schema: T,
-  submit: (data: z.output<T>, raw: FormData) => Promise<void>,
+  submit: (
+    data: z.output<T>,
+    raw: FormData,
+    /** Whether the form is still there, see `useIsOpen`. */
+    isOpen: () => boolean,
+  ) => Promise<void>,
+  onLost?: (message: string, data: z.output<T>) => void,
 ) {
+  const isOpen = useIsOpen()
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string>()
   const [pending, setPending] = useState(false)
@@ -45,9 +65,10 @@ export function useForm<T extends z.ZodType>(
     setErrors({})
     setPending(true)
     try {
-      await submit(result.data, raw)
+      await submit(result.data, raw, () => isOpen(form))
     } catch (error) {
-      setFormError(errorMessage(error))
+      if (onLost && !isOpen(form)) onLost(errorMessage(error), result.data)
+      else setFormError(errorMessage(error))
     }
     setPending(false)
   }
@@ -339,8 +360,21 @@ export function FormError({
   )
 }
 
+/** Gives Save the focus back, and after a failure scrolls just far enough to show
+ * it with the error. */
+export function focusAgain(button: HTMLElement, error?: Element | null) {
+  button.focus({ preventScroll: true })
+  // In the widget, the website around it would scroll too.
+  if (!error || window.parent !== window) return
+  for (const part of [error, button]) part.scrollIntoView({ block: 'nearest' })
+}
+
+/** Room for the focus ring of a button that `focusAgain` scrolls to. */
+export const ringRoom = 'scroll-my-2'
+
 export function SubmitButton({
   pending,
+  className,
   ...props
 }: ComponentProps<typeof Button> & { pending: boolean }) {
   const hydrated = useHydrated()
@@ -351,12 +385,16 @@ export function SubmitButton({
     if (pending) hadFocus.current = document.activeElement === button.current
     // Nothing else has the focus: only the page or the dialog around it.
     else if (
+      button.current &&
       hadFocus.current &&
       document.activeElement?.contains(button.current) &&
       // In the widget, the website around it can have the focus by now.
       (window.parent === window || document.hasFocus())
     ) {
-      button.current?.focus({ preventScroll: true })
+      focusAgain(
+        button.current,
+        button.current.form?.querySelector('[role=alert]:not(:empty)'),
+      )
     }
   }, [pending])
   return (
@@ -364,6 +402,7 @@ export function SubmitButton({
       ref={button}
       type="submit"
       disabled={pending || !hydrated}
+      className={cn(ringRoom, className)}
       {...props}
     />
   )

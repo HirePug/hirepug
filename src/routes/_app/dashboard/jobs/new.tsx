@@ -36,10 +36,13 @@ function NewJob() {
       <JobForm
         job={newJob}
         submitLabel="Save draft"
-        onSubmit={async (data) => {
+        onSubmit={async (data, { saved, isOpen }) => {
           const jobId = await createJob({ data })
+          saved()
           await queryClient.invalidateQueries({ queryKey: jobsKey })
           toast.success('Draft saved')
+          // They did not wait, and may be typing elsewhere by now.
+          if (!isOpen()) return
           await navigate({
             to: '/dashboard/jobs/$jobId/details',
             params: { jobId },

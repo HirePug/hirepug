@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorMessage } from './problem-page.tsx'
+import { errorMessage, failedText } from './problem-page.tsx'
 
 describe('errorMessage', () => {
   it.each([
@@ -37,5 +37,16 @@ describe('errorMessage', () => {
         'Something went wrong. Please try again.',
       )
     }
+  })
+})
+
+describe('failedText', () => {
+  it('says nothing of the error, unless nothing was reached', () => {
+    expect(failedText(new Error('Failed to get session'))).toBe(
+      'Please try again in a moment.',
+    )
+    expect(failedText(new TypeError('Failed to fetch'))).toBe(
+      'HirePug could not be reached. Check your connection and try again.',
+    )
   })
 })
