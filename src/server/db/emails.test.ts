@@ -311,13 +311,19 @@ describe('the confirmation email of a job', () => {
     )!.id
   }
 
-  it('goes to whoever applies there, also when no emails are left', async () => {
+  it('goes to whoever applies there, also when no emails are left, but not on trial', async () => {
     const env = getEnv()
-    Object.assign(env, { BILLING_ENABLED: true, EMAIL_DAILY_CAP_TRIAL: 0 })
+    Object.assign(env, { BILLING_ENABLED: true, EMAIL_DAILY_CAP_PAID: 0 })
     onTestFinished(() => {
-      Object.assign(env, { BILLING_ENABLED: false, EMAIL_DAILY_CAP_TRIAL: 50 })
+      Object.assign(env, { BILLING_ENABLED: false, EMAIL_DAILY_CAP_PAID: 500 })
     })
     await choose(await add(orgA))
+    await receive('Tim Trial')
+    expect(queued().map(({ to }) => to)).toEqual(['ada@x.com'])
+    expect(
+      await getDb().$count(emailMessage, eq(emailMessage.toCandidate, true)),
+    ).toBe(0)
+    await getDb().update(subscription).set({ status: 'active' })
     const other = await jobs.createJob(asOwner(orgA, ada), {
       ...newJob,
       title: 'Baker',
@@ -1295,9 +1301,13 @@ describe('the daily limit on emails to candidates', () => {
   })
 
   it('is not about "application received", or emails to the team', async () => {
-    turnOn(1)
+    turnOn(50, 1)
     const id = await apply('Grace')
+    expect(await left()).toBe(50)
+    // On trial, nobody gets "application received".
+    await getDb().update(subscription).set({ status: 'active' })
     await send(id)
+    expect(await left()).toBe(0)
     queue.mockClear()
     await receive('Alan')
     await feedback.addNote(asOwner(orgA, ada), id, 'Hi @Bob')

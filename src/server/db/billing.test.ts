@@ -151,6 +151,20 @@ it('the plan decides how many emails to candidates a day has', async () => {
   }
 })
 
+it('visitors cause no emails on trial, and 2,000 a day on every plan', async () => {
+  await getBilling(orgId)
+  const trial = await row()
+  const limit = (values: Partial<typeof trial>) =>
+    billingState({ ...trial, ...values }).visitorEmailLimit
+  expect(limit({})).toBe(0)
+  const currentPeriodEnd = new Date(Date.now() + 86_400_000)
+  for (const status of ['active', 'past_due', 'canceled'] as const) {
+    for (const plan of ['starter', 'growth', 'scale', 'unlimited'] as const) {
+      expect(limit({ status, plan, currentPeriodEnd })).toBe(2000)
+    }
+  }
+})
+
 describe('with billing off', () => {
   it('has no plan, no limits and nothing read-only', async () => {
     env.BILLING_ENABLED = false

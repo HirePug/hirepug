@@ -9,6 +9,7 @@ import {
   shareDialog,
   signUpWithCompany,
   test,
+  uniqueEmail,
 } from './fixtures.ts'
 
 // HirePug Cloud, with the fake payment driver: its checkout always succeeds
@@ -1920,6 +1921,69 @@ test.describe('with billing on', () => {
     send()
     await expect(page).toHaveURL(/\/create-organization$/)
     expect((await page.request.get('/jobs/leaving-co')).status()).toBe(404)
+  })
+
+  test('applicants get a confirmation only once there is a plan', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Quiet Trial')
+    const post = await publishJob(page, 'Gardener')
+    await page.getByRole('link', { name: 'Application form' }).click()
+    const form = page.url()
+    const onTrial = page.getByText(
+      'Not sent during your trial. Once you choose a plan, everyone who applies for this job gets it.',
+      { exact: true },
+    )
+    const onPlan = page.getByText(
+      'Sent to everyone who applies for this job.',
+      { exact: true },
+    )
+    await expect(onTrial).toBeVisible()
+    await expect(onPlan).toHaveCount(0)
+    await expect(page.getByLabel('Template', { exact: true })).toBeEnabled()
+    await expectNoSidewaysScroll(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
+
+    const visitor = await newVisitor(browser, baseURL)
+    const apply = async (name: string) => {
+      await visitor.goto(post)
+      await visitor.getByLabel('Full name').fill(name)
+      await visitor.getByLabel('Email').fill(uniqueEmail('gardener'))
+      await visitor.getByLabel(/Resume/).setInputFiles({
+        name: 'cv.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('%PDF-1.7'),
+      })
+      await visitor.getByRole('checkbox').check()
+      // Faster than this is a bot.
+      await visitor.waitForTimeout(3000)
+      await visitor.getByRole('button', { name: 'Send application' }).click()
+      await expect(
+        visitor.getByRole('heading', { name: /^Thank you/ }),
+      ).toBeVisible()
+    }
+    // The sample candidates have emails of their own.
+    const confirmed = () =>
+      queryDatabase<{ full_name: string }>(
+        'billing',
+        `select full_name from email_message
+         join application on application.id = application_id
+         join job on job.id = job_id
+         join candidate on candidate.id = candidate_id
+         where application.organization_id = ${organizationOf} and to_candidate and not is_sample`,
+        ['quiet-trial'],
+      )
+    await apply('Tim Trial')
+    expect(await confirmed()).toEqual([])
+
+    await choosePlan(page, 'Starter')
+    await page.goto(form)
+    await expect(onPlan).toBeVisible()
+    await expect(onTrial).toHaveCount(0)
+    await apply('Paula Plan')
+    await expect.poll(confirmed).toEqual([{ full_name: 'Paula Plan' }])
   })
 
   test('a read-only company without a plan can be deleted', async ({

@@ -1,10 +1,11 @@
 import { eq, inArray } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { receiveApplication, sendJobLink } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
+import { findEmailsLeft, getBilling } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import { saveNotificationSetting } from '#/server/db/emails.ts'
 import * as jobs from '#/server/db/jobs.ts'
@@ -15,10 +16,12 @@ import {
   applicationAnswer,
   applicationAttempt,
   candidate,
+  emailCount,
   file,
   member,
   organization,
   source,
+  subscription,
   user,
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
@@ -284,26 +287,26 @@ describe('refuseJobLink', () => {
   it('allows three emails per address in an hour, from anywhere', async () => {
     const results = await Promise.all(
       ['a@x.com', 'A@x.com', ' a@X.com ', 'a@x.com', 'a@x.com'].map(
-        (email, n) => refuseJobLink(`1.1.1.${n}`, email),
+        (email, n) => refuseJobLink(`1.1.1.${n}`, email, orgA.id),
       ),
     )
     expect(results.filter((result) => result === undefined)).toHaveLength(3)
     expect(results.filter((result) => result === 'email')).toHaveLength(2)
-    expect(await refuseJobLink('1.1.1.9', 'b@x.com')).toBeUndefined()
+    expect(await refuseJobLink('1.1.1.9', 'b@x.com', orgA.id)).toBeUndefined()
 
     // An application keeps these counts, but not the IP addresses.
     await age(59)
     expect(await allowApplication('2.2.2.2')).toBe(true)
     expect((await kept()).join()).not.toContain('1.1.1.')
-    expect(await refuseJobLink('1.1.1.9', 'a@x.com')).toBe('email')
+    expect(await refuseJobLink('1.1.1.9', 'a@x.com', orgA.id)).toBe('email')
     await age(61)
-    expect(await refuseJobLink('1.1.1.9', 'a@x.com')).toBeUndefined()
+    expect(await refuseJobLink('1.1.1.9', 'a@x.com', orgA.id)).toBeUndefined()
     expect(await kept()).toHaveLength(2)
   })
 
   it('allows five per IP address in ten minutes, apart from applications', async () => {
     const ask = () =>
-      refuseJobLink('1.1.1.1', `${crypto.randomUUID()}@example.com`)
+      refuseJobLink('1.1.1.1', `${crypto.randomUUID()}@example.com`, orgA.id)
     const results = await Promise.all(Array.from({ length: 7 }, ask))
     expect(results.filter((result) => result === undefined)).toHaveLength(5)
     expect(results.filter((result) => result === 'ip')).toHaveLength(2)
@@ -316,28 +319,208 @@ describe('refuseJobLink', () => {
     expect(await ask()).toBeUndefined()
 
     for (let n = 1; n <= 5; n++) await allowApplication('3.3.3.3')
-    expect(await refuseJobLink('3.3.3.3', 'c@x.com')).toBeUndefined()
+    expect(await refuseJobLink('3.3.3.3', 'c@x.com', orgA.id)).toBeUndefined()
   })
 
   it('does not count what it refuses', async () => {
-    for (let n = 1; n <= 3; n++) await refuseJobLink('1.1.1.1', 'a@x.com')
-    for (let n = 1; n <= 3; n++) await refuseJobLink('1.1.1.1', 'a@x.com')
-    expect(await refuseJobLink('1.1.1.1', 'b@x.com')).toBeUndefined()
+    for (let n = 1; n <= 3; n++)
+      await refuseJobLink('1.1.1.1', 'a@x.com', orgA.id)
+    for (let n = 1; n <= 3; n++)
+      await refuseJobLink('1.1.1.1', 'a@x.com', orgA.id)
+    expect(await refuseJobLink('1.1.1.1', 'b@x.com', orgA.id)).toBeUndefined()
   })
 
   it('keeps a hash of the address that depends on AUTH_SECRET', async () => {
     const env = getEnv()
     const secret = env.AUTH_SECRET
-    await refuseJobLink('1.1.1.1', 'a@x.com')
+    await refuseJobLink('1.1.1.1', 'a@x.com', orgA.id)
     try {
       env.AUTH_SECRET = 'another-secret-another-secret-another'
-      await refuseJobLink('1.1.1.1', 'a@x.com')
+      await refuseJobLink('1.1.1.1', 'a@x.com', orgA.id)
     } finally {
       env.AUTH_SECRET = secret
     }
     const hashes = (await kept()).filter((key) => key.startsWith('link-to:'))
     expect(new Set(hashes).size).toBe(2)
     for (const hash of hashes) expect(hash).toMatch(/^link-to:[0-9a-f]{64}$/)
+  })
+})
+
+describe('the limit on emails that visitors cause', () => {
+  const env = getEnv()
+  const limit = 2000
+  beforeEach(() => {
+    env.BILLING_ENABLED = true
+  })
+  afterEach(() => {
+    env.BILLING_ENABLED = false
+  })
+
+  /** Starts the trial, then chooses a plan. */
+  const choose = async (
+    plan: 'starter' | 'unlimited' = 'starter',
+    org = orgA,
+  ) => {
+    await getBilling(org.id)
+    await getDb()
+      .update(subscription)
+      .set({ status: 'active', plan })
+      .where(eq(subscription.organizationId, org.id))
+  }
+  const isOf = (org: typeof orgA) =>
+    eq(applicationAttempt.ip, `visitor-email:${org.id}`)
+  const counted = (org = orgA) => getDb().$count(applicationAttempt, isOf(org))
+  /** As if this many were sent, some hours ago. */
+  const addSent = (count: number, hours = 0) =>
+    getDb()
+      .insert(applicationAttempt)
+      .values(
+        Array.from({ length: count }, () => ({
+          ip: `visitor-email:${orgA.id}`,
+          createdAt: new Date(Date.now() - hours * 3_600_000),
+        })),
+      )
+  const apply = async (name: string, org = orgA, id = jobId) => {
+    await receiveApplication(
+      org,
+      { id, title: 'Engineer', slug: 'engineer' },
+      {
+        ...input,
+        fullName: name,
+        email: `${name}@example.com`,
+        resume: {
+          name: 'cv.pdf',
+          content: Buffer.from('%PDF-'),
+          type: { extension: 'pdf', mimeType: 'application/pdf' },
+        },
+      },
+    )
+  }
+  let visitors = 0
+  const askLink = (org = orgA) =>
+    refuseJobLink(`2.2.2.${++visitors}`, `${visitors}@example.com`, org.id)
+  const emailed = () =>
+    queueEmail.mock.calls.map(([, , message]) => message.to).sort()
+
+  it('is 0 on trial: the application is saved and only the team is emailed', async () => {
+    await apply('ada')
+    expect((await list(orgA.id)).rows).toMatchObject([{ fullName: 'ada' }])
+    expect(await getDb().select().from(file)).toHaveLength(1)
+    expect(emailed()).toEqual(['a@x.com'])
+    expect(await getDb().select().from(activity)).toMatchObject([
+      { type: 'applied' },
+    ])
+    expect(await askLink()).toBe('company')
+    expect(await getDb().select().from(applicationAttempt)).toEqual([])
+
+    // A plan counts at once.
+    await choose()
+    await apply('bob')
+    expect(emailed()).toEqual(['a@x.com', 'a@x.com', 'bob@example.com'])
+    expect(await askLink()).toBeUndefined()
+    expect(await counted()).toBe(2)
+  })
+
+  it.each(['starter', 'unlimited'] as const)(
+    'is 2,000 on %s, for both kinds together',
+    async (plan) => {
+      await choose(plan)
+      await addSent(limit - 2)
+      await apply('ada')
+      expect(emailed()).toEqual(['a@x.com', 'ada@example.com'])
+      expect(await askLink()).toBeUndefined()
+
+      queueEmail.mockClear()
+      await apply('bob')
+      expect(emailed()).toEqual(['a@x.com'])
+      expect(await askLink()).toBe('company')
+      expect((await list(orgA.id)).rows).toHaveLength(2)
+      expect(await counted()).toBe(limit)
+    },
+  )
+
+  it('does not use up the limits of a visitor that it refuses', async () => {
+    await choose()
+    await addSent(limit)
+    for (let n = 1; n <= 6; n++) {
+      expect(await refuseJobLink('1.1.1.1', 'a@x.com', orgA.id)).toBe('company')
+    }
+  })
+
+  it('counts only what is sent', async () => {
+    await choose()
+    await apply('ada')
+    await expect(apply('ada')).rejects.toThrow('already applied')
+    for (let n = 1; n <= 4; n++) {
+      await refuseJobLink('1.1.1.1', 'a@x.com', orgA.id)
+    }
+    expect(await counted()).toBe(4)
+
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    queueEmail.mockRejectedValueOnce(new Error('queue is down'))
+    await apply('bob')
+    log.mockRestore()
+    expect(await counted()).toBe(4)
+  })
+
+  it('looks back 24 hours, also after other visitors came', async () => {
+    await choose()
+    await addSent(limit - 1, 23)
+    await addSent(1, 25)
+    expect(await allowApplication('1.1.1.1')).toBe(true)
+    expect(await counted()).toBe(limit - 1)
+    expect(await askLink()).toBeUndefined()
+    expect(await askLink()).toBe('company')
+  })
+
+  it('gives the last email to one of several at once, and saves everyone', async () => {
+    await choose()
+    await addSent(limit - 1)
+    const [link] = await Promise.all([
+      askLink(),
+      ...['ada', 'bob', 'cy', 'di'].map((name) => apply(name)),
+    ])
+    const toCandidates = emailed().filter((to) => to !== 'a@x.com')
+    expect(toCandidates.length + (link === undefined ? 1 : 0)).toBe(1)
+    expect((await list(orgA.id)).rows).toHaveLength(4)
+    expect(emailed().filter((to) => to === 'a@x.com')).toHaveLength(4)
+    expect(await counted()).toBe(limit)
+  })
+
+  it('is apart for each company', async () => {
+    await choose()
+    await choose('starter', orgB)
+    await addSent(limit)
+    await apply('ada', orgB, await createJob(orgB.id))
+    expect(emailed()).toEqual(['ada@example.com', 'b@x.com'])
+    expect(await askLink(orgB)).toBeUndefined()
+    expect(await askLink()).toBe('company')
+    expect(await counted(orgB)).toBe(2)
+  })
+
+  it('is apart from the emails that the team writes', async () => {
+    await choose()
+    const before = await findEmailsLeft(orgA.id)
+    await apply('ada')
+    await askLink()
+    expect(await findEmailsLeft(orgA.id)).toEqual(before)
+    await getDb()
+      .insert(emailCount)
+      .values({
+        organizationId: orgA.id,
+        day: new Date().toISOString().slice(0, 10),
+        count: 5000,
+      })
+    expect(await askLink()).toBeUndefined()
+  })
+
+  it('does not exist with billing off', async () => {
+    env.BILLING_ENABLED = false
+    await addSent(limit)
+    await apply('ada')
+    expect(emailed()).toEqual(['a@x.com', 'ada@example.com'])
+    expect(await askLink()).toBeUndefined()
+    expect(await counted()).toBe(limit)
   })
 })
 

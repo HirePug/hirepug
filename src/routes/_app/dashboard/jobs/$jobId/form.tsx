@@ -30,6 +30,7 @@ import {
   saveQuestion,
   updateFormSettings,
 } from '#/lib/functions/jobs.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 import {
   formFields,
   keysOf,
@@ -160,6 +161,8 @@ function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const { data, isError } = useQuery(templatesQuery)
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const onTrial = typeof viewer?.billing?.trialDaysLeft === 'number'
   const queryClient = useQueryClient()
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.
@@ -203,7 +206,11 @@ function ConfirmationEmail() {
   return (
     <Section
       title="Confirmation email"
-      description="Sent to everyone who applies for this job."
+      description={
+        onTrial
+          ? 'Not sent during your trial. Once you choose a plan, everyone who applies for this job gets it.'
+          : 'Sent to everyone who applies for this job.'
+      }
     >
       <NativeSelectField
         label="Template"

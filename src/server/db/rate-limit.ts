@@ -1,23 +1,26 @@
 import { createHmac } from 'node:crypto'
-import { and, eq, lt, notLike, or, sql } from 'drizzle-orm'
+import { and, eq, like, lt, notLike, or, sql } from 'drizzle-orm'
+import { getBilling } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { applicationAttempt } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
-// `application_attempt.ip` holds four kinds of keys: the bare IP address of an
-// application, two for "Email me this link", and one for a used solution of the
-// spam check. No IP address starts with one of these.
+// `application_attempt.ip` holds five kinds of keys: the bare IP address of an
+// application, two for "Email me this link", one for a used solution of the spam
+// check, and one for the emails that visitors of a company cause. No IP address
+// starts with one of these.
 const LINK_FROM = 'link-from:'
 const LINK_TO = 'link-to:'
 const SOLUTION = 'solution:'
+const VISITOR_EMAIL = 'visitor-email:'
 
 const MAX_PER_IP = 5
 const MAX_PER_EMAIL = 3
 
-/** Deletes what no longer counts: after an hour for `LINK_TO`, and after ten
- * minutes for the others. So no challenge may be valid for longer than that:
- * its solution could be used again. */
+/** Deletes what no longer counts: after a day for `VISITOR_EMAIL`, after an
+ * hour for `LINK_TO`, and after ten minutes for the others. So no challenge may
+ * be valid for longer than that: its solution could be used again. */
 const forgetOld = (tx: Tx) =>
   tx
     .delete(applicationAttempt)
@@ -25,8 +28,15 @@ const forgetOld = (tx: Tx) =>
       and(
         lt(applicationAttempt.createdAt, sql`now() - interval '10 minutes'`),
         or(
-          notLike(applicationAttempt.ip, `${LINK_TO}%`),
-          lt(applicationAttempt.createdAt, sql`now() - interval '1 hour'`),
+          and(
+            notLike(applicationAttempt.ip, `${LINK_TO}%`),
+            notLike(applicationAttempt.ip, `${VISITOR_EMAIL}%`),
+          ),
+          and(
+            like(applicationAttempt.ip, `${LINK_TO}%`),
+            lt(applicationAttempt.createdAt, sql`now() - interval '1 hour'`),
+          ),
+          lt(applicationAttempt.createdAt, sql`now() - interval '24 hours'`),
         ),
       ),
     )
@@ -55,14 +65,34 @@ export function allowApplication(ip: string): Promise<boolean> {
 }
 
 /**
+ * Counts an email to a visitor that is about to be sent for this company. False
+ * when its plan allows no more: see `visitorEmailLimit`. Until the transaction
+ * ends, others for the company wait here. Counts nothing with billing off.
+ */
+export async function allowVisitorEmail(
+  tx: Tx,
+  orgId: string,
+): Promise<boolean> {
+  const billing = await getBilling(orgId, tx)
+  if (!billing) return true
+  await forgetOld(tx)
+  const key = VISITOR_EMAIL + orgId
+  if (await isUsedUp(tx, key, billing.visitorEmailLimit)) return false
+  await tx.insert(applicationAttempt).values({ ip: key })
+  return true
+}
+
+/**
  * Counts a link to a job that someone at this IP address wants emailed. Returns
- * which of the two had too many: five in ten minutes, or three in an hour. Of
- * the email address it keeps only a keyed hash.
+ * which had too many: the IP address with five in ten minutes, the email address
+ * with three in an hour, or the company. Of the email address it keeps only a
+ * keyed hash.
  */
 export function refuseJobLink(
   ip: string,
   email: string,
-): Promise<'ip' | 'email' | undefined> {
+  orgId: string,
+): Promise<'ip' | 'email' | 'company' | undefined> {
   const from = LINK_FROM + ip
   const to =
     LINK_TO +
@@ -73,6 +103,8 @@ export function refuseJobLink(
     await forgetOld(tx)
     if (await isUsedUp(tx, from, MAX_PER_IP)) return 'ip'
     if (await isUsedUp(tx, to, MAX_PER_EMAIL)) return 'email'
+    // Last, because it counts the email.
+    if (!(await allowVisitorEmail(tx, orgId))) return 'company'
     await tx.insert(applicationAttempt).values([{ ip: from }, { ip: to }])
     return undefined
   })

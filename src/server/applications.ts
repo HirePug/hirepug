@@ -9,6 +9,7 @@ import {
   findConfirmation,
 } from '#/server/db/emails.ts'
 import { listApplicationRecipients } from '#/server/db/job-access.ts'
+import { allowVisitorEmail } from '#/server/db/rate-limit.ts'
 import type { job, organization } from '#/server/db/schema.ts'
 import { getEmailDriver } from '#/server/drivers/email/index.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
@@ -95,25 +96,28 @@ async function notify(
   const { title } = appliedTo
   const recipients = await listApplicationRecipients(org.id, appliedTo.id)
   await getDb().transaction(async (tx) => {
-    // This goes to whatever address the visitor entered. Of their own words the
-    // standard one contains only the first name, see `firstName`. A template of
-    // the company can have the full name.
-    await emailCandidates(
-      tx,
-      org.id,
-      [application.id],
-      (await findConfirmation(tx, org.id, appliedTo.id)) ??
-        'application_received',
-      {
-        // Nobody on the team wrote it, and it has a limit per IP address.
-        dailyLimit: 'does not count',
-        action: {
-          label: 'View the job',
-          url: careersUrl(org.slug, appliedTo.slug ?? appliedTo.id),
+    if (await allowVisitorEmail(tx, org.id)) {
+      // This goes to whatever address the visitor entered. Of their own words the
+      // standard one contains only the first name, see `firstName`. A template of
+      // the company can have the full name.
+      await emailCandidates(
+        tx,
+        org.id,
+        [application.id],
+        (await findConfirmation(tx, org.id, appliedTo.id)) ??
+          'application_received',
+        {
+          // Nobody on the team wrote it, and it has a limit of its own.
+          dailyLimit: 'does not count',
+          action: {
+            label: 'View the job',
+            url: careersUrl(org.slug, appliedTo.slug ?? appliedTo.id),
+          },
+          footer:
+            'If you did not apply for this job, you can ignore this email.',
         },
-        footer: 'If you did not apply for this job, you can ignore this email.',
-      },
-    )
+      )
+    }
     await emailTeam(tx, org.id, application.id, recipients, {
       subject: `New application for ${title}`,
       body: `${application.fullName} applied for ${title}.`,
