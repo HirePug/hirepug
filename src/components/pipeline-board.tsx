@@ -1,9 +1,10 @@
 import { Link, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { NextIcon, VideoIcon } from '#/components/icons.tsx'
 import { isLink } from '#/components/page.tsx'
-import { stageMenuId } from '#/components/stage-change.tsx'
+import { ignoreDoubleClick, stageMenuId } from '#/components/stage-change.tsx'
 import type {
   BoardCard,
   Stage,
@@ -150,9 +151,10 @@ function Column({
     if (place > shown) setShown(Math.ceil(place / CARDS_SHOWN) * CARDS_SHOWN)
   }, [cards, shown, stage.id, focusNext])
   const list = useRef<HTMLUListElement>(null)
-  function showMore() {
+  function showMore(event: MouseEvent) {
     // Now, because the new cards must be there to get the focus.
     flushSync(() => setShown(shown + CARDS_SHOWN))
+    ignoreDoubleClick(event, [...(list.current?.children ?? [])].slice(shown))
     // The button has gone, and the focus with it.
     if (cards.length <= shown + CARDS_SHOWN) {
       const name = list.current?.children[shown]?.querySelector('a')

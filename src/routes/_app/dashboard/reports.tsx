@@ -72,7 +72,7 @@ function Reports() {
   )
 }
 
-const selectClass = `${nativeSelectClass} max-w-full rounded-full text-ellipsis`
+const selectClass = `${nativeSelectClass} max-w-full rounded-full`
 
 function Filters({ filter }: { filter: ReportFilter }) {
   const navigate = Route.useNavigate()

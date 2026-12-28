@@ -326,9 +326,6 @@ test('after the last "Show more", the first new name has the focus', async ({
   // Someone who has gone on is left alone.
   await open(short)
   const search = page.getByLabel('Search by name or email')
-  await page.clock.install()
-  // Time stands still, or "Loading…" would replace the page after a second.
-  await page.clock.pauseAt(Date.now() + 1000)
   let release = await holdReload(page)
   await more(11).press('Enter')
   await expect(page).toHaveURL(/shown=40/)
@@ -337,16 +334,182 @@ test('after the last "Show more", the first new name has the focus', async ({
   release()
   await expect(people).toHaveCount(31)
   await expect(search).toBeFocused()
-  await page.clock.resume()
   await page.unroute('**/_serverFn/**')
 
-  // Also after "Loading…" has replaced the page.
+  // Also after "Loading…" beside the button.
   await open(short)
   release = await holdReload(page)
   await more(11).press('Enter')
   await expect(page.getByText('Loading…')).toBeVisible()
+  await expect(people).toHaveCount(20)
   release()
   await expect(person('Person 111')).toBeFocused()
+  await expect(person('Person 111')).toBeInViewport({ ratio: 1 })
+})
+
+/** Longer than it takes for "Loading…" to replace a page. */
+const SLOW = 2000
+
+test('the page stays while more people load slowly', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Rows')
+  // The newest come first, so Person 126 is in row 20.
+  await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 45 }, (_, index) => `Person ${101 + index}`),
+  })
+  const more = page.getByRole('button', { name: /^Show \d+ more$/ })
+  const people = page.locator('tbody').getByRole('row')
+  const search = page.getByLabel('Search by name or email')
+  const loading = page.getByText('Loading…')
+  const open = async (path = '/dashboard/candidates') => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.goto(path)
+    await page.waitForLoadState('networkidle')
+    await more.scrollIntoViewIfNeeded()
+  }
+  /** Where the page and the button are. */
+  const place = async () => [
+    await page.evaluate(() => window.scrollY),
+    await page.evaluate(() => document.documentElement.scrollHeight),
+    await more.boundingBox(),
+  ]
+  const scrolled = () => page.evaluate(() => window.scrollY)
+
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    await open()
+    await more.focus()
+    const before = await place()
+    let release = await holdReload(page)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(SLOW)
+    await expect(people).toHaveCount(20)
+    await expect(search).toHaveCount(1)
+    await expect(more).toHaveText('Show 20 more')
+    await expect(more).toBeFocused()
+    await expect(more).toHaveCSS('opacity', '0.5')
+    await expect(loading).toHaveCount(1)
+    await expect(loading).toBeVisible()
+    await expect(page.getByText(/^Showing/)).toBeHidden()
+    expect(await place()).toEqual(before)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    release()
+    await expect(people).toHaveCount(40)
+    await expect(more).toHaveText('Show 5 more')
+    await expect(more).toBeFocused()
+    await expect(page.getByText('Showing 40 of 45 applications')).toBeVisible()
+    await expect(loading).toHaveCount(0)
+    await expect(more).toHaveCSS('opacity', '1')
+    expect(await scrolled()).toBe(before[0])
+    await page.waitForLoadState('networkidle')
+    await expect(people).toHaveCount(40)
+
+    // Someone who has gone on is left alone, also when they are on nothing.
+    for (const leaves of [false, true]) {
+      await open('/dashboard/candidates?shown=40')
+      release = await holdReload(page)
+      await more.click()
+      await search.click()
+      const top = await scrolled()
+      await page.waitForTimeout(SLOW)
+      await expect(search).toBeFocused()
+      if (leaves) await search.blur()
+      release()
+      await expect(people).toHaveCount(45)
+      if (leaves) await expect(page.locator('body')).toBeFocused()
+      else await expect(search).toBeFocused()
+      expect(await scrolled()).toBe(top)
+    }
+  }
+
+  // The rows can still be used.
+  await open()
+  let release = await holdReload(page)
+  await more.click()
+  await expect(loading).toBeVisible()
+  await choose(page, 'Person 145', 'Interview')
+  await expect(menu(page, 'Person 145')).toHaveText('Interview')
+  await expect(page.getByText('Person 145 moved to Interview')).toBeVisible()
+  release()
+  await expect(people).toHaveCount(40)
+  await expect(menu(page, 'Person 145')).toHaveText('Interview')
+  await page.waitForLoadState('networkidle')
+  await expect(menu(page, 'Person 145')).toHaveText('Interview')
+
+  // Another choice wins.
+  await open()
+  release = await holdReload(page)
+  await more.click()
+  await expect(loading).toBeVisible()
+  await page.getByRole('button', { name: 'Name' }).click()
+  await page.waitForTimeout(SLOW)
+  release()
+  await expect(people.first()).toContainText('Person 101')
+  await page.waitForLoadState('networkidle')
+  await expect(people).toHaveCount(20)
+  await expect(page.locator('tbody a:focus')).toHaveCount(0)
+
+  // Rows that never come are not "Loading…" for ever.
+  await open()
+  await page.route('**/_serverFn/**', (route) => route.abort())
+  await more.click()
+  await expect(
+    page.getByRole('heading', { name: 'You can’t open this page' }),
+  ).toBeVisible({ timeout: 15_000 })
+})
+
+test('the filters on Candidates stay on one line', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Line')
+  const title = 'Senior international hospitality manager '.repeat(3).trim()
+  const board = await createBoard(page, title.slice(0, 120), {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 where job_id = $1 and name = 'Applied'`,
+    [jobOf(board), 'First conversation with the whole team and the owners'],
+  )
+  const filter = (label: string) => page.getByLabel(label, { exact: true })
+  const clear = page.getByRole('button', { name: 'Clear filters' })
+  const search = page.getByLabel('Search by name or email')
+  const top = async () =>
+    (await page.locator('[data-slot=table-container]').boundingBox())!.y
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/dashboard/candidates')
+  await page.waitForLoadState('networkidle')
+  const before = await top()
+  for (const filterBy of [
+    () => filter('Job').selectOption({ index: 1 }),
+    () => filter('Stage').selectOption({ index: 1 }),
+    () => filter('Status').selectOption('active'),
+    () => search.fill('ann'),
+  ]) {
+    await filterBy()
+    await expect(clear).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    expect(await top()).toBe(before)
+    // Still wide enough to read.
+    for (const label of ['Job', 'Stage', 'Status']) {
+      expect((await filter(label).boundingBox())!.width).toBeGreaterThan(110)
+    }
+    await clear.click()
+    await expect(clear).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+    expect(await top()).toBe(before)
+  }
+
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await filter('Job').selectOption({ index: 1 })
+    await expect(filter('Job')).toHaveCSS('text-overflow', 'ellipsis')
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0)
+  }
 })
 
 for (const touch of [false, true]) {

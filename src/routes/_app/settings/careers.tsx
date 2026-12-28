@@ -473,7 +473,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
       aria-label={label}
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      className="h-11 min-w-0 flex-[1_1_200px] rounded-lg border px-3"
+      className="h-11 min-w-0 flex-[1_1_200px] rounded-lg border px-3 text-ellipsis"
       style={{ borderColor: t.line, background: t.bg, color: t.fg }}
     >
       <option value="">{all}</option>
