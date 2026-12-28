@@ -98,15 +98,6 @@ async function confirmChange(page: Page) {
 const rightAway =
   'The change takes effect right away. If there is more to pay, you are charged now.'
 
-/** Counts the changes that the page asks for. */
-function countChanges(page: Page) {
-  const sent: string[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST') sent.push(request.url())
-  })
-  return sent
-}
-
 /** Comes back to the tab. Playwright's are always visible, so tell it. */
 const lookAgain = (page: Page) =>
   page.evaluate(() =>
@@ -891,9 +882,10 @@ test.describe('with billing on', () => {
       await page.goto(path, { waitUntil: 'networkidle' })
       const choose = page.getByRole('button', { name: 'Choose Scale' })
       await expect(choose).toBeVisible()
-      const sent = countChanges(page)
+      const sent: string[] = []
       const checkouts: string[] = []
       page.on('request', (request) => {
+        if (request.method() === 'POST') sent.push(request.url())
         if (request.url().includes('/fake-checkout'))
           checkouts.push(request.url())
       })
@@ -943,6 +935,39 @@ test.describe('with billing on', () => {
       expect(await subscriptionOf(slug)).toEqual([{ ...growth, plan: 'scale' }])
     })
   }
+
+  test('a double click on a plan does not confirm the question', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Double Press Co')
+    await payElsewhere(page)
+    await openBilling(page)
+    const choose = page.getByRole('button', { name: 'Choose Starter' })
+    const dialog = changeQuestion(page)
+    const change = dialog.getByRole('button', { name: 'Change plan' })
+    await choose.click()
+    // Once it has its full size.
+    await change.click({ trial: true })
+    const { x, y, width, height } = (await change.boundingBox())!
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+
+    // "Change plan" appears right under the mouse.
+    await choose.evaluate(
+      (button, top) =>
+        window.scrollBy({
+          top: button.getBoundingClientRect().top - top,
+          behavior: 'instant',
+        }),
+      y,
+    )
+    expect((await choose.boundingBox())!.y).toBeCloseTo(y, 0)
+    await page.mouse.dblclick(x + width / 2, y + height / 2)
+    // Fails when the question is closing.
+    await change.click({ trial: true })
+    await confirmChange(page)
+    await expect(toasts(page)).toHaveText(['Your plan was changed.'])
+  })
 
   test('a plan whose payment failed is changed after a question that names the prices on the page, and fits on a phone', async ({
     page,

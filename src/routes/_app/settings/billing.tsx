@@ -429,7 +429,12 @@ function Billing() {
             <AlertDialogTitle>{question?.title}</AlertDialogTitle>
             <AlertDialogDescription>{question?.text}</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter
+            // The second click of a double click on a plan can land here.
+            onClickCapture={(event) => {
+              if (event.detail > 1) event.stopPropagation()
+            }}
+          >
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={confirm}>
               {question?.confirm}
