@@ -35,6 +35,7 @@ const allGroups = [
 
 /** What everyone can set for themselves, in the account menu. */
 const ownPages = linkOptions([
+  { to: '/dashboard/profile', label: 'My profile' },
   { to: '/dashboard/notifications', label: 'Email notifications' },
 ])
 

@@ -34,6 +34,13 @@ it('finds the settings pages that someone has in their menus', () => {
   expect(found('member', 'a')).toEqual(['Email notifications'])
 })
 
+it.each(['owner', 'admin', 'member'] as const)(
+  'finds My profile as %s',
+  (role) => {
+    expect(found(role, 'my profile')).toEqual(['My profile'])
+  },
+)
+
 it('finds Billing and the audit log only for who has them', () => {
   expect(found('owner', 'billing', true)).toEqual(['Billing'])
   expect(found('owner', 'billing')).toEqual([])
