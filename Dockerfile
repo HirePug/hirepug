@@ -8,6 +8,8 @@ RUN bun run build
 FROM oven/bun:1.5.0-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000
+# Asks again after 1 second when the answer of a DNS server is lost, not after 5.
+ENV RES_OPTIONS="timeout:1 attempts:5"
 COPY --from=build /app/.output ./.output
 COPY --from=build /app/drizzle ./drizzle
 COPY LICENSE ./
