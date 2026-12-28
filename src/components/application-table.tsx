@@ -657,7 +657,8 @@ function BulkActions({
           <Button
             variant="secondary"
             size="sm"
-            className={`${whileLocked} aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+            // Grey already, so not dimmed as well before the page is ready.
+            className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
             aria-disabled={locked}
           >
             Move to…
