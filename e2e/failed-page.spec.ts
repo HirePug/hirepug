@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import {
   expect,
+  newVisitor,
   publishJob,
   signUpWithCompany,
   test,
@@ -100,6 +101,7 @@ test('a page that does not exist keeps its own words', async ({ page }) => {
 
 test('a job fails in the widget, and without a connection', async ({
   page,
+  browser,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Unlucky Pages')
   await publishJob(page, 'Juggler')
@@ -135,21 +137,25 @@ test('a job fails in the widget, and without a connection', async ({
   }
 
   // The connection is really gone, also for scripts not loaded so far.
-  await page.setViewportSize({ width: 375, height: 700 })
+  // A new visitor has not seen the pug either.
+  const visitor = await newVisitor(browser)
+  await visitor.setViewportSize({ width: 375, height: 700 })
   for (const list of ['/jobs/unlucky-pages', '/embed/unlucky-pages']) {
-    await page.goto(list)
-    await page.waitForLoadState('networkidle')
-    await page.context().setOffline(true)
-    await page.getByRole('link', { name: /Juggler/ }).click()
+    await visitor.goto(list)
+    await visitor.waitForLoadState('networkidle')
+    await visitor.context().setOffline(true)
+    await visitor.getByRole('link', { name: /Juggler/ }).click()
     await expect(
-      page.getByText(
+      visitor.getByText(
         'HirePug could not be reached. Check your connection and try again.',
       ),
     ).toBeVisible()
     // No box of an image that could not be loaded.
-    await expect(page.locator('main img')).toBeHidden()
-    await page.context().setOffline(false)
-    await page.getByRole('link', { name: 'Try again' }).click()
-    await expect(page.getByRole('heading', { name: 'Juggler' })).toBeVisible()
+    await expect(visitor.locator('main img')).toBeHidden()
+    await visitor.context().setOffline(false)
+    await visitor.getByRole('link', { name: 'Try again' }).click()
+    await expect(
+      visitor.getByRole('heading', { name: 'Juggler' }),
+    ).toBeVisible()
   }
 })
