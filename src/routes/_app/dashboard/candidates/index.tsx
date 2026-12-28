@@ -250,7 +250,8 @@ function Candidates() {
         actions={
           // Room for two lines on a phone, so that nothing below moves when a
           // text changes or the link comes. Nobody else has a button.
-          <div className="flex items-start gap-x-4 not-empty:max-sm:min-h-[62px] sm:flex-row-reverse">
+          <div className="flex items-start gap-x-4 not-empty:max-sm:min-h-[62px] max-sm:flex-row-reverse max-sm:justify-end">
+            {reviewLink}
             <ExportMenu
               filter={filter}
               jobId={job || undefined}
@@ -261,7 +262,6 @@ function Candidates() {
                   : 'Export CSV'
               }
             />
-            {reviewLink}
           </div>
         }
       />

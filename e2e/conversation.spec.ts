@@ -549,6 +549,7 @@ test.describe('with INBOUND_DOMAIN', () => {
       { times: 1 },
     )
     await dialog.getByRole('radio', { name: 'Miller' }).check()
+    await expect(dialog.getByRole('alert')).toBeEmpty()
     await dialog.getByRole('button', { name: 'Attach email' }).click()
     await expect(page.getByText('Attached to Miller')).toBeVisible()
     expect(sent).toHaveLength(1)
@@ -686,6 +687,43 @@ test('emails under "Needs review" leave the list one by one', async ({
   await page.getByRole('link', { name: 'All candidates' }).click()
   await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
   await expect(reviewLink(page)).toHaveCount(0)
+})
+
+test('a slow answer about one email leaves the dialog of the next open', async ({
+  page,
+}) => {
+  const company = 'Slow Stamps'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  const dialog = page.getByRole('dialog')
+  const submit = dialog.getByRole('button', { name: 'Attach email' })
+  for (const works of [true, false]) {
+    await addToReview(company, [
+      { of: 'Ann One', subject: 'First' },
+      { of: 'Ben Two', subject: 'Second' },
+    ])
+    await page.goto(reviewPath)
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await held.promise
+      await (works ? route.continue() : route.abort())
+    })
+    await attachIn(page, 'First').first().click()
+    await submit.click()
+    await expect(submit).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await attachIn(page, 'Second').first().click()
+    held.resolve()
+    await expect(
+      page.getByText(works ? 'Attached to Baker' : 'could not be reached'),
+    ).toBeVisible()
+    await expect(dialog).toContainText('Second')
+    await expect(dialog.getByRole('radio', { name: 'Baker' })).toBeChecked()
+    await expect(submit).toBeEnabled()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
 })
 
 test('a long conversation shows its latest emails, and its new ones', async ({

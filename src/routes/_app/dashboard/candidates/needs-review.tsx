@@ -207,7 +207,7 @@ const attachSchema = z.object({
 const finalErrors = [noLongerListed, 'Only owners and admins can do this.']
 
 function AttachDialog({
-  email: { id, candidate, applications },
+  email: { id, subject, candidate, applications },
   run,
   onClose,
   onClosed,
@@ -220,18 +220,19 @@ function AttachDialog({
 }) {
   const timeZone = useTimeZone()
   const element = useRef<HTMLFormElement>(null)
-  const { form, errors, formError, pending } = useForm(
+  const { form, errors, formError, clearErrors, pending } = useForm(
     attachSchema,
     async ({ applicationId }) => {
       const change = attachEmail({ data: { emailId: id, applicationId } })
+      // Someone can have closed the dialog by now, and opened that of another
+      // email, or left the page.
+      const isOpen = () => element.current?.isConnected
       try {
         await change
       } catch (error) {
-        // Someone can have closed the dialog or left the page by now.
-        const isOpen = element.current?.isConnected
-        if (isOpen && !finalErrors.includes(errorMessage(error))) throw error
+        if (isOpen() && !finalErrors.includes(errorMessage(error))) throw error
       }
-      onClose()
+      if (isOpen()) onClose()
       const job = applications.find((row) => row.id === applicationId)
       await run(() => change, `Attached to ${job?.jobTitle}`)
     },
@@ -249,6 +250,9 @@ function AttachDialog({
         <DialogHeader>
           <DialogTitle className="pr-8">Attach this email</DialogTitle>
           <DialogDescription className="wrap-anywhere">
+            <span className="mb-1.5 line-clamp-2 font-medium text-foreground">
+              {subject || '(no subject)'}
+            </span>
             {hasNone
               ? `${candidate.fullName} has no application any more, so you can only discard this email.`
               : `Choose which application of ${candidate.fullName} it is about. The people who work with candidates on that job can then read it.`}
@@ -256,7 +260,11 @@ function AttachDialog({
         </DialogHeader>
         <form {...form} ref={element} className="grid grid-cols-1 gap-4">
           {!hasNone && (
-            <fieldset className="min-w-0 border-t border-border">
+            <fieldset
+              className="min-w-0 border-t border-border"
+              aria-describedby={errors.applicationId && 'application-message'}
+              onChange={clearErrors}
+            >
               <legend className="sr-only">Application</legend>
               {applications.map((application) => (
                 <label
@@ -276,7 +284,7 @@ function AttachDialog({
                     </span>
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px]">
                       <span className="min-w-0 text-muted-foreground">
-                        {application.stage}
+                        Stage: {application.stage}
                       </span>
                       {application.status !== 'active' && (
                         <StatusBadge status={application.status} />
@@ -290,7 +298,13 @@ function AttachDialog({
               ))}
             </fieldset>
           )}
-          <FormError>{errors.applicationId ?? formError}</FormError>
+          <FormError>
+            {errors.applicationId ? (
+              <span id="application-message">{errors.applicationId}</span>
+            ) : (
+              formError
+            )}
+          </FormError>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">
