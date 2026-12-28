@@ -249,7 +249,7 @@ function Emails({
                     to="/dashboard/applications/$applicationId"
                     params={{ applicationId: application.id }}
                     search={{ tab: 'emails' }}
-                    hash="timeline"
+                    hash="answer"
                   >
                     Answer
                     <span className="sr-only">

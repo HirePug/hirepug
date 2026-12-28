@@ -128,9 +128,10 @@ function Message({
     email.fromAddress?.toLowerCase() !== candidateEmail.toLowerCase()
   return (
     <li
+      id={email.id}
       tabIndex={-1}
       className={cn(
-        'grid max-w-[92%] grid-cols-1 gap-2 rounded-2xl border px-4 py-3',
+        'grid max-w-[92%] scroll-mt-3 grid-cols-1 gap-2 rounded-2xl border px-4 py-3',
         received
           ? 'justify-self-start border-input bg-background'
           : 'justify-self-end border-transparent bg-tint-strong',
