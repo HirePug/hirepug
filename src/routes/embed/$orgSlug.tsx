@@ -1,7 +1,7 @@
 import { Outlet, createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import { brandStyle } from '#/components/careers.tsx'
-import { embedSearch } from '#/lib/careers.ts'
+import { embedSearch, onlyOnEnter, tellWebsite } from '#/lib/careers.ts'
 import { getCareersPage } from '#/lib/functions/careers.ts'
 
 // The widget: careers pages without a header, footer or background, for an
@@ -11,14 +11,11 @@ export const Route = createFileRoute('/embed/$orgSlug')({
   // Only what the frame shows. The pages inside load their own jobs.
   loader: async ({ params }) =>
     (await getCareersPage({ data: params })).organization,
+  shouldReload: onlyOnEnter,
   // Search engines should list the hosted pages instead.
   head: () => ({ meta: [{ name: 'robots', content: 'noindex' }] }),
   component: Widget,
 })
-
-/** Tells embed.js how tall the page is, or which part must be visible. */
-const tellWebsite = (message: { height: number } | { show: number }) =>
-  window.parent.postMessage({ type: 'hirepug', ...message }, '*')
 
 function Widget() {
   const organization = Route.useLoaderData()
