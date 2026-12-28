@@ -839,11 +839,7 @@ test.describe('with billing on', () => {
       await page.setViewportSize({ width: 375, height: 667 })
       const checkouts = await chooseBeforeLooking(page)
       await addOpenJobs('billing', slug, openJobs)
-      await queryDatabase(
-        'billing',
-        `update subscription set plan = $2, interval = $3, status = $4 where organization_id = ${organizationOf}`,
-        [slug, now.plan, now.interval, now.status],
-      )
+      await setPlan(slug, now)
 
       await expect(
         page.getByText(
