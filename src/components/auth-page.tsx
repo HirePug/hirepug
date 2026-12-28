@@ -66,6 +66,20 @@ export const googleErrors = new Map([
   ],
 ])
 
+/** False again when Back restores the page as it was left. */
+function useUntilBack() {
+  const state = useState(false)
+  const set = state[1]
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) set(false)
+    }
+    window.addEventListener('pageshow', onPageShow)
+    return () => window.removeEventListener('pageshow', onPageShow)
+  }, [set])
+  return state
+}
+
 export function GoogleButton({
   callbackURL,
   errorCallbackURL,
@@ -80,20 +94,11 @@ export function GoogleButton({
   onAttempt: () => void
   /** Set where people must agree to the terms first. False stops the button. */
   checkAgreed?: () => boolean
-  /** Why the last attempt failed. Goes away on the next one. */
+  /** Why an earlier attempt failed. `onAttempt` clears it. */
   error?: string
 }) {
-  const [message, setMessage] = useState(error)
-  const [pending, setPending] = useState(false)
-
-  // Back from Google can restore this page as it was left: still waiting.
-  useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setPending(false)
-    }
-    window.addEventListener('pageshow', onPageShow)
-    return () => window.removeEventListener('pageshow', onPageShow)
-  }, [])
+  const [message, setMessage] = useState<string>()
+  const [pending, setPending] = useUntilBack()
 
   async function openGoogle() {
     setMessage(undefined)
@@ -125,7 +130,7 @@ export function GoogleButton({
         type="button"
         variant="outline"
         pending={pending}
-        error={message}
+        error={message ?? error}
         onClick={openGoogle}
       >
         {pending ? 'Opening Google…' : 'Continue with Google'}
@@ -142,25 +147,57 @@ export function goTo(path: string) {
   window.location.assign(path)
 }
 
-/** Goes on after signing in or up. Back can restore the form as it was left, so
- * the password goes first. The form waits until then: a press while the next
- * page loads would ask for the password again. Throws when the browser's Stop
- * button ends that. Not every browser says so: there, the form keeps waiting. */
-export async function goOn(path: string, password: HTMLInputElement | null) {
-  if (password) password.value = ''
-  goTo(path)
-  await new Promise((resolve, reject) => {
-    window.addEventListener('pageshow', resolve, { once: true })
-    if ('navigation' in window) {
-      const onStop = () =>
-        reject(
-          new Error(
-            'You are signed in, but the next page did not open. Reload this page to go on.',
-          ),
-        )
-      navigation.addEventListener('navigateerror', onStop, { once: true })
-    }
-  })
+/** For after signing in or up. `goOn` opens the next page, and the form waits
+ * until then: a press while it loads would ask for the password again. When the
+ * browser's Stop button ends that, `stopped` says so below the button, and
+ * `onStop` clears what the page says about earlier attempts. Not every browser
+ * tells: there, the form keeps waiting. */
+export function useGoOn(next: string, onStop: () => void) {
+  const [stopped, setStopped] = useUntilBack()
+  const password = useRef<HTMLInputElement>(null)
+  const line = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (stopped) line.current?.scrollIntoView({ block: 'nearest' })
+  }, [stopped])
+
+  // Back can restore the form as it was left.
+  function emptyPassword() {
+    if (password.current) password.current.value = ''
+  }
+
+  async function goOn() {
+    emptyPassword()
+    goTo(next)
+    const wasStopped = await new Promise<boolean>((resolve) => {
+      window.addEventListener('pageshow', () => resolve(false), { once: true })
+      if ('navigation' in window) {
+        navigation.addEventListener('navigateerror', () => resolve(true), {
+          once: true,
+        })
+      }
+    })
+    if (!wasStopped) return
+    setStopped(true)
+    onStop()
+  }
+
+  return {
+    password,
+    goOn,
+    stopped: (
+      <FormError ref={line}>
+        {stopped && (
+          <>
+            You are signed in, but the next page did not open.{' '}
+            {/* Not a Link: this loads the page fresh, like `goTo`. */}
+            <a href={next} onClick={emptyPassword} className={authLink}>
+              Go on
+            </a>
+          </>
+        )}
+      </FormError>
+    ),
+  }
 }
 
 /** Leaves the page to the caller. When it fails, the error says so. */
