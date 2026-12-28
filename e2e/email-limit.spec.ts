@@ -95,7 +95,7 @@ test.describe('with billing on', () => {
     await setCount('Capped Composer', 0)
     await send(page).click()
     await expect(message(page)).toHaveValue('')
-    await expect(composer(page).getByRole('alert')).toBeEmpty()
+    await expect(composer(page).getByRole('alert')).toHaveCount(0)
   })
 
   test('at the limit, people can be rejected and invited without an email', async ({
@@ -109,13 +109,15 @@ test.describe('with billing on', () => {
 
     const dialog = page.getByRole('dialog')
     await page.getByRole('button', { name: 'Add interview' }).click()
-    await dialog.getByLabel('Date').fill('2099-01-05')
+    await dialog.getByLabel('Date', { exact: true }).fill('2099-01-05')
     await dialog.getByLabel('Start time').fill('14:00')
     const invite = dialog.getByRole('checkbox', { name: /Email the candidate/ })
     await invite.check()
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog.getByRole('alert')).toHaveText(refusal)
-    await expect(dialog.getByLabel('Date')).toHaveValue('2099-01-05')
+    await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(
+      '2099-01-05',
+    )
     await expectNoSidewaysScroll(page)
     await invite.uncheck()
     await dialog.getByRole('button', { name: 'Save' }).click()
