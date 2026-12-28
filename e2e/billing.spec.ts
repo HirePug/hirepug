@@ -1971,8 +1971,8 @@ test.describe('with billing on', () => {
         `select full_name from email_message
          join application on application.id = application_id
          join job on job.id = job_id
-         join candidate on candidate.id = candidate_id
-         where application.organization_id = ${organizationOf} and to_candidate and not is_sample`,
+         join candidate on candidate.id = application.candidate_id
+         where application.organization_id = ${organizationOf} and to_candidate and not job.is_sample`,
         ['quiet-trial'],
       )
     await apply('Tim Trial')
