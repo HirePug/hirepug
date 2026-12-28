@@ -1327,9 +1327,9 @@ test('a rejected candidate is found again, and can come back', async ({
   )
   const reject = page.getByRole('button', { name: 'Reject', exact: true })
   await reject.click()
-  await expect(
-    page.locator('[data-sonner-toast][data-type="error"]'),
-  ).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(
+    'HirePug could not be reached. Check your connection and try again.',
+  )
   await expect(page.getByLabel('Details')).toHaveValue('No sourdough')
   await page.unroute('**/_serverFn/**')
   await reject.click()

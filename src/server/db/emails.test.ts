@@ -823,6 +823,46 @@ describe('interview invitations', () => {
   })
 })
 
+describe('an interview for someone who is just being deleted', () => {
+  const save = (id: string, sendEmail: boolean, interviewId?: string) =>
+    feedback.saveInterview(asOwner(orgA, ada), id, interviewId, {
+      date: '2099-01-05',
+      time: '14:00',
+      timeZone: 'Asia/Kolkata',
+      durationMinutes: 45,
+      locationOrLink: '',
+      notes: '',
+      interviewerIds: [bob],
+      sendEmail,
+    })
+
+  it.each([
+    ['a new one', false, false],
+    ['a new one with an email', false, true],
+    ['a changed one', true, false],
+    ['a changed one with an email', true, true],
+  ])('is not saved: %s', async (_, exists, sendEmail) => {
+    const id = await apply('Grace')
+    if (exists) await save(id, false)
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
+    let saving: Promise<unknown> | undefined
+    await getDb().transaction(async (tx) => {
+      await tx.delete(application).where(eq(application.id, id))
+      saving = save(id, sendEmail, row?.id).catch((error: unknown) => error)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        expect(rows).toHaveLength(1)
+      })
+    })
+    expect(await saving).toEqual(new Error('This application does not exist.'))
+    expect(await getDb().$count(interview)).toBe(0)
+    expect(await getDb().$count(emailMessage)).toBe(0)
+    expect(queue).not.toHaveBeenCalled()
+  })
+})
+
 describe('answers to HirePug', () => {
   const text = { subject: 'x', body: 'x' }
   const interviewInput = {
@@ -1077,8 +1117,12 @@ describe('the daily limit on emails to candidates', () => {
       action: 'reject',
       email,
     })
-  const saveInterview = (id: string, sendEmail: boolean) =>
-    feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
+  const saveInterview = (
+    id: string,
+    sendEmail: boolean,
+    interviewId?: string,
+  ) =>
+    feedback.saveInterview(asOwner(orgA, ada), id, interviewId, {
       date: '2099-01-05',
       time: '14:00',
       timeZone: 'Asia/Kolkata',
@@ -1182,14 +1226,30 @@ describe('the daily limit on emails to candidates', () => {
     expect(queue).toHaveBeenCalledTimes(1)
   })
 
-  it('does not let an email and a rejection block each other', async () => {
+  it('does not let emails, interviews and a rejection block each other', async () => {
     turnOn(500)
     env.INBOUND_DOMAIN = 'reply.example.com'
     for (const id of await applyAll(10)) {
-      await Promise.all([send(id), reject([id], text), send(id)])
+      await saveInterview(id, false)
+      const [row] = await feedback.listInterviews(asOwner(orgA), id)
+      await Promise.all([
+        send(id),
+        saveInterview(id, true),
+        reject([id], text),
+        saveInterview(id, true, row!.id),
+        send(id),
+      ])
     }
-    expect(await counted()).toEqual([30])
+    expect(await counted()).toEqual([50])
   }, 30_000)
+
+  it('does not count sample candidates', async () => {
+    turnOn(1)
+    const id = await apply('Grace')
+    await getDb().update(jobTable).set({ isSample: true })
+    expect(await reject([id], text)).toBe(1)
+    expect(await counted()).toEqual([])
+  })
 
   it('refuses all of a rejection of too many, and changes nobody', async () => {
     turnOn(3)

@@ -318,11 +318,17 @@ test('a job has a confirmation email of its own', async ({
        and email_template.name = 'Blank'`,
     ['Own Welcome'],
   )
-  await template(page).selectOption('Blank')
+  await template(page).focus()
+  await page.keyboard.type('Blank')
   await expect(
     page.getByText('This template cannot be used any more.'),
   ).toBeVisible()
   await expect(template(page).locator('option:checked')).toHaveText(name)
+  await expect(template(page).getByRole('option')).toHaveText([
+    'Application received',
+    name,
+  ])
+  await expect(template(page)).toBeFocused()
 
   const visitor = await newVisitor(browser, baseURL)
   await visitor.goto(job)
@@ -367,4 +373,49 @@ test('a job has a confirmation email of its own', async ({
     page.getByText('The templates could not be loaded.'),
   ).toBeVisible({ timeout: 15_000 })
   await expect(template(page)).toBeDisabled()
+})
+
+test("a teammate's new template shows as the choice for the job", async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Fresh Welcome')
+  await page.goto('/settings/templates')
+  await createDraft(page, 'Sailor', 'Sail')
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(template(page)).toBeEnabled()
+  const choose = (name: string) =>
+    queryDatabase(
+      'open',
+      `with added as (
+         insert into email_template (organization_id, kind, name, subject, body)
+         select id, 'custom', $2, 'Ahoy', 'Ahoy' from organization where name = $1
+         returning id, organization_id
+       )
+       update job set confirmation_template_id = added.id from added
+       where job.organization_id = added.organization_id and title = 'Sailor'`,
+      ['Fresh Welcome', name],
+    )
+  const checked = template(page).locator('option:checked')
+  const phone = page.getByRole('group', { name: 'Phone' })
+  await choose('Welcome aboard')
+  await phone.getByRole('button', { name: 'Required' }).click()
+  await expect(page.getByText('Phone is now required')).toBeVisible()
+  await expect(checked).toHaveText('Welcome aboard')
+  await template(page).selectOption('Blank')
+  await expect(page.getByText('Confirmation email saved')).toBeVisible()
+  await expect(checked).toHaveText('Blank')
+
+  // While the newer list cannot be loaded, the field says so.
+  await page.route('**/_serverFn/**', async (route) => {
+    const answer = await route.fetch()
+    const text = await answer.text()
+    return text.includes('Second welcome')
+      ? route.abort()
+      : route.fulfill({ response: answer, body: text })
+  })
+  await choose('Second welcome')
+  await phone.getByRole('button', { name: 'Optional' }).click()
+  await expect(
+    page.getByText('The templates could not be loaded.'),
+  ).toBeVisible({ timeout: 15_000 })
 })

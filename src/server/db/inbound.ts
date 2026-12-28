@@ -236,7 +236,7 @@ async function notifyTeam(
 }
 
 /** Finds an application, which then stays until `tx` ends. */
-async function holdApplication(tx: Tx, condition: SQL | undefined) {
+export async function holdApplication(tx: Tx, condition: SQL | undefined) {
   const [found] = await tx
     .select({
       organizationId: organization.id,

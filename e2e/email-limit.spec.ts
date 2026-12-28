@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   composer,
@@ -39,6 +39,24 @@ async function openCandidate(page: Page, company: string) {
   await signUpWithCompany(page, 'Olga Owner', company)
   await createDraft(page, 'Baker', 'Bread')
   await addCandidate(page, 'Rosa Rye')
+}
+
+const toasts = (page: Page) =>
+  page.locator('[data-sonner-toast][data-type="error"]')
+
+/** Each is wholly inside the part of the dialog that shows. */
+async function expectInView(dialog: Locator, parts: Locator[]) {
+  for (const part of parts) {
+    await expect(part).toBeInViewport({ ratio: 1 })
+    const [outer, inner] = [
+      await dialog.boundingBox(),
+      await part.boundingBox(),
+    ]
+    expect(inner!.y).toBeGreaterThanOrEqual(outer!.y)
+    expect(inner!.y + inner!.height).toBeLessThanOrEqual(
+      outer!.y + outer!.height,
+    )
+  }
 }
 
 async function expectNoSidewaysScroll(page: Page) {
@@ -85,14 +103,38 @@ test.describe('with billing on', () => {
     await message(page).fill('Second')
     await send(page).click()
     await expect(composer(page).getByRole('alert')).toHaveText(refusal)
-    await expect(line(page, usedUp)).toBeVisible()
+    await expect(line(page, usedUp)).toHaveCount(0)
     await expect(composer(page).getByLabel('Subject')).toHaveValue('Again')
     await expect(message(page)).toHaveValue('Second')
     await expect(send(page)).toBeFocused()
     await expectNoSidewaysScroll(page)
 
-    // The next day, on the same page.
+    // The next day, on the same page, when someone comes back to the tab.
     await setCount('Capped Composer', 0)
+    const twoLeft = line(
+      page,
+      '2 of 2 emails to candidates left today, for your whole company.',
+    )
+    await expect(async () => {
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event('visibilitychange')),
+      )
+      await expect(twoLeft).toBeVisible({ timeout: 500 })
+    }).toPass()
+    await expect(composer(page).getByRole('alert')).toHaveCount(0)
+    await expect(composer(page).getByLabel('Subject')).toHaveValue('Again')
+    await expect(message(page)).toHaveValue('Second')
+
+    // Any other error says nothing about the number.
+    await page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    )
+    await send(page).click()
+    await expect(composer(page).getByRole('alert')).toContainText(
+      'could not be reached',
+    )
+    await expect(twoLeft).toBeVisible()
+    await page.unroute('**/_serverFn/**')
     await send(page).click()
     await expect(message(page)).toHaveValue('')
     await expect(composer(page).getByRole('alert')).toHaveCount(0)
@@ -113,8 +155,29 @@ test.describe('with billing on', () => {
     await dialog.getByLabel('Start time').fill('14:00')
     const invite = dialog.getByRole('checkbox', { name: /Email the candidate/ })
     await invite.check()
-    await dialog.getByRole('button', { name: 'Save' }).click()
-    await expect(dialog.getByRole('alert')).toHaveText(refusal)
+    const alert = dialog.getByRole('alert')
+    const button = (name: string) =>
+      dialog.getByRole('button', { name, exact: true })
+    for (const [width, box] of [
+      [1280, '480px'],
+      [375, '343px'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 })
+      // Its size changes gradually.
+      await expect(dialog).toHaveCSS('width', box)
+      for (const enter of [false, true]) {
+        if (enter) await dialog.getByLabel('Start time').press('Enter')
+        else await button('Save').click()
+        await expect(alert).toHaveText(
+          `${refusal} You can still save it without an email.`,
+        )
+        await expect(button('Save')).toBeEnabled()
+        await expectInView(dialog, [alert, button('Cancel'), button('Save')])
+        await expect(
+          enter ? dialog.getByLabel('Start time') : button('Save'),
+        ).toBeFocused()
+      }
+    }
     await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(
       '2099-01-05',
     )
@@ -129,14 +192,73 @@ test.describe('with billing on', () => {
     await dialog.getByRole('button', { name: 'Next: write email' }).click()
     const text = dialog.getByRole('textbox', { name: 'Message' })
     await text.fill('No thanks')
-    await dialog.getByRole('button', { name: 'Reject and send' }).click()
-    await expect(page.getByText(refusal)).toBeVisible()
+    for (const [width, box] of [
+      [1280, '480px'],
+      [375, '343px'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 })
+      // Its size changes gradually.
+      await expect(dialog).toHaveCSS('width', box)
+      for (const enter of [false, true]) {
+        if (enter) await dialog.getByLabel('Subject').press('Enter')
+        else await button('Reject and send').click()
+        await expect(alert).toHaveText(
+          `${refusal} You can still reject them without an email.`,
+        )
+        await expect(button('Reject and send')).toBeEnabled()
+        await expectInView(dialog, [
+          alert,
+          button('Back'),
+          button('Reject and send'),
+        ])
+      }
+    }
+    await expect(toasts(page)).toHaveCount(0)
+    // A floating note would be gone by now.
+    await page.waitForTimeout(7000)
+    await expect(alert).toContainText(refusal)
     await expect(text).toHaveValue('No thanks')
     await expectNoSidewaysScroll(page)
-    await dialog.getByRole('button', { name: 'Back' }).click()
+    await button('Back').click()
+    await expect(alert).toHaveCount(0)
     await dialog.getByLabel('Send rejection email').uncheck()
     await dialog.getByRole('button', { name: 'Reject', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     await expect(page.getByText('Rejected', { exact: true })).not.toHaveCount(0)
+  })
+
+  test('rejecting more people than there are emails left changes nobody', async ({
+    page,
+  }) => {
+    await openCandidate(page, 'Capped Crowd')
+    await page.getByRole('link', { name: 'Baker' }).click()
+    await addCandidate(page, 'Wanda Wheat')
+    await setCount('Capped Crowd', 1)
+    await page.getByRole('link', { name: 'Baker' }).click()
+    await page.getByRole('button', { name: 'Table' }).click()
+    await page.getByLabel('Select all on this page').check()
+    await page.getByRole('button', { name: 'Reject…' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Send rejection email').check()
+    await dialog.getByRole('button', { name: 'Next: write email' }).click()
+    await dialog.getByRole('button', { name: 'Reject and send' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText(
+      'Nothing was sent or saved. This needs 2 emails to candidates, and your company has 1 left today. It can send more after midnight UTC. You can still reject them without an email.',
+    )
+    await expect(toasts(page)).toHaveCount(0)
+    expect(
+      await queryDatabase(
+        'billing',
+        `select distinct application.status from application
+         join organization on organization.id = organization_id
+         join job on job.id = job_id
+         where organization.name = $1 and not is_sample`,
+        ['Capped Crowd'],
+      ),
+    ).toEqual([{ status: 'active' }])
+    await dialog.getByRole('button', { name: 'Back' }).click()
+    await dialog.getByLabel('Send rejection email').uncheck()
+    await dialog.getByRole('button', { name: 'Reject', exact: true }).click()
+    await expect(page.getByText('2 candidates rejected')).toBeVisible()
   })
 })
