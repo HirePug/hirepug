@@ -8,6 +8,7 @@ import {
   exists,
   getTableColumns,
   inArray,
+  isNotNull,
   isNull,
   notInArray,
   or,
@@ -29,6 +30,7 @@ import {
   sampleRefused,
 } from '#/lib/jobs.ts'
 import type { z } from 'zod'
+import { canManage } from '#/lib/schemas.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { emailCandidates } from '#/server/db/emails.ts'
@@ -38,6 +40,7 @@ import {
   checkRight,
   hasRight,
   hasRightOnCandidate,
+  memberManages,
   memberSeesCandidates,
   memberWorksWithCandidates,
   seesJob,
@@ -591,33 +594,37 @@ export async function updateCandidate(
 
 const namedSender = alias(user, 'named_sender')
 
+const emailColumns = {
+  id: emailMessage.id,
+  direction: emailMessage.direction,
+  fromName: emailMessage.fromName,
+  fromAddress: emailMessage.fromAddress,
+  subject: emailMessage.subject,
+  body: emailMessage.body,
+  status: emailMessage.status,
+  isUnread: sql<boolean>`(${isUnread})`,
+  /** In the order of the email. Without a `fileId` if it was not saved. */
+  attachments: sql<{ name: string; fileId: string | null }[]>`(
+    select coalesce(
+      json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}) order by ${emailAttachment.position}),
+      '[]'
+    )
+    from ${emailAttachment}
+    where ${emailAttachment.emailMessageId} = ${emailMessage.id}
+  )`,
+  createdAt: emailMessage.createdAt,
+}
+
 /** The emails to and from candidates that the viewer can read, the newest
  * first. */
 const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
   getDb()
     .select({
-      id: emailMessage.id,
+      ...emailColumns,
       applicationId: application.id,
-      direction: emailMessage.direction,
       sender: user.name,
       /** Whose name it carries, if not the sender's own. */
       sendAs: namedSender.name,
-      fromName: emailMessage.fromName,
-      fromAddress: emailMessage.fromAddress,
-      subject: emailMessage.subject,
-      body: emailMessage.body,
-      status: emailMessage.status,
-      isUnread: sql<boolean>`(${isUnread})`,
-      /** In the order of the email. Without a `fileId` if it was not saved. */
-      attachments: sql<{ name: string; fileId: string | null }[]>`(
-        select coalesce(
-          json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}) order by ${emailAttachment.position}),
-          '[]'
-        )
-        from ${emailAttachment}
-        where ${emailAttachment.emailMessageId} = ${emailMessage.id}
-      )`,
-      createdAt: emailMessage.createdAt,
     })
     .from(emailMessage)
     .innerJoin(application, eq(application.id, emailMessage.applicationId))
@@ -640,6 +647,70 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
  * them. */
 export const listCandidateEmails = (viewer: Viewer, candidateId: string) =>
   selectEmails(viewer, eq(application.candidateId, candidateId))
+
+/** For queries with `email_message`: whether it is under "Needs review", for
+ * owners and admins only. Such an email belongs to no job yet. */
+export const isToReview = (viewer: Viewer) =>
+  and(
+    eq(emailMessage.organizationId, viewer.orgId),
+    isNotNull(emailMessage.candidateId),
+    canManage(viewer.role) ? undefined : sql`false`,
+  )
+
+export const countEmailsToReview = (viewer: Viewer) =>
+  getDb().$count(emailMessage, isToReview(viewer))
+
+/** The newest emails under "Needs review", of everyone or of one candidate, who
+ * never has more than are listed. */
+export const listEmailsToReview = (viewer: Viewer, candidateId?: string) =>
+  getDb()
+    .select({
+      ...emailColumns,
+      candidate: {
+        id: candidate.id,
+        fullName: candidate.fullName,
+        email: candidate.email,
+      },
+    })
+    .from(emailMessage)
+    .innerJoin(candidate, eq(candidate.id, emailMessage.candidateId))
+    .where(
+      and(
+        isToReview(viewer),
+        candidateId ? eq(candidate.id, candidateId) : undefined,
+      ),
+    )
+    .orderBy(desc(emailMessage.createdAt), asc(emailMessage.id))
+    .limit(50)
+
+/** What the page "Needs review" shows. */
+export async function getEmailsToReview(viewer: Viewer) {
+  const [total, emails] = await Promise.all([
+    countEmailsToReview(viewer),
+    listEmailsToReview(viewer),
+  ])
+  const applications = await selectApplications(
+    viewer,
+    and(
+      eq(application.organizationId, viewer.orgId),
+      inArray(
+        application.candidateId,
+        emails.map((email) => email.candidate.id),
+      ),
+      hasRight(viewer, 'seeCandidates', application.jobId),
+    ),
+  )
+  return {
+    total,
+    emails: emails.map((email) => ({
+      ...email,
+      /** Which it can be attached to. */
+      applications: applications.filter(
+        (row) => row.candidateId === email.candidate.id,
+      ),
+    })),
+  }
+}
 
 /** Marks received emails as read, for the whole team. */
 export const markEmailsRead = (
@@ -1010,7 +1081,7 @@ export async function findFileForUser(userId: string, fileId: string) {
     .innerJoin(member, eq(member.organizationId, file.organizationId))
     .leftJoin(emailAttachment, eq(emailAttachment.fileId, file.id))
     .leftJoin(emailMessage, eq(emailMessage.id, emailAttachment.emailMessageId))
-    .innerJoin(
+    .leftJoin(
       application,
       or(
         and(
@@ -1023,6 +1094,16 @@ export async function findFileForUser(userId: string, fileId: string) {
         ),
       ),
     )
-    .where(and(eq(file.id, fileId), eq(member.userId, userId)))
+    .where(
+      and(
+        eq(file.id, fileId),
+        eq(member.userId, userId),
+        or(
+          isNotNull(application.id),
+          // Under "Needs review".
+          and(isNotNull(emailMessage.candidateId), memberManages),
+        ),
+      ),
+    )
   return row
 }

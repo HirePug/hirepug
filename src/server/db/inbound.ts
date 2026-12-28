@@ -1,9 +1,12 @@
 import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
-import type { Column } from 'drizzle-orm'
+import type { Column, SQL } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
+import { noLongerListed } from '#/lib/application.ts'
+import { isToReview } from '#/server/db/applications.ts'
 import { applicationUrl, emailTeam } from '#/server/db/emails.ts'
 import { listAnswerRecipients } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import {
   application,
   candidate,
@@ -18,14 +21,17 @@ import { getEnv } from '#/server/env.ts'
 import { htmlToText } from '#/server/sanitize.ts'
 
 // Emails that candidates send. Anyone can write to a reply address, so the
-// company and the application come only from the row that matches, never from
-// anything else in the email.
+// company and the application come only from the row that matches. The address of
+// the sender, which anyone can forge, only gets an email under "Needs review".
 
 const MAX_BODY = 100_000
 const MAX_LINE = 1000
 /** How many answers a day the team hears of, for each application. Anyone with
  * the address could otherwise flood them. */
 const MAX_NOTIFICATIONS = 10
+/** How many emails of one candidate wait under "Needs review". Anyone who forges
+ * the address could otherwise fill the storage. */
+const MAX_TO_REVIEW = 20
 
 /** Reads "Name <address>", or an address alone. */
 function parseAddress(value: string) {
@@ -58,6 +64,18 @@ function clean(text: string, max: number) {
 }
 const cleanLine = (text: string) =>
   clean(text.replace(/\s+/g, ' ').trim(), MAX_LINE)
+
+/** The name and the address that HirePug shows as the sender's. */
+function senderOf(email: ReceivedEmail) {
+  const sender = parseAddress(email.headers.get('from') || email.from)
+  return {
+    fromAddress: cleanLine(parseAddress(email.from).address || sender.address),
+    fromName:
+      cleanLine(
+        sender.name.replace(/^\s*"|"\s*$/g, '').replace(/\\(.)/g, '$1'),
+      ) || null,
+  }
+}
 
 /** The name of an attachment, as it is shown and stored. Without characters
  * that nobody sees, or that turn the text after them around. */
@@ -131,21 +149,22 @@ async function findMatches(tx: Tx, email: ReceivedEmail) {
  * nobody did, or that is not known, those of the last one to the candidate. */
 async function findWriters(
   tx: Tx,
-  email: ReceivedEmail,
   applicationId: string,
+  answered?: ReturnType<typeof answeredBy>,
 ): Promise<string[]> {
   const isAboutThis = and(
     eq(emailMessage.applicationId, applicationId),
     isToCandidate,
   )
   const people = { sentBy: emailMessage.sentBy, sendAs: emailMessage.sendAs }
-  const answered = answeredBy(email)
-  const [exact] = await tx
-    .select(people)
-    .from(emailMessage)
-    .where(and(isAboutThis, answered.isListed))
-    .orderBy(answered.position)
-    .limit(1)
+  const [exact] = answered
+    ? await tx
+        .select(people)
+        .from(emailMessage)
+        .where(and(isAboutThis, answered.isListed))
+        .orderBy(answered.position)
+        .limit(1)
+    : []
   const [last] = exact?.sentBy
     ? [exact]
     : await tx
@@ -157,15 +176,19 @@ async function findWriters(
   return [last?.sentBy, last?.sendAs].flatMap((id) => id ?? [])
 }
 
-/** Tells the team about an answer that was just stored. Nothing that the email
+/** Tells the team about an answer that an application just got. Nothing that the email
  * says is in it: a copy would stay in their inboxes after the candidate is
  * deleted, and anyone could put links in an email from HirePug. */
 async function notifyTeam(
   tx: Tx,
-  email: ReceivedEmail,
-  stored: { id: string; applicationId: string; fromAddress: string | null },
+  applicationId: string,
+  answer: Pick<
+    typeof emailMessage.$inferSelect,
+    'id' | 'fromAddress' | 'createdAt'
+  >,
+  writerIds: string[],
+  attachedBy?: string,
 ) {
-  const { applicationId } = stored
   const [about] = await tx
     .select({
       orgId: application.organizationId,
@@ -186,8 +209,9 @@ async function notifyTeam(
     and(
       eq(emailMessage.applicationId, applicationId),
       eq(emailMessage.direction, 'in'),
-      ne(emailMessage.id, stored.id),
-      sql`${emailMessage.createdAt} > ${email.receivedAt.toISOString()}::timestamptz - interval '24 hours'`,
+      ne(emailMessage.id, answer.id),
+      // Also later ones: an email can be attached long after it was received.
+      sql`${emailMessage.createdAt} - ${answer.createdAt.toISOString()}::timestamptz between interval '-24 hours' and interval '24 hours'`,
     ),
   )
   if (!about || recent >= MAX_NOTIFICATIONS) return
@@ -195,10 +219,11 @@ async function notifyTeam(
     tx,
     about.orgId,
     about.jobId,
-    await findWriters(tx, email, applicationId),
+    writerIds,
+    attachedBy,
   )
   const isCandidate =
-    stored.fromAddress?.toLowerCase() === about.email.toLowerCase()
+    answer.fromAddress?.toLowerCase() === about.email.toLowerCase()
   await emailTeam(tx, about.orgId, applicationId, people, {
     subject: `New answer ${isCandidate ? 'from' : 'about'} ${about.name}: ${about.jobTitle}`,
     body: 'There is a new answer to read in HirePug. Write back there too: an answer to this email does not reach the candidate.',
@@ -206,24 +231,74 @@ async function notifyTeam(
   })
 }
 
-/** The application that an email answers. Undefined for one to drop. */
-async function findTarget(tx: Tx, email: ReceivedEmail) {
+/** Finds an application, which then stays until `tx` ends. */
+async function holdApplication(tx: Tx, condition: SQL | undefined) {
+  const [found] = await tx
+    .select({
+      organizationId: organization.id,
+      applicationId: application.id,
+    })
+    .from(organization)
+    .innerJoin(application, eq(application.organizationId, organization.id))
+    .where(condition)
+    // Waits for a deletion, and then finds nothing. In the order in which
+    // deleting an organization locks them, or the two could deadlock.
+    .for('key share', { of: [organization, application] })
+  return found
+}
+
+/** The candidate who seems to have sent an email. Undefined if that is not clear,
+ * or if too many of theirs wait already. */
+async function findSender(tx: Tx, email: ReceivedEmail) {
+  const [found, another] = await tx
+    .select({ organizationId: organization.id, candidateId: candidate.id })
+    .from(organization)
+    .innerJoin(candidate, eq(candidate.organizationId, organization.id))
+    .where(
+      and(
+        eq(
+          sql`lower(${candidate.email})`,
+          sql`lower(${senderOf(email).fromAddress})`,
+        ),
+        eq(candidate.isSample, false),
+      ),
+    )
+    .limit(2)
+    // As in `holdApplication`.
+    .for('key share', { of: [organization, candidate] })
+  if (!found || another) return undefined
+  // Two emails at once count each other.
+  await tx
+    .select({ id: candidate.id })
+    .from(candidate)
+    .where(eq(candidate.id, found.candidateId))
+    .for('no key update')
+  const waiting = await tx.$count(
+    emailMessage,
+    eq(emailMessage.candidateId, found.candidateId),
+  )
+  return waiting < MAX_TO_REVIEW ? found : undefined
+}
+
+type Target = {
+  organizationId: string
+  /** The application that an email answers. */
+  applicationId?: string
+  /** Or the candidate it seems to come from, for "Needs review". */
+  candidateId?: string
+}
+
+/** Where an email goes. Undefined for one to drop. */
+async function findTarget(
+  tx: Tx,
+  email: ReceivedEmail,
+): Promise<Target | undefined> {
   if (isAutomatic(email.headers)) return undefined
   for (const applicationId of await findMatches(tx, email)) {
-    const [found] = await tx
-      .select({
-        organizationId: organization.id,
-        applicationId: application.id,
-      })
-      .from(organization)
-      .innerJoin(application, eq(application.organizationId, organization.id))
-      .where(eq(application.id, applicationId))
-      // Waits for a deletion, and then finds nothing. In the order in which
-      // deleting an organization locks them, or the two could deadlock.
-      .for('key share', { of: [organization, application] })
+    const found = await holdApplication(tx, eq(application.id, applicationId))
     if (found) return found
   }
-  return undefined
+  return findSender(tx, email)
 }
 
 const idOf = (email: ReceivedEmail) =>
@@ -255,8 +330,8 @@ export type Attachment = {
   >
 }
 
-/** Stores an email with the application that it answers, and tells the team.
- * Returns false when it drops it: when there is none, and when it is stored
+/** Stores an email with the application that it answers, and tells the team, or
+ * under "Needs review". Returns false when it drops it, and when it is stored
  * already. */
 export function storeReceivedEmail(
   email: ReceivedEmail,
@@ -266,24 +341,16 @@ export function storeReceivedEmail(
     const target = await findTarget(tx, email)
     if (!target) return false
     const { organizationId, applicationId } = target
-    const sender = parseAddress(email.headers.get('from') || email.from)
     const text = email.text.trim() ? email.text : htmlToText(email.html)
     const [stored] = await tx
       .insert(emailMessage)
       .values({
-        organizationId,
-        applicationId,
+        ...target,
         direction: 'in',
         status: 'sent',
         // Not the reply address, which has the token.
         to: '',
-        fromAddress: cleanLine(
-          parseAddress(email.from).address || sender.address,
-        ),
-        fromName:
-          cleanLine(
-            sender.name.replace(/^\s*"|"\s*$/g, '').replace(/\\(.)/g, '$1'),
-          ) || null,
+        ...senderOf(email),
         subject: cleanLine(email.subject),
         body: clean(text.replace(/\r\n?/g, '\n').trim(), MAX_BODY),
         messageId: idOf(email),
@@ -296,6 +363,7 @@ export function storeReceivedEmail(
       .returning({
         id: emailMessage.id,
         fromAddress: emailMessage.fromAddress,
+        createdAt: emailMessage.createdAt,
       })
     if (!stored) return false
     for (const [position, { name, saved }] of attachments.entries()) {
@@ -313,10 +381,51 @@ export function storeReceivedEmail(
         position,
       })
     }
-    await notifyTeam(tx, email, { ...stored, applicationId })
+    if (applicationId) {
+      const writerIds = await findWriters(tx, applicationId, answeredBy(email))
+      await notifyTeam(tx, applicationId, stored, writerIds)
+    }
     return true
   })
 }
+
+/** Attaches an email under "Needs review" to an application of the candidate
+ * whose address it came from, and tells the team. Fails when a teammate was
+ * faster. */
+export const attachEmail = (
+  viewer: Viewer,
+  emailId: string,
+  applicationId: string,
+) =>
+  getDb().transaction(async (tx) => {
+    const isTheEmail = and(eq(emailMessage.id, emailId), isToReview(viewer))
+    const [listed] = await tx
+      .select({ candidateId: emailMessage.candidateId })
+      .from(emailMessage)
+      .where(isTheEmail)
+    if (!listed?.candidateId) throw new Error(noLongerListed)
+    const found = await holdApplication(
+      tx,
+      and(
+        eq(application.id, applicationId),
+        eq(application.organizationId, viewer.orgId),
+        eq(application.candidateId, listed.candidateId),
+      ),
+    )
+    if (!found) throw new Error('This application does not exist.')
+    const [attached] = await tx
+      .update(emailMessage)
+      .set({ applicationId, candidateId: null })
+      .where(isTheEmail)
+      .returning({
+        id: emailMessage.id,
+        fromAddress: emailMessage.fromAddress,
+        createdAt: emailMessage.createdAt,
+      })
+    if (!attached) throw new Error(noLongerListed)
+    const writerIds = await findWriters(tx, applicationId)
+    await notifyTeam(tx, applicationId, attached, writerIds, viewer.userId)
+  })
 
 /** Whether an email was stored with these files. When storing it failed because
  * the connection broke, the database can still be busy with it: this waits. */

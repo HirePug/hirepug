@@ -19,11 +19,18 @@ import { newJob } from '#/components/job-form.tsx'
 import * as applications from '#/server/db/applications.ts'
 import { isReadOnly } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
-import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
+import {
+  deleteCandidate,
+  deleteOrganization,
+  discardEmail,
+} from '#/server/db/deletion.ts'
+import { attachEmail } from '#/server/db/inbound.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   application,
   auditLog,
+  candidate as candidateTable,
   emailAttachment,
   emailMessage,
   file,
@@ -51,6 +58,7 @@ import {
   registerInboundWorker,
 } from '#/server/jobs/inbound.ts'
 import { runtime } from '#/server/runtime.ts'
+import { noLongerListed } from '#/lib/application.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // The rest of the driver is the real one.
@@ -462,10 +470,14 @@ describe('an answer goes to the application', () => {
 })
 
 describe('an email is dropped', () => {
-  it('when nothing matches, also from a candidate', async () => {
-    expect(await receive({ recipients: [`hello@${domain}`] })).toBeUndefined()
+  it('when nothing matches, not even its sender', async () => {
+    const from = 'stranger@example.com'
+    expect(
+      await receive({ from, recipients: [`hello@${domain}`] }),
+    ).toBeUndefined()
     expect(
       await receive({
+        from,
         // The token of an address at another domain says nothing.
         recipients: [replyTo('a').replace(domain, 'example.com')],
         headers: { 'in-reply-to': '<unknown@x.com>\0' },
@@ -496,7 +508,10 @@ describe('an email is dropped', () => {
         },
       ])
     for (const id of ['<to-team@x.com>', '<from-ann@x.com>']) {
-      await receive({ headers: { 'in-reply-to': id, references: id } })
+      await receive({
+        from: 'stranger@example.com',
+        headers: { 'in-reply-to': id, references: id },
+      })
     }
     expect(await received()).toHaveLength(1)
   })
@@ -731,17 +746,29 @@ describe('the team hears of an answer', () => {
   })
 })
 
-describe('attachments', () => {
-  const attachment = (
-    name: string,
-    changes: Partial<ReceivedAttachment> = {},
-  ): ReceivedAttachment => ({
-    id: name,
-    name,
-    type: 'application/pdf',
-    size: 100,
-    ...changes,
+const attachment = (
+  name: string,
+  changes: Partial<ReceivedAttachment> = {},
+): ReceivedAttachment => ({
+  id: name,
+  name,
+  type: 'application/pdf',
+  size: 100,
+  ...changes,
+})
+const inStorage = () =>
+  readdirSync(getEnv().STORAGE_LOCAL_PATH, {
+    recursive: true,
+    withFileTypes: true,
   })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+const nothingSaved = async () => {
+  expect(inStorage()).toEqual([])
+  expect(await getDb().$count(file)).toBe(0)
+}
+
+describe('attachments', () => {
   const answer = (...attachments: ReceivedAttachment[]) =>
     email({ recipients: [replyTo('a')], attachments })
   /** What the page shows. */
@@ -750,17 +777,6 @@ describe('attachments', () => {
     return found!.emails
       .filter((row) => row.direction === 'in')
       .map((row) => row.attachments)
-  }
-  const inStorage = () =>
-    readdirSync(getEnv().STORAGE_LOCAL_PATH, {
-      recursive: true,
-      withFileTypes: true,
-    })
-      .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name))
-  const nothingSaved = async () => {
-    expect(inStorage()).toEqual([])
-    expect(await getDb().$count(file)).toBe(0)
   }
   const teamEmails = async () =>
     (await queued()).filter((row) => row.name === 'email')
@@ -889,7 +905,7 @@ describe('attachments', () => {
   it('are not fetched for an email that is dropped', async () => {
     for (const changes of [
       { recipients: [replyTo('a')], headers: { precedence: 'bulk' } },
-      { recipients: [replyTo('f')] },
+      { recipients: [replyTo('f')], from: 'stranger@example.com' },
     ]) {
       fetchEmail.mockResolvedValueOnce(
         email({ ...changes, attachments: [attachment('cv.pdf')] }),
@@ -1385,5 +1401,402 @@ describe('an email that comes in during a deletion', () => {
       ...Array.from({ length: 5 }, () => receiveEmail('resend-1')),
     ])
     expect(await received()).toEqual([])
+  })
+})
+
+describe('"Needs review"', () => {
+  const none = 'This application does not exist.'
+  /** Receives an email that answers none, by default from Ann. */
+  async function arrive(changes: Parameters<typeof email>[0] = {}) {
+    fetchEmail.mockResolvedValueOnce(
+      email({ recipients: [`hello@${domain}`], subject: 'Hi', ...changes }),
+    )
+    await receiveEmail('resend-1')
+  }
+  const listed = async (orgId = orgA) =>
+    (await applications.getEmailsToReview(asOwner(orgId))).emails
+  const candidateOf = async (orgId: string, applicationId: string) =>
+    (await applications.findApplication(asOwner(orgId), applicationId))!
+      .candidate.id
+  /** One more application of Ann. */
+  async function applyAgain() {
+    const jobId = await jobs.createJob(asOwner(orgA, ada), {
+      ...newJob,
+      title: 'Second job',
+    })
+    const { id } = await applications.createApplication(orgA, jobId, {
+      fullName: 'Ann',
+      email: 'ann@example.com',
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: 'careers_page',
+      consentGivenAt: new Date(),
+      resume: null,
+      answers: [],
+    })
+    return id
+  }
+  async function joinTeam(name: string, role: string, orgId = orgA) {
+    const [person] = await getDb()
+      .insert(user)
+      .values({ name, email: `${name.toLowerCase()}@x.com` })
+      .returning()
+    const viewer: Viewer = { orgId, userId: person!.id, role }
+    await getDb()
+      .insert(member)
+      .values({ organizationId: orgId, userId: viewer.userId, role })
+    return viewer
+  }
+  const notified = async () =>
+    (
+      await getDb().execute<{ to: string }>(
+        sql`select data->>'to' as to from pgboss.job where name = 'email' order by 1`,
+      )
+    ).rows.map((row) => row.to)
+
+  it.each(['ann@example.com', 'ANN@Example.COM'])(
+    'gets a new email from the address of a candidate: %s',
+    async (from) => {
+      const other = await applyAgain()
+      await arrive({ from, headers: { from: `Ann One <${from}>` } })
+      expect(await received()).toMatchObject([
+        { organizationId: orgA, applicationId: null, readAt: null },
+      ])
+      expect(await listed()).toMatchObject([
+        {
+          subject: 'Hi',
+          fromName: 'Ann One',
+          fromAddress: from,
+          candidate: { fullName: 'Ann' },
+          applications: [{ id: other }, { id: ann }],
+        },
+      ])
+      expect(await listed(orgB)).toEqual([])
+      expect(await queued()).toEqual([])
+      const found = await applications.findApplication(asOwner(orgA), ann)
+      expect(found!.emails).toHaveLength(1)
+    },
+  )
+
+  it('goes by the address that HirePug shows, not by the header', async () => {
+    await arrive({ from: 'stranger@example.com' })
+    expect(await received()).toEqual([])
+  })
+
+  it('does not get what answers an email', async () => {
+    await arrive({ recipients: [replyTo('b')] })
+    await arrive({
+      messageId: '<2@x.com>',
+      recipients: [`reply+broken@${domain}`],
+      headers: { 'in-reply-to': '<to-ben@reply.example.com>' },
+    })
+    expect((await received()).map((row) => row.applicationId)).toEqual([
+      ben,
+      ben,
+    ])
+    expect(await listed()).toEqual([])
+  })
+
+  it('does not get what is unclear, made up or automatic', async () => {
+    await getDb()
+      .insert(candidateTable)
+      .values([
+        { organizationId: orgB, fullName: 'Ann', email: 'Ann@example.com' },
+        {
+          organizationId: orgA,
+          fullName: 'Sam',
+          email: 'sam@example.com',
+          isSample: true,
+        },
+      ])
+    const attachments = [attachment('cv.pdf')]
+    const unclear: Parameters<typeof email>[0][] = [
+      {},
+      { from: 'sam@example.com' },
+      { from: 'stranger@example.com' },
+      { from: 'ben@example.com', headers: { precedence: 'bulk' } },
+      {
+        from: 'ben@example.com',
+        headers: { 'auto-submitted': 'auto-replied' },
+      },
+    ]
+    for (const changes of unclear) {
+      await arrive({ ...changes, attachments })
+    }
+    expect(await received()).toEqual([])
+    expect(fetchFile).not.toHaveBeenCalled()
+    await nothingSaved()
+  })
+
+  it('has an email that arrives twice once, with its files', async () => {
+    const attachments = [attachment('a.pdf'), attachment('b.zip')]
+    fetchEmail.mockImplementation(async () => email({ attachments }))
+    await Promise.all([receiveEmail('resend-1'), receiveEmail('resend-1')])
+    await receiveEmail('resend-1')
+    expect(await listed()).toMatchObject([
+      {
+        attachments: [
+          { name: 'a.pdf', fileId: expect.any(String) },
+          { name: 'b.zip', fileId: null },
+        ],
+      },
+    ])
+    expect(inStorage()).toHaveLength(1)
+    // Nor a second time once it is attached.
+    await attachEmail(asOwner(orgA, ada), (await listed())[0]!.id, ann)
+    await receiveEmail('resend-1')
+    expect(await listed()).toEqual([])
+    expect(await received()).toHaveLength(1)
+  })
+
+  it('has at most 20 of a candidate, also when they come at once', async () => {
+    const arriveMany = async (from: number, count: number) => {
+      for (let index = from; index < from + count; index++) {
+        fetchEmail.mockResolvedValueOnce(
+          email({
+            messageId: `<${index}@x.com>`,
+            attachments: [attachment('cv.pdf')],
+          }),
+        )
+      }
+      await Promise.all(
+        Array.from({ length: count }, () => receiveEmail('resend-1')),
+      )
+    }
+    await arriveMany(0, 18)
+    await arriveMany(18, 5)
+    expect(await listed()).toHaveLength(20)
+    expect(inStorage()).toHaveLength(20)
+    fetchFile.mockClear()
+    await arriveMany(30, 1)
+    expect(fetchFile).not.toHaveBeenCalled()
+    // Those of others count for themselves.
+    await arrive({ from: 'ben@example.com', messageId: '<ben@x.com>' })
+    expect(await listed()).toHaveLength(21)
+
+    const ofAnn = (await listed()).filter(
+      (row) => row.candidate.fullName === 'Ann',
+    )
+    await attachEmail(asOwner(orgA, ada), ofAnn[0]!.id, ann)
+    await discardEmail(asOwner(orgA, ada), ofAnn[1]!.id)
+    await arriveMany(40, 3)
+    expect(await listed()).toHaveLength(21)
+  })
+
+  it('shows the newest 50, and how many there are', async () => {
+    const candidateId = await candidateOf(orgA, ann)
+    await getDb()
+      .insert(emailMessage)
+      .values(
+        Array.from({ length: 53 }, (_, index) => ({
+          organizationId: orgA,
+          candidateId,
+          direction: 'in' as const,
+          to: '',
+          subject: `${index}`,
+          body: '',
+          createdAt: new Date(index * 1000),
+        })),
+      )
+    const { total, emails } = await applications.getEmailsToReview(
+      asOwner(orgA),
+    )
+    expect(total).toBe(53)
+    expect(emails.map((row) => row.subject)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `${52 - index}`),
+    )
+  })
+
+  it('is only for owners and admins of the company', async () => {
+    await arrive({ attachments: [attachment('cv.pdf')] })
+    const [row] = await listed()
+    const fileId = row!.attachments[0]!.fileId!
+    const admin = await joinTeam('Bea', 'admin')
+    const lead = await joinTeam('Cem', 'member')
+    const other = await joinTeam('Spy', 'owner', orgB)
+    const jobOfAnn = (await applications.findApplication(asOwner(orgA), ann))!
+      .job.id
+    await getDb()
+      .update(jobMember)
+      .set({ userId: lead.userId })
+      .where(eq(jobMember.jobId, jobOfAnn))
+    const getsFile = async ({ userId }: Viewer) =>
+      (await applications.findFileForUser(userId, fileId)) !== undefined
+
+    for (const viewer of [lead, other]) {
+      expect(await applications.getEmailsToReview(viewer)).toEqual({
+        total: 0,
+        emails: [],
+      })
+      expect(await applications.countEmailsToReview(viewer)).toBe(0)
+      expect(await getsFile(viewer)).toBe(false)
+      for (const id of [ann, cleo]) {
+        await expect(attachEmail(viewer, row!.id, id)).rejects.toThrow(
+          noLongerListed,
+        )
+      }
+      await expect(discardEmail(viewer, row!.id)).rejects.toThrow(
+        noLongerListed,
+      )
+    }
+    for (const id of [ben, cleo, crypto.randomUUID()]) {
+      await expect(attachEmail(admin, row!.id, id)).rejects.toThrow(none)
+    }
+    expect(await listed()).toEqual([row])
+    expect(inStorage()).toHaveLength(1)
+    expect(await applications.countEmailsToReview(admin)).toBe(1)
+    expect(await getsFile(admin)).toBe(true)
+
+    // The lead reads it once it belongs to the job.
+    await attachEmail(admin, row!.id, ann)
+    expect(await getsFile(lead)).toBe(true)
+    expect(await getsFile(admin)).toBe(true)
+    expect(await getsFile(other)).toBe(false)
+  })
+
+  it('leaves emails alone that are not on it', async () => {
+    const viewer = asOwner(orgA, ada)
+    await receive({ recipients: [replyTo('a')] })
+    await getDb().insert(emailMessage).values({
+      organizationId: orgA,
+      to: 'ada@x.com',
+      subject: 'x',
+      body: 'x',
+    })
+    const rows = () =>
+      getDb().select().from(emailMessage).orderBy(emailMessage.id)
+    const before = await rows()
+    expect(await listed()).toEqual([])
+    for (const { id } of before) {
+      await expect(attachEmail(viewer, id, ann)).rejects.toThrow(noLongerListed)
+      await expect(discardEmail(viewer, id)).rejects.toThrow(noLongerListed)
+    }
+    expect(await rows()).toEqual(before)
+  })
+
+  it('gives an email to an application, and the team hears of it', async () => {
+    const writer = await joinTeam('Wim', 'admin')
+    await getDb().insert(emailMessage).values({
+      organizationId: orgA,
+      applicationId: ann,
+      toCandidate: true,
+      sentBy: writer.userId,
+      to: 'ann@example.com',
+      subject: 'Hello',
+      body: 'Hello',
+      status: 'sent',
+    })
+    const admin = await joinTeam('Bea', 'admin')
+    const other = await applyAgain()
+    await applications.changeApplications(asOwner(orgA, ada), [ann], {
+      action: 'reject',
+    })
+    await arrive({
+      subject: 'Secret subject',
+      text: 'Secret text',
+      attachments: [attachment('Secret.pdf')],
+    })
+    const [row] = await listed()
+    await attachEmail(admin, row!.id, ann)
+
+    expect(await listed()).toEqual([])
+    const found = await applications.findApplication(admin, ann)
+    expect(found!.emails.filter((mail) => mail.direction === 'in')).toEqual([
+      expect.objectContaining({
+        id: row!.id,
+        isUnread: true,
+        createdAt: new Date('2026-04-03T22:13:42Z'),
+        attachments: row!.attachments,
+      }),
+    ])
+    expect((await applications.findApplication(admin, other))!.emails).toEqual(
+      [],
+    )
+    expect(await notified()).toEqual(['ada@x.com', 'wim@x.com'])
+
+    // Whoever attaches it knows already.
+    await boss.deleteAllJobs('email')
+    await arrive({ messageId: '<2@x.com>', subject: 'Secret subject' })
+    await attachEmail(writer, (await listed())[0]!.id, ann)
+    expect(await notified()).toEqual(['ada@x.com'])
+
+    await arrive({ messageId: '<3@x.com>', subject: 'Secret subject' })
+    await discardEmail(admin, (await listed())[0]!.id)
+    const traces = JSON.stringify([
+      await queued(),
+      await getDb().select().from(auditLog),
+      vi.mocked(console.error).mock.calls.map(String),
+    ])
+    expect(traces).not.toMatch(/secret|ann@example/i)
+  })
+
+  it('counts for the limit of notifications, in any order', async () => {
+    const day = Date.UTC(2026, 3, 3)
+    const viewer = await joinTeam('Bea', 'admin')
+    const arriveAt = (hour: number) =>
+      arrive({
+        messageId: `<${hour}@x.com>`,
+        receivedAt: new Date(day + hour * 3_600_000),
+      })
+    for (let hour = 0; hour < 12; hour++) await arriveAt(hour)
+    // The newest is attached first.
+    for (const { id } of await listed()) await attachEmail(viewer, id, ann)
+    expect(await notified()).toHaveLength(10)
+    // An old one is not kept back by everything after it.
+    await arriveAt(-100)
+    await attachEmail(viewer, (await listed())[0]!.id, ann)
+    expect(await notified()).toHaveLength(11)
+  })
+
+  it('discards an email with its files, and nothing else', async () => {
+    const worker = new PgBoss(process.env.DATABASE_URL!)
+    await worker.start()
+    onTestFinished(() => worker.stop())
+    await registerFileWorker(worker)
+    const attachments = [attachment('a.pdf'), attachment('b.zip')]
+    await arrive({ attachments })
+    await arrive({
+      from: 'ben@example.com',
+      messageId: '<ben@x.com>',
+      attachments,
+    })
+    const [first, second] = await listed()
+    await discardEmail(asOwner(orgA, ada), first!.id)
+    expect(await listed()).toEqual([second])
+    expect(await getDb().$count(emailAttachment)).toBe(2)
+    expect(await getDb().$count(file)).toBe(1)
+    await expect.poll(inStorage, { timeout: 10_000 }).toHaveLength(1)
+    const [left] = await getDb().select().from(file)
+    expect(inStorage()[0]).toContain(left!.storageKey)
+  }, 25_000)
+
+  it('lets one of two people deal with an email', async () => {
+    const viewer = asOwner(orgA, ada)
+    const other = await applyAgain()
+    const attach = (id: string) => attachEmail(viewer, id, ann)
+    const attachOther = (id: string) => attachEmail(viewer, id, other)
+    const discard = (id: string) => discardEmail(viewer, id)
+    for (const [index, both] of [
+      [attach, attachOther],
+      [attach, discard],
+      [discard, attach],
+      [discard, discard],
+    ].entries()) {
+      await arrive({
+        messageId: `<${index}@x.com>`,
+        attachments: [attachment('cv.pdf')],
+      })
+      const { id } = (await listed())[0]!
+      const results = await Promise.allSettled(both.map((run) => run(id)))
+      const refused = results.filter((result) => result.status === 'rejected')
+      expect(refused).toHaveLength(1)
+      expect(refused[0]!.reason).toMatchObject({ message: noLongerListed })
+      expect(await listed()).toEqual([])
+      // Each email that was kept still has its file.
+      expect(await getDb().$count(file)).toBe(
+        await getDb().$count(emailMessage, isReceived),
+      )
+    }
   })
 })

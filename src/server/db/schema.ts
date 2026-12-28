@@ -384,6 +384,8 @@ export const candidate = pgTable(
       table.organizationId,
       sql`lower(${table.email})`,
     ),
+    // For who sent an email, which can be a candidate of any organization.
+    index('candidate_email_index').on(sql`lower(${table.email})`),
   ],
 )
 
@@ -647,8 +649,14 @@ export const emailMessage = pgTable(
   {
     id: uuid().primaryKey().defaultRandom(),
     organizationId: organizationId(),
-    // Empty for daily emails, which are about several applications.
+    // Empty for daily emails, which are about several applications, and while
+    // `candidateId` is set.
     applicationId: uuid().references(() => application.id, {
+      onDelete: 'cascade',
+    }),
+    // Only while a received email is under "Needs review": whose address it came
+    // from. Not the address alone, which can change before they are deleted.
+    candidateId: uuid().references(() => candidate.id, {
       onDelete: 'cascade',
     }),
     // Set for invitations, so that a newer one can replace those still waiting.
@@ -689,6 +697,7 @@ export const emailMessage = pgTable(
   (table) => [
     index().on(table.organizationId),
     index().on(table.applicationId),
+    index().on(table.candidateId),
     index().on(table.interviewId),
     index().on(table.noteId),
     // The id first: answers are matched by it alone.
