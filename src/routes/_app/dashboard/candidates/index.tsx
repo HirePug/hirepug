@@ -136,7 +136,8 @@ function Candidates() {
     <Button
       asChild
       variant="link"
-      className="shrink text-left whitespace-normal"
+      // On a phone, it gets what the button beside it leaves.
+      className="min-w-24 flex-1 justify-start text-left whitespace-normal sm:flex-none"
     >
       <Link to="/dashboard/candidates/needs-review">
         {toReview.toLocaleString('en-US')}{' '}

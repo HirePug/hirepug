@@ -279,9 +279,9 @@ function AttachDialog({
                       {application.status !== 'active' && (
                         <StatusBadge status={application.status} />
                       )}
-                      <span>
-                        Applied {formatDate(application.appliedAt, timeZone)}
-                      </span>
+                    </span>
+                    <span className="text-[15px] text-muted-foreground">
+                      Applied {formatDate(application.appliedAt, timeZone)}
                     </span>
                   </span>
                 </label>
