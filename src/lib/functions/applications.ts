@@ -27,7 +27,7 @@ import * as applications from '#/server/db/applications.ts'
 import { findEmailsLeft } from '#/server/db/billing.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
-import { listJobTeam } from '#/server/db/job-access.ts'
+import { listJobTeam, listSenders } from '#/server/db/job-access.ts'
 import { findJob } from '#/server/db/jobs.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -110,15 +110,18 @@ export const getApplication = createServerFn()
       ? await applications.findApplication(context.membership, data.id)
       : undefined
     if (!application) throw notFound()
-    const [interviews, team, emailsLeft] = await Promise.all([
+    const [interviews, team, senders, emailsLeft] = await Promise.all([
       feedback.listInterviews(context.membership, data.id),
       listJobTeam(context.orgId, application.job.id),
+      listSenders(context.membership, application.job.id),
       findEmailsLeft(context.orgId),
     ])
     return {
       ...application,
       interviews,
       team: team.map((person) => ({ id: person.id, name: person.name })),
+      /** Whose name an email to the candidate can carry, the viewer first. */
+      senders,
       viewerId: context.user.id,
       company: context.membership.name,
       /** Or answers go to the inbox of whoever wrote. */
@@ -256,9 +259,9 @@ export const updateCandidate = createServerFn({ method: 'POST' })
 
 export const sendCandidateEmail = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(emailSchema.extend({ applicationId: id }))
-  .handler(({ data: { applicationId, ...text }, context }) =>
-    emails.sendCandidateEmail(context.membership, applicationId, text),
+  .validator(emailSchema.extend({ applicationId: id, sendAs: id.optional() }))
+  .handler(({ data: { applicationId, sendAs, ...text }, context }) =>
+    emails.sendCandidateEmail(context.membership, applicationId, text, sendAs),
   )
 
 // More at once than anyone reads. The page marks the others after these.

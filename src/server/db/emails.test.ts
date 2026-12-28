@@ -30,6 +30,7 @@ import {
   emailCount,
   emailMessage,
   interview,
+  job as jobTable,
   member,
   organization,
   subscription,
@@ -191,6 +192,209 @@ describe('emailing candidates', () => {
       }),
     ).rejects.toThrow('does not exist')
     expect(queue).not.toHaveBeenCalled()
+  })
+})
+
+describe('sending as a teammate', () => {
+  const text = { subject: 'x', body: 'Hi [first name]' }
+  const sign = (userId: string, signature: string) =>
+    emails.saveSignature(userId, signature)
+  afterEach(() => {
+    getEnv().INBOUND_DOMAIN = undefined
+  })
+
+  it.each([undefined, 'reply.example.com'])(
+    'carries their name and signature, with the domain %s',
+    async (domain) => {
+      getEnv().INBOUND_DOMAIN = domain
+      await addToTeam(asOwner(orgA, ada), jobId, bob, 'can_hire')
+      await sign(ada, 'Ada, 555')
+      await sign(bob, 'Bob <b>\n[first name] https://x.com')
+      const id = await apply('Grace')
+      await emails.sendCandidateEmail(asOwner(orgA, ada), id, text, bob)
+      await emails.sendCandidateEmail(asOwner(orgA, ada), id, text, ada)
+      await sign(bob, '')
+      await emails.sendCandidateEmail(asOwner(orgA, ada), id, text, bob)
+
+      const [asBob, asAda, unsigned] = queued()
+      expect([asBob!.fromName, asAda!.fromName]).toEqual([
+        'Bob Ray',
+        'Ada Boss',
+      ])
+      if (domain) expect(asBob!.replyTo).toContain(domain)
+      else expect(asBob!.replyTo).toBe('bob@x.com')
+      const signed = 'Hi Grace\n\nBob <b>\n[first name] https://x.com'
+      expect(asBob!.text).toContain(`${signed}\n\nSent by the hiring team`)
+      expect(asBob!.html).toContain(
+        'Hi Grace<br>\n<br>\nBob &lt;b&gt;<br>\n[first name] https://x.com</p>',
+      )
+      expect(asAda!.text).toContain('Hi Grace\n\nAda, 555\n\nSent by')
+      expect(unsigned!.text).toContain('Hi Grace\n\nSent by')
+      // Those that were sent stay as they were.
+      expect((await find(id)).emails).toMatchObject([
+        { sender: 'Ada Boss', sendAs: 'Bob Ray', body: 'Hi Grace' },
+        { sender: 'Ada Boss', sendAs: null, body: 'Hi Grace\n\nAda, 555' },
+        { sender: 'Ada Boss', sendAs: 'Bob Ray', body: signed },
+      ])
+    },
+  )
+
+  it('signs rejections, but nothing that HirePug writes', async () => {
+    await sign(ada, 'Ada, 555')
+    await receiveApplication(
+      { id: orgA, name: 'Acme', slug: 'acme' },
+      { id: jobId, title: 'Cook', slug: null },
+      {
+        fullName: 'Alan',
+        email: 'alan@example.com',
+        phone: null,
+        linkedinUrl: null,
+        coverLetter: null,
+        source: 'careers_page',
+        consentGivenAt: new Date(),
+        resume: null,
+        answers: [],
+      },
+    )
+    const ids = [await apply('Grace'), await apply('Mary')]
+    await feedback.saveInterview(asOwner(orgA, ada), ids[0]!, undefined, {
+      date: '2099-01-05',
+      time: '14:00',
+      timeZone: 'UTC',
+      durationMinutes: 45,
+      locationOrLink: '',
+      notes: '',
+      interviewerIds: [bob],
+      sendEmail: true,
+    })
+    await emails.sendTemplateTest(orgA, 'ada@x.com', text)
+    expect(queued().length).toBeGreaterThan(3)
+    for (const message of queued()) expect(message.text).not.toContain('555')
+    expect(
+      queued().find(({ to }) => to === 'grace@example.com')!.fromName,
+    ).toBe('Ada Boss')
+
+    queue.mockClear()
+    await applications.changeApplications(asOwner(orgA, ada), ids, {
+      action: 'reject',
+      email: text,
+    })
+    expect(queued()).toHaveLength(2)
+    for (const message of queued()) {
+      expect(message.text).toContain('\n\nAda, 555\n\n')
+      expect(message.fromName).toBe('Ada Boss')
+    }
+  })
+
+  it('keeps a signature with its own person', async () => {
+    await sign(ada, 'Ada, 555')
+    expect(await emails.findSignature(ada)).toBe('Ada, 555')
+    expect(await emails.findSignature(bob)).toBe('')
+  })
+})
+
+describe('the confirmation email of a job', () => {
+  const text = { name: 'Own', subject: 'Thanks', body: 'Dear [full name]' }
+  const choose = (templateId: string | null, viewer = asOwner(orgA, ada)) =>
+    jobs.updateFormSettings(viewer, jobId, {
+      confirmationTemplateId: templateId,
+    })
+  const add = async (orgId: string, changes: Partial<typeof text> = {}) => {
+    const input = { ...text, ...changes }
+    await emails.listTemplates(orgId)
+    await emails.saveTemplate(orgId, undefined, input)
+    return (await emails.listTemplates(orgId)).find(
+      ({ name }) => name === input.name,
+    )!.id
+  }
+  const receive = (id: string) =>
+    receiveApplication(
+      { id: orgA, name: 'Acme', slug: 'acme' },
+      { id, title: 'Cook', slug: 'cook' },
+      {
+        fullName: 'Grace Hopper',
+        email: 'grace@example.com',
+        phone: null,
+        linkedinUrl: null,
+        coverLetter: null,
+        source: 'careers_page',
+        consentGivenAt: new Date(),
+        resume: null,
+        answers: [],
+      },
+    )
+
+  it('goes to whoever applies there, also when no emails are left', async () => {
+    const env = getEnv()
+    Object.assign(env, { BILLING_ENABLED: true, EMAIL_DAILY_CAP_TRIAL: 0 })
+    onTestFinished(() => {
+      Object.assign(env, { BILLING_ENABLED: false, EMAIL_DAILY_CAP_TRIAL: 50 })
+    })
+    await choose(await add(orgA))
+    const other = await jobs.createJob(asOwner(orgA, ada), {
+      ...newJob,
+      title: 'Baker',
+    })
+    await receive(jobId)
+    await receive(other)
+    const [own, standard] = queued().filter(
+      ({ to }) => to === 'grace@example.com',
+    )
+    expect(own!.subject).toBe('Thanks')
+    expect(own!.text).toMatch(
+      /^Dear Grace Hopper\n\nView the job: \S+\n\nIf you did not apply/,
+    )
+    expect(standard!.subject).toBe('We got your application for Baker')
+    expect(await getDb().select().from(emailCount)).toEqual([])
+  })
+
+  it('is a template of the company with a subject and a message', async () => {
+    const list = await emails.listTemplates(orgA)
+    for (const id of [
+      ...list.filter(({ kind }) => kind !== 'custom').map((row) => row.id),
+      await add(orgB),
+      await add(orgA, { name: 'No subject', subject: '' }),
+      await add(orgA, { name: 'No message', body: ' ' }),
+      crypto.randomUUID(),
+    ]) {
+      await expect(choose(id)).rejects.toThrow('cannot be used any more')
+    }
+    const [row] = await getDb().select().from(jobTable)
+    expect(row!.confirmationTemplateId).toBeNull()
+  })
+
+  it('cannot be deleted or emptied while a job uses it', async () => {
+    const id = await add(orgA)
+    await choose(id)
+    await expect(emails.deleteTemplate(orgA, id)).rejects.toThrow(
+      'Cook uses this as its confirmation email. Choose another one there first.',
+    )
+    for (const field of ['subject', 'body']) {
+      await expect(
+        emails.saveTemplate(orgA, id, { ...text, [field]: '' }),
+      ).rejects.toThrow('It needs a subject and a message.')
+    }
+    await emails.saveTemplate(orgA, id, { ...text, subject: 'New' })
+    // Of every status.
+    await jobs.changeJobStatus(asOwner(orgA, ada), jobId, 'archive')
+    await jobs.duplicateJob(asOwner(orgA, ada), jobId)
+    await expect(emails.deleteTemplate(orgA, id)).rejects.toThrow(
+      '2 jobs use this as their confirmation email. Choose another one there first.',
+    )
+    await getDb().update(jobTable).set({ confirmationTemplateId: null })
+    await emails.deleteTemplate(orgA, id)
+  })
+
+  it('is never one that is deleted at the same moment', async () => {
+    const id = await add(orgA)
+    const results = await Promise.allSettled([
+      choose(id),
+      emails.deleteTemplate(orgA, id),
+    ])
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ])
   })
 })
 
@@ -683,8 +887,10 @@ describe('answers to HirePug', () => {
     const [received, written] = toCandidates()
     expect(written!.replyTo).toBe('ada@x.com')
     expect(received!.replyTo).toBeUndefined()
+    expect(written!.fromName).toBe('Ada Boss')
+    expect(received!.fromName).toBeUndefined()
     for (const message of [received!, written!]) {
-      for (const key of ['fromName', 'messageId', 'inReplyTo', 'references']) {
+      for (const key of ['messageId', 'inReplyTo', 'references']) {
         expect(message).not.toHaveProperty(key)
       }
       await deliver('1', message, false)

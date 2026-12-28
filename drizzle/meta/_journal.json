@@ -218,6 +218,13 @@
       "when": 1798429522490,
       "tag": "0030_email_count",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798433411709,
+      "tag": "0031_send_as_and_signature",
+      "breakpoints": true
     }
   ]
 }

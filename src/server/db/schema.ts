@@ -60,6 +60,9 @@ export const user = pgTable('user', {
   // "Last updated" date. Empty for older accounts and when self-hosted.
   termsAcceptedAt: timestamp({ withTimezone: true }),
   termsVersion: text(),
+  // Plain text below the emails that carry this person's name. Not declared to
+  // Better Auth, so its API cannot set it.
+  emailSignature: text().notNull().default(''),
   ...timestamps,
 })
 
@@ -285,6 +288,9 @@ export const job = pgTable(
     phoneField: fieldSetting().default('optional'),
     linkedinField: fieldSetting().default('optional'),
     coverLetterField: fieldSetting().default('optional'),
+    // Sent to whoever applies. Empty: the standard "Application received". No
+    // cascade: one in use cannot be deleted.
+    confirmationTemplateId: uuid().references(() => emailTemplate.id),
     // The one that every new organization starts with, see db/sample-job.ts.
     isSample: boolean().notNull().default(false),
     ...timestamps,
@@ -293,6 +299,7 @@ export const job = pgTable(
     uniqueIndex().on(table.organizationId, table.slug),
     index().on(table.departmentId),
     index().on(table.locationId),
+    index().on(table.confirmationTemplateId),
   ],
 )
 
@@ -653,6 +660,8 @@ export const emailMessage = pgTable(
     noteId: uuid().references(() => note.id, { onDelete: 'set null' }),
     // Empty when HirePug sent it by itself.
     sentBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    // Whose name it carries. Empty when that is the sender's own.
+    sendAs: uuid().references(() => user.id, { onDelete: 'set null' }),
     /** `in` for an answer from a candidate, which has no status of its own. */
     direction: text({ enum: ['out', 'in'] })
       .notNull()

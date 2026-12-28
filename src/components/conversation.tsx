@@ -1,6 +1,7 @@
 import { cn } from 'cn'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { personName } from '#/components/feedback.tsx'
 import { DownloadIcon, WarningIcon } from '#/components/icons.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -156,7 +157,7 @@ function Message({
             </>
           ) : (
             <span className="font-semibold">
-              {email.sender ?? 'Automatic email'}
+              {email.sendAs ?? email.sender ?? 'Automatic email'}
             </span>
           )}
           {isNew && (
@@ -166,6 +167,11 @@ function Message({
             </>
           )}
         </p>
+        {email.sendAs && (
+          <p className="text-sm text-muted-foreground">
+            Sent by {personName(email.sender)}
+          </p>
+        )}
         <p className="font-medium">{email.subject || '(no subject)'}</p>
       </div>
       {isOther && (

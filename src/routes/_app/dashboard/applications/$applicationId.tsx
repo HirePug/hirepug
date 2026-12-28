@@ -785,6 +785,8 @@ function EmailEntry({ email }: { email: Email }) {
     <p className="wrap-anywhere">
       {email.direction === 'in' ? (
         <Correspondent email={email} />
+      ) : email.sendAs ? (
+        `${personName(email.sender)} sent an email as ${email.sendAs}`
       ) : email.sender ? (
         `${email.sender} sent an email`
       ) : (

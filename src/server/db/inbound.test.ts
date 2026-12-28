@@ -565,12 +565,13 @@ describe('the team hears of an answer', () => {
       .values({ organizationId: orgA, jobId: await jobOf(ann), userId, role })
     return userId
   }
-  const wrote = (sentBy: string, messageId: string) =>
+  const wrote = (sentBy: string, messageId: string, sendAs?: string) =>
     getDb().insert(emailMessage).values({
       organizationId: orgA,
       applicationId: ann,
       toCandidate: true,
       sentBy,
+      sendAs,
       to: 'ann@example.com',
       subject: 'Hello',
       body: 'Hello',
@@ -599,6 +600,33 @@ describe('the team hears of an answer', () => {
       `http://localhost:3000/dashboard/applications/${ann}?tab=emails#timeline`,
     )
     expect(mail).not.toMatch(/secret|ann@example|aaaa/i)
+  })
+
+  it('also the person whose name it carries, each once', async () => {
+    const bea = await colleague('Bea')
+    const cem = await colleague('Cem')
+    const hear = async (sentBy: string, sendAs: string) => {
+      const messageId = `<${crypto.randomUUID()}@x.com>`
+      await wrote(sentBy, messageId, sendAs)
+      await boss.deleteAllJobs('email')
+      await getDb().delete(emailMessage).where(eq(emailMessage.direction, 'in'))
+      await answer({ headers: { 'in-reply-to': messageId } })
+      return notified()
+    }
+    expect(await hear(bea, cem)).toEqual([
+      'ada@x.com',
+      'bea@x.com',
+      'cem@x.com',
+    ])
+    expect(await hear(bea, ada)).toEqual(['ada@x.com', 'bea@x.com'])
+    // The last one to her, when it answers none.
+    await boss.deleteAllJobs('email')
+    await getDb().delete(emailMessage).where(eq(emailMessage.direction, 'in'))
+    await wrote(cem, '<last@x.com>', bea)
+    await answer()
+    expect(await notified()).toEqual(['ada@x.com', 'bea@x.com', 'cem@x.com'])
+    await getDb().delete(jobMember).where(eq(jobMember.userId, cem))
+    expect(await hear(bea, cem)).toEqual(['ada@x.com', 'bea@x.com'])
   })
 
   it('whose answer it is, only when the address fits', async () => {

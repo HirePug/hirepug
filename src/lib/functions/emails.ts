@@ -2,7 +2,11 @@ import { queryOptions } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { keysOf } from '#/lib/jobs.ts'
-import { emailSchema, notificationSettings } from '#/lib/email-templates.ts'
+import {
+  emailSchema,
+  notificationSettings,
+  signatureSchema,
+} from '#/lib/email-templates.ts'
 import {
   requireAdmin,
   requireMember,
@@ -90,3 +94,22 @@ export const saveNotificationSetting = createServerFn({ method: 'POST' })
       data.setting,
     ),
   )
+
+/** Of the person who asks, for all their organizations. */
+export const getSignature = createServerFn()
+  .middleware([requireMemberEvenIfReadOnly])
+  .handler(({ context }) => emails.findSignature(context.user.id))
+
+export const signatureQuery = queryOptions({
+  queryKey: ['signature'],
+  queryFn: () => getSignature(),
+})
+
+/** Returns the signature as it was saved. */
+export const saveSignature = createServerFn({ method: 'POST' })
+  .middleware([requireMemberEvenIfReadOnly])
+  .validator(signatureSchema)
+  .handler(async ({ data: { signature }, context }) => {
+    await emails.saveSignature(context.user.id, signature)
+    return signature
+  })

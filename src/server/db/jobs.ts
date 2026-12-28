@@ -28,13 +28,14 @@ import type {
   JobRight,
   JobStatus,
   QuestionInput,
-  formSettingsSchema,
+  formTabSchema,
 } from '#/lib/jobs.ts'
 import { isUuid, slugify } from '#/lib/schemas.ts'
 import { lockApplications, moveApplications } from '#/server/db/applications.ts'
 import { countOpenJobs } from '#/server/db/billing.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
+import { lockConfirmationForUse } from '#/server/db/emails.ts'
 import {
   departmentName,
   lockDepartmentForUse,
@@ -280,10 +281,17 @@ export function updateJob(
 export async function updateFormSettings(
   viewer: Viewer,
   jobId: string,
-  settings: z.output<typeof formSettingsSchema>,
+  settings: z.output<typeof formTabSchema>,
 ) {
   await getDb().transaction(async (tx) => {
     await lockJob(tx, viewer, jobId, 'editPost')
+    if (settings.confirmationTemplateId) {
+      await lockConfirmationForUse(
+        tx,
+        viewer.orgId,
+        settings.confirmationTemplateId,
+      )
+    }
     await tx.update(job).set(settings).where(eq(job.id, jobId))
   })
 }

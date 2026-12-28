@@ -91,9 +91,11 @@ With `EMAIL_DRIVER=console` nothing is delivered, so new accounts skip email ver
 
 With `smtp` and `resend`, people must verify their email address before they can sign in. Accounts created earlier with `console` are asked to verify at their next sign-in. Failed emails are retried for about 15 minutes, and each failure is logged with its error code. After the last attempt, an email to a candidate shows as "Not delivered" on their timeline.
 
-Without `INBOUND_DOMAIN`, HirePug does not receive email. Emails that a team member sends to a candidate then carry that person's address as `Reply-To`, so answers arrive in their own inbox. To get them in HirePug instead, see [receiving email](#receiving-email). Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
+Without `INBOUND_DOMAIN`, HirePug does not receive email. Emails that a team member sends to a candidate then have as `Reply-To` the address of the person chosen under "From", usually the sender, so answers arrive in that person's own inbox. To get them in HirePug instead, see [receiving email](#receiving-email). Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
 
 "Email me this link" on a job page sends its email at once, without the queue, so that the visitor's address is not stored. If that fails, the visitor sees it and can try again; HirePug does not retry. With `console` the button is hidden.
+
+Every email that a team member sends to a candidate shows the name of the person it is from, in place of the name in `EMAIL_FROM`. The address stays the one in `EMAIL_FROM`.
 
 People who choose one email a day get it at 07:00 UTC.
 
@@ -111,7 +113,7 @@ Received emails count toward Resend's quota like sent ones. Resend's free plan h
 What to expect:
 
 - Answers are on the application, and no longer in the sender's own inbox.
-- HirePug emails whoever wrote to the candidate, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
+- HirePug emails whoever wrote to the candidate, the person whose name that email carried, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
 - Owners, admins, and people who can work with candidates on the job can read them.
 - PDF, DOC and DOCX files of up to 10 MB are saved with the answer, at most 20 per email. Other files are listed by name as "Not saved", up to 100 per email. If HirePug still cannot get a file from Resend after its last try, it stores the answer without it.
 - An email that belongs to no application is dropped. So are automatic replies and mailing lists.

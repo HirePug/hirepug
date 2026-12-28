@@ -296,6 +296,12 @@ export const formSettingsSchema = z
   })
   .partial()
 
+/** Everything on the "Application form" tab that is saved at once. */
+export const formTabSchema = formSettingsSchema.extend({
+  /** Null for the standard one. */
+  confirmationTemplateId: z.uuid().nullable().optional(),
+})
+
 export const stageNameSchema = z.object({
   name: z
     .string()

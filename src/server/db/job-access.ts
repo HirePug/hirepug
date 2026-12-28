@@ -260,13 +260,46 @@ export const listApplicationRecipients = (orgId: string, jobId: string) =>
       ),
     )
 
+/** Whose name the viewer's emails to the candidates of a job can carry: their own
+ * first, then everyone on its hiring team who can work with candidates. Nobody
+ * for a viewer who cannot do that. */
+export const listSenders = (
+  viewer: Viewer,
+  jobId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+) =>
+  db
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      signature: user.emailSignature,
+    })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        eq(member.organizationId, viewer.orgId),
+        hasRight(viewer, 'workWithCandidates', sql`${jobId}::uuid`),
+        or(
+          eq(member.userId, viewer.userId),
+          memberIsOnJob(jobId, 'workWithCandidates'),
+        ),
+      ),
+    )
+    .orderBy(
+      desc(eq(member.userId, viewer.userId)),
+      asc(user.name),
+      asc(user.email),
+    )
+
 /** Who hears about an answer from a candidate: the lead of the job, and who wrote
- * to them, if they can read it now. */
+ * to them or gave their name to that, if they can read it now. */
 export const listAnswerRecipients = (
   tx: Tx,
   orgId: string,
   jobId: string,
-  writerId: string | null,
+  writerIds: string[],
 ) =>
   tx
     .select({ name: user.name, email: user.email })
@@ -279,7 +312,7 @@ export const listAnswerRecipients = (
         or(
           // Only the lead has this right by their role on the job.
           memberIsOnJob(jobId, 'chooseLead'),
-          writerId ? eq(member.userId, writerId) : undefined,
+          inArray(member.userId, writerIds),
         ),
       ),
     )

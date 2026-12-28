@@ -1,11 +1,24 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useLayoutEffect, useRef } from 'react'
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  createFileRoute,
+  useBlocker,
+  useHydrated,
+} from '@tanstack/react-router'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
+import { confirmLeaving } from '#/components/candidate-stepper.tsx'
+import {
+  FormError,
+  SubmitButton,
+  TextareaField,
+  useForm,
+} from '#/components/form.tsx'
 import { PageTitle, Section } from '#/components/page.tsx'
 import { LocalTime, formatLocal } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
+import { signatureSchema } from '#/lib/email-templates.ts'
+import { saveSignature, signatureQuery } from '#/lib/functions/emails.ts'
 import {
   sessionsQuery,
   signOutOtherSessions,
@@ -13,7 +26,11 @@ import {
 } from '#/lib/functions/session.ts'
 
 export const Route = createFileRoute('/_app/dashboard/profile')({
-  loader: ({ context }) => context.queryClient.ensureQueryData(sessionsQuery),
+  loader: ({ context: { queryClient } }) =>
+    Promise.all([
+      queryClient.ensureQueryData(sessionsQuery),
+      queryClient.ensureQueryData(signatureQuery),
+    ]),
   head: () => ({ meta: [{ title: 'My profile · HirePug' }] }),
   component: Profile,
 })
@@ -23,9 +40,61 @@ function Profile() {
     <>
       <PageTitle>My profile</PageTitle>
       <div>
+        <SignatureSection />
         <SessionsSection />
       </div>
     </>
+  )
+}
+
+function SignatureSection() {
+  const queryClient = useQueryClient()
+  const { data: saved } = useSuspenseQuery(signatureQuery)
+  const hydrated = useHydrated()
+  // Undefined until someone types, so that the field shows what is saved, also
+  // when that changes elsewhere.
+  const [draft, setDraft] = useState<string>()
+  const unsaved = draft !== undefined && draft.trim() !== saved
+  useBlocker({
+    shouldBlockFn: () => unsaved && !confirmLeaving(),
+    enableBeforeUnload: unsaved,
+  })
+  const { form, errors, formError, pending } = useForm(
+    signatureSchema,
+    async (data) => {
+      // Or the message of the last save stands beside why this one failed.
+      toast.dismiss()
+      const signature = await saveSignature({ data })
+      // An older answer that is still on its way must not replace it.
+      await queryClient.cancelQueries(signatureQuery)
+      queryClient.setQueryData(signatureQuery.queryKey, signature)
+      setDraft(undefined)
+      toast.success(signature ? 'Signature saved' : 'Signature removed')
+    },
+  )
+  return (
+    <Section
+      title="Email signature"
+      description="Added below the emails you write to candidates. It is the same in all your organizations, and people who send emails as you use it too."
+    >
+      <form {...form} className="grid gap-4">
+        <TextareaField
+          label="Signature"
+          name="signature"
+          hint="Plain text, at most 500 characters."
+          error={errors.signature}
+          value={draft ?? saved}
+          onChange={(event) => setDraft(event.target.value)}
+          // What is typed before the page is ready, or while it saves, would be
+          // lost.
+          readOnly={pending || !hydrated}
+        />
+        <FormError>{formError}</FormError>
+        <SubmitButton pending={pending} className="justify-self-start">
+          Save
+        </SubmitButton>
+      </form>
+    </Section>
   )
 }
 

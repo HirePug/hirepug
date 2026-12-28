@@ -1,0 +1,370 @@
+import type { Page } from '@playwright/test'
+import {
+  addCandidate,
+  composer,
+  createDraft,
+  expect,
+  newVisitor,
+  openTab,
+  publishDraft,
+  queryDatabase,
+  recordedEmails,
+  signUpWithCompany,
+  test,
+  uniqueEmail,
+} from './fixtures.ts'
+
+const long = 'Wolfeschlegelsteinhausenbergerdorffvor'
+const from = (page: Page) => composer(page).getByLabel('From')
+const subject = (page: Page) => composer(page).getByLabel('Subject')
+const message = (page: Page) => composer(page).getByLabel('Message')
+const send = (page: Page) =>
+  composer(page).getByRole('button', { name: 'Send' })
+const messages = (page: Page) =>
+  page.getByRole('tabpanel', { name: 'Emails' }).getByRole('listitem')
+const signature = (page: Page) => page.getByLabel('Signature')
+const saveSignature = (page: Page) =>
+  page.getByRole('button', { name: 'Save', exact: true })
+const template = (page: Page) => page.getByLabel('Template')
+
+async function expectNoSidewaysScroll(page: Page) {
+  await page.setViewportSize({ width: 375, height: 800 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+}
+
+/** Puts new people on all jobs of a company. */
+const addPeople = (
+  company: string,
+  people: { name: string; email: string; role: string; signature?: string }[],
+) =>
+  queryDatabase(
+    'open',
+    `with input as (
+       select * from json_to_recordset($2::json)
+         as (name text, email text, role text, signature text)
+     ), person as (
+       insert into "user" (name, email, email_signature)
+       select name, email, coalesce(signature, '') from input
+       returning id, email
+     ), joined as (
+       insert into member (organization_id, user_id, role)
+       select organization.id, person.id, 'member'
+       from organization, person where organization.name = $1
+     )
+     insert into job_member (organization_id, job_id, user_id, role)
+     select organization_id, job.id, person.id, input.role
+     from job join organization on organization.id = organization_id,
+       person join input using (email)
+     where organization.name = $1`,
+    [company, JSON.stringify(people)],
+  )
+
+const takeOffJobs = (email: string) =>
+  queryDatabase(
+    'open',
+    `delete from job_member using "user"
+     where "user".id = user_id and email = $1`,
+    [email],
+  )
+
+test('an email goes out in the name of a teammate', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Borrowed Names')
+  await createDraft(page, 'Navigator', 'Sail')
+  const grace = uniqueEmail('grace')
+  const [one, two] = [uniqueEmail('one'), uniqueEmail('two')]
+  await addPeople('Borrowed Names', [
+    {
+      name: 'Grace Hopper',
+      email: grace,
+      role: 'can_hire',
+      signature: 'Grace Hopper\n[first name] <b>555</b>',
+    },
+    { name: long, email: one, role: 'full_access', signature: long.repeat(5) },
+    { name: long, email: two, role: 'can_hire' },
+    { name: 'Rita Reviewer', email: uniqueEmail('rita'), role: 'can_review' },
+  ])
+  const email = await addCandidate(page, 'Petra Paper')
+  await page.getByRole('button', { name: 'Send email' }).click()
+  const twins = [one, two].sort().map((address) => `${long} (${address})`)
+  await expect(from(page).getByRole('option')).toHaveText([
+    'Olga Owner (you)',
+    'Grace Hopper',
+    ...twins,
+  ])
+  await expect(composer(page)).toContainText('Answers go to your own inbox.')
+  await expect(composer(page).getByText('Signature')).toHaveCount(0)
+
+  // With the keyboard alone.
+  await from(page).focus()
+  await page.keyboard.type('Grace')
+  await expect(from(page).locator('option:checked')).toHaveText('Grace Hopper')
+  await expect(composer(page)).toContainText(
+    "Answers go to Grace Hopper's inbox.",
+  )
+  await expect(composer(page).getByText('Signature')).toBeVisible()
+  await expect(composer(page)).toContainText('[first name] <b>555</b>')
+  await subject(page).fill('Your voyage')
+  await message(page).fill('Hi [first name]')
+  await send(page).click()
+  await expect(messages(page)).toHaveCount(1)
+  const both = /Grace Hopper\s*Sent by Olga Owner\s*Your voyage/
+  await expect(messages(page).first()).toContainText(both)
+  const text = messages(page).first().getByText('Hi Petra')
+  const body = 'Hi Petra\n\nGrace Hopper\n[first name] <b>555</b>'
+  expect(await text.innerText()).toBe(body)
+  expect(await recordedEmails(email)).toMatchObject([{ body }])
+  const [queued] = await queryDatabase<{ from: string; reply: string }>(
+    'open',
+    `select data->>'fromName' as from, data->>'replyTo' as reply
+     from pgboss.job where name = 'email' and data->>'to' = $1`,
+    [email],
+  )
+  expect(queued).toEqual({ from: 'Grace Hopper', reply: grace })
+  await openTab(page, 'Activity')
+  await expect(
+    page.getByText('Olga Owner sent an email as Grace Hopper: Your voyage'),
+  ).toBeVisible()
+  await openTab(page, 'Emails')
+
+  // The next one is from the writer again. Grace leaves while she is chosen.
+  await expect(from(page).locator('option:checked')).toHaveText(
+    'Olga Owner (you)',
+  )
+  await from(page).selectOption('Grace Hopper')
+  await subject(page).fill('Again')
+  await message(page).fill('Second')
+  await takeOffJobs(grace)
+  await send(page).click()
+  const refusal =
+    "Grace Hopper can't send emails for this job any more. Choose someone else."
+  await expect(composer(page).getByRole('alert')).toHaveText(refusal)
+  await expect(page.getByText(refusal)).toHaveCount(1)
+  await expect(from(page).locator('option:checked')).toHaveText('Grace Hopper')
+  await expect(from(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(subject(page)).toHaveValue('Again')
+  await expect(message(page)).toHaveValue('Second')
+  await expect(messages(page)).toHaveCount(1)
+
+  await from(page).selectOption({ label: twins[0]! })
+  await expect(page.getByText(refusal)).toHaveCount(0)
+  await expect(from(page).getByRole('option')).toHaveText([
+    'Olga Owner (you)',
+    ...twins,
+  ])
+  await from(page).selectOption(
+    await from(page).getByRole('option', { name: one }).getAttribute('value'),
+  )
+  await expect(composer(page).getByText(long.repeat(5))).toBeVisible()
+  await expectNoSidewaysScroll(page)
+  await send(page).click()
+  await expect(messages(page)).toHaveCount(2)
+  await expectNoSidewaysScroll(page)
+  await openTab(page, 'Activity')
+  await expect(
+    page.getByText(`Olga Owner sent an email as ${long}: Again`),
+  ).toBeVisible()
+  await expectNoSidewaysScroll(page)
+
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const emails = page.getByRole('group').filter({ hasText: '2 emails' })
+  await emails.click()
+  await expect(emails.getByRole('listitem').first()).toContainText(both)
+  await expectNoSidewaysScroll(page)
+})
+
+test('a signature is saved, and is below what its person sends', async ({
+  page,
+}) => {
+  const owner = await signUpWithCompany(page, 'Olga Owner', 'Signed Letters')
+  const store = (text: string) =>
+    queryDatabase(
+      'open',
+      'update "user" set email_signature = $2 where email = $1',
+      [owner, text],
+    )
+  /** Lets the page load a signature that was stored elsewhere, as the browser
+   * does when someone comes back to the tab. */
+  const comeBack = (text: string) =>
+    // Data of less than a second old is not loaded again.
+    expect(async () => {
+      const [answer] = await Promise.all([
+        page.waitForResponse(
+          async (response) =>
+            response.url().includes('/_serverFn/') &&
+            (await response.text()).includes(text),
+          { timeout: 500 },
+        ),
+        page.evaluate(() =>
+          window.dispatchEvent(new Event('visibilitychange')),
+        ),
+      ])
+      await answer.finished()
+    }).toPass()
+  await page.goto('/dashboard/profile')
+  await expect(signature(page)).toBeEditable()
+  await signature(page).fill('x'.repeat(501))
+  await saveSignature(page).click()
+  await expect(page.getByText('Use at most 500 characters.')).toBeVisible()
+  await expect(signature(page)).toBeFocused()
+
+  // A save that fails keeps the text.
+  await signature(page).fill('Olga\n555 1234')
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+  await saveSignature(page).click()
+  await expect(page.getByRole('main').getByRole('alert')).not.toBeEmpty()
+  await expect(signature(page)).toHaveValue('Olga\n555 1234')
+  await page.unroute('**/_serverFn/**')
+  await saveSignature(page).click()
+  await expect(page.getByText('Signature saved')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
+  await page.reload()
+  await expect(signature(page)).toHaveValue('Olga\n555 1234')
+  await expect(signature(page)).toBeEditable()
+
+  // It changes elsewhere: a field that nobody touched follows, and what someone
+  // typed stays.
+  await store('Elsewhere')
+  await comeBack('Elsewhere')
+  await expect(signature(page)).toHaveValue('Elsewhere')
+  await signature(page).fill(`Olga\n${long.repeat(3)}`)
+  await store('Once more')
+  await comeBack('Once more')
+  await expect(signature(page)).toHaveValue(`Olga\n${long.repeat(3)}`)
+  await expectNoSidewaysScroll(page)
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(signature(page)).toHaveValue(`Olga\n${long.repeat(3)}`)
+  await saveSignature(page).click()
+  await expect(page.getByText('Signature saved')).toBeVisible()
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await createDraft(page, 'Scribe', 'Write')
+  const email = await addCandidate(page, 'Petra Paper')
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await expect(composer(page).getByText(long)).toBeVisible()
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Send rejection email').check()
+  await dialog.getByRole('button', { name: 'Next: write email' }).click()
+  await expect(dialog.getByText('Signature', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(long)).toBeVisible()
+  await expectNoSidewaysScroll(page)
+  expect(
+    await dialog.evaluate((box) => box.scrollWidth <= box.clientWidth),
+  ).toBe(true)
+  await dialog.getByLabel('Message').fill('Sorry')
+  await dialog.getByRole('button', { name: 'Reject and send' }).click()
+  await expect(messages(page)).toHaveCount(1)
+  expect(await recordedEmails(email)).toMatchObject([
+    { body: `Sorry\n\nOlga\n${long.repeat(3)}` },
+  ])
+
+  await page.goto('/dashboard/profile')
+  await expect(signature(page)).toBeEditable()
+  await signature(page).fill('  \n ')
+  await saveSignature(page).click()
+  await expect(page.getByText('Signature removed')).toBeVisible()
+  await expect(signature(page)).toHaveValue('')
+})
+
+test('a job has a confirmation email of its own', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Own Welcome')
+  const name = long.repeat(3).slice(0, 80)
+  await page.goto('/settings/templates')
+  await queryDatabase(
+    'open',
+    `insert into email_template (organization_id, kind, name, subject, body)
+     select id, 'custom', t.name, t.subject, 'Ahoy [first name]'
+     from organization, (values ($2, 'Welcome aboard'), ('Halfway', '')) as t (name, subject)
+     where organization.name = $1`,
+    ['Own Welcome', name],
+  )
+  await createDraft(page, 'Sailor', 'Sail')
+  await publishDraft(page)
+  const job = (await page
+    .getByRole('link', { name: 'View job post', exact: true })
+    .getAttribute('href'))!
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(template(page)).toBeEnabled()
+  await expect(template(page).getByRole('option')).toHaveText([
+    'Application received',
+    'Blank',
+    name,
+  ])
+  await expect(template(page)).toHaveValue('')
+
+  // With the keyboard alone.
+  await template(page).focus()
+  await page.keyboard.type('Wolfe')
+  await expect(page.getByText('Confirmation email saved')).toBeVisible()
+  await expect(template(page)).toBeFocused()
+  await expectNoSidewaysScroll(page)
+  await page.reload()
+  await expect(template(page).locator('option:checked')).toHaveText(name)
+
+  // One that cannot be used any more, which this page does not know yet.
+  await queryDatabase(
+    'open',
+    `update email_template set body = '' from organization
+     where organization.id = organization_id and organization.name = $1
+       and email_template.name = 'Blank'`,
+    ['Own Welcome'],
+  )
+  await template(page).selectOption('Blank')
+  await expect(
+    page.getByText('This template cannot be used any more.'),
+  ).toBeVisible()
+  await expect(template(page).locator('option:checked')).toHaveText(name)
+
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(job)
+  const email = uniqueEmail('petra')
+  await visitor.getByLabel('Full name').fill('Petra Paper')
+  await visitor.getByLabel('Email').fill(email)
+  await visitor.getByLabel(/Resume/).setInputFiles({
+    name: 'cv.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.7'),
+  })
+  await visitor.getByRole('checkbox').check()
+  // Faster than this is a bot.
+  await visitor.waitForTimeout(3000)
+  await visitor.getByRole('button', { name: 'Send application' }).click()
+  await expect
+    .poll(() => recordedEmails(email))
+    .toMatchObject([{ subject: 'Welcome aboard', body: 'Ahoy Petra' }])
+
+  await page.goto('/settings/templates')
+  await page.getByRole('button', { name: `Delete ${name}` }).click()
+  await expect(
+    page.getByText(
+      'Sailor uses this as its confirmation email. Choose another one there first.',
+    ),
+  ).toBeVisible()
+
+  // The list does not load.
+  await page.goto('/dashboard')
+  await page.route('**/_serverFn/**', async (route) => {
+    const answer = await route.fetch()
+    const text = await answer.text()
+    return text.includes('Welcome aboard')
+      ? route.abort()
+      : route.fulfill({ response: answer, body: text })
+  })
+  await page.getByRole('link', { name: 'Jobs', exact: true }).click()
+  await page.getByRole('link', { name: 'Sailor' }).first().click()
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(template(page)).toBeDisabled()
+  await expect(
+    page.getByText('The templates could not be loaded.'),
+  ).toBeVisible({ timeout: 15_000 })
+  await expect(template(page)).toBeDisabled()
+})

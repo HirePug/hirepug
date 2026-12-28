@@ -170,6 +170,16 @@ const text = (max: number) =>
 const subject = text(MAX_SUBJECT)
 const body = text(10_000)
 
+/** Placeholders in it are not filled in, so any text will do. */
+export const signatureSchema = z.object({
+  signature: z.string().trim().max(500, 'Use at most 500 characters.'),
+})
+
+/** Why nothing was sent in the name of a teammate. The server does not say who:
+ * the id can be of someone in another company. */
+export const senderRefused =
+  "This person can't send emails for this job any more. Choose someone else."
+
 /** The subject and text of an email that is about to be sent. */
 export const emailSchema = z.object({
   subject: subject.min(1, 'Enter a subject.'),

@@ -10,6 +10,7 @@ import {
   roleRefused,
   rolesWith,
 } from '#/lib/jobs.ts'
+import { senderRefused } from '#/lib/email-templates.ts'
 import type { JobAction, JobRight, JobRole, QuestionInput } from '#/lib/jobs.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -26,6 +27,7 @@ import {
   getRights,
   listHiringTeam,
   listJobTeam,
+  listSenders,
   removeFromTeam,
   removeMember,
 } from '#/server/db/job-access.ts'
@@ -342,6 +344,68 @@ it('only people who can work with candidates read the emails', async () => {
   }
   for (const viewer of [ada, bea, dan]) {
     expect(await subjects(viewer)).toEqual(['Answer', 'Sent'])
+  }
+})
+
+it('an email carries the name of who can hire on the job, or the own one', async () => {
+  const text = { subject: 'x', body: 'x' }
+  const eve = await join('Eve', 'member', await createOrg('other'))
+  const gone = await join('Gone', 'member')
+  const hires = await join('Hires', 'member')
+  const full = await join('Full', 'member')
+  const creates = await join('Creates', 'member')
+  await putOn(jobB, gone, 'can_hire')
+  await putOn(jobB, hires, 'can_hire')
+  await putOn(jobB, full, 'full_access')
+  await putOn(jobB, creates, 'can_create')
+  await removeMember(orgId, gone.userId)
+  const reviews = await join('Reviews', 'member')
+  await putOn(jobB, reviews, 'can_review')
+  const everyone = [
+    ada,
+    bea,
+    cem,
+    dan,
+    eve,
+    gone,
+    hires,
+    full,
+    creates,
+    reviews,
+  ]
+  const ids = [...everyone.map(({ userId }) => userId), crypto.randomUUID()]
+
+  const accepted = {
+    Ada: ['Ada', 'Dan', 'Full', 'Hires'],
+    Bea: ['Bea', 'Dan', 'Full', 'Hires'],
+    Dan: ['Dan', 'Full', 'Hires'],
+    Hires: ['Hires', 'Dan', 'Full'],
+  }
+  for (const [viewer, names] of [
+    [ada, accepted.Ada],
+    [bea, accepted.Bea],
+    [dan, accepted.Dan],
+    [hires, accepted.Hires],
+  ] as const) {
+    const senders = await listSenders(viewer, jobB)
+    expect(senders.map(({ name }) => name)).toEqual(names)
+    for (const id of ids) {
+      const before = await snapshot()
+      queueEmail.mockClear()
+      const sending = emails.sendCandidateEmail(viewer, inB, text, id)
+      if (senders.some((sender) => sender.id === id)) {
+        await sending
+        expect(queueEmail).toHaveBeenCalledTimes(1)
+        continue
+      }
+      await expect(sending).rejects.toThrow(senderRefused)
+      expect(await snapshot()).toEqual(before)
+      expect(queueEmail).not.toHaveBeenCalled()
+    }
+  }
+  // No names, addresses or signatures for who may not write.
+  for (const viewer of [cem, eve, reviews, creates]) {
+    expect(await listSenders(viewer, jobB)).toEqual([])
   }
 })
 
@@ -1141,6 +1205,9 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
     inB,
   ))!
   const noteId = notes.find((row) => row.authorId === viewer.userId)!.id
+  const templateId = (await emails.listTemplates(orgId)).find(
+    ({ kind }) => kind === 'custom',
+  )!.id
   const plan = { ...meeting, interviewerIds: [ada.userId] }
   const planned = async () =>
     (await feedback.listInterviews(ada, inB)).find(
@@ -1168,6 +1235,14 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
       'editPost',
       'form settings',
       (by) => jobs.updateFormSettings(by, jobB, { phoneField: 'required' }),
+    ],
+    [
+      'editPost',
+      'confirmation email',
+      (by) =>
+        jobs.updateFormSettings(by, jobB, {
+          confirmationTemplateId: templateId,
+        }),
     ],
     [
       'editPost',

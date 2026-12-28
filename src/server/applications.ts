@@ -3,7 +3,11 @@ import { careersUrl } from '#/server/careers-url.ts'
 import { createApplication } from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
-import { emailCandidates, emailTeam } from '#/server/db/emails.ts'
+import {
+  emailCandidates,
+  emailTeam,
+  findConfirmation,
+} from '#/server/db/emails.ts'
 import { listApplicationRecipients } from '#/server/db/job-access.ts'
 import type { job, organization } from '#/server/db/schema.ts'
 import { getEmailDriver } from '#/server/drivers/email/index.ts'
@@ -91,13 +95,15 @@ async function notify(
   const { title } = appliedTo
   const recipients = await listApplicationRecipients(org.id, appliedTo.id)
   await getDb().transaction(async (tx) => {
-    // This goes to whatever address the visitor entered. Of their own words it
-    // contains only the first name, see `firstName`.
+    // This goes to whatever address the visitor entered. Of their own words the
+    // standard one contains only the first name, see `firstName`. A template of
+    // the company can have the full name.
     await emailCandidates(
       tx,
       org.id,
       [application.id],
-      'application_received',
+      (await findConfirmation(tx, org.id, appliedTo.id)) ??
+        'application_received',
       {
         // Nobody on the team wrote it, and it has a limit per IP address.
         dailyLimit: 'does not count',
