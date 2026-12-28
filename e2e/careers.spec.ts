@@ -1,13 +1,16 @@
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import {
   chooseDepartment,
   closeJob,
   createDraft,
   emailedLink,
   expect,
+  holdSending,
+  leaveQuestion,
   newVisitor,
   publishDraft,
   publishJob,
+  queryDatabase,
   shareDialog,
   signUpWithCompany,
   test,
@@ -252,6 +255,249 @@ test('the form follows the job settings, also on the server', async ({
     visitor.getByText('This job is no longer accepting applications.'),
   ).toBeVisible()
 })
+
+test('nothing can be changed while an application is being sent', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Locked Fields')
+  const address = await publishJob(page, 'Locksmith', 'Locks. '.repeat(900))
+  const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
+  await queryDatabase(
+    'open',
+    `insert into job_question (organization_id, job_id, label, type, options, required, position)
+     select organization_id, id, label, type, '{}', true, position
+     from job, (values ('Why locks?', 'long_text', 1), ('Own tools?', 'yes_no', 2))
+       as added (label, type, position)
+     where id = $1`,
+    [jobId],
+  )
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(address)
+  const name = visitor.getByLabel('Full name')
+  const why = visitor.getByLabel('Why locks?')
+  const tools = visitor.getByLabel('Own tools?')
+  const resume = visitor.getByLabel(/Resume/)
+  const consent = visitor.getByRole('checkbox')
+  const fields = [
+    name,
+    visitor.getByLabel('Email'),
+    resume,
+    why,
+    tools,
+    consent,
+  ]
+  const email = uniqueEmail('locked')
+
+  // A mistake locks nothing.
+  await visitor.getByRole('button', { name: 'Send application' }).click()
+  await expect(name).toBeFocused()
+  await fillApplication(visitor, 'Lola Lock', email)
+  await why.fill('They click.')
+  await tools.selectOption('Yes')
+  await visitor.waitForTimeout(3000)
+
+  let sending = await holdSending(visitor)
+  await name.press('Enter')
+  await expect(visitor.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+  for (const field of fields) {
+    await expect(field).toBeDisabled()
+    await expect(field).toHaveCSS('opacity', '0.5')
+  }
+  await visitor.keyboard.type('More')
+  await visitor.mouse.move(400, 300)
+  const before = await visitor.evaluate(() => window.scrollY)
+  await visitor.mouse.wheel(0, -300)
+  await expect
+    .poll(() => visitor.evaluate(() => window.scrollY))
+    .toBeLessThan(before)
+  sending.fail()
+  await expect(visitor.getByText('HirePug could not be reached.')).toBeVisible()
+  await expect(name).toBeFocused()
+  for (const field of fields) await expect(field).toBeEnabled()
+  await expect(name).toHaveValue('Lola Lock')
+  await expect(why).toHaveValue('They click.')
+  await expect(tools).toHaveValue('Yes')
+  await expect(resume).toHaveValue(/cv\)\.pdf$/)
+  await expect(consent).toBeChecked()
+
+  // The second try has what was changed since.
+  await name.fill('Lola Locke')
+  sending = await holdSending(visitor)
+  await visitor.getByRole('button', { name: 'Send application' }).click()
+  await expect(name).toBeDisabled()
+  sending.release()
+  await expect(thanks(visitor)).toBeFocused()
+  expect(
+    await queryDatabase(
+      'open',
+      `select full_name, consent_given_at is not null as agreed,
+         resume_file_id is not null as resume,
+         array(select value from application_answer
+               where application_id = application.id order by value) as answers
+       from candidate join application on candidate_id = candidate.id
+       where email = $1`,
+      [email],
+    ),
+  ).toEqual([
+    {
+      full_name: 'Lola Locke',
+      agreed: true,
+      resume: true,
+      answers: ['They click.', 'Yes'],
+    },
+  ])
+})
+
+for (const [host, baseURL, server, company, path] of [
+  ['the job page', 'http://localhost:3100', 'open', 'Still There', '/jobs'],
+  [
+    'the careers hostname',
+    'http://localhost:3104',
+    'careers',
+    'Still Hosted',
+    '',
+  ],
+] as const) {
+  test.describe(`leaving ${host} while an application is being sent`, () => {
+    test.use({ baseURL })
+
+    test('asks first, and sending goes on', async ({ page, browser }) => {
+      test.slow()
+      await signUpWithCompany(page, 'Owner', company)
+      const address = await publishJob(page, 'Waiter')
+      const list = address.replace(/\/waiter$/, '')
+      expect(new URL(list).pathname).toBe(
+        `${path}/${company.toLowerCase().replace(' ', '-')}`,
+      )
+      const visitor = await newVisitor(browser)
+      const question = leaveQuestion(visitor)
+      const stay = question.getByRole('button', { name: 'Stay' })
+      const leave = question.getByRole('button', { name: 'Leave' })
+      const button = visitor.getByRole('button', { name: 'Sending…' })
+      const allJobs = visitor.getByRole('link', { name: 'All jobs' })
+      const failed = visitor.getByText('HirePug could not be reached.')
+      const browserAsks = () =>
+        visitor.evaluate(
+          () => !dispatchEvent(new Event('beforeunload', { cancelable: true })),
+        )
+      const open = async (email: string) => {
+        await visitor.goto(list)
+        await visitor
+          .getByRole('link', { name: /Waiter/ })
+          .last()
+          .click()
+        await fillApplication(visitor, 'Wim Waiter', email)
+        await visitor.waitForTimeout(3000)
+      }
+      const press = async () => {
+        const sending = await holdSending(visitor)
+        await visitor.getByRole('button', { name: 'Send application' }).click()
+        await expect(button).toBeDisabled()
+        return sending
+      }
+      const candidates = (email: string) =>
+        queryDatabase(server, 'select 1 from candidate where email = $1', [
+          email,
+        ])
+
+      const first = uniqueEmail('first')
+      await open(first)
+      expect(await browserAsks()).toBe(false)
+      let sending = await press()
+
+      // Back loads nothing again: without a connection, the form would be gone.
+      const offline = (route: Route) =>
+        route.request().method() === 'GET' ? route.abort() : route.fallback()
+      await visitor.route('**/_serverFn/**', offline)
+      // Nothing had the focus, so it goes to where the button is.
+      for (let n = 0; n < 2; n++) {
+        await visitor.goBack()
+        await expect(question).toBeVisible()
+        await visitor.keyboard.press('Escape')
+        await expect(question).toHaveCount(0)
+        await expect(visitor).toHaveURL(address)
+        await expect(button).toBeDisabled()
+        await expect(visitor.locator('div:focus')).toHaveText('Sending…')
+      }
+      await visitor.unroute('**/_serverFn/**', offline)
+
+      // What stays on the page asks nothing.
+      await visitor.getByRole('link', { name: 'Apply for this job' }).click()
+      await expect(visitor).toHaveURL(`${address}#apply`)
+      await visitor.goBack()
+      await expect(visitor).toHaveURL(address)
+      await expect(question).toHaveCount(0)
+
+      for (const link of [
+        allJobs,
+        visitor.getByRole('banner').getByRole('link'),
+      ]) {
+        await link.click()
+        await expect(stay).toBeFocused()
+        await stay.click()
+        await expect(question).toHaveCount(0)
+        await expect(link).toBeFocused()
+      }
+      const asked = visitor.waitForEvent('dialog')
+      await visitor.evaluate(() => void setTimeout(() => location.reload()))
+      expect((await asked).type()).toBe('beforeunload')
+      await (await asked).dismiss()
+
+      // It fails while the question is open, after Back and after a link.
+      await visitor.goBack()
+      await expect(question).toBeVisible()
+      sending.fail()
+      await expect(question).toHaveCount(0)
+      await expect(failed).toBeInViewport()
+      await expect(visitor).toHaveURL(address)
+      const again = visitor.getByRole('button', { name: 'Send application' })
+      await expect(again).toBeFocused()
+      expect(await browserAsks()).toBe(false)
+      sending = await press()
+      await allJobs.click()
+      await expect(question).toBeVisible()
+      sending.fail()
+      await expect(question).toHaveCount(0)
+      await expect(failed).toBeInViewport()
+      await expect(again).toBeInViewport()
+      await expect(again).toBeFocused()
+      await expect(visitor.getByLabel('Full name')).toHaveValue('Wim Waiter')
+
+      // It succeeds while the question is open.
+      sending = await press()
+      await visitor.goBack()
+      await expect(question).toBeVisible()
+      sending.release()
+      await expect(thanks(visitor)).toBeFocused()
+      await expect(question).toHaveCount(0)
+      await expect(visitor).toHaveURL(`${address}?applied=true`)
+      expect(await browserAsks()).toBe(false)
+      expect(await candidates(first)).toHaveLength(1)
+      await visitor.goBack()
+      await expect(visitor).toHaveURL(address)
+      await visitor.goBack()
+      await expect(visitor).toHaveURL(list)
+
+      // Leaving, with a link and with Back.
+      for (const go of [() => allJobs.click(), () => visitor.goBack()]) {
+        const email = uniqueEmail('left')
+        await open(email)
+        sending = await press()
+        await go()
+        await leave.click()
+        await expect(visitor).toHaveURL(list)
+        await expect(button).toHaveCount(0)
+        sending.release()
+        await expect.poll(() => candidates(email)).toHaveLength(1)
+        await expect(visitor).toHaveURL(list)
+        await expect(thanks(visitor)).toHaveCount(0)
+        await expect(question).toHaveCount(0)
+      }
+    })
+  })
+}
 
 test('search engines get the full page without JavaScript', async ({
   page,

@@ -1,12 +1,13 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { BackIcon } from '#/components/icons.tsx'
 import { JobPage, PoweredBy, ThankYou } from '#/components/careers.tsx'
-import { appliedSearch } from '#/lib/careers.ts'
+import { appliedSearch, onlyOnEnter } from '#/lib/careers.ts'
 import { getEmbeddedJob } from '#/lib/functions/careers.ts'
 
 export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
   loader: ({ params }) => getEmbeddedJob({ data: params }),
+  shouldReload: onlyOnEnter,
   head: ({ loaderData }) =>
     loaderData
       ? {

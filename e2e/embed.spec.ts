@@ -5,6 +5,8 @@ import {
   createDraft,
   expect,
   expectToFit,
+  holdSending,
+  leaveQuestion,
   newVisitor,
   publishDraft,
   publishJob,
@@ -146,6 +148,86 @@ test('an application that fails takes no focus from the website around it', asyn
   await expect(failed).toBeVisible()
   await expect(send).toBeEnabled()
   await expect(search).toBeFocused()
+})
+
+test('the question before leaving is where the visitor looks', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Tall Frames')
+  await publishJob(page, 'Glazier', 'Fit windows. '.repeat(600))
+  using site = await website(
+    `<div style="height: 1500px">Our story</div>${script(baseURL, 'data-org="tall-frames" data-theme="dark"')}<div style="height: 1500px">More</div>`,
+  )
+  const visitor = await newVisitor(browser)
+  await visitor.setViewportSize({ width: 375, height: 700 })
+  await visitor.goto(site.url)
+  const frame = widget(visitor)
+  const job = frame.getByRole('link', { name: /Glazier/ })
+  const back = frame.getByRole('link', { name: 'Back to all jobs' })
+  const question = leaveQuestion(frame)
+  const stay = question.getByRole('button', { name: 'Stay' })
+  await job.click()
+  await frame.getByLabel('Full name').fill('Wendy Window')
+  await frame.getByLabel('Email').fill(uniqueEmail('tall'))
+  await frame.getByLabel(/Resume/).setInputFiles({
+    name: 'cv.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.7'),
+  })
+  await frame.getByRole('checkbox').check()
+  await visitor.waitForTimeout(3000)
+  let sending = await holdSending(visitor)
+  await frame.getByRole('button', { name: 'Send application' }).click()
+  await expect(frame.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+
+  const iframe = visitor.locator('iframe')
+  const { height } = (await iframe.boundingBox())!
+  expect(height).toBeGreaterThan(2000)
+  const scrollTo = (y: number) =>
+    visitor.evaluate((top) => window.scrollTo(0, top), y)
+  const top = 1500
+  // In the middle, at either end, and with too little or nothing in view.
+  for (const y of [
+    top + height / 2,
+    top,
+    top + height - 700,
+    top - 650,
+    top + height - 50,
+    0,
+    top + height + 200,
+  ]) {
+    await scrollTo(y)
+    await visitor.evaluate(() => history.back())
+    await expect(question, `${y}`).toBeInViewport({ ratio: 1 })
+    const box = (await question.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(375)
+    expect(box.height).toBeLessThan(280)
+    await stay.click()
+    await expect(question).toHaveCount(0)
+  }
+  await back.click()
+  await expect(question).toBeInViewport({ ratio: 1 })
+  await expect(question).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(question).toHaveCSS('color', 'rgb(47, 23, 14)')
+  sending.fail()
+  await expect(question).toHaveCount(0)
+  // Far below the link.
+  await expect(
+    frame.getByText('HirePug could not be reached.'),
+  ).toBeInViewport()
+
+  sending = await holdSending(visitor)
+  await frame.getByRole('button', { name: 'Send application' }).click()
+  await back.click()
+  sending.release()
+  await expect(
+    frame.getByRole('heading', { name: 'Thank you for applying' }),
+  ).toBeInViewport()
+  await expect(question).toHaveCount(0)
 })
 
 test.describe('with a mail server configured', () => {

@@ -23,6 +23,15 @@ export const embedSearch = filterSearch.extend({
   theme: z.literal('dark').optional().catch(undefined),
 })
 
+/** In the widget: tells embed.js how tall the page is, or which part must be
+ * visible. */
+export const tellWebsite = (message: { height: number } | { show: number }) =>
+  window.parent.postMessage({ type: 'hirepug', ...message }, '*')
+
+/** For `shouldReload`. When someone stays on a page, such as one with a form,
+ * loading it again could replace it with an error. */
+export const onlyOnEnter = ({ cause }: { cause: string }) => cause !== 'stay'
+
 /** The HTML that a company pastes into its website. */
 export function embedSnippet(
   scriptUrl: string,

@@ -77,7 +77,7 @@ test('a visitor applies without noticing the check, also after an error', async 
   // Nothing is loaded for the check before the form is sent.
   expect(asked.filter((url) => url.includes('captcha'))).toEqual([])
 
-  // The page can be used while the browser works on it.
+  // Nothing can be changed while the browser works on it.
   const held = Promise.withResolvers<void>()
   await visitor.route('**/_serverFn/**', async (route) => {
     await held.promise
@@ -85,11 +85,12 @@ test('a visitor applies without noticing the check, also after an error', async 
   })
   await sendButton(visitor).click()
   await expect(visitor.getByRole('button', { name: 'Sending…' })).toBeDisabled()
-  await visitor.getByLabel('Full name').fill('Ada Typing')
+  await expect(visitor.getByLabel('Full name')).toBeDisabled()
   await expect(visitor.getByText(/captcha|robot|spam/i)).toHaveCount(0)
   held.resolve()
   await expect(visitor.getByText(/not a valid PDF/)).toBeVisible()
-  await expect(visitor.getByLabel('Full name')).toHaveValue('Ada Typing')
+  await expect(visitor.getByLabel('Full name')).toHaveValue('Ada Prover')
+  await visitor.getByLabel('Full name').fill('Ada Typing')
 
   await visitor.getByLabel(/Resume/).setInputFiles(pdf('%PDF-1.7'))
   await sendButton(visitor).click()
@@ -128,7 +129,7 @@ test('the widget sends an application, and leaves a visitor who went on alone', 
   await expectToFit(frame)
   expect(await candidates(first)).toHaveLength(1)
 
-  // Back at the list before it was sent: it still arrives.
+  // Left for the list before it was sent: it still arrives.
   await frame.getByRole('link', { name: 'Back to all jobs' }).click()
   await job.click()
   const second = uniqueEmail('framed')
@@ -140,6 +141,7 @@ test('the widget sends an application, and leaves a visitor who went on alone', 
   })
   await sendButton(frame).click()
   await frame.getByRole('link', { name: 'Back to all jobs' }).click()
+  await frame.getByRole('button', { name: 'Leave' }).click()
   await expect(job).toBeVisible()
   const sent = visitor.waitForResponse((response) => isForm(response.request()))
   held.resolve()
