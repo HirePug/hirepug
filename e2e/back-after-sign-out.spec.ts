@@ -326,19 +326,19 @@ test('after Stop, Sign in says so and goes on with a link or a reload', async ({
     ['/sign-in?redirect=/dashboard/reports', '/dashboard/reports'],
     ['/sign-in', '/dashboard'],
   ] as const) {
-    const signInAndStop = async () => {
-      await signOut(page)
-      await page.goto(address)
-      await page.getByLabel('Email').fill(email)
-      await page.getByLabel('Password').fill(password)
-      await stopAfter(page, `**${next}`, 'Sign in')
-      await expect(page.getByLabel('Email')).toHaveValue(email)
-    }
-    await signInAndStop()
+    await signOut(page)
+    await page.goto(address)
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Password').fill(password)
+    await stopAfter(page, `**${next}`, 'Sign in')
+    await expect(page.getByLabel('Email')).toHaveValue(email)
+    // Loads the address again in another tab, because the server allows only
+    // three sign-ins in ten seconds.
+    const reloaded = await page.context().newPage()
+    await reloaded.goto(address)
+    await expect(reloaded).toHaveURL(next)
+    await reloaded.close()
     await expectGoesOn(page, next)
-    await signInAndStop()
-    await page.reload()
-    await expect(page).toHaveURL(next)
   }
 })
 
