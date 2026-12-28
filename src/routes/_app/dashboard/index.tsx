@@ -283,7 +283,7 @@ function NextUp({
       <div className="flex items-center gap-[18px]">
         <CandidateAvatar id={interview.candidateId} className="size-[60px]" />
         <div className="flex flex-col gap-1">
-          <h2 className="text-2xl leading-tight font-bold tracking-[-0.015em]">
+          <h2 className="text-2xl leading-tight font-bold tracking-[-0.015em] wrap-anywhere">
             {soon ||
               `Next up is ${interview.candidate}, ${phrase} at ${timeIn(interview.startsAt, zone)}`}
           </h2>
@@ -415,7 +415,7 @@ function Row({
       <div className="flex-[0_0_230px]">
         {overlap && (
           <>
-            <span className="flex items-center gap-1.5 text-sm font-semibold text-destructive sm:whitespace-nowrap">
+            <span className="flex items-center gap-1.5 text-sm font-semibold wrap-anywhere text-destructive">
               <WarningIcon className="size-4" />
               Overlaps with {overlap.with.join(', ')}
             </span>
@@ -445,7 +445,7 @@ function Row({
               Video call
             </a>
           ) : (
-            <span className="flex min-h-11 items-center gap-2 break-words text-muted-foreground">
+            <span className="flex min-h-11 items-center gap-2 wrap-anywhere text-muted-foreground">
               <PlaceIcon />
               {where}
             </span>
