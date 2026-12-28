@@ -53,6 +53,27 @@ it.each([
   ['<html><head><title>T</title><body>Hi', 'Hi'],
   ['<!-- no --> <a href="https://x.com">link</a>', 'link'],
   ['', ''],
+  ['<p>Hi</p><p>&nbsp;</p><p>Bye</p>', 'Hi\n\nBye'],
+  ['<div>Hi</div>\n<div>\n&nbsp; </div>\n<div>Bye</div>', 'Hi\n\nBye'],
+  ['<p>Hi</p><p><o:p>&nbsp;</o:p></p><p>Bye</p>', 'Hi\n\nBye'],
+  [`<p>Hi</p>${'<p>&nbsp;</p>'.repeat(3)}<p>Bye</p>`, 'Hi\n\nBye'],
+  ['<p>Hi</p><p> </p><p>a&nbsp;b</p>', 'Hi\na b'],
+  ['<pre>line one\nline two</pre>', 'line one\nline two'],
+  ['a\nb<pre>\r\nc\r\n\r\nd\n</pre>e\nf', 'a b\nc\n\nd\ne f'],
+  ['<pre>a<pre>b\nc</pre>d\ne</pre>f\ng', 'a\nb\nc\nd\ne\nf g'],
+  ['a<pre>b\nc<p>d\ne', 'a\nb\nc\nd\ne'],
 ])('turns the HTML of an email into text: %s', (html, text) => {
   expect(htmlToText(html)).toBe(text)
 })
+
+it.each(['<pre>', '<pre>\n', '&nbsp;', '\n', '<p>&nbsp;', '<p>&nbsp;</p>'])(
+  'is quick with a million characters of %j',
+  (part) => {
+    const html = part.repeat(1_000_000 / part.length)
+    const start = performance.now()
+    htmlToText(html)
+    htmlToText(`<pre>${html}`)
+    htmlToText(`<p>${html}`)
+    expect(performance.now() - start).toBeLessThan(3000)
+  },
+)

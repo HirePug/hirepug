@@ -68,7 +68,7 @@ export function Conversation({
     0,
     ordered.findIndex(({ id }) => id === first),
   )
-  // Every new one is shown, because all of them count as read.
+  // Every new one is shown, because the page goes to the first of them.
   const firstNew = ordered.findIndex(({ id }) => fresh.includes(id))
   const hidden = all ? 0 : firstNew < 0 ? latest : Math.min(latest, firstNew)
   const list = useRef<HTMLOListElement>(null)
@@ -128,9 +128,10 @@ function Message({
     email.fromAddress?.toLowerCase() !== candidateEmail.toLowerCase()
   return (
     <li
+      id={email.id}
       tabIndex={-1}
       className={cn(
-        'grid max-w-[92%] grid-cols-1 gap-2 rounded-2xl border px-4 py-3',
+        'grid max-w-[92%] scroll-mt-3 grid-cols-1 gap-2 rounded-2xl border px-4 py-3',
         received
           ? 'justify-self-start border-input bg-background'
           : 'justify-self-end border-transparent bg-tint-strong',

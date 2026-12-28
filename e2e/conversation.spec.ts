@@ -59,6 +59,27 @@ const addEmails = (
     [id, JSON.stringify(emails)],
   )
 
+const isRead = async (id: string) =>
+  (
+    await queryDatabase<{ read: boolean }>(
+      'open',
+      `select read_at is not null as read from email_message
+       where application_id = $1 and direction = 'in' order by created_at`,
+      [id],
+    )
+  ).map(({ read }) => read)
+const lines = (count: number) =>
+  Array.from({ length: count }, (_, index) => `Line ${index + 1}`).join('\n')
+const scrollY = (page: Page) => page.evaluate(() => window.scrollY)
+/** Long enough for an email on the screen to count as read. */
+const lookAtIt = (page: Page) => page.waitForTimeout(500)
+/** As on a bad connection. */
+const slowDown = (page: Page) =>
+  page.route('**/_serverFn/**', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+
 const site = 'http://localhost:3104'
 
 test.describe('with INBOUND_DOMAIN', () => {
@@ -362,10 +383,11 @@ test.describe('with INBOUND_DOMAIN', () => {
       ).toBeVisible()
       await expect(emailsTab(visitor)).toHaveAttribute('aria-selected', 'true')
       await expect(messages(visitor)).toHaveCount(2)
-      // The link leads to the emails, not to the top of the page.
-      await expect(messages(visitor).first()).toBeInViewport()
+      // The link leads to the new email, not to the top of the page.
+      const unread = messages(visitor).nth(1).getByText('Re: Your interview')
+      await expect(unread).toBeInViewport()
       await expect(emailsTab(visitor)).toHaveText('Emails')
-      await expect(messages(visitor).first()).toBeInViewport()
+      await expect(unread).toBeInViewport()
       // And it does not hold on to someone who goes on, also when that is slow.
       await visitor.route('**/_serverFn/**', async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 500))
@@ -501,7 +523,261 @@ test('warns about another address, on a phone too', async ({ page }) => {
   expect(await fits(page)).toBe(true)
   await page.getByRole('link', { name: 'Answer' }).click()
   await expect(emailsTab(page)).toHaveAttribute('aria-selected', 'true')
+  await expect(message(page)).toBeFocused()
+  await expect(message(page)).toBeInViewport()
+})
+
+test('the Emails tab opens at the first new email', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'First News')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const id = applicationId(page)
+  const from = 'ann.one@example.com'
+  await addEmails(id, [
+    ...Array.from({ length: 4 }, () => ({ from, body: lines(30), read: true })),
+    // Taller than the screen on a phone.
+    { from, name: 'Ann', subject: 'The new one', body: lines(30) },
+  ])
+  const sender = messages(page).last().getByText('Ann', { exact: true })
+  for (const [width, height] of [
+    [1280, 700],
+    [375, 500],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await queryDatabase(
+      'open',
+      `update email_message set read_at = null
+       where application_id = $1 and subject = 'The new one'`,
+      [id],
+    )
+    await page.reload()
+    await expect(emailsTab(page)).toHaveText('Emails 1 new')
+    await openTab(page, 'Emails')
+    await expect(sender).toBeInViewport()
+    await expect(page.getByText('The new one').last()).toBeInViewport()
+    await expect(emailsTab(page)).toHaveText('Emails')
+    await expect(sender).toBeInViewport()
+    expect(await isRead(id)).toEqual(Array(5).fill(true))
+
+    // With the keyboard, which leaves the focus on the tab.
+    await queryDatabase(
+      'open',
+      `update email_message set read_at = null
+       where application_id = $1 and subject = 'The new one'`,
+      [id],
+    )
+    await page.reload()
+    await page.getByRole('tab', { name: 'Notes' }).click()
+    await page.keyboard.press('ArrowRight')
+    await expect(emailsTab(page)).toBeFocused()
+    await expect(sender).toBeInViewport()
+    await expect(emailsTab(page)).toHaveText('Emails')
+
+    // Nothing new, so nothing moves.
+    await page.reload()
+    await emailsTab(page).scrollIntoViewIfNeeded()
+    const before = await scrollY(page)
+    await openTab(page, 'Emails')
+    await expect(messages(page)).toHaveCount(5)
+    await lookAtIt(page)
+    expect(await scrollY(page)).toBe(before)
+  }
+
+  // One that arrives now does not move the page either.
+  await addEmails(id, [{ from, subject: 'Later', body: lines(30) }])
+  // `addEmails` makes it as old as the first one.
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = now()
+     where application_id = $1 and subject = 'Later'`,
+    [id],
+  )
+  const before = await scrollY(page)
+  // As when someone comes back to the browser tab. Data of less than a second
+  // old is not loaded again.
+  await expect(async () => {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange')),
+    )
+    await expect(emailsTab(page)).toHaveText('Emails 1 new', { timeout: 500 })
+  }).toPass()
+  await expect(messages(page)).toHaveCount(6)
+  await lookAtIt(page)
+  expect(await scrollY(page)).toBe(before)
+  expect(await isRead(id)).toEqual([...Array(5).fill(true), false])
+  await messages(page).last().scrollIntoViewIfNeeded()
+  await expect(emailsTab(page)).toHaveText('Emails')
+})
+
+test('only emails that were on the screen count as read', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Seen Letters')
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const id = applicationId(page)
+  await addEmails(
+    id,
+    Array.from({ length: 12 }, () => ({
+      from: 'ann.one@example.com',
+      body: lines(12),
+    })),
+  )
+  const unread = async () => (await isRead(id)).filter((read) => !read).length
+  const expectUnread = async (count: number) => {
+    await expect(emailsTab(page)).toHaveText(`Emails ${count} new`)
+    expect(await unread()).toBe(count)
+  }
+  await page.reload()
+  await expect(emailsTab(page)).toHaveText('Emails 12 new')
+
+  // Past it and back.
+  await page.getByRole('button', { name: 'Next candidate' }).click()
+  await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
+  await page.getByRole('button', { name: 'Previous candidate' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await lookAtIt(page)
+  await expectUnread(12)
+
+  // To write, which is below all of them.
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.getByRole('button', { name: 'Send email' }).click()
+    await expect(message(page)).toBeFocused()
+    await expect(message(page)).toBeInViewport()
+    await expect(messages(page).first()).not.toBeInViewport()
+    await openTab(page, 'Activity')
+  }
+  await lookAtIt(page)
+  const hidden = await unread()
+  expect(hidden).toBeGreaterThan(9)
+
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await page.getByRole('group').filter({ hasText: '12 emails' }).click()
+  for (const slow of [false, true]) {
+    if (slow) await slowDown(page)
+    await page.setViewportSize({ width: slow ? 1280 : 375, height: 700 })
+    await page.getByRole('link', { name: 'Answer' }).click()
+    await expect(message(page)).toBeFocused()
+    await expect(message(page)).toBeInViewport()
+    await lookAtIt(page)
+    await expect(message(page)).toBeFocused()
+    await expectUnread(hidden)
+    if (slow) break
+    await page.goBack()
+    await page.getByRole('group').filter({ hasText: '12 emails' }).click()
+  }
+
+  // Away and back before the other page is there.
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await page.waitForURL(/\/candidates\//)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/applications\//)
+  await expect(emailsTab(page)).toHaveAttribute('aria-selected', 'true')
+  await page.waitForTimeout(3000)
+  await expect(messages(page).nth(5)).not.toBeInViewport()
+  await expectUnread(hidden)
+  await page.unrouteAll({ behavior: 'wait' })
+
+  // Without a reload, the lists know that there are more.
+  const expectMarks = async (count: number) => {
+    await page.getByRole('link', { name: 'Baker', exact: true }).click()
+    await expect(page.getByRole('link', { name: 'Ann One' })).toBeVisible()
+    await expect(newEmail(page)).toHaveCount(count)
+    await page.getByRole('button', { name: 'Table' }).click()
+    await expect(page.getByRole('row', { name: /Ann One/ })).toBeVisible()
+    await expect(newEmail(page)).toHaveCount(count)
+    await page.getByRole('link', { name: 'Ann One' }).click()
+    await page.getByRole('link', { name: /see all applications/ }).click()
+    await expect(page.getByRole('heading', { name: 'Emails' })).toBeVisible()
+    await expect(newEmail(page)).toHaveCount(count * 2)
+    await page.getByRole('link', { name: 'Baker', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  }
+  await expectMarks(1)
+  await openTab(page, 'Emails')
   await expect(messages(page).first()).toBeInViewport()
+  await expect(emailsTab(page)).toHaveText(/^Emails \d+ new$/)
+  await expect.poll(unread).toBeLessThan(hidden)
+  await lookAtIt(page)
+  expect((await isRead(id)).slice(4, 9)).toEqual(Array(5).fill(false))
+  await expectMarks(1)
+  await openTab(page, 'Emails')
+  for (const email of await messages(page).all()) {
+    await email.scrollIntoViewIfNeeded()
+    await lookAtIt(page)
+  }
+  await expect(emailsTab(page)).toHaveText('Emails')
+  expect(await unread()).toBe(0)
+  await expectMarks(0)
+})
+
+test('the link to new emails works after signing in, and after Back', async ({
+  page,
+  browser,
+}) => {
+  const owner = await signUpWithCompany(page, 'Olga Owner', 'Linked News')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const id = applicationId(page)
+  const from = 'ann.one@example.com'
+  await addEmails(id, [
+    ...Array.from({ length: 4 }, () => ({ from, body: lines(12), read: true })),
+    ...Array.from({ length: 6 }, (_, index) => ({
+      from,
+      subject: `New ${index + 1}`,
+      body: lines(12),
+    })),
+  ])
+  const link = `/dashboard/applications/${id}?tab=emails#timeline`
+  const makeNew = () =>
+    queryDatabase(
+      'open',
+      `update email_message set read_at = null
+       where application_id = $1 and subject like 'New %'`,
+      [id],
+    )
+  for (const width of [1280, 375]) {
+    // Signed in already, and with a reload.
+    await page.setViewportSize({ width, height: 700 })
+    for (const open of [() => page.goto(link), () => page.reload()]) {
+      await makeNew()
+      await open()
+      await expect(emailsTab(page)).toHaveText(/^Emails [1-5] new$/)
+      await lookAtIt(page)
+      await expect(
+        messages(page).getByText('New 1', { exact: true }),
+      ).toBeInViewport()
+      expect((await isRead(id)).at(-1)).toBe(false)
+    }
+
+    await makeNew()
+    const visitor = await newVisitor(browser, new URL(page.url()).origin)
+    await visitor.setViewportSize({ width, height: 700 })
+    await visitor.goto(link)
+    await visitor.getByLabel('Email').fill(owner)
+    await visitor.getByLabel('Password').fill(password)
+    await visitor.getByRole('button', { name: 'Sign in' }).click()
+    const first = messages(visitor).getByText('New 1', { exact: true })
+    await expect(first).toBeInViewport()
+    await expect(emailsTab(visitor)).toHaveText(/^Emails [1-5] new$/)
+    await lookAtIt(visitor)
+    await expect(first).toBeInViewport()
+    expect((await isRead(id)).slice(-3)).toEqual([false, false, false])
+
+    // The sign-in page sends them to it again.
+    await visitor.goBack()
+    await expect(visitor).toHaveURL(/\/sign-in/)
+    await visitor.reload()
+    await expect(visitor).toHaveURL(/\/applications\//)
+    await expect(emailsTab(visitor)).toHaveText(/^Emails [1-5] new$/)
+    await lookAtIt(visitor)
+    expect((await isRead(id)).at(-1)).toBe(false)
+    await visitor.context().close()
+  }
 })
 
 test('an email that is not sent is not lost', async ({ page }) => {

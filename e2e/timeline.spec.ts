@@ -13,8 +13,8 @@ import {
 } from './fixtures.ts'
 
 const applicationId = (page: Page) => page.url().split('/').at(-1)!
-const panel = (page: Page, name: string) =>
-  page.getByRole('tabpanel', { name, exact: true })
+/** Not the exact name: "Emails" can have "1 new" after it. */
+const panel = (page: Page, name: string) => page.getByRole('tabpanel', { name })
 const chosen = (page: Page) => page.getByRole('tab', { selected: true })
 
 test('has tabs for the activity, the notes and the emails', async ({

@@ -282,27 +282,31 @@ export const markEmailsRead = createServerFn({ method: 'POST' })
     applications.markEmailsRead(context.membership, applicationId, emailIds),
   )
 
-/** Takes the "New email" mark of an application away from the lists that the
- * browser remembers, so that it is gone at once on the way back to them. */
+/** Shows emails as read in what the browser remembers. After the last new one,
+ * the "New email" mark of the application goes from the lists too, so that it is
+ * gone at once on the way back to them. */
 export function showAsRead(
   queryClient: QueryClient,
   applicationId: string,
   emailIds: string[],
 ) {
-  const clear = <T extends { id: string; hasNewEmail: boolean }>(rows: T[]) =>
-    rows.map((row) =>
-      row.id === applicationId ? { ...row, hasNewEmail: false } : row,
-    )
   const clearEmails = <T extends { id: string; isUnread: boolean }>(
     rows: T[],
   ) =>
     rows.map((row) =>
       emailIds.includes(row.id) ? { ...row, isUnread: false } : row,
     )
-  queryClient.setQueryData(
+  const application = queryClient.setQueryData(
     applicationQuery(applicationId).queryKey,
     (found) => found && { ...found, emails: clearEmails(found.emails) },
   )
+  const allRead = application?.emails.every((email) => !email.isUnread)
+  const clear = <T extends { id: string; hasNewEmail: boolean }>(rows: T[]) =>
+    rows.map((row) =>
+      allRead && row.id === applicationId
+        ? { ...row, hasNewEmail: false }
+        : row,
+    )
   queryClient.setQueriesData<Awaited<ReturnType<typeof getPipeline>>>(
     { predicate: ({ queryKey }) => queryKey.at(-1) === 'pipeline' },
     (cards) => cards && clear(cards),

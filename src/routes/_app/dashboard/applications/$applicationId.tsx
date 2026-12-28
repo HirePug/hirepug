@@ -3,7 +3,12 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query'
-import { Link, createFileRoute, useLocation } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  useLocation,
+  useRouterState,
+} from '@tanstack/react-router'
 import {
   ArrowRight,
   CalendarCheck,
@@ -23,7 +28,7 @@ import {
   UserPlus,
 } from 'lucide-react'
 import { Tabs } from 'radix-ui'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { z } from 'zod'
@@ -146,6 +151,23 @@ function ApplicationParts({
       ignoreBlocker: true,
     })
   }, [lostHash, navigate])
+  // Once the router is done with this page, and has scrolled it.
+  const hash = useRouterState({
+    select: ({ resolvedLocation }) =>
+      resolvedLocation?.pathname.endsWith(application.id)
+        ? resolvedLocation.hash
+        : undefined,
+  })
+  const [arrived, setArrived] = useState(false)
+  useLayoutEffect(() => {
+    // Without one, #timeline is on its way.
+    if (arrived || hash === undefined || (search.tab && !hash)) return
+    setArrived(true)
+    if (tab !== 'emails') return
+    // From "Answer" on the candidate's page.
+    if (hash === 'answer') goToComposer(composer)
+    else goToFirstUnread(application)
+  }, [arrived, hash, search.tab, tab, application])
   return (
     <div className="flex flex-col gap-6">
       <Header
@@ -182,7 +204,7 @@ function ApplicationParts({
           <Interviews application={application} />
           <Timeline
             {...{ application, tab, setTab, composer }}
-            inSight={!lostHash}
+            arrived={arrived}
           />
         </div>
       </div>
@@ -586,31 +608,64 @@ function Resume({
 // On a phone, the row has room for the number of new emails too.
 const timelineTab = `${tabLink.className} max-sm:px-3 focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
-/** Marks received emails as read while someone looks at them. Only those that
- * the page has: later ones stay unread until it has them too. */
+/** Shows the oldest unread email, if there is one. */
+function goToFirstUnread({ emails }: ApplicationDetails) {
+  const first = emails.filter((email) => email.isUnread).at(-1)
+  const element = first && document.getElementById(first.id)
+  if (!element) return
+  const { top, bottom } = element.getBoundingClientRect()
+  if (top < 0 || bottom > window.innerHeight) element.scrollIntoView()
+}
+
+/** Marks received emails as read once they have been on the screen. */
 function useReadEmails(application: ApplicationDetails, isOpen: boolean) {
   const queryClient = useQueryClient()
   const applicationId = application.id
+  const asked = useRef(new Set<string>())
   const unread = application.emails
     .filter((email) => email.isUnread)
     .map(({ id }) => id)
     .join()
   useEffect(() => {
     if (!isOpen || !unread) return
-    const read = async () => {
-      if (document.visibilityState !== 'visible') return
-      const emailIds = unread.split(',')
+    const read = async (emailIds: string[]) => {
+      emailIds.forEach((id) => asked.current.add(id))
       try {
         await markEmailsRead({ data: { applicationId, emailIds } })
       } catch {
         // They stay unread, and nobody has to do anything about that.
+        emailIds.forEach((id) => asked.current.delete(id))
         return
       }
       showAsRead(queryClient, applicationId, emailIds)
     }
-    void read()
-    document.addEventListener('visibilitychange', read)
-    return () => document.removeEventListener('visibilitychange', read)
+    // Says nothing while the browser tab is not visible.
+    const observe = (options: { threshold?: number; rootMargin?: string }) => {
+      const { threshold = 0 } = options
+      const observer = new IntersectionObserver((entries) => {
+        const seen = entries
+          .filter(
+            (entry) =>
+              entry.isIntersecting && entry.intersectionRatio >= threshold,
+          )
+          .map((entry) => entry.target.id)
+          .filter((id) => !asked.current.has(id))
+        if (seen.length > 0) void read(seen)
+      }, options)
+      for (const id of unread.split(',')) {
+        const element = document.getElementById(id)
+        if (element) observer.observe(element)
+      }
+      return observer
+    }
+    const observers = [
+      // Half of the email.
+      observe({ threshold: 0.5 }),
+      // The middle of the screen: one that is taller than the screen, and fills
+      // half of it, is there.
+      observe({ rootMargin: '-50% 0px' }),
+    ]
+    return () => observers.forEach((observer) => observer.disconnect())
   }, [applicationId, isOpen, unread, queryClient])
 }
 
@@ -619,18 +674,24 @@ function Timeline({
   tab,
   setTab,
   composer,
-  inSight,
+  arrived,
 }: {
   application: ApplicationDetails
   tab: string
   setTab: (tab: string) => void
   composer: RefObject<HTMLFormElement | null>
   /** Not while the page still has to go to the emails. */
-  inSight: boolean
+  arrived: boolean
 }) {
   const { timeline, emails, candidate, canWork, job } = application
   const unread = emails.filter((email) => email.isUnread).length
-  useReadEmails(application, tab === 'emails' && inSight)
+  useReadEmails(application, tab === 'emails' && arrived)
+  // Not for "Send email", which opens the tab to write.
+  const pressed = useRef(false)
+  useLayoutEffect(() => {
+    if (pressed.current && tab === 'emails') goToFirstUnread(application)
+    pressed.current = false
+  }, [tab, application])
   // A new key starts the next email.
   const [sent, setSent] = useState(0)
   const entries = [...timeline, ...emails].sort(
@@ -641,7 +702,10 @@ function Timeline({
     <Section id="timeline" title="Timeline">
       <Tabs.Root
         value={tab}
-        onValueChange={setTab}
+        onValueChange={(next) => {
+          pressed.current = true
+          setTab(next)
+        }}
         // As tall as the screen, because this can be the end of the page.
         // Otherwise opening a shorter tab moves the tabs.
         className="grid min-h-lvh content-start gap-5"

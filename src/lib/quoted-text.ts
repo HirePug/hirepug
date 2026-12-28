@@ -11,20 +11,27 @@ const isQuoted = (line: string) => line.trimStart().startsWith('>')
 
 const join = (lines: string[]) => lines.map((line) => line.trim()).join(' ')
 const hasDate = (text: string) => /\b\d{4}\b|\d[:.]\d\d/.test(text)
+const lastSentence = (text: string) => text.split(/[.!?…]\s+|[。！？]/).at(-1)!
+/** Also with a full stop in the name: "On 3 Apr 2026, J. Smith wrote:". */
+const isEnglish = (text: string) =>
+  /^On\s.*\bwrote:$/.test(text) && !/[.!?…]\s+You wrote:$/.test(text)
 
 /** Whether these lines introduce a quote: "On 3 Apr 2026, at 10:00, Ann wrote:",
  * in any language. An ordinary line can end with a colon too, so there must be
- * a year or a time, or on a single line an address. */
+ * a year or a time, or on a single line an address. Not in an earlier sentence,
+ * as in "I can do 14:00. About your question:". */
 function isIntroduction(lines: string[]) {
   const text = join(lines)
   if (text.length > MAX_LINE || !/[:：]$/.test(text)) return false
-  if (lines.length === 1) return hasDate(text) || text.includes('@')
+  if (lines.length === 1) {
+    const introduction = isEnglish(text) ? text : lastSentence(text)
+    return hasDate(introduction) || introduction.includes('@')
+  }
   // More care with the lines above: they can be the answer itself.
   return (
     !lines.some(isBlank) &&
     hasDate(text) &&
-    (/^On\s.*\bwrote:$/.test(text) ||
-      /<\s?[^\s<>@]+@[^\s<>@]+>:?(?:\s\S+){0,3}$/.test(text))
+    (isEnglish(text) || /<\s?[^\s<>@]+@[^\s<>@]+>:?(?:\s\S+){0,3}$/.test(text))
   )
 }
 
