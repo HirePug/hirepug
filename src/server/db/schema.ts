@@ -337,6 +337,22 @@ export const jobMember = pgTable(
   ],
 )
 
+/** How often the page of an open job was opened on a UTC day. Nothing here or
+ * elsewhere may say by whom, or when exactly. */
+export const jobViewDaily = pgTable(
+  'job_view_daily',
+  {
+    organizationId: organizationId(),
+    jobId: jobId(),
+    day: date().notNull(),
+    count: integer().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.jobId, table.day] }),
+    index().on(table.organizationId, table.day),
+  ],
+)
+
 export const stage = pgTable(
   'stage',
   {

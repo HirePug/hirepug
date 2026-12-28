@@ -7,13 +7,17 @@ import {
   pageHead,
   summarize,
 } from '#/lib/careers.ts'
-import { getPublicJob } from '#/lib/functions/careers.ts'
+import { countsViews, getPublicJob } from '#/lib/functions/careers.ts'
 import { BackIcon } from '#/components/icons.tsx'
 import { FailedPage } from '#/components/problem-page.tsx'
 
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
-  loader: ({ params }) => getPublicJob({ data: params }),
+  loader: ({ params, cause }) => {
+    countsViews.onLoad(cause, params)
+    return getPublicJob({ data: params })
+  },
+  onEnter: countsViews.onEnter,
   shouldReload: onlyOnEnter,
   // Another job is never shown as this tab had it before, also when someone
   // jumps to it in the history, and starts with an empty form.

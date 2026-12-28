@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { scale } from '#/components/line-chart.tsx'
-import { dayRange, percent, summary } from './report-summary.ts'
+import { dayRange, formatWait, percent, summary } from './report-summary.ts'
 
 const when = 'in the last 30 days'
 const none = 'Nobody was hired or rejected.'
@@ -76,6 +76,16 @@ it('writes periods and shares', () => {
   expect(dayRange('2025-12-01', '2026-01-31')).toBe('1 Dec 2025 to 31 Jan 2026')
   expect(percent(29, 169)).toBe(17)
   expect(percent(3, 0)).toBe(0)
+})
+
+it('writes a wait in hours below a day, and in days from there', () => {
+  const hours = (value: number) => formatWait(value / 24)
+  expect(hours(20 / 60)).toBe('< 1 hour')
+  expect(hours(1)).toBe('1 hour')
+  expect(hours(5)).toBe('5 hours')
+  expect(hours(23.4)).toBe('23 hours')
+  expect(hours(23.8)).toBe('1 day')
+  expect(hours(60)).toBe('2.5 days')
 })
 
 it('puts a round number just above the highest point', () => {

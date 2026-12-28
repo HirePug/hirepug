@@ -34,7 +34,8 @@ async function query<T extends Record<string, unknown>>(text: SQL) {
   return (await getDb().execute<T>(text)).rows
 }
 
-/** Hires and rejections count on the day they happened, unless undone. */
+/** Hires and rejections count on the day they happened, unless undone. So does the
+ * first email that someone on the team sent to a person who applied. */
 async function headline(scope: Scope) {
   const lastTime = (type: string, condition = sql``) => sql`(
     select max(e.created_at) from activity e
@@ -45,6 +46,7 @@ async function headline(scope: Scope) {
     hires: number
     daysToHire: number | null
     rejections: number
+    daysToReply: number | null
   }>(sql`
     with hired as (
       select a.applied_at,
@@ -53,6 +55,13 @@ async function headline(scope: Scope) {
     ), rejected as (
       select ${lastTime('rejected')} as at
       from application a where ${inScope(scope)} and a.status = 'rejected'
+    ), replied as (
+      -- A scheduled email is stored anew when it is sent.
+      select a.applied_at, min(e.created_at) as at
+      from application a join email_message e on e.application_id = a.id
+      where ${inScope(scope)} and a.origin = 'applied'
+        and e.to_candidate and e.sent_by is not null and e.status = 'sent'
+      group by a.id
     )
     select
       (select count(*)::int from job j
@@ -63,7 +72,9 @@ async function headline(scope: Scope) {
       (select count(*)::int from hired where ${inRange(scope, sql`at`)}) as "hires",
       (select avg(extract(epoch from at - applied_at) / 86400)::float8
         from hired where ${inRange(scope, sql`at`)}) as "daysToHire",
-      (select count(*)::int from rejected where ${inRange(scope, sql`at`)}) as "rejections"`)
+      (select count(*)::int from rejected where ${inRange(scope, sql`at`)}) as "rejections",
+      (select avg(extract(epoch from at - applied_at) / 86400)::float8
+        from replied where ${inRange(scope, sql`at`)}) as "daysToReply"`)
   return row!
 }
 
@@ -138,6 +149,21 @@ const sources = (scope: Scope) =>
     where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
     group by s.id order by count(*) desc, lower(s.name)`)
 
+/** Views of each job's page, and how many people applied themselves. */
+const jobViews = (scope: Scope) =>
+  query<{ title: string; views: number; applied: number }>(sql`
+    select j.title, v.views, count(a.id)::int as applied
+    from (
+      select job_id, sum(count)::int as views from job_view_daily d
+      where ${ofJobs(scope, sql`d.organization_id`, sql`d.job_id`)}
+        and d.day between ${scope.from}::date and ${scope.to}::date
+      group by job_id
+    ) v
+    join job j on j.id = v.job_id
+    left join application a on a.job_id = j.id and a.origin = 'applied'
+      and ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
+    group by j.id, v.views order by v.views desc, lower(j.title), j.id`)
+
 async function origins(scope: Scope) {
   const [row] = await query<Record<ApplicationOrigin, number>>(sql`
     select count(*) filter (where a.origin = 'applied')::int as applied,
@@ -206,7 +232,7 @@ export async function getReport(
   jobId?: string,
 ) {
   const scope = { ...range, viewer, jobId }
-  const [numbers, overTime, stages, bySource, byOrigin, stageDays] =
+  const [numbers, overTime, stages, bySource, byOrigin, stageDays, views] =
     await Promise.all([
       headline(scope),
       applicationsOverTime(scope),
@@ -214,6 +240,7 @@ export async function getReport(
       sources(scope),
       origins(scope),
       daysInStage(scope),
+      jobViews(scope),
     ])
   return {
     numbers,
@@ -222,5 +249,6 @@ export async function getReport(
     sources: bySource,
     origins: byOrigin,
     stageDays,
+    jobViews: views,
   }
 }

@@ -13,7 +13,15 @@ import { jobStagesQuery } from '#/lib/functions/applications.ts'
 import { reportQuery } from '#/lib/functions/reports.ts'
 import type { getReport } from '#/lib/functions/reports.ts'
 import { keysOf } from '#/lib/jobs.ts'
-import { dayRange, percent, shortDay, summary } from '#/lib/report-summary.ts'
+import {
+  dayRange,
+  formatDays,
+  formatWait,
+  percent,
+  roundDays,
+  shortDay,
+  summary,
+} from '#/lib/report-summary.ts'
 import { EARLIEST_DAY, periods, reportFilterSchema } from '#/lib/reports.ts'
 import type { ReportFilter } from '#/lib/reports.ts'
 
@@ -162,10 +170,6 @@ function Dates({
 }
 
 const formatCount = (value: number) => value.toLocaleString('en-US')
-const roundDays = (value: number) =>
-  (Math.round(value * 10) / 10).toLocaleString('en-US')
-const formatDays = (value: number) =>
-  `${roundDays(value)} ${roundDays(value) === '1' ? 'day' : 'days'}`
 
 function Numbers({ report: { numbers } }: { report: Report }) {
   const figures = [
@@ -176,15 +180,19 @@ function Numbers({ report: { numbers } }: { report: Report }) {
       'Average time to hire',
       numbers.daysToHire === null ? '–' : formatDays(numbers.daysToHire),
     ],
+    [
+      'Average time to first reply',
+      numbers.daysToReply === null ? '–' : formatWait(numbers.daysToReply),
+    ],
     ['Open jobs now', formatCount(numbers.openJobs)],
   ] as const
   return (
     <div className="flex flex-col gap-3.5">
-      <dl className="flex flex-wrap gap-x-6 gap-y-5">
+      <dl className="flex flex-wrap gap-x-6 gap-y-5 lg:grid lg:grid-cols-3">
         {figures.map(([label, value]) => (
           <div
             key={label}
-            className={`flex basis-[130px] flex-col-reverse justify-end gap-1 ${label === 'Average time to hire' ? 'grow-[1.35]' : 'grow'}`}
+            className={`flex basis-[130px] flex-col-reverse justify-end gap-1 ${label.startsWith('Average') ? 'grow-[1.35]' : 'grow'}`}
           >
             <dt className="text-[15px] text-muted-foreground">{label}</dt>
             <dd className="text-4xl leading-[1.1] font-bold tracking-[-0.03em] whitespace-nowrap">
@@ -194,7 +202,8 @@ function Numbers({ report: { numbers } }: { report: Report }) {
         ))}
       </dl>
       <p className="text-sm text-muted-foreground">
-        Hires and rejections count on the day they happened. Days are in UTC.
+        Hires, rejections and first replies count on the day they happened. Days
+        are in UTC.
       </p>
     </div>
   )
@@ -277,7 +286,7 @@ const ofThose: Record<string, string> = {
 }
 
 function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
-  const { stages, stageDays, origins, sources, numbers } = report
+  const { stages, stageDays, origins, sources, numbers, jobViews } = report
   // Stages of one job have their own names; all jobs are compared by kind.
   const stageName = (stage: string) =>
     oneJob ? stage : (kindNames[stage] ?? stage)
@@ -362,6 +371,33 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
           applications,
         }))}
       />
+      <ChartSection
+        title="Job views"
+        description="How often each job's page was opened, and how many people applied. Known bots do not count."
+        empty={jobViews.length === 0}
+        table={
+          <DataTable
+            columns={['Job', 'Views', 'Applied', 'Rate']}
+            widths={[40, 20, 24, 16]}
+            rows={jobViews.map(({ title, views, applied }) => [
+              title,
+              formatCount(views),
+              formatCount(applied),
+              applied > views ? '–' : `${percent(applied, views)}%`,
+            ])}
+          />
+        }
+      >
+        <BarList
+          rows={jobViews.map(({ title, views, applied }) => ({
+            label: title,
+            value: views,
+            text: formatCount(views),
+            // People can have opened the page before the period.
+            note: `${formatCount(applied)} applied${applied > views ? '' : `, ${percent(applied, views)}% of views`}`,
+          }))}
+        />
+      </ChartSection>
     </>
   )
 }

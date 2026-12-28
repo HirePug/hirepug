@@ -29,6 +29,7 @@ import {
   job,
   jobMember,
   jobQuestion,
+  jobViewDaily,
   member,
   note,
   organization,
@@ -44,6 +45,7 @@ import { sanitizeDescription } from '#/server/sanitize.ts'
 
 const COMPANY = { name: 'Copperleaf Studio', slug: 'copperleaf-studio' }
 const DAY = 86_400_000
+const isoDay = (date: Date) => date.toISOString().slice(0, 10)
 
 /** The same data on every run. */
 function random(seed = 42) {
@@ -442,6 +444,8 @@ export async function seedDemo(login: { email: string; password: string }) {
   }
   const db = getDb()
   const r = random()
+  // Of its own, so that the rest of the company stays as it is.
+  const visits = random(7)
   const now = Date.now()
   const daysAgo = (days: number) => new Date(now - days * DAY)
 
@@ -583,6 +587,7 @@ export async function seedDemo(login: { email: string; password: string }) {
           .returning({ id: jobQuestion.id, label: jobQuestion.label })
       : []
 
+    const appliedOn = new Map<string, number>()
     let hires = 0
     for (let n = 0; n < spec.applicants; n++) {
       const again = people.length > 20 && r.chance(0.12) && r.pick(people)
@@ -592,6 +597,8 @@ export async function seedDemo(login: { email: string; password: string }) {
       // More people apply soon after a job is published.
       const age = spec.age - (spec.age - endedAt) * r.next() ** 1.6
       const appliedAt = new Date(now - age * DAY)
+      const appliedDay = isoDay(appliedAt)
+      appliedOn.set(appliedDay, (appliedOn.get(appliedDay) ?? 0) + 1)
       const sourceName = r.pick([
         'Careers page',
         'Careers page',
@@ -899,6 +906,18 @@ export async function seedDemo(login: { email: string; password: string }) {
         )
       }
     }
+
+    if (!published) continue
+    const views: (typeof jobViewDaily.$inferInsert)[] = []
+    const lastDay = isoDay(daysAgo(endedAt))
+    for (let at = publishedAt.getTime(); ; at += DAY) {
+      const day = isoDay(new Date(at))
+      if (day > lastDay) break
+      const applicants = appliedOn.get(day) ?? 0
+      const count = visits.int(2, 9) + applicants * visits.int(6, 16)
+      views.push({ organizationId: orgId, jobId, day, count })
+    }
+    await db.insert(jobViewDaily).values(views)
   }
   return { orgId, created: owner.created }
 }

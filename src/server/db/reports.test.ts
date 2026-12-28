@@ -15,6 +15,8 @@ import {
   application,
   applicationAnswer,
   candidate,
+  emailMessage,
+  jobViewDaily,
   organization,
   source,
   user,
@@ -113,6 +115,8 @@ describe('with the demo data', () => {
           hires: expected.hires,
           daysToHire: expect.closeTo(expected.daysToHire, 3),
           rejections: expected.rejections,
+          // Nobody was emailed.
+          daysToReply: null,
         })
 
         const starts = report.overTime.map((row) => row.day)
@@ -429,8 +433,166 @@ describe('with known dates', () => {
     ])
   })
 
+  type Email = typeof emailMessage.$inferInsert
+  /** An application with its emails, each at a time in UTC. */
+  async function addWithEmails(
+    job: string,
+    appliedAt: string,
+    emails: [string, Partial<Email>?][],
+    origin: 'applied' | 'sourced' = 'applied',
+  ) {
+    const id = await add('Someone', [[1, 'applied']], 'active')
+    const at = (time: string) => new Date(`2027-${time}Z`)
+    await getDb()
+      .update(application)
+      .set({ jobId: job, origin, appliedAt: at(appliedAt) })
+      .where(eq(application.id, id))
+    for (const [time, changes] of emails) {
+      await getDb()
+        .insert(emailMessage)
+        .values({
+          organizationId: orgId,
+          applicationId: id,
+          sentBy: userId,
+          toCandidate: true,
+          to: 'someone@x.com',
+          subject: 'Hi',
+          body: 'x',
+          status: 'sent',
+          createdAt: at(time),
+          ...changes,
+        })
+    }
+  }
+
+  it('works out the time to the first reply as separately written SQL does', async () => {
+    const other = await jobs.createJob(asOwner(orgId, userId), {
+      ...newJob,
+      title: 'Baker',
+    })
+    // After 6 hours. What came before was no reply, and what came later was not
+    // the first.
+    await addWithEmails(jobId, '01-10T06:00', [
+      ['01-10T06:00', { sentBy: null }],
+      ['01-10T07:00', { status: 'failed' }],
+      ['01-10T07:10', { status: 'queued' }],
+      [
+        '01-10T07:20',
+        { status: 'scheduled', scheduledFor: new Date('2027-01-10T08:00Z') },
+      ],
+      ['01-10T07:30', { status: 'canceled' }],
+      ['01-10T07:40', { status: 'not_sent' }],
+      ['01-10T07:50', { status: 'replaced' }],
+      ['01-10T08:00', { direction: 'in', sentBy: null, toCandidate: false }],
+      ['01-10T09:00', { toCandidate: false }],
+      ['01-10T12:00'],
+      ['01-20T12:00'],
+    ])
+    // After 2 days, by an email that was scheduled for an earlier time.
+    await addWithEmails(other, '01-12T00:00', [
+      ['01-14T00:00', { scheduledFor: new Date('2027-01-13T00:00Z') }],
+    ])
+    // Applied before January, answered in it after 3 days.
+    await addWithEmails(jobId, '01-01T00:00', [['01-04T00:00']])
+    await getDb()
+      .update(application)
+      .set({ appliedAt: new Date('2026-12-30T00:00Z') })
+      .where(eq(application.appliedAt, new Date('2027-01-01T00:00Z')))
+    // Not in January: answered after it, before it, or never.
+    await addWithEmails(jobId, '01-30T00:00', [['02-01T00:00']])
+    await addWithEmails(jobId, '01-02T00:00', [
+      ['01-03T00:00', { createdAt: new Date('2026-12-31T23:59Z') }],
+      ['01-05T00:00'],
+    ])
+    await addWithEmails(jobId, '01-15T00:00', [])
+    // Added by the team.
+    await addWithEmails(jobId, '01-15T00:00', [['01-25T00:00']], 'sourced')
+
+    const custom = reportRange(
+      { period: 'custom', from: '2027-01-10', to: '2027-01-14' },
+      new Date('2027-02-01'),
+    )
+    const byHand: [
+      typeof january | typeof custom,
+      string | undefined,
+      number,
+    ][] = [
+      // 0.25, 2 and 5 days.
+      [january, undefined, 7.25 / 3],
+      [january, jobId, 5.25 / 2],
+      [january, other, 2],
+      [custom, undefined, 2.25 / 2],
+      [custom, jobId, 0.25],
+    ]
+    for (const [range, job, days] of byHand) {
+      const { numbers } = await getReport(asOwner(orgId), range, job)
+      expect(numbers.daysToReply).toBeCloseTo(days, 6)
+      const { rows } = await getDb().execute(sql`
+        select avg(extract(epoch from sent - applied_at))::float8 / 86400 as days
+        from (
+          select distinct on (m.application_id) m.created_at as sent, p.applied_at
+          from email_message m, application p
+          where p.id = m.application_id and p.organization_id = ${orgId}
+            and p.job_id = coalesce(${job ?? null}::uuid, p.job_id)
+            and p.origin <> 'sourced' and m.status = 'sent' and m.to_candidate
+            and m.sent_by = ${userId}
+          order by m.application_id, m.created_at
+        ) firsts
+        where to_char(sent at time zone 'UTC', 'YYYY-MM-DD')
+          between ${range.from} and ${range.to}`)
+      expect(rows).toEqual([{ days: expect.closeTo(days, 6) }])
+    }
+  })
+
+  it('counts the views of each job, and who applied themselves', async () => {
+    const [baker, waiter, quiet] = await Promise.all(
+      ['Baker', 'Waiter', 'Quiet'].map((title) =>
+        jobs.createJob(asOwner(orgId, userId), { ...newJob, title }),
+      ),
+    )
+    const views: [string, string, number][] = [
+      [jobId, '2026-12-31', 100],
+      [jobId, '2027-01-01', 20],
+      [jobId, '2027-01-31', 20],
+      [jobId, '2027-02-01', 100],
+      [baker!, '2027-01-10', 1240],
+      [waiter!, '2027-01-10', 2],
+      [quiet!, '2027-02-10', 5],
+    ]
+    await getDb()
+      .insert(jobViewDaily)
+      .values(
+        views.map(([job, day, count]) => ({
+          organizationId: orgId,
+          jobId: job,
+          day,
+          count,
+        })),
+      )
+    await addWithEmails(jobId, '01-01T00:00', [])
+    await addWithEmails(jobId, '01-31T23:59', [])
+    await addWithEmails(jobId, '02-01T00:00', [])
+    await addWithEmails(jobId, '01-15T00:00', [], 'sourced')
+    for (const day of ['11', '12', '13'])
+      await addWithEmails(waiter!, `01-${day}T00:00`, [])
+
+    const all = await getReport(asOwner(orgId), january)
+    const cook = { title: 'Cook', views: 40, applied: 2 }
+    expect(all.jobViews).toEqual([
+      { title: 'Baker', views: 1240, applied: 0 },
+      cook,
+      { title: 'Waiter', views: 2, applied: 3 },
+    ])
+    expect((await getReport(asOwner(orgId), january, jobId)).jobViews).toEqual([
+      cook,
+    ])
+  })
+
   it('shows nothing of another organization', async () => {
-    await add('New', [[4, 'applied']], 'active')
+    await addWithEmails(jobId, '01-04T00:00', [['01-05T00:00']])
+    await getDb()
+      .insert(jobViewDaily)
+      .values({ organizationId: orgId, jobId, day: '2027-01-04', count: 3 })
     const [other] = await getDb()
       .insert(organization)
       .values({ name: 'B', slug: 'b' })
@@ -438,6 +600,8 @@ describe('with known dates', () => {
     for (const job of [undefined, jobId]) {
       const report = await getReport(asOwner(other!.id), january, job)
       expect(report.numbers.applications).toBe(0)
+      expect(report.numbers.daysToReply).toBeNull()
+      expect(report.jobViews).toEqual([])
       expect(report.sources).toEqual([])
       expect(report.origins).toEqual({ applied: 0, sourced: 0 })
       expect(report.stageDays).toEqual([])

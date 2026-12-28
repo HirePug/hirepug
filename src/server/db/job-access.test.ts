@@ -54,6 +54,7 @@ import {
   interviewInterviewer,
   job,
   jobMember,
+  jobViewDaily,
   jobQuestion,
   member,
   note,
@@ -838,7 +839,15 @@ describe('a member who is not on a job', () => {
       jobsWaiting: 1,
       mostWaiting: { title: 'A', count: 1 },
     })
+    const today = new Date().toISOString().slice(0, 10)
+    await getDb()
+      .insert(jobViewDaily)
+      .values([
+        { organizationId: orgId, jobId: jobA, day: today, count: 4 },
+        { organizationId: orgId, jobId: jobB, day: today, count: 9 },
+      ])
     const own = await getReport(cem, range)
+    expect(own.jobViews).toEqual([{ title: 'A', views: 4, applied: 1 }])
     expect(own.numbers).toMatchObject({ openJobs: 1, applications: 1 })
     expect(own.stages[0]).toMatchObject({ reached: 1 })
     expect(own).toMatchObject({
@@ -857,9 +866,9 @@ describe('a member who is not on a job', () => {
         waiting: 2,
         departments: ['Secret'],
       })
-      expect((await getReport(viewer, range)).numbers).toMatchObject({
-        openJobs: 2,
-        applications: 2,
+      expect(await getReport(viewer, range)).toMatchObject({
+        numbers: { openJobs: 2, applications: 2 },
+        jobViews: [{ title: 'B' }, { title: 'A' }],
       })
     }
   })

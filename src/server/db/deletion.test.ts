@@ -39,6 +39,7 @@ import {
   emailCount,
   file,
   invitation,
+  jobViewDaily,
   member,
   organization,
   replacedSubscription,
@@ -534,6 +535,9 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
         count: 1,
       })),
     )
+  await getDb()
+    .insert(jobViewDaily)
+    .values({ organizationId: orgA, jobId, day: '2026-01-02', count: 1 })
 
   await expect(deletion.deleteOrganization(orgA, 'Other')).rejects.toThrow(
     'not the name',
@@ -577,6 +581,7 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
   )
   expect(invitations).toEqual([{ subject: `Join ${orgB}` }])
   expect(await getDb().$count(organization)).toBe(1)
+  expect(await getDb().$count(jobViewDaily)).toBe(0)
   await expect
     .poll(() => getStorageDriver().get(key), { timeout: 10_000 })
     .toBeNull()

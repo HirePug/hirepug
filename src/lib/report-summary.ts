@@ -19,6 +19,19 @@ export function dayRange(from: string, to: string) {
 export const percent = (part: number, whole: number) =>
   whole ? Math.round((part / whole) * 100) : 0
 
+export const roundDays = (days: number) =>
+  (Math.round(days * 10) / 10).toLocaleString('en-US')
+export const formatDays = (days: number) =>
+  `${roundDays(days)} ${roundDays(days) === '1' ? 'day' : 'days'}`
+
+/** In hours when it is less than a day, such as "5 hours". */
+export function formatWait(days: number) {
+  const hours = Math.round(days * 24)
+  if (hours < 1) return '< 1 hour'
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+  return formatDays(days)
+}
+
 const fromSystem: Record<SystemSource, string> = {
   careers_page: 'came from your careers page',
   embed: 'came from the widget on your website',
