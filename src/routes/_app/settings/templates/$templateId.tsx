@@ -123,6 +123,8 @@ function TemplateEditor() {
 
   async function save() {
     setPending(true)
+    // Or why the last save failed stands there until the answer to this one.
+    setStatus(undefined)
     const name = draft.name.trim()
     try {
       await saveTemplate({
