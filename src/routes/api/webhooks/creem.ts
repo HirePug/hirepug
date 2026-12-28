@@ -6,7 +6,8 @@ export const Route = createFileRoute('/api/webhooks/creem')({
   server: {
     handlers: {
       // The signature covers the exact bytes, so the body is read as text.
-      POST: ({ request }) => receiveWebhook(request, handleBillingWebhook),
+      POST: ({ request }) =>
+        receiveWebhook('/api/webhooks/creem', request, handleBillingWebhook),
     },
   },
 })

@@ -6,7 +6,8 @@ export const Route = createFileRoute('/api/webhooks/resend')({
   server: {
     handlers: {
       // The signature covers the exact bytes, so the body is read as text.
-      POST: ({ request }) => receiveWebhook(request, handleInboundWebhook),
+      POST: ({ request }) =>
+        receiveWebhook('/api/webhooks/resend', request, handleInboundWebhook),
     },
   },
 })

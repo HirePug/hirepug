@@ -186,13 +186,16 @@ test('uploads that are too large are refused, even without a stated size', async
 })
 
 for (const name of ['creem', 'resend']) {
-  test(`the ${name} webhook refuses more than 1 MB`, async ({ baseURL }) => {
+  test(`the ${name} webhook refuses more than 1 MB, and no stated size`, async ({
+    baseURL,
+  }) => {
     const url = `${baseURL}/api/webhooks/${name}`
-    for (const stated of [true, false]) {
-      expect(await upload(url, MEGABYTE + 1, stated)).toBe(413)
-      expect(await upload(url, 12 * MEGABYTE, stated)).toBe(413)
-      // Within the limit it is answered as before: this server has neither.
-      expect(await upload(url, MEGABYTE, stated)).toBe(404)
+    for (const bytes of [2, MEGABYTE, 12 * MEGABYTE]) {
+      expect(await upload(url, bytes), `${bytes} bytes`).toBe(411)
     }
+    expect(await upload(url, MEGABYTE + 1, true)).toBe(413)
+    expect(await upload(url, 12 * MEGABYTE, true)).toBe(413)
+    // Within the limit it is answered as before: this server has neither.
+    expect(await upload(url, MEGABYTE, true)).toBe(404)
   })
 }

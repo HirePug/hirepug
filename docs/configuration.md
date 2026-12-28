@@ -105,7 +105,7 @@ With `INBOUND_DOMAIN` set, every email to a candidate has a reply address of its
 
 1. Choose a subdomain that is only for this, such as `reply.example.com`. Never use a domain that already receives email: its mail would go to Resend instead.
 2. Add the subdomain in Resend, turn on receiving, and copy the `MX` record that Resend shows to your DNS.
-3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the events `email.received`, `email.bounced`, `email.suppressed` and `email.failed`. Resend must be able to reach that address.
+3. In Resend, create a webhook to `{APP_URL}/api/webhooks/resend` with the events `email.received`, `email.bounced`, `email.suppressed` and `email.failed`. Resend must be able to reach that address. Any proxy in between must pass on the `Content-Length` header: without it, the event is refused and the log says `refused an event without a stated size`, with this address.
 4. Set `INBOUND_DOMAIN` to the subdomain, `RESEND_WEBHOOK_SECRET` to the webhook's signing secret, and `RESEND_API_KEY` to a key with full access. A key that may only send cannot read received emails.
 
 Received emails count toward Resend's quota like sent ones. Resend's free plan has 100 a day and 3,000 a month for both together.
@@ -133,7 +133,7 @@ With billing on, a company can send a limited number of emails to candidates per
 - What does not count: the "application received" email, "Email me this link", tests of a template, and emails to the team or about an account.
 - Above the limit, HirePug refuses the email and saves nothing. Only the cancellation of an interview is always sent.
 
-In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
+In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before. Any proxy in between must pass on the `Content-Length` header: without it, the event is refused and the log says `refused an event without a stated size`, with this address.
 
 An organization has one plan: of the subscriptions it paid for, the one that was created last in Creem. If it pays in two open checkouts, or chooses a new plan while the old one is paused, HirePug cancels every older subscription right away, once the new one is paid for. There is no automatic refund. If the older plan was still running, owners see on the Billing page that it was canceled, or that HirePug is still trying. If Creem does not confirm a cancellation, HirePug logs `could not cancel` with the subscription's ID and answers with an HTTP error, so that Creem sends the event again. Every later event about either plan is another try. If all of them fail, the older plan keeps renewing: cancel the logged subscription in Creem yourself.
 
