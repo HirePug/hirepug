@@ -476,6 +476,8 @@ test('a template that is being saved cannot be changed, and moves nobody', async
 
   const edit = () => page.getByRole('link', { name: 'Edit Hello' }).click()
   const toList = () => page.getByRole('link', { name: /templates/i }).click()
+  // Leaves during a save. Before one, it says that there is something to lose.
+  const allTemplates = () => button(page, 'All templates').click()
   await edit()
   await subject.fill('Two')
   const parts = [
@@ -499,11 +501,16 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   await expect(save).toBeFocused()
   await expect(toast(page, `Hello was not saved. ${wrong}`)).toHaveCount(0)
 
+  await allTemplates()
+  await expect(
+    page.getByText('Save your changes or discard them first.'),
+  ).toBeVisible()
+
   // Opened again before the answer.
   release = await holdSave(page)
   await save.click()
   await expect(save).toBeDisabled()
-  await toList()
+  await allTemplates()
   await expect(list).toBeVisible()
   await edit()
   await expect(subject).toHaveValue('One')
@@ -528,7 +535,7 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   release = await holdSave(page)
   await save.click()
   await expect(save).toBeDisabled()
-  await toList()
+  await allTemplates()
   await expect(list).toBeVisible()
   release(false)
   await expect(toast(page, `Hello was not saved. ${wrong}`)).toBeVisible()

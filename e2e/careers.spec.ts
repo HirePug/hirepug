@@ -489,12 +489,12 @@ for (const [host, baseURL, server, company, path] of [
       sending.fail()
       await expect(failed).toBeInViewport({ ratio: 1 })
       await expect(next).toBeFocused()
-      // Nobody was asked this time, so nothing moves.
+      // Nobody was asked this time. The button gets the focus back, and shows
+      // itself and the error to someone who has scrolled away.
       sending = await press()
       await allJobs.scrollIntoViewIfNeeded()
       sending.fail()
-      await expect(failed).toBeVisible()
-      await expect(failed).not.toBeInViewport()
+      await expect(failed).toBeInViewport({ ratio: 1 })
 
       // It succeeds while the question is open.
       sending = await press()

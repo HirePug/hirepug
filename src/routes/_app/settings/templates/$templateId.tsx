@@ -171,7 +171,8 @@ function TemplateEditor() {
           variant="link"
           className="self-start font-semibold"
           onClick={() =>
-            dirty
+            // A save goes on without this page, and says how it ended.
+            dirty && !pending
               ? setStatus({
                   text: 'Save your changes or discard them first.',
                   loud: true,
