@@ -33,7 +33,7 @@ import type { z } from 'zod'
 import { canManage } from '#/lib/schemas.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { emailCandidates } from '#/server/db/emails.ts'
+import { cancelScheduledEmails, emailCandidates } from '#/server/db/emails.ts'
 import {
   canEditDetails,
   checkApplication,
@@ -615,15 +615,22 @@ const emailColumns = {
 }
 
 /** The emails to and from candidates that the viewer can read, the newest
- * first. */
+ * first. Before them those that are scheduled. */
 const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
   getDb()
     .select({
       ...emailColumns,
       applicationId: application.id,
       sender: user.name,
-      /** Whose name it carries, if not the sender's own. */
-      sendAs: namedSender.name,
+      /** Whose name it carries, if not the sender's own. A scheduled one still
+       * knows of an account that was deleted. */
+      sendAs: sql<
+        string | null
+      >`coalesce(${namedSender.name}, case when ${emailMessage.draft}->>'from' <> ${emailMessage.sentBy}::text then 'Deleted user' end)`,
+      scheduledFor: emailMessage.scheduledFor,
+      /** Only while it is scheduled. */
+      draft: emailMessage.draft,
+      unsentReason: emailMessage.unsentReason,
     })
     .from(emailMessage)
     .innerJoin(application, eq(application.id, emailMessage.applicationId))
@@ -640,7 +647,14 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
         condition,
       ),
     )
-    .orderBy(desc(emailMessage.createdAt))
+    .orderBy(
+      // Those that wait come after all others, the one that goes last at the end.
+      sql`case ${emailMessage.status} when 'scheduled' then ${emailMessage.scheduledFor} end desc nulls last`,
+      desc(emailMessage.createdAt),
+      // Several can be canceled at once.
+      desc(emailMessage.scheduledFor),
+      desc(emailMessage.id),
+    )
 
 /** The emails of all applications of a candidate, as far as the viewer can read
  * them. */
@@ -1010,7 +1024,7 @@ export function changeApplications(
       } as const
     )[change.action]
     const update = (
-      changed: Locked,
+      targets: Locked,
       values: Partial<typeof application.$inferInsert>,
     ) =>
       tx
@@ -1019,7 +1033,7 @@ export function changeApplications(
         .where(
           inArray(
             application.id,
-            changed.map((row) => row.id),
+            targets.map((row) => row.id),
           ),
         )
     await update(rows, {
@@ -1040,9 +1054,13 @@ export function changeApplications(
         data: reason ? { reason } : {},
       })),
     )
+    const changed = rows.map((row) => row.id)
+    if (status !== 'active') {
+      // First, because it gives back their places in the daily limit.
+      await cancelScheduledEmails(tx, viewer.orgId, changed, status)
+    }
     if (change.action === 'reject' && change.email) {
-      const rejected = rows.map((row) => row.id)
-      await emailCandidates(tx, viewer.orgId, rejected, change.email, {
+      await emailCandidates(tx, viewer.orgId, changed, change.email, {
         senderId: actorId,
         signed: true,
       })

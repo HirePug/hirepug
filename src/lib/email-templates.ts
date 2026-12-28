@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  fromZonedTime,
+  interviewSchema,
+  toZonedTime,
+} from '#/lib/interviews.ts'
 
 // Email templates and their placeholders, shared by the browser and the server.
 
@@ -191,6 +196,70 @@ export const emailSchema = z.object({
   subject: subject.min(1, 'Enter a subject.'),
   body: body.min(1, 'Write a message.'),
 })
+
+/** Of an email that waits for its time, or never went. The candidate knows
+ * nothing of it. */
+export const unsentStatuses = ['scheduled', 'canceled', 'not_sent'] as const
+
+export const isUnsent = (status: string) =>
+  unsentStatuses.some((unsent) => unsent === status)
+
+/** Why HirePug did not send a scheduled email. Empty when someone canceled it. */
+export const unsentReasons = [
+  'rejected',
+  'withdrawn',
+  /** Who scheduled it can't write to the candidate any more. */
+  'sender',
+  /** The same for the person whose name it carries. */
+  'send_as',
+  'read_only',
+] as const
+
+/** A scheduled email as it was written, to edit it. */
+export type EmailDraft = {
+  subject: string
+  body: string
+  /** The id of the person whose name it carries. */
+  from?: string
+}
+
+const inThePast = 'Choose a time in the future.'
+const tooFar = 'Choose a date at most a year from now.'
+export const isSendAtProblem = (message: string) =>
+  [inThePast, tooFar].includes(message)
+
+/** What is wrong with the time of a scheduled email, if anything. */
+export function sendAtProblem(at: Date) {
+  const now = new Date()
+  // Also for an invalid date.
+  if (!(at > now)) return inThePast
+  now.setFullYear(now.getFullYear() + 1)
+  if (at > now) return tooFar
+}
+
+/** The field that says so. */
+export const sendAtField = (at: Date, timeZone: string) =>
+  toZonedTime(at, timeZone).date === toZonedTime(new Date(), timeZone).date
+    ? 'time'
+    : 'date'
+
+/** The form of a scheduled email, with a date and a time in this zone. With
+ * `serverChecks`, only the server says whether that time can be. */
+export const scheduledEmailSchema = (timeZone: string, serverChecks = false) =>
+  emailSchema
+    .extend(interviewSchema.pick({ date: true, time: true }).shape)
+    .transform(({ date, time, ...email }, ctx) => {
+      const sendAt = fromZonedTime(date, time, timeZone)
+      const message = !serverChecks && sendAtProblem(sendAt)
+      if (message) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [sendAtField(sendAt, timeZone)],
+          message,
+        })
+      }
+      return { ...email, sendAt }
+    })
 
 const name = z
   .string()

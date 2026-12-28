@@ -21,7 +21,13 @@ import {
 import type { ActivityData, Verdict } from '#/lib/application.ts'
 import { auditTypes } from '#/lib/audit.ts'
 import type { AuditData } from '#/lib/audit.ts'
-import { notificationSettings, templateKinds } from '#/lib/email-templates.ts'
+import {
+  notificationSettings,
+  templateKinds,
+  unsentReasons,
+  unsentStatuses,
+} from '#/lib/email-templates.ts'
+import type { EmailDraft } from '#/lib/email-templates.ts'
 import { interviewStatuses } from '#/lib/interviews.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
@@ -722,7 +728,14 @@ export const emailMessage = pgTable(
     fromName: text(),
     /** When someone on the team first saw it. Empty while it is unread. */
     readAt: timestamp({ withTimezone: true }),
-    status: text({ enum: ['queued', 'sent', 'failed', 'replaced'] })
+    /** When it goes or was to go, for emails that someone scheduled. */
+    scheduledFor: timestamp({ withTimezone: true }),
+    // Only while it is scheduled. The subject and the body are filled in.
+    draft: jsonb().$type<EmailDraft>(),
+    unsentReason: text({ enum: unsentReasons }),
+    status: text({
+      enum: ['queued', 'sent', 'failed', 'replaced', ...unsentStatuses],
+    })
       .notNull()
       .default('queued'),
     error: text(),

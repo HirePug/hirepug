@@ -24,6 +24,11 @@ import {
   deleteOrganization,
   discardEmail,
 } from '#/server/db/deletion.ts'
+import {
+  sendCandidateEmail,
+  sendDueEmail,
+  sendScheduledNow,
+} from '#/server/db/emails.ts'
 import { attachEmail } from '#/server/db/inbound.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
@@ -552,6 +557,58 @@ it.each(['<answer-1@mail.example>', ''])(
   },
 )
 
+it('an answer to an email that was scheduled goes to its application', async () => {
+  const viewer = asOwner(orgA, ada)
+  await sendCandidateEmail(
+    viewer,
+    ann,
+    { subject: 'x', body: 'x' },
+    ada,
+    new Date(Date.now() + 86_400_000),
+  )
+  const [waiting] = (await applications.findApplication(viewer, ann))!.emails
+  await sendScheduledNow(viewer, ann, waiting!.id)
+  const [sent] = (
+    await getDb().execute<{ id: string }>(
+      sql`select data->>'messageId' as id from pgboss.job where name = 'email'`,
+    )
+  ).rows
+  await receive({ headers: { 'in-reply-to': sent!.id } })
+  expect(await received()).toMatchObject([{ applicationId: ann }])
+})
+
+it('an answer does not stop an email that waits, which stays below it', async () => {
+  const viewer = asOwner(orgA, ada)
+  await sendCandidateEmail(
+    viewer,
+    ann,
+    { subject: 'Later', body: 'x' },
+    ada,
+    new Date(Date.now() + 86_400_000),
+  )
+  await receive({
+    recipients: [replyTo('a')],
+    subject: 'Answer',
+    receivedAt: new Date(),
+  })
+  // The newest first.
+  const listed = async () =>
+    (await applications.findApplication(viewer, ann))!.emails
+  const [waiting, ...before] = await listed()
+  expect(waiting).toMatchObject({ subject: 'Later', status: 'scheduled' })
+  expect(before[0]!.subject).toBe('Answer')
+  await getDb()
+    .update(emailMessage)
+    .set({ scheduledFor: sql`now()` })
+    .where(eq(emailMessage.id, waiting!.id))
+  await sendDueEmail(waiting!.id)
+  expect(await listed()).toMatchObject([
+    { subject: 'Later', status: 'queued' },
+    { subject: 'Answer' },
+    { subject: 'Hello' },
+  ])
+})
+
 describe('the team hears of an answer', () => {
   /** Who got an email about it, in the order of the alphabet. */
   const notified = async () =>
@@ -666,6 +723,24 @@ describe('the team hears of an answer', () => {
     await getDb().delete(emailMessage).where(eq(emailMessage.direction, 'in'))
     await answer()
     expect(await notified()).toEqual(['ada@x.com', 'cem@x.com'])
+  })
+
+  it('not of an email that was scheduled or canceled', async () => {
+    await wrote(await colleague('Bea'), '<bea@x.com>')
+    const cem = await colleague('Cem')
+    for (const status of ['scheduled', 'canceled', 'not_sent'] as const)
+      await getDb().insert(emailMessage).values({
+        organizationId: orgA,
+        applicationId: ann,
+        toCandidate: true,
+        sentBy: cem,
+        to: 'ann@example.com',
+        subject: 'Later',
+        body: 'Later',
+        status,
+      })
+    await answer()
+    expect(await notified()).toEqual(['ada@x.com', 'bea@x.com'])
   })
 
   it('once, when the lead wrote it', async () => {

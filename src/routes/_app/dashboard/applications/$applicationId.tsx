@@ -41,7 +41,11 @@ import {
   CandidateStepper,
   useUnsavedQuestion,
 } from '#/components/candidate-stepper.tsx'
-import { Conversation, EmailStatus } from '#/components/conversation.tsx'
+import {
+  Conversation,
+  EmailStatus,
+  timeOf,
+} from '#/components/conversation.tsx'
 import { EmailComposer, goToComposer } from '#/components/email-composer.tsx'
 import { Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
@@ -57,6 +61,10 @@ import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { Reviews } from '#/components/reviews.tsx'
+import {
+  EditEmailDialog,
+  ScheduledButtons,
+} from '#/components/scheduled-email.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import {
   LocalTime,
@@ -80,6 +88,7 @@ import {
   SelectValue,
 } from '#/components/ui/select.tsx'
 import { arrival, resumeTypes } from '#/lib/application.ts'
+import { isUnsent } from '#/lib/email-templates.ts'
 import {
   applicationQuery,
   changeApplication,
@@ -700,9 +709,18 @@ function Timeline({
   }, [tab, application])
   // A new key starts the next email.
   const [sent, setSent] = useState(0)
-  const entries = [...timeline, ...emails].sort(
-    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-  )
+  // Kept here, or it would go away with what was typed when the email goes.
+  const [editing, setEditing] = useState<{
+    email: Email
+    button: HTMLElement
+  }>()
+  const isScheduled = (email: Email) => email.status === 'scheduled'
+  const entries = [
+    ...emails.filter(isScheduled),
+    ...[...timeline, ...emails.filter((email) => !isScheduled(email))].sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    ),
+  ]
   return (
     // The link in emails about an answer goes here.
     <Section id="timeline" title="Timeline">
@@ -755,7 +773,22 @@ function Timeline({
           className="grid grid-cols-1 gap-5 data-[state=inactive]:hidden"
         >
           {emails.length > 0 ? (
-            <Conversation emails={emails} candidateEmail={candidate.email} />
+            <Conversation
+              emails={emails}
+              candidateEmail={candidate.email}
+              scheduledButtons={(emailId) =>
+                canWork && (
+                  <ScheduledButtons
+                    applicationId={application.id}
+                    emailId={emailId}
+                    onEdit={(button) => {
+                      const email = emails.find(({ id }) => id === emailId)
+                      if (email) setEditing({ email, button })
+                    }}
+                  />
+                )
+              }
+            />
           ) : (
             <p className="text-muted-foreground">
               {!canWork
@@ -776,6 +809,14 @@ function Timeline({
           )}
         </Tabs.Content>
       </Tabs.Root>
+      {canWork && editing && (
+        <EditEmailDialog
+          application={application}
+          email={editing.email}
+          returnFocus={editing.button}
+          onClose={() => setEditing(undefined)}
+        />
+      )}
     </Section>
   )
 }
@@ -828,7 +869,9 @@ function Entries({
                 <p className="wrap-anywhere">{describe(entry, candidate)}</p>
               )}
               <p className="text-sm text-muted-foreground">
-                <LocalTime at={entry.createdAt} />
+                <LocalTime
+                  at={'subject' in entry ? timeOf(entry) : entry.createdAt}
+                />
               </p>
             </div>
           </li>
@@ -853,14 +896,15 @@ function Correspondent({ email: { fromName, fromAddress } }: { email: Email }) {
 }
 
 function EmailEntry({ email }: { email: Email }) {
+  const what = isUnsent(email.status) ? 'scheduled' : 'sent'
   return (
     <p className="wrap-anywhere">
       {email.direction === 'in' ? (
         <Correspondent email={email} />
       ) : email.sendAs ? (
-        `${personName(email.sender)} sent an email as ${email.sendAs}`
+        `${personName(email.sender)} ${what} an email as ${email.sendAs}`
       ) : email.sender ? (
-        `${email.sender} sent an email`
+        `${email.sender} ${what} an email`
       ) : (
         'Automatic email'
       )}

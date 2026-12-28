@@ -1,8 +1,18 @@
-import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  ne,
+  notInArray,
+  sql,
+} from 'drizzle-orm'
 import type { Column, SQL } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { noLongerListed } from '#/lib/application.ts'
+import { unsentStatuses } from '#/lib/email-templates.ts'
 import { isToReview } from '#/server/db/applications.ts'
 import { applicationUrl, emailTeam } from '#/server/db/emails.ts'
 import { listAnswerRecipients } from '#/server/db/job-access.ts'
@@ -174,7 +184,13 @@ async function findWriters(
     : await tx
         .select(people)
         .from(emailMessage)
-        .where(and(isAboutThis, isNotNull(emailMessage.sentBy)))
+        .where(
+          and(
+            isAboutThis,
+            isNotNull(emailMessage.sentBy),
+            notInArray(emailMessage.status, [...unsentStatuses]),
+          ),
+        )
         .orderBy(desc(emailMessage.createdAt))
         .limit(1)
   return [last?.sentBy, last?.sendAs].flatMap((id) => id ?? [])

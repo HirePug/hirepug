@@ -232,6 +232,19 @@ describe('deleteCandidate', () => {
         subject: 'Hi [first name]',
         body: 'Hi',
       })
+      for (const text of ['Later', 'Never'])
+        await emails.sendCandidateEmail(
+          asOwner(orgA, ada),
+          id,
+          { subject: text, body: 'Hi [first name]' },
+          ada,
+          new Date(Date.now() + 86_400_000),
+        )
+      const never = (await applications.findApplication(
+        asOwner(orgA, ada),
+        id,
+      ))!.emails.find(({ subject }) => subject === 'Never')!
+      await emails.cancelScheduledEmail(asOwner(orgA, ada), id, never.id)
     }
     const kiwi = await receive(grace.id, 'kiwi')
     const plum = await receive(linus.id, 'plum')
@@ -270,11 +283,18 @@ describe('deleteCandidate', () => {
     )
     expect(Buffer.from(exported!).includes(replyToken!)).toBe(false)
 
+    const [later] = (await applications.findApplication(
+      asOwner(orgA, ada),
+      grace.id,
+    ))!.emails
+    // The email, and its job in the queue, which is in two tables.
+    expect(await rowsWith(later!.id)).toHaveLength(3)
     await expect(
       deletion.deleteCandidate(orgB, spy, grace.candidateId),
     ).rejects.toThrow('does not exist')
     await deletion.deleteCandidate(orgA, ada, grace.candidateId)
 
+    expect(await rowsWith(later!.id)).toEqual([])
     expect(await rowsWith('grace')).toEqual([])
     expect(await rowsWith(grace.candidateId)).toEqual([])
     expect(await rowsWith(grace.id)).toEqual([])
@@ -531,9 +551,22 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
     confirmationTemplateId: own.id,
   })
 
+  const { id: waiting } = await apply('Waiting')
+  await emails.sendCandidateEmail(
+    asOwner(orgA, ada),
+    waiting,
+    { subject: 'Later', body: 'x' },
+    ada,
+    new Date(Date.now() + 86_400_000),
+  )
+  const [later] = (await applications.findApplication(asOwner(orgA), waiting))!
+    .emails
+  expect(await rowsWith(later!.id)).toHaveLength(3)
+
   expect(await getDb().$count(organization)).toBe(2)
   await deletion.deleteOrganization(orgA, ' acme ')
 
+  expect(await rowsWith(later!.id)).toEqual([])
   const left = await rowsWith(orgA)
   // Only the job that deletes the files.
   expect(left.filter((row) => !row.includes('delete-files'))).toEqual([])
@@ -968,6 +1001,20 @@ it('exportCandidate has the data and the resume, and only for the team', async (
     { subject: 'Hi', body: 'Dear Grace' },
     mate!.id,
   )
+  const at = new Date(Date.now() + 86_400_000)
+  for (const subject of ['Later', 'Never'])
+    await emails.sendCandidateEmail(
+      asOwner(orgA, ada),
+      id,
+      { subject, body: 'Dear [first name]' },
+      ada,
+      at,
+    )
+  const never = (await applications.findApplication(
+    asOwner(orgA, ada),
+    id,
+  ))!.emails.find(({ subject }) => subject === 'Never')
+  await emails.cancelScheduledEmail(asOwner(orgA, ada), id, never!.id)
   await receive(id, 'kiwi')
   await getStorageDriver().delete(await receive(id, 'lost'))
   await receiveNew('grace@example.com', 'fig')
@@ -1009,7 +1056,22 @@ it('exportCandidate has the data and the resume, and only for the team', async (
       'utf8',
     ),
   ).toBe('%PDF fig')
-  const [first, ...answers] = data.applications[0].emails
+  const [scheduled, canceled, first, ...answers] = data.applications[0].emails
+  expect([scheduled, canceled]).toMatchObject([
+    {
+      subject: 'Later',
+      body: 'Dear Grace',
+      status: 'scheduled',
+      scheduledFor: at.toISOString(),
+    },
+    {
+      subject: 'Never',
+      status: 'canceled',
+      scheduledFor: at.toISOString(),
+    },
+  ])
+  expect(scheduled).not.toHaveProperty('draft')
+  expect(first).not.toHaveProperty('scheduledFor')
   const [kiwi, lost] = ['About kiwi', 'About lost'].map((subject) =>
     answers.find((email: { subject: string }) => email.subject === subject),
   )

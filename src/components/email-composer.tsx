@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHydrated } from '@tanstack/react-router'
+import { Clock } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
-import { useRefusalToast } from '#/components/actions.tsx'
+import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
+import { keepInPlace } from '#/components/conversation.tsx'
 import {
+  Field,
   FieldShell,
   FormError,
   NativeSelectField,
@@ -16,12 +19,16 @@ import {
   PlaceholderInput,
   PlaceholderTextarea,
 } from '#/components/placeholder-picker.tsx'
+import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
+import { Button } from '#/components/ui/button.tsx'
 import { emailsLeftText, isOverLimit } from '#/lib/email-limit.ts'
 import {
   emailSchema,
   fillTemplate,
   firstName,
+  isUnsent,
   replySubject,
+  scheduledEmailSchema,
   senderRefused,
 } from '#/lib/email-templates.ts'
 import {
@@ -31,6 +38,7 @@ import {
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { templatesQuery } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { toZonedTime } from '#/lib/interviews.ts'
 
 /** Says so when this instance prints emails instead of sending them. */
 export function EmailNotSetUp() {
@@ -74,7 +82,7 @@ export function EmailFields({
         label="Message"
         name="body"
         error={errors.body}
-        hint="Type [ here or in the subject to add a detail, such as the first name. HirePug fills it in for each person when the email is sent."
+        hint="Type [ here or in the subject to add a detail, such as the first name. HirePug fills it in for each person."
       >
         {(props) => (
           <PlaceholderTextarea
@@ -94,6 +102,128 @@ export function EmailFields({
         </div>
       )}
     </>
+  )
+}
+
+/** When a scheduled email goes, in the viewer's time zone. Only once React is
+ * ready, because the server does not know that zone. */
+export function ScheduleFields({
+  at,
+  errors,
+  disabled,
+}: {
+  /** Tomorrow at 09:00 without this. */
+  at?: Date
+  errors: Record<string, string | undefined>
+  disabled: boolean
+}) {
+  const [start] = useState(() => {
+    const zoned = toZonedTime(at ?? new Date(), viewerTimeZone())
+    if (at) return zoned
+    const tomorrow = new Date(`${zoned.date}T00:00:00Z`)
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    return { date: tomorrow.toISOString().slice(0, 10), time: '09:00' }
+  })
+  return (
+    <div className="grid gap-2">
+      <div className="grid items-start gap-4 sm:grid-cols-2">
+        <Field
+          label="Date"
+          name="date"
+          type="date"
+          readOnly={disabled}
+          defaultValue={start.date}
+          error={errors.date}
+        />
+        <Field
+          label="Time"
+          name="time"
+          type="time"
+          readOnly={disabled}
+          defaultValue={start.time}
+          error={errors.time}
+        />
+      </div>
+      <TimeZoneNote />
+    </div>
+  )
+}
+
+type Sender = { id: string; name: string; signature?: string }
+
+/** Whose name an email carries: a choice from who can write to the candidates. */
+export function useSender(
+  senders: ApplicationDetails['senders'],
+  start: Sender,
+  /** Says that an email can't carry someone's name. */
+  refusalOf = ({ name }: Sender) =>
+    senderRefused.replace('This person', () => name),
+) {
+  const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
+  const [chosen, setChosen] = useState(start)
+  const listed = senders.find((person) => person.id === chosen.id)
+  return {
+    from: listed ?? chosen,
+    // Someone else took them off the job. They stay chosen until the person who
+    // writes chooses someone else.
+    gone: listed ? undefined : chosen,
+    refusal: refusalOf(chosen),
+    choose: (id: string) =>
+      setChosen(senders.find((person) => person.id === id) ?? chosen),
+    /** Waits for a save. Its error names the person if they are refused. */
+    orRefused: async (save: Promise<unknown>) => {
+      try {
+        await orRefused(save)
+      } catch (error) {
+        if (errorMessage(error) !== senderRefused) throw error
+        // First, so that the list is up to date when the form says so.
+        await queryClient.invalidateQueries({ queryKey: jobsKey })
+        throw new Error(refusalOf(chosen))
+      }
+    },
+  }
+}
+
+export function SenderField({
+  sender: { from, gone, refusal, choose },
+  senders,
+  viewerId,
+  disabled,
+  formError,
+  onChange,
+}: {
+  sender: ReturnType<typeof useSender>
+  senders: ApplicationDetails['senders']
+  viewerId: string
+  disabled: boolean
+  formError?: string
+  onChange: () => void
+}) {
+  return (
+    <NativeSelectField
+      label="From"
+      name="sendAs"
+      value={from.id}
+      disabled={disabled}
+      aria-invalid={gone && true}
+      // Not twice: the form can say it too, beside its button.
+      error={gone && formError !== refusal ? refusal : undefined}
+      onChange={(event) => {
+        choose(event.target.value)
+        onChange()
+      }}
+    >
+      {gone && <option value={gone.id}>{gone.name}</option>}
+      {senders.map((person) => (
+        <option key={person.id} value={person.id}>
+          {person.name}
+          {senders.filter(({ name }) => name === person.name).length > 1 &&
+            ` (${person.email})`}
+          {person.id === viewerId && ' (you)'}
+        </option>
+      ))}
+    </NativeSelectField>
   )
 }
 
@@ -121,55 +251,54 @@ export function EmailComposer({
   onSent: () => void
 }) {
   const queryClient = useQueryClient()
-  const orRefused = useRefusalToast()
   const { data } = useQuery(templatesQuery)
   const [templateId, setTemplateId] = useState('')
   // An email that arrives while someone writes does not change it.
-  const [subject] = useState(() => replySubject(emails[0]?.subject ?? ''))
+  const [subject] = useState(() =>
+    replySubject(emails.find(({ status }) => !isUnsent(status))?.subject ?? ''),
+  )
   const hydrated = useHydrated()
   // The viewer is the first one.
-  const [chosen, setChosen] = useState(senders[0])
-  const listed = senders.find((person) => person.id === chosen?.id)
-  // Someone else took them off the job. They stay chosen until the person who
-  // writes chooses someone else.
-  const gone = listed ? undefined : chosen
-  const from = listed ?? chosen
+  const sender = useSender(senders, senders[0] ?? { id: viewerId, name: 'You' })
+  const { from } = sender
+  const [scheduling, setScheduling] = useState(false)
   const leftText = (left: ApplicationDetails['emailsLeft'] | undefined) =>
     left ? emailsLeftText(left) : ''
   const left = leftText(emailsLeft)
   const [shownLeft, setShownLeft] = useState(left)
   // What was left when the limit refused an email.
   const [refusedAt, setRefusedAt] = useState('')
-  const refusal = (name: string) =>
-    senderRefused.replace('This person', () => name)
+  const notSaved = `The email was not ${scheduling ? 'scheduled' : 'sent'}.`
   const { form, errors, clearErrors, formError, pending } = useForm(
-    emailSchema,
-    async (text) => {
+    scheduling ? scheduledEmailSchema(viewerTimeZone()) : emailSchema,
+    async (email, _, isOpen) => {
       try {
-        await orRefused(
+        await sender.orRefused(
           sendCandidateEmail({
-            data: { applicationId: id, sendAs: chosen?.id, ...text },
+            data: { applicationId: id, sendAs: from.id, ...email },
           }),
         )
       } catch (error) {
         // The page has loaded this by now, but may not show it yet.
         const { queryKey } = applicationQuery(id)
         setRefusedAt(leftText(queryClient.getQueryData(queryKey)?.emailsLeft))
-        if (!from || errorMessage(error) !== senderRefused) throw error
-        // First, so that the list is up to date when the form says so.
-        await queryClient.invalidateQueries({ queryKey: jobsKey })
-        throw new Error(refusal(from.name))
+        // In another tab of the timeline, nobody sees the form.
+        if (isOpen() && !element.current?.checkVisibility())
+          sayNotSaved(notSaved, errorMessage(error))
+        throw error
       }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
-      toast.success('Email queued')
+      toast.success('sendAt' in email ? 'Email scheduled' : 'Email queued')
       onSent()
     },
+    (message) => sayNotSaved(notSaved, message),
   )
   const overLimit = isOverLimit(formError ?? '')
-  // The refusal is about a number that has changed since.
+  // The refusal is about a number that has changed since, unless it is about
+  // another day.
   if (left !== shownLeft) {
     setShownLeft(left)
-    if (overLimit && left !== refusedAt) clearErrors()
+    if (overLimit && !scheduling && left !== refusedAt) clearErrors()
   }
   useEffect(() => {
     // Someone can be in another field or tab by now.
@@ -215,39 +344,20 @@ export function EmailComposer({
         To {candidate.email}.{' '}
         {receivesAnswers
           ? 'Answers appear here.'
-          : from && from.id !== viewerId
+          : from.id !== viewerId
             ? `Answers go to ${from.name}'s inbox.`
             : 'Answers go to your own inbox.'}
       </p>
       <EmailNotSetUp />
-      <NativeSelectField
-        label="From"
-        name="sendAs"
-        value={from?.id}
+      <SenderField
+        sender={sender}
+        senders={senders}
+        viewerId={viewerId}
         // A choice from before the page is ready would not count.
         disabled={pending || !hydrated}
-        aria-invalid={gone && true}
-        // Not twice: the form can say it too, beside its button.
-        error={
-          gone && formError !== refusal(gone.name)
-            ? refusal(gone.name)
-            : undefined
-        }
-        onChange={(event) => {
-          setChosen(senders.find((person) => person.id === event.target.value))
-          clearErrors()
-        }}
-      >
-        {gone && <option value={gone.id}>{gone.name}</option>}
-        {senders.map((person) => (
-          <option key={person.id} value={person.id}>
-            {person.name}
-            {senders.filter(({ name }) => name === person.name).length > 1 &&
-              ` (${person.email})`}
-            {person.id === viewerId && ' (you)'}
-          </option>
-        ))}
-      </NativeSelectField>
+        formError={formError}
+        onChange={clearErrors}
+      />
       <NativeSelectField
         label="Template"
         name="template"
@@ -266,19 +376,46 @@ export function EmailComposer({
       {/* What is typed while it is sent would be lost. */}
       <EmailFields
         subject={subject}
-        signature={from?.signature}
+        signature={from.signature}
         errors={errors}
         readOnly={pending}
       />
-      {left && !overLimit && (
+      {scheduling && <ScheduleFields errors={errors} disabled={pending} />}
+      {/* About today, so not for an email that goes on another day. */}
+      {left && !overLimit && !scheduling && (
         <p className="text-[15px] leading-normal text-muted-foreground">
           {left}
         </p>
       )}
       <FormError>{formError}</FormError>
-      <SubmitButton pending={pending} size="sm" className="justify-self-start">
-        Send
-      </SubmitButton>
+      <div className="flex flex-wrap gap-2 sm:gap-3">
+        {/* As wide for both, so that the button beside it stays in place. */}
+        <SubmitButton
+          pending={pending}
+          size="sm"
+          className="min-w-37 px-3.5 sm:min-w-40"
+        >
+          {scheduling ? 'Schedule email' : 'Send'}
+        </SubmitButton>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="max-sm:pr-3 max-sm:has-[>svg]:pl-2.5"
+          aria-expanded={scheduling}
+          // The server does not know the viewer's time zone.
+          disabled={pending || !hydrated}
+          onClick={(event) =>
+            keepInPlace(event.currentTarget, () => {
+              setScheduling(!scheduling)
+              clearErrors()
+            })
+          }
+        >
+          <Clock aria-hidden />
+          Schedule
+        </Button>
+      </div>
     </form>
   )
 }

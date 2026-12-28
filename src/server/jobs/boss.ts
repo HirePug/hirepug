@@ -10,6 +10,7 @@ import {
   registerInboundWorker,
 } from '#/server/jobs/inbound.ts'
 import { registerRetention } from '#/server/jobs/retention.ts'
+import { registerScheduledEmails } from '#/server/jobs/scheduled-emails.ts'
 import { runtime } from '#/server/runtime.ts'
 
 export async function startBoss(): Promise<void> {
@@ -36,6 +37,7 @@ export async function startBoss(): Promise<void> {
   if (worker) {
     await registerHeartbeat(boss)
     await registerEmailWorker(boss)
+    await registerScheduledEmails(boss)
     await registerDailyEmails(boss)
     await registerFileWorker(boss)
     await registerInboundWorker(boss)
