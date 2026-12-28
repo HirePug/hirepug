@@ -63,11 +63,13 @@ export function FilterSelect({
   label,
   value,
   onChange,
+  className,
   children,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
+  className?: string
   children: ReactNode
 }) {
   return (
@@ -77,8 +79,10 @@ export function FilterSelect({
       onChange={(event) => onChange(event.target.value)}
       className={cn(
         nativeSelectClass,
-        'max-w-full rounded-full',
+        // On a wide screen, menus with long names share what the others leave.
+        'max-w-full min-w-28 rounded-full xl:max-w-max xl:flex-1',
         value && 'bg-tint-strong',
+        className,
       )}
     >
       {children}
@@ -97,14 +101,14 @@ export function ApplicationFilters({
   filter: ApplicationFilter
   onFilter: (changes: Partial<ApplicationFilter>) => void
   stageNames: string[]
-  /** Shows "Clear filters". */
+  /** Shows "Clear filters", which always keeps its room. */
   onClear?: () => void
   children?: ReactNode
 }) {
   return (
-    // On a wide screen always one line, so that nothing below moves when "Clear
-    // filters" comes. The menus with long names share what the others leave.
-    <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap xl:[&>select]:max-w-max xl:[&>select]:flex-1">
+    // Everything keeps its place when a filter is chosen. On a wide screen it is
+    // always one line.
+    <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap">
       <SearchBox
         label="Search by name or email"
         value={filter.q}
@@ -113,6 +117,8 @@ export function ApplicationFilters({
       {children}
       <FilterSelect
         label="Stage"
+        // Its own width, because the names change with the job.
+        className="w-44 xl:max-w-44 xl:flex-none"
         value={filter.stage}
         onChange={(stage) => onFilter({ stage, page: 1 })}
       >
@@ -123,25 +129,30 @@ export function ApplicationFilters({
           </option>
         ))}
       </FilterSelect>
-      <FilterSelect
-        label="Status"
-        value={filter.status}
-        onChange={(status) =>
-          onFilter({ status: status as ApplicationFilter['status'], page: 1 })
-        }
-      >
-        <option value="">All statuses</option>
-        {Object.entries(applicationStatuses).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </FilterSelect>
-      {onClear && (
-        <Button variant="link" className="px-2" onClick={onClear}>
+      {/* Together, so that the room for the button is never an empty line. */}
+      <div className="flex shrink-0 items-center gap-3">
+        <FilterSelect
+          label="Status"
+          value={filter.status}
+          onChange={(status) =>
+            onFilter({ status: status as ApplicationFilter['status'], page: 1 })
+          }
+        >
+          <option value="">All statuses</option>
+          {Object.entries(applicationStatuses).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </FilterSelect>
+        <Button
+          variant="link"
+          className={cn('px-2', !onClear && 'invisible')}
+          onClick={onClear}
+        >
           Clear filters
         </Button>
-      )}
+      </div>
     </div>
   )
 }

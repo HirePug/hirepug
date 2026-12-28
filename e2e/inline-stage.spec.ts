@@ -553,6 +553,115 @@ test('the filters on Candidates stay on one line', async ({ page }) => {
   }
 })
 
+test('the filters on Candidates keep their places', async ({ page }) => {
+  test.setTimeout(120_000)
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Places')
+  const cook = jobOf(await createBoard(page, 'Cook', { Applied: ['Ann One'] }))
+  const waiter = jobOf(
+    await createBoard(page, 'Waiter', { Applied: ['Ben Two'] }),
+  )
+  const filter = (label: string) => page.getByLabel(label, { exact: true })
+  const clear = page.getByRole('button', { name: 'Clear filters' })
+  const search = page.getByLabel('Search by name or email')
+  const menus = ['Job', 'Stage', 'Status'].map(filter)
+  const boxOf = async (place: Locator) => (await place.boundingBox())!
+  /** Measured from the search, because the header above it can get higher. */
+  const places = async () => {
+    const from = await boxOf(search)
+    const boxes = await Promise.all(menus.map(boxOf))
+    const list = await boxOf(page.locator('[data-slot=table-container]'))
+    return {
+      search: [from.x, from.width],
+      menus: boxes.map(({ x, y, width }) => [x, y - from.y, width]),
+      list: list.y - from.y,
+    }
+  }
+
+  for (const long of [false, true]) {
+    if (long) {
+      await queryDatabase('open', `update job set title = $2 where id = $1`, [
+        waiter,
+        'Senior international hospitality manager '.repeat(3).slice(0, 120),
+      ])
+      // Only the job that is not chosen below has it.
+      await queryDatabase(
+        'open',
+        `update stage set name = $2 where job_id = $1 and name = 'Applied'`,
+        [waiter, 'First conversation with the whole team and the owners'],
+      )
+    }
+    await page.goto('/dashboard/candidates')
+    await page.waitForLoadState('networkidle')
+    for (const width of [375, 640, 768, 1024, 1180, 1279, 1280, 1440, 1920]) {
+      await test.step(`${long ? 'long' : 'short'} names at ${width}`, async () => {
+        await page.setViewportSize({ width, height: 800 })
+        const before = await places()
+        for (const filterBy of [
+          () => filter('Job').selectOption(cook),
+          () => filter('Stage').selectOption({ index: 1 }),
+          () => filter('Status').selectOption('active'),
+          () => search.fill('one'),
+        ]) {
+          await expect(clear).toHaveCount(0)
+          await filterBy()
+          await expect(clear).toBeVisible()
+          expect(await places()).toEqual(before)
+          const button = await boxOf(clear)
+          const status = await boxOf(filter('Status'))
+          expect(button.x).toBeGreaterThanOrEqual(status.x + status.width)
+          expect(button.y + button.height / 2).toBeCloseTo(
+            status.y + status.height / 2,
+            0,
+          )
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth - window.innerWidth,
+            ),
+          ).toBeLessThanOrEqual(0)
+          await clear.click()
+          await expect(clear).toHaveCount(0)
+          for (const select of menus) await expect(select).toHaveValue('')
+          await expect(search).toHaveValue('')
+          expect(await places()).toEqual(before)
+        }
+        const lines = new Set(before.menus.map(([, y]) => y))
+        // The search has the first of the four lines on a phone.
+        if (width === 375) expect(lines.size).toBeLessThanOrEqual(3)
+        if (width >= 1280) {
+          expect(lines.size).toBe(1)
+          for (const [, , menuWidth] of before.menus) {
+            expect(menuWidth).toBeGreaterThan(110)
+          }
+        }
+      })
+    }
+  }
+
+  // The room for the button is not a stop for the keyboard.
+  await filter('Status').focus()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('[data-slot=table-container] :focus')).toHaveCount(
+    1,
+  )
+
+  // Someone who goes for the next menu at once does not press the button.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const status = await boxOf(filter('Status'))
+  await filter('Job').selectOption(cook)
+  await expect(clear).toBeVisible()
+  await page.mouse.click(
+    status.x + status.width / 2,
+    status.y + status.height / 2,
+  )
+  await expect(filter('Status')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(filter('Job')).toHaveValue(cook)
+
+  await clear.press('Enter')
+  await expect(clear).toHaveCount(0)
+  await expect(filter('Job')).toHaveValue('')
+})
+
 for (const touch of [false, true]) {
   test.describe(touch ? 'low rows on a phone' : 'low rows', () => {
     test.use({
