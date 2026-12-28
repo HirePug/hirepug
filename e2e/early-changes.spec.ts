@@ -9,6 +9,7 @@ import {
   newVisitor,
   publishJob,
   queryDatabase,
+  signIn,
   signUpWithCompany,
   test,
   uniqueEmail,
@@ -538,4 +539,56 @@ test('an invitation can be accepted once the page is ready', async ({
   await expect(accept).toBeEnabled()
   await accept.click()
   await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
+
+test('Sign out can be pressed once the page is ready', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const signOut = (on: Page) =>
+    on.getByRole('button', { name: 'Sign out', exact: true })
+  const openHeld = async (on: Page, path: string) => {
+    const release = await holdScripts(on)
+    await on.goto(path, { waitUntil: 'commit' })
+    await expect(signOut(on)).toBeDisabled()
+    await release()
+    await signOut(on).click()
+  }
+
+  const newcomer = await newVisitor(browser, baseURL)
+  const email = uniqueEmail('newcomer')
+  await newcomer.goto('/sign-up')
+  await fillSignUp(newcomer, 'Newcomer', email)
+  await expect(newcomer).toHaveURL('/create-organization')
+  await openHeld(newcomer, '/create-organization')
+  await expect(newcomer).toHaveURL('/sign-in')
+  await expect(newcomer.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+
+  await signUpWithCompany(page, 'Owner', 'Early Leavers')
+  const link = await invite(page, uniqueEmail('teammate'))
+  await signIn(newcomer, email)
+  await expect(newcomer).toHaveURL('/create-organization')
+  await openHeld(newcomer, link)
+  await expect(
+    newcomer.getByRole('link', { name: 'Create an account' }),
+  ).toBeVisible()
+  await expect(newcomer).toHaveURL(link)
+})
+
+test('Show all jobs can be pressed once the page is ready', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Early Seekers')
+  await publishJob(page, 'Baker')
+  const showAll = page.getByRole('button', { name: 'Show all jobs' })
+  for (const path of ['/jobs/early-seekers', '/embed/early-seekers']) {
+    const release = await holdScripts(page)
+    await page.goto(`${path}?department=Nowhere`, { waitUntil: 'commit' })
+    await expect(showAll).toBeDisabled()
+    await release()
+    await showAll.click()
+    await expect(page.getByRole('link', { name: /Baker/ })).toBeVisible()
+    await expect(showAll).toHaveCount(0)
+  }
 })

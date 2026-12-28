@@ -25,10 +25,13 @@ export const Route = createFileRoute('/_auth/sign-up')({
     // Set by Better Auth when Google sign-up fails.
     error: z.string().optional().catch(undefined),
   }),
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, search }) => {
     if (await context.queryClient.ensureQueryData(viewerQuery)) {
       // Loads fresh, like `goTo`: browsers may keep this page, see server.ts.
-      throw redirect({ to: '/dashboard', reloadDocument: true })
+      throw redirect({
+        href: search.invite ? `/invite/${search.invite}` : '/dashboard',
+        reloadDocument: true,
+      })
     }
   },
   loaderDeps: ({ search }) => ({ invite: search.invite }),
