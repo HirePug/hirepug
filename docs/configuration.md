@@ -32,6 +32,8 @@ HirePug is configured with environment variables. The app checks them when it st
 | `CREEM_WEBHOOK_SECRET`                                                              | not set                 | Required with billing on. Signs the events Creem sends to `{APP_URL}/api/webhooks/creem`.                                                                         |
 | `CREEM_PRODUCT_{STARTER,GROWTH,SCALE,UNLIMITED}_{MONTHLY,ANNUAL}`                   | not set                 | Required with billing on: the Creem product for each plan, paid monthly or yearly. Eight in all.                                                                  |
 | `TRIAL_DAYS`                                                                        | `14`                    | Length of the free trial new organizations get with billing on.                                                                                                   |
+| `EMAIL_DAILY_CAP_TRIAL`                                                             | `50`                    | With billing on, how many emails a company on trial can send to candidates per day. See [billing](#billing).                                                      |
+| `EMAIL_DAILY_CAP_PAID`                                                              | `500`                   | The same for a company on Starter, Growth or Scale. Unlimited has no limit.                                                                                       |
 
 The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
 
@@ -122,6 +124,12 @@ What to expect:
 `BILLING_ENABLED=true` is for HirePug Cloud. Plans are priced by open jobs, never by users, and are listed in `src/server/billing/plans.ts`. A new organization gets a `TRIAL_DAYS` trial with the smallest plan's limit, without a card. When a trial ends without a plan, or a canceled subscription runs out, the organization becomes read-only: people can still see, export and delete everything, its job pages stop taking applications, and nothing is deleted. Choosing a plan undoes it.
 
 This setting also makes people agree to HirePug Cloud's Terms of Service when they create an account. Those terms do not cover your own instance, so keep it off when you self-host.
+
+With billing on, a company can send a limited number of emails to candidates per day: `EMAIL_DAILY_CAP_TRIAL` during the trial, `EMAIL_DAILY_CAP_PAID` on Starter, Growth and Scale, and any number on Unlimited. The whole company shares the limit. A day starts at 00:00 UTC, and a new plan counts at once.
+
+- What counts: emails that someone writes to a candidate, rejection emails (one per person), and interview invitations, changes and cancellations. An email counts when it is queued, and keeps counting when it fails, is replaced by a newer one, or its candidate is deleted.
+- What does not count: the "application received" email, "Email me this link", tests of a template, and emails to the team or about an account.
+- Above the limit, HirePug refuses the email and saves nothing. Only the cancellation of an interview is always sent.
 
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before.
 

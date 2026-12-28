@@ -34,6 +34,7 @@ import {
   billingEvent,
   candidate,
   deletedOrganization,
+  emailCount,
   file,
   invitation,
   member,
@@ -436,6 +437,16 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
       html: link,
     })
   }
+
+  await getDb()
+    .insert(emailCount)
+    .values(
+      [orgA, orgB].map((organizationId) => ({
+        organizationId,
+        day: '2026-01-02',
+        count: 1,
+      })),
+    )
 
   await expect(deletion.deleteOrganization(orgA, 'Other')).rejects.toThrow(
     'not the name',

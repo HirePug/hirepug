@@ -90,6 +90,7 @@ export default defineConfig({
       BILLING_ENABLED: 'true',
       BILLING_DRIVER: 'fake',
       CREEM_WEBHOOK_SECRET: 'whsec_e2e',
+      EMAIL_DAILY_CAP_TRIAL: '2',
       GOOGLE_CLIENT_ID: 'id',
       GOOGLE_CLIENT_SECRET: 'secret',
       ...Object.fromEntries(

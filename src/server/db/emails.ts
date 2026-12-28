@@ -11,6 +11,7 @@ import type {
   TemplateKind,
   TemplateValues,
 } from '#/lib/email-templates.ts'
+import { countEmails } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
@@ -202,16 +203,14 @@ export const applicationUrl = (applicationId: string) =>
 /** Lets HirePug tell which application an answer to an email belongs to, and
  * continues the thread of the emails before it. */
 async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
-  // Other emails about this application wait here, so that they get the same
-  // token and find this one.
+  // Other emails about this application wait for the lock of `emailCandidates`,
+  // so that they get the same token and find this one.
   const token = randomBytes(16).toString('hex')
   const [row] = await tx
     .update(application)
     .set({ replyToken: sql`coalesce(${application.replyToken}, ${token})` })
     .where(eq(application.id, applicationId))
     .returning({ token: application.replyToken })
-  // Deleted since the caller found it.
-  if (!row) throw new Error('This application does not exist.')
   const earlier = await tx
     .select({ id: emailMessage.messageId })
     .from(emailMessage)
@@ -227,7 +226,7 @@ async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
     .limit(10)
   const references = earlier.flatMap(({ id }) => id ?? []).reverse()
   return {
-    replyTo: `reply+${row.token}@${domain}`,
+    replyTo: `reply+${row!.token}@${domain}`,
     messageId: `<${randomUUID()}@${domain}>`,
     ...(references.length > 0 && { inReplyTo: references.at(-1), references }),
   }
@@ -236,7 +235,9 @@ async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
  * for each of them. Leaves out the sample job, the only one with sample
- * candidates. Returns how many emails there are.
+ * candidates. Returns how many emails there are. On HirePug Cloud it fails when
+ * they are more than the company can still send today, and nothing in the
+ * transaction may be kept then.
  */
 export async function emailCandidates(
   tx: Tx,
@@ -251,6 +252,7 @@ export async function emailCandidates(
     footer,
     interviewId,
     attach,
+    dailyLimit,
   }: {
     /** The team member who sends it, and gets the answers if no INBOUND_DOMAIN
      * is set. */
@@ -263,6 +265,9 @@ export async function emailCandidates(
     footer?: string
     interviewId?: string
     attach?: (to: { name: string; email: string }) => EmailMessage['calendar']
+    /** Without this, the emails count toward the daily limit and are refused
+     * above it. */
+    dailyLimit?: 'counts, but is never refused' | 'does not count'
   },
 ) {
   const template =
@@ -273,6 +278,28 @@ export async function emailCandidates(
         .from(user)
         .where(eq(user.id, senderId))
     : []
+  // Everyone locks these in the same order, and only then the count: whoever
+  // rejects or deletes someone has the lock on them already.
+  await tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    .for('key share')
+  const locked = await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(
+      and(
+        eq(application.organizationId, orgId),
+        inArray(application.id, applicationIds),
+      ),
+    )
+    .orderBy(asc(application.id))
+    .for('no key update')
+  // Deleted since the caller found it.
+  if (locked.length < applicationIds.length) {
+    throw new Error('This application does not exist.')
+  }
   const rows = await tx
     .select({
       applicationId: application.id,
@@ -292,6 +319,12 @@ export async function emailCandidates(
         eq(job.isSample, false),
       ),
     )
+
+  if (dailyLimit !== 'does not count') {
+    await countEmails(tx, orgId, rows.length, {
+      neverRefuse: dailyLimit === 'counts, but is never refused',
+    })
+  }
 
   const domain = getEnv().INBOUND_DOMAIN
   for (const { applicationId, name, email, jobTitle, company } of rows) {

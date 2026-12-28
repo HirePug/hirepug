@@ -1,4 +1,5 @@
-import { and, asc, count, eq, gt, isNull, or } from 'drizzle-orm'
+import { and, asc, count, eq, gt, isNull, or, sql } from 'drizzle-orm'
+import { overLimitText } from '#/lib/email-limit.ts'
 import { TRIAL_PLAN, plans } from '#/server/billing/plans.ts'
 import type { Interval, Plan } from '#/server/billing/plans.ts'
 import { planOfProduct } from '#/server/billing/products.ts'
@@ -7,6 +8,7 @@ import type { Tx } from '#/server/db/client.ts'
 import {
   billingEvent,
   deletedOrganization,
+  emailCount,
   job,
   organization,
   replacedSubscription,
@@ -49,6 +51,12 @@ export function billingState(row: SubscriptionRow, now = new Date()) {
       : null,
     currentPeriodEnd: row.currentPeriodEnd,
     openJobLimit: plans[plan].openJobs,
+    /** Emails to candidates per UTC day. Null: no limit. */
+    dailyEmailLimit: trialing
+      ? getEnv().EMAIL_DAILY_CAP_TRIAL
+      : plan === 'unlimited'
+        ? null
+        : getEnv().EMAIL_DAILY_CAP_PAID,
     canHideBranding: !trialing && plans[plan].canHideBranding,
     hasSubscription:
       Boolean(row.providerSubscriptionId) && row.status !== 'canceled',
@@ -59,8 +67,10 @@ export function billingState(row: SubscriptionRow, now = new Date()) {
 export type BillingState = ReturnType<typeof billingState>
 
 /** The organization's subscription row. The first look starts its trial. */
-async function findSubscription(orgId: string) {
-  const db = getDb()
+async function findSubscription(
+  orgId: string,
+  db: Tx | ReturnType<typeof getDb>,
+) {
   const [row] = await db
     .select()
     .from(subscription)
@@ -82,13 +92,58 @@ async function findSubscription(orgId: string) {
 }
 
 /** Null when billing is off: no plan, no limits, nothing read-only. */
-export async function getBilling(orgId: string) {
+export async function getBilling(
+  orgId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+) {
   if (!getEnv().BILLING_ENABLED) return null
-  return billingState(await findSubscription(orgId))
+  return billingState(await findSubscription(orgId, db))
 }
 
 export async function isReadOnly(orgId: string) {
   return (await getBilling(orgId))?.readOnly ?? false
+}
+
+/** The day that the limit on emails is about, in UTC wherever this runs. */
+const today = () => new Date().toISOString().slice(0, 10)
+
+/** How many emails to candidates are left today. Null: there is no limit. */
+export async function findEmailsLeft(orgId: string) {
+  const limit = (await getBilling(orgId))?.dailyEmailLimit ?? null
+  if (limit === null) return null
+  const [row] = await getDb()
+    .select({ count: emailCount.count })
+    .from(emailCount)
+    .where(
+      and(eq(emailCount.organizationId, orgId), eq(emailCount.day, today())),
+    )
+  return { left: Math.max(0, limit - (row?.count ?? 0)), limit }
+}
+
+/**
+ * Counts emails to candidates that are about to be queued. Fails when they are
+ * more than the plan allows today, so the transaction must not go on after that.
+ * Until it ends, others of the organization wait here.
+ */
+export async function countEmails(
+  tx: Tx,
+  orgId: string,
+  added: number,
+  { neverRefuse }: { neverRefuse: boolean },
+) {
+  const billing = await getBilling(orgId, tx)
+  if (!billing || added === 0) return
+  const [row] = await tx
+    .insert(emailCount)
+    .values({ organizationId: orgId, day: today(), count: added })
+    .onConflictDoUpdate({
+      target: [emailCount.organizationId, emailCount.day],
+      set: { count: sql`${emailCount.count} + ${added}` },
+    })
+    .returning({ count: emailCount.count })
+  const limit = billing.dailyEmailLimit
+  if (neverRefuse || limit === null || row!.count <= limit) return
+  throw new Error(overLimitText(added, limit - (row!.count - added), limit))
 }
 
 export async function countOpenJobs(

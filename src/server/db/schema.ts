@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm'
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -757,6 +759,19 @@ export const subscription = pgTable('subscription', {
   lastEventAt: timestamp({ withTimezone: true }),
   ...timestamps,
 })
+
+/** How many emails to candidates an organization has queued on a UTC day. Only
+ * used with BILLING_ENABLED. */
+export const emailCount = pgTable(
+  'email_count',
+  {
+    organizationId: organizationId(),
+    day: date().notNull(),
+    count: integer().notNull(),
+    ...timestamps,
+  },
+  (table) => [primaryKey({ columns: [table.organizationId, table.day] })],
+)
 
 /**
  * Subscriptions that are not an organization's plan, because another one was

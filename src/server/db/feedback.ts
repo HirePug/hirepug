@@ -471,6 +471,9 @@ async function emailInterview(
       prefix: method === 'REQUEST' && changed ? 'Changed: ' : '',
       details,
       interviewId,
+      // Or the candidate would turn up.
+      dailyLimit:
+        method === 'CANCEL' ? 'counts, but is never refused' : undefined,
       // Without the notes, which are for the team.
       attach: attach(method, `Interview: ${title} at ${company}`, ''),
     },

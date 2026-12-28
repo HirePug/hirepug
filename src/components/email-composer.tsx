@@ -14,6 +14,7 @@ import {
   PlaceholderInput,
   PlaceholderTextarea,
 } from '#/components/placeholder-picker.tsx'
+import { emailsLeftText } from '#/lib/email-limit.ts'
 import {
   emailSchema,
   fillTemplate,
@@ -81,7 +82,15 @@ export function EmailFields({
 
 /** Writes to the candidate, under the conversation with them. */
 export function EmailComposer({
-  application: { id, candidate, job, company, receivesAnswers, emails },
+  application: {
+    id,
+    candidate,
+    job,
+    company,
+    receivesAnswers,
+    emails,
+    emailsLeft,
+  },
   form: element,
   afterSending,
   onSent,
@@ -173,6 +182,11 @@ export function EmailComposer({
       </NativeSelectField>
       {/* What is typed while it is sent would be lost. */}
       <EmailFields subject={subject} errors={errors} readOnly={pending} />
+      {emailsLeft && (
+        <p className="text-[15px] leading-normal text-muted-foreground">
+          {emailsLeftText(emailsLeft)}
+        </p>
+      )}
       <FormError>{formError}</FormError>
       <SubmitButton pending={pending} size="sm" className="justify-self-start">
         Send
