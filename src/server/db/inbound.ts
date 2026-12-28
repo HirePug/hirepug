@@ -101,6 +101,18 @@ function isAutomatic(headers: ReceivedEmail['headers']) {
   )
 }
 
+/** The tokens of the reply addresses that an email went to. */
+const replyTokens = (email: ReceivedEmail) =>
+  ownAddresses(email.recipients).flatMap(
+    (address) => address.match(/^reply\+([0-9a-f]{32})@/)?.[1] ?? [],
+  )
+
+/** The ids of the emails that this one answers, the latest first. */
+const answeredIds = ({ headers }: ReceivedEmail) => [
+  ...messageIds(headers.get('in-reply-to')),
+  ...messageIds(headers.get('references')).reverse(),
+]
+
 /** For queries: whether a column has one of these values, and which. As one
  * parameter, because an email can have any number of them. */
 function oneOf(column: Column, values: string[]) {
@@ -112,11 +124,8 @@ function oneOf(column: Column, values: string[]) {
 }
 
 /** The emails that this one answers, the latest first. */
-const answeredBy = ({ headers }: ReceivedEmail) =>
-  oneOf(emailMessage.messageId, [
-    ...messageIds(headers.get('in-reply-to')),
-    ...messageIds(headers.get('references')).reverse(),
-  ])
+const answeredBy = (email: ReceivedEmail) =>
+  oneOf(emailMessage.messageId, answeredIds(email))
 
 const isToCandidate = and(
   eq(emailMessage.direction, 'out'),
@@ -125,12 +134,7 @@ const isToCandidate = and(
 
 /** The applications that an email may belong to, the best match first. */
 async function findMatches(tx: Tx, email: ReceivedEmail) {
-  const token = oneOf(
-    application.replyToken,
-    ownAddresses(email.recipients).flatMap(
-      (address) => address.match(/^reply\+([0-9a-f]{32})@/)?.[1] ?? [],
-    ),
-  )
+  const token = oneOf(application.replyToken, replyTokens(email))
   const answered = answeredBy(email)
   const byToken = await tx
     .select({ id: application.id })
@@ -280,6 +284,15 @@ async function findSender(tx: Tx, email: ReceivedEmail) {
   return waiting < MAX_TO_REVIEW ? found : undefined
 }
 
+/** For an email that matches no application: whether it still answers one of
+ * HirePug's. That application was deleted, and the answer is for its company
+ * only, also when the sender is a candidate of another one. */
+const answersDeleted = (email: ReceivedEmail) =>
+  replyTokens(email).length > 0 ||
+  answeredIds(email).some((id) =>
+    id.toLowerCase().endsWith(`@${getEnv().INBOUND_DOMAIN?.toLowerCase()}>`),
+  )
+
 type Target = {
   organizationId: string
   /** The application that an email answers. */
@@ -298,7 +311,7 @@ async function findTarget(
     const found = await holdApplication(tx, eq(application.id, applicationId))
     if (found) return found
   }
-  return findSender(tx, email)
+  return answersDeleted(email) ? undefined : findSender(tx, email)
 }
 
 const idOf = (email: ReceivedEmail) =>

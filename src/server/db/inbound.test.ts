@@ -905,7 +905,7 @@ describe('attachments', () => {
   it('are not fetched for an email that is dropped', async () => {
     for (const changes of [
       { recipients: [replyTo('a')], headers: { precedence: 'bulk' } },
-      { recipients: [replyTo('f')], from: 'stranger@example.com' },
+      { recipients: [replyTo('f')] },
     ]) {
       fetchEmail.mockResolvedValueOnce(
         email({ ...changes, attachments: [attachment('cv.pdf')] }),
@@ -1497,6 +1497,36 @@ describe('"Needs review"', () => {
     ])
     expect(await listed()).toEqual([])
   })
+
+  it.each<Parameters<typeof email>[0]>([
+    { recipients: [replyTo('a')] },
+    {
+      recipients: [`reply+broken@${domain}`],
+      headers: { 'in-reply-to': `<to-ann@${domain}>` },
+    },
+    {
+      recipients: [`hello@${domain}`],
+      headers: { references: `<to-ann@${domain.toUpperCase()}> <x@x.com>` },
+    },
+  ])(
+    'does not get an answer to a deleted application of another company',
+    async (changes) => {
+      const candidateId = await candidateOf(orgA, ann)
+      const inB = await apply(orgB, 'Ann', 'd')
+      // `apply` gives both the same id, and the answer would match this one.
+      await getDb()
+        .update(emailMessage)
+        .set({ messageId: null })
+        .where(eq(emailMessage.applicationId, inB))
+      await deleteCandidate(orgA, ada, candidateId)
+      await arrive({ ...changes, attachments: [attachment('cv.pdf')] })
+      expect(await received()).toEqual([])
+      await nothingSaved()
+      // A new email of hers does.
+      await arrive()
+      expect(await listed(orgB)).toHaveLength(1)
+    },
+  )
 
   it('does not get what is unclear, made up or automatic', async () => {
     await getDb()
