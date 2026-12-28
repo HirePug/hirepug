@@ -3,13 +3,13 @@ import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
+  ButtonError,
   GoogleButton,
-  SubmitWithError,
   authLink,
-  goOn,
   googleErrors,
+  useGoOn,
 } from '#/components/auth-page.tsx'
-import { Field, unwrap, useForm } from '#/components/form.tsx'
+import { Field, SubmitButton, unwrap, useForm } from '#/components/form.tsx'
 import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import {
@@ -54,14 +54,16 @@ function SignUp() {
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
   const terms = useRef<HTMLInputElement>(null)
-  const password = useRef<HTMLInputElement>(null)
+  // Goes away when someone tries Google again, or is signed in.
+  const [error, setError] = useState(search.error)
+  const { password, goOn, stopped } = useGoOn(next, () => setError(undefined))
   const { form, errors, setErrors, formError, clearErrors, pending } = useForm(
     config.mustAgreeToTerms ? cloudSignUpSchema : signUpSchema,
     async (data) => {
       const result = await unwrap(
         authClient.signUp.email({ ...data, callbackURL: next }),
       )
-      if (result?.token) await goOn(next, password.current)
+      if (result?.token) await goOn()
       else setVerifying(data.email)
     },
   )
@@ -178,11 +180,14 @@ function SignUp() {
               search.invite ? `/sign-up?invite=${search.invite}` : '/sign-up'
             }
             error={
-              search.error &&
-              (googleErrors.get(search.error.toLowerCase()) ??
+              error &&
+              (googleErrors.get(error.toLowerCase()) ??
                 'That did not work. Please try again.')
             }
-            onAttempt={clearErrors}
+            onAttempt={() => {
+              setError(undefined)
+              clearErrors()
+            }}
             checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
           />
         )}
@@ -211,9 +216,11 @@ function SignUp() {
             hint="At least 8 characters."
             error={errors.password}
           />
-          <SubmitWithError pending={pending} error={formError}>
-            Create account
-          </SubmitWithError>
+          <div className="grid gap-2">
+            <SubmitButton pending={pending}>Create account</SubmitButton>
+            {stopped}
+            <ButtonError>{formError}</ButtonError>
+          </div>
         </form>
       </AuthPage>
       {signInLink}

@@ -183,9 +183,11 @@ test('Go to Jobs on a page that was not found loads the dashboard fresh', async 
   await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
 })
 
+const stopped = 'You are signed in, but the next page did not open. Go on'
+
 /** Remembers how each form with a password was when the browser left it. */
 const watchLeaving = (page: Page) =>
-  page.addInitScript(() => {
+  page.addInitScript((message) => {
     for (const event of ['beforeunload', 'pagehide'])
       window.addEventListener(event, () => {
         const field =
@@ -195,10 +197,14 @@ const watchLeaving = (page: Page) =>
         if (field && submit)
           sessionStorage.setItem(
             event,
-            submit.disabled ? field.value : 'could be pressed again',
+            !submit.disabled
+              ? 'could be pressed again'
+              : field.form?.textContent.includes(message)
+                ? 'said that it was stopped'
+                : field.value,
           )
       })
-  })
+  }, stopped)
 
 /** Lets the next page that opens at this address take a second. */
 const slowly = (page: Page, address: string) =>
@@ -271,6 +277,15 @@ test('so does signing up, also through an invitation', async ({
   await expect(taken.getByLabel('Password')).toHaveValue(password)
 })
 
+const goOn = (page: Page) => page.getByRole('link', { name: 'Go on' })
+
+/** The message that a page was stopped, with its link. */
+async function expectStopped(page: Page) {
+  await expect(page.getByRole('alert').filter({ has: goOn(page) })).toHaveText(
+    stopped,
+  )
+}
+
 /** Presses a button, and the browser's Stop button while the next page loads.
  * Then the form can be used again, and says what happened. */
 async function stopAfter(page: Page, address: string, button: string) {
@@ -278,19 +293,34 @@ async function stopAfter(page: Page, address: string, button: string) {
   const asked = page.waitForRequest(address)
   await page.getByRole('button', { name: button }).click()
   await asked
-  const browser = await page.context().newCDPSession(page)
-  await browser.send('Page.stopLoading')
-  await expect(
-    page.getByText(
-      'You are signed in, but the next page did not open. Reload this page to go on.',
-    ),
-  ).toBeVisible()
+  await stop(page)
+  await expectStopped(page)
   await expect(page.getByRole('button', { name: button })).toBeEnabled()
+  await expect(page.getByRole('button', { name: button })).toBeFocused()
   await expect(page.getByLabel('Password')).toHaveValue('')
   await page.unroute(address)
 }
 
-test('after Stop, Sign in says so and a reload goes on', async ({ page }) => {
+async function stop(page: Page) {
+  const browser = await page.context().newCDPSession(page)
+  await browser.send('Page.stopLoading')
+}
+
+/** Follows the link, which loads the next page fresh. */
+async function expectGoesOn(page: Page, next: string) {
+  const loaded = page.waitForRequest(
+    (request) =>
+      request.isNavigationRequest() &&
+      new URL(request.url()).pathname === new URL(next, page.url()).pathname,
+  )
+  await goOn(page).click()
+  await loaded
+  await expect(page).toHaveURL(next)
+}
+
+test('after Stop, Sign in says so and goes on with a link or a reload', async ({
+  page,
+}) => {
   const email = await signUpWithCompany(page, 'Owner', 'Back Stopped')
   for (const [address, next] of [
     ['/sign-in?redirect=/dashboard/reports', '/dashboard/reports'],
@@ -302,12 +332,123 @@ test('after Stop, Sign in says so and a reload goes on', async ({ page }) => {
     await page.getByLabel('Password').fill(password)
     await stopAfter(page, `**${next}`, 'Sign in')
     await expect(page.getByLabel('Email')).toHaveValue(email)
-    await page.reload()
-    await expect(page).toHaveURL(next)
+    // Loads the address again in another tab, because the server allows only
+    // three sign-ins in ten seconds.
+    const reloaded = await page.context().newPage()
+    await reloaded.goto(address)
+    await expect(reloaded).toHaveURL(next)
+    await reloaded.close()
+    await expectGoesOn(page, next)
   }
 })
 
-test('so does Sign up, back to the invitation', async ({
+test('the link stays on Sign in, whatever is pressed next', async ({
+  page,
+}) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Back Pressed')
+  await signOut(page)
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.goto('/sign-in?error=oops')
+  const early = page.getByText('That did not work. Please sign in again.')
+  await expect(early).toBeVisible()
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await stopAfter(page, '**/dashboard', 'Sign in')
+  await expect(early).toHaveCount(0)
+
+  const button = page.getByRole('button', { name: 'Sign in' })
+  await button.click()
+  await expect(page.getByText('Enter your password.')).toBeVisible()
+  await expectStopped(page)
+  await expect(early).toHaveCount(0)
+
+  await page.getByLabel('Password').fill('a wrong password')
+  await button.click()
+  await expect(page.getByText('Invalid email or password')).toBeInViewport()
+  await expectStopped(page)
+  await expect(early).toHaveCount(0)
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375)
+
+  // The link can be stopped too. The password does not wait for Back.
+  await page.route('**/dashboard', () => {}) // Never answers.
+  const asked = page.waitForRequest('**/dashboard')
+  const clicked = goOn(page).click() // Waits for the page that is stopped.
+  await asked
+  await stop(page)
+  await clicked
+  await expectStopped(page)
+  await expect(page.getByLabel('Password')).toHaveValue('')
+  await page.unroute('**/dashboard')
+
+  // Browsers that keep the page in memory restore it like this.
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    ),
+  )
+  await expect(goOn(page)).toHaveCount(0)
+  await expect(early).toHaveCount(0)
+
+  await page.getByLabel('Password').fill(password)
+  await button.click()
+  await expect(page).toHaveURL('/dashboard')
+})
+
+test('the link stays on Sign up, also when the account exists', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.goto('/sign-up')
+  await page.getByLabel('Your name').fill('Owner')
+  await page.getByLabel('Work email').fill(uniqueEmail('owner'))
+  await page.getByLabel('Password').fill(password)
+  await stopAfter(page, '**/dashboard', 'Create account')
+
+  const button = page.getByRole('button', { name: 'Create account' })
+  await button.click()
+  await expect(
+    page.getByText('Use at least 8 characters.', { exact: true }),
+  ).toBeVisible()
+  await expectStopped(page)
+
+  await page.getByLabel('Password').fill(password)
+  await button.click()
+  await expect(page.getByText(/already exists/)).toBeInViewport()
+  await expectStopped(page)
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375)
+
+  // Home sends someone without a company on to set one up.
+  const loaded = page.waitForRequest('**/dashboard')
+  await goOn(page).click()
+  await loaded
+  await expect(page).toHaveURL('/create-organization')
+})
+
+test('the link stays on Sign up when Google fails after it', async ({
+  page,
+}) => {
+  await page.goto('http://localhost:3105/sign-up?error=access_denied')
+  const early = page.getByText('That did not work. Please try again.')
+  await expect(early).toBeVisible()
+  await page.getByLabel('Your name').fill('Owner')
+  await page.getByLabel('Work email').fill(uniqueEmail('owner'))
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('checkbox').check()
+  await stopAfter(page, '**/dashboard', 'Create account')
+  await expect(early).toHaveCount(0)
+
+  await page.route('**/api/auth/sign-in/social', (route) => route.abort())
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await expect(page.getByText('Could not open Google.')).toBeVisible()
+  await expectStopped(page)
+  await expect(early).toHaveCount(0)
+})
+
+test('after Stop, Sign up goes on to the invitation', async ({
   page,
   browser,
   baseURL,
@@ -322,8 +463,7 @@ test('so does Sign up, back to the invitation', async ({
   await invited.getByLabel('Password').fill(password)
   await stopAfter(invited, link, 'Create account')
   await expect(invited.getByLabel('Work email')).toHaveValue(email)
-  await invited.reload()
-  await expect(invited).toHaveURL(link)
+  await expectGoesOn(invited, link)
   await expect(
     invited.getByRole('button', { name: 'Accept invitation' }),
   ).toBeVisible()
