@@ -1049,6 +1049,106 @@ test.describe('with billing on', () => {
     ])
   })
 
+  // The question is about Growth, which is canceled before the owner confirms.
+  for (const {
+    company,
+    shows = 'monthly',
+    press = { plan: 'Scale', button: 'Choose Scale' },
+    seen = false,
+    daysLeft = 0,
+    prices = '',
+  } of [
+    { company: 'Ended Unseen Co' },
+    { company: 'Ended Behind Co', seen: true },
+    { company: 'Ended Later Co', daysLeft: 10 },
+    {
+      company: 'Ended Yearly Co',
+      shows: 'annual' as const,
+      prices: ' Prices are now shown per month.',
+    },
+    {
+      company: 'Ended Switch Co',
+      press: { plan: 'Growth', button: 'Switch to yearly' },
+    },
+  ]) {
+    test(`confirming "${press.button}" opens no checkout once Growth, ${shows}, is canceled with ${daysLeft} days left, ${seen ? 'as the page behind the question shows' : 'which the page does not know'}`, async ({
+      page,
+    }) => {
+      const slug = company.toLowerCase().replaceAll(' ', '-')
+      const switches = press.button === 'Switch to yearly'
+      await signUpWithCompany(page, 'Owner', company)
+      await payElsewhere(page, shows)
+      await openBilling(page)
+      if (switches) await chooseHowToPay(page, 'Yearly')
+      await page.setViewportSize({ width: 375, height: 667 })
+      const card = planCard(page, press.plan)
+      await card.getByRole('button', { name: press.button }).click()
+      const dialog = changeQuestion(page)
+      const title = switches
+        ? 'Change Growth from monthly to yearly?'
+        : 'Change from Growth to Scale?'
+      await expect(dialog).toHaveAccessibleName(title)
+      const words = await dialog.innerText()
+
+      await queryDatabase(
+        'billing',
+        `update subscription set status = 'canceled',
+           current_period_end = now() + $2::int * interval '1 day'
+         where organization_id = ${organizationOf}`,
+        [slug, String(daysLeft)],
+      )
+      const ended = page.getByText(
+        daysLeft > 0
+          ? /^Canceled, works until \d+ \w+ \d{4}$/
+          : 'Read-only. Choose a plan to make changes and take applications again. Nothing has been deleted.',
+      )
+      if (seen) {
+        await lookAgain(page)
+        await expect(ended).toBeVisible()
+      } else await expect(page.getByText(/^Active, renews/)).toBeVisible()
+      await expect(dialog).toHaveAccessibleName(title)
+      expect(await dialog.innerText()).toBe(words)
+
+      const checkouts = await chooseBeforeLooking(page)
+      await confirmChange(page)
+      await expect(toasts(page)).toHaveText([
+        `Nothing was changed. Your Growth plan was canceled.${prices}`,
+      ])
+      // Already there when the message is.
+      expect(await ended.count()).toBe(1)
+      expect(await planCard(page, 'Scale').innerText()).toContain(
+        switches ? '$2,490 a year' : '$249 a month',
+      )
+      await expect(toasts(page)).toBeInViewport({ ratio: 1 })
+      await expectNoSidewaysScroll(page)
+      await expect(readOnlyUntil(page, 'a plan is chosen')).toHaveCount(
+        daysLeft > 0 ? 0 : 1,
+      )
+      await expect(card).toBeFocused()
+      await expect(choosePlanButtons(page)).toHaveCount(4)
+      for (const button of await choosePlanButtons(page).all()) {
+        await expect(button).toBeEnabled()
+      }
+      expect(await subscriptionOf(slug)).toEqual([
+        { plan: 'growth', interval: shows, status: 'canceled' },
+      ])
+      expect(checkouts).toEqual([])
+
+      // Now the page knows that no plan runs, so a press buys one.
+      await expect(toasts(page)).toHaveCount(0)
+      await page.route('**/api/billing/fake-checkout*', (route) =>
+        route.fulfill({ status: 204 }),
+      )
+      const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+      await page.getByRole('button', { name: 'Choose Scale' }).click()
+      expect((await checkout).url()).toContain(
+        `product=prod_e2e_scale_${switches ? 'annual' : 'monthly'}`,
+      )
+      await expect(page.getByRole('alertdialog')).toHaveCount(0)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+  }
+
   test('the message does not say that the prices are per year when the owner pressed "Monthly" before the answer', async ({
     page,
   }) => {

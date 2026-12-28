@@ -219,7 +219,11 @@ function Billing() {
           now && now !== asked
             ? ` Prices are now shown per ${now === 'annual' ? 'year' : 'month'}.`
             : ''
-        if (shown) {
+        if (found.status === 'canceled') {
+          toast.error(
+            `Nothing was changed. Your ${found.name} plan was canceled.${prices}`,
+          )
+        } else if (shown) {
           toast.error(
             `Nothing was changed. Your plan is now ${found.name}, ${paid(found.interval)}.${prices}`,
           )
