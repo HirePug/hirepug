@@ -1,4 +1,5 @@
 import { buttonVariants } from '#/components/ui/button.tsx'
+import { isUuid } from '#/lib/schemas.ts'
 import appCss from '#/styles.css?url'
 
 /** What stands in the place of a file that is not sent, in the frame on the
@@ -59,18 +60,31 @@ export const notShownPage = () =>
     `<a href="?" ${button}>Download</a>`,
   )
 
+/** The application page that shows the file in its frame, if the browser names
+ * it. Only its path: the header can say anything. */
+function framedOn(request: Request) {
+  const page = URL.parse(request.headers.get('Referer') ?? '')?.pathname
+  const id = /^\/dashboard\/applications\/([^/]+)$/.exec(page ?? '')?.[1]
+  return id && isUuid(id) ? page : undefined
+}
+
 export function signedOutPage(request: Request) {
-  // Back to the address that shows the file: Sign in waits for a page to open.
-  const file = `${new URL(request.url).pathname}?inline`
-  const signIn = `/sign-in?redirect=${encodeURIComponent(file)}`
+  const { pathname, searchParams } = new URL(request.url)
+  const opened = request.headers.get('Sec-Fetch-Dest') === 'document'
+  // Browsers do not send that header over plain http. The frame always asks for
+  // `?inline`, "Download" never does.
+  const application =
+    !opened && searchParams.has('inline') ? framedOn(request) : undefined
+  // Otherwise to the address that shows the file, not to the one that downloads
+  // it: Sign in waits for a page to open.
+  const next = application ?? `${pathname}?inline`
+  const signIn = `/sign-in?redirect=${encodeURIComponent(next)}`
   return filePage(
     401,
     'You are signed out. Sign in to see this file.',
     `<a href="${signIn}" target="_top" ${button}>Sign in</a>`,
     // Not a redirect: after a click on "Download", browsers would save the page
     // to sign in. Not in a frame, where that page refuses to open.
-    request.headers.get('Sec-Fetch-Dest') === 'document'
-      ? { Refresh: `0; url=${signIn}` }
-      : undefined,
+    opened ? { Refresh: `0; url=${signIn}` } : undefined,
   )
 }

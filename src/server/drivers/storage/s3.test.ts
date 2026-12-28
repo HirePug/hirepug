@@ -222,6 +222,47 @@ it('reads nothing for someone who may not see the resume', async () => {
   expect(reads).toEqual([])
 })
 
+it('leads from the frame on an application back to that application', async () => {
+  reads.length = 0
+  findFile.mockClear()
+  getSession.mockResolvedValue(null)
+  const site = 'http://localhost:3000'
+  const application = `/dashboard/applications/${fileId}`
+  const file = `/api/files/${fileId}?inline`
+  const frame = { 'Sec-Fetch-Dest': 'iframe' }
+  const opened = { 'Sec-Fetch-Dest': 'document' }
+  for (const [query, headers, Referer, next] of [
+    ['?inline', frame, site + application, application],
+    ['?inline', frame, `${site}${application}?secret=1#a`, application],
+    ['?inline', {}, site + application, application],
+    ['', {}, site + application, file],
+    ['', opened, site + application, file],
+    ['?inline', opened, site + application, file],
+    // Only the path counts, so it stays on HirePug.
+    ['?inline', frame, `https://secret.example${application}`, application],
+    ['?inline', frame, 'https://secret.example/', file],
+    ['?inline', frame, '', file],
+    ['?inline', frame, 'secret', file],
+    ['?inline', frame, 'http://[secret', file],
+    ['?inline', frame, `${site}/dashboard/candidates`, file],
+    ['?inline', frame, `${site}/dashboard/applications/secret`, file],
+    ['?inline', frame, `${site}${application}/secret`, file],
+    ['?inline', frame, `${site}//secret.example${application}`, file],
+    ['?inline', frame, `${site}${application}"><b>secret`, file],
+  ] as const) {
+    const link = `/sign-in?redirect=${encodeURIComponent(next)}`
+    const page = await pageFor(query, { headers: { ...headers, Referer } })
+    expect(page, Referer).toMatchObject({
+      status: 401,
+      link,
+      refresh: headers === opened ? `0; url=${link}` : null,
+    })
+    expect(page.html).not.toContain('secret')
+  }
+  expect(findFile).not.toHaveBeenCalled()
+  expect(reads).toEqual([])
+})
+
 it('does not name the storage in the policy of a page', async () => {
   const page = await server.fetch(new Request('http://localhost:3000/'))
   const policy = page.headers.get('Content-Security-Policy')
