@@ -166,7 +166,7 @@ export function ApplicationForm({
     })
   }, [pending, router, source])
 
-  /** To the button's row if the place is locked or nowhere. Not when something
+  /** To the button's row if the place is locked, gone or nowhere. Not when something
    * else has the focus by now, also on the website around the widget. */
   function giveFocus(place: Element | null | undefined) {
     const row = buttonRow.current
@@ -177,7 +177,9 @@ export function ApplicationForm({
     )
       return
     const target =
-      place instanceof HTMLElement && !place.matches('body, :disabled')
+      place instanceof HTMLElement &&
+      place.isConnected &&
+      !place.matches('body, :disabled')
         ? place
         : row
     if (target === row) row.tabIndex = -1

@@ -415,6 +415,8 @@ for (const [host, baseURL, server, company, path] of [
       for (let n = 0; n < 2; n++) {
         await visitor.goBack()
         await expect(question).toBeVisible()
+        // Once more while it is open.
+        if (n > 0) await visitor.goBack()
         await visitor.keyboard.press('Escape')
         await expect(question).toHaveCount(0)
         await expect(visitor).toHaveURL(address)
