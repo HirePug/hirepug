@@ -3,11 +3,15 @@ import { BackIcon } from '#/components/icons.tsx'
 import { JobPage, PoweredBy, ThankYou } from '#/components/careers.tsx'
 import { FailedCard } from '#/components/problem-page.tsx'
 import { appliedSearch, onlyOnEnter } from '#/lib/careers.ts'
-import { getEmbeddedJob } from '#/lib/functions/careers.ts'
+import { countsViews, getEmbeddedJob } from '#/lib/functions/careers.ts'
 
 export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
-  loader: ({ params }) => getEmbeddedJob({ data: params }),
+  loader: ({ params, cause }) => {
+    countsViews.onLoad(cause, params)
+    return getEmbeddedJob({ data: params })
+  },
+  onEnter: countsViews.onEnter,
   shouldReload: onlyOnEnter,
   // Another job is never shown as this tab had it before, also when someone
   // jumps to it in the history, and starts with an empty form.

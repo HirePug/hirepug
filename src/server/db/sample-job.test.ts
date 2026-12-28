@@ -22,6 +22,7 @@ import {
   emailMessage,
   job,
   jobMember,
+  jobViewDaily,
   member,
   organization,
   source,
@@ -255,6 +256,26 @@ it('is in no figure of the reports, and a real job is', async () => {
   await applications.changeApplications(viewer, [amara!.id], {
     action: 'reject',
   })
+  // As if it was open once, and someone was answered.
+  await getDb()
+    .insert(jobViewDaily)
+    .values({
+      organizationId: orgId,
+      jobId: sampleId,
+      day: new Date().toISOString().slice(0, 10),
+      count: 5,
+    })
+  await getDb().insert(emailMessage).values({
+    organizationId: orgId,
+    applicationId: amara!.id,
+    sentBy: viewer.userId,
+    toCandidate: true,
+    to: amara!.email,
+    subject: 'Hi',
+    body: 'x',
+    status: 'sent',
+  })
+  await getDb().update(application).set({ origin: 'applied' })
   const range = reportRange({ period: '30d', from: '', to: '' })
   for (const jobId of [undefined, sampleId]) {
     const report = await getReport(viewer, range, jobId)
@@ -264,7 +285,9 @@ it('is in no figure of the reports, and a real job is', async () => {
       hires: 0,
       daysToHire: null,
       rejections: 0,
+      daysToReply: null,
     })
+    expect(report.jobViews).toEqual([])
     expect(report.sources).toEqual([])
     expect(report.origins).toEqual({ applied: 0, sourced: 0 })
     expect(report.stageDays).toEqual([])

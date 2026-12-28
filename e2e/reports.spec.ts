@@ -3,8 +3,10 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  createBoard,
   createDraft,
   expect,
+  queryDatabase,
   shareJobs,
   signUpWithCompany,
   test,
@@ -231,6 +233,43 @@ test('the text on reports follows hires and rejections', async ({ page }) => {
     .toBe(400)
 })
 
+test('job views stand beside how many people applied', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Shop Fronts')
+  await createBoard(page, 'Florist', { Applied: ['Fay', 'Finn', 'Flo'] })
+  await createBoard(page, 'Butcher', { Applied: ['Ben', 'Bo'] })
+  const change = (text: string) => queryDatabase('open', text, ['Shop Fronts'])
+  const company = '(select id from organization where name = $1)'
+  // Bo was added by the team.
+  await change(
+    `update application set origin = 'applied' from candidate
+     where candidate.id = candidate_id and full_name <> 'Bo'
+       and application.organization_id = ${company}`,
+  )
+  await change(
+    `insert into job_view_daily (organization_id, job_id, day, count)
+     select organization_id, id, (now() at time zone 'UTC')::date,
+       case title when 'Florist' then 2 else 40 end
+     from job where organization_id = ${company}`,
+  )
+  await page.goto('/dashboard/reports')
+  await page.waitForLoadState('networkidle')
+  const section = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Job views' }),
+  })
+  await expect(section.getByRole('listitem')).toHaveText([
+    /^Butcher401 applied, 3% of views$/,
+    /^Florist23 applied$/,
+  ])
+  await section
+    .getByRole('button', { name: /between chart and table$/ })
+    .click()
+  await expect(section.getByRole('row')).toHaveText([
+    'JobViewsAppliedRate',
+    'Butcher4013%',
+    'Florist23–',
+  ])
+})
+
 test('exports need a session', async ({ request }) => {
   expect((await request.get('/api/export/candidates')).status()).toBe(401)
 })
@@ -269,10 +308,25 @@ test('a long job title fits, and so do the names of the columns', async ({
     await expectToFit()
   }
 
+  await queryDatabase(
+    'open',
+    `insert into job_view_daily (organization_id, job_id, day, count)
+     select organization_id, job.id, (now() at time zone 'UTC')::date, 1240
+     from job join organization on organization.id = organization_id
+     where organization.name = $1`,
+    ['Long Titles'],
+  )
   await page.goto('/dashboard/reports')
+  await expect(page.getByText('0 applied, 0% of views')).toHaveCount(3)
+  await expectToFit()
   // Enabled buttons do nothing before the page is ready.
   await page.waitForLoadState('networkidle')
-  for (const name of ['Candidates per stage', 'Applied or sourced', 'Sources'])
+  for (const name of [
+    'Candidates per stage',
+    'Applied or sourced',
+    'Sources',
+    'Job views',
+  ])
     await page
       .getByRole('button', { name: `Switch ${name} between chart and table` })
       .click()
@@ -282,7 +336,8 @@ test('a long job title fits, and so do the names of the columns', async ({
   await expect(page.getByRole('columnheader', { name: 'People' })).toHaveCount(
     0,
   )
-  for (const width of [375, 1280]) {
+  await expectToFit()
+  for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     const cut = await page
       .getByRole('columnheader')

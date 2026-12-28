@@ -1,9 +1,11 @@
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import {
+  getRequestHeader,
   getRequestHeaders,
   setResponseStatus,
 } from '@tanstack/react-start/server'
+import { isbot } from 'isbot'
 import { z } from 'zod'
 import { noAddress } from '#/lib/address.ts'
 import {
@@ -38,10 +40,12 @@ import {
   findMembership,
   findOrganizationBySlug,
 } from '#/server/db/organizations.ts'
+import { addJobView } from '#/server/db/job-views.ts'
 import { getBilling, isReadOnly } from '#/server/db/billing.ts'
 import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
 import type { organization as organizationTable } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
+import { logError } from '#/server/log-error.ts'
 
 // Everything here is public: no function may return private data.
 
@@ -177,6 +181,45 @@ export const getEmbeddedJob = createServerFn()
     if (found?.job.status !== 'open') throw notFound()
     return publicJob(found)
   })
+
+const saveJobView = createServerFn({ method: 'POST' })
+  .validator(jobAddress)
+  .handler(async ({ data }) => {
+    const browser = getRequestHeader('user-agent')
+    if (!browser || isbot(browser)) return
+    try {
+      await addJobView(data.orgSlug, data.jobSlug)
+    } catch (error) {
+      logError('[views] could not count a view:', error)
+    }
+  })
+
+/** Counts that someone opened a job's page. Nothing waits for it, and the page
+ * works without it. */
+const countJobView = (address: z.output<typeof jobAddress>) =>
+  void saveJobView({ data: address }).catch(() => {})
+
+/**
+ * For the routes of a job's page. Not in what loads the page: that also runs
+ * ahead, when the pointer is on a link, and a click then may not load it again.
+ */
+export const countsViews = {
+  // Runs on the server for an address, and in the browser for a click.
+  onEnter: ({
+    status,
+    params,
+  }: {
+    status: string
+    params: z.output<typeof jobAddress>
+  }) => {
+    if (status === 'success') countJobView(params)
+  },
+  /** For the loader: from one job straight to another, as with a jump in the
+   * history, the route stays. */
+  onLoad: (cause: string, params: z.output<typeof jobAddress>) => {
+    if (cause === 'stay') countJobView(params)
+  },
+}
 
 // People need longer than this to apply. Bots do not.
 // shortcut: a bot can send an old timestamp. CAPTCHA_DRIVER stops those.

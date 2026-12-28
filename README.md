@@ -7,7 +7,7 @@ HirePug is an open-source applicant tracking system for small teams. Post jobs, 
 - **Jobs and a careers page** that search engines understand, and a widget for your own website.
 - **A pipeline** per job, with drag and drop, notes, reviews and interviews.
 - **Email** to candidates from templates, with calendar invitations for interviews.
-- **Reports** on applications, stages, time to hire and sources, and CSV exports.
+- **Reports** on applications, stages, time to hire, time to first reply, job views and sources, and CSV exports.
 - **Privacy**: delete or export a candidate, set a time limit for keeping them, and an audit log.
 - **No per-seat pricing, no limits**: your whole team, on your own server.
 

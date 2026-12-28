@@ -4,15 +4,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, expect, it } from 'vitest'
 import { defaultRejectionReasons } from '#/lib/application.ts'
+import { reportRange } from '#/lib/reports.ts'
 import { getAuth } from '#/server/auth.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
 import { listLocations } from '#/server/db/locations.ts'
+import { getReport } from '#/server/db/reports.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, user } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { seedDemo } from '#/server/db/seed-demo.ts'
 import { getEnv } from '#/server/env.ts'
+import { asOwner } from '../../../test/viewer.ts'
 
 let orgId: string
 const login = { email: 'seed@example.com', password: 'a long password' }
@@ -100,6 +103,24 @@ it('has reviews in several stages, some hidden from the owner, and one draft', a
   expect(
     await count(sql`select count(*) n from review where status = 'draft'`),
   ).toBe(1)
+})
+
+it('has figures for every open job in the last 30 days', async () => {
+  const report = await getReport(
+    asOwner(orgId),
+    reportRange({ period: '30d', from: '', to: '' }),
+  )
+  expect(report.numbers.daysToReply).toBeGreaterThan(0)
+  expect(report.jobViews).toHaveLength(report.numbers.openJobs)
+  for (const { title, views, applied } of report.jobViews) {
+    expect(views, title).toBeGreaterThan(applied)
+  }
+  expect(
+    await count(sql`select count(*) n from job_view_daily v
+      join job j on j.id = v.job_id
+      where v.day < (j.published_at at time zone 'UTC')::date
+        or v.day > (now() at time zone 'UTC')::date`),
+  ).toBe(0)
 })
 
 it('has the whole team on every job, led by its creator', async () => {
