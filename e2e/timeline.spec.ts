@@ -188,7 +188,7 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
     'open',
     `insert into activity (organization_id, application_id, type, data, created_at)
      select organization_id, id, type,
-       '{"startsAt": "2099-01-05T10:00:00Z", "from": {"name": "A"}, "to": {"name": "B"}}',
+       '{"startsAt": "2099-01-05T10:00:00Z", "from": {"name": "A"}, "to": {"name": "B"}, "stage": "C"}',
        now() - interval '1 day' - interval '1 minute' * position
      from application, unnest(string_to_array($2, ',')) with ordinality as t (type, position)
      where id = $1`,
@@ -268,9 +268,9 @@ test('shows an icon per kind of event, and only emails to the candidate', async 
      ), notes as (
        update note set author_id = person.id from person
        where application_id = $1
-     ), evaluations as (
-       insert into evaluation (organization_id, application_id, author_id, rating, comment)
-       select organization_id, application.id, person.id, 3, $2
+     ), reviews as (
+       insert into review (organization_id, application_id, stage_name, author_id, verdict, takeaways, status)
+       select organization_id, application.id, $2, person.id, 3, $2, 'submitted'
        from application, person where application.id = $1
      ), planned as (
        insert into interview (organization_id, application_id, starts_at,

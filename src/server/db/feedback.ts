@@ -1,6 +1,5 @@
 import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
-import type { z } from 'zod'
-import type { ActivityData, evaluationSchema } from '#/lib/application.ts'
+import type { ActivityData } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
 import { fromZonedTime } from '#/lib/interviews.ts'
 import type { InterviewInput } from '#/lib/interviews.ts'
@@ -26,7 +25,6 @@ import {
   application,
   candidate,
   emailMessage,
-  evaluation,
   interview,
   interviewInterviewer,
   job,
@@ -35,11 +33,11 @@ import {
   user,
 } from '#/server/db/schema.ts'
 
-// Data access for what the team adds to an application: notes, evaluations and
-// interviews. As everywhere, the viewer comes from the caller's verified
-// membership.
+// Data access for what the team adds to an application: notes and interviews, with
+// reviews in db/reviews.ts. As everywhere, the viewer comes from the caller's
+// verified membership.
 
-const record = (
+export const record = (
   tx: Tx,
   viewer: Viewer,
   applicationId: string,
@@ -199,30 +197,6 @@ export async function deleteNote(viewer: Viewer, noteId: string) {
     .where(isOwnNote(viewer, noteId))
     .returning({ id: note.id })
   if (rows.length === 0) throw new Error('You can only delete your own notes.')
-}
-
-/** Saves this user's one evaluation of an application. */
-export function saveEvaluation(
-  viewer: Viewer,
-  applicationId: string,
-  input: z.output<typeof evaluationSchema>,
-) {
-  return getDb().transaction(async (tx) => {
-    await checkApplication(tx, viewer, applicationId, 'seeCandidates')
-    await tx
-      .insert(evaluation)
-      .values({
-        ...input,
-        organizationId: viewer.orgId,
-        authorId: viewer.userId,
-        applicationId,
-      })
-      .onConflictDoUpdate({
-        target: [evaluation.applicationId, evaluation.authorId],
-        set: { ...input, updatedAt: new Date() },
-      })
-    await record(tx, viewer, applicationId, 'evaluated')
-  })
 }
 
 export function listInterviews(viewer: Viewer, applicationId: string) {

@@ -17,7 +17,6 @@ import {
 } from '#/components/form.tsx'
 import { LockIcon } from '#/components/icons.tsx'
 import { Initials } from '#/components/initials.tsx'
-import { Section } from '#/components/page.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -27,19 +26,14 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
 import { Switch } from '#/components/ui/switch.tsx'
-import { evaluationSchema, noteSchema, ratings } from '#/lib/application.ts'
-import type { Rating } from '#/lib/application.ts'
+import { noteSchema } from '#/lib/application.ts'
 import { mentionGroups } from '#/lib/email-templates.ts'
-import {
-  deleteNote,
-  saveEvaluation,
-  saveNote,
-} from '#/lib/functions/applications.ts'
+import { deleteNote, saveNote } from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
 
-// What the team writes about an application.
+// What the team writes about an application, with reviews in reviews.tsx.
 
 /** The accounts of people who left the team still have a name. */
 export const personName = (name: string | null) => name ?? 'Deleted user'
@@ -346,117 +340,5 @@ function NoteForm({
         )}
       </div>
     </form>
-  )
-}
-
-const ratingOptions = ([1, 2, 3, 4] as const).map((value) => ({
-  value,
-  label: ratings[value],
-}))
-
-export function Evaluations({
-  application: { id, evaluations, viewerId },
-}: {
-  application: ApplicationDetails
-}) {
-  const queryClient = useQueryClient()
-  const orRefused = useRefusalToast()
-  const own = evaluations.find((row) => row.authorId === viewerId)
-  const { form, errors, formError, pending } = useForm(
-    evaluationSchema,
-    async (input) => {
-      await orRefused(saveEvaluation({ data: { applicationId: id, ...input } }))
-      await queryClient.invalidateQueries({ queryKey: jobsKey })
-      toast.success('Evaluation saved')
-    },
-  )
-  const summary = ratingOptions
-    .map(({ value, label }) => ({
-      label,
-      count: evaluations.filter((row) => row.rating === value).length,
-    }))
-    .filter(({ count }) => count > 0)
-    .map(({ label, count }) => `${count} × ${label}`)
-
-  return (
-    <Section title="Evaluations">
-      {evaluations.length > 0 && (
-        <>
-          <p className="font-semibold">{summary.join(', ')}</p>
-          <ul className="grid gap-4">
-            {evaluations.map((row) => (
-              <li key={row.id} className="flex gap-3">
-                <Initials name={personName(row.author)} />
-                <div className="grid min-w-0 gap-0.5">
-                  <p className="wrap-anywhere">
-                    <span className="font-semibold">
-                      {personName(row.author)}
-                    </span>
-                    : {ratings[row.rating as Rating]}
-                  </p>
-                  {row.comment && (
-                    <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
-                      {row.comment}
-                    </p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <form
-        {...form}
-        className={cn(
-          'grid gap-4',
-          evaluations.length > 0 && 'border-t border-border pt-5',
-        )}
-      >
-        <fieldset
-          aria-describedby={errors.rating ? 'rating-message' : undefined}
-        >
-          <legend className="mb-2 font-semibold">Your rating</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {ratingOptions.map(({ value, label }) => (
-              <label
-                key={value}
-                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-full border border-input px-4 font-semibold has-checked:border-primary has-checked:bg-tint-strong has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
-              >
-                <input
-                  type="radio"
-                  name="rating"
-                  value={value}
-                  defaultChecked={own?.rating === value}
-                  className="size-4 accent-primary"
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-          {errors.rating && (
-            <p
-              id="rating-message"
-              className="mt-2 text-[15px] font-semibold text-destructive"
-            >
-              {errors.rating}
-            </p>
-          )}
-        </fieldset>
-        <TextareaField
-          label="Comment (optional)"
-          name="comment"
-          defaultValue={own?.comment}
-          error={errors.comment}
-        />
-        <FormError>{formError}</FormError>
-        <SubmitButton
-          pending={pending}
-          size="sm"
-          className="justify-self-start"
-        >
-          {own ? 'Update evaluation' : 'Save evaluation'}
-        </SubmitButton>
-      </form>
-    </Section>
   )
 }

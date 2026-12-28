@@ -1,5 +1,4 @@
-import { arrival, ratings } from '#/lib/application.ts'
-import type { Rating } from '#/lib/application.ts'
+import { arrival, verdicts } from '#/lib/application.ts'
 import {
   findApplication,
   findCandidate,
@@ -8,10 +7,12 @@ import {
 } from '#/server/db/applications.ts'
 import { listInterviews } from '#/server/db/feedback.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { findReviews, recordDownload } from '#/server/db/reviews.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { zip } from '#/server/zip.ts'
 
-/** Everything about a candidate: a JSON file and their files, as a zip. */
+/** Everything about a candidate: a JSON file and their files, as a zip. It has
+ * all reviews. The timeline says so for those that were hidden from the viewer. */
 export async function exportCandidate(viewer: Viewer, candidateId: string) {
   const person = await findCandidate(viewer, candidateId)
   if (!person) return undefined
@@ -52,6 +53,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     }
   }
   const applications = []
+  const hidden = []
   for (const { id, stage } of person.applications) {
     const found = await findApplication(viewer, id)
     if (!found) continue
@@ -61,6 +63,12 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     const emails = []
     for (const { applicationId: _, ...message } of found.emails)
       emails.push(await exportEmail(message))
+    const reviews = (await findReviews(viewer, id)).filter(
+      ({ status }) => status === 'submitted',
+    )
+    for (const { isHidden, stageId } of reviews) {
+      if (isHidden && stageId) hidden.push({ applicationId: id, stageId })
+    }
     applications.push({
       job: found.job.title,
       stage,
@@ -81,11 +89,16 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
         private: isPrivate,
         createdAt,
       })),
-      evaluations: found.evaluations.map(({ author, rating, comment }) => ({
-        author,
-        rating: ratings[rating as Rating],
-        comment,
-      })),
+      reviews: reviews.map(
+        ({ stageName, author, verdict, takeaways, submittedAt, isEdited }) => ({
+          stage: stageName,
+          author,
+          verdict: verdict && verdicts[verdict],
+          takeaways,
+          submittedAt,
+          edited: isEdited,
+        }),
+      ),
       interviews: (await listInterviews(viewer, id)).map(
         ({ id: _, invited: __, interviewers, ...interview }) => ({
           ...interview,
@@ -124,11 +137,14 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     applications,
     emailsWithoutApplication,
   }
-  return zip([
+  const download = zip([
     {
       name: 'candidate.json',
       content: Buffer.from(JSON.stringify(data, null, 2)),
     },
     ...files,
   ])
+  // Last, so that nothing is recorded when something above fails.
+  await recordDownload(viewer, hidden)
+  return download
 }

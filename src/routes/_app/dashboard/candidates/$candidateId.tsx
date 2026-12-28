@@ -315,7 +315,7 @@ function PersonalData({ id, name }: { id: string; name: string }) {
   return (
     <Section
       title="Personal data"
-      description="The download has everything about this person, including your team’s notes, also private ones, and evaluations. Read it before you pass it on."
+      description="The download has everything about this person, including your team’s notes, also private ones, and reviews. If it has reviews that are still hidden from you, the timeline will say that you downloaded them. Read it before you pass it on."
     >
       <div className="flex flex-wrap gap-3">
         <Button asChild variant="outline">
@@ -328,7 +328,7 @@ function PersonalData({ id, name }: { id: string; name: string }) {
           label="Delete candidate"
           ariaLabel={`Delete candidate ${name}`}
           title={`Delete ${name}?`}
-          description="This deletes their details, applications, notes, evaluations, emails and files for good. Cancel planned interviews first, so that everyone is told."
+          description="This deletes their details, applications, notes, reviews, emails and files for good. Cancel planned interviews first, so that everyone is told."
           onConfirm={remove}
         />
       </div>

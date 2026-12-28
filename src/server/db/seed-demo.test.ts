@@ -76,6 +76,32 @@ it('has one application with a conversation, and an unread answer', async () => 
   ).toBe(0)
 })
 
+it('has reviews in several stages, some hidden from the owner, and one draft', async () => {
+  const submitted = sql`from review r where status = 'submitted'`
+  expect(
+    await count(sql`select count(distinct stage_name) n ${submitted}`),
+  ).toBe(3)
+  const byOwner = sql`exists (select from review o join "user" u
+    on u.id = o.author_id where u.email = ${login.email}
+      and o.status = 'submitted' and o.application_id = r.application_id
+      and o.stage_id = r.stage_id)`
+  expect(
+    await count(sql`select count(*) n ${submitted} and ${byOwner}`),
+  ).toBeGreaterThan(0)
+  expect(
+    await count(sql`select count(*) n ${submitted} and not ${byOwner}`),
+  ).toBeGreaterThan(0)
+  expect(
+    await count(sql`select count(*) n from review r
+      join "user" u on u.id = r.author_id
+      join application a on a.id = r.application_id and a.stage_id = r.stage_id
+      where r.status = 'draft' and u.email = ${login.email}`),
+  ).toBe(1)
+  expect(
+    await count(sql`select count(*) n from review where status = 'draft'`),
+  ).toBe(1)
+})
+
 it('has the whole team on every job, led by its creator', async () => {
   expect(
     await count(sql`select count(*) n from job j join member m

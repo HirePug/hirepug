@@ -37,13 +37,18 @@ import { findMembership } from '#/server/db/organizations.ts'
 import { addReason } from '#/server/db/rejection-reasons.ts'
 import { getReport } from '#/server/db/reports.ts'
 import {
+  listReviews,
+  saveDraft,
+  saveReview,
+  skipReview,
+} from '#/server/db/reviews.ts'
+import {
   activity,
   application,
   applicationAnswer,
   candidate,
   emailAttachment,
   emailMessage,
-  evaluation,
   file,
   interview,
   interviewInterviewer,
@@ -53,6 +58,8 @@ import {
   member,
   note,
   organization,
+  review,
+  reviewSkip,
   stage,
   user,
 } from '#/server/db/schema.ts'
@@ -143,6 +150,10 @@ const apply = (
     })
     .then(({ id }) => id)
 
+/** The stage that an application is in. */
+const stageOf = async (id: string) =>
+  (await applications.findApplication(ada, id))!.stageId
+const opinion = { verdict: 4, takeaways: 'Secret' } as const
 const everything = { q: '', stage: '', status: '', page: 1 } as const
 const meeting = {
   date: '2099-01-02',
@@ -192,7 +203,7 @@ beforeEach(async () => {
   inB = await apply(jobB, 'Bob', undefined, [{ questionId, value: 'Because' }])
   resumeB = (await applications.findApplication(ada, inB))!.resume!.id
   await feedback.addNote(dan, inB, 'Secret')
-  await feedback.saveEvaluation(dan, inB, { rating: 4, comment: 'Secret' })
+  await saveReview(dan, inB, await stageOf(inB), opinion)
   await feedback.saveInterview(dan, inB, undefined, {
     ...meeting,
     interviewerIds: [dan.userId],
@@ -214,6 +225,7 @@ async function read(viewer: Viewer, jobId: string, applicationId: string) {
     ).rows,
     application: found,
     interviews: await feedback.listInterviews(viewer, applicationId),
+    reviews: await listReviews(viewer, applicationId),
   }
 }
 
@@ -225,6 +237,7 @@ const nothing = {
   applicants: [],
   application: undefined,
   interviews: [],
+  reviews: [],
 }
 
 /** Every row that a change could touch. */
@@ -240,7 +253,8 @@ const snapshot = () =>
       applicationAnswer,
       activity,
       note,
-      evaluation,
+      review,
+      reviewSkip,
       interview,
       interviewInterviewer,
       emailMessage,
@@ -552,9 +566,14 @@ describe('a member who is not on a job', () => {
         application: {
           answers: [{ value: 'Because' }],
           notes: [{ body: 'Secret' }],
-          evaluations: [{ rating: 4 }],
         },
         interviews: [{ status: 'scheduled' }],
+        // Of owners and admins too, until they submit their own.
+        reviews: [
+          viewer === dan
+            ? { own: opinion, hidden: 0 }
+            : { own: undefined, hidden: 1, others: [] },
+        ],
       })
       expect(
         await applications.findFileForUser(viewer.userId, resumeB),
@@ -625,7 +644,9 @@ describe('a member who is not on a job', () => {
       () => feedback.addNote(cem, inB, '@Ada'),
       () => feedback.updateNote(cem, noteId, '@Ada'),
       () => feedback.deleteNote(cem, noteId),
-      () => feedback.saveEvaluation(cem, inB, { rating: 1, comment: '' }),
+      () => saveReview(cem, inB, stageIds[0]!, opinion),
+      () => saveDraft(cem, inB, stageIds[0]!, opinion),
+      () => skipReview(cem, inB, stageIds[0]!),
       () => feedback.saveInterview(cem, inB, undefined, plan),
       () => feedback.saveInterview(cem, inB, interviewId, plan),
       () => feedback.closeInterview(cem, inB, interviewId, 'completed'),
@@ -1369,8 +1390,13 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
     ],
     [
       'seeCandidates',
-      'evaluate',
-      (by) => feedback.saveEvaluation(by, inB, { rating: 1, comment: '' }),
+      'review',
+      async (by) => saveReview(by, inB, await stageOf(inB), opinion),
+    ],
+    [
+      'seeCandidates',
+      'draft a review',
+      async (by) => saveDraft(by, inB, (await stageIds())[1]!, opinion),
     ],
     ['editPost', 'publish', status('publish')],
     ['manageJob', 'close', status('close')],

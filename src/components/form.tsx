@@ -58,7 +58,8 @@ export function useForm<T extends z.ZodType>(
         found[String(issue.path[0])] ??= issue.message
       }
       setErrors(found)
-      const first = form.elements.namedItem(Object.keys(found)[0] ?? '')
+      const named = form.elements.namedItem(Object.keys(found)[0] ?? '')
+      const first = named instanceof RadioNodeList ? named[0] : named
       if (first instanceof HTMLElement) first.focus()
       return
     }
