@@ -42,6 +42,10 @@ it.each([
     `\nLe ven. 3 avr. 2026 à 22:13, Olga Owner <reply@reply.example.com> a écrit :\n\n> Bonjour Ann,`,
   ],
   [
+    'someone with a full stop in their name',
+    `\nOn 3 Apr 2026, J. Smith wrote:\n> Hi Ann,`,
+  ],
+  [
     'text that was HTML',
     `On Fri, Apr 3, 2026 at 10:13 PM Olga Owner <reply@reply.example.com> wrote:\nHi Ann,\nAre you free?`,
   ],
@@ -91,6 +95,16 @@ it('keeps what was written above a quote', () => {
 })
 
 it.each([
+  'I can do Thursday at 14:00. About your question:',
+  'Please use new@example.com from now on. You asked:',
+  'On Thursday at 14:00 I can. You wrote:',
+])('keeps an own line right above a quote: %s', (line) => {
+  const text = `Hi Olga,\n\n${line}\n`
+  const quote = '> Where do you live?'
+  expect(splitQuote(text + quote)).toEqual({ text, quote })
+})
+
+it.each([
   '>',
   ' ',
   '\n',
@@ -107,6 +121,7 @@ it.each([
   '*',
   ':',
   '1',
+  '. ',
 ])('is quick with 100,000 characters of %j', (part) => {
   const body = part.repeat(Math.ceil(100_000 / part.length))
   const start = performance.now()

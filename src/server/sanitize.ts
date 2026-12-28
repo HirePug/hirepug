@@ -29,14 +29,26 @@ const MAX_HTML = 1_000_000
 
 /** The text of an email that has no text part. Not HTML: `<` stays `<`. */
 export function htmlToText(html: string): string {
+  // How many `pre` tags are open.
+  let pre = 0
   return (
-    sanitizeHtml(html.slice(0, MAX_HTML), {
+    sanitizeHtml(html.slice(0, MAX_HTML).replace(/\r\n?/g, '\n'), {
       allowedTags: ['br', ...blocks],
       allowedAttributes: {},
       // Nothing else in a `head` has text. Without `head` itself, which would
       // take the whole email along when its end is missing.
       nonTextTags: ['script', 'style', 'title', 'textarea', 'option', 'xmp'],
     })
+      // How Outlook writes a blank line.
+      .replace(/<(p|div)>(\s+)<\/\1>/g, (all, tag: string, space: string) =>
+        space.includes('\u00a0') ? `<${tag}><br /></${tag}>` : all,
+      )
+      // The first line break in a `pre` is not part of its text.
+      .replace(/<pre>\n?|<\/pre>|\n/g, (part) => {
+        if (part === '\n') return pre > 0 ? '<br />' : part
+        pre += part === '</pre>' ? -1 : 1
+        return part
+      })
       .replace(/\s+/g, ' ')
       .replace(/ ?<br \/> ?/g, '\n')
       // One new line, however many of these tags are next to each other.

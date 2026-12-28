@@ -4,7 +4,9 @@ import {
   fileExtension,
   resumeTypes,
 } from '#/lib/application.ts'
+import { getDb } from '#/server/db/client.ts'
 import {
+  areFilesStored,
   cleanFileName,
   findReceiver,
   markNotDelivered,
@@ -19,6 +21,7 @@ import {
 import type { ReceivedAttachment } from '#/server/drivers/inbound/index.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
+import { deleteFiles } from '#/server/jobs/files.ts'
 import { logError } from '#/server/log-error.ts'
 import { checkResume } from '#/server/resume-type.ts'
 import { getBoss } from '#/server/runtime.ts'
@@ -54,12 +57,28 @@ export async function registerInboundWorker(boss: PgBoss): Promise<void> {
   )
 }
 
-/** Deletes files that belong to no email. */
+/** Deletes files that belong to no email, later if it does not work now. */
 async function discard(keys: string[]) {
   for (const key of keys) {
     await getStorageDriver()
       .delete(key)
+      .catch(() => getDb().transaction((tx) => deleteFiles(tx, [key])))
       .catch(() => console.error(`[storage] could not delete ${key}`))
+  }
+}
+
+/** Whether to keep the files of an email that could not be stored: the database
+ * can have it, when only its answer was lost. */
+async function mustKeep(orgId: string, keys: string[]) {
+  if (keys.length === 0) return false
+  try {
+    return await areFilesStored(orgId, keys)
+  } catch (error) {
+    logError(
+      `[inbound] these files stay, and may belong to no email: ${keys.join(', ')}:`,
+      error,
+    )
+    return true
   }
 }
 
@@ -101,7 +120,7 @@ async function receive(emailId: string, lastAttempt: boolean) {
   if (!orgId) return
   const attachments: Attachment[] = []
   const keys: string[] = []
-  let stored = false
+  let keep = false
   try {
     for (const attachment of email.attachments.slice(0, MAX_LISTED)) {
       const name = cleanFileName(attachment.name)
@@ -117,9 +136,14 @@ async function receive(emailId: string, lastAttempt: boolean) {
       if (saved) keys.push(saved.storageKey)
       attachments.push({ name, saved })
     }
-    stored = await storeReceivedEmail(email, attachments)
+    try {
+      keep = await storeReceivedEmail(email, attachments)
+    } catch (error) {
+      keep = await mustKeep(orgId, keys)
+      throw error
+    }
   } finally {
-    if (!stored) await discard(keys)
+    if (!keep) await discard(keys)
   }
 }
 

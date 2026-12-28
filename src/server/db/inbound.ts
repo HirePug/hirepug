@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 import type { Column } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -317,6 +317,27 @@ export function storeReceivedEmail(
     return true
   })
 }
+
+/** Whether an email was stored with these files. When storing it failed because
+ * the connection broke, the database can still be busy with it: this waits. */
+export const areFilesStored = (orgId: string, storageKeys: string[]) =>
+  getDb().transaction(async (tx) => {
+    await tx.execute(sql`set local lock_timeout = '10s'`)
+    // `findTarget` holds on to the company until the email is stored.
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, orgId))
+      .for('update')
+    const stored = await tx.$count(
+      file,
+      and(
+        eq(file.organizationId, orgId),
+        inArray(file.storageKey, storageKeys),
+      ),
+    )
+    return stored > 0
+  })
 
 /** Records that an email to a candidate did not arrive. Does nothing for any
  * other email. */

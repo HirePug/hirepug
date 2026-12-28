@@ -43,7 +43,7 @@ import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { localDriver } from '#/server/drivers/storage/local.ts'
 import { getEnv } from '#/server/env.ts'
 import { createEmailQueue } from '#/server/jobs/email.ts'
-import { createFileQueue } from '#/server/jobs/files.ts'
+import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import {
   createInboundQueue,
   handleInboundWebhook,
@@ -993,6 +993,175 @@ describe('attachments', () => {
     await receiveEmail('resend-1')
     expect(await received()).toEqual([])
     await nothingSaved()
+  })
+
+  describe('when the database is lost', () => {
+    /** Fails in some of the transactions that follow, counted from 1. */
+    function lose(when: Record<number, 'before' | 'while' | 'after'>) {
+      const db = getDb()
+      const transaction = db.transaction.bind(db)
+      let count = 0
+      const spy = vi
+        .spyOn(db, 'transaction')
+        .mockImplementation(async (run, config) => {
+          const moment = when[++count]
+          const lost = new Error('Connection terminated')
+          if (moment === 'before') throw lost
+          if (moment !== 'while') {
+            const result = await transaction(run, config)
+            if (moment === 'after') throw lost
+            return result
+          }
+          return new Promise((_, reject) => {
+            void transaction(async (tx) => {
+              const result = await run(tx)
+              reject(lost)
+              await new Promise((resolve) => setTimeout(resolve, 300))
+              return result
+            }, config)
+          })
+        })
+      onTestFinished(() => spy.mockRestore())
+    }
+    const receiveTwoFiles = async () => {
+      fetchEmail.mockResolvedValueOnce(
+        answer(attachment('Secret a.pdf'), attachment('Secret b.pdf')),
+      )
+      await receiveEmail('resend-1')
+    }
+    const expectNothingPrivate = () =>
+      expect(
+        JSON.stringify(vi.mocked(console.error).mock.calls.map(String)),
+      ).not.toMatch(/secret|example\.com|hello|see you|aaaa/i)
+
+    // First it looks for the receiver, then it stores the email.
+    it.each(['after', 'while'] as const)(
+      'stay with an email that was stored: %s it was saved',
+      async (moment) => {
+        lose({ 2: moment })
+        await expect(receiveTwoFiles()).rejects.toThrow()
+        expect(await received()).toHaveLength(1)
+        expect(inStorage()).toHaveLength(2)
+
+        await receiveTwoFiles()
+        expect(await received()).toHaveLength(1)
+        expect(await teamEmails()).toHaveLength(1)
+        const files = await getDb().select().from(file)
+        expect(files).toHaveLength(2)
+        for (const { storageKey } of files) {
+          const content = await getStorageDriver().get(storageKey)
+          expect(Buffer.from(content!)).toEqual(pdf)
+        }
+        expect(inStorage()).toHaveLength(2)
+        expectNothingPrivate()
+      },
+    )
+
+    it('are deleted when the email was not stored', async () => {
+      lose({ 2: 'before' })
+      await expect(receiveTwoFiles()).rejects.toThrow()
+      await nothingSaved()
+    })
+
+    it('stay when it cannot look for the email, and the log has their keys', async () => {
+      lose({ 2: 'before', 3: 'before' })
+      await expect(receiveTwoFiles()).rejects.toThrow()
+      expect(await received()).toEqual([])
+      const kept = inStorage()
+      expect(kept).toHaveLength(2)
+      const log = String(vi.mocked(console.error).mock.calls)
+      for (const path of kept) {
+        expect(log).toContain(
+          path.slice(getEnv().STORAGE_LOCAL_PATH.length + 1),
+        )
+      }
+      expectNothingPrivate()
+    })
+  })
+
+  it.each([
+    [
+      'was dropped',
+      async () => {
+        const found = await applications.findApplication(asOwner(orgA), ann)
+        fetchFile.mockImplementationOnce(async () => {
+          await deleteCandidate(orgA, ada, found!.candidate.id)
+          return pdf
+        })
+      },
+    ],
+    [
+      'could not be stored',
+      () => {
+        fetchEmail.mockReset().mockResolvedValueOnce({
+          ...answer(attachment('Secret.pdf')),
+          receivedAt: new Date(NaN),
+        })
+      },
+    ],
+    [
+      'has a file that was saved in part',
+      () => {
+        const put = localDriver.put
+        const spy = vi
+          .spyOn(localDriver, 'put')
+          .mockImplementationOnce(async (...all) => {
+            await put(...all)
+            throw new Error('disk')
+          })
+        onTestFinished(() => spy.mockRestore())
+      },
+    ],
+  ])(
+    'are deleted later when that fails, of an email that %s',
+    async (_, prepare) => {
+      await boss.deleteAllJobs('delete-files')
+      fetchEmail.mockResolvedValueOnce(answer(attachment('Secret.pdf')))
+      await prepare()
+      const remove = vi
+        .spyOn(localDriver, 'delete')
+        .mockRejectedValueOnce(new Error('disk'))
+      onTestFinished(() => remove.mockRestore())
+      await receiveEmail('resend-1').catch(() => {})
+
+      const [path, ...others] = inStorage()
+      expect(others).toEqual([])
+      const key = path!.slice(getEnv().STORAGE_LOCAL_PATH.length + 1)
+      const { rows } = await getDb().execute(
+        sql`select data from pgboss.job where name = 'delete-files'`,
+      )
+      expect(rows).toEqual([{ data: { keys: [key] } }])
+      expect(String(vi.mocked(console.error).mock.calls)).not.toContain(
+        'could not delete',
+      )
+
+      const worker = new PgBoss(process.env.DATABASE_URL!)
+      await worker.start()
+      onTestFinished(() => worker.stop())
+      await registerFileWorker(worker)
+      await expect.poll(inStorage, { timeout: 10_000 }).toEqual([])
+    },
+    25_000,
+  )
+
+  it('are named in the log when they cannot be deleted later either', async () => {
+    const remove = vi
+      .spyOn(localDriver, 'delete')
+      .mockRejectedValueOnce(new Error('disk'))
+    const send = vi.spyOn(boss, 'send').mockRejectedValueOnce(new Error('gone'))
+    onTestFinished(() => {
+      remove.mockRestore()
+      send.mockRestore()
+    })
+    fetchEmail.mockResolvedValueOnce({
+      ...answer(attachment('Secret.pdf')),
+      receivedAt: new Date(NaN),
+    })
+    await expect(receiveEmail('resend-1')).rejects.toThrow()
+    const [path] = inStorage()
+    expect(console.error).toHaveBeenCalledWith(
+      `[storage] could not delete ${path!.slice(getEnv().STORAGE_LOCAL_PATH.length + 1)}`,
+    )
   })
 })
 
