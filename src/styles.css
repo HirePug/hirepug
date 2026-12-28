@@ -153,6 +153,11 @@
     ) {
     scroll-padding-bottom: 14rem;
   }
+  /* When a row at the top of the screen changes places with the next one, some
+     browsers scroll the page along with one of them. */
+  ol:has([data-move]) {
+    overflow-anchor: none;
+  }
   /* The widget shows the website behind it. */
   body:has([data-embed]) {
     @apply bg-transparent;

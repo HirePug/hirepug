@@ -143,7 +143,9 @@ test('the focus stays beside an interview or a note that is gone', async ({
 
     await confirm(deletes, 'Delete')
     await expect(notes.getByText('No notes yet.')).toBeVisible()
-    await expectConfirmedFocus(notes.locator(':focus'))
+    await expectConfirmedFocus(
+      notes.getByRole('group', { name: 'Notes', exact: true }),
+    )
     await page.keyboard.press('Tab')
     await expect(notes.getByRole('switch')).toBeFocused()
   }
@@ -181,12 +183,81 @@ test('the focus stays beside a question that is gone', async ({ page }) => {
 
     await confirm(remove('Why now?'), 'Delete')
     await expect(remove('Why now?')).toHaveCount(0)
-    await expectConfirmedFocus(questions.locator(':focus'))
+    await expectConfirmedFocus(
+      page.getByRole('group', { name: 'Your questions', exact: true }),
+    )
     await page.keyboard.press('Tab')
     await expect(
       page.getByRole('button', { name: 'Add question' }),
     ).toBeFocused()
   }
+})
+
+test('the focus stays in "Options" when another change is saved', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Options Typing')
+  await createDraft(page, 'Cook', 'Food')
+  const job = new URL(page.url()).pathname.split('/')[3]!
+  await queryDatabase(
+    'open',
+    `insert into job_question
+       (organization_id, job_id, label, type, options, required, position)
+     select organization_id, id, label, 'single_select', '{Red,Blue}', false,
+       place
+     from job, unnest(array['One?', 'Two?', 'Three?', 'Four?'])
+       with ordinality as new (label, place)
+     where id = $1`,
+    [job],
+  )
+  await page.goto(`/dashboard/jobs/${job}/form`, { waitUntil: 'networkidle' })
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const options = page.getByLabel('Options')
+  // The saves that wait for their answer, oldest first.
+  const saves: (() => void)[] = []
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    await new Promise<void>((resolve) => saves.push(resolve))
+    await route.continue()
+  })
+  /** Types in the middle of the options of a question. */
+  async function type(question: string) {
+    await button(`Edit: ${question}`).click()
+    await options.focus()
+    await page.keyboard.press('ControlOrMeta+Home')
+    await page.keyboard.type('Dark ')
+  }
+  async function expectKept() {
+    // Later than the focus would move.
+    await page.waitForTimeout(300)
+    await expect(options).toBeFocused()
+    await page.keyboard.type('and deep ')
+    await expect(options).toHaveValue('Dark and deep Red\nBlue')
+  }
+
+  await confirm(button('Delete: One?'), 'Delete')
+  await expect.poll(() => saves.length).toBe(1)
+  await type('Four?')
+  saves[0]!()
+  await expect(button('Delete: One?')).toHaveCount(0)
+  await expect(button('Save question')).toBeEnabled()
+  await expectKept()
+  await button('Cancel').click()
+
+  // A move that ends first, while nothing has the focus.
+  await button('Move down: Two?').click()
+  await confirm(button('Delete: Three?'), 'Delete')
+  await expect.poll(() => saves.length).toBe(3)
+  await page.getByRole('heading', { name: 'Your questions' }).click()
+  await expect(page.locator('body')).toBeFocused()
+  saves[1]!()
+  await expect(page.getByText('“Two?” moved down.')).toBeVisible()
+  await type('Four?')
+  saves[2]!()
+  await expect(button('Delete: Three?')).toHaveCount(0)
+  await expect(button('Save question')).toBeEnabled()
+  await expectKept()
 })
 
 test('removing someone in the hiring team dialog focuses its title', async ({

@@ -123,7 +123,9 @@ export function sayNotSaved(what: string, message: string) {
 
 /**
  * A button that asks first. When it goes away after confirming, for example
- * with its row, the focus goes to what is left around it in its `Section`.
+ * with its row, the focus goes to what is left around it in its `Section`. A
+ * box without a role then becomes a group, so that a screen reader says where
+ * the focus is.
  */
 export function ConfirmButton({
   label,
@@ -158,6 +160,16 @@ export function ConfirmButton({
         left?.closest('table') ?? left ?? focusWithoutSection?.current
       if (!place) return
       if (!place.matches('input, [tabindex]')) place.tabIndex = -1
+      if (place.matches(':is(div, section, span):not([role])')) {
+        const tab = place
+          .closest('[role=tabpanel]')
+          ?.getAttribute('aria-labelledby')
+        const name = tab
+          ? document.getElementById(tab)
+          : place.closest('section')?.querySelector('h2')
+        place.role = 'group'
+        place.ariaLabel = name?.textContent ?? null
+      }
       place.focus({ preventScroll: true })
     },
     [focusWithoutSection],

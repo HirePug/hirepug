@@ -86,6 +86,20 @@ export const stillAtUndo = () =>
 /** The query announces new data in a timeout, so wait until the page has it. */
 export const dataShown = () => new Promise((resolve) => setTimeout(resolve))
 
+/** Scrolls the page only as far as needed to show all of `control`, above the
+ * note that floats at the end of `list`. */
+function reveal(control: HTMLElement, list: HTMLElement) {
+  const note = list.querySelector<HTMLElement>('[data-table-note]')
+  // It is in sight already.
+  if (note?.contains(control)) return
+  const { top, bottom } = control.getBoundingClientRect()
+  // The note is 16px above the bottom of the screen.
+  const end = window.innerHeight - (note ? note.offsetHeight + 16 : 0)
+  // With 8px for the outline.
+  if (top < 0) window.scrollBy(0, top - 8)
+  else if (bottom > end) window.scrollBy(0, bottom - end + 8)
+}
+
 /**
  * Moves the focus after a change to a list in `root`: to the first of the
  * selectors that is there, or else of `fallback`. Not while the list is `busy`,
@@ -98,13 +112,13 @@ export function useListFocus(busy: boolean, ...fallback: string[]) {
     if (busy || focus.length === 0) return
     // Only this request: a newer one can be waiting already.
     setFocus((now) => (now === focus ? [] : now))
-    if (document.activeElement?.matches('input, select')) return
+    if (document.activeElement?.matches('input, select, textarea')) return
     for (const selector of [...focus, ...fallback]) {
       const found = root.current?.querySelector<HTMLElement>(selector)
-      if (!found) continue
-      // The note is in sight already. Scrolling to it would go down the page.
-      const preventScroll = found.closest('[data-table-note]') !== null
-      return found.focus({ preventScroll })
+      if (!root.current || !found) continue
+      // The browser would put it in the middle of the screen.
+      found.focus({ preventScroll: true })
+      return reveal(found, root.current)
     }
   }, [busy, focus])
   return {
