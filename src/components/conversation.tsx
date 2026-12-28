@@ -7,6 +7,7 @@ import { DownloadIcon, WarningIcon } from '#/components/icons.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { isUnsent } from '#/lib/email-templates.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { splitQuote } from '#/lib/quoted-text.ts'
 
@@ -232,7 +233,8 @@ export function Message({
         </p>
         {email.sendAs && (
           <p className="text-sm text-muted-foreground">
-            Sent by {personName(email.sender ?? null)}
+            {isUnsent(email.status) ? 'Scheduled' : 'Sent'} by{' '}
+            {personName(email.sender ?? null)}
           </p>
         )}
         <p className="font-medium">{email.subject || '(no subject)'}</p>

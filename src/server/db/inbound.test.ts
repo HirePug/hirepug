@@ -24,7 +24,11 @@ import {
   deleteOrganization,
   discardEmail,
 } from '#/server/db/deletion.ts'
-import { sendCandidateEmail, sendScheduledNow } from '#/server/db/emails.ts'
+import {
+  sendCandidateEmail,
+  sendDueEmail,
+  sendScheduledNow,
+} from '#/server/db/emails.ts'
 import { attachEmail } from '#/server/db/inbound.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
@@ -571,6 +575,38 @@ it('an answer to an email that was scheduled goes to its application', async () 
   ).rows
   await receive({ headers: { 'in-reply-to': sent!.id } })
   expect(await received()).toMatchObject([{ applicationId: ann }])
+})
+
+it('an answer does not stop an email that waits, which stays below it', async () => {
+  const viewer = asOwner(orgA, ada)
+  await sendCandidateEmail(
+    viewer,
+    ann,
+    { subject: 'Later', body: 'x' },
+    ada,
+    new Date(Date.now() + 86_400_000),
+  )
+  await receive({
+    recipients: [replyTo('a')],
+    subject: 'Answer',
+    receivedAt: new Date(),
+  })
+  // The newest first.
+  const listed = async () =>
+    (await applications.findApplication(viewer, ann))!.emails
+  const [waiting, ...before] = await listed()
+  expect(waiting).toMatchObject({ subject: 'Later', status: 'scheduled' })
+  expect(before[0]!.subject).toBe('Answer')
+  await getDb()
+    .update(emailMessage)
+    .set({ scheduledFor: sql`now()` })
+    .where(eq(emailMessage.id, waiting!.id))
+  await sendDueEmail(waiting!.id)
+  expect(await listed()).toMatchObject([
+    { subject: 'Later', status: 'queued' },
+    { subject: 'Answer' },
+    { subject: 'Hello' },
+  ])
 })
 
 describe('the team hears of an answer', () => {

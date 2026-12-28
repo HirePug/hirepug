@@ -126,7 +126,7 @@ export function ScheduleFields({
   })
   return (
     <div className="grid gap-2">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field
           label="Date"
           name="date"
@@ -151,13 +151,13 @@ export function ScheduleFields({
 
 type Sender = { id: string; name: string; signature?: string }
 
-const refusalOf = ({ name }: Sender) =>
-  senderRefused.replace('This person', () => name)
-
 /** Whose name an email carries: a choice from who can write to the candidates. */
 export function useSender(
   senders: ApplicationDetails['senders'],
   start: Sender,
+  /** Says that an email can't carry someone's name. */
+  refusalOf = ({ name }: Sender) =>
+    senderRefused.replace('This person', () => name),
 ) {
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
@@ -168,6 +168,7 @@ export function useSender(
     // Someone else took them off the job. They stay chosen until the person who
     // writes chooses someone else.
     gone: listed ? undefined : chosen,
+    refusal: refusalOf(chosen),
     choose: (id: string) =>
       setChosen(senders.find((person) => person.id === id) ?? chosen),
     /** Waits for a save. Its error names the person if they are refused. */
@@ -185,7 +186,7 @@ export function useSender(
 }
 
 export function SenderField({
-  sender: { from, gone, choose },
+  sender: { from, gone, refusal, choose },
   senders,
   viewerId,
   disabled,
@@ -207,9 +208,7 @@ export function SenderField({
       disabled={disabled}
       aria-invalid={gone && true}
       // Not twice: the form can say it too, beside its button.
-      error={
-        gone && formError !== refusalOf(gone) ? refusalOf(gone) : undefined
-      }
+      error={gone && formError !== refusal ? refusal : undefined}
       onChange={(event) => {
         choose(event.target.value)
         onChange()

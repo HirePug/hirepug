@@ -301,6 +301,71 @@ test('an email that went in the meantime keeps what is typed', async ({
   expect(await queued(to)).toBe(1)
 })
 
+test('its time passes while someone edits it', async ({ page }) => {
+  const to = await openCandidate(page, 'Overtaken Letters')
+  await schedule(page, 'Later')
+  await comesSoon(to)
+  await page.reload()
+  await openTab(page, 'Emails')
+  const email = messages(page).filter({ hasText: 'Later' })
+  await button(email, 'Edit').click()
+  // Another time that cannot be is said at the field, as in the composer.
+  const day = await date(dialog(page)).inputValue()
+  await date(dialog(page)).fill('2020-01-01')
+  await button(dialog(page), 'Save').click()
+  await expect(dialog(page)).toContainText('Choose a time in the future.')
+  await expect(date(dialog(page))).toBeFocused()
+  const tops = await Promise.all(
+    [date(dialog(page)), time(dialog(page))].map(
+      async (field) => (await field.boundingBox())!.y,
+    ),
+  )
+  expect(tops[0]).toBe(tops[1])
+
+  await date(dialog(page)).fill(day)
+  await message(dialog(page)).fill('A better text')
+  await expect(email.getByText('Scheduled')).toHaveCount(0, { timeout: 15_000 })
+  await button(dialog(page), 'Save').click()
+  await expect(dialog(page).getByRole('alert')).toHaveText(
+    'This email has already been sent.',
+  )
+  await expect(dialog(page)).not.toContainText('Choose a time')
+  await expect(message(dialog(page))).toHaveValue('A better text')
+  expect(await queued(to)).toBe(1)
+})
+
+test('a colleague edits the email of an owner who is not on the job', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Borrowed Letters'
+  await openCandidate(page, company)
+  await schedule(page, 'Later')
+  const url = page.url()
+  const teammate = await addTeammate(page, browser, 'Tia Teammate')
+  await shareJobs(company)
+  await queryDatabase(
+    'open',
+    `delete from job_member using "user", organization
+     where "user".id = user_id and "user".name = 'Olga Owner'
+       and organization.id = organization_id and organization.name = $1`,
+    [company],
+  )
+  await teammate.goto(url)
+  await openTab(teammate, 'Emails')
+  await button(messages(teammate).first(), 'Edit').click()
+  const text = "You can't send this as Olga Owner. Choose someone else."
+  await expect(dialog(teammate)).toContainText(text)
+  await button(dialog(teammate), 'Save').click()
+  await expect(dialog(teammate).getByRole('alert')).toHaveText(text)
+  await expect(dialog(teammate).getByText(text)).toHaveCount(1)
+  await dialog(teammate).getByLabel('From').selectOption('Tia Teammate (you)')
+  await expect(dialog(teammate).getByText(text)).toHaveCount(0)
+  await button(dialog(teammate), 'Save').click()
+  await expect(messages(teammate).first()).toContainText('Tia Teammate')
+  await teammate.context().close()
+})
+
 test('a rejection cancels what waits, and says so', async ({ page }) => {
   await openCandidate(page, 'Final Letters')
   await schedule(page, 'Later')

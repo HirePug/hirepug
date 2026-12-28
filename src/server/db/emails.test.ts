@@ -11,6 +11,7 @@ import {
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import { senderRefused } from '#/lib/email-templates.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -1737,6 +1738,58 @@ describe('scheduled emails', () => {
       })
     })
 
+    it('are not sent for an admin who became a member', async () => {
+      const id = await apply('Grace')
+      await getDb()
+        .update(member)
+        .set({ role: 'admin' })
+        .where(eq(member.userId, bob))
+      const admin: Viewer = { orgId: orgA, userId: bob, role: 'admin' }
+      await emails.sendCandidateEmail(admin, id, text, bob, tomorrow())
+      const { id: emailId } = (await find(id)).emails[0]!
+      await getDb()
+        .update(member)
+        .set({ role: 'member' })
+        .where(eq(member.userId, bob))
+      await isDue(emailId)
+      expect(sent()).toEqual([])
+      expect((await row(emailId)).unsentReason).toBe('sender')
+    })
+
+    it('are not sent for someone who owns another company now', async () => {
+      await asMember(bob)
+      const { id, email } = await scheduleBy(asBob())
+      const other = await schedule(id, tomorrow(), bob)
+      await getDb()
+        .update(member)
+        .set({ organizationId: orgB, role: 'owner' })
+        .where(eq(member.userId, bob))
+      for (const person of [bob, spy])
+        await expect(edit(id, email.id, { sendAs: person })).rejects.toThrow(
+          senderRefused,
+        )
+      await isDue(email.id)
+      await isDue(other.id)
+      expect(sent()).toEqual([])
+      expect((await row(email.id)).unsentReason).toBe('sender')
+      expect((await row(other.id)).unsentReason).toBe('send_as')
+    })
+
+    it('are refused in the name of an admin who can still send them', async () => {
+      await asMember(bob)
+      const id = await apply('Grace')
+      // An owner who is not on the hiring team.
+      const eve = await createUser('Eve Away', orgA)
+      const away = asOwner(orgA, eve)
+      await emails.sendCandidateEmail(away, id, text, eve, tomorrow())
+      const { id: emailId } = (await find(id)).emails[0]!
+      await expect(
+        edit(id, emailId, { by: asBob(), sendAs: eve }),
+      ).rejects.toThrow(senderRefused)
+      await emails.sendScheduledNow(asBob(), id, emailId)
+      expect(sent()).toMatchObject([{ fromName: 'Eve Away' }])
+    })
+
     it('are sent when they can again by then', async () => {
       await asMember(bob)
       const { email } = await scheduleBy(asBob())
@@ -1871,6 +1924,63 @@ describe('scheduled emails', () => {
       })
     })
   })
+
+  it('go once or not at all when their time comes during a change', async () => {
+    const changes = [
+      (id: string) => reject([id]),
+      cancel,
+      now,
+      (id: string, emailId: string) => edit(id, emailId, { at: tomorrow() }),
+    ]
+    for (const [index, change] of [...changes, ...changes].entries()) {
+      const id = await apply(`Race${index}`)
+      const email = await schedule(id)
+      await getDb()
+        .update(emailMessage)
+        .set({ scheduledFor: sql`now() - interval '1 second'` })
+        .where(eq(emailMessage.id, email.id))
+      queue.mockClear()
+      const both = [
+        () => change(id, email.id),
+        () => emails.sendDueEmail(email.id),
+      ]
+      if (index >= changes.length) both.reverse()
+      await Promise.allSettled(both.map((start) => start()))
+      const { status } = await row(email.id)
+      expect(sent()).toHaveLength(status === 'queued' ? 1 : 0)
+    }
+  })
+
+  it('leave nothing of the candidate in the queue when sending fails', async () => {
+    const boss = await startQueue()
+    const id = await apply('Grace')
+    const email = await schedule(id, new Date(Date.now() + 500))
+    await getDb().execute(
+      sql`alter table email_message add constraint broken check (status <> 'queued')`,
+    )
+    try {
+      await registerScheduledEmails(boss)
+      const output = await vi.waitFor(
+        async () => {
+          const { rows } = await getDb().execute<{ output: string }>(
+            sql`select output::text from pgboss.job
+                where name = 'scheduled-email' and output is not null`,
+          )
+          expect(rows).toHaveLength(1)
+          return rows[0]!.output
+        },
+        { timeout: 10_000, interval: 200 },
+      )
+      expect(output).toContain('Could not send a scheduled email.')
+      expect(output).not.toMatch(/grace|About Cook/i)
+      expect((await row(email.id)).status).toBe('scheduled')
+    } finally {
+      await getDb().execute(
+        sql`alter table email_message drop constraint broken`,
+      )
+      await boss.stop()
+    }
+  }, 20_000)
 
   it('never go to sample candidates', async () => {
     const id = await apply('Grace')

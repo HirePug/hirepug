@@ -9,7 +9,12 @@ import {
   useSender,
 } from '#/components/email-composer.tsx'
 import { personName } from '#/components/feedback.tsx'
-import { FormError, SubmitButton, useForm } from '#/components/form.tsx'
+import {
+  FormError,
+  SubmitButton,
+  errorMessage,
+  useForm,
+} from '#/components/form.tsx'
 import { LocalTime, viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -21,7 +26,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
-import { scheduledEmailSchema } from '#/lib/email-templates.ts'
+import {
+  isSendAtProblem,
+  scheduledEmailSchema,
+  sendAtField,
+} from '#/lib/email-templates.ts'
 import {
   cancelScheduledEmail,
   editScheduledEmail,
@@ -109,12 +118,20 @@ export function EditEmailDialog({
 }) {
   const queryClient = useQueryClient()
   const { id: emailId, draft, scheduledFor, createdAt: savedAt } = email
-  const sender = useSender(senders, {
-    id: draft?.from ?? viewerId,
-    name: personName(email.sendAs ?? email.sender),
-  })
-  const { form, errors, clearErrors, formError, pending } = useForm(
-    scheduledEmailSchema(viewerTimeZone()),
+  const sender = useSender(
+    senders,
+    {
+      id: draft?.from ?? viewerId,
+      name: personName(email.sendAs ?? email.sender),
+    },
+    // An owner or admin who is not on the job can still write themselves.
+    ({ name }) => `You can't send this as ${name}. Choose someone else.`,
+  )
+  const timeZone = viewerTimeZone()
+  const { form, errors, setErrors, clearErrors, formError, pending } = useForm(
+    // Its time can pass while the dialog is open. The server then says that the
+    // email went.
+    scheduledEmailSchema(timeZone, true),
     async (text, _, isOpen) => {
       try {
         await sender.orRefused(
@@ -131,7 +148,14 @@ export function EditEmailDialog({
       } catch (error) {
         // The page behind the dialog shows what became of the email.
         void queryClient.invalidateQueries({ queryKey: jobsKey })
-        throw error
+        const message = errorMessage(error)
+        if (!isOpen() || !isSendAtProblem(message)) throw error
+        const field = sendAtField(text.sendAt, timeZone)
+        setErrors({ [field]: message })
+        content.current
+          ?.querySelector<HTMLElement>(`input[name=${field}]`)
+          ?.focus()
+        return
       }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Email saved')

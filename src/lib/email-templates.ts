@@ -223,27 +223,38 @@ export type EmailDraft = {
   from?: string
 }
 
+const inThePast = 'Choose a time in the future.'
+const tooFar = 'Choose a date at most a year from now.'
+export const isSendAtProblem = (message: string) =>
+  [inThePast, tooFar].includes(message)
+
 /** What is wrong with the time of a scheduled email, if anything. */
 export function sendAtProblem(at: Date) {
   const now = new Date()
   // Also for an invalid date.
-  if (!(at > now)) return 'Choose a time in the future.'
+  if (!(at > now)) return inThePast
   now.setFullYear(now.getFullYear() + 1)
-  if (at > now) return 'Choose a date at most a year from now.'
+  if (at > now) return tooFar
 }
 
-/** The form of a scheduled email, with a date and a time in this zone. */
-export const scheduledEmailSchema = (timeZone: string) =>
+/** The field that says so. */
+export const sendAtField = (at: Date, timeZone: string) =>
+  toZonedTime(at, timeZone).date === toZonedTime(new Date(), timeZone).date
+    ? 'time'
+    : 'date'
+
+/** The form of a scheduled email, with a date and a time in this zone. With
+ * `serverChecks`, only the server says whether that time can be. */
+export const scheduledEmailSchema = (timeZone: string, serverChecks = false) =>
   emailSchema
     .extend(interviewSchema.pick({ date: true, time: true }).shape)
     .transform(({ date, time, ...email }, ctx) => {
       const sendAt = fromZonedTime(date, time, timeZone)
-      const message = sendAtProblem(sendAt)
+      const message = !serverChecks && sendAtProblem(sendAt)
       if (message) {
-        const isToday = date === toZonedTime(new Date(), timeZone).date
         ctx.addIssue({
           code: 'custom',
-          path: [isToday ? 'time' : 'date'],
+          path: [sendAtField(sendAt, timeZone)],
           message,
         })
       }
