@@ -28,6 +28,8 @@ export const untilClosed: ExternalToast = {
   duration: Infinity,
   closeButton: true,
   classNames: {
+    // Over an open dialog, which turns off the pointer for all of the page.
+    toast: 'pointer-events-auto',
     // At the end of the message, and large enough for a finger.
     closeButton:
       'static! order-last -my-3! -mr-3! ml-auto size-11! shrink-0 transform-none! border-0! bg-transparent! hover:bg-tint! [&_svg]:size-4',

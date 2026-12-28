@@ -885,3 +885,108 @@ test('without a connection, a page does not say that it is up to date', async ({
     page.locator('main').getByText('Open', { exact: true }),
   ).toBeVisible()
 })
+
+test('a message that stays can be closed over an open dialog', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Tardy Dialogs')
+  await createDraft(page, 'Baker', 'Bread')
+  await queryDatabase(
+    'open',
+    `with mate as (
+       insert into "user" (name, email)
+       values ('Mia Mate', gen_random_uuid() || '@example.com')
+       returning id
+     ), joined as (
+       insert into member (organization_id, user_id, role)
+       select organization.id, mate.id, 'member'
+       from mate, organization where organization.name = $1
+       returning organization_id, user_id
+     )
+     insert into job_member (organization_id, job_id, user_id, role)
+     select organization_id, job.id, user_id, 'can_review'
+     from joined join job using (organization_id)`,
+    ['Tardy Dialogs'],
+  )
+  await page.clock.install()
+  await open(page, page.url())
+  const team = page.getByRole('dialog', { name: 'Hiring team' })
+  const role = team.getByRole('combobox', { name: 'Role of Mia Mate' })
+  const close = toasts(page).getByRole('button', { name: 'Close message' })
+  const openTeam = async () => {
+    await page.getByRole('button', { name: /^Hiring team of / }).click()
+    await expect(role).toBeVisible()
+  }
+  /** In the hiring team dialog, which stays open. */
+  const failToUpdate = async () => {
+    await role.click()
+    await page.getByRole('option', { name: 'Can hire' }).click()
+    // The page asks a few times before it gives up.
+    await expect(async () => {
+      await page.clock.runFor(1000)
+      await expect(toasts(page)).toHaveText(
+        [`Mia Mate now has the role Can hire. ${notUpdated}`],
+        { timeout: 500 },
+      )
+    }).toPass()
+  }
+  const failAndLeave = async () => {
+    await openTeam()
+    await failToUpdate()
+    await page.keyboard.press('Escape')
+    await expect(team).toHaveCount(0)
+  }
+
+  await openTeam()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback(),
+  )
+  // On a phone, the message lies on the dialog.
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 667 })
+    await failToUpdate()
+    await close.click()
+    await expect(toasts(page)).toHaveCount(0)
+    await expect(team).toBeVisible()
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  // A press beside the dialog still closes it.
+  await page.mouse.click(5, 5)
+  await expect(team).toHaveCount(0)
+
+  // With the keyboard, once the dialog is closed.
+  await failAndLeave()
+  await page.keyboard.press('Alt+KeyT')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(toasts(page)).toHaveCount(0)
+
+  // Over the search, which keeps what is typed, and the focus.
+  await failAndLeave()
+  await button(page, 'Search').click()
+  const field = page
+    .getByRole('dialog', { name: 'Search' })
+    .getByRole('combobox')
+  await field.fill('Bak')
+  await close.click()
+  await expect(toasts(page)).toHaveCount(0)
+  await expect(field).toHaveValue('Bak')
+  await expect(field).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(field).toHaveCount(0)
+
+  // Over a question.
+  await failAndLeave()
+  await button(page, 'More').click()
+  await page.getByRole('menuitem', { name: 'Archive job' }).click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toBeVisible()
+  await close.click()
+  await expect(toasts(page)).toHaveCount(0)
+  await expect(question).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(question).toHaveCount(0)
+})
