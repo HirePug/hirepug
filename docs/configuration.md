@@ -131,8 +131,15 @@ This setting also makes people agree to HirePug Cloud's Terms of Service when th
 With billing on, a company can send a limited number of emails to candidates per day: `EMAIL_DAILY_CAP_TRIAL` during the trial, `EMAIL_DAILY_CAP_PAID` on Starter, Growth and Scale, and any number on Unlimited. The whole company shares the limit. A day starts at 00:00 UTC, and a new plan counts at once.
 
 - What counts: emails that someone writes to a candidate, rejection emails (one per person), and interview invitations, changes and cancellations. An email counts when it is queued, and keeps counting when it fails, is replaced by a newer one, or its candidate is deleted.
-- What does not count: the "application received" email, "Email me this link", tests of a template, and emails to the team or about an account.
+- What does not count: the emails that visitors cause, which have the limit below, tests of a template, and emails to the team or about an account.
 - Above the limit, HirePug refuses the email and saves nothing. Only the cancellation of an interview is always sent.
+
+The emails that visitors cause have a limit of their own with billing on, which is not a setting. These are the confirmation that an applicant gets, "Application received" or the job's own template, and "Email me this link". A company on trial sends none of them. On every paid plan, Unlimited too, a company sends at most 2,000 in any 24 hours, both kinds together. When a company can send no more:
+
+- An application is received as always, and the team gets its emails. Only the confirmation is missing, and it is not sent later.
+- "Email me this link" says that the email could not be sent. On trial, job pages and the widget do not show it.
+
+To count them, HirePug keeps the company's ID and the time of each for 24 hours, and nothing about the visitor.
 
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before. Any proxy in between must pass on the `Content-Length` header: without it, the event is refused and the log says `refused an event without a stated size`, with this address.
 

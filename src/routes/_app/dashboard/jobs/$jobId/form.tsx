@@ -20,6 +20,7 @@ import {
   useListChanges,
   useListFocus,
 } from '#/components/sortable-row.tsx'
+import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
 import { templatesQuery } from '#/lib/functions/emails.ts'
 import {
@@ -160,6 +161,7 @@ function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const { data, isError } = useQuery(templatesQuery)
+  const onTrial = useOnTrial()
   const queryClient = useQueryClient()
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.
@@ -203,7 +205,11 @@ function ConfirmationEmail() {
   return (
     <Section
       title="Confirmation email"
-      description="Sent to everyone who applies for this job."
+      description={
+        onTrial
+          ? 'Not sent during your trial. Once you choose a plan, everyone who applies for this job gets it.'
+          : 'Sent to everyone who applies for this job.'
+      }
     >
       <NativeSelectField
         label="Template"

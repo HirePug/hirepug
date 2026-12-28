@@ -10,6 +10,12 @@ export const templateKinds = {
 }
 export type TemplateKind = keyof typeof templateKinds
 
+/** When a template is sent. No visitor causes an email on trial. */
+export const whenSent = (kind: TemplateKind, onTrial: boolean) =>
+  onTrial && kind === 'application_received'
+    ? 'Not sent during your trial. Once you choose a plan, sent as soon as someone applies'
+    : templateKinds[kind]
+
 /** HirePug sends these by itself; the others are picked by a person. */
 export const automaticKinds: TemplateKind[] = [
   'application_received',
