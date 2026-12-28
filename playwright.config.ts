@@ -26,6 +26,7 @@ function server(
     GOOGLE_CLIENT_SECRET: '',
     INBOUND_DOMAIN: '',
     RESEND_API_KEY: '',
+    CAPTCHA_DRIVER: 'none',
     ...extra,
   }
   const start = image
@@ -70,12 +71,14 @@ export default defineConfig({
       APP_URL: 'http://hirepug.test:3103',
       AUTH_SECRET: 'only-for-tests-only-for-tests-only-for-tests',
     }),
-    // Careers pages on their own hostname, and answers from candidates, as on
-    // HirePug Cloud. Nothing here ever reaches Resend: the fake driver asks
+    // Careers pages on their own hostname, answers from candidates, and the
+    // check against spam, as on HirePug Cloud. Nothing here ever reaches Resend: the fake driver asks
     // nobody, there is no key, and requests to other sites end at a closed port.
     server('careers', 3104, {
       CAREERS_URL: 'http://jobs.localhost:3104',
       SHOW_POWERED_BY: 'false',
+      CAPTCHA_DRIVER: 'altcha',
+      ALTCHA_HMAC_KEY: 'only-for-tests-only-for-tests-only-for-tests',
       INBOUND_DOMAIN: 'reply.example.com',
       INBOUND_DRIVER: 'fake',
       HTTP_PROXY: 'http://127.0.0.1:9',

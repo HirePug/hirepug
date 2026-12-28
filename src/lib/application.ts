@@ -110,6 +110,9 @@ export const MAX_RESUME_BYTES = 10 * 1024 * 1024
 /** Where the form hides its spam trap. Only bots fill it in. */
 export const TRAP_FIELD = 'subject'
 
+/** The solution of the check against spam, see lib/captcha.ts. */
+export const CAPTCHA_FIELD = 'captcha'
+
 export const fileExtension = (name: string) =>
   name.split('.').at(-1)!.toLowerCase()
 

@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useHydrated } from '@tanstack/react-router'
 import type { CSSProperties, ReactNode } from 'react'
 import { ApplicationForm } from '#/components/application-form.tsx'
 import { ApplyLater } from '#/components/apply-later.tsx'
@@ -252,7 +252,7 @@ export function JobList({
 
 /** A job's description with the application form. */
 export function JobPage({
-  page: { url, job, organization, questions, openedAt, canEmailLink },
+  page: { url, job, organization, questions, openedAt, captcha, canEmailLink },
   source,
   onApplied,
 }: {
@@ -260,6 +260,10 @@ export function JobPage({
   source: 'careers_page' | 'embed'
   onApplied: () => Promise<void>
 }) {
+  const hydrated = useHydrated()
+  // Browsers solve no challenge in the widget on a website without HTTPS.
+  const cannotSend =
+    captcha && source === 'embed' && hydrated && !window.isSecureContext
   // Most websites refuse to open inside the widget, so links leave it.
   const description =
     source === 'embed'
@@ -286,10 +290,11 @@ export function JobPage({
             </>
           )}
         </p>
-        {canEmailLink ? (
+        {canEmailLink && !cannotSend ? (
           <ApplyLater
             jobId={job.id}
             openedAt={openedAt}
+            captcha={captcha}
             pageUrl={source === 'embed' ? url : undefined}
           >
             {apply}
@@ -310,19 +315,33 @@ export function JobPage({
         <h2 className="text-2xl leading-tight font-bold tracking-[-0.02em]">
           Apply
         </h2>
-        {organization.acceptingApplications ? (
+        {!organization.acceptingApplications ? (
+          <p className="text-[17px] text-muted-foreground">
+            This job is not accepting applications right now.
+          </p>
+        ) : cannotSend ? (
+          <p className="text-[17px]">
+            To apply,{' '}
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener"
+              className="font-semibold underline underline-offset-2"
+            >
+              open this job's page
+            </a>
+            .
+          </p>
+        ) : (
           <ApplicationForm
             job={job}
             questions={questions}
             organization={organization}
             openedAt={openedAt}
+            captcha={captcha}
             source={source}
             onApplied={onApplied}
           />
-        ) : (
-          <p className="text-[17px] text-muted-foreground">
-            This job is not accepting applications right now.
-          </p>
         )}
       </section>
     </div>

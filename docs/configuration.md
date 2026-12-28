@@ -13,6 +13,8 @@ HirePug is configured with environment variables. The app checks them when it st
 | `WORKER_MODE`                                                                       | `inline`                | `inline`: web and background worker in one process. `off`: web only. `only`: worker only; it answers nothing but `/api/health`.                                   |
 | `SIGNUP_MODE`                                                                       | `open`                  | `open`: anyone can create an organization. `single`: only the first user can; everyone else joins by invitation.                                                  |
 | `TRUSTED_PROXIES`                                                                   | `1`                     | How many reverse proxies a request passes before it reaches HirePug, from `0` to `10`. See [visitor addresses](#visitor-addresses).                               |
+| `CAPTCHA_DRIVER`                                                                    | `none`                  | `none`, or `altcha`: an extra check against spam on the forms for candidates. See [spam](#spam).                                                                  |
+| `ALTCHA_HMAC_KEY`                                                                   | not set                 | Required with `altcha`. Secret for signing its challenges, at least 32 characters. Generate one with `openssl rand -base64 32`.                                   |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                          | not set                 | Turns on Google sign-in. Set both or neither.                                                                                                                     |
 | `STORAGE_DRIVER`                                                                    | `local`                 | Where uploaded files are kept. `local`: on disk. `s3`: any S3-compatible storage.                                                                                 |
 | `STORAGE_LOCAL_PATH`                                                                | `/data/uploads`         | Folder for the `local` driver.                                                                                                                                    |
@@ -67,6 +69,19 @@ Behind a reverse proxy, HirePug reads the visitor's address from the `X-Forwarde
 - `0`: none. HirePug uses the address of the connection.
 
 If the number is too low, all visitors share one limit and real candidates may be turned away. If it is too high, visitors can invent an address and avoid the limits.
+
+## Spam
+
+The application form and "Email me this link" have a hidden field that only bots fill in, refuse what is sent within three seconds, and have the limits above. If spam still gets through, set `CAPTCHA_DRIVER=altcha` and `ALTCHA_HMAC_KEY`.
+
+When someone sends one of these forms, their browser then first solves a small puzzle by itself, with [Altcha](https://altcha.org)'s open-source library. That usually takes less than three seconds. There is nothing to see or to do for candidates, but sending thousands of applications becomes slow and expensive.
+
+- Nothing goes to another company. HirePug makes the puzzles and checks the solutions, and its own pages contain the script that solves them.
+- Each solution works once, and for a few minutes. HirePug remembers for ten minutes that it was used, and nothing about the visitor with it.
+- It needs HTTPS, because browsers offer the cryptography only there. HirePug refuses to start when `APP_URL` or `CAREERS_URL` starts with `http://`, except on `localhost`.
+- On a website without HTTPS, the widget cannot solve the puzzle, even when HirePug itself has HTTPS. A job in the widget then shows a link to its own page instead of the application form, and no "Email me this link".
+
+It holds for all companies on the instance.
 
 ## Email
 
