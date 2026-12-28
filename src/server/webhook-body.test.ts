@@ -1,116 +1,83 @@
-import { setFlagsFromString } from 'node:v8'
-import { runInNewContext } from 'node:vm'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { receiveWebhook } from './webhook-body.ts'
 
 const MEGABYTE = 1024 * 1024
+const CREEM = '/api/webhooks/creem'
+const RESEND = '/api/webhooks/resend'
 
-const post = (body: BodyInit) =>
-  new Request('http://localhost/api/webhooks/creem', {
+beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+/** The web server, not `Request`, is what adds the size a sender states. */
+const post = (body: string, size?: number) =>
+  new Request(`http://localhost${CREEM}?from=sender`, {
     method: 'POST',
-    headers: { 'x-signature': 'abc' },
+    headers: {
+      'x-signature': 'abc',
+      ...(size !== undefined && { 'content-length': String(size) }),
+    },
     body,
-    // Needed for a stream, and unknown to the types.
-    ...{ duplex: 'half' },
   })
 
 const handler = () =>
-  vi.fn(async (body: string, headers: Headers) =>
-    Response.json([body.length, headers.get('x-signature')]),
-  )
+  vi.fn(async (_body: string, _headers: Headers) => new Response('Handled'))
 
-it('passes on a body of exactly 1 MB, and no byte more', async () => {
+it.each([
+  ['without a stated size', undefined, 411, 'Size not stated'],
+  ['of more than 1 MB', MEGABYTE + 1, 413, 'Body too large'],
+])('refuses a body %s without reading it', async (_, size, status, text) => {
   const handle = handler()
-  const largest = await receiveWebhook(
-    post(new Uint8Array(MEGABYTE).fill(97)),
-    handle,
-  )
-  expect(await largest.json()).toEqual([MEGABYTE, 'abc'])
-
-  const larger = await receiveWebhook(
-    post(new Uint8Array(MEGABYTE + 1)),
-    handle,
-  )
-  expect(larger.status).toBe(413)
-  // Half as many characters as bytes.
-  const accents = await receiveWebhook(
-    post('é'.repeat(MEGABYTE / 2 + 1)),
-    handle,
-  )
-  expect(accents.status).toBe(413)
-  expect(handle).toHaveBeenCalledTimes(1)
-})
-
-it('stops reading a body without an end', async () => {
-  const handle = handler()
-  const cancel = vi.fn()
-  let sent = 0
-  const response = await receiveWebhook(
-    post(
-      new ReadableStream({
-        pull(controller) {
-          sent += 64 * 1024
-          controller.enqueue(new Uint8Array(64 * 1024))
-        },
-        cancel,
-      }),
-    ),
-    handle,
-  )
-  expect(response.status).toBe(413)
+  const request = post('{}', size)
+  const response = await receiveWebhook(CREEM, request, handle)
+  expect(response.status).toBe(status)
+  expect(await response.text()).toBe(text)
   expect(handle).not.toHaveBeenCalled()
-  expect(cancel).toHaveBeenCalledOnce()
-  expect(sent).toBeLessThan(1.5 * MEGABYTE)
+  expect(request.bodyUsed).toBe(false)
 })
 
-it('keeps characters that arrive in two pieces', async () => {
+it('passes on the exact text and the headers', async () => {
   const text = '{"name":"Zoë 😀 日本"}'
   const handle = handler()
-  await receiveWebhook(
-    post(
-      new ReadableStream({
-        start(controller) {
-          // Every character of several bytes is split.
-          for (const byte of new TextEncoder().encode(text)) {
-            controller.enqueue(Uint8Array.of(byte))
-          }
-          controller.close()
-        },
-      }),
-    ),
-    handle,
-  )
-  expect(handle.mock.calls[0]?.[0]).toBe(text)
+  const request = post(text, Buffer.byteLength(text))
+  const response = await receiveWebhook(CREEM, request, handle)
+  expect(await response.text()).toBe('Handled')
+  expect(handle).toHaveBeenCalledExactlyOnceWith(text, request.headers)
+  expect(console.warn).not.toHaveBeenCalled()
 })
 
-it('holds little more than the size of a body in tiny pieces', async () => {
-  // Without it, garbage that is not yet collected counts too.
-  setFlagsFromString('--expose-gc')
-  const gc: () => void = runInNewContext('gc')
+it('passes on a body of exactly 1 MB, and an empty one', async () => {
   const handle = handler()
-  let sent = 0
-  let held = Infinity
-  gc()
-  const before = process.memoryUsage().heapUsed
-  await receiveWebhook(
-    post(
-      new ReadableStream({
-        pull(controller) {
-          if (sent++ < MEGABYTE) return controller.enqueue(Uint8Array.of(97))
-          gc()
-          held = process.memoryUsage().heapUsed - before
-          controller.close()
-        },
-      }),
-    ),
-    handle,
-  )
-  expect(handle.mock.calls[0]?.[0]).toHaveLength(MEGABYTE)
-  expect(held).toBeLessThan(8 * MEGABYTE)
+  const largest = 'a'.repeat(MEGABYTE)
+  await receiveWebhook(CREEM, post(largest, MEGABYTE), handle)
+  await receiveWebhook(CREEM, post('', 0), handle)
+  expect(handle.mock.calls.map(([body]) => body.length)).toEqual([MEGABYTE, 0])
 })
 
-it('passes on an empty body', async () => {
-  const handle = handler()
-  await receiveWebhook(post(''), handle)
-  expect(handle.mock.calls[0]?.[0]).toBe('')
+it('logs a body without a stated size once a minute for each address', async () => {
+  // Later than what the other tests logged.
+  vi.useFakeTimers({ now: Date.now() + 60_000 })
+  const refuse = (address: string) =>
+    receiveWebhook(address, post('{"secret":1}'), handler())
+  const line = '[webhook] refused an event without a stated size:'
+
+  await refuse(CREEM)
+  await refuse(RESEND)
+  vi.advanceTimersByTime(59_999)
+  await refuse(CREEM)
+  expect(vi.mocked(console.warn).mock.calls).toEqual([
+    [`${line} ${CREEM}`],
+    [`${line} ${RESEND}`],
+  ])
+
+  vi.advanceTimersByTime(1)
+  await refuse(CREEM)
+  expect(vi.mocked(console.warn).mock.calls.slice(2)).toEqual([
+    [`${line} ${CREEM}`],
+  ])
 })
