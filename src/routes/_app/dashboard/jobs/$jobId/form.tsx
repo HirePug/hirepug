@@ -1,6 +1,10 @@
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
 import { Field, NativeSelectField, TextareaField } from '#/components/form.tsx'
 import { LockIcon, PlusIcon } from '#/components/icons.tsx'
@@ -156,6 +160,7 @@ function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const { data, isError } = useQuery(templatesQuery)
+  const queryClient = useQueryClient()
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.
   const [chosen, setChosen] = useState<string>()
@@ -165,9 +170,16 @@ function ConfirmationEmail() {
   const templates = data?.templates.filter(
     ({ kind, subject, body }) => kind === 'custom' && subject && body,
   )
-  // The browser can remember a list from before the job's template was added.
   const ready =
     templates && (!value || templates.some(({ id }) => id === value))
+  // The list is from before a teammate added the job's template, or the job from
+  // before they chose another one and deleted this.
+  const outdated = templates && !ready
+  useEffect(() => {
+    if (!outdated) return
+    for (const { queryKey } of [templatesQuery, jobQuery(jobId)])
+      void queryClient.invalidateQueries({ queryKey, exact: true })
+  }, [outdated, value, jobId, queryClient])
 
   async function choose(id: string) {
     setChosen(id)
@@ -181,8 +193,11 @@ function ConfirmationEmail() {
       ),
     )
     saving.current = save
-    await save
+    const saved = await save
     if (saving.current === save) setChosen(undefined)
+    // Perhaps it can no longer be used, and leaves the list.
+    if (!saved)
+      void queryClient.invalidateQueries({ queryKey: templatesQuery.queryKey })
   }
 
   return (
@@ -199,11 +214,17 @@ function ConfirmationEmail() {
             ? 'The templates could not be loaded. Reload the page to try again.'
             : undefined
         }
-        disabled={!ready}
+        // Not while a newer list loads, which would lose the focus.
+        disabled={!templates}
         value={value}
         onChange={(event) => choose(event.target.value)}
       >
-        {ready ? (
+        {!ready && (
+          <option value={value}>
+            {isError ? 'Not loaded' : 'Loading the templates…'}
+          </option>
+        )}
+        {templates && (
           <>
             <option value="">Application received</option>
             {templates.map(({ id, name }) => (
@@ -212,10 +233,6 @@ function ConfirmationEmail() {
               </option>
             ))}
           </>
-        ) : (
-          <option value={value}>
-            {isError ? 'Not loaded' : 'Loading the templates…'}
-          </option>
         )}
       </NativeSelectField>
     </Section>
