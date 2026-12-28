@@ -74,8 +74,14 @@ const late = (
  */
 const LOOK_FOR = 120_000
 
-const thank = (planName: string) =>
-  toast.success(`Thank you. Your ${planName} plan is active.`)
+const thank = (planName: string, prices = '') =>
+  toast.success(`Thank you. Your ${planName} plan is active.${prices}`)
+
+/** The prices on the page follow the plan until the owner chooses. */
+const intervalShown = (
+  chosen: Interval | undefined,
+  data: { hasSubscription: boolean; interval: Interval },
+) => chosen ?? (data.hasSubscription ? data.interval : 'monthly')
 
 const openedWithBack = () =>
   performance
@@ -109,6 +115,8 @@ function Billing() {
     }
   }, [data, queryClient])
   const [chosen, setChosen] = useState<Interval>()
+  // For a press that is being handled, which only knows the choice before it.
+  const lastChosen = useRef<Interval>(undefined)
   const [busy, setBusy] = useState<string>()
   const [mayPayAgain, setMayPayAgain] = useState(false)
   useEffect(() => {
@@ -160,8 +168,7 @@ function Billing() {
   })
   if (!data) return null
 
-  // Follows the plan until the owner chooses.
-  const interval = chosen ?? (data.hasSubscription ? data.interval : 'monthly')
+  const interval = intervalShown(chosen, data)
   const current = data.plans.find((plan) => plan.id === data.plan)!
 
   async function choose(
@@ -184,14 +191,21 @@ function Billing() {
         })
         // For the bar at the top, also when the owner has left this page.
         void queryClient.invalidateQueries({ queryKey: viewerQuery.queryKey })
+        // The next press can buy at these prices, under the same words.
+        const reloaded = queryClient.getQueryData(billingPageQuery.queryKey)
+        const now = reloaded && intervalShown(lastChosen.current, reloaded)
+        const prices =
+          now && now !== interval
+            ? ` Prices are now shown per ${now === 'annual' ? 'year' : 'month'}.`
+            : ''
         if (shown) {
           toast.error(
-            `Nothing was changed. Your plan is now ${found.name}, ${paid(found.interval)}.`,
+            `Nothing was changed. Your plan is now ${found.name}, ${paid(found.interval)}.${prices}`,
           )
-        } else if (found.status === 'active') thank(found.name)
+        } else if (found.status === 'active') thank(found.name, prices)
         else {
           toast.error(
-            `Nothing was changed. The payment for your ${found.name} plan failed. Update your card under Manage subscription.`,
+            `Nothing was changed. The payment for your ${found.name} plan failed. Update your card under Manage subscription.${prices}`,
           )
         }
       } else await act(async () => undefined, 'Your plan was changed.')
@@ -277,7 +291,10 @@ function Billing() {
           // Two rows on a narrow phone.
           className="flex-wrap self-start"
           value={interval}
-          onChange={setChosen}
+          onChange={(next) => {
+            lastChosen.current = next
+            setChosen(next)
+          }}
           options={[
             { value: 'monthly', label: 'Monthly' },
             { value: 'annual', label: 'Yearly: 2 months free' },
