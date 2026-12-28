@@ -549,7 +549,7 @@ test.describe('with INBOUND_DOMAIN', () => {
       { times: 1 },
     )
     await dialog.getByRole('radio', { name: 'Miller' }).check()
-    await expect(dialog.getByRole('alert')).toBeEmpty()
+    await expect(dialog.getByRole('alert')).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Attach email' }).click()
     await expect(page.getByText('Attached to Miller')).toBeVisible()
     expect(sent).toHaveLength(1)
