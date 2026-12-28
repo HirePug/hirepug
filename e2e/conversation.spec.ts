@@ -1,8 +1,9 @@
 import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import type { APIRequestContext, Page } from '@playwright/test'
+import type { APIRequestContext, Page, Request } from '@playwright/test'
 import {
   addCandidate,
+  addTeammate,
   composer,
   createBoard,
   createDraft,
@@ -57,6 +58,41 @@ const addEmails = (
      ) with ordinality as t ("from", name, subject, body, read, position)
      where application.id = $1`,
     [id, JSON.stringify(emails)],
+  )
+
+const reviewPath = '/dashboard/candidates/needs-review'
+/** On the Candidates page. */
+const reviewLink = (page: Page) =>
+  page.getByRole('link', { name: /emails? needs? review$/ })
+const toReview = (page: Page) => page.getByRole('main').locator('ol > li[id]')
+const attachIn = (page: Page, text: string) =>
+  toReview(page)
+    .filter({ hasText: text })
+    .getByRole('button', { name: 'Attach' })
+
+/** Stores emails under "Needs review" from candidates of a company, by name. The
+ * first is the newest. */
+const addToReview = (
+  company: string,
+  emails: { of: string; subject: string; name?: string; body?: string }[],
+  server: 'open' | 'billing' = 'open',
+) =>
+  queryDatabase(
+    server,
+    `insert into email_message
+       (organization_id, candidate_id, direction, "to", status, from_name,
+        from_address, subject, body, created_at)
+     select candidate.organization_id, candidate.id, 'in', '', 'sent', t.name,
+       candidate.email, t.subject, coalesce(t.body, 'Hi'),
+       now() - interval '1 minute' * t.position
+     from organization
+     join candidate on candidate.organization_id = organization.id
+     join rows from (
+       json_to_recordset($2::json) as ("of" text, subject text, name text, body text)
+     ) with ordinality as t ("of", subject, name, body, position)
+       on candidate.full_name = t."of"
+     where organization.name = $1`,
+    [company, JSON.stringify(emails)],
   )
 
 const isRead = async (id: string) =>
@@ -402,6 +438,254 @@ test.describe('with INBOUND_DOMAIN', () => {
       await visitor.context().close()
     }
   })
+
+  test('a new email from a candidate is attached by hand', async ({
+    page,
+    browser,
+    request,
+  }) => {
+    const outside: string[] = []
+    page.on('request', (asked) => {
+      if (asked.url().includes('evil.example')) outside.push(asked.url())
+    })
+    await signUpWithCompany(page, 'Olga Owner', 'Unsorted Mail')
+    const member = await addTeammate(page, browser, 'Mia Member')
+    await createDraft(page, 'Baker', 'Bread')
+    await createDraft(page, 'Miller', 'Grind')
+    const address = await addCandidate(page, 'Ann One')
+    const inMiller = applicationId(page)
+    const [other] = await queryDatabase<{ id: string }>(
+      'careers',
+      `insert into application
+         (organization_id, job_id, candidate_id, stage_id, origin)
+       select job.organization_id, job.id, candidate_id, stage.id, 'sourced'
+       from application
+       join job on job.organization_id = application.organization_id
+         and job.title = 'Baker'
+       join stage on stage.job_id = job.id and stage.name = 'Applied'
+       where application.id = $1
+       returning id`,
+      [inMiller],
+    )
+    // Leads the job, and still has nothing to do with the list.
+    await queryDatabase(
+      'careers',
+      `update job_member set user_id = member.user_id
+       from member where member.organization_id = job_member.organization_id
+         and member.role = 'member'
+         and job_id = (select job_id from application where id = $1)`,
+      [inMiller],
+    )
+
+    const pdf = Buffer.from('%PDF-1.7 the real one')
+    await answer(request, {
+      to: ['hello@reply.example.com'],
+      from: address.toUpperCase(),
+      subject: 'A question <b>',
+      html: `<p>Is it <b>far</b>? &lt;i&gt;</p><script>document.title = 'x'</script>
+        <img src="https://evil.example/a.png" onerror="document.title = 'x'">`,
+      message_id: `<${crypto.randomUUID()}@mail.example>`,
+      headers: { From: `Ann <${address}>` },
+      attachments: [
+        {
+          id: '1',
+          filename: 'cv.pdf',
+          content_type: 'application/pdf',
+          content: pdf.toString('base64'),
+        },
+      ],
+    })
+    await expect(async () => {
+      await page.goto('/dashboard/candidates')
+      await expect(reviewLink(page)).toHaveText('1 email needs review', {
+        timeout: 1000,
+      })
+    }).toPass()
+
+    await member.goto('/dashboard/candidates')
+    await expect(member.getByRole('row', { name: /Ann One/ })).toBeVisible()
+    await expect(reviewLink(member)).toHaveCount(0)
+    await member.goto(reviewPath)
+    await expect(
+      member.getByRole('heading', { name: 'Page not found' }),
+    ).toBeVisible()
+    await expect(member.getByText('Ann')).toHaveCount(0)
+
+    await reviewLink(page).click()
+    const email = toReview(page)
+    await expect(email).toContainText('A question <b>')
+    await expect(email).toContainText('Is it far? <i>')
+    await expect(email.locator('img, script')).toHaveCount(0)
+    await expect(email.getByRole('link', { name: 'Ann One' })).toBeVisible()
+    const file = email.getByRole('link', { name: 'Download cv.pdf' })
+    const path = (await file.getAttribute('href'))!
+    expect((await page.request.get(path)).status()).toBe(200)
+    expect((await member.request.get(path)).status()).toBe(404)
+
+    // Without a choice, nothing happens.
+    await attachIn(page, 'A question').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('radio')).toHaveCount(2)
+    await dialog.getByRole('button', { name: 'Attach email' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText('Choose an application.')
+    const sent: Request[] = []
+    page.on('request', (asked) => {
+      if (asked.method() === 'POST') sent.push(asked)
+    })
+    // One that the member may not send either.
+    await page.route(
+      '**/_serverFn/**',
+      async (route) => {
+        const { cookie: _, ...headers } = await route.request().allHeaders()
+        const refused = await member.request.post(route.request().url(), {
+          headers: Object.fromEntries(
+            Object.entries(headers).filter(([name]) => !name.startsWith(':')),
+          ),
+          data: route.request().postData()!,
+        })
+        expect(refused.status()).toBe(403)
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    await dialog.getByRole('radio', { name: 'Miller' }).check()
+    await dialog.getByRole('button', { name: 'Attach email' }).click()
+    await expect(page.getByText('Attached to Miller')).toBeVisible()
+    expect(sent).toHaveLength(1)
+    await expect(page.getByText('No emails to review')).toBeVisible()
+    await expect(
+      page.getByRole('heading', { name: 'Needs review' }),
+    ).toBeFocused()
+    await page.getByRole('link', { name: 'All candidates' }).click()
+    await expect(page.getByRole('row', { name: /Ann One/ })).toHaveCount(2)
+    await expect(reviewLink(page)).toHaveCount(0)
+    await expect(newEmail(page)).toHaveCount(1)
+
+    await page.goto(`/dashboard/applications/${other!.id}`)
+    await expect(emailsTab(page)).toHaveText('Emails')
+    await page.goto(`/dashboard/applications/${inMiller}`)
+    await expect(emailsTab(page)).toHaveText('Emails 1 new')
+    await openTab(page, 'Emails')
+    await expect(messages(page)).toContainText(['Is it far? <i>'])
+    await expect(messages(page).getByText('New', { exact: true })).toBeVisible()
+    expect((await member.request.get(path)).status()).toBe(200)
+    await expect(page).not.toHaveTitle('x')
+    expect(outside).toEqual([])
+  })
+})
+
+test('emails under "Needs review" leave the list one by one', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Sorted Mail'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await page.goto('/dashboard/candidates')
+  await expect(page.getByText('No candidates yet')).toBeVisible()
+  await expect(reviewLink(page)).toHaveCount(0)
+  await page.goto(reviewPath)
+  const heading = page.getByRole('heading', { name: 'Needs review' })
+  await expect(heading).toBeVisible()
+  await expect(page.getByText('No emails to review')).toBeVisible()
+
+  // Long words, on a phone.
+  const name = 'Wolfeschlegelsteinhausenbergerdorffsson'.slice(0, 38)
+  const job = 'Donaudampfschifffahrt'.repeat(6).slice(0, 120)
+  await createBoard(page, job, { Applied: [name, 'Ann One'] })
+  await addToReview(company, [
+    { of: name, subject: 'First', name, body: lines(60) },
+    { of: 'Ann One', subject: 'Second' },
+    { of: 'Ann One', subject: 'Third' },
+    { of: 'Ann One', subject: 'Fourth' },
+  ])
+  await page.setViewportSize({ width: 375, height: 700 })
+  await page.goto('/dashboard/candidates')
+  await expect(reviewLink(page)).toHaveText('4 emails need review')
+  expect(await fits(page)).toBe(true)
+  await reviewLink(page).click()
+  await expect(toReview(page)).toHaveCount(4)
+  expect(await fits(page)).toBe(true)
+
+  const dialog = page.getByRole('dialog')
+  const attach = (index: number) =>
+    toReview(page).nth(index).getByRole('button', { name: 'Attach' })
+  const discard = (index: number) =>
+    toReview(page).nth(index).getByRole('button', { name: 'Discard' })
+  const question = page.getByRole('alertdialog', {
+    name: 'Discard this email?',
+  })
+  await attach(0).click()
+  // The only application is chosen, but not attached to yet.
+  await expect(dialog.getByRole('radio', { name: job })).toBeChecked()
+  expect(
+    await dialog.evaluate((box) => box.scrollWidth <= box.clientWidth),
+  ).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(attach(0)).toBeFocused()
+
+  // Nothing is lost when it fails.
+  await attach(0).click()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+  const submit = dialog.getByRole('button', { name: 'Attach email' })
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText('could not be reached')
+  await expect(dialog.getByRole('radio', { name: job })).toBeChecked()
+  await page.unrouteAll({ behavior: 'wait' })
+  await submit.click()
+  await expect(page.getByText(`Attached to ${job}`)).toBeVisible()
+  await expect(toReview(page)).toHaveCount(3)
+  // The next email has its place, and is in view from its start.
+  await expect(toReview(page).first()).toBeFocused()
+  await expect(toReview(page).first().getByText('Second')).toBeInViewport()
+
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await discard(1).click()
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(discard(1)).toBeFocused()
+  await expect(toReview(page)).toHaveCount(3)
+
+  // Someone else was faster, with the dialog open and with only the list.
+  const second = await browser.newContext({
+    storageState: await page.context().storageState(),
+    baseURL: new URL(page.url()).origin,
+  })
+  const elsewhere = await second.newPage()
+  await elsewhere.goto(reviewPath)
+  await expect(attachIn(elsewhere, 'Second')).toBeEnabled()
+  await attachIn(elsewhere, 'Second').click()
+  await discard(0).click()
+  await question.getByRole('button', { name: 'Discard' }).click()
+  await expect(page.getByText('Email discarded')).toBeVisible()
+  await expect(toReview(page)).toHaveCount(2)
+  await expect(toReview(page).first()).toBeFocused()
+  await elsewhere
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Attach email' })
+    .click()
+  await expect(
+    elsewhere.getByText('This email is no longer on the list.'),
+  ).toBeVisible()
+  await expect(elsewhere.getByRole('dialog')).toHaveCount(0)
+  await expect(toReview(elsewhere)).toHaveCount(2)
+  await expect(toReview(elsewhere).first()).toBeFocused()
+  await second.close()
+
+  // The last one in the list, and then the last one of all.
+  for (const left of [1, 0]) {
+    await discard(left).click()
+    await question.getByRole('button', { name: 'Discard' }).click()
+    await expect(toReview(page)).toHaveCount(left)
+    await expect(left ? toReview(page).first() : heading).toBeFocused()
+  }
+  await expect(page.getByText('No emails to review')).toBeVisible()
+  await page.getByRole('link', { name: 'All candidates' }).click()
+  await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
+  await expect(reviewLink(page)).toHaveCount(0)
 })
 
 test('a long conversation shows its latest emails, and its new ones', async ({
@@ -847,6 +1131,38 @@ test('an email that is not sent is not lost', async ({ page }) => {
 
 test.describe('with billing on', () => {
   test.use({ baseURL: 'http://localhost:3105' })
+
+  test('a read-only company can discard emails, but not attach them', async ({
+    page,
+  }) => {
+    const company = 'Sealed Post'
+    await signUpWithCompany(page, 'Olga Owner', company)
+    await createDraft(page, 'Baker', 'Bread')
+    await addCandidate(page, 'Ann One')
+    await addToReview(company, [{ of: 'Ann One', subject: 'Hello' }], 'billing')
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 day'
+       from organization
+       where organization.id = organization_id and name = $1`,
+      [company],
+    )
+    await page.goto(reviewPath)
+    await attachIn(page, 'Hello').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Attach email' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText(
+      'This account is read-only until an owner chooses a plan.',
+    )
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await toReview(page).getByRole('button', { name: 'Discard' }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Discard' })
+      .click()
+    await expect(page.getByText('Email discarded')).toBeVisible()
+    await expect(page.getByText('No emails to review')).toBeVisible()
+  })
 
   test('answers are marked as read in a read-only company', async ({
     page,
