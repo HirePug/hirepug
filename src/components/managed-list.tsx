@@ -13,6 +13,7 @@ import {
   moved,
   movedButton,
   rowOf,
+  stillAtUndo,
   useListChanges,
   useListFocus,
   useRowDrag,
@@ -586,7 +587,9 @@ export function ManagedList({
           canUndo={changes.canUndo}
           onUndo={async () => {
             setLost(undefined)
-            if (await changes.undo()) void focusOn(inRow(changed.current))
+            if ((await changes.undo()) && stillAtUndo()) {
+              void focusOn(inRow(changed.current))
+            }
           }}
           className={changes.note ? 'shadow-md' : lost ? 'min-h-0!' : ''}
         />

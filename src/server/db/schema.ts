@@ -667,6 +667,8 @@ export const emailMessage = pgTable(
     inReplyTo: text(),
     fromAddress: text(),
     fromName: text(),
+    /** When someone on the team first saw it. Empty while it is unread. */
+    readAt: timestamp({ withTimezone: true }),
     status: text({ enum: ['queued', 'sent', 'failed', 'replaced'] })
       .notNull()
       .default('queued'),

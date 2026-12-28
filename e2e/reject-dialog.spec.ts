@@ -185,7 +185,7 @@ test('the email is written in a second step', async ({ page }) => {
   await details(page).fill('No sourdough')
   await button(page, 'Next: write email').click()
   await expect(title(page, 'Write to Rosa Rye')).toBeVisible()
-  await expect(page.getByText('Email is not set up')).toBeVisible()
+  await expect(dialog(page).getByText('Email is not set up')).toBeVisible()
   await expect(field(page, 'Message')).toHaveValue(/^Hi \[first name\]/)
   expect(await axeProblems(page)).toEqual([])
   await field(page, 'Subject').fill('')
@@ -428,24 +428,16 @@ test('the focus goes back to the button that opened a dialog', async ({
 }) => {
   await openDialog(page, 'Returners')
   await page.keyboard.press('Escape')
-  for (const name of ['Reject…', 'Send email']) {
-    const opener = page.getByRole('main').getByRole('button', { name })
-    for (const close of ['Escape', 'Cancel', 'Close']) {
-      await opener.focus()
-      await page.keyboard.press('Enter')
-      await expect(dialog(page)).toBeVisible()
-      if (close === 'Escape') await page.keyboard.press('Escape')
-      else await button(page, close).click()
-      await expect(dialog(page)).toHaveCount(0)
-      await expect(opener).toBeFocused()
-    }
+  const opener = page.getByRole('main').getByRole('button', { name: 'Reject…' })
+  for (const close of ['Escape', 'Cancel', 'Close']) {
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog(page)).toBeVisible()
+    if (close === 'Escape') await page.keyboard.press('Escape')
+    else await button(page, close).click()
+    await expect(dialog(page)).toHaveCount(0)
+    await expect(opener).toBeFocused()
   }
-  await page.getByRole('button', { name: 'Send email' }).click()
-  await field(page, 'Subject').fill('Hi')
-  await field(page, 'Message').fill('Hello')
-  await button(page, 'Send email').click()
-  await expect(dialog(page)).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Send email' })).toBeFocused()
 })
 
 test('the dialog closes once the rejection is saved', async ({ page }) => {

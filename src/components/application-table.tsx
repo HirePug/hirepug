@@ -10,10 +10,11 @@ import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { EmptyState, LoadingPart, Pages } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
-import { stageMenuId } from '#/components/stage-change.tsx'
+import { nameId, stageMenuId } from '#/components/stage-change.tsx'
 import type { Stage, StageChanges } from '#/components/stage-change.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatAgo, formatDate, useTimeZone } from '#/components/time.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -357,6 +358,7 @@ export function ApplicationRows({
                   <CandidateAvatar id={row.candidateId} />
                   <div className="grid min-w-0 gap-px">
                     <Link
+                      id={nameId(row.id)}
                       {...(allJobs
                         ? {
                             to: '/dashboard/candidates/$candidateId',
@@ -367,13 +369,18 @@ export function ApplicationRows({
                             params: { applicationId: row.id },
                             state: { steps },
                           })}
-                      className="text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
+                      // The margin leaves room for the focus ring when the table
+                      // scrolls to it.
+                      className="scroll-m-2 text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
                     >
                       {row.fullName}
                     </Link>
                     <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                       {row.email}
                     </span>
+                    {row.hasNewEmail && (
+                      <Badge className="mt-1">New email</Badge>
+                    )}
                   </div>
                 </div>
               </th>

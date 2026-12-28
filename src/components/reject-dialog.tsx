@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { EmailFields, EmailNotSetUp } from '#/components/email-dialog.tsx'
+import { EmailFields, EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
   FieldShell,
   FormError,

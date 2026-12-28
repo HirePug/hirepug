@@ -169,19 +169,18 @@ export function goTo(path: string) {
   window.location.assign(path)
 }
 
-/** Stays on the page when it fails, with an error that says so. */
-export async function signOut(next = '/sign-in') {
+/** Leaves the page to the caller. When it fails, the error says so. */
+export async function signOut() {
   try {
     await unwrap(authClient.signOut())
   } catch (error) {
     throw new Error(`You are not signed out yet. ${errorMessage(error)}`)
   }
-  goTo(next)
 }
 
 /** For pages that have no messages at the top. */
 export function SignOutButton({
-  next,
+  next = '/sign-in',
   ...button
 }: ComponentProps<typeof Button> & { next?: string }) {
   const [error, setError] = useState<string>()
@@ -191,7 +190,10 @@ export function SignOutButton({
         {...button}
         onClick={() => {
           setError(undefined)
-          signOut(next).catch((cause) => setError(errorMessage(cause)))
+          signOut().then(
+            () => goTo(next),
+            (cause) => setError(errorMessage(cause)),
+          )
         }}
       >
         Sign out

@@ -5,6 +5,7 @@ import type { Address } from '#/lib/address.ts'
 import {
   embedSnippet,
   jobPosting,
+  ringOn,
   shareLinks,
   summarize,
   textOn,
@@ -15,6 +16,17 @@ it('textOn picks the readable text colour', () => {
   expect(textOn('#fed294')).toBe('#000000')
   expect(textOn('#0000ff')).toBe('#ffffff')
   expect(textOn('#00ff00')).toBe('#000000')
+})
+
+it('ringOn keeps the brand colour only where it can be seen', () => {
+  const [pale, navy, text] = ['#fed294', '#14213d', 'var(--foreground)']
+  expect(ringOn('#ffffff', navy)).toBe(navy)
+  expect(ringOn('#ffffff', pale)).toBe(text)
+  expect(ringOn('#1e2329', pale)).toBe(pale)
+  expect(ringOn('#1e2329', navy)).toBe(text)
+  // Just above and just below 3:1.
+  expect(ringOn('#ffffff', '#949494')).toBe('#949494')
+  expect(ringOn('#ffffff', '#959595')).toBe(text)
 })
 
 it('summarize returns plain text of a limited length', () => {

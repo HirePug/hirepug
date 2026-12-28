@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
+  composer,
   createBoard,
   createDraft,
   departmentField,
@@ -372,20 +373,19 @@ test('a click beside a list in a dialog or a form only closes the list', async (
 
   await button(page, 'Send email').click()
   const message = page.getByRole('textbox', { name: 'Message' })
-  const send = dialog.getByRole('button', { name: 'Send email' })
+  const send = composer(page).getByRole('button', { name: 'Send' })
   await page.getByRole('textbox', { name: 'Subject' }).fill('Hello')
   await message.fill('A long line of text. '.repeat(90))
   for (const target of [send, page.locator('html')]) {
     await message.pressSequentially('[')
     await expect(options(page)).toHaveCount(4)
     // A long message still scrolls.
-    const top = await dialog.evaluate((element) => element.scrollTop)
+    const top = await page.evaluate(() => window.scrollY)
     expect(top).toBeGreaterThan(0)
-    const { x, y } = (await dialog.boundingBox())!
-    await page.mouse.move(x + 40, y + 40)
+    await message.hover()
     await page.mouse.wheel(0, -40)
     await expect
-      .poll(() => dialog.evaluate((element) => element.scrollTop))
+      .poll(() => page.evaluate(() => window.scrollY))
       .toBeLessThan(top)
     await clickAt(page, target)
     await expect(options(page)).toHaveCount(0)
@@ -395,7 +395,7 @@ test('a click beside a list in a dialog or a form only closes the list', async (
   await message.fill('Bye')
   expect(await recordedEmails(email)).toEqual([])
   await clickAt(page, send)
-  await expect(dialog).toHaveCount(0)
+  await expect(message).toHaveValue('')
   await expect
     .poll(() => recordedEmails(email))
     .toMatchObject([{ subject: 'Hello', body: 'Bye' }])

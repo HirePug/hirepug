@@ -217,6 +217,21 @@ test('an outdated tab does not undo the change of another', async ({
     other.getByText(/^Someone else changed these stages/),
   ).toBeVisible()
   await expectStages(other, both)
+  await expect(button(other, 'Undo')).toHaveCount(0)
+  await expect(button(other, 'Add stage')).toBeFocused()
+
+  await button(other, 'Move Interview down').click()
+  await expect(other.getByText('Interview moved down.')).toBeVisible()
+  await page.reload({ waitUntil: 'networkidle' })
+  await button(page, 'Delete Offer').click()
+  await expect(page.getByText('Offer deleted.')).toBeVisible()
+  await undo(other)
+  await expect(
+    other.getByText(/^Someone else changed these stages/),
+  ).toBeVisible()
+  await expectStages(other, ['Applied', 'Interview', 'Phone call', 'Hired'])
+  await expect(button(other, 'Undo')).toHaveCount(0)
+  await expect(button(other, 'Rename Interview')).toBeFocused()
 })
 
 test('an admin can change the default stages, and a member cannot', async ({

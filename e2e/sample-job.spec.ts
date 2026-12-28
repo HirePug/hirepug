@@ -121,6 +121,11 @@ test('nobody is added, emailed or exported', async ({ page }) => {
   await expect(heading(page, 'Liam Weber')).toBeVisible()
   await expect(button(page, 'Mark hired')).toBeVisible()
   await expect(button(page, 'Send email')).toHaveCount(0)
+  await openTab(page, 'Emails')
+  await expect(page.getByRole('tabpanel', { name: 'Emails' })).toHaveText(
+    'Sample candidates never get emails.',
+  )
+  await openTab(page, 'Activity')
   await button(page, 'Reject…').click()
   await noEmailChoice()
   await page.keyboard.press('Escape')

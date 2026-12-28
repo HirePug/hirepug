@@ -346,6 +346,33 @@ const COMMENTS = [
 const COVER_LETTER =
   'Dear Copperleaf team,\n\nI am excited to apply for this role. In my current job I lead projects from idea to release, and I would love to bring that to your team.\n\nBest regards'
 
+/** Emails with the first applicant of the first job, whose last answer nobody has
+ * read yet. */
+const conversation = (first: string, title: string) => {
+  const invitation = `Hi ${first},\n\nYour work caught our eye, and we would love to talk about the ${title} role. Do you have half an hour this week?\n\nBest wishes,\nThe Copperleaf team`
+  const quoted = invitation.replace(/^/gm, '> ')
+  return [
+    { daysAgo: 6, subject: `Your application for ${title}`, body: invitation },
+    {
+      daysAgo: 5,
+      answer: true,
+      subject: `Re: Your application for ${title}`,
+      body: `Hi,\n\nThank you, I would like that. Thursday after 14:00 works best for me.\n\n${first}\n\nOn ${new Date(Date.now() - 6 * DAY).toUTCString().slice(0, 22)}, Copperleaf Studio <hiring@copperleaf.example.com> wrote:\n${quoted}`,
+    },
+    {
+      daysAgo: 4,
+      subject: `Re: Your application for ${title}`,
+      body: `Hi ${first},\n\nThursday at 15:00 it is. We will send you a link that morning.\n\nBest wishes,\nThe Copperleaf team`,
+    },
+    {
+      daysAgo: 0.1,
+      answer: true,
+      subject: `Re: Your application for ${title}`,
+      body: `Hi,\n\nThat was a good talk, thank you. You asked for more of my work: I will send you two projects tomorrow.\n\nHow long does it take until I hear from you?\n\n${first}`,
+    },
+  ]
+}
+
 /** A one-page PDF, so the preview and downloads have something to show. */
 function resumePdf(name: string, title: string, city: string): Uint8Array {
   const text = (value: string) =>
@@ -825,6 +852,29 @@ export async function seedDemo(login: { email: string; password: string }) {
           : []),
       ]
       if (emails.length) await db.insert(emailMessage).values(emails)
+      if (spec === JOBS[0] && n === 0) {
+        await db.insert(emailMessage).values(
+          conversation(values.candidate_first_name, spec.title).map(
+            ({ daysAgo: days, answer, subject, body }) => ({
+              organizationId: orgId,
+              applicationId,
+              ...(answer
+                ? {
+                    direction: 'in' as const,
+                    to: '',
+                    fromName: person.fullName,
+                    fromAddress: person.email,
+                    readAt: days < 1 ? null : daysAgo(days - 0.1),
+                  }
+                : { sentBy: owner.id, toCandidate: true, to: person.email }),
+              subject,
+              body,
+              status: 'sent' as const,
+              createdAt: daysAgo(days),
+            }),
+          ),
+        )
+      }
     }
   }
   return { orgId, created: owner.created }

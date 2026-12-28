@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -12,6 +13,7 @@ export function SaveBar({
   onDiscard,
   note,
   label = 'Save changes',
+  saveRef,
   children,
   className = '',
 }: {
@@ -23,17 +25,33 @@ export function SaveBar({
   onDiscard: () => void
   note?: FieldNote
   label?: string
+  /** The Save button. */
+  saveRef?: Ref<HTMLButtonElement>
   /** More buttons after Discard. */
   children?: ReactNode
   className?: string
 }) {
+  // The Save button, if it had the focus when it was pressed.
+  const pressed = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    // It lost the focus while it was disabled. After a save that worked it still
+    // is, so then this does nothing.
+    if (!pending && document.activeElement === document.body) {
+      pressed.current?.focus({ preventScroll: true })
+    }
+  }, [pending])
   return (
     <div className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${className}`}>
       <Button
+        ref={saveRef}
         type="button"
         className="px-6"
         disabled={!ready || pending}
-        onClick={onSave}
+        onClick={({ currentTarget }) => {
+          pressed.current =
+            document.activeElement === currentTarget ? currentTarget : null
+          onSave()
+        }}
       >
         {label}
       </Button>

@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
+  composer,
   createDraft,
   expect,
   recordedEmails,
@@ -224,17 +225,14 @@ test('typing [ offers placeholders in emails to candidates', async ({
   const message = page.getByRole('textbox', { name: 'Message' })
 
   await page.getByRole('button', { name: 'Send email' }).click()
-  await expect(
-    dialog.getByText(/^Type \[ here or in the subject/),
-  ).toBeVisible()
+  await expect(page.getByText(/^Type \[ here or in the subject/)).toBeVisible()
   await checkField(page, 'Subject')
   await checkField(page, 'Message')
   await checkPhone(page)
-  await checkEscape(page)
-
-  await page.getByRole('button', { name: 'Send email' }).click()
   await message.fill('Old text')
-  await dialog.getByLabel('Template').selectOption('Interview invitation')
+  await composer(page)
+    .getByLabel('Template')
+    .selectOption('Interview invitation')
   await expect(message).toHaveValue(/^Hi Petra,/)
   await message.fill('')
   await message.pressSequentially('Hello [fu')
@@ -245,7 +243,7 @@ test('typing [ offers placeholders in emails to candidates', async ({
   // Only now does Enter send.
   await expect(subject).toHaveValue('About [job title]')
   await subject.press('Enter')
-  await expect(dialog).toHaveCount(0)
+  await expect(message).toHaveValue('')
   await expect(async () => {
     expect(await recordedEmails(petra)).toMatchObject([
       { subject: 'About Printer', body: 'Hello Petra Paper' },

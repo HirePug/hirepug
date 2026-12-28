@@ -129,7 +129,14 @@ export function ConfirmButton({
           {label}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          // The button was in view when the dialog opened. Radix would scroll to
+          // it, away from a note that floats over the page.
+          event.preventDefault()
+          trigger.current?.focus({ preventScroll: true })
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

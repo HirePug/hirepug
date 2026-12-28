@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
+  composer,
   addTeammate,
   createBoard,
   drag,
@@ -69,7 +70,8 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
     ['Look Only'],
   )
   await page.reload()
-  await expect(page.getByText('Our talk')).toHaveCount(2)
+  // In Activity and in Emails.
+  await expect(page.getByText('Our talk')).toHaveCount(4)
   await shareJobs('Look Only')
   await setRole('Look Only', 'can_review')
 
@@ -145,6 +147,7 @@ test('Can review sees the candidates, and adds notes and evaluations', async ({
   await expect(
     mia.getByText('Your role on this job does not include reading emails.'),
   ).toBeVisible()
+  await expect(composer(mia)).toHaveCount(0)
   await openTab(mia, 'Activity')
   await mia.getByText('Strong yes', { exact: true }).click()
   await mia.getByRole('button', { name: 'Save evaluation' }).click()
@@ -247,9 +250,9 @@ test('Can hire works with the candidates, but not on the job', async ({
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(mia.getByText('Interview saved')).toBeVisible()
   await mia.getByRole('button', { name: 'Send email' }).click()
-  await dialog.getByLabel('Subject').fill('Hi')
-  await dialog.getByLabel('Message').fill('Hello')
-  await dialog.getByRole('button', { name: 'Send email' }).click()
+  await composer(mia).getByLabel('Subject').fill('Hi')
+  await composer(mia).getByLabel('Message').fill('Hello')
+  await composer(mia).getByRole('button', { name: 'Send' }).click()
   await expect(mia.getByText('Email queued')).toBeVisible()
   await mia.getByRole('button', { name: 'Reject…' }).click()
   await dialog.getByRole('button', { name: 'Reject', exact: true }).click()
@@ -493,11 +496,10 @@ test('an open application goes away when the role no longer shows candidates', a
 
   await open()
   await mia.getByRole('button', { name: 'Send email' }).click()
-  const dialog = mia.getByRole('dialog')
-  await dialog.getByLabel('Subject').fill('Hi')
-  await dialog.getByLabel('Message').fill('Hello')
+  await composer(mia).getByLabel('Subject').fill('Hi')
+  await composer(mia).getByLabel('Message').fill('Hello')
   await setRole('Eyes Shut', 'can_create')
-  await dialog.getByRole('button', { name: 'Send email' }).click()
+  await composer(mia).getByRole('button', { name: 'Send' }).click()
   await gone('application')
 
   // The browser keeps nothing of them, and shows them again with the role.
@@ -519,6 +521,7 @@ test('an open application goes away when the role no longer shows candidates', a
 
   await mia.getByRole('link', { name: /see all applications/ }).click()
   await mia.getByRole('button', { name: 'Edit details' }).click()
+  const dialog = mia.getByRole('dialog')
   await dialog.getByLabel('Phone').fill('123')
   await setRole('Eyes Shut', 'can_create')
   await dialog.getByRole('button', { name: 'Save' }).click()

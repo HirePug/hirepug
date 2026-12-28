@@ -1,6 +1,14 @@
 import { randomInt } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test as base, expect } from '@playwright/test'
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type {
+  Browser,
+  BrowserContext,
+  FrameLocator,
+  Locator,
+  Page,
+} from '@playwright/test'
 import { Client } from 'pg'
 import { databaseUrl } from '../test/database.ts'
 
@@ -386,6 +394,10 @@ export const chooseDepartment = (page: Page, name: string) =>
 export const chooseLocation = (page: Page, name: string) =>
   chooseIn(locationField(page), name)
 
+/** The form for an email to the candidate, on the Emails tab. */
+export const composer = (page: Page) =>
+  page.getByRole('form', { name: 'New email' })
+
 /** Opens a tab of the timeline on an application. */
 export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>
   page.getByRole('tab', { name }).click()
@@ -524,3 +536,40 @@ export async function expectConfirmedFocus(place: Locator) {
   })
   expect(outline).toBe('3px')
 }
+
+/** Serves one page of a company's own website, on another origin. */
+export async function website(body: string) {
+  const server = createServer((_, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
+    response.end(
+      `<!doctype html><title>Company website</title><body>${body}</body>`,
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    [Symbol.dispose]: () => void server.close(),
+  }
+}
+
+export const widget = (page: Page) =>
+  page.frameLocator('iframe[title="Open jobs"]')
+
+/** The iframe is exactly as tall as its content, so nothing scrolls inside. */
+export async function expectToFit(frame: FrameLocator) {
+  await expect
+    .poll(() =>
+      frame.locator('[data-embed]').evaluate((element) => ({
+        // The last pixel may be rounded up.
+        fits:
+          Math.abs(element.getBoundingClientRect().height - innerHeight) < 2,
+        scrolls: document.documentElement.scrollHeight > innerHeight,
+      })),
+    )
+    .toEqual({ fits: true, scrolls: false })
+}
+
+/** The code that puts the widget on a website. */
+export const script = (baseURL: string | undefined, attributes: string) =>
+  `<script src="${baseURL}/embed.js?v=1" ${attributes} async></script>`
