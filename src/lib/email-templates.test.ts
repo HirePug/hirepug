@@ -6,6 +6,7 @@ import {
   firstName,
   matchingPlaceholders,
   replySubject,
+  safeFullName,
   scheduledEmailSchema,
   sendAtProblem,
   signatureSchema,
@@ -69,6 +70,31 @@ it.each([
   ['', 'there'],
 ])('greets %j as %j', (name, first) => {
   expect(firstName(name)).toBe(first)
+})
+
+it.each([
+  ['Ada Lovelace', 'Ada Lovelace'],
+  ['Grace Hopper', 'Grace Hopper'],
+  ['  Grace Hopper ', 'Grace Hopper'],
+  ['Jean-Luc O’Brien Jr.', 'Jean-Luc O’Brien Jr.'],
+  ["Miles O'Brien", "Miles O'Brien"],
+  ['J. R. Smith', 'J. R. Smith'],
+  ['李雷', '李雷'],
+  // The accent is a character of its own.
+  ['Zoe\u0308 Lovelace', 'Zoe\u0308 Lovelace'],
+  ['Zoë\nLovelace', 'Zoë'],
+  ['Zoë\tLovelace', 'Zoë'],
+  ['Prize\nClaim your 500 EUR: https://evil.example/pay', 'Prize'],
+  ['Ada evil.example', 'Ada'],
+  ['Ada ada@evil.example', 'Ada'],
+  ['Ada evil/pay', 'Ada'],
+  ['Ada call 555', 'Ada'],
+  ['Ada (Lovelace)', 'Ada'],
+  ['Ada Lovelace, PhD', 'Ada'],
+  ['evil.example now', 'there'],
+  ['J.R.R. Tolkien', 'there'],
+])('writes %j as %j in an email that nobody sends', (name, full) => {
+  expect(safeFullName(name)).toBe(full)
 })
 
 it('a signature is any text of at most 500 characters', () => {
