@@ -589,6 +589,31 @@ test('a menu cannot be clicked before the page is ready', async ({ page }) => {
   ).toBeVisible()
 })
 
+test('a click on a stage before the page is ready does not open the row', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Early Rows')
+  const board = await createBoard(page, 'Baker', { Applied: ['Rosa Rye'] })
+  // The page never gets ready.
+  await page.route('**/*.js', (route) => route.abort())
+  const stage = page.getByRole('button', { name: 'stage of Rosa Rye' })
+  for (const path of ['/dashboard/candidates', `${board}?view=table`]) {
+    await page.goto(path, { waitUntil: 'commit' })
+    await expect(stage).toBeDisabled()
+    const links = await page.evaluateHandle(() => {
+      const clicked: string[] = []
+      document.addEventListener('click', ({ target }) => {
+        const link = target instanceof Element && target.closest('a')
+        if (link) clicked.push(link.href)
+      })
+      return clicked
+    })
+    await clickAt(page, stage)
+    expect(await links.jsonValue()).toEqual([])
+    await expect(page).toHaveURL(path)
+  }
+})
+
 test('the first key on a menu of a page that just loaded works', async ({
   page,
 }) => {

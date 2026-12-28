@@ -184,8 +184,9 @@ function StageMenu({
           aria-label={`${row.stage}, stage of ${who}`}
           // Not disabled, which would lose the focus.
           aria-disabled={busy}
-          // Above the link that covers the row. Dimmed when saving takes long.
-          className="relative z-10 -ml-3.5 max-w-64 min-w-0 shrink px-3 text-base font-normal transition hover:bg-tint-strong aria-disabled:opacity-50 aria-disabled:delay-300"
+          // Above the link that covers the row, also before the page is ready, when
+          // a click would go through to it. Dimmed when saving takes long.
+          className="relative z-10 -ml-3.5 max-w-64 min-w-0 shrink px-3 text-base font-normal transition hover:bg-tint-strong disabled:pointer-events-auto disabled:hover:bg-transparent aria-disabled:opacity-50 aria-disabled:delay-300"
         >
           <StageDot
             kind={row.stageKind}
