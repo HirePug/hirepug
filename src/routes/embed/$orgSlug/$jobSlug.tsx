@@ -9,6 +9,11 @@ export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
   loader: ({ params }) => getEmbeddedJob({ data: params }),
   shouldReload: onlyOnEnter,
+  // Another job is never shown as this tab had it before, also when someone
+  // jumps to it in the history, and starts with an empty form.
+  gcTime: 0,
+  preloadGcTime: 0,
+  remountDeps: ({ params }) => params,
   head: ({ loaderData }) =>
     loaderData
       ? {

@@ -15,6 +15,9 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
+  website,
+  widget,
+  script,
 } from './fixtures.ts'
 
 const pdf = {
@@ -527,8 +530,234 @@ for (const [host, baseURL, server, company, path] of [
         await expect(question).toHaveCount(0)
       }
     })
+
+    test('two pages back at once asks too', async ({ page, browser }) => {
+      test.slow()
+      await signUpWithCompany(page, 'Owner', `${company} Twice`)
+      const address = await publishJob(page, 'Waiter')
+      const list = address.replace(/\/waiter$/, '')
+      const visitor = await newVisitor(browser)
+      const question = leaveQuestion(visitor)
+      const reloads: string[] = []
+      visitor.on('dialog', (dialog) => {
+        reloads.push(dialog.type())
+        void dialog.dismiss()
+      })
+      for (const answer of ['Stay', 'Leave']) {
+        const email = uniqueEmail('far')
+        await visitor.goto(list)
+        await visitor
+          .getByRole('link', { name: /Waiter/ })
+          .last()
+          .click()
+        await fillApplication(visitor, 'Wim Waiter', email)
+        const apply = visitor.getByRole('link', { name: 'Apply for this job' })
+        await apply.press('Enter')
+        await expect(visitor).toHaveURL(`${address}#apply`)
+        await expect(
+          visitor.getByRole('heading', { name: 'Apply', exact: true }),
+        ).toBeInViewport()
+        await expect(visitor.getByLabel('Full name')).toHaveValue('Wim Waiter')
+        await visitor.keyboard.press('Tab')
+        await expect(visitor.getByLabel('Full name')).toBeFocused()
+        await visitor.waitForTimeout(3000)
+        const sending = await holdSending(visitor)
+        await visitor.getByRole('button', { name: 'Send application' }).click()
+        await expect(
+          visitor.getByRole('button', { name: 'Sending…' }),
+        ).toBeDisabled()
+        await visitor.evaluate(() => history.go(-2))
+        await expect(question).toBeVisible()
+        await question.getByRole('button', { name: answer }).click()
+        await expect(question).toHaveCount(0)
+        await expect(visitor).toHaveURL(
+          answer === 'Stay' ? `${address}#apply` : list,
+        )
+        sending.release()
+        if (answer === 'Stay') await expect(thanks(visitor)).toBeVisible()
+        await expect
+          .poll(() =>
+            queryDatabase(server, 'select 1 from candidate where email = $1', [
+              email,
+            ]),
+          )
+          .toHaveLength(1)
+        if (answer === 'Leave') await expect(visitor).toHaveURL(list)
+      }
+      expect(reloads).toEqual([])
+
+      // Pressed again after scrolling up: the address already has #apply.
+      const scrolled = () => visitor.evaluate(() => scrollY)
+      await visitor.goto(`${address}#apply`)
+      await expect(
+        visitor.getByRole('button', { name: 'Send application' }),
+      ).toBeEnabled()
+      await expect.poll(scrolled).toBeGreaterThan(0)
+      await visitor.evaluate(() => scrollTo(0, 0))
+      await visitor.getByRole('link', { name: 'Apply for this job' }).click()
+      await expect.poll(scrolled).toBeGreaterThan(0)
+    })
   })
 }
+
+test('a failure after Enter in a field, or after Stay, comes into view', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Enter High')
+  const address = await publishJob(page, 'Doorman')
+  const visitor = await newVisitor(browser, baseURL)
+  const name = visitor.getByLabel('Full name')
+  const button = visitor.getByRole('button', { name: 'Send application' })
+  const failed = visitor.getByText('HirePug could not be reached.')
+  const allJobs = visitor.getByRole('link', { name: 'All jobs' })
+  for (const width of [1280, 375]) {
+    // So low that the button is not in view from the first field.
+    await visitor.setViewportSize({ width, height: 500 })
+    await visitor.goto(address)
+    await fillApplication(visitor, 'Dora Door', uniqueEmail('enter'))
+    await name.scrollIntoViewIfNeeded()
+    let sending = await holdSending(visitor)
+    await name.press('Enter')
+    await expect(name).toBeDisabled()
+    await expect(
+      visitor.getByRole('button', { name: 'Sending…' }),
+    ).not.toBeInViewport()
+    sending.fail()
+    await expect(failed).toBeInViewport({ ratio: 1 })
+    await expect(button).toBeInViewport({ ratio: 1 })
+    await expect(name).toBeFocused()
+    await expect(name).toHaveValue('Dora Door')
+
+    sending = await holdSending(visitor)
+    await button.click()
+    await allJobs.click()
+    await leaveQuestion(visitor).getByRole('button', { name: 'Stay' }).click()
+    await expect(allJobs).toBeFocused()
+    sending.fail()
+    await expect(failed).toBeInViewport({ ratio: 1 })
+    await expect(button).toBeFocused()
+    // With its focus ring, which is 5 pixels around it.
+    const { y, height } = (await button.boundingBox())!
+    expect(y + height).toBeLessThanOrEqual(500 - 5)
+  }
+})
+
+test('a double click on Leave does nothing on the list', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Leave Twice')
+  const address = await publishJob(page, 'Leaver')
+  const list = address.replace(/\/leaver$/, '')
+  // Enough to be behind the whole dialog.
+  await queryDatabase(
+    'open',
+    `insert into job (organization_id, title, slug, status, published_at,
+       workplace_type, employment_type, salary_currency, salary_period)
+     select id, 'Extra ' || n, 'extra-' || n, 'open', now(), 'remote',
+       'full_time', 'USD', 'year'
+     from organization, generate_series(1, 12) n where slug = $1`,
+    ['leave-twice'],
+  )
+  const visitor = await newVisitor(browser, baseURL)
+  const row = (at: { x: number; y: number }) =>
+    visitor.evaluate(
+      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('li a'),
+      at,
+    )
+  for (const width of [1280, 375]) {
+    await visitor.setViewportSize({ width, height: 800 })
+    for (const pause of [20, 120, 250]) {
+      await visitor.goto(list)
+      await visitor.getByRole('link', { name: /Leaver/ }).click()
+      await fillApplication(visitor, 'Lea Leaver', uniqueEmail('twice'))
+      const sending = await holdSending(visitor)
+      await visitor.getByRole('button', { name: 'Send application' }).click()
+      await visitor.getByRole('link', { name: 'All jobs' }).click()
+      const leave = leaveQuestion(visitor).getByRole('button', {
+        name: 'Leave',
+      })
+      // Not while the dialog still grows.
+      await leave.click({ trial: true })
+      const box = (await leave.boundingBox())!
+      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      await visitor.mouse.click(at.x, at.y)
+      await visitor.waitForTimeout(pause)
+      await visitor.mouse.down({ clickCount: 2 })
+      await visitor.mouse.up({ clickCount: 2 })
+      await visitor.waitForTimeout(500)
+      await expect(visitor).toHaveURL(list)
+      await expect(visitor.locator('body')).toBeFocused()
+      expect(await row(at)).toBe(true)
+      await visitor.mouse.click(at.x, at.y)
+      await expect(visitor).toHaveURL(/\/(leaver|extra-\d+)$/)
+      sending.fail()
+    }
+  }
+})
+
+test('a jump in the history to another job opens that job anew', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Straight Across')
+  const first = await publishJob(page, 'Acrobat')
+  const second = await publishJob(page, 'Baker')
+  const list = first.replace(/\/acrobat$/, '')
+  const change = (set: string) =>
+    queryDatabase('open', `update job set ${set} where slug = $1`, ['acrobat'])
+  using site = await website(script(baseURL, 'data-org="straight-across"'))
+  const visitor = await newVisitor(browser, baseURL)
+  const frame = widget(visitor)
+
+  for (const at of [visitor, frame]) {
+    const name = at.getByLabel('Full name')
+    /** From the first job over the list to the second, and types there. */
+    const toSecond = async () => {
+      await change(`title = 'Acrobat', status = 'open'`)
+      await visitor.goto(at === visitor ? list : site.url)
+      await at.getByRole('link', { name: /Acrobat/ }).click()
+      await expect(at.getByRole('heading', { name: 'Acrobat' })).toBeVisible()
+      await name.fill('Alma Across')
+      await at.getByRole('link', { name: /All jobs|Back to all jobs/ }).click()
+      // The mouse can pass over the first job, which starts to load it.
+      const loaded = visitor.waitForResponse(/_serverFn/)
+      await at.getByRole('link', { name: /Acrobat/ }).hover()
+      await loaded
+      await at.getByRole('link', { name: /Baker/ }).click()
+      await expect(at.getByRole('heading', { name: 'Baker' })).toBeVisible()
+      if (at === visitor) await expect(visitor).toHaveURL(second)
+      await name.fill('Bert Across')
+      await at.getByRole('checkbox').check()
+    }
+    const jump = () => visitor.evaluate(() => history.go(-2))
+
+    await toSecond()
+    await change(`title = 'Trapeze artist'`)
+    await jump()
+    await expect(
+      at.getByRole('heading', { name: 'Trapeze artist' }),
+    ).toBeVisible()
+    await expect(name).toHaveValue('')
+    await expect(at.getByRole('checkbox')).not.toBeChecked()
+
+    await toSecond()
+    await change(`status = 'closed'`)
+    await jump()
+    await expect(
+      at.getByText(
+        at === visitor ? 'Page not found' : 'This job is no longer open',
+      ),
+    ).toBeVisible()
+    await expect(name).toHaveCount(0)
+  }
+})
 
 test('search engines get the full page without JavaScript', async ({
   page,

@@ -304,6 +304,53 @@ test.describe('with a mail server configured', () => {
     expect(await visitor.evaluate(() => window.scrollY)).toBe(scrolled)
     await expect(frame.getByLabel('Full name')).toHaveValue('Wendy Window')
   })
+
+  test('a button that is hard to see in the dark widget has a line around it', async ({
+    page,
+    browser,
+  }) => {
+    await signUpVerified(page, 'Button Lines')
+    const job = new URL(await publishJob(page, 'Painter')).pathname
+    const embedded = job.replace('/jobs/', '/embed/')
+    const visitor = await newVisitor(browser, baseURL)
+    const line = 'rgb(242, 244, 246) 0px 0px 0px 1px inset'
+    const sizes: unknown[] = []
+    for (const [brand, address, shadow] of [
+      ['#14213d', `${embedded}?theme=dark`, line],
+      ['#fed294', `${embedded}?theme=dark`, ''],
+      ['#14213d', embedded, ''],
+      ['#fed294', embedded, ''],
+      ['#14213d', job, ''],
+      ['#fed294', job, ''],
+    ] as const) {
+      await queryDatabase(
+        'verify',
+        'update organization set brand_color = $1 where slug = $2',
+        [brand, 'button-lines'],
+      )
+      await visitor.goto(address)
+      await visitor.getByRole('button', { name: 'Email me this link' }).click()
+      for (const name of ['Send link', 'Send application']) {
+        const button = visitor.getByRole('button', { name })
+        await expect(button).toBeEnabled()
+        const { shown, size } = await button.evaluate((element) => {
+          const { boxShadow } = getComputedStyle(element)
+          const { width, height } = element.getBoundingClientRect()
+          return {
+            // Tailwind lists its other shadows too, which cannot be seen.
+            shown: boxShadow
+              .split(/, (?=rgb)/)
+              .filter((part) => !/^(none|rgba\(0, 0, 0, 0\))/.test(part))
+              .join(),
+            size: { name: element.textContent, width, height },
+          }
+        })
+        expect(shown, `${brand} ${address} ${name}`).toBe(shadow)
+        if (address.includes('dark')) sizes.push(size)
+      }
+    }
+    expect(sizes.slice(0, 2)).toEqual(sizes.slice(2))
+  })
 })
 
 test('the options choose the place, the jobs, the theme and the tab', async ({
@@ -402,6 +449,99 @@ test('a title of one long word can be read in full on a narrow screen', async ({
       ).toBe(width)
     }
   }
+})
+
+test('long words of a job break in their column on a narrow screen', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Broken Words')
+  const job = new URL(await publishJob(page, 'Speller')).pathname
+  const name = 'Rindfleischetikettierungsueberwachungsaufgabengese'
+  expect(name).toHaveLength(50)
+  const link = `https://example.com/${'path'.repeat(20)}`
+  expect(link).toHaveLength(100)
+  const question = `${'Donaudampfschifffahrt'.repeat(3).slice(0, 59)}?`
+  expect(question).toHaveLength(60)
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.setViewportSize({ width: 375, height: 800 })
+  for (const [company, description, label, long] of [
+    [name, '', 'Why?', name],
+    ['Broken Words', `<p><a href="${link}">${link}</a></p>`, 'Why?', link],
+    ['Broken Words', `<ul><li>${link}</li></ul>`, 'Why?', link],
+    ['Broken Words', `<h2>${link}</h2>`, 'Why?', link],
+    ['Broken Words', '', question, question],
+  ] as const) {
+    await queryDatabase(
+      'open',
+      `with company as (
+         update organization set name = $1 where slug = 'broken-words' returning id
+       ), described as (
+         update job set description = $2
+         where organization_id in (table company) returning id, organization_id
+       ), old as (
+         delete from job_question where organization_id in (table company)
+       )
+       insert into job_question (organization_id, job_id, label, type, options, required, position)
+       select organization_id, id, $3, 'short_text', '{}', true, 1 from described`,
+      [company, description, label],
+    )
+    for (const address of [job, job.replace('/jobs/', '/embed/')]) {
+      await visitor.goto(address)
+      const text = visitor.getByText(long).last()
+      await expect(text).toBeVisible()
+      expect(
+        await visitor.evaluate(() => document.documentElement.scrollWidth),
+        `${address} ${long}`,
+      ).toBe(375)
+      // Every line of it, not only its box.
+      const right = await text.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        return Math.max(
+          ...[...range.getClientRects()].map((line) => line.right),
+        )
+      })
+      expect(right, `${address} ${long}`).toBeLessThanOrEqual(375)
+    }
+  }
+})
+
+test('the widget is as tall as its content at any width', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Exact Frames')
+  await publishJob(page, 'Frame maker for old and new paintings', 'Fit. ')
+  using site = await website(script(baseURL, 'data-org="exact-frames"'))
+  const visitor = await newVisitor(browser)
+  await visitor.setViewportSize({ width: 716, height: 800 })
+  await visitor.goto(site.url)
+  const frame = widget(visitor)
+  await frame.getByRole('link', { name: /Frame maker/ }).click()
+  await expect(frame.getByLabel('Full name')).toBeVisible()
+  const fractions: number[] = []
+  for (let width = 700; width >= 300; width -= 50) {
+    // The website has a margin of 8 pixels on either side.
+    await visitor.setViewportSize({ width: width + 16, height: 800 })
+    const sizes = () =>
+      frame.locator('[data-embed]').evaluate((element) => ({
+        width: innerWidth,
+        content: element.getBoundingClientRect().height,
+        room: innerHeight,
+      }))
+    await expect
+      .poll(async () => {
+        const { width: now, content, room } = await sizes()
+        return now === width && room >= content && room < content + 2
+      }, `${width}`)
+      .toBe(true)
+    fractions.push((await sizes()).content % 1)
+  }
+  // Without one of these, rounding to the nearest pixel would do.
+  expect(fractions.some((part) => part > 0.01 && part < 0.5)).toBe(true)
 })
 
 test('the focus ring can be seen with any brand colour', async ({

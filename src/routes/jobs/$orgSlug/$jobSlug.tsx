@@ -15,6 +15,11 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
   loader: ({ params }) => getPublicJob({ data: params }),
   shouldReload: onlyOnEnter,
+  // Another job is never shown as this tab had it before, also when someone
+  // jumps to it in the history, and starts with an empty form.
+  gcTime: 0,
+  preloadGcTime: 0,
+  remountDeps: ({ params }) => params,
   // A preview is only for the team, see server.ts.
   headers: ({ loaderData }) =>
     loaderData && loaderData.job.status !== 'open'
