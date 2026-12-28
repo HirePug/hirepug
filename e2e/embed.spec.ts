@@ -216,12 +216,33 @@ test('the question before leaving is where the visitor looks', async ({
   sending.fail()
   await expect(question).toHaveCount(0)
   // Far below the link.
-  await expect(
-    frame.getByText('HirePug could not be reached.'),
-  ).toBeInViewport()
+  const failed = frame.getByText('HirePug could not be reached.')
+  const again = frame.getByRole('button', { name: 'Send application' })
+  await expect(failed).toBeInViewport({ ratio: 1 })
+
+  // It fails after Stay, with the visitor at the link, or with the button at the
+  // very top of the window.
+  for (const place of ['link', 'button']) {
+    sending = await holdSending(visitor)
+    await again.click()
+    await back.click()
+    await stay.click()
+    await expect(back).toBeFocused()
+    if (place === 'button') {
+      const { y } = (await frame
+        .getByRole('button', { name: 'Sending…' })
+        .boundingBox())!
+      await visitor.evaluate((by) => window.scrollBy(0, by), y)
+    }
+    sending.fail()
+    await expect(failed).toBeInViewport({ ratio: 1 })
+    // Scrolling rounds to whole pixels.
+    await expect(again).toBeInViewport({ ratio: 0.95 })
+    await expect(again).toBeFocused()
+  }
 
   sending = await holdSending(visitor)
-  await frame.getByRole('button', { name: 'Send application' }).click()
+  await again.click()
   await back.click()
   sending.release()
   await expect(

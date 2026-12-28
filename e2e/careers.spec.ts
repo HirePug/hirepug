@@ -366,7 +366,7 @@ for (const [host, baseURL, server, company, path] of [
     test('asks first, and sending goes on', async ({ page, browser }) => {
       test.slow()
       await signUpWithCompany(page, 'Owner', company)
-      const address = await publishJob(page, 'Waiter')
+      const address = await publishJob(page, 'Waiter', 'Wait. '.repeat(900))
       const list = address.replace(/\/waiter$/, '')
       expect(new URL(list).pathname).toBe(
         `${path}/${company.toLowerCase().replace(' ', '-')}`,
@@ -466,6 +466,34 @@ for (const [host, baseURL, server, company, path] of [
       await expect(again).toBeInViewport()
       await expect(again).toBeFocused()
       await expect(visitor.getByLabel('Full name')).toHaveValue('Wim Waiter')
+
+      // It fails after Stay, and the visitor is still at the link.
+      sending = await press()
+      await allJobs.click()
+      await stay.click()
+      await expect(allJobs).toBeFocused()
+      await expect(button).not.toBeInViewport()
+      sending.fail()
+      await expect(failed).toBeInViewport({ ratio: 1 })
+      // Scrolling rounds to whole pixels.
+      await expect(again).toBeInViewport({ ratio: 0.95 })
+      await expect(again).toBeFocused()
+      // The same, but the visitor has moved the focus since.
+      sending = await press()
+      await allJobs.click()
+      await stay.click()
+      await visitor.keyboard.press('Tab')
+      const next = visitor.getByRole('link', { name: 'Apply for this job' })
+      await expect(next).toBeFocused()
+      sending.fail()
+      await expect(failed).toBeInViewport({ ratio: 1 })
+      await expect(next).toBeFocused()
+      // Nobody was asked this time, so nothing moves.
+      sending = await press()
+      await allJobs.scrollIntoViewIfNeeded()
+      sending.fail()
+      await expect(failed).toBeVisible()
+      await expect(failed).not.toBeInViewport()
 
       // It succeeds while the question is open.
       sending = await press()

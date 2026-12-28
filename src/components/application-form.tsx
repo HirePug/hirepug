@@ -93,8 +93,6 @@ export function ApplicationForm({
   /** The last question before leaving. It stays while the dialog fades out. */
   const [question, setQuestion] = useState<{
     leave: () => void
-    /** What had the focus before. */
-    from: Element | null
     /** In pixels, only in the widget. */
     middle?: number
   }>()
@@ -102,13 +100,18 @@ export function ApplicationForm({
   /** Ends when the browser has gone back or forward. */
   const travel = useRef<Promise<unknown>>(undefined)
   const buttonRow = useRef<HTMLDivElement>(null)
+  const errorLine = useRef<HTMLParagraphElement>(null)
   /** What had the focus when the form was sent. */
   const pressed = useRef<Element>(null)
+  /** What had the focus when the question came. Undefined when nobody was asked
+   * since the form was sent, or when they chose to leave. */
+  const askedFrom = useRef<Element | null>(undefined)
   const { form, errors, formError, pending } = useForm(
     applicationSchema(job).and(answersSchema(questions)),
     async (_, raw) => {
       const { pathname } = router.latestLocation
       setAsking(false)
+      askedFrom.current = undefined
       raw.set('jobId', job.id)
       raw.set('openedAt', String(openedAt))
       raw.set('source', source)
@@ -133,9 +136,9 @@ export function ApplicationForm({
       )
     }
     const ask = async (leave: () => void) => {
-      const from = document.activeElement
+      askedFrom.current = document.activeElement
       const middle = source === 'embed' ? await findMiddle() : undefined
-      setQuestion({ leave, from, middle })
+      setQuestion({ leave, middle })
       setAsking(true)
     }
     // Not useBlocker: it keeps the other page's address while the question is
@@ -166,13 +169,14 @@ export function ApplicationForm({
     })
   }, [pending, router, source])
 
-  /** To the button's row if the place is locked, gone or nowhere. Not when something
-   * else has the focus by now, also on the website around the widget. */
+  /** To the button's row if the place is locked, gone or nowhere. Not when the
+   * visitor has moved the focus by now, also to the website around the widget. */
   function giveFocus(place: Element | null | undefined) {
     const row = buttonRow.current
+    const now = document.activeElement
     if (
       !row ||
-      !document.activeElement?.contains(row) ||
+      !(now?.contains(row) || now === askedFrom.current) ||
       (window.parent !== window && !document.hasFocus())
     )
       return
@@ -186,23 +190,36 @@ export function ApplicationForm({
     target.focus({ preventScroll: true })
   }
 
+  /** For someone who was asked and stayed: the link that they followed can be far
+   * from the error. */
+  function showError() {
+    if (askedFrom.current === undefined || !formError) return
+    if (window.parent === window)
+      buttonRow.current?.scrollIntoView({ block: 'nearest' })
+    // The error last: it is above the button, and has to be in view.
+    else
+      for (const { current } of [buttonRow, errorLine])
+        if (current) tellWebsite({ show: current.getBoundingClientRect().top })
+  }
+
   // The browser takes the focus away from a locked field, but only after this.
   // SubmitButton does the same for itself.
   useLayoutEffect(() => {
-    if (pending) pressed.current = document.activeElement
-    else if (pressed.current?.matches('input, select, textarea'))
+    if (pending) {
+      pressed.current = document.activeElement
+      return
+    }
+    // While the question is open, `closed` does this.
+    const stayed = askedFrom.current !== undefined && !asking
+    if (stayed || pressed.current?.matches('input, select, textarea'))
       giveFocus(pressed.current)
+    if (stayed) showError()
   }, [pending])
 
   function closed(event: Event) {
     event.preventDefault()
-    giveFocus(pending ? question?.from : pressed.current)
-    // It failed while the question hid the page, maybe far from the error.
-    const row = buttonRow.current
-    if (pending || !row) return
-    row.scrollIntoView({ block: 'nearest' })
-    if (source === 'embed')
-      tellWebsite({ show: row.getBoundingClientRect().top })
+    giveFocus(pending ? askedFrom.current : pressed.current)
+    if (!pending) showError()
   }
 
   const canApply = job.status === 'open'
@@ -339,7 +356,7 @@ export function ApplicationForm({
           )}
         </div>
 
-        <FormError>{formError}</FormError>
+        <FormError ref={errorLine}>{formError}</FormError>
         <div
           ref={buttonRow}
           className="flex scroll-mt-24 flex-wrap items-center gap-3 justify-self-start rounded-full"
@@ -368,7 +385,13 @@ export function ApplicationForm({
           <AlertDialogFooter>
             <AlertDialogCancel>Stay</AlertDialogCancel>
             {/* It can still be clicked while it fades out. */}
-            <AlertDialogAction onClick={() => open && question?.leave()}>
+            <AlertDialogAction
+              onClick={() => {
+                if (!open) return
+                askedFrom.current = undefined
+                question?.leave()
+              }}
+            >
               Leave
             </AlertDialogAction>
           </AlertDialogFooter>
