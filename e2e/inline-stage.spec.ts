@@ -437,6 +437,38 @@ test('the page stays while more people load slowly', async ({ page }) => {
   await page.waitForLoadState('networkidle')
   await expect(menu(page, 'Person 145')).toHaveText('Interview')
 
+  // Also a change that is still being saved at the click, when the list is read
+  // before it is saved and arrives after it.
+  await open()
+  let save = () => {}
+  const saving = new Promise<void>((resolve) => (save = resolve))
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  let first = true
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await saving
+      return route.continue()
+    }
+    // Only the list of 40 rows, not the other requests of the page.
+    const list = /\b40\b/.test(decodeURIComponent(route.request().url()))
+    if (!first || !list) return route.continue()
+    first = false
+    const response = await route.fetch()
+    save()
+    await answered
+    // The page can have given up on it.
+    await route.fulfill({ response }).catch(() => {})
+  })
+  await choose(page, 'Person 144', 'Interview')
+  await more.click()
+  await expect(page.getByText('Person 144 moved to Interview')).toBeVisible()
+  expect(first).toBe(false)
+  answer()
+  await expect(people).toHaveCount(40)
+  await page.waitForLoadState('networkidle')
+  await expect(menu(page, 'Person 144')).toHaveText('Interview')
+
   // Another choice wins.
   await open()
   release = await holdReload(page)

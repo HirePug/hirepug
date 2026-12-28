@@ -169,6 +169,9 @@ export function useStageChanges(
     onSettled: (_data, _error, { card }) => {
       // Reloading during another move would make that card jump back.
       if (queryClient.isMutating({ mutationKey }) === 1) {
+        // Rows still loading for the first time can be from before the change,
+        // and invalidating does not ask for those again.
+        void queryClient.cancelQueries({ queryKey: tablesKey, type: 'active' })
         void queryClient.invalidateQueries({ queryKey: jobsKey })
       }
       setSaving((ids) =>
