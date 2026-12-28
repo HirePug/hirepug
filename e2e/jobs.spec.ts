@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addTeammate,
   chooseDepartment,
@@ -419,6 +419,62 @@ test('a title of one long word leaves the other columns their place', async ({
   await expect(page.getByRole('heading', { name: long })).toBeVisible()
 })
 
+/** One hour each and ten minutes apart, so that they all overlap. */
+const planInterviews = (
+  organization: string,
+  names: string[],
+  from = '2 days',
+  where = 'https://meet.example.com/1',
+) =>
+  queryDatabase(
+    'open',
+    `with planned as (
+       insert into interview (organization_id, application_id, starts_at,
+         duration_minutes, time_zone, location_or_link, created_by)
+       select application.organization_id, application.id,
+         now() + $3::interval + interval '10 minutes'
+           * array_position(string_to_array($2, ','), candidate.full_name),
+         60, 'UTC', $4, member.user_id
+       from application
+       join candidate on candidate.id = candidate_id
+       join member on member.organization_id = application.organization_id
+       join organization on organization.id = application.organization_id
+       where organization.name = $1
+         and full_name = any(string_to_array($2, ','))
+       returning id, organization_id, created_by)
+     insert into interview_interviewer (organization_id, interview_id, user_id)
+     select organization_id, id, created_by from planned`,
+    [organization, names.join(','), from, where],
+  )
+
+const expectNoSidewaysScroll = async (page: Page) =>
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0)
+
+/** All of the text is inside its own box, and the box is inside the card and
+ * clear of the rest. */
+async function expectClear(card: Locator, text: Locator, others?: Locator) {
+  expect(
+    await text.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0)
+  const box = (await text.boundingBox())!
+  const edge = await card.evaluate(
+    (element) =>
+      element.getBoundingClientRect().right -
+      parseFloat(getComputedStyle(element).paddingRight),
+  )
+  expect(box.x + box.width).toBeLessThanOrEqual(edge + 0.5)
+  for (const other of (await others?.all()) ?? []) {
+    const place = (await other.boundingBox())!
+    expect(box.x + box.width <= place.x || box.y + box.height <= place.y).toBe(
+      true,
+    )
+  }
+}
+
 test('a title of one long word stays in its place on Home', async ({
   page,
 }) => {
@@ -429,26 +485,7 @@ test('a title of one long word stays in its place on Home', async ({
     Interview: ['Cleo Next', 'Dan Later'],
   })
   await publishDraft(page)
-  // Half an hour apart, so they overlap.
-  await queryDatabase(
-    'open',
-    `with planned as (
-       insert into interview (organization_id, application_id, starts_at,
-         duration_minutes, time_zone, location_or_link, created_by)
-       select application.organization_id, application.id,
-         now() + interval '2 days' + interval '30 minutes'
-           * row_number() over (order by candidate.full_name),
-         60, 'UTC', 'https://meet.example.com/1', member.user_id
-       from application
-       join candidate on candidate.id = candidate_id
-       join member on member.organization_id = application.organization_id
-       join organization on organization.id = application.organization_id
-       where organization.name = $1 and full_name in ('Cleo Next', 'Dan Later')
-       returning id, organization_id, created_by)
-     insert into interview_interviewer (organization_id, interview_id, user_id)
-     select organization_id, id, created_by from planned`,
-    ['Long Days'],
-  )
+  await planInterviews('Long Days', ['Cleo Next', 'Dan Later'])
 
   const main = page.getByRole('main')
   const next = main.getByRole('region', { name: 'Next interview' })
@@ -459,11 +496,7 @@ test('a title of one long word stays in its place on Home', async ({
     await expect(row).toHaveCount(2)
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 720 })
-      expect(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth - innerWidth,
-        ),
-      ).toBeLessThanOrEqual(0)
+      await expectNoSidewaysScroll(page)
       for (const [card, text, others] of [
         [
           row.first(),
@@ -486,26 +519,7 @@ test('a title of one long word stays in its place on Home', async ({
           waiting.getByRole('link'),
         ],
       ] as const) {
-        // All of the text is inside its own box, and the box is clear of the
-        // rest.
-        expect(
-          await text.evaluate(
-            (element) => element.scrollWidth - element.clientWidth,
-          ),
-        ).toBe(0)
-        const box = (await text.boundingBox())!
-        const edge = await card.evaluate(
-          (element) =>
-            element.getBoundingClientRect().right -
-            parseFloat(getComputedStyle(element).paddingRight),
-        )
-        expect(box.x + box.width).toBeLessThanOrEqual(edge + 0.5)
-        for (const other of await others.all()) {
-          const place = (await other.boundingBox())!
-          expect(
-            box.x + box.width <= place.x || box.y + box.height <= place.y,
-          ).toBe(true)
-        }
+        await expectClear(card, text, others)
       }
     }
     await page.setViewportSize({ width: 1280, height: 720 })
@@ -516,6 +530,84 @@ test('a title of one long word stays in its place on Home', async ({
   await publishDraft(page)
   await expectInPlace(`Across 2 jobs. ${long} has the most, with 2.`)
 })
+
+for (const { letters, from, heading } of [
+  { letters: 38, from: '2 days', heading: /^Next up is \w+, on / },
+  { letters: 120, from: '0 days', heading: /^\w+ starts in \d+ minutes$/ },
+]) {
+  test(`a name and a place of ${letters} letters stay in their place on Home`, async ({
+    page,
+  }) => {
+    const organization = `Endless Words ${letters}`
+    await signUpWithCompany(page, 'Owner', organization)
+    const long = 'Donaudampfschiff'.repeat(8).slice(0, letters)
+    const place = long.toUpperCase()
+    const names = [long, 'Christopher Wellington', 'Maximiliane Oberhauser']
+    await createBoard(page, 'Baker', { Interview: names })
+    await planInterviews(organization, names, from, place)
+
+    await page.goto('/dashboard')
+    const main = page.getByRole('main')
+    const next = main.getByRole('region', { name: 'Next interview' })
+    const rows = main.getByRole('listitem').filter({ hasText: 'Overlaps with' })
+    await expect(rows).toHaveCount(3)
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 720 })
+      await expectNoSidewaysScroll(page)
+      for (const text of [
+        next.getByRole('heading', { name: heading }),
+        next.getByText(`Baker interview, 60 minutes at ${place}`),
+      ]) {
+        await expectClear(next, text, next.getByRole('link'))
+      }
+      expect(
+        await next.locator('[data-slot=candidate-avatar]').boundingBox(),
+      ).toMatchObject({ width: 60, height: 60 })
+
+      for (const [index, name] of names.entries()) {
+        const row = rows.nth(index)
+        const others = names.filter((other) => other !== name).join(', ')
+        const overlap = row.getByText(`Overlaps with ${others}`)
+        const where = row.getByText(place, { exact: true })
+        const change = row.getByRole('link', { name: 'Change the time' })
+        await expectClear(row, row.getByRole('link', { name }), overlap)
+        await expectClear(row, overlap, where.or(change))
+        await expectClear(row, where)
+        expect((await overlap.boundingBox())!.width).toBeLessThanOrEqual(230)
+        for (const [text, size] of [
+          [overlap, 16],
+          [where, 18],
+        ] as const) {
+          expect(await text.locator('svg').boundingBox()).toMatchObject({
+            width: size,
+            height: size,
+          })
+        }
+      }
+      // The first row names two people whose words all fit on a line.
+      expect(
+        await rows
+          .first()
+          .getByText('Overlaps with')
+          .evaluate((element) =>
+            [...element.childNodes].flatMap((node) =>
+              [...(node.textContent ?? '').matchAll(/\S+/g)]
+                .filter(({ 0: word, index }) => {
+                  if (node.nodeType !== Node.TEXT_NODE) return false
+                  const range = document.createRange()
+                  range.setStart(node, index)
+                  range.setEnd(node, index + word.length)
+                  return range.getClientRects().length > 1
+                })
+                .map(([word]) => word),
+            ),
+          ),
+      ).toEqual([])
+    }
+    await rows.last().getByRole('link', { name: 'Change the time' }).click()
+    await expect(page).toHaveURL(/\/dashboard\/applications\/.*#interviews$/)
+  })
+}
 
 test('spaces typed in a description stay where they were typed', async ({
   page,
