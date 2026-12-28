@@ -31,12 +31,9 @@ const recent = (page: Page) =>
   page.getByRole('region', { name: 'Recently viewed' })
 const recentLinks = (page: Page) => recent(page).getByRole('link')
 
-/** Opens the search. The button works once React is ready. */
 async function openSearch(page: Page, text = '') {
-  await expect(async () => {
-    if (!(await dialog(page).isVisible())) await button(page).click()
-    await expect(field(page)).toBeFocused({ timeout: 1000 })
-  }).toPass()
+  await button(page).click()
+  await expect(field(page)).toBeFocused()
   await field(page).fill(text)
 }
 
@@ -165,6 +162,83 @@ test('the shortcut works while typing, but not over another dialog or menu', asy
   await page.keyboard.press('Control+k')
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await expect(dialog(page)).toHaveCount(0)
+})
+
+test('Back and Forward close the search', async ({ page }) => {
+  await useComputer(page, 'Win32')
+  await signUpWithCompany(page, 'Olga Owner', 'Went Back')
+  await publishJob(page, 'Cook')
+  const menu = page.getByRole('navigation', { name: 'Main' })
+  const jobs = heading(page, 'Jobs')
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 667 })
+    await goHome(page)
+    await menu.getByRole('link', { name: 'Jobs' }).click()
+    await expect(jobs).toBeVisible()
+    for (const [go, place] of [
+      [() => page.goBack(), heading(page, 'Home')],
+      [() => page.goForward(), jobs],
+    ] as const) {
+      // From something that goes away with the page.
+      await page.getByRole('main').getByRole('link').first().focus()
+      await page.keyboard.press('Control+k')
+      await expect(field(page)).toBeFocused()
+      await field(page).fill('cook')
+      await go()
+      await expect(place).toBeVisible()
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(button(page)).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(menu.getByRole('link', { name: 'Home' })).toBeFocused()
+    }
+  }
+
+  // The list changes the address by itself a moment later.
+  await page.getByLabel('Search title or location').fill('waiter')
+  await page.keyboard.press('Control+k')
+  await expect(field(page)).toBeFocused()
+  expect(page.url()).not.toContain('waiter')
+  await expect(page).toHaveURL(/waiter/)
+  await page.waitForTimeout(300)
+  await expect(field(page)).toBeFocused()
+})
+
+test('the focus ring in the main menu is whole on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await signUpWithCompany(page, 'Olga Owner', 'Whole Rings')
+  await goHome(page)
+  const menu = page.getByRole('navigation', { name: 'Main' })
+  const entries = menu.locator('a, button')
+  await expect(entries).toHaveCount(6)
+  /** How far the ring is inside the menu, on the side with the least room. */
+  const room = () =>
+    menu.evaluate((nav) => {
+      const entry = document.activeElement!
+      const { outlineStyle, outlineWidth, outlineOffset } =
+        getComputedStyle(entry)
+      if (outlineStyle !== 'solid') return -Infinity
+      const ring = parseFloat(outlineWidth) + parseFloat(outlineOffset)
+      const box = entry.getBoundingClientRect()
+      const edge = nav.getBoundingClientRect()
+      return Math.min(
+        box.left - ring - Math.max(edge.left, 0),
+        box.top - ring - edge.top,
+        Math.min(edge.right, innerWidth) - box.right - ring,
+        edge.bottom - box.bottom - ring,
+      )
+    })
+  await button(page).focus()
+  const order = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0]
+  for (const [step, index] of order.entries()) {
+    if (step > 0) await page.keyboard.press(step > 5 ? 'Shift+Tab' : 'Tab')
+    await expect(entries.nth(index)).toBeFocused()
+    await expect
+      .poll(room, { message: `step ${step}` })
+      .toBeGreaterThanOrEqual(0)
+  }
+  expect(await overflow(page)).toBeLessThanOrEqual(0)
 })
 
 test('finds people, jobs of every status and settings, with the keyboard', async ({
@@ -465,6 +539,73 @@ test('nobody else sees what someone viewed', async ({ page, browser }) => {
   await expect(recent(page)).toHaveCount(0)
 })
 
+/** Someone comes back to a tab that was open, after more than a minute. */
+async function returnTo(page: Page, name: string) {
+  await page.clock.fastForward('02:00')
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+  await expect(
+    page.getByRole('button', { name: `${name}, account menu` }),
+  ).toBeVisible()
+}
+
+test('a tab that was open follows who is signed in', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const owner = await signUpWithCompany(page, 'Olga Owner', 'Shared Desk')
+  const home = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await shareJobs('Shared Desk')
+  const context = home.context()
+  await context.clock.install()
+  const [candidate, other] = [await context.newPage(), await context.newPage()]
+  const stored = () =>
+    other.evaluate(() =>
+      Object.entries(localStorage).filter(([key]) =>
+        key.startsWith('hirepug:recently-viewed:'),
+      ),
+    )
+
+  await candidate.goto(board)
+  await candidate.getByRole('link', { name: 'Ann One' }).click()
+  await expect(heading(candidate, 'Ann One')).toBeVisible()
+  await goHome(home)
+  await expect(recentLinks(home)).toHaveText(['Ann OneCook', 'CookDraft'])
+  await other.goto('/sign-in')
+  const before = await stored()
+  expect(before).toHaveLength(1)
+  const cookies = await context.cookies()
+
+  await context.clearCookies()
+  await signIn(other, owner)
+  await expect(heading(other, 'Home')).toBeVisible()
+  await returnTo(home, 'Olga Owner')
+  await expect(recent(home)).toHaveCount(0)
+  await returnTo(candidate, 'Olga Owner')
+  await expect(heading(candidate, 'Ann One')).toBeVisible()
+  await goHome(other)
+  await expect(recent(other)).toHaveCount(0)
+  expect(await stored()).toEqual(before)
+
+  // What the second person opens in that tab is theirs.
+  await candidate.goBack()
+  await candidate.getByRole('link', { name: 'Ben Two' }).click()
+  await expect(heading(candidate, 'Ben Two')).toBeVisible()
+  await goHome(home)
+  await expect(recentLinks(home)).toHaveText(['Ben TwoCook', 'CookDraft'])
+
+  // The first one is back.
+  await context.clearCookies()
+  await context.addCookies(cookies)
+  await returnTo(home, 'Mia Mate')
+  await expect(recentLinks(home)).toHaveText(['Ann OneCook', 'CookDraft'])
+})
+
 test('long names fit on a phone, and the marked result stays in view', async ({
   page,
 }) => {
@@ -495,6 +636,9 @@ test('long names fit on a phone, and the marked result stays in view', async ({
     ),
   ).toBeAttached()
   expect(await overflow(page)).toBeLessThanOrEqual(0)
+  await expect(dialog(page).getByRole('status')).toHaveText(
+    '6 results. More match. Type more to narrow it down.',
+  )
   const list = dialog(page).getByRole('listbox')
   expect(
     await list.evaluate((box) => [
