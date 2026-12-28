@@ -11,6 +11,8 @@ import {
   violations,
 } from './fixtures.ts'
 
+const MEGABYTE = 1024 * 1024
+
 test('every page has security headers, and only its own scripts run', async ({
   page,
 }) => {
@@ -154,26 +156,43 @@ test('server functions refuse requests from other sites', async ({ page }) => {
   expect((await send('same-origin')).status()).toBe(200)
 })
 
+/** Posts this many bytes, with a stated size or as a stream without one. */
+async function upload(url: string, bytes: number, stated = false) {
+  let left = bytes
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    // A stream has no known length, so no Content-Length is sent.
+    body: stated
+      ? new Uint8Array(bytes)
+      : new ReadableStream({
+          pull(controller) {
+            if (left <= 0) return controller.close()
+            controller.enqueue(new Uint8Array(Math.min(left, MEGABYTE)))
+            left -= MEGABYTE
+          },
+        }),
+    duplex: 'half',
+  } as RequestInit)
+  return response.status
+}
+
 test('uploads that are too large are refused, even without a stated size', async ({
   baseURL,
 }) => {
-  const chunk = new Uint8Array(1024 * 1024)
-  const upload = async (megabytes: number) => {
-    let sent = 0
-    const response = await fetch(`${baseURL}/api/auth/sign-in/email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      // A stream has no known length, so no Content-Length is sent.
-      body: new ReadableStream({
-        pull(controller) {
-          if (sent++ < megabytes) controller.enqueue(chunk)
-          else controller.close()
-        },
-      }),
-      duplex: 'half',
-    } as RequestInit)
-    return response.status
-  }
-  expect(await upload(12)).toBe(413)
-  expect(await upload(1)).not.toBe(413)
+  const url = `${baseURL}/api/auth/sign-in/email`
+  expect(await upload(url, 12 * MEGABYTE)).toBe(413)
+  expect(await upload(url, MEGABYTE)).not.toBe(413)
 })
+
+for (const name of ['creem', 'resend']) {
+  test(`the ${name} webhook refuses more than 1 MB`, async ({ baseURL }) => {
+    const url = `${baseURL}/api/webhooks/${name}`
+    for (const stated of [true, false]) {
+      expect(await upload(url, MEGABYTE + 1, stated)).toBe(413)
+      expect(await upload(url, 12 * MEGABYTE, stated)).toBe(413)
+      // Within the limit it is answered as before: this server has neither.
+      expect(await upload(url, MEGABYTE, stated)).toBe(404)
+    }
+  })
+}
