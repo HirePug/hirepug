@@ -1,5 +1,6 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import {
+  Link,
   createFileRoute,
   stripSearchParams,
   useRouterState,
@@ -27,6 +28,7 @@ import {
   applicationsQuery,
   jobStagesQuery,
 } from '#/lib/functions/applications.ts'
+import { emailsToReviewCountQuery } from '#/lib/functions/emails.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 
 /** How many rows come first, and how many more each "Show more" adds. */
@@ -64,9 +66,13 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     ) {
       return
     }
+    const viewer = await queryClient.ensureQueryData(viewerQuery)
     await Promise.all([
       queryClient.ensureQueryData(applicationsQuery(listOf(deps))),
       queryClient.ensureQueryData(jobStagesQuery),
+      // Never fails: without the number, there is no link.
+      viewer?.organization?.canManage &&
+        queryClient.prefetchQuery(emailsToReviewCountQuery),
     ])
   },
   head: () => ({ meta: [{ title: 'Candidates · HirePug' }] }),
@@ -122,6 +128,22 @@ function Candidates() {
   const waiting = !loaded && before !== undefined
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const { data: toReview = 0 } = useQuery({
+    ...emailsToReviewCountQuery,
+    enabled: viewer?.organization?.canManage === true,
+  })
+  const reviewLink = toReview > 0 && (
+    <Button
+      asChild
+      variant="link"
+      className="shrink text-left whitespace-normal"
+    >
+      <Link to="/dashboard/candidates/needs-review">
+        {toReview.toLocaleString('en-US')}{' '}
+        {toReview === 1 ? 'email needs review' : 'emails need review'}
+      </Link>
+    </Button>
+  )
   const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
   const stagesOf = new Map(
     jobs.filter((row) => row.canMove).map(({ id, stages }) => [id, stages]),
@@ -205,7 +227,7 @@ function Candidates() {
   if (total === 0 && !filtered) {
     return (
       <>
-        <PageHeader title="Candidates" />
+        <PageHeader title="Candidates" actions={reviewLink} />
         <EmptyState title="No candidates yet">
           {jobs.length > 0 || viewer?.organization?.canManage
             ? 'People who apply to your jobs will appear here.'
@@ -224,9 +246,9 @@ function Candidates() {
             : `${candidates(people)} across ${open} open ${open === 1 ? 'job' : 'jobs'}`
         }
         actions={
-          // Room for two lines on a phone, so that nothing below moves when its
-          // text changes. Nobody else has a button.
-          <div className="not-empty:max-sm:min-h-[62px]">
+          // Room for two lines on a phone, so that nothing below moves when a
+          // text changes or the link comes. Nobody else has a button.
+          <div className="flex items-start gap-x-4 not-empty:max-sm:min-h-[62px] sm:flex-row-reverse">
             <ExportMenu
               filter={filter}
               jobId={job || undefined}
@@ -237,6 +259,7 @@ function Candidates() {
                   : 'Export CSV'
               }
             />
+            {reviewLink}
           </div>
         }
       />
