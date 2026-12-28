@@ -15,7 +15,8 @@ import { cn } from 'cn'
 import { Bell, Check, LogOut } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
-import { goTo, signOut } from '#/components/auth-page.tsx'
+import { signOut } from '#/components/auth-page.tsx'
+import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
@@ -326,17 +327,29 @@ function PlanBanner({
   )
 }
 
+/** Asks before the server does anything. Finds out in the way a reload does
+ * whether something on the page is not saved. */
+const wantsToStay = () =>
+  !window.dispatchEvent(new Event('beforeunload', { cancelable: true })) &&
+  !confirmLeaving()
+
+/** Opens a page fresh, so no data from another account stays in memory. Without
+ * a question, which `wantsToStay` has asked. */
+const freshly = { reloadDocument: true, ignoreBlocker: true } as const
+
 /** The message of the last sign-out that failed. */
 let signOutMessage: string | number = ''
 
 /** Stays until it is closed: someone who is about to leave can miss a message of
  * a few seconds. */
-async function signOutOrSay() {
+async function signOutOrSay(router: ReturnType<typeof useRouter>) {
+  if (wantsToStay()) return
   const closeMessage = () => toast.dismiss(signOutMessage)
   closeMessage()
   try {
     await signOut()
     closeMessage()
+    await router.navigate({ to: '/sign-in', ...freshly })
   } catch (error) {
     // Of another try, when two were on their way.
     closeMessage()
@@ -356,6 +369,7 @@ async function signOutOrSay() {
 }
 
 function AccountMenu({ name, email }: { name: string; email: string }) {
+  const router = useRouter()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -380,7 +394,7 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
             Email notifications
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={signOutOrSay}>
+        <DropdownMenuItem onSelect={() => signOutOrSay(router)}>
           <LogOut aria-hidden />
           Sign out
         </DropdownMenuItem>
@@ -396,6 +410,7 @@ function OrganizationMenu({
   current: { id: string; name: string; logoUrl: string | null }
   organizations: { id: string; name: string }[]
 }) {
+  const router = useRouter()
   const pill =
     'flex min-h-11 w-full items-center justify-between gap-2 rounded-full bg-tint-strong px-3.5 text-left text-[15px] font-semibold whitespace-nowrap'
   const label = (
@@ -416,9 +431,10 @@ function OrganizationMenu({
   }
 
   async function switchTo(organizationId: string) {
+    if (wantsToStay()) return
     try {
       await unwrap(authClient.organization.setActive({ organizationId }))
-      goTo('/dashboard')
+      await router.navigate({ to: '/dashboard', ...freshly })
     } catch (error) {
       toast.error(errorMessage(error))
     }

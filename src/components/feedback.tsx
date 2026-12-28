@@ -319,7 +319,13 @@ function NoteForm({
           </DropdownMenuContent>
         </DropdownMenu>
         {note && (
-          <Button type="button" variant="ghost" size="sm" onClick={onSaved}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending}
+            onClick={onSaved}
+          >
             Cancel
           </Button>
         )}
