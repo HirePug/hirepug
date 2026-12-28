@@ -1,5 +1,5 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, useHydrated } from '@tanstack/react-router'
+import { Link, useHydrated, useRouter } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
@@ -32,6 +32,7 @@ const hasOpenLayer = () =>
 /** The button in the sidebar, the shortcut, and the dialog that they open. */
 export function GlobalSearch() {
   const hydrated = useHydrated()
+  const { history } = useRouter()
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const from = useRef<Element>(null)
@@ -55,16 +56,30 @@ export function GlobalSearch() {
       document.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [open])
 
+  // Not for an address that the page changes by itself, as a list does a moment
+  // after someone types in its own search field.
+  useEffect(
+    () =>
+      history.subscribe(({ action }) => {
+        if (action.type === 'PUSH' || action.type === 'REPLACE') return
+        // It goes away with the page, so the focus goes to the button.
+        from.current = null
+        setOpen(false)
+      }),
+    [history],
+  )
+
   return (
     <>
       <button
         ref={button}
         type="button"
+        disabled={!hydrated}
         aria-haspopup="dialog"
         aria-keyshortcuts={
           hydrated ? (isMac() ? 'Meta+K' : 'Control+K') : undefined
         }
-        className="flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60 max-md:w-11 max-md:justify-center max-md:px-0"
+        className="flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60 disabled:pointer-events-none disabled:opacity-50 max-md:w-11 max-md:justify-center max-md:px-0"
         onClick={show}
       >
         <SearchIcon className="size-5" />
@@ -197,7 +212,7 @@ function SearchPanel({ onOpen }: { onOpen: () => void }) {
             : !done
               ? ''
               : ids.length > 0
-                ? `${ids.length} ${ids.length === 1 ? 'result' : 'results'}`
+                ? `${ids.length} ${ids.length === 1 ? 'result' : 'results'}${candidates.more || jobs.more ? `. ${MORE}` : ''}`
                 : error
                   ? ''
                   : `Nothing matches "${q}".`}
@@ -279,6 +294,7 @@ function SearchPanel({ onOpen }: { onOpen: () => void }) {
   )
 }
 
+const MORE = 'More match. Type more to narrow it down.'
 const none = { rows: [], more: false }
 
 function Group<T>({
@@ -304,9 +320,7 @@ function Group<T>({
       </div>
       {rows.map(children)}
       {more && (
-        <p className="px-3 py-1.5 text-[15px] text-muted-foreground">
-          More match. Type more to narrow it down.
-        </p>
+        <p className="px-3 py-1.5 text-[15px] text-muted-foreground">{MORE}</p>
       )}
     </div>
   )

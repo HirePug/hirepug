@@ -41,9 +41,10 @@ export const getRecentlyViewed = createServerFn()
     db.listRecentlyViewed(context.membership, data.viewed),
   )
 
-export const recentlyViewedQuery = (viewed: Viewed[]) =>
+/** `whose` keeps the answers for two people with the same list apart. */
+export const recentlyViewedQuery = (whose: string, viewed: Viewed[]) =>
   queryOptions({
-    queryKey: [...jobsKey, 'recently-viewed', viewed],
+    queryKey: [...jobsKey, 'recently-viewed', whose, viewed],
     queryFn: () => getRecentlyViewed({ data: { viewed } }),
     // A visit never starts with what may be gone or renamed.
     gcTime: 0,

@@ -413,7 +413,7 @@ test('Home comes back to the old place', async ({
 }) => {
   test.slow()
   await signUpWithCompany(owner, 'Owner', 'Full Weeks')
-  await createBoard(owner, 'Baker', {
+  const board = await createBoard(owner, 'Baker', {
     Interview: Array.from({ length: 24 }, (_, n) => `Person ${n + 10}`),
   })
   // Four a day, of which two are on the day before in UTC.
@@ -467,6 +467,72 @@ test('Home comes back to the old place', async ({
   // Also without the first steps, which only this browser knows about.
   await page.getByRole('button', { name: 'Hide this list' }).click()
   await expectToReturn(page, isReady)
+
+  // The last part has its room before its names are there.
+  const recent = page.getByRole('region', { name: 'Recently viewed' })
+  const links = recent.getByRole('link')
+  const hold = { answer: Promise.resolve(), fails: false }
+  await page.route(/_serverFn.*viewed/, async (route) => {
+    await hold.answer
+    await (hold.fails ? route.abort() : route.continue())
+  })
+  await page.goto(board)
+  await page.getByRole('link', { name: 'Person 10' }).click()
+  await expect(page.getByRole('heading', { name: 'Person 10' })).toBeVisible()
+  /** Scrolls to the end of Home, and opens the last link there. */
+  const leave = async () => {
+    await expect(links).toHaveCount(2)
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+    await page.waitForTimeout(100)
+    const place = await scrollTop(page)
+    expect(place).toBeGreaterThan(1000)
+    await links.last().click()
+    await expect(page).not.toHaveURL('/dashboard')
+    await expect(recent).toHaveCount(0)
+    await expect.poll(() => scrollTop(page)).toBe(0)
+    return place
+  }
+  for (const [index, size] of sizes.entries()) {
+    await page.setViewportSize(size)
+    await page.goto('/dashboard')
+    let place = await leave()
+    await page.goBack()
+    await expect(links).toHaveCount(2)
+    await expectPlace(page, place)
+    await expect(links.last()).toBeInViewport({ ratio: 1 })
+
+    place = await leave()
+    const name = `Renamed ${index}`
+    await queryDatabase(
+      'open',
+      `update candidate set full_name = $2 from application
+       where candidate.id = candidate_id and job_id = $1
+         and (full_name = 'Person 10' or full_name like 'Renamed%')`,
+      [board.split('/')[3]!, name],
+    )
+    const slow = Promise.withResolvers<void>()
+    hold.answer = slow.promise
+    await page.goBack()
+    await isReady()
+    await expectPlace(page, place)
+    await page.waitForTimeout(500)
+    await expect(recent).toHaveCount(0)
+    slow.resolve()
+    await expect(recent).toBeVisible()
+    await expect(recent).toContainText(name)
+    await expectPlace(page, place)
+    await expect(links.last()).toBeInViewport({ ratio: 1 })
+  }
+
+  // No empty room once it has given up.
+  await leave()
+  hold.fails = true
+  await page.goBack()
+  await isReady()
+  const last = page.getByRole('main').locator('> :last-child')
+  await expect(last).toBeEmpty()
+  await expect(last).not.toBeEmpty({ timeout: 15_000 })
+  await expect(recent).toHaveCount(0)
   expect(problems).toEqual([])
 })
 
@@ -574,6 +640,20 @@ test('Sign out can be pressed once the page is ready', async ({
     newcomer.getByRole('link', { name: 'Create an account' }),
   ).toBeVisible()
   await expect(newcomer).toHaveURL(link)
+})
+
+test('Search can be pressed once the page is ready', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Early Finders')
+  const search = page.getByRole('button', { name: 'Search', exact: true })
+  const release = await holdScripts(page)
+  await page.goto('/dashboard', { waitUntil: 'commit' })
+  await expect(search).toBeDisabled()
+  const before = await search.boundingBox()
+  await release()
+  await expect(search).toBeEnabled()
+  expect(await search.boundingBox()).toEqual(before)
+  await search.click()
+  await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible()
 })
 
 test('Show all jobs can be pressed once the page is ready', async ({

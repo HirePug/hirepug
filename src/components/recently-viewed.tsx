@@ -1,6 +1,6 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, useMatches } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { JobsIcon } from '#/components/icons.tsx'
@@ -25,25 +25,41 @@ export function RememberViewed() {
       return page?.status === 'success' ? page.pathname : ''
     },
   })
+  const last = useRef('')
   useEffect(() => {
+    // Someone else signed in from another tab. They did not open this page.
+    if (pathname === last.current) return
+    last.current = pathname
     const viewed = viewedAt(pathname)
     if (viewed) rememberViewed(key, viewed)
   }, [key, pathname])
   return null
 }
 
+/** How high the section was when Home was left, and whose it was.
+ * shortcut: forgotten by a reload of the page after Home, keep it in
+ * sessionStorage if Back must find the place then too. */
+let left = { key: '', height: 0 }
+
 /** The last part of Home, only in the browser. Not there without anything to
  * show. */
 export function RecentlyViewed() {
   const key = useStorageKey()
-  const [viewed] = useState(() => readViewed(key))
-  const { data: rows } = useQuery({
-    ...recentlyViewedQuery(viewed),
+  const viewed = useMemo(() => readViewed(key), [key])
+  const { data: rows, isLoading } = useQuery({
+    ...recentlyViewedQuery(key, viewed),
     enabled: viewed.length > 0,
   })
+  // Room for it, so that Back finds the old place.
+  if (isLoading && left.key === key) {
+    return <div style={{ height: left.height }} />
+  }
   if (!rows?.length) return null
   return (
     <section
+      ref={(section) => () => {
+        if (section) left = { key, height: section.offsetHeight }
+      }}
       aria-labelledby="recently-viewed"
       className="flex flex-col gap-4 pt-2"
     >
