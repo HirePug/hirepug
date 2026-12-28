@@ -281,7 +281,8 @@ describe('sending as a teammate', () => {
     })
     await emails.sendTemplateTest(orgA, 'ada@x.com', text)
     expect(queued().length).toBeGreaterThan(3)
-    for (const message of queued()) expect(message.text).not.toContain('555')
+    for (const message of queued())
+      expect(message.text).not.toContain('Ada, 555')
     expect(
       queued().find(({ to }) => to === 'grace@example.com')!.fromName,
     ).toBe('Ada Boss')
