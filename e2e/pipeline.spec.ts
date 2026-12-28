@@ -174,9 +174,11 @@ test('an Undo that fails can be tried again', async ({ page }) => {
     await page.waitForLoadState('networkidle')
     await move('Ann One', to, true)
     await undoTwice(`Ann One moved to ${to}`)
-    await expect(
-      page.getByRole('button', { name: 'stage of Ann One' }),
-    ).toHaveText('Offer')
+    const stage = page.getByRole('button', { name: 'stage of Ann One' })
+    await expect(stage).toHaveText('Offer')
+    // Leaving the page before the Undo is saved stops it. In this order: the
+    // menu can still be enabled until the old stage is shown.
+    await expect(stage).toBeEnabled()
   }
 })
 
@@ -569,8 +571,16 @@ test('with the keyboard, the whole card is in view after a change and an Undo', 
     const before = await scrolled()
     // Not click(), which can scroll first.
     const { x, y } = (await undo.boundingBox())!
+    // The board does not show when the Undo is saved, and leaving the page
+    // before that stops it.
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().includes('/_serverFn/') &&
+        response.request().method() === 'POST',
+    )
     await page.mouse.click(x + 20, y + 20)
     await expect(ann).toBeFocused()
+    await saved
     await page.waitForLoadState('networkidle')
     expect(await scrolled()).toEqual(before)
   }
