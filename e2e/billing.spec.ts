@@ -1326,6 +1326,7 @@ test.describe('with billing on', () => {
       held.resolve()
       await expect(trial).toHaveCount(0)
       expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
   }
 
