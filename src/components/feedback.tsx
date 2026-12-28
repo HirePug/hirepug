@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { cn } from 'cn'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import {
   ConfirmButton,
+  sayNotSaved,
   useAction,
   useRefusalToast,
 } from '#/components/actions.tsx'
@@ -231,7 +232,19 @@ function NoteForm({
       toast.success('Note saved')
       onSaved()
     },
+    (message) => sayNotSaved('The note was not saved.', message),
   )
+  // Changed in another tab meanwhile. Saving would put the old text and setting
+  // back. What someone changed here stays.
+  const shown = useRef(note)
+  useLayoutEffect(() => {
+    const before = shown.current
+    shown.current = note
+    if (!note || !before) return
+    const field = textarea.current
+    if (field?.value === before.body) field.value = note.body
+    setIsPrivate((now) => (now === before.isPrivate ? note.isPrivate : now))
+  }, [note])
   return (
     <form
       {...form}
@@ -266,6 +279,8 @@ function NoteForm({
             Private note
             <Switch
               checked={isPrivate}
+              // What the page compares it with before someone leaves.
+              defaultChecked={note?.isPrivate}
               onCheckedChange={(checked) => {
                 setIsPrivate(checked)
                 setErrors({})

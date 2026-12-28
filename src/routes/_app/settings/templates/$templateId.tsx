@@ -1,8 +1,9 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, notFound, useRouter } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { errorMessage } from '#/components/form.tsx'
+import { sayNotSaved } from '#/components/actions.tsx'
+import { errorMessage, useIsOpen } from '#/components/form.tsx'
 import { BackIcon } from '#/components/icons.tsx'
 import {
   PlaceholderInput,
@@ -26,6 +27,7 @@ import {
   templatesQuery,
 } from '#/lib/functions/emails.ts'
 import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
+import { keysOf } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/settings/templates/$templateId')({
   loader: async ({ context: { queryClient }, params }) => {
@@ -46,7 +48,16 @@ export const Route = createFileRoute('/_app/settings/templates/$templateId')({
   component: TemplateEditor,
 })
 
+const textsOf = ({
+  name,
+  subject,
+  body,
+}: Record<'name' | 'subject' | 'body', string>) => ({ name, subject, body })
+
 const blank = defaultTemplates.find((row) => row.kind === 'custom')!
+
+// Most saves are too quick to show it.
+const whileSaving = 'transition disabled:delay-300'
 
 function TemplateEditor() {
   const { templateId } = Route.useParams()
@@ -60,14 +71,26 @@ function TemplateEditor() {
     id: undefined,
     name: '',
   }
-  const [draft, setDraft] = useState({
-    name: saved.name,
-    subject: saved.subject,
-    body: saved.body,
-  })
+  const [draft, setDraft] = useState(textsOf(saved))
+  // A save can be answered after its editor was left and opened again. What
+  // nobody touched follows what is saved, or saving would put the old text back.
+  const [shown, setShown] = useState(draft)
+  // Not when a teammate deleted it: the text is all that is left.
+  if (saved.id && keysOf(shown).some((key) => shown[key] !== saved[key])) {
+    const follow = (key: keyof typeof shown) =>
+      draft[key] === shown[key] ? saved[key] : draft[key]
+    setShown(textsOf(saved))
+    setDraft({
+      name: follow('name'),
+      subject: follow('subject'),
+      body: follow('body'),
+    })
+  }
   const [cursor, setCursor] = useState<number>()
   const [status, setStatus] = useState<FieldNote>()
   const [pending, setPending] = useState(false)
+  const editor = useRef<HTMLDivElement>(null)
+  const isOpen = useIsOpen()
 
   const own = saved.kind === 'custom'
   const dirty =
@@ -100,7 +123,8 @@ function TemplateEditor() {
 
   async function save() {
     setPending(true)
-    const { pathname } = router.latestLocation
+    // Or why the last save failed stands there until the answer to this one.
+    setStatus(undefined)
     const name = draft.name.trim()
     try {
       await saveTemplate({
@@ -108,10 +132,12 @@ function TemplateEditor() {
       })
       await queryClient.invalidateQueries(templatesQuery)
       // They did not wait, and may be typing elsewhere by now.
-      if (router.latestLocation.pathname === pathname) await leave()
+      if (isOpen(editor.current)) await leave()
       toast.success(`${name} saved`)
     } catch (error) {
-      setStatus({ text: errorMessage(error), loud: true })
+      if (isOpen(editor.current)) {
+        setStatus({ text: errorMessage(error), loud: true })
+      } else sayNotSaved(`${name} was not saved.`, errorMessage(error))
     }
     setPending(false)
   }
@@ -139,13 +165,14 @@ function TemplateEditor() {
       (dirty ? { text: missing || 'You have unsaved changes.' } : undefined))
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={editor} className="flex flex-col gap-5">
       <div className="flex flex-col gap-1">
         <Button
           variant="link"
           className="self-start font-semibold"
           onClick={() =>
-            dirty
+            // A save goes on without this page, and says how it ended.
+            dirty && !pending
               ? setStatus({
                   text: 'Save your changes or discard them first.',
                   loud: true,
@@ -170,6 +197,8 @@ function TemplateEditor() {
               <span className="text-[15px] font-semibold">Template name</span>
               <Input
                 placeholder="For example, Asking for a portfolio"
+                disabled={pending}
+                className={whileSaving}
                 value={draft.name}
                 onChange={(event) => put({ name: event.target.value })}
               />
@@ -188,6 +217,8 @@ function TemplateEditor() {
             <PlaceholderInput
               id={`${id}-subject`}
               aria-describedby={`${id}-details`}
+              disabled={pending}
+              className={whileSaving}
               value={draft.subject}
               onChange={(event) => put({ subject: event.target.value })}
             />
@@ -203,7 +234,8 @@ function TemplateEditor() {
               id={`${id}-message`}
               aria-describedby={`${id}-details`}
               rows={12}
-              className="field-sizing-fixed p-3.5 leading-[1.55]"
+              disabled={pending}
+              className={`field-sizing-fixed p-3.5 leading-[1.55] ${whileSaving}`}
               value={draft.body}
               onChange={(event) => {
                 setCursor(event.target.selectionStart)
@@ -232,7 +264,8 @@ function TemplateEditor() {
                   key={name}
                   variant="secondary"
                   size="sm"
-                  className="px-3.5 text-[15px]"
+                  disabled={pending}
+                  className={`px-3.5 text-[15px] ${whileSaving}`}
                   onClick={() => insert(name)}
                 >
                   {label}
@@ -272,11 +305,7 @@ function TemplateEditor() {
         onSave={save}
         onDiscard={() => {
           if (!saved.id) return void leave()
-          setDraft({
-            name: saved.name,
-            subject: saved.subject,
-            body: saved.body,
-          })
+          setDraft(textsOf(saved))
           setStatus(undefined)
         }}
         note={note}
