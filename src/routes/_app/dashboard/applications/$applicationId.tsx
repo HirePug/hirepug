@@ -801,7 +801,8 @@ function describe(
   candidate: string,
 ): ReactNode {
   const who = personName(actor)
-  const when = data.startsAt && <LocalTime at={new Date(data.startsAt)} />
+  const time = (after?: string) =>
+    data.startsAt && <LocalTime at={new Date(data.startsAt)} after={after} />
   switch (type) {
     case 'applied': {
       const { origin, source } = arrival(data)
@@ -828,25 +829,25 @@ function describe(
     case 'interview_scheduled':
       return (
         <>
-          {who} scheduled an interview for {when}
+          {who} scheduled an interview for {time()}
         </>
       )
     case 'interview_changed':
       return (
         <>
-          {who} changed the interview, now {when}
+          {who} changed the interview, now {time()}
         </>
       )
     case 'interview_completed':
       return (
         <>
-          {who} marked the interview of {when} as completed
+          {who} marked the interview of {time(' as completed')}
         </>
       )
     case 'interview_canceled':
       return (
         <>
-          {who} canceled the interview of {when}
+          {who} canceled the interview of {time()}
         </>
       )
   }

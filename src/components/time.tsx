@@ -47,17 +47,29 @@ export function RoomForAnyDay({ text }: { text: (zone: string) => string }) {
 }
 
 /** A moment in the viewer's time zone, which only the browser knows. */
-export function LocalTime({ at }: { at: Date }) {
+export function LocalTime({
+  at,
+  after = '',
+}: {
+  at: Date
+  /** The rest of the sentence. Outside, a gap could come before it. */
+  after?: string
+}) {
   const hydrated = useHydrated()
   return (
-    <time dateTime={at.toISOString()} className="inline-grid *:[grid-area:1/1]">
+    <span className="inline-grid *:[grid-area:1/1]">
       {/* First, as the line of text around it follows the first in the grid.
           Browsers say "Sept", and all digits are as wide. */}
       <RoomForAnyDay
-        text={(zone) => `${formatDate(at, zone).replace('Sep', 'Sept')}, 00:00`}
+        text={(zone) =>
+          `${formatDate(at, zone).replace('Sep', 'Sept')}, 00:00${after}`
+        }
       />
-      <span>{hydrated && formatLocal(at)}</span>
-    </time>
+      <span>
+        <time dateTime={at.toISOString()}>{hydrated && formatLocal(at)}</time>
+        {hydrated && after}
+      </span>
+    </span>
   )
 }
 
