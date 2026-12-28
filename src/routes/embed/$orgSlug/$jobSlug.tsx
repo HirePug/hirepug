@@ -20,6 +20,7 @@ export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
           links: [{ rel: 'canonical', href: loaderData.url }],
         }
       : {},
+  codeSplitGroupings: [['component'], ['notFoundComponent']],
   component: EmbeddedJob,
   errorComponent: FailedCard,
   notFoundComponent: () => (

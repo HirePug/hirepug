@@ -16,6 +16,7 @@ export const Route = createFileRoute('/embed/$orgSlug/')({
           links: [{ rel: 'canonical', href: loaderData.url }],
         }
       : {},
+  codeSplitGroupings: [['component']],
   component: EmbeddedList,
   errorComponent: FailedCard,
 })

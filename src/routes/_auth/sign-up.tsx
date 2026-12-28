@@ -2,9 +2,7 @@ import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import {
-  AuthFailed,
   AuthNote,
-  AuthPage,
   GoogleButton,
   SubmitWithError,
   authLink,
@@ -12,6 +10,7 @@ import {
   googleErrors,
 } from '#/components/auth-page.tsx'
 import { Field, unwrap, useForm } from '#/components/form.tsx'
+import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import {
   getAuthConfig,
@@ -44,6 +43,7 @@ export const Route = createFileRoute('/_auth/sign-up')({
     return { config, invitation }
   },
   head: () => ({ meta: [{ title: 'Create an account · HirePug' }] }),
+  codeSplitGroupings: [['component']],
   component: SignUp,
   errorComponent: AuthFailed,
 })

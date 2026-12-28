@@ -102,7 +102,7 @@ test('a job fails in the widget, and without a connection', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Unlucky Pages')
-  const job = await publishJob(page, 'Juggler')
+  await publishJob(page, 'Juggler')
   await expectFailed(page, `/embed/unlucky-pages/${refused}`, false)
 
   // The frame is this high until the widget says otherwise.
@@ -134,16 +134,20 @@ test('a job fails in the widget, and without a connection', async ({
     )
   }
 
-  await page.goto(new URL('.', new URL(job, page.url())).href.slice(0, -1))
-  const link = page.getByRole('link', { name: /Juggler/ })
-  await page.route('**/_serverFn/**', (route) => route.abort())
-  await link.click()
-  await expect(
-    page.getByText(
-      'HirePug could not be reached. Check your connection and try again.',
-    ),
-  ).toBeVisible()
-  await page.unroute('**/_serverFn/**')
-  await page.getByRole('link', { name: 'Try again' }).click()
-  await expect(page.getByRole('heading', { name: 'Juggler' })).toBeVisible()
+  // The connection is really gone, also for scripts not loaded so far.
+  await page.setViewportSize({ width: 375, height: 700 })
+  for (const list of ['/jobs/unlucky-pages', '/embed/unlucky-pages']) {
+    await page.goto(list)
+    await page.waitForLoadState('networkidle')
+    await page.context().setOffline(true)
+    await page.getByRole('link', { name: /Juggler/ }).click()
+    await expect(
+      page.getByText(
+        'HirePug could not be reached. Check your connection and try again.',
+      ),
+    ).toBeVisible()
+    await page.context().setOffline(false)
+    await page.getByRole('link', { name: 'Try again' }).click()
+    await expect(page.getByRole('heading', { name: 'Juggler' })).toBeVisible()
+  }
 })

@@ -18,6 +18,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/')({
       image: organization.logoUrl,
     })
   },
+  codeSplitGroupings: [['component']],
   component: CareersPage,
   errorComponent: FailedPage,
 })

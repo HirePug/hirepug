@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 
-// Kept apart from auth-page.tsx: the root route shows these on every page,
-// public ones included, and should not load the sign-in client with them.
+// Kept apart from auth-page.tsx: every page loads these, public ones included,
+// and should not load the sign-in client with them.
 
 /** A blue page with the pug, for addresses that lead nowhere. */
 export function ProblemPage({
@@ -25,7 +25,7 @@ export function ProblemPage({
   )
 }
 
-export const failedTitle = 'This page could not be loaded'
+const failedTitle = 'This page could not be loaded'
 
 /** Nothing of the error itself: candidates see this too. */
 export const failedText = (error: unknown) =>
@@ -33,7 +33,7 @@ export const failedText = (error: unknown) =>
 
 /** Loads the same address again. A link, so that it also works before the page's
  * scripts have run. */
-export function TryAgain() {
+function TryAgain() {
   return (
     <Button asChild variant="outline">
       <a href="">Try again</a>
@@ -42,7 +42,9 @@ export function TryAgain() {
 }
 
 /** For a page without a dashboard that fails. The server only shows it for a
- * route that names it itself: it does not look at the routes above. */
+ * route that names it itself: it does not look at the routes above. Such a route
+ * also needs `codeSplitGroupings` without 'errorComponent'. Otherwise this is in
+ * a script of its own, which cannot be loaded without a connection. */
 export function FailedPage({ error }: { error: unknown }) {
   return (
     <ProblemPage title={failedTitle}>
@@ -51,6 +53,42 @@ export function FailedPage({ error }: { error: unknown }) {
       </p>
       <TryAgain />
     </ProblemPage>
+  )
+}
+
+/** The white card on the blue page around every sign-in step. */
+export function AuthPage({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <div className="grid gap-6 rounded-[20px] bg-card p-6 sm:p-10">
+      <div className="grid gap-2">
+        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere text-balance">
+          {title}
+        </h1>
+        {description && (
+          <p className="leading-normal wrap-anywhere text-muted-foreground">
+            {description}
+          </p>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** For a step that fails on the server. The logo above has the pug already. */
+export function AuthFailed({ error }: { error: unknown }) {
+  return (
+    <AuthPage title={failedTitle} description={failedText(error)}>
+      <TryAgain />
+    </AuthPage>
   )
 }
 

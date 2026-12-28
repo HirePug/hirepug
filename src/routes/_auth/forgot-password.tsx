@@ -1,12 +1,8 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import {
-  AuthNote,
-  AuthPage,
-  SubmitWithError,
-  authLink,
-} from '#/components/auth-page.tsx'
+import { AuthNote, SubmitWithError, authLink } from '#/components/auth-page.tsx'
 import { Field, unwrap, useForm } from '#/components/form.tsx'
+import { AuthPage } from '#/components/problem-page.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { forgotPasswordSchema } from '#/lib/schemas.ts'
 

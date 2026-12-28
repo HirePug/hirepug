@@ -6,11 +6,6 @@ import {
   errorMessage,
   unwrap,
 } from '#/components/form.tsx'
-import {
-  TryAgain,
-  failedText,
-  failedTitle,
-} from '#/components/problem-page.tsx'
 import type { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 
@@ -21,42 +16,6 @@ export function Logo() {
       <img src="/pug.svg" alt="" className="h-9 w-[50px] shrink-0" />
       HirePug
     </span>
-  )
-}
-
-/** The white card on the blue page around every sign-in step. */
-export function AuthPage({
-  title,
-  description,
-  children,
-}: {
-  title: string
-  description?: ReactNode
-  children?: ReactNode
-}) {
-  return (
-    <div className="grid gap-6 rounded-[20px] bg-card p-6 sm:p-10">
-      <div className="grid gap-2">
-        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere text-balance">
-          {title}
-        </h1>
-        {description && (
-          <p className="leading-normal wrap-anywhere text-muted-foreground">
-            {description}
-          </p>
-        )}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-/** For a step that fails on the server. The logo above has the pug already. */
-export function AuthFailed({ error }: { error: unknown }) {
-  return (
-    <AuthPage title={failedTitle} description={failedText(error)}>
-      <TryAgain />
-    </AuthPage>
   )
 }
 

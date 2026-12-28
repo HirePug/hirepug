@@ -15,6 +15,7 @@ export const Route = createFileRoute('/embed/$orgSlug')({
   shouldReload: onlyOnEnter,
   // Search engines should list the hosted pages instead.
   head: () => ({ meta: [{ name: 'robots', content: 'noindex' }] }),
+  codeSplitGroupings: [['component']],
   component: Widget,
   errorComponent: FailedWidget,
 })

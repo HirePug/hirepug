@@ -53,6 +53,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
       ],
     }
   },
+  codeSplitGroupings: [['component']],
   component: PublicJob,
   errorComponent: FailedPage,
 })

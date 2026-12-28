@@ -1,13 +1,8 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import {
-  AuthFailed,
-  AuthPage,
-  ButtonError,
-  SignOutButton,
-  goTo,
-} from '#/components/auth-page.tsx'
+import { ButtonError, SignOutButton, goTo } from '#/components/auth-page.tsx'
 import { SubmitButton, errorMessage, unwrap } from '#/components/form.tsx'
+import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { getInvitation, viewerQuery } from '#/lib/functions/session.ts'
@@ -29,6 +24,7 @@ export const Route = createFileRoute('/_auth/invite/$invitationId')({
       { name: 'referrer', content: 'same-origin' },
     ],
   }),
+  codeSplitGroupings: [['component']],
   component: Invite,
   errorComponent: AuthFailed,
 })
