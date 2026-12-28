@@ -343,7 +343,7 @@ test('an owner deletes the organization after typing its name, an admin cannot',
   )
   await button.click()
   const original = await stopped
-  const { cookie: _, ...headers } = original.headers()
+  const { cookie: _, 'x-page-person': __, ...headers } = original.headers()
   const attempt = await admin.request.post(original.url(), {
     data: original.postDataBuffer() ?? undefined,
     headers: { ...headers, 'sec-fetch-site': 'same-origin' },

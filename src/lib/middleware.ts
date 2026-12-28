@@ -5,8 +5,9 @@ import {
   setResponseStatus,
 } from '@tanstack/react-start/server'
 import {
-  pageOrganizationHeaders,
+  pageOwnerHeaders,
   refuseOtherOrganization,
+  refuseOtherPerson,
 } from '#/lib/page-organization.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getAuth } from '#/server/auth.ts'
@@ -16,13 +17,14 @@ import { findMembership } from '#/server/db/organizations.ts'
 // Every server function that touches private data uses one of these. Route
 // guards only decide what the browser shows.
 
-/** Tells the server which organization the page was opened for. */
-export const sendPageOrganization = createMiddleware({
+/** Tells the server who and which organization the page was opened for. */
+export const sendPageOwner = createMiddleware({
   type: 'function',
-}).client(({ next }) => next({ headers: pageOrganizationHeaders() }))
+}).client(({ next }) => next({ headers: pageOwnerHeaders() }))
 
+/** Who is signed in. Refuses a page that was opened for someone else. */
 export const requireUser = createMiddleware({ type: 'function' })
-  .middleware([sendPageOrganization])
+  .middleware([sendPageOwner])
   .server(async ({ next }) => {
     const session = await getAuth().api.getSession({
       headers: getRequestHeaders(),
@@ -31,6 +33,7 @@ export const requireUser = createMiddleware({ type: 'function' })
       setResponseStatus(401)
       throw new Error('Sign in to continue.')
     }
+    refuseOtherPerson(session.user.id)
     return next({
       context: {
         user: session.user,

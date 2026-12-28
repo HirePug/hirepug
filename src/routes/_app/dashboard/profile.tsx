@@ -20,58 +20,37 @@ import { Badge } from '#/components/ui/badge.tsx'
 import { signatureSchema } from '#/lib/email-templates.ts'
 import { saveSignature, signatureQuery } from '#/lib/functions/emails.ts'
 import {
-  getSessions,
   sessionsQuery,
   signOutOtherSessions,
   signOutSession,
-  viewerQuery,
 } from '#/lib/functions/session.ts'
 import { isOtherPersonError } from '#/lib/page-organization.ts'
 
 export const Route = createFileRoute('/_app/dashboard/profile')({
-  loader: {
-    // Or the page of the person before shows first, once the menu has another.
-    staleReloadMode: 'blocking',
-    /** Returns whose page it is: of the person in the account menu. */
-    handler: async ({ context: { queryClient } }) => {
-      // `_app` has made sure that someone is signed in.
-      const personId = (await queryClient.ensureQueryData(viewerQuery))!.user.id
-      const sessions = sessionsQuery(personId)
-      if (queryClient.getQueryData(sessions.queryKey)) {
-        // What is in memory also opens without a connection, but not when
-        // someone else is signed in by now.
-        await getSessions({ data: { personId } }).catch((error: unknown) => {
-          if (isOtherPersonError(error)) throw error
-        })
-      }
-      await Promise.all([
-        queryClient.ensureQueryData(sessions),
-        queryClient.ensureQueryData(signatureQuery(personId)),
-      ])
-      return personId
-    },
-  },
+  loader: ({ context: { queryClient } }) =>
+    Promise.all([
+      queryClient.ensureQueryData(sessionsQuery),
+      queryClient.ensureQueryData(signatureQuery),
+    ]),
   head: () => ({ meta: [{ title: 'My profile · HirePug' }] }),
   component: Profile,
 })
 
 function Profile() {
-  const personId = Route.useLoaderData()
   return (
     <>
       <PageTitle>My profile</PageTitle>
-      <div key={personId}>
-        <SignatureSection personId={personId} />
-        <SessionsSection personId={personId} />
+      <div>
+        <SignatureSection />
+        <SessionsSection />
       </div>
     </>
   )
 }
 
-function SignatureSection({ personId }: { personId: string }) {
+function SignatureSection() {
   const queryClient = useQueryClient()
-  const query = signatureQuery(personId)
-  const { data: saved } = useSuspenseQuery(query)
+  const { data: saved } = useSuspenseQuery(signatureQuery)
   const hydrated = useHydrated()
   // Undefined until someone types, so that the field shows what is saved, also
   // when that changes elsewhere.
@@ -86,10 +65,10 @@ function SignatureSection({ personId }: { personId: string }) {
     async (data) => {
       // Or the message of the last save stands beside why this one failed.
       toast.dismiss()
-      const signature = await saveSignature({ data: { ...data, personId } })
+      const signature = await saveSignature({ data })
       // An older answer that is still on its way must not replace it.
-      await queryClient.cancelQueries(query)
-      queryClient.setQueryData(query.queryKey, signature)
+      await queryClient.cancelQueries(signatureQuery)
+      queryClient.setQueryData(signatureQuery.queryKey, signature)
       setDraft(undefined)
       toast.success(signature ? 'Signature saved' : 'Signature removed')
     },
@@ -123,12 +102,11 @@ function SignatureSection({ personId }: { personId: string }) {
 /** "Unknown device" and "Unknown", where they do not start the sentence. */
 const inSentence = (text: string) => text.replace(/^Unknown/, 'unknown')
 
-function SessionsSection({ personId }: { personId: string }) {
-  const query = sessionsQuery(personId)
-  const { data: sessions, error } = useSuspenseQuery(query)
+function SessionsSection() {
+  const { data: sessions, error } = useSuspenseQuery(sessionsQuery)
   const refused = isOtherPersonError(error)
   const title = 'Where you are signed in'
-  const run = useAction(query.queryKey)
+  const run = useAction(sessionsQuery.queryKey)
   const list = useRef<HTMLUListElement>(null)
   /** Stands in place of the list. */
   const refusal = useRef<HTMLParagraphElement>(null)
@@ -197,7 +175,7 @@ function SessionsSection({ personId }: { personId: string }) {
                       description={`Signed in ${formatLocal(createdAt)}, IP address ${inSentence(ipAddress)}. Unsaved work there is lost.`}
                       onConfirm={() =>
                         signOut(
-                          () => signOutSession({ data: { id, personId } }),
+                          () => signOutSession({ data: { id } }),
                           'Signed out',
                         )
                       }
@@ -230,7 +208,7 @@ function SessionsSection({ personId }: { personId: string }) {
                 description="Only this device stays signed in. Unsaved work on the others is lost."
                 onConfirm={() =>
                   signOut(
-                    () => signOutOtherSessions({ data: { personId } }),
+                    () => signOutOtherSessions(),
                     'Signed out everywhere else',
                   )
                 }

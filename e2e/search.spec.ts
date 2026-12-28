@@ -539,18 +539,21 @@ test('nobody else sees what someone viewed', async ({ page, browser }) => {
   await expect(recent(page)).toHaveCount(0)
 })
 
-/** Someone comes back to a tab that was open, after more than a minute. */
+/** Someone comes back to a tab that was open, after more than a minute. Then it
+ * asks again who is signed in, which is someone else by now. */
 async function returnTo(page: Page, name: string) {
   await page.clock.fastForward('02:00')
+  const refused = page.waitForResponse((response) => response.status() === 409)
   await page.evaluate(() =>
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
   )
+  await refused
   await expect(
     page.getByRole('button', { name: `${name}, account menu` }),
   ).toBeVisible()
 }
 
-test('a tab that was open follows who is signed in', async ({
+test('a tab that was open stays with who opened it', async ({
   page,
   browser,
 }) => {
@@ -563,47 +566,60 @@ test('a tab that was open follows who is signed in', async ({
   await shareJobs('Shared Desk')
   const context = home.context()
   await context.clock.install()
-  const [candidate, other] = [await context.newPage(), await context.newPage()]
+  const [candidate, visited, other] = [
+    await context.newPage(),
+    await context.newPage(),
+    await context.newPage(),
+  ]
   const stored = () =>
     other.evaluate(() =>
       Object.entries(localStorage).filter(([key]) =>
         key.startsWith('hirepug:recently-viewed:'),
       ),
     )
+  const refused = (tab: Page) =>
+    expect(
+      tab.getByRole('heading', { name: 'You can’t open this page' }),
+    ).toBeVisible()
 
-  await candidate.goto(board)
-  await candidate.getByRole('link', { name: 'Ann One' }).click()
-  await expect(heading(candidate, 'Ann One')).toBeVisible()
+  // This one keeps Ann's page in memory, below the board in the list.
+  await visited.goto(board)
+  await visited.getByRole('link', { name: 'Ann One' }).click()
+  await expect(heading(visited, 'Ann One')).toBeVisible()
+  await visited.goBack()
+  await expect(visited.getByRole('link', { name: 'Ben Two' })).toBeVisible()
+  await candidate.goto(board, { waitUntil: 'networkidle' })
   await goHome(home)
-  await expect(recentLinks(home)).toHaveText(['Ann OneCook', 'CookDraft'])
+  await expect(recentLinks(home)).toHaveText(['CookDraft', 'Ann OneCook'])
   await other.goto('/sign-in')
   const before = await stored()
   expect(before).toHaveLength(1)
-  const cookies = await context.cookies()
 
   await context.clearCookies()
   await signIn(other, owner)
   await expect(heading(other, 'Home')).toBeVisible()
-  await returnTo(home, 'Olga Owner')
-  await expect(recent(home)).toHaveCount(0)
-  await returnTo(candidate, 'Olga Owner')
-  await expect(heading(candidate, 'Ann One')).toBeVisible()
-  await goHome(other)
-  await expect(recent(other)).toHaveCount(0)
+  await returnTo(home, 'Mia Mate')
+  await expect(recentLinks(home)).toHaveText(['CookDraft', 'Ann OneCook'])
+  await expect(home.getByText('Olga Owner')).toHaveCount(0)
+
+  // Neither a page in memory nor a new one counts as viewed, for either.
+  await visited.goForward()
+  await refused(visited)
+  await candidate.getByRole('link', { name: 'Ben Two' }).click()
+  await refused(candidate)
   expect(await stored()).toEqual(before)
 
-  // What the second person opens in that tab is theirs.
-  await candidate.goBack()
-  await candidate.getByRole('link', { name: 'Ben Two' }).click()
-  await expect(heading(candidate, 'Ben Two')).toBeVisible()
+  await goHome(home)
+  await expect(
+    home.getByRole('button', { name: 'Olga Owner, account menu' }),
+  ).toBeVisible()
+  await expect(recent(home)).toHaveCount(0)
+  await other.goto(board)
+  await other.getByRole('link', { name: 'Ben Two' }).click()
+  await expect(heading(other, 'Ben Two')).toBeVisible()
   await goHome(home)
   await expect(recentLinks(home)).toHaveText(['Ben TwoCook', 'CookDraft'])
-
-  // The first one is back.
-  await context.clearCookies()
-  await context.addCookies(cookies)
-  await returnTo(home, 'Mia Mate')
-  await expect(recentLinks(home)).toHaveText(['Ann OneCook', 'CookDraft'])
+  expect(await stored()).toEqual(expect.arrayContaining(before))
 })
 
 test('long names fit on a phone, and the marked result stays in view', async ({

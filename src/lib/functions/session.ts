@@ -2,12 +2,9 @@ import { queryOptions } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
+import { requireMemberEvenIfReadOnly, sendPageOwner } from '#/lib/middleware.ts'
 import {
-  requireMemberEvenIfReadOnly,
-  sendPageOrganization,
-} from '#/lib/middleware.ts'
-import {
-  pagePersonSchema,
+  isOutdatedError,
   refuseOtherOrganization,
   refuseOtherPerson,
 } from '#/lib/page-organization.ts'
@@ -30,12 +27,13 @@ import { getEnv } from '#/server/env.ts'
 
 /** The signed-in user and their current organization. Null when signed out. */
 export const getViewer = createServerFn()
-  .middleware([sendPageOrganization])
+  .middleware([sendPageOwner])
   .handler(async () => {
     const session = await getAuth().api.getSession({
       headers: getRequestHeaders(),
     })
     if (!session) return null
+    refuseOtherPerson(session.user.id)
 
     const [membership, organizations] = await Promise.all([
       findMembership(
@@ -81,35 +79,41 @@ export const viewerQuery = queryOptions({
   staleTime: 60_000,
 })
 
+let lastCheck = Promise.resolve()
+
+/** Fails when the tab was opened for another person or organization. Only in the
+ * browser, each time a page opens. */
+export const checkPage = () =>
+  (lastCheck = getViewer().then(
+    () => {},
+    (error: unknown) => {
+      // Without a connection, pages in memory still open.
+      if (isOutdatedError(error)) throw error
+    },
+  ))
+
+/** The answer for the page that is open, which can show before it is there. */
+export const pageCheck = () => lastCheck
+
 export const getSessions = createServerFn()
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(pagePersonSchema)
-  .handler(({ data, context }) => {
-    refuseOtherPerson(context.user.id, data.personId)
-    return listSessions(context.user.id, context.sessionId)
-  })
+  .handler(({ context }) => listSessions(context.user.id, context.sessionId))
 
-export const sessionsQuery = (personId: string) =>
-  queryOptions({
-    queryKey: ['sessions', personId],
-    queryFn: () => getSessions({ data: { personId } }),
-  })
+export const sessionsQuery = queryOptions({
+  queryKey: ['sessions'],
+  queryFn: () => getSessions(),
+})
 
 export const signOutSession = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(pagePersonSchema.extend({ id: z.uuid() }))
-  .handler(({ data, context }) => {
-    refuseOtherPerson(context.user.id, data.personId)
-    return endSession(context.user.id, data.id)
-  })
+  .validator(z.object({ id: z.uuid() }))
+  .handler(({ data, context }) => endSession(context.user.id, data.id))
 
 export const signOutOtherSessions = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(pagePersonSchema)
-  .handler(({ data, context }) => {
-    refuseOtherPerson(context.user.id, data.personId)
-    return endOtherSessions(context.user.id, context.sessionId)
-  })
+  .handler(({ context }) =>
+    endOtherSessions(context.user.id, context.sessionId),
+  )
 
 export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),

@@ -41,18 +41,14 @@ import {
 import { authClient } from '#/lib/auth-client.ts'
 import { billingPageQuery } from '#/lib/functions/billing.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
-import { getViewer, viewerQuery } from '#/lib/functions/session.ts'
-import {
-  isOutdatedError,
-  setPageOrganization,
-} from '#/lib/page-organization.ts'
+import { checkPage, viewerQuery } from '#/lib/functions/session.ts'
+import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
 export const Route = createFileRoute('/_app')({
   // Unlike beforeLoad, this also runs in the browser for the page it opened.
   context: ({ context: { queryClient } }) => {
-    const viewer = queryClient.getQueryData(viewerQuery.queryKey)
-    setPageOrganization(viewer?.organization?.id)
+    setPageOwner(queryClient.getQueryData(viewerQuery.queryKey))
     const { queries, ...options } = queryClient.getDefaultOptions()
     queryClient.setDefaultOptions({
       ...options,
@@ -73,7 +69,7 @@ export const Route = createFileRoute('/_app')({
       throw redirect({ to: '/sign-in', search: { redirect: location.href } })
     }
     if (!viewer.organization) throw redirect({ to: '/create-organization' })
-    setPageOrganization(viewer.organization.id)
+    setPageOwner(viewer)
   },
   // Also when another page opens, which can come from memory.
   shouldReload: ({ cause }) => cause === 'stay' || undefined,
@@ -82,12 +78,7 @@ export const Route = createFileRoute('/_app')({
     if (cause !== 'stay') return queryClient.prefetchQuery(yourJobsQuery)
     // They may be on other jobs by now. The page does not wait for it.
     void queryClient.prefetchQuery({ ...yourJobsQuery, staleTime: 0 })
-    try {
-      await getViewer()
-    } catch (error) {
-      // Without a connection, pages in memory still open.
-      if (isOutdatedError(error)) throw error
-    }
+    await checkPage()
   },
   component: AppLayout,
   errorComponent: AppError,
