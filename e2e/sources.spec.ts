@@ -514,7 +514,11 @@ test('a member uses the sources but cannot change them', async ({
   // The same requests, with the member's own session.
   expect(sent).toHaveLength(5)
   for (const request of sent) {
-    const { cookie: _, ...headers } = await request.allHeaders()
+    const {
+      cookie: _,
+      'x-page-person': __,
+      ...headers
+    } = await request.allHeaders()
     const response = await member.request.post(request.url(), {
       headers: Object.fromEntries(
         Object.entries(headers).filter(([name]) => !name.startsWith(':')),

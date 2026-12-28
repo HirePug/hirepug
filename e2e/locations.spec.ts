@@ -609,7 +609,11 @@ test('a member adds locations in the job form, and nothing else', async ({
     const sent = from.waitForRequest((request) => request.method() === 'POST')
     await act()
     const request = await sent
-    const { cookie: _, ...headers } = await request.allHeaders()
+    const {
+      cookie: _,
+      'x-page-person': __,
+      ...headers
+    } = await request.allHeaders()
     return member.request.post(request.url(), {
       headers: Object.fromEntries(
         Object.entries(headers).filter(
