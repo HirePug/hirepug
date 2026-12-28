@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useHydrated } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
@@ -8,6 +9,7 @@ import {
   FormError,
   NativeSelectField,
   SubmitButton,
+  errorMessage,
   useForm,
 } from '#/components/form.tsx'
 import {
@@ -20,6 +22,7 @@ import {
   fillTemplate,
   firstName,
   replySubject,
+  senderRefused,
 } from '#/lib/email-templates.ts'
 import { sendCandidateEmail } from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
@@ -41,11 +44,14 @@ export function EmailNotSetUp() {
 export function EmailFields({
   subject,
   body,
+  signature,
   errors,
   readOnly,
 }: {
   subject?: string
   body?: string
+  /** What HirePug adds below the message. */
+  signature?: string
   errors: Record<string, string | undefined>
   readOnly?: boolean
 }) {
@@ -76,6 +82,14 @@ export function EmailFields({
           />
         )}
       </FieldShell>
+      {signature && (
+        <div className="grid gap-1.5">
+          <p className="text-[15px] leading-tight font-semibold">Signature</p>
+          <p className="leading-normal wrap-anywhere whitespace-pre-line text-muted-foreground">
+            {signature}
+          </p>
+        </div>
+      )}
     </>
   )
 }
@@ -90,6 +104,8 @@ export function EmailComposer({
     receivesAnswers,
     emails,
     emailsLeft,
+    senders,
+    viewerId,
   },
   form: element,
   afterSending,
@@ -107,12 +123,31 @@ export function EmailComposer({
   const [templateId, setTemplateId] = useState('')
   // An email that arrives while someone writes does not change it.
   const [subject] = useState(() => replySubject(emails[0]?.subject ?? ''))
+  const hydrated = useHydrated()
+  // The viewer is the first one.
+  const [chosen, setChosen] = useState(senders[0])
+  const listed = senders.find((person) => person.id === chosen?.id)
+  // Someone else took them off the job. They stay chosen until the person who
+  // writes chooses someone else.
+  const gone = listed ? undefined : chosen
+  const from = listed ?? chosen
+  const refusal = (name: string) =>
+    senderRefused.replace('This person', () => name)
   const { form, errors, clearErrors, formError, pending } = useForm(
     emailSchema,
     async (text) => {
-      await orRefused(
-        sendCandidateEmail({ data: { applicationId: id, ...text } }),
-      )
+      try {
+        await orRefused(
+          sendCandidateEmail({
+            data: { applicationId: id, sendAs: chosen?.id, ...text },
+          }),
+        )
+      } catch (error) {
+        if (!from || errorMessage(error) !== senderRefused) throw error
+        // First, so that the list is up to date when the form says so.
+        await queryClient.invalidateQueries({ queryKey: jobsKey })
+        throw new Error(refusal(from.name))
+      }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Email queued')
       onSent()
@@ -162,9 +197,39 @@ export function EmailComposer({
         To {candidate.email}.{' '}
         {receivesAnswers
           ? 'Answers appear here.'
-          : 'Answers go to your own inbox.'}
+          : from && from.id !== viewerId
+            ? `Answers go to ${from.name}'s inbox.`
+            : 'Answers go to your own inbox.'}
       </p>
       <EmailNotSetUp />
+      <NativeSelectField
+        label="From"
+        name="sendAs"
+        value={from?.id}
+        // A choice from before the page is ready would not count.
+        disabled={pending || !hydrated}
+        aria-invalid={gone && true}
+        // Not twice: the form can say it too, beside its button.
+        error={
+          gone && formError !== refusal(gone.name)
+            ? refusal(gone.name)
+            : undefined
+        }
+        onChange={(event) => {
+          setChosen(senders.find((person) => person.id === event.target.value))
+          clearErrors()
+        }}
+      >
+        {gone && <option value={gone.id}>{gone.name}</option>}
+        {senders.map((person) => (
+          <option key={person.id} value={person.id}>
+            {person.name}
+            {senders.filter(({ name }) => name === person.name).length > 1 &&
+              ` (${person.email})`}
+            {person.id === viewerId && ' (you)'}
+          </option>
+        ))}
+      </NativeSelectField>
       <NativeSelectField
         label="Template"
         name="template"
@@ -181,7 +246,12 @@ export function EmailComposer({
         ))}
       </NativeSelectField>
       {/* What is typed while it is sent would be lost. */}
-      <EmailFields subject={subject} errors={errors} readOnly={pending} />
+      <EmailFields
+        subject={subject}
+        signature={from?.signature}
+        errors={errors}
+        readOnly={pending}
+      />
       {emailsLeft && (
         <p className="text-[15px] leading-normal text-muted-foreground">
           {emailsLeftText(emailsLeft)}

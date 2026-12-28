@@ -1,9 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 import {
   defaultTemplates,
   fillTemplate,
   firstName,
+  senderRefused,
   templateSchema,
 } from '#/lib/email-templates.ts'
 import type {
@@ -16,6 +17,7 @@ import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
   checkApplication,
+  listSenders,
   memberHearsOfApplications,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -82,6 +84,55 @@ const findTemplate = async (tx: Tx, orgId: string, kind: TemplateKind) =>
 const isTemplate = (orgId: string, templateId: string) =>
   and(eq(emailTemplate.id, templateId), eq(emailTemplate.organizationId, orgId))
 
+/** The text that a job sends to whoever applies, if not the standard one. */
+export async function findConfirmation(tx: Tx, orgId: string, jobId: string) {
+  const [row] = await tx
+    .select({ subject: emailTemplate.subject, body: emailTemplate.body })
+    .from(job)
+    .innerJoin(emailTemplate, eq(emailTemplate.id, job.confirmationTemplateId))
+    .where(and(eq(job.id, jobId), eq(job.organizationId, orgId)))
+  return row
+}
+
+/** Fails for a template that cannot be the confirmation email of a job. It then
+ * stays as it is until the transaction ends. */
+export async function lockConfirmationForUse(
+  tx: Tx,
+  orgId: string,
+  templateId: string,
+) {
+  const [row] = await tx
+    .select({ id: emailTemplate.id })
+    .from(emailTemplate)
+    .where(
+      and(
+        isTemplate(orgId, templateId),
+        eq(emailTemplate.kind, 'custom'),
+        ne(emailTemplate.subject, ''),
+        ne(emailTemplate.body, ''),
+      ),
+    )
+    .for('share')
+  if (!row) {
+    throw new Error(
+      'This template cannot be used any more. Choose another one.',
+    )
+  }
+}
+
+/** Which jobs send a template to whoever applies, as a sentence. Undefined if
+ * none does. Lock the template first. */
+async function confirmationUse(tx: Tx, templateId: string) {
+  const jobs = await tx
+    .select({ title: job.title })
+    .from(job)
+    .where(eq(job.confirmationTemplateId, templateId))
+  if (jobs.length === 0) return undefined
+  return jobs.length === 1
+    ? `${jobs[0]!.title} uses this as its confirmation email.`
+    : `${jobs.length} jobs use this as their confirmation email.`
+}
+
 /** Updates a template, or adds one when there is no id. */
 export async function saveTemplate(
   orgId: string,
@@ -98,24 +149,54 @@ export async function saveTemplate(
       })
     return
   }
-  const [current] = await getDb()
-    .select({ kind: emailTemplate.kind })
-    .from(emailTemplate)
-    .where(isTemplate(orgId, templateId))
-  if (!current) throw new Error('This template does not exist.')
-  await getDb()
-    .update(emailTemplate)
-    .set(templateSchema(current.kind).parse(input))
-    .where(isTemplate(orgId, templateId))
+  await getDb().transaction(async (tx) => {
+    const [current] = await tx
+      .select({ kind: emailTemplate.kind })
+      .from(emailTemplate)
+      .where(isTemplate(orgId, templateId))
+      .for('no key update')
+    if (!current) throw new Error('This template does not exist.')
+    const template = templateSchema(current.kind).parse(input)
+    const use =
+      !(template.subject && template.body) &&
+      (await confirmationUse(tx, templateId))
+    if (use) throw new Error(`${use} It needs a subject and a message.`)
+    await tx
+      .update(emailTemplate)
+      .set(template)
+      .where(isTemplate(orgId, templateId))
+  })
 }
 
-/** Deletes a template, except for those that HirePug uses by itself. */
+/** Deletes a template, except for those that HirePug or a job uses by itself. */
 export async function deleteTemplate(orgId: string, templateId: string) {
-  const rows = await getDb()
-    .delete(emailTemplate)
-    .where(and(isTemplate(orgId, templateId), eq(emailTemplate.kind, 'custom')))
-    .returning({ id: emailTemplate.id })
-  if (rows.length === 0) throw new Error('This template cannot be deleted.')
+  await getDb().transaction(async (tx) => {
+    const isCustom = and(
+      isTemplate(orgId, templateId),
+      eq(emailTemplate.kind, 'custom'),
+    )
+    const rows = await tx
+      .select({ id: emailTemplate.id })
+      .from(emailTemplate)
+      .where(isCustom)
+      .for('update')
+    if (rows.length === 0) throw new Error('This template cannot be deleted.')
+    const use = await confirmationUse(tx, templateId)
+    if (use) throw new Error(`${use} Choose another one there first.`)
+    await tx.delete(emailTemplate).where(isCustom)
+  })
+}
+
+export async function findSignature(userId: string) {
+  const [row] = await getDb()
+    .select({ signature: user.emailSignature })
+    .from(user)
+    .where(eq(user.id, userId))
+  return row?.signature ?? ''
+}
+
+export async function saveSignature(userId: string, emailSignature: string) {
+  await getDb().update(user).set({ emailSignature }).where(eq(user.id, userId))
 }
 
 /**
@@ -246,6 +327,8 @@ export async function emailCandidates(
   text: { subject: string; body: string } | TemplateKind,
   {
     senderId,
+    sendAs = senderId,
+    signed,
     prefix = '',
     details,
     action,
@@ -254,9 +337,13 @@ export async function emailCandidates(
     attach,
     dailyLimit,
   }: {
-    /** The team member who sends it, and gets the answers if no INBOUND_DOMAIN
-     * is set. */
+    /** The team member who sends it. */
     senderId?: string
+    /** Whose name it carries, if not theirs. The caller checks that it may. This
+     * person gets the answers if no INBOUND_DOMAIN is set. */
+    sendAs?: string
+    /** Adds the signature of the person whose name it carries. */
+    signed?: boolean
     /** Added in front of the subject. */
     prefix?: string
     /** Added below the text. */
@@ -272,11 +359,15 @@ export async function emailCandidates(
 ) {
   const template =
     typeof text === 'string' ? await findTemplate(tx, orgId, text) : text
-  const [sender] = senderId
+  const [sender] = sendAs
     ? await tx
-        .select({ name: user.name, email: user.email })
+        .select({
+          name: user.name,
+          email: user.email,
+          signature: user.emailSignature,
+        })
         .from(user)
-        .where(eq(user.id, senderId))
+        .where(eq(user.id, sendAs))
     : []
   // Everyone locks these in the same order, and only then the count: whoever
   // rejects or deletes someone has the lock on them already.
@@ -335,7 +426,9 @@ export async function emailCandidates(
         job_title: jobTitle,
         company_name: company,
       })
-    const body = [fill(template.body), details].filter(Boolean).join('\n\n')
+    const body = [fill(template.body), signed && sender?.signature, details]
+      .filter(Boolean)
+      .join('\n\n')
     await queueEmail(
       tx,
       {
@@ -343,6 +436,7 @@ export async function emailCandidates(
         applicationId,
         interviewId,
         sentBy: senderId,
+        sendAs: sendAs === senderId ? undefined : sendAs,
         toCandidate: true,
         body,
       },
@@ -355,11 +449,9 @@ export async function emailCandidates(
           action,
           footer: footer ?? `Sent by the hiring team of ${company}.`,
         }),
+        fromName: sender?.name,
         ...(domain
-          ? {
-              fromName: sender?.name,
-              ...(await replyHeaders(tx, applicationId, domain)),
-            }
+          ? await replyHeaders(tx, applicationId, domain)
           : { replyTo: sender?.email }),
         calendar: attach?.({ name, email }),
       },
@@ -372,15 +464,27 @@ export const sendCandidateEmail = (
   viewer: Viewer,
   applicationId: string,
   text: { subject: string; body: string },
+  sendAs = viewer.userId,
 ) =>
   getDb().transaction(async (tx) => {
-    await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
+    const jobId = await checkApplication(
+      tx,
+      viewer,
+      applicationId,
+      'workWithCandidates',
+    )
+    if (sendAs !== viewer.userId) {
+      const senders = await listSenders(viewer, jobId, tx)
+      if (!senders.some(({ id }) => id === sendAs)) {
+        throw new Error(senderRefused)
+      }
+    }
     const sent = await emailCandidates(
       tx,
       viewer.orgId,
       [applicationId],
       text,
-      { senderId: viewer.userId },
+      { senderId: viewer.userId, sendAs, signed: true },
     )
     if (sent === 0) throw new Error('Sample candidates never get emails.')
   })

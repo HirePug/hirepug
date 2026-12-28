@@ -110,6 +110,7 @@ async function publicJob({
     closesAtTimeZone,
     departmentId,
     locationId,
+    confirmationTemplateId,
     ...details
   } = job
   const shown = await publicOrganization(organization)

@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
@@ -17,6 +17,7 @@ import {
   useListFocus,
 } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { templatesQuery } from '#/lib/functions/emails.ts'
 import {
   deleteQuestion,
   jobQuery,
@@ -83,6 +84,9 @@ function ApplicationForm() {
       <div>
         <Questions />
       </div>
+      <div>
+        <ConfirmationEmail key={jobId} />
+      </div>
     </div>
   )
 }
@@ -144,6 +148,76 @@ function StandardFields({
           )
         })}
       </div>
+    </Section>
+  )
+}
+
+function ConfirmationEmail() {
+  const { jobId } = Route.useParams()
+  const { data: job } = useSuspenseQuery(jobQuery(jobId))
+  const { data, isError } = useQuery(templatesQuery)
+  const run = useAction(jobsKey)
+  // Shows at once, before the server has it.
+  const [chosen, setChosen] = useState<string>()
+  // One after the other, so that the last choice is what stays.
+  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const value = chosen ?? job.confirmationTemplateId ?? ''
+  const templates = data?.templates.filter(
+    ({ kind, subject, body }) => kind === 'custom' && subject && body,
+  )
+  // The browser can remember a list from before the job's template was added.
+  const ready =
+    templates && (!value || templates.some(({ id }) => id === value))
+
+  async function choose(id: string) {
+    setChosen(id)
+    const save = saving.current.then(() =>
+      run(
+        () =>
+          updateFormSettings({
+            data: { jobId, settings: { confirmationTemplateId: id || null } },
+          }),
+        'Confirmation email saved',
+      ),
+    )
+    saving.current = save
+    await save
+    if (saving.current === save) setChosen(undefined)
+  }
+
+  return (
+    <Section
+      title="Confirmation email"
+      description="Sent to everyone who applies for this job."
+    >
+      <NativeSelectField
+        label="Template"
+        name="confirmationTemplateId"
+        hint="Owners and admins write the templates in Settings."
+        error={
+          !ready && isError
+            ? 'The templates could not be loaded. Reload the page to try again.'
+            : undefined
+        }
+        disabled={!ready}
+        value={value}
+        onChange={(event) => choose(event.target.value)}
+      >
+        {ready ? (
+          <>
+            <option value="">Application received</option>
+            {templates.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </>
+        ) : (
+          <option value={value}>
+            {isError ? 'Not loaded' : 'Loading the templates…'}
+          </option>
+        )}
+      </NativeSelectField>
     </Section>
   )
 }

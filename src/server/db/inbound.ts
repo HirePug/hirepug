@@ -127,32 +127,34 @@ async function findMatches(tx: Tx, email: ReceivedEmail) {
   return new Set([...byToken, ...byMessage].flatMap(({ id }) => id ?? []))
 }
 
-/** Who wrote the email that this one answers. If nobody did, or that is not
- * known, who wrote to the candidate last. */
-async function findWriter(
+/** Who wrote the email that this one answers, and whose name it carries. If
+ * nobody did, or that is not known, those of the last one to the candidate. */
+async function findWriters(
   tx: Tx,
   email: ReceivedEmail,
   applicationId: string,
-): Promise<string | null> {
+): Promise<string[]> {
   const isAboutThis = and(
     eq(emailMessage.applicationId, applicationId),
     isToCandidate,
   )
+  const people = { sentBy: emailMessage.sentBy, sendAs: emailMessage.sendAs }
   const answered = answeredBy(email)
   const [exact] = await tx
-    .select({ id: emailMessage.sentBy })
+    .select(people)
     .from(emailMessage)
     .where(and(isAboutThis, answered.isListed))
     .orderBy(answered.position)
     .limit(1)
-  if (exact?.id) return exact.id
-  const [last] = await tx
-    .select({ id: emailMessage.sentBy })
-    .from(emailMessage)
-    .where(and(isAboutThis, isNotNull(emailMessage.sentBy)))
-    .orderBy(desc(emailMessage.createdAt))
-    .limit(1)
-  return last?.id ?? null
+  const [last] = exact?.sentBy
+    ? [exact]
+    : await tx
+        .select(people)
+        .from(emailMessage)
+        .where(and(isAboutThis, isNotNull(emailMessage.sentBy)))
+        .orderBy(desc(emailMessage.createdAt))
+        .limit(1)
+  return [last?.sentBy, last?.sendAs].flatMap((id) => id ?? [])
 }
 
 /** Tells the team about an answer that was just stored. Nothing that the email
@@ -193,7 +195,7 @@ async function notifyTeam(
     tx,
     about.orgId,
     about.jobId,
-    await findWriter(tx, email, applicationId),
+    await findWriters(tx, email, applicationId),
   )
   const isCandidate =
     stored.fromAddress?.toLowerCase() === about.email.toLowerCase()

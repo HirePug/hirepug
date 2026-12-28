@@ -13,6 +13,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { Column, SQL, SQLWrapper } from 'drizzle-orm'
 import { ADDED_BY_TEAM, PAGE_SIZE } from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
@@ -588,6 +589,8 @@ export async function updateCandidate(
   })
 }
 
+const namedSender = alias(user, 'named_sender')
+
 /** The emails to and from candidates that the viewer can read, the newest
  * first. */
 const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
@@ -597,6 +600,8 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
       applicationId: application.id,
       direction: emailMessage.direction,
       sender: user.name,
+      /** Whose name it carries, if not the sender's own. */
+      sendAs: namedSender.name,
       fromName: emailMessage.fromName,
       fromAddress: emailMessage.fromAddress,
       subject: emailMessage.subject,
@@ -617,6 +622,7 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
     .from(emailMessage)
     .innerJoin(application, eq(application.id, emailMessage.applicationId))
     .leftJoin(user, eq(user.id, emailMessage.sentBy))
+    .leftJoin(namedSender, eq(namedSender.id, emailMessage.sendAs))
     .where(
       and(
         eq(application.organizationId, viewer.orgId),
@@ -984,6 +990,7 @@ export function changeApplications(
       const rejected = rows.map((row) => row.id)
       await emailCandidates(tx, viewer.orgId, rejected, change.email, {
         senderId: actorId,
+        signed: true,
       })
     }
     return rows.length

@@ -6,6 +6,7 @@ import {
   firstName,
   matchingPlaceholders,
   replySubject,
+  signatureSchema,
   templateSchema,
 } from './email-templates.ts'
 
@@ -66,6 +67,15 @@ it.each([
   ['', 'there'],
 ])('greets %j as %j', (name, first) => {
   expect(firstName(name)).toBe(first)
+})
+
+it('a signature is any text of at most 500 characters', () => {
+  const parse = (signature: string) =>
+    signatureSchema.safeParse({ signature }).data?.signature
+  expect(parse(' \n ')).toBe('')
+  expect(parse('Ada\n<b> [nme]')).toBe('Ada\n<b> [nme]')
+  expect(parse('x'.repeat(500))).toHaveLength(500)
+  expect(parse('x'.repeat(501))).toBeUndefined()
 })
 
 describe('template rules', () => {

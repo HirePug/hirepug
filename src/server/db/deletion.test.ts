@@ -27,6 +27,7 @@ import * as deletion from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { storeReceivedEmail } from '#/server/db/inbound.ts'
+import { addToTeam } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
@@ -52,7 +53,7 @@ import { getEnv } from '#/server/env.ts'
 import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import { runtime } from '#/server/runtime.ts'
-import { asOwner } from '../../../test/viewer.ts'
+import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let boss: PgBoss
 let ada: string
@@ -451,6 +452,19 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
   await expect(deletion.deleteOrganization(orgA, 'Other')).rejects.toThrow(
     'not the name',
   )
+  await emails.listTemplates(orgA)
+  await emails.saveTemplate(orgA, undefined, {
+    name: 'Own',
+    subject: 'x',
+    body: 'x',
+  })
+  const own = (await emails.listTemplates(orgA)).find(
+    ({ name }) => name === 'Own',
+  )!
+  await jobs.updateFormSettings(asOwner(orgA), jobId, {
+    confirmationTemplateId: own.id,
+  })
+
   expect(await getDb().$count(organization)).toBe(2)
   await deletion.deleteOrganization(orgA, ' acme ')
 
@@ -876,10 +890,18 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   const { id, candidateId } = await apply('Grace')
   await feedback.addNote(asOwner(orgA, ada), id, 'Good with knives')
   await feedback.addNote(asOwner(orgA, ada), id, 'Costs a lot', true)
-  await emails.sendCandidateEmail(asOwner(orgA, ada), id, {
-    subject: 'Hi',
-    body: 'Dear Grace',
-  })
+  const [mate] = await getDb()
+    .insert(user)
+    .values({ name: 'Mia Mate', email: 'mia@x.com' })
+    .returning()
+  await joinAsOwner(mate!.id, orgA)
+  await addToTeam(asOwner(orgA, ada), jobId, mate!.id, 'can_hire')
+  await emails.sendCandidateEmail(
+    asOwner(orgA, ada),
+    id,
+    { subject: 'Hi', body: 'Dear Grace' },
+    mate!.id,
+  )
   await receive(id, 'kiwi')
   await getStorageDriver().delete(await receive(id, 'lost'))
   expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
@@ -913,10 +935,16 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   ])
   expect(first).not.toHaveProperty('attachments')
   expect([first, kiwi]).toEqual([
-    expect.objectContaining({ direction: 'out', status: 'queued' }),
+    expect.objectContaining({
+      direction: 'out',
+      status: 'queued',
+      sender: 'Acme owner',
+      sendAs: 'Mia Mate',
+    }),
     {
       direction: 'in',
       sender: null,
+      sendAs: null,
       fromName: 'At Home',
       fromAddress: 'private@home.example',
       subject: 'About kiwi',

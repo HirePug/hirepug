@@ -10,6 +10,7 @@ import {
   application,
   candidate,
   emailMessage,
+  emailTemplate,
   job,
   organization,
   stage as stageTable,
@@ -315,6 +316,20 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     options: ['a', 'b'],
     required: true,
   })
+  const [template] = await getDb()
+    .insert(emailTemplate)
+    .values({
+      organizationId: orgA,
+      kind: 'custom',
+      name: 'Own',
+      subject: 'x',
+      body: 'x',
+    })
+    .returning()
+  const confirmationTemplateId = template!.id
+  await jobs.updateFormSettings(asOwner(orgA), jobId, {
+    confirmationTemplateId,
+  })
   await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
 
   const copyId = await jobs.duplicateJob(asOwner(orgA, userId), jobId)
@@ -323,6 +338,7 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     description: input.description,
     status: 'draft',
     visibility: 'unlisted',
+    confirmationTemplateId,
     slug: null,
     publishedAt: null,
   })

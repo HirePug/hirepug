@@ -151,6 +151,7 @@ export async function queueEmail(
     | 'interviewId'
     | 'noteId'
     | 'sentBy'
+    | 'sendAs'
     | 'toCandidate'
     | 'body'
   >,

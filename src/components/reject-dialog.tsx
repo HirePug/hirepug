@@ -26,7 +26,7 @@ import {
 import { rejectSchema } from '#/lib/application.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
 import type { ApplicationChange } from '#/lib/functions/applications.ts'
-import { templatesQuery } from '#/lib/functions/emails.ts'
+import { signatureQuery, templatesQuery } from '#/lib/functions/emails.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 
@@ -55,6 +55,7 @@ export function RejectDialog({
   const reason = useRef<HTMLInputElement>(null)
   const { data } = useQuery(templatesQuery)
   const template = data?.templates.find((row) => row.kind === 'rejection')
+  const { data: signature } = useQuery({ ...signatureQuery, enabled: canEmail })
 
   function goTo(step: 'reason' | 'email') {
     flushSync(() => setWriting(step === 'email'))
@@ -148,6 +149,7 @@ export function RejectDialog({
               <EmailFields
                 subject={template.subject}
                 body={template.body}
+                signature={signature}
                 errors={errors}
               />
             </div>

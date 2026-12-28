@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { embedSnippet } from '#/lib/careers.ts'
 import {
   closingFields,
-  formSettingsSchema,
+  formTabSchema,
   jobActions,
   jobRoleSchema,
   jobSchema,
@@ -169,7 +169,7 @@ export const updateJob = createServerFn({ method: 'POST' })
 
 export const updateFormSettings = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(z.object({ jobId, settings: formSettingsSchema }))
+  .validator(z.object({ jobId, settings: formTabSchema }))
   .handler(({ data, context }) =>
     jobs.updateFormSettings(context.membership, data.jobId, data.settings),
   )
