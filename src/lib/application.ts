@@ -52,8 +52,12 @@ export const defaultRejectionReasons = [
 /** Why an email under "Needs review" cannot be attached or discarded. */
 export const noLongerListed = 'This email is no longer on the list.'
 
-export const ratings = { 1: 'Strong no', 2: 'No', 3: 'Yes', 4: 'Strong yes' }
-export type Rating = keyof typeof ratings
+export const verdicts = { 1: 'Strong no', 2: 'No', 3: 'Yes', 4: 'Strong yes' }
+export type Verdict = keyof typeof verdicts
+
+/** Why a review cannot be saved: a teammate deleted its stage meanwhile. */
+export const stageGone =
+  'This stage does not exist any more. Copy your text before you leave.'
 
 export const activityTypes = [
   'applied',
@@ -63,7 +67,9 @@ export const activityTypes = [
   'restored',
   'reason_changed',
   'note_added',
-  'evaluated',
+  'review_submitted',
+  'reviews_opened',
+  'reviews_downloaded',
   'interview_scheduled',
   'interview_changed',
   'interview_completed',
@@ -83,6 +89,8 @@ export type ActivityData = {
   from?: StageSnapshot
   to?: StageSnapshot
   reason?: string
+  /** The name of the stage that reviews are for. */
+  stage?: string
   /** When an interview starts, as an ISO date. */
   startsAt?: string
 }
@@ -274,14 +282,19 @@ export const noteSchema = z.object({
     .max(10_000, 'Use at most 10,000 characters.'),
 })
 
-export const evaluationSchema = z.object({
-  rating: z.coerce
-    .number('Choose a rating.')
+export const reviewSchema = z.object({
+  verdict: z.coerce
+    .number('Choose a verdict.')
     .int()
-    .min(1, 'Choose a rating.')
+    .min(1, 'Choose a verdict.')
     .max(4)
-    .transform((value) => value as Rating),
-  comment: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
+    .transform((value) => value as Verdict),
+  takeaways: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
+})
+
+/** A draft can be without a verdict. */
+export const reviewDraftSchema = reviewSchema.extend({
+  verdict: reviewSchema.shape.verdict.nullable(),
 })
 
 /** Applications per page, and the most that one bulk action can change. */

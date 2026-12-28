@@ -60,6 +60,7 @@ import {
   jobQuestion,
   location,
   organization,
+  review,
   stage,
 } from '#/server/db/schema.ts'
 
@@ -541,6 +542,19 @@ export function deleteStage(
       .where(eq(application.stageId, stageId))
       .limit(1)
     if (remaining) throw new Error('Choose where to move the applications.')
+    // From here on nobody can add a review for it.
+    const [deleted] = await tx
+      .select({ name: stage.name })
+      .from(stage)
+      .where(eq(stage.id, stageId))
+      .for('update')
+    await tx
+      .delete(review)
+      .where(and(eq(review.stageId, stageId), eq(review.status, 'draft')))
+    await tx
+      .update(review)
+      .set({ stageName: deleted!.name })
+      .where(eq(review.stageId, stageId))
     await tx.delete(stage).where(eq(stage.id, stageId))
     // Without a gap, a stage's position is its place in the list.
     await tx

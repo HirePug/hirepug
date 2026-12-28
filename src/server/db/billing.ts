@@ -27,6 +27,7 @@ import { logError } from '#/server/log-error.ts'
 type SubscriptionRow = typeof subscription.$inferSelect
 
 const DAY = 86_400_000
+const VISITOR_EMAILS_PER_DAY = 2000
 
 /** What a subscription allows, at one moment. */
 export function billingState(row: SubscriptionRow, now = new Date()) {
@@ -57,6 +58,9 @@ export function billingState(row: SubscriptionRow, now = new Date()) {
       : plan === 'unlimited'
         ? null
         : getEnv().EMAIL_DAILY_CAP_PAID,
+    /** Emails that visitors make HirePug send, in any 24 hours. None on trial:
+     * anyone can start one, and write what those emails say. */
+    visitorEmailLimit: trialing ? 0 : VISITOR_EMAILS_PER_DAY,
     canHideBranding: !trialing && plans[plan].canHideBranding,
     hasSubscription:
       Boolean(row.providerSubscriptionId) && row.status !== 'canceled',

@@ -18,7 +18,7 @@ import {
   applicationStatuses,
   systemSources,
 } from '#/lib/application.ts'
-import type { ActivityData } from '#/lib/application.ts'
+import type { ActivityData, Verdict } from '#/lib/application.ts'
 import { auditTypes } from '#/lib/audit.ts'
 import type { AuditData } from '#/lib/audit.ts'
 import { notificationSettings, templateKinds } from '#/lib/email-templates.ts'
@@ -565,21 +565,55 @@ export const note = pgTable(
   ],
 )
 
-export const evaluation = pgTable(
-  'evaluation',
+export const review = pgTable(
+  'review',
   {
     id: uuid().primaryKey().defaultRandom(),
     organizationId: organizationId(),
     applicationId: applicationId(),
+    // Empty once the stage is deleted. Only submitted reviews are left then.
+    stageId: uuid().references(() => stage.id, { onDelete: 'set null' }),
+    /** For after that. Until then, the stage itself has the current name. */
+    stageName: text().notNull(),
     authorId: uuid().references(() => user.id, { onDelete: 'set null' }),
-    // 1 to 4, see `ratings` in lib/application.ts.
-    rating: integer().notNull(),
-    comment: text().notNull().default(''),
+    // See `verdicts` in lib/application.ts. Only a draft can be without one.
+    verdict: integer().$type<Verdict>(),
+    takeaways: text().notNull().default(''),
+    /** Only the author ever gets a draft. */
+    status: text({ enum: ['draft', 'submitted'] })
+      .notNull()
+      .default('draft'),
+    submittedAt: timestamp({ withTimezone: true }),
+    /** Whether it was changed after it was submitted. */
+    isEdited: boolean().notNull().default(false),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex().on(table.applicationId, table.authorId),
+    uniqueIndex().on(table.applicationId, table.stageId, table.authorId),
     index().on(table.organizationId),
+    index().on(table.stageId),
+  ],
+)
+
+/** Who sees the reviews of a stage without having submitted one. */
+export const reviewSkip = pgTable(
+  'review_skip',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    applicationId: applicationId(),
+    stageId: uuid()
+      .notNull()
+      .references(() => stage.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex().on(table.applicationId, table.stageId, table.userId),
+    index().on(table.organizationId),
+    index().on(table.stageId),
   ],
 )
 

@@ -367,7 +367,7 @@ it('keeps email addresses of candidates apart', async () => {
   ).rejects.toThrow('Another candidate')
 })
 
-it('people change only their own notes and evaluations', async () => {
+it('people change only their own notes', async () => {
   const id = await apply('Grace')
   await feedback.addNote(asOwner(orgA, ada), id, 'Hello')
   const noteId = (await find(id)).notes[0]!.id
@@ -382,26 +382,7 @@ it('people change only their own notes and evaluations', async () => {
     { author: 'Ada', body: 'Hello again' },
   ])
   await feedback.deleteNote(asOwner(orgA, ada), noteId)
-
-  await feedback.saveEvaluation(asOwner(orgA, ada), id, {
-    rating: 4,
-    comment: 'Great',
-  })
-  await feedback.saveEvaluation(asOwner(orgA, bob), id, {
-    rating: 1,
-    comment: '',
-  })
-  await feedback.saveEvaluation(asOwner(orgA, bob), id, {
-    rating: 2,
-    comment: 'Hm',
-  })
-  expect(await find(id)).toMatchObject({
-    notes: [],
-    evaluations: [
-      { author: 'Ada', rating: 4, comment: 'Great' },
-      { author: 'Bob', rating: 2, comment: 'Hm' },
-    ],
-  })
+  expect((await find(id)).notes).toEqual([])
 })
 
 it('interviews are listed for their interviewers until they end', async () => {
@@ -587,11 +568,6 @@ it('another organization cannot read or change any of it', async () => {
     () => feedback.addNote(asOwner(orgB, spy), id, 'x'),
     () => feedback.updateNote(asOwner(orgB, ada), noteId, 'x'),
     () => feedback.deleteNote(asOwner(orgB, ada), noteId),
-    () =>
-      feedback.saveEvaluation(asOwner(orgB, spy), id, {
-        rating: 1,
-        comment: '',
-      }),
     () => feedback.saveInterview(asOwner(orgB, spy), id, undefined, spyInput),
     () => feedback.saveInterview(asOwner(orgB, spy), id, interviewId, spyInput),
     () =>
@@ -606,10 +582,6 @@ it('another organization cannot read or change any of it', async () => {
 it('deleting an organization removes everything about its candidates', async () => {
   const id = await apply('Grace')
   await feedback.addNote(asOwner(orgA, ada), id, 'x')
-  await feedback.saveEvaluation(asOwner(orgA, ada), id, {
-    rating: 1,
-    comment: '',
-  })
   await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
     ...meeting,
     interviewerIds: [ada],

@@ -14,6 +14,7 @@ import * as feedback from '#/server/db/feedback.ts'
 import { getJobsOverview, getOnboarding } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { getReport } from '#/server/db/reports.ts'
+import { saveDraft, saveReview, skipReview } from '#/server/db/reviews.ts'
 import {
   activity,
   application,
@@ -401,7 +402,11 @@ it('removing it leaves nothing of it, and all of the rest', async () => {
     details: 'No',
   })
   await feedback.addNote(viewer, sofia!.id, 'Look at this, @Bob Mate')
-  await feedback.saveEvaluation(viewer, sofia!.id, { rating: 3, comment: '' })
+  const theirs = { orgId, userId: mate!.id, role: 'admin' }
+  const review = { verdict: 3, takeaways: '' } as const
+  await saveReview(theirs, sofia!.id, stages[2]!.id, review)
+  await skipReview(viewer, sofia!.id, stages[2]!.id)
+  await saveDraft(viewer, sofia!.id, stages[1]!.id, review)
   await feedback.saveInterview(viewer, sofia!.id, undefined, {
     ...interview,
     interviewerIds: [viewer.userId, mate!.id],

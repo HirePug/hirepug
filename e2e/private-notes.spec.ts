@@ -208,7 +208,7 @@ test('the switch works with the keyboard, on a phone and in both forms', async (
   await page.getByRole('link', { name: /see all applications/ }).click()
   await expect(
     page.getByText(
-      'The download has everything about this person, including your team’s notes, also private ones, and evaluations. Read it before you pass it on.',
+      'The download has everything about this person, including your team’s notes, also private ones, and reviews. If it has reviews that are still hidden from you, the timeline will say that you downloaded them. Read it before you pass it on.',
     ),
   ).toBeVisible()
 })
@@ -266,10 +266,10 @@ test('nothing in the form changes while a note is being saved', async ({
     await route.continue()
   })
   await page.getByRole('button', { name: 'Add note' }).click()
-  await page.getByLabel('Comment').focus()
+  await page.getByLabel('Takeaways').focus()
   await expect(notes(page)).toHaveCount(2)
   await expect(text(page)).toHaveValue('')
-  await expect(page.getByLabel('Comment')).toBeFocused()
+  await expect(page.getByLabel('Takeaways')).toBeFocused()
   await page.unrouteAll({ behavior: 'wait' })
 })
 
@@ -294,11 +294,11 @@ test('after a failed save of a note, Enter tries again', async ({ page }) => {
     })
     await save.press('Enter')
     await expect(field).toBeDisabled()
-    await page.getByLabel('Comment').focus()
+    await page.getByLabel('Takeaways').focus()
     held.resolve()
     await expect(box.getByRole('alert')).not.toBeEmpty()
     await expect(save).toBeEnabled()
-    await expect(page.getByLabel('Comment')).toBeFocused()
+    await expect(page.getByLabel('Takeaways')).toBeFocused()
 
     const failed = page.waitForEvent('requestfailed')
     await save.press('Enter')

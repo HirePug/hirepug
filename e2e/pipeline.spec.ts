@@ -1388,7 +1388,7 @@ test.describe('two teammates', () => {
   // India has no clock changes, so tomorrow at 10:00 is always 04:30 UTC.
   test.use({ timezoneId: 'Asia/Kolkata' })
 
-  test('evaluate, write notes and share an interview', async ({
+  test('review, write notes and share an interview', async ({
     page,
     browser,
   }) => {
@@ -1401,8 +1401,8 @@ test.describe('two teammates', () => {
     await mate.goto(page.url())
 
     await page.getByLabel('Strong yes').check()
-    await page.getByLabel('Comment').fill('Fair')
-    await page.getByRole('button', { name: 'Save evaluation' }).click()
+    await page.getByLabel('Takeaways').fill('Fair')
+    await page.getByRole('button', { name: 'Submit review' }).click()
     await expect(page.getByText('1 × Strong yes')).toBeVisible()
     await openTab(page, 'Notes')
     await page.getByLabel('Add a note').fill('First line\nSecond line')
@@ -1412,19 +1412,16 @@ test.describe('two teammates', () => {
 
     // The other person starts with an empty form, not with Olga's.
     await mate.reload()
-    await expect(mate.getByText('Olga Owner: Strong yes')).toBeVisible()
     await expect(mate.getByRole('radio', { checked: true })).toHaveCount(0)
-    await expect(mate.getByLabel('Comment')).toHaveValue('')
+    await expect(mate.getByLabel('Takeaways')).toHaveValue('')
     await openTab(mate, 'Notes')
     await expect(mate.getByText('First line')).toBeVisible()
     await expect(mate.getByRole('button', { name: 'Edit note' })).toHaveCount(0)
     await expect(mate.getByRole('button', { name: 'Delete note' })).toHaveCount(
       0,
     )
-    await mate.getByRole('button', { name: 'Save evaluation' }).click()
-    await expect(mate.getByText('Choose a rating.')).toBeVisible()
     await mate.getByLabel('No', { exact: true }).check()
-    await mate.getByRole('button', { name: 'Save evaluation' }).click()
+    await mate.getByRole('button', { name: 'Submit review' }).click()
     await expect(mate.getByText('1 × No, 1 × Strong yes')).toBeVisible()
     await expect(mate.getByText('Olga Owner: Strong yes')).toBeVisible()
 

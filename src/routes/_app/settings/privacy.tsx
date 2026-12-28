@@ -290,7 +290,7 @@ function PrivacySettings() {
             ],
             [
               'What',
-              "Their details, applications, notes, evaluations, emails and files. They're gone for good.",
+              "Their details, applications, notes, reviews, emails and files. They're gone for good.",
             ],
             ['When', 'Every night, once the days you chose have passed.'],
           ].map(([title, text]) => (

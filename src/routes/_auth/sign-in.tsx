@@ -1,13 +1,13 @@
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
   ButtonError,
   GoogleButton,
   authLink,
-  goOn,
   googleErrors,
+  useGoOn,
 } from '#/components/auth-page.tsx'
 import {
   Field,
@@ -53,17 +53,17 @@ function SignIn() {
   const config = Route.useLoaderData()
   const search = Route.useSearch()
   const next = search.redirect ?? '/dashboard'
-  // Goes away when someone tries Google again.
+  // Goes away when someone tries Google again, or is signed in.
   const [error, setError] = useState(search.error)
   // On HirePug Cloud, Google here only signs in to accounts that exist.
   const noAccount = error === 'signup_disabled'
   const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
-  const password = useRef<HTMLInputElement>(null)
+  const { password, goOn, stopped } = useGoOn(next, () => setError(undefined))
   const { form, errors, formError, clearErrors, pending } = useForm(
     signInSchema,
     async (data) => {
       await unwrap(authClient.signIn.email({ ...data, callbackURL: next }))
-      await goOn(next, password.current)
+      await goOn()
     },
   )
 
@@ -103,6 +103,7 @@ function SignIn() {
           {/* The errors stand below the button, so that it stays in place. */}
           <div className="grid gap-2">
             <SubmitButton pending={pending}>Sign in</SubmitButton>
+            {stopped}
             {/* On its own, so a wrong password does not take the link away. */}
             {noAccount && (
               <FormError>

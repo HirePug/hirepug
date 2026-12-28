@@ -124,7 +124,10 @@ async function publicJob({
     /** Whether the forms need a solution, see lib/captcha.ts. */
     captcha: getEnv().CAPTCHA_DRIVER !== 'none',
     canEmailLink:
-      job.status === 'open' && shown.acceptingApplications && deliversEmail(),
+      job.status === 'open' &&
+      shown.acceptingApplications &&
+      deliversEmail() &&
+      (await getBilling(organization.id))?.visitorEmailLimit !== 0,
   }
 }
 export type PublicJob = Awaited<ReturnType<typeof publicJob>>
@@ -277,13 +280,15 @@ export const emailJobLink = createServerFn({ method: 'POST' })
       setResponseStatus(409)
       throw new Error(linkNotSent)
     }
-    const refused = await refuseJobLink(requestIp(), email)
+    const refused = await refuseJobLink(requestIp(), email, organization.id)
     if (refused) {
       setResponseStatus(429)
       throw new Error(
-        refused === 'email'
-          ? 'Too many emails to this address. Try again in an hour.'
-          : 'Too many requests from your network. Try again in ten minutes.',
+        {
+          ip: 'Too many requests from your network. Try again in ten minutes.',
+          email: 'Too many emails to this address. Try again in an hour.',
+          company: linkNotSent,
+        }[refused],
       )
     }
     if (!(await sendJobLink(organization, job, email)))

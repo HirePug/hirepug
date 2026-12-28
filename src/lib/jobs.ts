@@ -75,7 +75,7 @@ export type JobRight =
   | 'manageJob'
   /** Make someone else the lead, who then reads the private notes. */
   | 'chooseLead'
-  /** See who applied, how many, and all about them. Add notes and ratings. */
+  /** See who applied, how many, and all about them. Add notes and reviews. */
   | 'seeCandidates'
   /** Add, move, reject, email and interview them. Editing someone's details
    * takes this right on every job that they applied for. */

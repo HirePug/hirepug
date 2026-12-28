@@ -11,14 +11,15 @@ import {
 } from '#/components/placeholder-picker.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
+import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import {
   defaultTemplates,
   fillTemplate,
   placeholders,
-  templateKinds,
   unknownPlaceholder,
+  whenSent,
 } from '#/lib/email-templates.ts'
 import {
   saveTemplate,
@@ -63,6 +64,7 @@ function TemplateEditor() {
   const { templateId } = Route.useParams()
   const { data } = useSuspenseQuery(templatesQuery)
   const { data: sample } = useSuspenseQuery(templateSampleQuery)
+  const onTrial = useOnTrial()
   const queryClient = useQueryClient()
   const router = useRouter()
   const id = useId()
@@ -187,7 +189,7 @@ function TemplateEditor() {
           {saved.id ? saved.name : 'New template'}
         </h2>
         <p className="text-[15px] leading-[1.45] text-muted-foreground">
-          {templateKinds[saved.kind]}.
+          {whenSent(saved.kind, onTrial)}.
         </p>
       </div>
       <div className="flex flex-wrap gap-x-10 gap-y-8">

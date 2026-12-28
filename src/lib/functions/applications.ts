@@ -9,9 +9,10 @@ import {
   applicationFilterSchema,
   applicationTabSchema,
   candidateSchema,
-  evaluationSchema,
   noteSchema,
   rejectSchema,
+  reviewDraftSchema,
+  reviewSchema,
 } from '#/lib/application.ts'
 import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
@@ -29,6 +30,7 @@ import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { listJobTeam, listSenders } from '#/server/db/job-access.ts'
 import { findJob } from '#/server/db/jobs.ts'
+import * as reviews from '#/server/db/reviews.ts'
 import { getEnv } from '#/server/env.ts'
 
 const id = z.uuid()
@@ -110,14 +112,17 @@ export const getApplication = createServerFn()
       ? await applications.findApplication(context.membership, data.id)
       : undefined
     if (!application) throw notFound()
-    const [interviews, team, senders, emailsLeft] = await Promise.all([
-      feedback.listInterviews(context.membership, data.id),
-      listJobTeam(context.orgId, application.job.id),
-      listSenders(context.membership, application.job.id),
-      findEmailsLeft(context.orgId),
-    ])
+    const [stageReviews, interviews, team, senders, emailsLeft] =
+      await Promise.all([
+        reviews.listReviews(context.membership, data.id),
+        feedback.listInterviews(context.membership, data.id),
+        listJobTeam(context.orgId, application.job.id),
+        listSenders(context.membership, application.job.id),
+        findEmailsLeft(context.orgId),
+      ])
     return {
       ...application,
+      reviews: stageReviews,
       interviews,
       team: team.map((person) => ({ id: person.id, name: person.name })),
       /** Whose name an email to the candidate can carry, the viewer first. */
@@ -354,12 +359,46 @@ export const deleteNote = createServerFn({ method: 'POST' })
     feedback.deleteNote(context.membership, data.noteId),
   )
 
-export const saveEvaluation = createServerFn({ method: 'POST' })
+const reviewed = z.object({ applicationId: id, stageId: id })
+
+/** Submits the viewer's review for a stage, or changes the submitted one. */
+export const saveReview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(evaluationSchema.extend({ applicationId: id }))
-  .handler(({ data: { applicationId, ...input }, context }) =>
-    feedback.saveEvaluation(context.membership, applicationId, input),
+  .validator(reviewed.extend(reviewSchema.shape))
+  .handler(({ data: { applicationId, stageId, ...input }, context }) =>
+    reviews.saveReview(context.membership, applicationId, stageId, input),
   )
+
+export const saveReviewDraft = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(reviewed.extend(reviewDraftSchema.shape))
+  .handler(({ data: { applicationId, stageId, ...input }, context }) =>
+    reviews.saveDraft(context.membership, applicationId, stageId, input),
+  )
+
+export const skipReview = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(reviewed)
+  .handler(({ data: { applicationId, stageId }, context }) =>
+    reviews.skipReview(context.membership, applicationId, stageId),
+  )
+
+/** Shows the reviews that came with the answer to a save. */
+export function showReviews(
+  queryClient: QueryClient,
+  applicationId: string,
+  saved: ApplicationDetails['reviews'],
+) {
+  const { queryKey } = applicationQuery(applicationId)
+  queryClient.setQueryData(
+    queryKey,
+    (found) => found && { ...found, reviews: saved },
+  )
+  // What is on its way may have been read before the save.
+  if (queryClient.isFetching({ queryKey }) > 0) {
+    void queryClient.invalidateQueries({ queryKey })
+  }
+}
 
 /** Adds an interview, or changes the one with `interviewId`. */
 export const saveInterview = createServerFn({ method: 'POST' })
