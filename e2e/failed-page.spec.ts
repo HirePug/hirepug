@@ -1,4 +1,4 @@
-import type { BrowserContextOptions, Locator, Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   expect,
   publishJob,
@@ -54,12 +54,9 @@ for (const [name, path, pug] of [
     browser,
     baseURL,
   }) => {
-    const phone: BrowserContextOptions = {
+    const context = await browser.newContext({
       baseURL,
       viewport: { width: 375, height: 700 },
-    }
-    const context = await browser.newContext({
-      ...phone,
       javaScriptEnabled: false,
     })
     const plain = await context.newPage()
