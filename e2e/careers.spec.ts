@@ -482,6 +482,7 @@ for (const [host, baseURL, server, company, path] of [
       sending = await press()
       await allJobs.click()
       await stay.click()
+      await expect(allJobs).toBeFocused()
       await visitor.keyboard.press('Tab')
       const next = visitor.getByRole('link', { name: 'Apply for this job' })
       await expect(next).toBeFocused()
