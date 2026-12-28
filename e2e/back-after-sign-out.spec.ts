@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import type { Page } from '@playwright/test'
 import {
   addCandidate,
@@ -199,6 +200,17 @@ const watchLeaving = (page: Page) =>
       })
   })
 
+/** Lets the next page that opens at this address take a second. */
+const slowly = (page: Page, address: string) =>
+  page.route(
+    address,
+    async (route) => {
+      await setTimeout(1000)
+      await route.continue()
+    },
+    { times: 1 },
+  )
+
 /** The password was gone before the browser went on, and the form waited. */
 async function expectLeftEmpty(page: Page) {
   const left = await page.evaluate(() =>
@@ -221,6 +233,7 @@ test('signing in empties the password, but a wrong one stays', async ({
   await page.goto('/sign-in?redirect=/dashboard/reports')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(password)
+  await slowly(page, '**/dashboard/reports')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL('/dashboard/reports')
   await expectLeftEmpty(page)
@@ -245,6 +258,7 @@ test('so does signing up, also through an invitation', async ({
   await watchLeaving(invited)
   await invited.goto(link)
   await invited.getByRole('link', { name: 'Create an account' }).click()
+  await slowly(invited, link)
   await fillSignUp(invited, 'Teammate')
   await expect(invited).toHaveURL(link)
   await expectLeftEmpty(invited)
@@ -255,4 +269,70 @@ test('so does signing up, also through an invitation', async ({
   await expect(taken.getByText(/already exists/)).toBeVisible()
   await expect(taken.getByLabel('Work email')).toHaveValue(email)
   await expect(taken.getByLabel('Password')).toHaveValue(password)
+})
+
+/** Presses a button, and the browser's Stop button while the next page loads.
+ * Then the form can be used again, and says what happened. */
+async function stopAfter(page: Page, address: string, button: string) {
+  await page.route(address, () => {}) // Never answers.
+  const asked = page.waitForRequest(address)
+  await page.getByRole('button', { name: button }).click()
+  await asked
+  const submit = page.getByRole('button', { name: button })
+  await expect(submit).toBeDisabled()
+  const browser = await page.context().newCDPSession(page)
+  await browser.send('Page.stopLoading')
+  await expect(
+    page.getByText(
+      'You are signed in, but the next page did not open. Reload this page to go on.',
+    ),
+  ).toBeVisible()
+  await expect(submit).toBeEnabled()
+  await expect(page.getByLabel('Password')).toHaveValue('')
+  await page.unroute(address)
+}
+
+test('after Stop, Sign in says so and a reload goes on', async ({ page }) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Back Stopped')
+  for (const [address, next] of [
+    ['/sign-in?redirect=/dashboard/reports', '/dashboard/reports'],
+    ['/sign-in', '/dashboard'],
+  ] as const) {
+    await signOut(page)
+    await page.goto(address)
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Password').fill(password)
+    await stopAfter(page, `**${next}`, 'Sign in')
+    await expect(page.getByLabel('Email')).toHaveValue(email)
+    await page.reload()
+    await expect(page).toHaveURL(next)
+  }
+})
+
+test('so does Sign up, back to the invitation', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Back Halted')
+  const email = uniqueEmail('teammate')
+  const link = await invite(page, email)
+  const invited = await newVisitor(browser, baseURL)
+  await invited.goto(link)
+  await invited.getByRole('link', { name: 'Create an account' }).click()
+  await invited.getByLabel('Your name').fill('Teammate')
+  await invited.getByLabel('Password').fill(password)
+  await stopAfter(invited, link, 'Create account')
+  await expect(invited.getByLabel('Work email')).toHaveValue(email)
+  await invited.reload()
+  await expect(invited).toHaveURL(link)
+  await expect(
+    invited.getByRole('button', { name: 'Accept invitation' }),
+  ).toBeVisible()
+
+  // Without an invitation in the address, someone signed in goes to Home.
+  for (const address of ['/sign-up', '/sign-up?invite=1']) {
+    await page.goto(address)
+    await expect(page).toHaveURL('/dashboard')
+  }
 })

@@ -6,7 +6,7 @@ import {
   errorMessage,
   unwrap,
 } from '#/components/form.tsx'
-import { Button } from '#/components/ui/button.tsx'
+import type { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 
 /** The pug and the name, as at the top of the sidebar. */
@@ -171,13 +171,23 @@ export function goTo(path: string) {
 
 /** Goes on after signing in or up. Back can restore the form as it was left, so
  * the password goes first. The form waits until then: a press while the next
- * page loads would ask for the password again. */
+ * page loads would ask for the password again. Throws when the browser's Stop
+ * button ends that. Not every browser says so: there, the form keeps waiting. */
 export async function goOn(path: string, password: HTMLInputElement | null) {
   if (password) password.value = ''
   goTo(path)
-  await new Promise((resolve) =>
-    window.addEventListener('pageshow', resolve, { once: true }),
-  )
+  await new Promise((resolve, reject) => {
+    window.addEventListener('pageshow', resolve, { once: true })
+    if ('navigation' in window) {
+      const onStop = () =>
+        reject(
+          new Error(
+            'You are signed in, but the next page did not open. Reload this page to go on.',
+          ),
+        )
+      navigation.addEventListener('navigateerror', onStop, { once: true })
+    }
+  })
 }
 
 /** Leaves the page to the caller. When it fails, the error says so. */
@@ -196,20 +206,20 @@ export function SignOutButton({
 }: ComponentProps<typeof Button> & { next?: string }) {
   const [error, setError] = useState<string>()
   return (
-    <div className="grid gap-2">
-      <Button
-        {...button}
-        onClick={() => {
-          setError(undefined)
-          signOut().then(
-            () => goTo(next),
-            (cause) => setError(errorMessage(cause)),
-          )
-        }}
-      >
-        Sign out
-      </Button>
-      <ButtonError>{error}</ButtonError>
-    </div>
+    <SubmitWithError
+      {...button}
+      type="button"
+      pending={false}
+      error={error}
+      onClick={() => {
+        setError(undefined)
+        signOut().then(
+          () => goTo(next),
+          (cause) => setError(errorMessage(cause)),
+        )
+      }}
+    >
+      Sign out
+    </SubmitWithError>
   )
 }

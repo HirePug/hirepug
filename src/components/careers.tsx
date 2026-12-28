@@ -143,6 +143,7 @@ export function JobList({
   /** Shown at the end of the last line. */
   footer?: ReactNode
 }) {
+  const hydrated = useHydrated()
   const shown = jobs.filter(
     (job) =>
       (!filters.department || job.department === filters.department) &&
@@ -224,7 +225,8 @@ export function JobList({
               <p className="font-semibold">No jobs match these filters</p>
               <button
                 type="button"
-                className="min-h-11 underline underline-offset-2"
+                disabled={!hydrated}
+                className="min-h-11 underline underline-offset-2 disabled:opacity-50"
                 onClick={() =>
                   onFilter({ department: undefined, location: undefined })
                 }
