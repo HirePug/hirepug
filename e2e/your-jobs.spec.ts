@@ -308,7 +308,7 @@ test('the list scrolls to the job that opens, and only then', async ({
 }) => {
   test.slow()
   await signUpWithCompany(page, 'Olga Owner', 'Far Down')
-  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.setViewportSize({ width: 1280, height: 768 })
   await addOpenJobs('Far Down', manyJobs)
   await page.goto('/dashboard/jobs')
   const last = (await jobLinks(page).last().getAttribute('href'))!
@@ -451,7 +451,7 @@ test('no page waits for the list', async ({ page }) => {
 test('the list follows the marked job to its new place', async ({ page }) => {
   test.slow()
   await signUpWithCompany(page, 'Olga Owner', 'Renamed Openings')
-  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.setViewportSize({ width: 1280, height: 768 })
   await addOpenJobs('Renamed Openings', manyJobs)
   // An open job cannot be saved without one.
   await queryDatabase(

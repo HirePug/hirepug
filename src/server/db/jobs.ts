@@ -91,19 +91,33 @@ const inStages = (kind: (typeof stage.kind.enumValues)[number]) =>
     Number,
   )
 
+/** For queries that join the department and location of a job: whether every
+ * word of a search is in its title or one of those. */
+export const matchesWords = (q: string) =>
+  and(
+    ...q
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) =>
+        or(
+          contains(job.title, word),
+          contains(department.name, word),
+          contains(location.name, word),
+        ),
+      ),
+  )
+
 /**
  * The jobs of one status with how many people are where. The first stage is
  * always of kind "applied" and the last "hired", so Applied counts the people
  * nobody has looked at yet, In progress those in the stages in between, Offer
  * those with an offer, and `applicants` everyone, rejected and hired included.
- * Every word of `q` must be in the title, department or location. `people` is
- * null for jobs whose candidates the viewer cannot see.
+ * `people` is null for jobs whose candidates the viewer cannot see.
  */
 export async function listJobs(
   viewer: Viewer,
   filter: { status: JobStatus; q: string; department?: string },
 ) {
-  const words = filter.q.split(/\s+/).filter(Boolean)
   const rows = await getDb()
     .select({
       id: job.id,
@@ -130,13 +144,7 @@ export async function listJobs(
         seesJob(viewer, job.id),
         eq(job.status, filter.status),
         filter.department ? eq(department.name, filter.department) : undefined,
-        ...words.map((word) =>
-          or(
-            contains(job.title, word),
-            contains(department.name, word),
-            contains(location.name, word),
-          ),
-        ),
+        matchesWords(filter.q),
       ),
     )
     .groupBy(job.id, department.id, location.id)

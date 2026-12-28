@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
 import { signOut } from '#/components/auth-page.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
+import { GlobalSearch } from '#/components/global-search.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
@@ -27,6 +28,7 @@ import {
   SettingsIcon,
   UpDownIcon,
 } from '#/components/icons.tsx'
+import { RememberViewed } from '#/components/recently-viewed.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -151,6 +153,7 @@ function AppLayout() {
             aria-label="Main"
             className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0"
           >
+            <GlobalSearch />
             {[...links, ...(organization.canManage ? [settingsLink] : [])].map(
               ({ label, icon: Icon, ...link }) => (
                 <Link
@@ -191,6 +194,7 @@ function AppLayout() {
         )}
         <Outlet />
       </main>
+      <RememberViewed />
       {/* At the top: the bottom right is where the pages keep Save buttons. */}
       <Toaster
         position="top-center"

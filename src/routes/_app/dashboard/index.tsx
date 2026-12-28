@@ -5,6 +5,7 @@ import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { PlaceIcon, VideoIcon, WarningIcon } from '#/components/icons.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { PageTitle, isLink } from '#/components/page.tsx'
+import { RecentlyViewed } from '#/components/recently-viewed.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { CopyButton } from '#/components/actions.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -132,6 +133,7 @@ function Home() {
           <Onboarding />
         </div>
       )}
+      {hydrated && <RecentlyViewed />}
     </>
   )
 }
