@@ -12,9 +12,10 @@ import { getEnv } from '#/server/env.ts'
  * request that takes long, or a clock that is off, cannot use it again. */
 const LIFETIME_MS = 9 * 60_000
 
-// Together, how long solving takes. The browser tries the numbers from 0.
+// Together, how long solving takes. The browser tries the numbers from 0. The
+// answer can be any of them: a bot would skip those that it never is.
 const COST = 5000
-const NUMBERS = { min: 500, max: 1000 }
+const MAX_NUMBER = 1000
 
 /** Undefined when the check is off. */
 const secret = () => {
@@ -28,7 +29,7 @@ export async function makeChallenge(): Promise<Challenge | undefined> {
   return createChallenge({
     algorithm: 'PBKDF2/SHA-256',
     cost: COST,
-    counter: randomInt(NUMBERS.max, NUMBERS.min),
+    counter: randomInt(MAX_NUMBER),
     deriveKey,
     expiresAt: new Date(Date.now() + LIFETIME_MS),
     hmacSignatureSecret,
