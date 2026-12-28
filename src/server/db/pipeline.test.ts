@@ -1,15 +1,20 @@
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it } from 'vitest'
+import type { PgBoss } from 'pg-boss'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import { noteChanged, saveNoteSchema } from '#/lib/application.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as feedback from '#/server/db/feedback.ts'
+import { addToTeam } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
   application,
+  emailMessage,
   interview,
+  jobMember,
   member,
   note,
   organization,
@@ -19,6 +24,11 @@ import { seedLarge } from '#/server/db/seed.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
 // What the team does with applications after they arrive.
+
+vi.mock(import('#/server/runtime.ts'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getBoss: () => ({ send: vi.fn() }) as unknown as PgBoss,
+}))
 
 let ada: string
 let bob: string
@@ -383,6 +393,92 @@ it('people change only their own notes', async () => {
   ])
   await feedback.deleteNote(asOwner(orgA, ada), noteId)
   expect((await find(id)).notes).toEqual([])
+})
+
+describe('a note that was changed in another tab', () => {
+  const old = { body: 'Hi @Bob', isPrivate: false }
+  let id: string
+  let noteId: string
+  const stored = async () => ({
+    notes: await getDb().select().from(note),
+    emails: await getDb().select().from(emailMessage),
+  })
+  const save = (
+    body: string,
+    isPrivate: boolean,
+    startedFrom: typeof old,
+    viewer = asOwner(orgA, ada),
+  ) => feedback.updateNote(viewer, noteId, body, isPrivate, startedFrom)
+
+  beforeEach(async () => {
+    // Bob cannot read private notes.
+    await getDb()
+      .update(member)
+      .set({ role: 'member' })
+      .where(eq(member.userId, bob))
+    await addToTeam(asOwner(orgA, ada), jobId, bob, 'full_access')
+    id = await apply('Grace')
+    await feedback.addNote(asOwner(orgA, ada), id, old.body)
+    noteId = (await find(id)).notes[0]!.id
+  })
+
+  it.each([
+    ['text', { ...old, body: 'Older' }],
+    ['"Private note"', { ...old, isPrivate: true }],
+  ])('is not saved from an older %s', async (_, startedFrom) => {
+    const before = await stored()
+    expect(before.emails).toMatchObject([{ to: 'Bob@x.com', status: 'queued' }])
+    // Private would stop the email to Bob, and Spy would get a new one.
+    await getDb()
+      .insert(member)
+      .values({ userId: spy, organizationId: orgA, role: 'owner' })
+    for (const isPrivate of [true, false]) {
+      await expect(save('Hi @Spy', isPrivate, startedFrom)).rejects.toThrow(
+        noteChanged,
+      )
+    }
+    expect(await stored()).toEqual(before)
+  })
+
+  it('is saved again when it is the same, without a second email', async () => {
+    const { emails } = await stored()
+    await save(old.body, false, { body: 'Older', isPrivate: true })
+    expect(await stored()).toMatchObject({ notes: [old], emails })
+  })
+
+  it('is saved from what is stored', async () => {
+    await save('Newer', true, old)
+    await save('Newest', false, { body: 'Newer', isPrivate: true })
+    expect((await stored()).notes).toMatchObject([
+      { body: 'Newest', isPrivate: false },
+    ])
+  })
+
+  it('says nothing about that to who may not change it', async () => {
+    const older = { ...old, body: 'Older' }
+    for (const viewer of [asOwner(orgA, bob), asOwner(orgB, ada)]) {
+      await expect(save('x', false, older, viewer)).rejects.toThrow(
+        'You can only edit your own notes.',
+      )
+    }
+    // The author, once taken off the job.
+    await getDb().delete(jobMember).where(eq(jobMember.userId, ada))
+    await expect(
+      save('x', false, older, { ...asOwner(orgA, ada), role: 'member' }),
+    ).rejects.toThrow('You can only edit your own notes.')
+  })
+
+  it('cannot be changed without saying what the form started from', () => {
+    const added = { applicationId: id, body: 'x', isPrivate: false }
+    const accepts = (input: object) => saveNoteSchema.safeParse(input).success
+    expect(accepts(added)).toBe(true)
+    expect(accepts({ ...added, note: { id: noteId, ...old } })).toBe(true)
+    expect(accepts({ ...added, noteId })).toBe(false)
+    expect(accepts({ ...added, note: { id: noteId } })).toBe(false)
+    expect(accepts({ ...added, note: { id: noteId, body: old.body } })).toBe(
+      false,
+    )
+  })
 })
 
 it('interviews are listed for their interviewers until they end', async () => {

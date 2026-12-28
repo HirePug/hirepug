@@ -9,10 +9,10 @@ import {
   applicationFilterSchema,
   applicationTabSchema,
   candidateSchema,
-  noteSchema,
   rejectSchema,
   reviewDraftSchema,
   reviewSchema,
+  saveNoteSchema,
 } from '#/lib/application.ts'
 import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
@@ -403,19 +403,13 @@ export function showAsRead(
   }
 }
 
-/** Adds a note, or changes the one with `noteId`. */
+/** Adds a note, or changes `note`, unless that has changed since. */
 export const saveNote = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(
-    noteSchema.extend({
-      applicationId: id,
-      noteId: id.optional(),
-      isPrivate: z.boolean(),
-    }),
-  )
-  .handler(({ data: { applicationId, noteId, body, isPrivate }, context }) =>
-    noteId
-      ? feedback.updateNote(context.membership, noteId, body, isPrivate)
+  .validator(saveNoteSchema)
+  .handler(({ data: { applicationId, note, body, isPrivate }, context }) =>
+    note
+      ? feedback.updateNote(context.membership, note.id, body, isPrivate, note)
       : feedback.addNote(context.membership, applicationId, body, isPrivate),
   )
 

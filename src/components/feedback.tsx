@@ -13,6 +13,7 @@ import {
   FormError,
   SubmitButton,
   TextareaField,
+  errorMessage,
   useForm,
 } from '#/components/form.tsx'
 import { LockIcon } from '#/components/icons.tsx'
@@ -26,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
 import { Switch } from '#/components/ui/switch.tsx'
-import { noteSchema } from '#/lib/application.ts'
+import { noteChanged, noteSchema } from '#/lib/application.ts'
 import { mentionGroups } from '#/lib/email-templates.ts'
 import { deleteNote, saveNote } from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
@@ -217,16 +218,36 @@ function NoteForm({
   const { form, errors, setErrors, formError, pending } = useForm(
     noteSchema,
     async ({ body }) => {
-      await orRefused(
-        saveNote({
-          data: { applicationId, noteId: note?.id, body, isPrivate },
-        }),
-      )
+      try {
+        await orRefused(
+          saveNote({
+            data: {
+              applicationId,
+              note: note && {
+                id: note.id,
+                body: note.body,
+                isPrivate: note.isPrivate,
+              },
+              body,
+              isPrivate,
+            },
+          }),
+        )
+      } catch (error) {
+        // The form follows the newer note before Save works again.
+        if (errorMessage(error) === noteChanged)
+          await queryClient.invalidateQueries({ queryKey: jobsKey })
+        throw error
+      }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Note saved')
       onSaved()
     },
-    (message) => sayNotSaved('The note was not saved.', message),
+    (message) =>
+      sayNotSaved(
+        'The note was not saved.',
+        message === noteChanged ? 'It has changed in the meantime.' : message,
+      ),
   )
   // Changed in another tab meanwhile. Saving would put the old text and setting
   // back. What someone changed here stays.
