@@ -197,7 +197,7 @@ export function TextareaField({
 
 /** The look of a plain browser menu. Filter bars add `rounded-full`. */
 export const nativeSelectClass =
-  'h-12 min-w-0 rounded-[14px] border border-input bg-background select-arrow px-3.5 pr-9.5 text-base text-ellipsis aria-invalid:border-2 aria-invalid:border-destructive'
+  'h-12 min-w-0 rounded-[14px] border border-input bg-background select-arrow px-3.5 pr-9.5 text-base text-ellipsis disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-2 aria-invalid:border-destructive'
 
 /** A plain browser menu, for public pages, filters and long lists. */
 export function NativeSelectField({

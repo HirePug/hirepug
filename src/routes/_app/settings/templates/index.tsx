@@ -1,18 +1,23 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { takeSecondClick } from '#/components/click-beside.ts'
 import { errorMessage } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import {
+  dataShown,
+  keepNoteRoom,
   rowOf,
   useListFocus,
   useUndoFocus,
 } from '#/components/sortable-row.tsx'
 import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
+import { isGone } from '#/lib/application.ts'
 import {
   automaticKinds,
+  otherConfirmation,
   templateKinds,
   whenSent,
 } from '#/lib/email-templates.ts'
@@ -38,6 +43,11 @@ export const Route = createFileRoute('/_app/settings/templates/')({
 
 const kindOrder = Object.keys(templateKinds)
 
+/** The part beside the title of a group. */
+const contentClass = 'min-w-0 flex-[4_1_var(--section-content,560px)]'
+
+const undoSelector = '[role=status] button'
+
 type Note = {
   text: string
   /** What Undo brings back. */
@@ -58,6 +68,9 @@ function Templates() {
 
   const undoButton = useUndoFocus(note)
   const { root, focusOn } = useListFocus(false, '[data-add]')
+  const deleting = useRef('')
+  // Which deletion or Undo is the last one.
+  const last = useRef(0)
 
   const sorted = [...templates].sort(
     (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
@@ -65,13 +78,30 @@ function Templates() {
   const reload = () => queryClient.invalidateQueries(templatesQuery)
 
   async function remove(template: Template) {
+    // The next row can be under the pointer by then.
+    takeSecondClick()
+    // A second press would be refused, and that would replace "Undo".
+    if (deleting.current === template.id) return
+    deleting.current = template.id
+    const mine = ++last.current
     try {
       await deleteTemplate({ data: { templateId: template.id } })
       setNote({ text: `${template.name} deleted.`, deleted: template })
     } catch (error) {
+      deleting.current = ''
       setNote({ text: errorMessage(error) })
     }
     await reload()
+    await dataShown()
+    const button = `${rowOf(template.id)} [data-delete]`
+    // Unless the person went on to something else. With a mouse, nothing scrolls
+    // to show a button that was refused.
+    if (
+      last.current === mine &&
+      document.activeElement?.matches(`body, ${button}:focus-visible`)
+    ) {
+      void focusOn(undoSelector, button)
+    }
   }
 
   async function undo() {
@@ -84,7 +114,10 @@ function Templates() {
       template.name === name &&
       template.subject === subject &&
       template.body === body
-    // The button goes away, so a second click does nothing.
+    last.current++
+    // The button goes away. A second click does nothing, also not to the row that
+    // was behind it.
+    takeSecondClick()
     setNote(undefined)
     try {
       // An answer can be lost after the template was saved. Not the query, which
@@ -98,10 +131,21 @@ function Templates() {
       }
     } catch (error) {
       const text = errorMessage(error)
+      // HirePug deletes the files after a day, so trying again is no use.
+      const lost = files.find((file) => text === isGone(file.name))
       // Not in place of a template that was deleted meanwhile.
       setNote((now) =>
-        now?.deleted ? now : { text, deleted, undoFailed: true, before },
+        now?.deleted
+          ? now
+          : lost
+            ? {
+                text: `${name} can't be brought back, because ${lost.name} is no longer there.`,
+              }
+            : { text, deleted, undoFailed: true, before },
       )
+      if (lost && document.activeElement === document.body) {
+        void focusOn(undoSelector)
+      }
       return reload()
     }
     await reload()
@@ -136,45 +180,66 @@ function Templates() {
       </Group>
       <Group
         title="Sent when you choose"
-        description="Pick one of these when you write to a candidate."
+        description={
+          <>
+            <span>Pick one of these when you write to a candidate.</span>{' '}
+            <span>
+              A job can also send one of your own as its confirmation email.
+            </span>
+          </>
+        }
         footer={
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-4">
-            <Button asChild data-add variant="secondary" size="sm">
-              <Link
-                to="/settings/templates/$templateId"
-                params={{ templateId: 'new' }}
-              >
-                <PlusIcon />
-                Add template
-              </Link>
-            </Button>
-            <div role="status">
-              {note && (
-                <div
-                  className={`flex min-h-12 items-center gap-2 rounded-3xl bg-tint pl-[18px] ${note.deleted ? 'pr-1' : 'pr-[18px]'}`}
-                >
-                  <span className="min-w-0 py-1.5 font-semibold wrap-anywhere">
-                    {note.text}
-                  </span>
-                  {note.deleted && (
-                    <Button
-                      ref={undoButton}
-                      variant="ghost"
-                      size="sm"
-                      className="px-3.5 text-link"
-                      onClick={undo}
-                    >
-                      Undo
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+          <Button
+            asChild
+            data-add
+            variant="secondary"
+            size="sm"
+            className="mt-4"
+          >
+            <Link
+              to="/settings/templates/$templateId"
+              params={{ templateId: 'new' }}
+            >
+              <PlusIcon />
+              Add template
+            </Link>
+          </Button>
         }
       >
         {rows(false)}
       </Group>
+      {/* In sight on a long list. Here, and not in the group above, so that it
+          also is while the start of the first one is shown. */}
+      <div
+        ref={keepNoteRoom}
+        data-table-note={note ? '' : undefined}
+        className={`pointer-events-none -mt-6 flex flex-wrap gap-x-10 ${note ? 'sticky bottom-4 z-10' : ''}`}
+      >
+        {/* As wide as the titles, where those are beside the lists. */}
+        <div className="flex-[1_0_200px]" />
+        <div role="status" className={`min-h-12 ${contentClass}`}>
+          {note && (
+            <div
+              className={`pointer-events-auto flex min-h-12 w-fit items-center gap-2 rounded-3xl bg-tint pl-[18px] shadow-md ${note.deleted ? 'pr-1' : 'pr-[18px]'}`}
+            >
+              <span className="min-w-0 py-1.5 font-semibold wrap-anywhere">
+                {note.text}
+              </span>
+              {note.deleted && (
+                <Button
+                  ref={undoButton}
+                  variant="ghost"
+                  size="sm"
+                  className="px-3.5 text-link hover:bg-tint-strong"
+                  onClick={undo}
+                >
+                  Undo
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }
@@ -187,7 +252,7 @@ function Group({
   children,
 }: {
   title: string
-  description: string
+  description: ReactNode
   footer?: ReactNode
   children: ReactNode
 }) {
@@ -201,7 +266,7 @@ function Group({
           {description}
         </p>
       </div>
-      <div className="min-w-0 flex-[4_1_var(--section-content,560px)]">
+      <div className={contentClass}>
         <ul className="border-t-[1.5px] border-foreground">{children}</ul>
         {footer}
       </div>
@@ -229,13 +294,18 @@ function Row({
       <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-0.5">
         <Link
           {...link}
-          className="self-start text-[17px] font-semibold after:absolute after:inset-0 hover:text-primary"
+          className="self-start text-[17px] font-semibold wrap-anywhere after:absolute after:inset-0 hover:text-primary"
         >
           {template.name}
         </Link>
         <span className="text-[15px] text-muted-foreground">
           {whenSent(template.kind, onTrial)}
         </span>
+        {template.kind === 'application_received' && (
+          <span className="text-[15px] text-muted-foreground">
+            {otherConfirmation}
+          </span>
+        )}
         <span className="text-[15px] [overflow-wrap:anywhere]">
           Subject: {template.subject || 'No subject yet'}
         </span>
@@ -254,6 +324,7 @@ function Row({
         </Button>
         {template.kind === 'custom' && (
           <Button
+            data-delete
             variant="ghost"
             size="sm"
             className="px-3.5 text-muted-foreground hover:bg-tint-strong"
