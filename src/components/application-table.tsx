@@ -2,7 +2,7 @@ import { Link, useHydrated } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Check, ChevronDown } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
@@ -90,6 +90,9 @@ export function FilterSelect({
   )
 }
 
+/** Of the search in `ApplicationFilters`, to give it the focus. */
+export const searchId = 'application-search'
+
 /** The search, the stage and the status, with more filters in between. */
 export function ApplicationFilters({
   filter,
@@ -102,7 +105,7 @@ export function ApplicationFilters({
   onFilter: (changes: Partial<ApplicationFilter>) => void
   stageNames: string[]
   /** Shows "Clear filters", which always keeps its room. */
-  onClear?: () => void
+  onClear?: (click: MouseEvent) => void
   children?: ReactNode
 }) {
   return (
@@ -110,6 +113,7 @@ export function ApplicationFilters({
     // always one line.
     <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap">
       <SearchBox
+        id={searchId}
         label="Search by name or email"
         value={filter.q}
         onSearch={(q) => onFilter({ q, page: 1 })}
