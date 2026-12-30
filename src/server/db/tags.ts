@@ -110,8 +110,9 @@ export const tagCandidates = (
   choice: { id: string } | { name: string },
 ) =>
   getDb().transaction(async (tx) => {
-    // First, in the same order as the time limit for candidates.
-    if ('name' in choice) await lockOrganization(tx, viewer.orgId)
+    // First, in the same order as the time limit for candidates and deleting a
+    // company. Teammates who tag the same people at once wait for each other.
+    await lockOrganization(tx, viewer.orgId)
     await holdCandidates(tx, viewer, candidateIds)
     const chosen =
       'name' in choice

@@ -202,6 +202,22 @@ it('makes a new name once when teammates add it together', async () => {
   expect(await listTags(ada)).toMatchObject([{ name: 'Dutch', inUse: 5 }])
 })
 
+it('gives a tag to the same people twice at once, in any order', async () => {
+  const people = []
+  for (let n = 0; n < 20; n++) {
+    people.push((await apply(`person${n}`)).candidateId)
+  }
+  const id = await tags.addTag(orgA, { name: 'Dutch' })
+  for (let round = 0; round < 10; round++) {
+    await Promise.all([
+      tagCandidates(ada, people, { id }),
+      tagCandidates(ada, [...people].reverse(), { id }),
+    ])
+    expect(await find('Dutch')).toMatchObject({ inUse: 20 })
+    await getDb().delete(candidateTag)
+  }
+})
+
 it('deletes a tag only when nobody has it', async () => {
   const { candidateId } = await apply('grace')
   const { id } = await tagCandidates(ada, [candidateId], { name: 'Dutch' })
