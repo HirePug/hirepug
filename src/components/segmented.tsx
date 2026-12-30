@@ -6,6 +6,7 @@ export function Segmented<T extends string>({
   value,
   onChange,
   size = 'default',
+  disabled,
   className = '',
 }: {
   label: string
@@ -14,6 +15,7 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void
   /** `sm` is the squarer kind used inside form rows. */
   size?: 'default' | 'sm'
+  disabled?: boolean
   className?: string
 }) {
   const sm = size === 'sm'
@@ -29,6 +31,7 @@ export function Segmented<T extends string>({
           <button
             key={option.value}
             type="button"
+            disabled={disabled}
             aria-pressed={on}
             onClick={() => onChange(option.value)}
             className={`flex-1 font-semibold whitespace-nowrap ${

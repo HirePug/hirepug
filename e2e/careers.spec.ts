@@ -5,6 +5,7 @@ import {
   createDraft,
   emailedLink,
   expect,
+  holdScripts,
   holdSending,
   leaveQuestion,
   newVisitor,
@@ -596,6 +597,101 @@ for (const [host, baseURL, server, company, path] of [
       await visitor.evaluate(() => scrollTo(0, 0))
       await visitor.getByRole('link', { name: 'Apply for this job' }).click()
       await expect.poll(scrolled).toBeGreaterThan(0)
+    })
+
+    test('two pages back asks too after an early press', async ({
+      page,
+      browser,
+    }) => {
+      test.slow()
+      await signUpWithCompany(page, 'Owner', `${company} Hasty`)
+      const address = await publishJob(page, 'Waiter')
+      const list = address.replace(/\/waiter$/, '')
+      const visitor = await newVisitor(browser)
+      const question = leaveQuestion(visitor)
+      const asked: string[] = []
+      visitor.on('dialog', (dialog) => {
+        asked.push(dialog.type())
+        void dialog.dismiss()
+      })
+      /** Presses before the scripts have run, sends, and holds that back. */
+      const sendEarly = async (load: () => Promise<unknown>, presses = 1) => {
+        const release = await holdScripts(visitor)
+        await load()
+        const apply = visitor.getByRole('link', { name: 'Apply for this job' })
+        for (let press = 0; press < presses; press++) {
+          await apply.click()
+          await expect(visitor).toHaveURL(`${address}#apply`)
+          await expect(
+            visitor.getByRole('heading', { name: 'Apply', exact: true }),
+          ).toBeInViewport()
+        }
+        await expect(
+          visitor.getByRole('button', { name: 'Send application' }),
+        ).toBeDisabled()
+        await release()
+        await fillApplication(visitor, 'Wim Waiter', uniqueEmail('hasty'))
+        await visitor.waitForTimeout(3000)
+        const sending = await holdSending(visitor)
+        await visitor.getByRole('button', { name: 'Send application' }).click()
+        await expect(
+          visitor.getByRole('button', { name: 'Sending…' }),
+        ).toBeDisabled()
+        return sending
+      }
+      const twoBack = () => visitor.evaluate(() => history.go(-2))
+      const backTwice = async () => {
+        await visitor.goBack()
+        await expect(visitor).toHaveURL(address)
+        await visitor.evaluate(() => history.back())
+      }
+      for (const [answer, back, presses] of [
+        ['Stay', twoBack, 1],
+        ['Leave', twoBack, 2],
+        ['Leave', backTwice, 1],
+      ] as const) {
+        // Until the list is ready, the link loads a new page.
+        await expect(async () => {
+          await visitor.goto(list)
+          const loads: string[] = []
+          visitor.once('domcontentloaded', () => loads.push('new'))
+          await visitor
+            .getByRole('link', { name: /Waiter/ })
+            .last()
+            .click()
+          await expect(visitor).toHaveURL(address)
+          await expect(
+            visitor.getByRole('button', { name: 'Send application' }),
+          ).toBeEnabled()
+          expect(loads).toEqual([])
+        }).toPass()
+        const sending = await sendEarly(
+          () => visitor.reload({ waitUntil: 'commit' }),
+          presses,
+        )
+        await back()
+        await expect(question).toBeVisible()
+        await question.getByRole('button', { name: answer }).click()
+        await expect(question).toHaveCount(0)
+        if (answer === 'Leave') await expect(visitor).toHaveURL(list)
+        sending.release()
+        if (answer === 'Stay') await expect(thanks(visitor)).toBeVisible()
+        else {
+          await visitor.waitForTimeout(500)
+          await expect(visitor).toHaveURL(list)
+        }
+      }
+      expect(asked).toEqual([])
+
+      // The list is not part of the same load, so the browser asks.
+      await visitor.goto(list)
+      const sending = await sendEarly(() =>
+        visitor.goto(address, { waitUntil: 'commit' }),
+      )
+      await twoBack()
+      await expect.poll(() => asked).toEqual(['beforeunload'])
+      sending.release()
+      await expect(thanks(visitor)).toBeVisible()
     })
   })
 }

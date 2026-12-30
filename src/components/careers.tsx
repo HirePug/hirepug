@@ -1,4 +1,4 @@
-import { Link, useHydrated } from '@tanstack/react-router'
+import { Link, ScriptOnce, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ApplicationForm } from '#/components/application-form.tsx'
@@ -270,6 +270,18 @@ export function JobList({
   )
 }
 
+/** Before the router runs, a press on "Apply for this job" makes an entry in the
+ * history without the router's number, which then counts as 0. This gives it the
+ * number after that of the page. */
+const numberEarlyPress = `{
+  const index = history.state?.__TSR_index ?? 0
+  onpopstate = () => {
+    if (history.state) return
+    const key = 'early' + Date.now()
+    history.replaceState({ __TSR_index: index + 1, __TSR_key: key, key }, '')
+  }
+}`
+
 /** A job's description with the application form. */
 export function JobPage({
   page: { url, job, organization, questions, openedAt, captcha, canEmailLink },
@@ -282,6 +294,10 @@ export function JobPage({
 }) {
   const hydrated = useHydrated()
   const formTitle = useRef<HTMLHeadingElement>(null)
+  // From here on the router does it, see numberEarlyPress.
+  useEffect(() => {
+    window.onpopstate = null
+  }, [])
   // Browsers solve no challenge in the widget on a website without HTTPS.
   const cannotSend =
     captcha && source === 'embed' && hydrated && !window.isSecureContext
@@ -314,6 +330,7 @@ export function JobPage({
     )
   return (
     <div className="grid gap-8 wrap-anywhere">
+      {source === 'careers_page' && <ScriptOnce>{numberEarlyPress}</ScriptOnce>}
       <div className="grid justify-items-start gap-3">
         <CareersTitle>{job.title}</CareersTitle>
         <p className="text-[17px] text-muted-foreground">

@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { createFileRoute, useHydrated } from '@tanstack/react-router'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage, nativeSelectClass } from '#/components/form.tsx'
 import { CopyIcon } from '#/components/icons.tsx'
@@ -112,6 +112,24 @@ function CareersSettings() {
   )
 }
 
+/**
+ * The intro as typed before the page was ready. React puts the saved text back
+ * into a textarea while it takes over the page, so this is read before that. Kept
+ * outside the component until then, because React can start over halfway.
+ */
+let earlyIntro: string | undefined
+
+function readEarlyIntro() {
+  if (typeof document === 'undefined') return
+  const field = document.getElementById('intro')
+  if (
+    field instanceof HTMLTextAreaElement &&
+    field.value !== field.defaultValue
+  )
+    earlyIntro ??= field.value
+  return earlyIntro
+}
+
 function LookSection() {
   const { data } = useSuspenseQuery(careersSettingsQuery)
   const queryClient = useQueryClient()
@@ -124,6 +142,24 @@ function LookSection() {
   const [done, setDone] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
+
+  const [typedIntro] = useState(readEarlyIntro)
+  const introRef = useRef<HTMLTextAreaElement>(null)
+  const pickerRef = useRef<HTMLInputElement>(null)
+  const codeRef = useRef<HTMLInputElement>(null)
+  const policyRef = useRef<HTMLInputElement>(null)
+  // What someone changed before the page was ready, which is still in the fields.
+  useLayoutEffect(() => {
+    const picker = pickerRef.current!
+    const code = codeRef.current!.value
+    const picked = code === saved.colour && picker.value !== picker.defaultValue
+    setForm({
+      intro: typedIntro ?? introRef.current!.value,
+      colour: picked ? picker.value : code,
+      policy: policyRef.current!.value,
+    })
+    earlyIntro = undefined
+  }, [])
 
   const hex = hexOf(form.colour)
   const brand = hex ?? saved.colour
@@ -188,6 +224,8 @@ function LookSection() {
           <label className="flex flex-col gap-1.5">
             <span className="text-[15px] font-semibold">Intro text</span>
             <Textarea
+              ref={introRef}
+              id="intro"
               rows={5}
               className="field-sizing-fixed leading-normal"
               value={form.intro}
@@ -200,6 +238,7 @@ function LookSection() {
             </label>
             <div className="flex items-center gap-2.5">
               <input
+                ref={pickerRef}
                 type="color"
                 aria-label="Pick a brand colour"
                 value={brand.toLowerCase()}
@@ -207,6 +246,7 @@ function LookSection() {
                 className="h-12 w-16 flex-none cursor-pointer rounded-[14px] border border-input bg-background p-1"
               />
               <Input
+                ref={codeRef}
                 id="hex"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -224,6 +264,7 @@ function LookSection() {
           <label className="flex flex-col gap-1.5">
             <span className="text-[15px] font-semibold">Privacy policy</span>
             <Input
+              ref={policyRef}
               inputMode="url"
               autoCapitalize="none"
               value={form.policy}
@@ -350,6 +391,7 @@ function BrandingSection({
   hidden: boolean
 }) {
   const queryClient = useQueryClient()
+  const hydrated = useHydrated()
   const [hide, setHide] = useState(hidden)
 
   async function change(value: 'show' | 'hide') {
@@ -377,6 +419,7 @@ function BrandingSection({
         <Segmented
           label="Powered by HirePug"
           className="self-start"
+          disabled={!hydrated}
           value={hide ? 'hide' : 'show'}
           onChange={change}
           options={[
@@ -402,6 +445,20 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
   const [first, setFirst] = useState({ department: '', location: '' })
   const [shown, setShown] = useState(first)
   const { departments, locations } = data
+  const hydrated = useHydrated()
+  /** The menus by their label. */
+  const menus = useRef<Record<string, HTMLSelectElement | null>>({})
+  // What someone chose before the page was ready, which is still in the menus.
+  useLayoutEffect(() => {
+    const early = (label: string) => menus.current[label]?.value ?? ''
+    const department = early('Show this department first')
+    const location = early('Show this location first')
+    setFirst({ department, location })
+    setShown({
+      department: early('Preview department') || department,
+      location: early('Preview location') || location,
+    })
+  }, [])
 
   const code = embedSnippet(data.embedScript, {
     org: data.slug,
@@ -449,6 +506,9 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
     <label className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
       <span className="text-[15px] font-semibold">{label}</span>
       <select
+        ref={(menu) => {
+          menus.current[label] = menu
+        }}
         className={`w-full ${nativeSelectClass}`}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -471,6 +531,9 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
     onChange: (value: string) => void,
   ) => (
     <select
+      ref={(menu) => {
+        menus.current[label] = menu
+      }}
       aria-label={label}
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -498,6 +561,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
             label="Theme"
             size="sm"
             className="h-12"
+            disabled={!hydrated}
             value={theme}
             onChange={(value) => {
               setTheme(value)
@@ -515,6 +579,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
             label="Where a job opens"
             size="sm"
             className="h-12"
+            disabled={!hydrated}
             value={open}
             onChange={changeOpen}
             options={[

@@ -482,6 +482,20 @@ export async function holdSending(page: Page) {
   }
 }
 
+/** Lets no script load until the function that it returns is called. */
+export async function holdScripts(page: Page) {
+  const held = Promise.withResolvers<void>()
+  await page.route('**/*.js', async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  return async () => {
+    held.resolve()
+    await page.waitForLoadState()
+    await page.unroute('**/*.js')
+  }
+}
+
 /** Asks before someone leaves while their application is being sent. */
 export const leaveQuestion = (at: Page | FrameLocator) =>
   at.getByRole('alertdialog', { name: 'Your application is still being sent' })
