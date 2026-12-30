@@ -388,6 +388,51 @@ test('one of many is not 0%, and the label of the chart covers no text', async (
     ).toBe(width)
   }
 
+  // The first weeks, in a period that has two years.
+  await page.goto(
+    '/dashboard/reports?period=custom&from=2025-10-10&to=2026-01-07',
+  )
+  await page.waitForLoadState('networkidle')
+  await page.setViewportSize({ width: 375, height: 900 })
+  await chart.scrollIntoViewIfNeeded()
+  const narrow = (await chart.boundingBox())!
+  for (const [week, day] of [
+    [0, '10 Oct'],
+    [3, '31 Oct'],
+  ] as const) {
+    await page.mouse.move(narrow.x + (week / 12) * narrow.width, narrow.y + 100)
+    await expect(
+      chart.getByText(`0 applications in the week from ${day}`, {
+        exact: true,
+      }),
+    ).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+  }
+
+  // From 29 days to 13 weeks, while the pointer rests on the last day.
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(message.text())
+  })
+  // Tall enough that nothing scrolls away from the pointer.
+  await page.setViewportSize({ width: 1280, height: 1200 })
+  await page.goto('/dashboard/reports')
+  await page.waitForLoadState('networkidle')
+  const wide = (await chart.boundingBox())!
+  await page.mouse.move(wide.x + wide.width - 1, wide.y + 100)
+  await expect(label).toHaveText(/^0 /)
+  const period = page.getByLabel('Period', { exact: true })
+  await period.focus()
+  await period.selectOption('Last 90 days')
+  await expect(
+    chart.getByText(/^0 applications in the week from/),
+  ).toBeVisible()
+  await expect(period).toBeFocused()
+  expect(problems).toEqual([])
+
   const expected = [
     ['Candidates per stage', '< 1% of those who applied', /^In progress1< 1%$/],
     ['Applied or sourced', '< 1% of applications', /^Applied1< 1%$/],

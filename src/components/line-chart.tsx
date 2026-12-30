@@ -22,6 +22,8 @@ export function LineChart({
   label: string
   points: { value: number; label: string; tip: string }[]
 }) {
+  // How far along the chart, from 0 to 1: the number of points can change under
+  // a pointer that rests.
   const [hovered, setHovered] = useState<number | null>(null)
   const values = points.map((point) => point.value)
   const max = Math.max(...values, 0)
@@ -32,7 +34,8 @@ export function LineChart({
   const line = points
     .map((point, index) => `${index ? 'L' : 'M'}${x(index)} ${y(point.value)}`)
     .join(' ')
-  const shown = hovered ?? (max > 0 ? values.indexOf(max) : null)
+  const highest = max > 0 ? values.indexOf(max) : null
+  const shown = hovered === null ? highest : Math.round(hovered * last)
   // Every other one is left out on small screens, where they would touch.
   const labels = [0, 1, 2, 3, 4].map((k) => Math.round((k * last) / 4))
   const align = (left: number) =>
@@ -44,10 +47,8 @@ export function LineChart({
       className="relative mt-7 mr-2 mb-9 ml-9 h-[250px]"
       onPointerMove={(event) => {
         const box = event.currentTarget.getBoundingClientRect()
-        const index = Math.round(
-          ((event.clientX - box.left) / box.width) * last,
-        )
-        setHovered(Math.min(Math.max(index, 0), last))
+        const along = (event.clientX - box.left) / box.width
+        setHovered(Math.min(Math.max(along, 0), 1))
       }}
       onPointerLeave={() => setHovered(null)}
     >

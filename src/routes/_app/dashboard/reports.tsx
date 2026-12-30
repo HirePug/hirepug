@@ -218,10 +218,12 @@ function OverTime({ report }: { report: Report }) {
   const withYear = range.from.slice(0, 4) !== range.to.slice(0, 4)
   const short = (day: string) =>
     step === 'month' ? formatMonth(new Date(day)) : shortDay(day, withYear)
+  // Without the year of a week, which the description has: with it, the text is
+  // wider than a phone.
   const tip = (value: number, day: string) =>
     `${formatCount(value)} ${value === 1 ? 'application' : 'applications'} ${
       { day: 'on', week: 'in the week from', month: 'in' }[step]
-    } ${short(day)}`
+    } ${step === 'week' ? shortDay(day) : short(day)}`
   const points = rows.map((row) => ({
     value: row.applications,
     label: short(row.day),
