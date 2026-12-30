@@ -4,6 +4,7 @@ import {
   createBoard,
   drag,
   expect,
+  holdReload,
   holdSending,
   queryDatabase,
   setStatus,
@@ -362,6 +363,88 @@ test('a change that is not saved goes back, and says so', async ({ page }) => {
   await saved(page)
   await page.reload()
   await expect(tags).toHaveText(['Dutch', 'Greek'])
+})
+
+test('the list opens where it has room, and keeps that side', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Room')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const tags = Array.from({ length: 9 }, (_, index) => `Tag ${index + 1}`)
+  await giveTags(board, 'Nobody', ...tags)
+  // Little room below the button, and more above.
+  await page.reload()
+  const { y, height } = (await button(page, 'Ann One').boundingBox())!
+  await page.setViewportSize({
+    width: 1280,
+    height: Math.round(y + height + 200),
+  })
+  await saved(page)
+  /** With all its height in the window. The place follows the size a moment
+   * later. */
+  const expectAbove = (atLeast = 0) =>
+    expect(async () => {
+      const list = (await picker(page, 'Ann One').boundingBox())!
+      const at = (await button(page, 'Ann One').boundingBox())!
+      expect(list.y).toBeGreaterThanOrEqual(0)
+      expect(list.y + list.height).toBeLessThanOrEqual(at.y)
+      expect(list.height).toBeGreaterThan(atLeast)
+    }).toPass({ timeout: 5000 })
+
+  // The answer comes when the list is open already.
+  const release = await holdReload(page)
+  await openTags(page, 'Ann One')
+  await expect(picker(page, 'Ann One')).toContainText('Loading…')
+  await expectAbove()
+  release()
+  await expect(options(page)).toHaveCount(9)
+  await expectAbove(300)
+
+  await field(page).fill('Tag 9')
+  await expect(options(page)).toHaveCount(1)
+  await expectAbove()
+  await field(page).fill('')
+  await expect(options(page)).toHaveCount(9)
+  await expectAbove(300)
+})
+
+test('a message does not cover the open list', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Messages')
+  const board = await createBoard(page, 'Cook', {
+    // Ann is at the top of a page that is longer than the window.
+    Applied: [...'BCDEFGHIJKLMNOPQRST', 'Ann One'],
+  })
+  const tags = Array.from({ length: 9 }, (_, index) => `Tag ${index + 1}`)
+  await giveTags(board, 'Nobody', ...tags)
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto(`${board}?view=table`)
+  await page.getByLabel('Select Ann One').check()
+  await page.getByRole('button', { name: 'Add tag…' }).click()
+  await option(page, 'Tag 1').click()
+  const message = page.locator('[data-sonner-toast]')
+  await expect(message).toContainText('1 candidate tagged Tag 1')
+  // It stays while the pointer is on it.
+  await message.hover()
+  // Just enough room for the list below the button, down to the message.
+  const { y: from, height } = (await button(page, 'Ann One').boundingBox())!
+  await page.setViewportSize({
+    width: 375,
+    height: Math.round(from + height + 400),
+  })
+  await button(page, 'Ann One').press('Enter')
+  await expect(field(page)).toBeFocused()
+  await expect(options(page)).toHaveCount(9)
+  const over = (await message.boundingBox())!
+  const [x, y] = [over.x + over.width / 2, over.y + 5]
+  const list = (await page.getByRole('listbox').boundingBox())!
+  expect(list.y).toBeLessThan(y)
+  expect(list.y + list.height).toBeGreaterThan(y)
+  // A press there chooses a tag.
+  await page.mouse.click(x, y)
+  await expect(field(page)).toBeFocused()
+  await expect(
+    page.getByRole('listbox').getByRole('option', { selected: true }),
+  ).toHaveCount(2)
 })
 
 test('says when the tags cannot be loaded, and tries again', async ({

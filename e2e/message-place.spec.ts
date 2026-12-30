@@ -192,7 +192,8 @@ for (const size of [phone, wide]) {
         const before = await places()
         await say()
         expect(await places()).toEqual(before)
-        await expectAbove(message(page), saveBar(page))
+        // "Changes saved" of the time before can be behind it.
+        await expectAbove(message(page).first(), saveBar(page))
         if (discard) await expectFree(button(page, 'Discard'))
         if (discard) {
           await button(page, 'Save changes').click()
@@ -206,7 +207,6 @@ for (const size of [phone, wide]) {
           // What is before the bar scrolls on, and the bar stays.
           await toEnd(page)
           expect((await boxOf(saveBar(page))).top).toBeCloseTo(before[1].top, 0)
-          // Behind "Changes saved", when that is there.
           const front = message(page).first()
           await expectAbove(front, saveBar(page))
           await expectAbove(last, front)

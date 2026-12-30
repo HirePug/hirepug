@@ -86,6 +86,17 @@ export function PersonTags({
   )
 }
 
+/** Where the highest list has room, or else the most of it. Chosen once: the
+ * list is held to the room that it gets, so it would stay squeezed below when it
+ * grows, after loading or an emptied search. */
+function sideOf(button: HTMLElement) {
+  const { top, bottom } = button.getBoundingClientRect()
+  const below = window.innerHeight - bottom
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+  // With the space around the list.
+  return below >= 24 * rem + 12 || below >= top ? 'bottom' : 'top'
+}
+
 /** A button that opens the list of tags, with a search. */
 export function TagPopover({
   label,
@@ -101,13 +112,20 @@ export function TagPopover({
 } & Pick<Parameters<typeof TagSearch>[0], 'has' | 'onChoose'>) {
   const trigger = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLDivElement>(null)
+  const [side, setSide] = useState<'top' | 'bottom'>('bottom')
   useClickBeside({
     open,
     isInside: (target) => box.current?.contains(target) ?? false,
     onClose: () => onOpenChange(false),
   })
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next && trigger.current) setSide(sideOf(trigger.current))
+        onOpenChange(next)
+      }}
+    >
       <Popover.Trigger ref={trigger} asChild>
         {button}
       </Popover.Trigger>
@@ -115,10 +133,11 @@ export function TagPopover({
         <Popover.Content
           ref={box}
           aria-label={label}
+          side={side}
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 flex max-h-[min(24rem,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1rem))] flex-col rounded-[14px] border border-input bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+          className="z-1000000000 flex max-h-[min(24rem,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1rem))] flex-col rounded-[14px] border border-input bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
           // React also tells the card that the button is on, which would think
           // that it is dragged when text in the search is.
           onDragStart={(event) => event.stopPropagation()}
