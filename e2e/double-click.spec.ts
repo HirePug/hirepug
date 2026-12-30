@@ -1,9 +1,11 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  addCandidate,
   createBoard,
   createDraft,
   expect,
   queryDatabase,
+  reasonField,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -281,6 +283,27 @@ test('Enter leaves a form open that a slow double click opened', async ({
   await expect(name).toBeFocused()
   await page.waitForTimeout(700)
   await page.mouse.click(beside.x, beside.y)
+  await expect(dialog).toHaveCount(0)
+})
+
+test('a click beside a list that typing opened leaves the form open', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'List Closers')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await button(page, 'Reject…').click()
+  const dialog = page.getByRole('dialog')
+  const reason = reasonField(page)
+  const options = page.getByRole('option')
+  await expect(reason).toBeFocused()
+  await page.keyboard.type('sal')
+  await expect(options).toHaveText(['Salary expectations'])
+  // The first press since the click that opened the form.
+  await page.mouse.click(5, 300)
+  await expect(options).toHaveCount(0)
+  await expectOpen(page, dialog, reason)
+  await page.mouse.click(5, 300)
   await expect(dialog).toHaveCount(0)
 })
 

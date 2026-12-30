@@ -1,5 +1,8 @@
 import { useLayoutEffect } from 'react'
 
+/** The last press that only closed something, see `useClickBeside`. */
+let closing: Event | undefined
+
 /**
  * While something is open, the first click or tap beside it only closes it.
  * Nothing else notices that click, and the focus stays where it is.
@@ -23,6 +26,7 @@ export function useClickBeside({
       (event) => {
         if (event.target instanceof Element && isInside(event.target)) return
         event.stopPropagation()
+        closing = event
         takeRestOfClick()
         onClose()
       },
@@ -120,7 +124,9 @@ export function takeSecondClick(uncounted = true) {
       if (!waits) return
       if (event.detail === 1 && !(uncounted && isAgain(event))) {
         guard.abort()
-        if (held) event.target?.dispatchEvent(new PointerEvent(held.type, held))
+        // A list in the dialog can have taken it.
+        if (held && held !== closing)
+          event.target?.dispatchEvent(new PointerEvent(held.type, held))
         return
       }
       waits = false
