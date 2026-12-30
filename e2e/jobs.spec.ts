@@ -857,10 +857,16 @@ test('nothing moves for "Save your changes first."', async ({ page }) => {
 
   const title = page.getByLabel('Job title')
   const sentence = page.getByText('Save your changes first.')
+  /** On the page, wherever that is scrolled to. */
+  const top = (place: Locator) =>
+    place.evaluate(
+      (element) => element.getBoundingClientRect().top + window.scrollY,
+    )
   const places = async () => [
-    await title.boundingBox(),
-    await tab(page, 'Details').boundingBox(),
-    await page.evaluate(() => document.documentElement.scrollHeight),
+    await top(title),
+    await top(tab(page, 'Details')),
+    // The last field: the bar below it has another sentence, of another length.
+    await top(page.getByLabel('Time zone')),
   ]
   for (const path of paths) {
     for (const width of [375, 768, 1280]) {
@@ -902,17 +908,18 @@ async function expectWholeRing(control: Locator) {
       parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
     const at = element.getBoundingClientRect()
     const edge = box.getBoundingClientRect()
-    if (at.left - ring < edge.left) box.scrollLeft = 0
-    if (at.right + ring > edge.right) box.scrollLeft = box.scrollWidth
+    if (at.left - ring < edge.left) box.scrollLeft -= 8
+    if (at.right + ring > edge.right) box.scrollLeft += 8
     const { left, right, top, bottom } = element.getBoundingClientRect()
-    return [
-      left - ring < edge.left && 'left',
-      right + ring > edge.right && 'right',
-      top - ring < edge.top && 'top',
-      bottom + ring > edge.bottom && 'bottom',
-    ].filter(Boolean)
+    return Math.max(
+      edge.left - (left - ring),
+      right + ring - edge.right,
+      edge.top - (top - ring),
+      bottom + ring - edge.bottom,
+    )
   })
-  expect(cut).toEqual([])
+  // A row scrolls by whole pixels.
+  expect(cut).toBeLessThan(1)
 }
 
 test('the focus ring of a tab, and of what is in the table, is whole', async ({

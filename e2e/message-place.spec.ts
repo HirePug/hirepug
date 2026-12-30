@@ -696,9 +696,14 @@ test('a change with the keyboard keeps its focus above a message', async ({
     await it.evaluate((element) => element.focus({ preventScroll: true }))
     return it
   }
-  const choose = async (name: RegExp) => {
+  // Someone can be there already.
+  const otherStage = page
+    .getByRole('menuitem')
+    .filter({ hasNot: page.getByLabel('Current') })
+    .first()
+  const choose = async () => {
     await page.keyboard.press('Enter')
-    await page.getByRole('menuitem', { name }).focus()
+    await otherStage.focus()
     await page.keyboard.press('Enter')
   }
   const expectClear = () =>
@@ -730,7 +735,7 @@ test('a change with the keyboard keeps its focus above a message', async ({
       await test.step(`${path} at ${size.width}px`, async () => {
         for (const below of [-4, 20]) {
           await open(path, below)
-          await choose(/Screening/)
+          await choose()
           await expect(undo).toBeEnabled()
           await expectClear()
           await undo.evaluate((element) => {
@@ -742,7 +747,7 @@ test('a change with the keyboard keeps its focus above a message', async ({
 
           await open(path, below)
           refuse = true
-          await choose(/Screening/)
+          await choose()
           await expect(message(page)).toHaveCount(2)
           await expectClear()
 
@@ -763,7 +768,7 @@ test('a change with the keyboard keeps its focus above a message', async ({
           }
           // Nor with the mouse.
           await it.click({ position: { x: 10, y: 5 } })
-          await page.getByRole('menuitem', { name: /Screening/ }).click()
+          await otherStage.click()
           await expect(undo).toBeEnabled()
           expect(await scrollY(page)).toBe(before)
         }
