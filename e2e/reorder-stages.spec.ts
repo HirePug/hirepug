@@ -569,7 +569,7 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
   test('with two notes, Tab leaves the focus above the upper one', async ({
     page,
   }) => {
-    const company = 'Two Notes'
+    const company = 'Calm Pair'
     await openReasons(page, company)
     await button(page, 'Rename Row 8').click()
     await queryDatabase(
