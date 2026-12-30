@@ -41,20 +41,35 @@ function fold(line: string): string {
   return result
 }
 
-export function renderCalendar(event: CalendarEvent): string {
-  const { method, uid, sequence, startsAt, attendee } = event
-  const endsAt = new Date(startsAt.getTime() + event.durationMinutes * 60_000)
-  return [
+/** The lines between BEGIN and END. */
+const calendarFile = (lines: string[]) =>
+  [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//HirePug//HirePug//EN',
+    ...lines,
+    'END:VCALENDAR',
+  ]
+    .map((line) => `${fold(line)}\r\n`)
+    .join('')
+
+// The same in invitations and feeds, so that calendars know it is one event.
+const uidLine = (uid: string) => `UID:${uid}@hirepug`
+
+const timeLines = (startsAt: Date, durationMinutes: number) => [
+  `DTSTART:${utc(startsAt)}`,
+  `DTEND:${utc(new Date(startsAt.getTime() + durationMinutes * 60_000))}`,
+]
+
+export function renderCalendar(event: CalendarEvent): string {
+  const { method, attendee } = event
+  return calendarFile([
     `METHOD:${method}`,
     'BEGIN:VEVENT',
-    `UID:${uid}@hirepug`,
-    `SEQUENCE:${sequence}`,
+    uidLine(event.uid),
+    `SEQUENCE:${event.sequence}`,
     `DTSTAMP:${utc(new Date())}`,
-    `DTSTART:${utc(startsAt)}`,
-    `DTEND:${utc(endsAt)}`,
+    ...timeLines(event.startsAt, event.durationMinutes),
     `STATUS:${method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`,
     `SUMMARY:${escapeText(event.summary)}`,
     `DESCRIPTION:${escapeText(event.description)}`,
@@ -64,8 +79,34 @@ export function renderCalendar(event: CalendarEvent): string {
     `ORGANIZER;CN=${quote(event.organizerName)}:mailto:${senderAddress()}`,
     `ATTENDEE;CN=${quote(attendee.name)};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=FALSE:mailto:${attendee.email}`,
     'END:VEVENT',
-    'END:VCALENDAR',
-  ]
-    .map((line) => `${fold(line)}\r\n`)
-    .join('')
+  ])
 }
+
+export type FeedEvent = Pick<
+  CalendarEvent,
+  'uid' | 'startsAt' | 'durationMinutes' | 'summary' | 'description'
+> & {
+  changedAt: Date
+  /** Empty: none. */
+  location: string
+}
+
+/** A character that is not allowed in a calendar file would make calendars
+ * refuse all of the feed, and candidates type their names themselves. */
+const feedText = (text: string) => escapeText(text.replace(/\p{Cc}/gu, ' '))
+
+/** A calendar that people subscribe to with a link. */
+export const renderFeed = (events: FeedEvent[]) =>
+  calendarFile([
+    'X-WR-CALNAME:HirePug interviews',
+    ...events.flatMap((event) => [
+      'BEGIN:VEVENT',
+      uidLine(event.uid),
+      `DTSTAMP:${utc(event.changedAt)}`,
+      ...timeLines(event.startsAt, event.durationMinutes),
+      `SUMMARY:${feedText(event.summary)}`,
+      `DESCRIPTION:${feedText(event.description)}`,
+      ...(event.location ? [`LOCATION:${feedText(event.location)}`] : []),
+      'END:VEVENT',
+    ]),
+  ])

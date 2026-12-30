@@ -4,7 +4,7 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { PlaceIcon, VideoIcon, WarningIcon } from '#/components/icons.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
-import { PageTitle, isLink } from '#/components/page.tsx'
+import { PageTitle } from '#/components/page.tsx'
 import { RecentlyViewed } from '#/components/recently-viewed.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { CopyButton } from '#/components/actions.tsx'
@@ -13,6 +13,7 @@ import { upcomingInterviewsQuery } from '#/lib/functions/applications.ts'
 import type { listUpcomingInterviews } from '#/lib/functions/applications.ts'
 import { jobsOverviewQuery, onboardingQuery } from '#/lib/functions/home.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
+import { isLink } from '#/lib/interviews.ts'
 import {
   dayIn,
   describeDay,

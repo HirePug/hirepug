@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { NextIcon, VideoIcon } from '#/components/icons.tsx'
-import { isLink } from '#/components/page.tsx'
 import { ignoreDoubleClick, stageMenuId } from '#/components/stage-change.tsx'
 import type {
   BoardCard,
@@ -28,6 +27,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
+import { isLink } from '#/lib/interviews.ts'
 import { appliedAgo, stageHint } from '#/lib/pipeline.ts'
 import { dayIn, describeDay } from '#/lib/schedule.ts'
 

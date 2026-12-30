@@ -90,6 +90,12 @@ A container's own disk is wiped on every deploy, so uploaded files need one of t
 - **S3-compatible storage** (recommended): `STORAGE_DRIVER=s3` and the `S3_*` settings, see [configuration](configuration.md#file-storage).
 - **A Railway volume** mounted at `/data/uploads`. Railway mounts volumes as root, so also set `RAILWAY_RUN_UID=0`.
 
+## Calendar links
+
+On "My profile", everyone can make a link that shows their interviews in their own calendar. Google Calendar and Outlook on the web fetch it from their own servers, so for them `APP_URL` must be reachable from the internet.
+
+The link contains a secret: whoever has it can see those interviews. A reverse proxy that logs addresses logs it too.
+
 ## Health check
 
 `GET /api/health` returns 200 when the app can reach the database and 503 when it cannot:

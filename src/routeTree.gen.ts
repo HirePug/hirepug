@@ -41,6 +41,7 @@ import { Route as AuthInviteInvitationIdRouteImport } from './routes/_auth/invit
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
 import { Route as ApiAvatarCandidateIdRouteImport } from './routes/api/avatar.$candidateId'
 import { Route as ApiBillingFakeCheckoutRouteImport } from './routes/api/billing/fake-checkout'
+import { Route as ApiCalendarFileRouteImport } from './routes/api/calendar/$file'
 import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
 import { Route as ApiLogoOrgIdRouteImport } from './routes/api/logo.$orgId'
@@ -228,6 +229,11 @@ const ApiBillingFakeCheckoutRoute = ApiBillingFakeCheckoutRouteImport.update({
   path: '/api/billing/fake-checkout',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCalendarFileRoute = ApiCalendarFileRouteImport.update({
+  id: '/api/calendar/$file',
+  path: '/api/calendar/$file',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiExportKindRoute = ApiExportKindRouteImport.update({
   id: '/api/export/$kind',
   path: '/api/export/$kind',
@@ -402,6 +408,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
   '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
+  '/api/calendar/$file': typeof ApiCalendarFileRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
@@ -458,6 +465,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
   '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
+  '/api/calendar/$file': typeof ApiCalendarFileRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
@@ -518,6 +526,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
   '/api/billing/fake-checkout': typeof ApiBillingFakeCheckoutRoute
+  '/api/calendar/$file': typeof ApiCalendarFileRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
@@ -578,6 +587,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/avatar/$candidateId'
     | '/api/billing/fake-checkout'
+    | '/api/calendar/$file'
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
@@ -634,6 +644,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/avatar/$candidateId'
     | '/api/billing/fake-checkout'
+    | '/api/calendar/$file'
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
@@ -693,6 +704,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/avatar/$candidateId'
     | '/api/billing/fake-checkout'
+    | '/api/calendar/$file'
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
@@ -733,6 +745,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAvatarCandidateIdRoute: typeof ApiAvatarCandidateIdRoute
   ApiBillingFakeCheckoutRoute: typeof ApiBillingFakeCheckoutRoute
+  ApiCalendarFileRoute: typeof ApiCalendarFileRoute
   ApiExportKindRoute: typeof ApiExportKindRoute
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
   ApiLogoOrgIdRoute: typeof ApiLogoOrgIdRoute
@@ -969,6 +982,13 @@ declare module '@tanstack/react-router' {
       path: '/api/billing/fake-checkout'
       fullPath: '/api/billing/fake-checkout'
       preLoaderRoute: typeof ApiBillingFakeCheckoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/calendar/$file': {
+      id: '/api/calendar/$file'
+      path: '/api/calendar/$file'
+      fullPath: '/api/calendar/$file'
+      preLoaderRoute: typeof ApiCalendarFileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/export/$kind': {
@@ -1294,6 +1314,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAvatarCandidateIdRoute: ApiAvatarCandidateIdRoute,
   ApiBillingFakeCheckoutRoute: ApiBillingFakeCheckoutRoute,
+  ApiCalendarFileRoute: ApiCalendarFileRoute,
   ApiExportKindRoute: ApiExportKindRoute,
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,
   ApiLogoOrgIdRoute: ApiLogoOrgIdRoute,
