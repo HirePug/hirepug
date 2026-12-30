@@ -33,9 +33,9 @@ function holdBar(bar: HTMLElement, room: number) {
   bar.style.top = `${top + window.scrollY - end}px`
 }
 
-/** Lets a dialog that would reach behind a message end at `end` instead. Its top
- * and what is in it stay where they are. */
-function fitDialog(dialog: HTMLElement, end: number) {
+/** Lets a dialog that would reach behind a message, which starts at `start`, end
+ * above it. Its top and what is in it stay where they are. */
+function fitDialog(dialog: HTMLElement, start: number) {
   const { style } = dialog
   const scrolled = [dialog, ...dialog.querySelectorAll('*')]
     .filter(({ scrollTop }) => scrollTop > 0)
@@ -47,10 +47,10 @@ function fitDialog(dialog: HTMLElement, end: number) {
   // Not the height of the box, which is smaller while the dialog zooms in.
   const height = dialog.offsetHeight
   const top = box.top + (box.height - height) / 2
-  if (top + height > end) {
+  if (top + height > start) {
     style.top = `${top}px`
     style.translate = '-50% 0'
-    style.maxHeight = `${end - top}px`
+    style.maxHeight = `${start - gap - top}px`
     style.overflowY = 'auto'
   }
   for (const { box: part, scrollTop } of scrolled) part.scrollTop = scrollTop
@@ -84,12 +84,12 @@ function place(messages: HTMLElement) {
   }
   // The last one keeps its place while it fades out.
   if (front) root.style.setProperty('--message-bottom', `${bottom}px`)
-  const taken = bottom + height + gap
-  root.style.setProperty('--message-top', `${taken}px`)
+  root.style.setProperty('--message-top', `${bottom + height + gap}px`)
 
-  const end = shown.length > 0 ? window.innerHeight - taken : Infinity
+  const start =
+    shown.length > 0 ? window.innerHeight - bottom - height : Infinity
   for (const dialog of document.querySelectorAll<HTMLElement>(dialogSelector))
-    fitDialog(dialog, end)
+    fitDialog(dialog, start)
 }
 
 /** The messages that float over the page. At the bottom, because the page
