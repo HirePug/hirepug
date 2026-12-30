@@ -314,6 +314,9 @@ test('job views show ten jobs, and all of them when asked', async ({
          'full_time', 'USD', 'year'
        from organization, generate_series(1, 12) n where name = $1
        returning id, organization_id, substr(title, 5)::int as n
+     ), staged as (
+       insert into stage (organization_id, job_id, name, position, kind)
+       select organization_id, id, 'Applied', 0, 'applied' from added
      )
      insert into job_view_daily (organization_id, job_id, day, count)
      select organization_id, id, (now() at time zone 'UTC')::date - ago,
