@@ -637,6 +637,24 @@ test('the button of Sign in waits while the next page loads', async ({
   await expectGoesOn(page, '/dashboard')
 })
 
+test('Stop on the way Back after signing out does not say signed in', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Back Homeward')
+  await page.goto('/dashboard')
+  await signOut(page)
+  await page.getByLabel('Password').fill(password)
+  await page.route('**/dashboard', () => {}) // Never answers.
+  const asked = page.waitForRequest('**/dashboard')
+  await page.evaluate(() => window.setTimeout(() => history.back()))
+  await asked
+  await stop(page)
+  await setTimeout(400) // Time for the message to show.
+  await expect(goOn(page)).toHaveCount(0)
+  await expect(page.getByLabel('Password')).toHaveValue(password)
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+})
+
 test('after Stop, the links on Sign in lead to Home', async ({ page }) => {
   const email = await signUpWithCompany(page, 'Owner', 'Back Linked')
   await signOut(page)

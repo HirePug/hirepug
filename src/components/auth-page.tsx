@@ -202,11 +202,13 @@ export function useGoOn(next: string, onStop: () => void) {
   const [stopped, setStopped] = useState(false)
   const password = useRef<HTMLInputElement>(null)
   const line = useRef<HTMLParagraphElement>(null)
+  const signedIn = useRef(false)
   const loading = useRef(false)
   useEffect(() => {
     if (stopped) line.current?.scrollIntoView({ block: 'nearest' })
   }, [stopped])
   useOnBack(() => {
+    signedIn.current = false
     loading.current = false
     setLeaving(false)
     setStopped(false)
@@ -222,6 +224,8 @@ export function useGoOn(next: string, onStop: () => void) {
     if (!('navigation' in window)) return
     // Not for a link that opens in a new tab.
     const onNavigate = ({ destination }: NavigateEvent) => {
+      // After signing out, Back can lead to the same page.
+      if (!signedIn.current) return
       if (destination.url !== new URL(next, location.href).href) return
       loading.current = true
       leave()
@@ -247,6 +251,7 @@ export function useGoOn(next: string, onStop: () => void) {
   })
 
   function goOn() {
+    signedIn.current = true
     // That nobody was signed in. The links to the other pages ask again.
     queryClient.removeQueries({ queryKey: viewerQuery.queryKey })
     leave()
