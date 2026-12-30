@@ -226,6 +226,26 @@ test.describe('failing at sign-up', () => {
     await expect(page.getByRole('checkbox')).toBeFocused()
   })
 
+  test('a link in the inbox is not an error, and fits on a phone', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    const message = page.getByRole('alert').filter({ hasText: /./ })
+    const color = () => message.evaluate((line) => getComputedStyle(line).color)
+    for (const path of ['/sign-in', '/sign-up']) {
+      await page.goto(`${path}?error=access_denied`)
+      const red = await color()
+      await page.goto(`${path}?error=email_not_verified`)
+      await expect(message).toHaveText(
+        'We sent a link to your email address. Open it to go on.',
+      )
+      expect(await color()).not.toBe(red)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(375)
+    }
+  })
+
   test('says what went wrong, never in words from the address', async ({
     page,
   }) => {
@@ -241,7 +261,7 @@ test.describe('failing at sign-up', () => {
       ['INVITE_ONLY', notInvited],
       [
         'email_not_verified',
-        'We sent a link to your email address. Open it to finish signing in.',
+        'We sent a link to your email address. Open it to go on.',
       ],
       [
         'email_not_found',

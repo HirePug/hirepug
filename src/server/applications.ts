@@ -9,6 +9,7 @@ import {
   findConfirmation,
 } from '#/server/db/emails.ts'
 import { listApplicationRecipients } from '#/server/db/job-access.ts'
+import { addNotifications } from '#/server/db/notifications.ts'
 import { allowVisitorEmail } from '#/server/db/rate-limit.ts'
 import type { job, organization } from '#/server/db/schema.ts'
 import { getEmailDriver } from '#/server/drivers/email/index.ts'
@@ -84,7 +85,7 @@ export async function receiveApplication(
     await notify(org, appliedTo, { ...input, id })
   } catch (error) {
     // The application is saved. Failing now would make the candidate retry.
-    logError('[email] could not queue application emails:', error)
+    logError('[application] could not tell the team:', error)
   }
 }
 
@@ -118,9 +119,20 @@ async function notify(
         },
       )
     }
-    await emailTeam(tx, org.id, application.id, recipients, {
-      subject: `New application for ${title}`,
-      body: `${application.fullName} applied for ${title}.`,
+    await emailTeam(
+      tx,
+      org.id,
+      application.id,
+      recipients.filter(({ emails }) => emails === 'immediate'),
+      {
+        subject: `New application for ${title}`,
+        body: `${application.fullName} applied for ${title}.`,
+      },
+    )
+    await addNotifications(tx, recipients, {
+      organizationId: org.id,
+      applicationId: application.id,
+      type: 'application',
     })
   })
 }

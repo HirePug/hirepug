@@ -399,6 +399,18 @@ test.describe('with INBOUND_DOMAIN', () => {
     expect(outside).toEqual([])
     expect(await notifications()).toHaveLength(1)
 
+    await queryDatabase(
+      'careers',
+      'update notification set read_at = null where application_id = $1',
+      [id],
+    )
+    await page.goto('/dashboard/feed')
+    await expect(page).toHaveTitle('(1) Notifications · HirePug')
+    await page.getByRole('link', { name: 'New answer from Ann One' }).click()
+    await expect(emailsTab(page)).toHaveAttribute('aria-selected', 'true')
+    await expect(received).toBeInViewport()
+    await expect(page).toHaveTitle('Ann One, Miller · HirePug')
+
     // The link in the notification, for someone who has to sign in first.
     const link = await emailedLink('careers', owner, 'New answer')
     for (const width of [1280, 375]) {

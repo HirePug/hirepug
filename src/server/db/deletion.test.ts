@@ -41,6 +41,7 @@ import {
   invitation,
   jobViewDaily,
   member,
+  notification,
   organization,
   replacedSubscription,
   subscription,
@@ -184,6 +185,14 @@ async function receiveNew(from: string, text: string) {
   return key
 }
 
+/** Of which applications someone has notifications, once for each. */
+const notified = async () =>
+  (
+    await getDb()
+      .selectDistinct({ id: notification.applicationId })
+      .from(notification)
+  ).map(({ id }) => id)
+
 /** Every row of every table that contains a text, as "table: row". */
 async function rowsWith(text: string) {
   const { rows: tables } = await getDb().execute<{ name: string }>(sql`
@@ -253,6 +262,7 @@ describe('deleteCandidate', () => {
     // The email, its two attachments and the file.
     expect(await rowsWith('kiwi')).toHaveLength(4)
     const plumBefore = await rowsWith('plum')
+    expect((await notified()).sort()).toEqual([grace.id, linus.id].sort())
     // The lead hears of it: the record, and the email in the queue.
     expect((await rowsWith('New answer about Grace')).length).toBeGreaterThan(1)
     // A daily email that was sent, and names both.
@@ -303,6 +313,7 @@ describe('deleteCandidate', () => {
     expect(await rowsWith(replyToken!)).toEqual([])
     expect(await rowsWith('kiwi')).toEqual([])
     expect(await rowsWith('plum')).toEqual(plumBefore)
+    expect(await notified()).toEqual([linus.id])
     expect(await rowsWith('New answer about Grace')).toEqual([])
     expect(await rowsWith('linus')).toEqual(linusBefore)
     const storage = getStorageDriver()
@@ -434,6 +445,7 @@ describe('the time limit', () => {
     // Without a limit, nothing happens.
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Again', 'Both', 'Old', 'Recent'])
+    expect(await notified()).toHaveLength(2)
 
     await deletion.setRetention(orgA, ada, 30)
     expect(await deletion.countExpiring(orgA, 30, 0)).toBe(1)
@@ -443,6 +455,7 @@ describe('the time limit', () => {
     expect(await names()).toEqual(['Again', 'Both', 'Recent'])
     expect(await rowsWith('From Old')).toEqual([])
     expect(await rowsWith('From Recent')).toHaveLength(4)
+    expect(await notified()).toHaveLength(1)
     await expect
       .poll(() => getStorageDriver().get(keys[0]!), { timeout: 10_000 })
       .toBeNull()
@@ -569,6 +582,7 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
   expect(await rowsWith(later!.id)).toHaveLength(3)
 
   expect(await getDb().$count(organization)).toBe(2)
+  expect(await notified()).toEqual([id])
   await deletion.deleteOrganization(orgA, ' acme ')
 
   expect(await rowsWith(later!.id)).toEqual([])
@@ -583,6 +597,7 @@ it('deleteOrganization needs the name, and leaves other organizations alone', as
   expect(invitations).toEqual([{ subject: `Join ${orgB}` }])
   expect(await getDb().$count(organization)).toBe(1)
   expect(await getDb().$count(jobViewDaily)).toBe(0)
+  expect(await notified()).toEqual([])
   await expect
     .poll(() => getStorageDriver().get(key), { timeout: 10_000 })
     .toBeNull()

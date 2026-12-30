@@ -17,6 +17,7 @@ import { isToReview } from '#/server/db/applications.ts'
 import { applicationUrl, emailTeam } from '#/server/db/emails.ts'
 import { listAnswerRecipients } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { addNotifications } from '#/server/db/notifications.ts'
 import {
   application,
   candidate,
@@ -248,6 +249,12 @@ async function notifyTeam(
     subject: `New answer ${isCandidate ? 'from' : 'about'} ${about.name}: ${about.jobTitle}`,
     body: 'There is a new answer to read in HirePug. Write back there too: an answer to this email does not reach the candidate.',
     url: `${applicationUrl(applicationId)}?tab=emails#timeline`,
+  })
+  await addNotifications(tx, people, {
+    organizationId: about.orgId,
+    applicationId,
+    type: 'answer',
+    emailMessageId: answer.id,
   })
 }
 

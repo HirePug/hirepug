@@ -6,6 +6,7 @@ import {
   createFileRoute,
   stripSearchParams,
 } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { z } from 'zod'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
@@ -214,7 +215,9 @@ function JobList() {
           {!jobs ? (
             <Skeleton />
           ) : jobs.length > 0 ? (
-            <JobTable jobs={jobs} sort={sort} onSort={setSort} />
+            <div className="@container">
+              <JobTable jobs={jobs} sort={sort} onSort={setSort} />
+            </div>
           ) : (
             <div className="flex flex-col items-start gap-2 border-t-[1.5px] border-foreground py-12">
               <h2 className="text-[22px] font-bold">
@@ -263,14 +266,24 @@ function JobTable({
     if (!a.people || !b.people) return Number(!a.people) - Number(!b.people)
     return (a.people[sort.by] - b.people[sort.by]) * sort.dir || inProgress
   })
-  const widths = ['w-[29%]', 'w-[20%]', 'w-[20%]', 'w-[9%]', 'w-[11%]']
+  // A phone scrolls the whole table sideways. Everywhere else it fits: where the
+  // container is too narrow, first the dots go, then "Everyone".
+  const everyone = 'sm:@max-[34rem]:hidden'
+  const widths = [
+    // Then all the room that the others leave.
+    'w-[29%] sm:@max-[34rem]:w-full',
+    'w-[20%]',
+    'w-[20%]',
+    'w-[9%]',
+    cn('w-[11%]', everyone),
+  ]
   const cells = [
     { key: 'applied', label: 'applied', color: 'var(--primary)' },
     { key: 'inProgress', label: 'in progress', color: '#5694D6' },
     { key: 'offer', label: 'with an offer', color: 'var(--foreground)' },
   ] as const
   return (
-    <Table className="min-w-[980px]">
+    <Table className="max-sm:min-w-[980px]">
       <TableHeader>
         <TableRow>
           {keysOf(columns).map((key, index) => {
@@ -343,7 +356,7 @@ function JobTable({
                 )}
               </TableCell>
             ))}
-            <TableCell className="py-2.5 text-muted-foreground">
+            <TableCell className={cn('py-2.5 text-muted-foreground', everyone)}>
               {job.people ? job.people.applicants : <NotShown />}
             </TableCell>
             <TableCell className="py-2.5 pr-0 text-right">
@@ -398,7 +411,7 @@ function Dots({
       >
         {count}
       </span>
-      <span className="flex flex-col gap-0.5">
+      <span className="flex flex-col gap-0.5 sm:@max-4xl:hidden">
         {rows.map((width, index) => (
           <span
             key={index}
