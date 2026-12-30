@@ -40,7 +40,11 @@ async function refusal({ headers, method }: Request, pathname: string) {
 async function handle({ request }: { request: Request }) {
   // Better Auth would redirect to an error page instead.
   const { pathname } = new URL(request.url)
-  if (pathname === '/api/auth/callback/google' && !getEnv().GOOGLE_CLIENT_ID) {
+  const env = getEnv()
+  if (
+    (pathname === '/api/auth/callback/google' && !env.GOOGLE_CLIENT_ID) ||
+    (pathname === '/api/auth/callback/microsoft' && !env.MICROSOFT_CLIENT_ID)
+  ) {
     return new Response('Not found', { status: 404 })
   }
   const message = await refusal(request, pathname)

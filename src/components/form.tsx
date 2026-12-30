@@ -348,13 +348,17 @@ export function SelectField<T extends string>({
 
 export function FormError({
   children,
+  className,
   ref,
-}: Pick<ComponentProps<'p'>, 'children' | 'ref'>) {
+}: Pick<ComponentProps<'p'>, 'children' | 'className' | 'ref'>) {
   return (
     <p
       ref={ref}
       role="alert"
-      className="text-[15px] font-semibold wrap-anywhere text-destructive empty:hidden"
+      className={cn(
+        'text-[15px] font-semibold wrap-anywhere text-destructive empty:hidden',
+        className,
+      )}
     >
       {children}
     </p>

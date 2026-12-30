@@ -127,7 +127,7 @@ test.describe('on HirePug Cloud', () => {
     expect(body.requestSignUp).toBeUndefined()
     await visitor.goto(`${body.errorCallbackURL}&error=signup_disabled`)
     await expect(
-      visitor.getByText('There is no account for this Google address yet.'),
+      visitor.getByText('There is no account for this email address yet.'),
     ).toBeVisible()
     // A failed password must not take the way to sign up away.
     await visitor.getByLabel('Email').fill(email)

@@ -265,8 +265,8 @@ test('the pages before the dashboard say when signing out did not work', async (
   )
 })
 
-test.describe('with Google', () => {
-  // The server that has it.
+test.describe('with Google and Microsoft', () => {
+  // The server that has them.
   test.use({ baseURL: 'http://localhost:3102' })
 
   test('a button that fails before signing in stays where it is', async ({
@@ -292,6 +292,7 @@ test.describe('with Google', () => {
       await page.route('**/api/auth/**', (route) => route.abort())
       await open(page, '/sign-in')
       await failsInPlace(button('Continue with Google'))
+      await failsInPlace(button('Continue with Microsoft'))
 
       await open(page, '/sign-up')
       await page.getByLabel('Your name').fill('Nora New')
@@ -312,7 +313,8 @@ test.describe('with Google', () => {
 
       // What comes with the address stands in the same place.
       for (const [error, text] of [
-        ['signup_disabled', 'There is no account for this Google address yet.'],
+        ['signup_disabled', 'There is no account for this email address yet.'],
+        ['email_not_verified', 'We sent a link to your email address.'],
         ['invalid_token', 'This link is not valid.'],
       ]) {
         await open(page, `/sign-in?error=${error}`)
@@ -338,6 +340,8 @@ test.describe('with Google', () => {
 
     await open(page, '/sign-up')
     await errorComesIntoView(button('Continue with Google'))
+    await open(page, '/sign-up')
+    await errorComesIntoView(button('Continue with Microsoft'))
     await open(page, '/sign-up')
     await page.getByLabel('Your name').fill('Nora New')
     await page.getByLabel('Work email').fill(uniqueEmail('nora'))

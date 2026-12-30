@@ -111,6 +111,15 @@ describe('parseEnv', () => {
     )
   })
 
+  it.each([
+    ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'],
+    ['MICROSOFT_CLIENT_SECRET', 'MICROSOFT_CLIENT_ID'],
+  ])('refuses %s without %s', (given, missing) => {
+    expect(() => parseEnv({ ...valid, [given]: 'x', [missing]: '' })).toThrow(
+      `${missing}: is required for Microsoft sign-in`,
+    )
+  })
+
   describe('CAPTCHA_DRIVER', () => {
     const key = 'k'.repeat(32)
     const altcha = {

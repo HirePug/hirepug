@@ -48,6 +48,8 @@ const schema = z
     TRUSTED_PROXIES: z.coerce.number().int().min(0).max(10).default(1),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    MICROSOFT_CLIENT_ID: z.string().optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().optional(),
     STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
     STORAGE_LOCAL_PATH: z.string().default('/data/uploads'),
     S3_ENDPOINT: z.url().optional(),
@@ -164,6 +166,12 @@ const schema = z
       requireAll('for Google sign-in', [
         'GOOGLE_CLIENT_ID',
         'GOOGLE_CLIENT_SECRET',
+      ])
+    }
+    if (env.MICROSOFT_CLIENT_ID || env.MICROSOFT_CLIENT_SECRET) {
+      requireAll('for Microsoft sign-in', [
+        'MICROSOFT_CLIENT_ID',
+        'MICROSOFT_CLIENT_SECRET',
       ])
     }
     if (env.CAREERS_URL === new URL(env.APP_URL).origin) {

@@ -21,7 +21,7 @@ const socialPath = '**/api/auth/sign-in/social'
 const couldNotOpen = 'Could not open Google. Please try again.'
 const didNotWork = 'That did not work. Please try again.'
 const notInvited =
-  'This instance is invite-only, and that Google address was not invited.'
+  'This instance is invite-only, and that email address was not invited.'
 
 const google = (page: Page) =>
   page.getByRole('button', { name: 'Continue with Google' })
@@ -236,9 +236,17 @@ test.describe('failing at sign-up', () => {
     for (const [error, text] of [
       [
         'account_not_linked',
-        'An account with this email already exists. Sign in with your password.',
+        'An account with this email already exists. Sign in the way you did before.',
       ],
       ['INVITE_ONLY', notInvited],
+      [
+        'email_not_verified',
+        'We sent a link to your email address. Open it to finish signing in.',
+      ],
+      [
+        'email_not_found',
+        'That account has no email address. Use your email and a password instead.',
+      ],
       ['access_denied', didNotWork],
       ['Call+us+now', didNotWork],
       ['__proto__', didNotWork],
