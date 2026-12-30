@@ -289,7 +289,7 @@ export function ApplicationRows({
     ? { name: 'w-[28%]', job: 'w-[22%]', stage: 'w-[20%]', applied: 'w-[13%]' }
     : {}
   return (
-    <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[700px]'}>
+    <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[640px]'}>
       <TableHeader>
         <TableRow>
           {picked && onPick && (
@@ -707,7 +707,7 @@ function BulkActions({
     <div
       role="group"
       aria-label="Selected candidates"
-      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:gap-x-2 max-sm:py-3 max-sm:*:data-[slot=button]:px-3.5"
+      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:py-3"
     >
       {/* On a phone always above the buttons, so that the bar keeps its height. */}
       <span className="max-sm:basis-full">
