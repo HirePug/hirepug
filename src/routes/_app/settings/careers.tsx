@@ -221,17 +221,21 @@ function LookSection() {
     >
       <div className="flex flex-wrap gap-x-8 gap-y-6">
         <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-5">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[15px] font-semibold">Intro text</span>
-            <Textarea
-              ref={introRef}
-              id="intro"
-              rows={5}
-              className="field-sizing-fixed leading-normal"
-              value={form.intro}
-              onChange={(event) => set({ intro: event.target.value })}
-            />
-          </label>
+          {/* Or Back fills in what this field had before, also for another company,
+              and that looks typed. Safari only listens to a form. */}
+          <form autoComplete="off" className="contents">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[15px] font-semibold">Intro text</span>
+              <Textarea
+                ref={introRef}
+                id="intro"
+                rows={5}
+                className="field-sizing-fixed leading-normal"
+                value={form.intro}
+                onChange={(event) => set({ intro: event.target.value })}
+              />
+            </label>
+          </form>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="hex" className="text-[15px] font-semibold">
               Brand colour

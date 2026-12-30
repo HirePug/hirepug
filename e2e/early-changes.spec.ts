@@ -17,6 +17,7 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
+  withoutSample,
 } from './fixtures.ts'
 
 const title = (page: Page) => page.getByLabel('Job title')
@@ -913,4 +914,58 @@ test('early choices for the widget count', async ({ page }) => {
   await expect(
     page.getByText(/^Jobs now open on your careers page/),
   ).toBeVisible()
+})
+
+test('Back does not bring an old intro back', async ({ page, context }) => {
+  await signUpWithCompany(page, 'Owner', 'Newer Intros')
+  const other = await context.newPage()
+  const saveIntro = async (text: string) => {
+    await other.goto('/settings/careers')
+    await careersReady(other)
+    await look(other).intro.fill(text)
+    await saveCareers(other)
+  }
+  await saveIntro('Old')
+  await page.goto('/settings/careers')
+  await careersReady(page)
+  await saveIntro('New')
+  await page.goto('/settings/team')
+  await page.goBack()
+  await careersReady(page)
+  await expect(look(page).intro).toHaveValue('New')
+  await expectNothingToSave(page)
+})
+
+test('Back does not bring a draft into the settings of another company', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Drafts Here')
+  await page.goto('/create-organization')
+  const next = page.getByRole('button', { name: 'Continue', exact: true })
+  await expect(next).toBeEnabled()
+  await page.getByLabel('Company name').fill('Drafts There')
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await withoutSample(page, 'Drafts There')
+  await next.click()
+  const switcher = page.getByRole('button', { name: /Switch organization/ })
+  await expect(switcher).toContainText('Drafts There')
+
+  await page.goto('/settings/careers')
+  await careersReady(page)
+  const { intro, code, policy } = look(page)
+  await intro.fill('Only for this company')
+  await code.fill('#2C715F')
+  await policy.fill('example.com/privacy')
+  await expectUnsaved(page)
+  await switcher.click()
+  await page.getByRole('menuitem', { name: 'Drafts Here' }).click()
+  await expect(switcher).toContainText('Drafts Here')
+  await page.goBack()
+  await expect(page).toHaveURL('/settings/careers')
+  await careersReady(page)
+  await expect(switcher).toContainText('Drafts Here')
+  await expect(intro).toHaveValue('')
+  await expect(code).toHaveValue('#2F170E')
+  await expect(policy).toHaveValue('')
+  await expectNothingToSave(page)
 })
