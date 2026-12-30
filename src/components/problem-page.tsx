@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link, useLocation, useRouter } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { Button } from '#/components/ui/button.tsx'
+import { viewerQuery } from '#/lib/functions/session.ts'
 
 // Kept apart from auth-page.tsx: every page loads these, public ones included,
 // and should not load the sign-in client with them.
@@ -8,14 +12,21 @@ import { Button } from '#/components/ui/button.tsx'
 /** A blue page with the pug, for addresses that lead nowhere. */
 export function ProblemPage({
   title,
+  className,
   children,
 }: {
   title: string
+  className?: string
   children?: ReactNode
 }) {
   return (
     <main className="flex min-h-svh flex-col items-center justify-center bg-sky px-3 py-10 text-foreground">
-      <div className="grid w-full max-w-[440px] justify-items-center gap-4 rounded-[20px] bg-card p-6 text-center sm:p-10">
+      <div
+        className={cn(
+          'grid w-full max-w-[440px] justify-items-center gap-4 rounded-[20px] bg-card p-6 text-center sm:p-10',
+          className,
+        )}
+      >
         <img
           src="/pug.svg"
           alt=""
@@ -29,6 +40,56 @@ export function ProblemPage({
         {children}
       </div>
     </main>
+  )
+}
+
+/** For an address that is no page. With a company, it leads to its open jobs. */
+export function NotFoundPage({
+  company,
+}: {
+  company?: { slug: string; name: string }
+}) {
+  // The widget never reads the session, and on the separate careers hostname
+  // the link would lead nowhere.
+  const { pathname } = useLocation()
+  const { rewrite } = useRouter().options
+  const canLink = !rewrite && !pathname.startsWith('/embed/')
+  // Not in the loader: the page does not wait for it.
+  const { data: viewer } = useQuery({ ...viewerQuery, enabled: canLink })
+  const showJobs = canLink && viewer?.organization
+  return (
+    <ProblemPage
+      title="Page not found"
+      // The space below is as high as "Go to Jobs" with its gap, which takes
+      // its place. So the link to the company's jobs does not move.
+      className={company && (showJobs ? 'mt-16' : 'my-16')}
+    >
+      <p className="leading-normal text-muted-foreground">
+        Check the address. The page may have moved or been removed.
+      </p>
+      {company && (
+        <Button
+          asChild
+          className="mt-2 h-auto min-h-12 max-w-full rounded-3xl py-2 wrap-anywhere whitespace-normal"
+        >
+          <Link to="/jobs/$orgSlug" params={{ orgSlug: company.slug }}>
+            See jobs at {company.name}
+          </Link>
+        </Button>
+      )}
+      {showJobs && (
+        <Button
+          asChild
+          variant="outline"
+          className={company ? undefined : 'mt-2'}
+        >
+          {/* Browsers may keep the page that this shows in, see server.ts. */}
+          <Link to="/dashboard/jobs" reloadDocument>
+            Go to Jobs
+          </Link>
+        </Button>
+      )}
+    </ProblemPage>
   )
 }
 

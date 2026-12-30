@@ -9,7 +9,7 @@ import {
 } from '#/lib/careers.ts'
 import { countsViews, getPublicJob } from '#/lib/functions/careers.ts'
 import { BackIcon } from '#/components/icons.tsx'
-import { FailedPage } from '#/components/problem-page.tsx'
+import { FailedPage, NotFoundPage } from '#/components/problem-page.tsx'
 
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
@@ -65,6 +65,17 @@ export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   codeSplitGroupings: [['component']],
   component: PublicJob,
   errorComponent: FailedPage,
+  // The company's name, see getPublicJob.
+  notFoundComponent: ({ data }) => {
+    const { orgSlug } = Route.useParams()
+    return (
+      <NotFoundPage
+        company={
+          typeof data === 'string' ? { slug: orgSlug, name: data } : undefined
+        }
+      />
+    )
+  },
 })
 
 function PublicJob() {

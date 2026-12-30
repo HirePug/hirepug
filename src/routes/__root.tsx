@@ -1,16 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   HeadContent,
-  Link,
   Scripts,
   createRootRouteWithContext,
-  useLocation,
   useRouter,
 } from '@tanstack/react-router'
-import { FailedPage, ProblemPage } from '#/components/problem-page.tsx'
-import { Button } from '#/components/ui/button.tsx'
-import { viewerQuery } from '#/lib/functions/session.ts'
+import { FailedPage, NotFoundPage } from '#/components/problem-page.tsx'
 import appCss from '../styles.css?url'
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
@@ -31,35 +26,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       'Content-Security-Policy': `script-src 'self' 'nonce-${ssr?.nonce}'`,
     }),
     shellComponent: RootDocument,
-    notFoundComponent: NotFound,
+    notFoundComponent: () => <NotFoundPage />,
     errorComponent: FailedPage,
   },
 )
-
-function NotFound() {
-  // The widget never reads the session, and on the separate careers hostname
-  // the link would lead nowhere.
-  const { pathname } = useLocation()
-  const { rewrite } = useRouter().options
-  const canLink = !rewrite && !pathname.startsWith('/embed/')
-  // Not in the loader: the page does not wait for it.
-  const { data: viewer } = useQuery({ ...viewerQuery, enabled: canLink })
-  return (
-    <ProblemPage title="Page not found">
-      <p className="leading-normal text-muted-foreground">
-        Check the address. The page may have moved or been removed.
-      </p>
-      {canLink && viewer?.organization && (
-        <Button asChild variant="outline" className="mt-2">
-          {/* Browsers may keep the page that this shows in, see server.ts. */}
-          <Link to="/dashboard/jobs" reloadDocument>
-            Go to Jobs
-          </Link>
-        </Button>
-      )}
-    </ProblemPage>
-  )
-}
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   // Tells the browser's router about the separate hostname, see router.tsx.

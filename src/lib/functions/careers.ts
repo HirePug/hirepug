@@ -139,12 +139,16 @@ export type PublicJob = Awaited<ReturnType<typeof publicJob>>
 const jobAddress = z.object({ orgSlug: z.string(), jobSlug: z.string() })
 
 /** The public job page. Jobs that are not open are only for
- * team members who can see them. */
+ * team members who can see them. For everyone else the answer is the same as for
+ * a job that never was: only the company's name. */
 export const getPublicJob = createServerFn()
   .validator(jobAddress)
   .handler(async ({ data }) => {
     const found = await findJobByAddress(data.orgSlug, data.jobSlug)
-    if (!found) throw notFound()
+    if (!found) {
+      const company = await findOrganizationBySlug(data.orgSlug)
+      throw notFound({ data: company?.name })
+    }
     const { job, organization } = found
     if (job.status !== 'open') {
       const session = await getAuth().api.getSession({
@@ -154,7 +158,7 @@ export const getPublicJob = createServerFn()
         session && (await findMembership(session.user.id, organization.id))
       // Also undefined when they are in another organization.
       const visible = membership && (await findJob(membership, job.id))
-      if (!visible) throw notFound()
+      if (!visible) throw notFound({ data: organization.name })
     }
     return { ...(await publicJob(found)), address: publicAddress(found) }
   })
