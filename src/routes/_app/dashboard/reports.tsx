@@ -188,7 +188,7 @@ function Numbers({ report: { numbers } }: { report: Report }) {
   ] as const
   return (
     <div className="flex flex-col gap-3.5">
-      <dl className="flex flex-wrap gap-x-6 gap-y-5 lg:grid lg:grid-cols-3">
+      <dl className="flex flex-wrap gap-x-6 gap-y-5 sm:grid sm:grid-cols-2 lg:grid-cols-3">
         {figures.map(([label, value]) => (
           <div
             key={label}
@@ -218,10 +218,12 @@ function OverTime({ report }: { report: Report }) {
   const withYear = range.from.slice(0, 4) !== range.to.slice(0, 4)
   const short = (day: string) =>
     step === 'month' ? formatMonth(new Date(day)) : shortDay(day, withYear)
+  // Without the year of a week, which the description has: with it, the text is
+  // wider than a phone.
   const tip = (value: number, day: string) =>
     `${formatCount(value)} ${value === 1 ? 'application' : 'applications'} ${
       { day: 'on', week: 'in the week from', month: 'in' }[step]
-    } ${short(day)}`
+    } ${step === 'week' ? shortDay(day) : short(day)}`
   const points = rows.map((row) => ({
     value: row.applications,
     label: short(row.day),
@@ -238,7 +240,7 @@ function OverTime({ report }: { report: Report }) {
           tabIndex={0}
           role="region"
           aria-label={`Applications per ${step}`}
-          className="max-h-[286px] overflow-y-auto pr-4"
+          className="max-h-[314px] overflow-y-auto pr-4"
         >
           <DataTable
             columns={[
@@ -299,7 +301,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
         ? 'who applied'
         : `who got to ${previous.stage}`
       : ofThose[previous.stage]
-    return `${percent(stages[index]!.reached, previous.reached)}% of those ${those}`
+    return `${percent(stages[index]!.reached, previous.reached)} of those ${those}`
   }
   return (
     <>
@@ -314,7 +316,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
             rows={stages.map((row) => [
               stageName(row.stage),
               formatCount(row.reached),
-              `${percent(row.reached, first)}%`,
+              percent(row.reached, first),
             ])}
           />
         }
@@ -383,7 +385,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
               title,
               formatCount(views),
               formatCount(applied),
-              applied > views ? '–' : `${percent(applied, views)}%`,
+              applied > views ? '–' : percent(applied, views),
             ])}
           />
         }
@@ -394,7 +396,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
             value: views,
             text: formatCount(views),
             // People can have opened the page before the period.
-            note: `${formatCount(applied)} applied${applied > views ? '' : `, ${percent(applied, views)}% of views`}`,
+            note: `${formatCount(applied)} applied${applied > views ? '' : `, ${percent(applied, views)} of views`}`,
           }))}
         />
       </ChartSection>
@@ -428,7 +430,7 @@ function Shares({
           rows={rows.map((row) => [
             row.label,
             formatCount(row.applications),
-            `${percent(row.applications, total)}%`,
+            percent(row.applications, total),
           ])}
         />
       }
@@ -438,7 +440,7 @@ function Shares({
           label: row.label,
           value: row.applications,
           text: formatCount(row.applications),
-          note: `${percent(row.applications, total)}% of applications`,
+          note: `${percent(row.applications, total)} of applications`,
         }))}
       />
     </ChartSection>
@@ -534,7 +536,10 @@ function DataTable({
               {name}
             </th>
             {values.map((value, index) => (
-              <td key={index} className={`${cell} text-right`}>
+              <td
+                key={index}
+                className={`${cell} text-right whitespace-nowrap`}
+              >
                 {value}
               </td>
             ))}

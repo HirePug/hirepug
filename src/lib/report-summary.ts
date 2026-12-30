@@ -16,8 +16,11 @@ export function dayRange(from: string, to: string) {
   return `${shortDay(from, from.slice(0, 4) !== to.slice(0, 4))} to ${shortDay(to, true)}`
 }
 
-export const percent = (part: number, whole: number) =>
-  whole ? Math.round((part / whole) * 100) : 0
+/** A whole percentage, such as "17%", and "< 1%" for a little more than none. */
+export function percent(part: number, whole: number) {
+  const rounded = whole ? Math.round((part / whole) * 100) : 0
+  return part > 0 && whole > 0 && rounded === 0 ? '< 1%' : `${rounded}%`
+}
 
 export const roundDays = (days: number) =>
   (Math.round(days * 10) / 10).toLocaleString('en-US')
@@ -89,6 +92,6 @@ function arrived(applications: number, when: string, sources: Source[]) {
           ? 'More than half'
           : share === 0.5
             ? 'Half'
-            : `${percent(top.applications, applications)}%`
+            : percent(top.applications, applications)
   return `${first} ${amount} ${cameFrom(top)}.`
 }

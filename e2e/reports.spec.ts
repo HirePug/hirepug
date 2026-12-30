@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
@@ -237,6 +237,8 @@ test('job views stand beside how many people applied', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Shop Fronts')
   await createBoard(page, 'Florist', { Applied: ['Fay', 'Finn', 'Flo'] })
   await createBoard(page, 'Butcher', { Applied: ['Ben', 'Bo'] })
+  await createBoard(page, 'Courier', { Applied: ['Cas', 'Cleo', 'Cy'] })
+  await createBoard(page, 'Diver', {})
   const change = (text: string) => queryDatabase('open', text, ['Shop Fronts'])
   const company = '(select id from organization where name = $1)'
   // Bo was added by the team.
@@ -248,7 +250,7 @@ test('job views stand beside how many people applied', async ({ page }) => {
   await change(
     `insert into job_view_daily (organization_id, job_id, day, count)
      select organization_id, id, (now() at time zone 'UTC')::date,
-       case title when 'Florist' then 2 else 40 end
+       case title when 'Florist' then 2 when 'Butcher' then 40 else 1240 end
      from job where organization_id = ${company}`,
   )
   await page.goto('/dashboard/reports')
@@ -257,6 +259,8 @@ test('job views stand beside how many people applied', async ({ page }) => {
     has: page.getByRole('heading', { name: 'Job views' }),
   })
   await expect(section.getByRole('listitem')).toHaveText([
+    /^Courier1,2403 applied, < 1% of views$/,
+    /^Diver1,2400 applied, 0% of views$/,
     /^Butcher401 applied, 3% of views$/,
     /^Florist23 applied$/,
   ])
@@ -265,9 +269,231 @@ test('job views stand beside how many people applied', async ({ page }) => {
     .click()
   await expect(section.getByRole('row')).toHaveText([
     'JobViewsAppliedRate',
+    'Courier1,2403< 1%',
+    'Diver1,24000%',
     'Butcher4013%',
     'Florist23–',
   ])
+
+  await page.setViewportSize({ width: 375, height: 800 })
+  const lines = await section
+    .getByRole('cell', { name: '< 1%' })
+    .evaluate((cell) => {
+      const text = document.createRange()
+      text.selectNodeContents(cell)
+      return text.getClientRects().length
+    })
+  expect(lines).toBe(1)
+  const cut = await section
+    .getByRole('columnheader')
+    .evaluateAll((all) =>
+      all
+        .filter((cell) => cell.scrollWidth > cell.clientWidth)
+        .map((cell) => cell.textContent),
+    )
+  expect(cut).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+})
+
+test('one of many is not 0%, and the label of the chart covers no text', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Tiny Shares')
+  // 499 on one day is almost at the top of the scale, which is 500.
+  await createBoard(page, 'Usher', {
+    Applied: Array.from({ length: 498 }, (_, index) => `Person ${index}`),
+    Interview: ['Ida'],
+  })
+  await queryDatabase(
+    'open',
+    `update application set
+       applied_at = date_trunc('day', now(), 'UTC') - interval '9 days',
+       origin = case full_name when 'Ida' then 'applied' else 'sourced' end,
+       source_id = case full_name when 'Ida' then (
+         select id from source
+         where source.organization_id = organization.id
+           and source.name = 'LinkedIn') end
+     from candidate, organization
+     where candidate.id = candidate_id and organization.name = $1
+       and application.organization_id = organization.id`,
+    ['Tiny Shares'],
+  )
+  await page.goto('/dashboard/reports')
+  // The chart does not follow the pointer before the page is ready.
+  await page.waitForLoadState('networkidle')
+  const section = (name: string) =>
+    page
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name, exact: true }) })
+
+  const over = section('Applications over time')
+  const chart = over.getByRole('img')
+  const label = chart.getByText(/^[\d,]+ applications? on /)
+  const top = async (locator: Locator) => (await locator.boundingBox())!.y
+  for (const width of [375, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    await chart.scrollIntoViewIfNeeded()
+    const expectFree = async () => {
+      const { y, height } = (await label.boundingBox())!
+      for (const above of [
+        over.getByRole('heading'),
+        over.getByText(/^Per day/),
+        over.getByRole('button'),
+      ]) {
+        const box = (await above.boundingBox())!
+        expect(y).toBeGreaterThanOrEqual(box.y + box.height)
+      }
+      return y + height
+    }
+    await expect(label).toHaveText(/^499 /)
+    await expectFree()
+    const before = [await top(chart), await top(section('Sources'))]
+    const box = (await chart.boundingBox())!
+    // The first day, the highest and the last: 29 days, without today.
+    for (const [day, text] of [
+      [0, /^0 /],
+      [20, /^499 /],
+      [28, /^0 /],
+    ] as const) {
+      await page.mouse.move(
+        box.x + Math.min((day / 28) * box.width, box.width - 1),
+        box.y + 100,
+      )
+      await expect(label).toHaveText(text)
+      const bottom = await expectFree()
+      const count = day === 20 ? 499 : 0
+      const point = box.y + box.height * (1 - count / 500)
+      // The dot reaches 7 pixels above its point.
+      expect(bottom).toBeLessThanOrEqual(point - 7)
+      expect([await top(chart), await top(section('Sources'))]).toEqual(before)
+    }
+    await page.mouse.move(0, 0)
+    await expect(label).toHaveText(/^499 /)
+    expect([await top(chart), await top(section('Sources'))]).toEqual(before)
+  }
+
+  // The longest label, near the right edge: week 11 of 13.
+  await page.goto('/dashboard/reports?period=90d')
+  await page.waitForLoadState('networkidle')
+  for (const width of [375, 640, 768]) {
+    await page.setViewportSize({ width, height: 900 })
+    await chart.scrollIntoViewIfNeeded()
+    const box = (await chart.boundingBox())!
+    await page.mouse.move(box.x + (10 / 12) * box.width, box.y + 100)
+    await expect(chart.getByText(/^0 applications in the week/)).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width)
+  }
+
+  // The first weeks, in a period that has two years.
+  await page.goto(
+    '/dashboard/reports?period=custom&from=2025-10-10&to=2026-01-07',
+  )
+  await page.waitForLoadState('networkidle')
+  await page.setViewportSize({ width: 375, height: 900 })
+  await chart.scrollIntoViewIfNeeded()
+  const narrow = (await chart.boundingBox())!
+  for (const [week, day] of [
+    [0, '10 Oct'],
+    [3, '31 Oct'],
+  ] as const) {
+    await page.mouse.move(narrow.x + (week / 12) * narrow.width, narrow.y + 100)
+    await expect(
+      chart.getByText(`0 applications in the week from ${day}`, {
+        exact: true,
+      }),
+    ).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+  }
+
+  // From 29 days to 13 weeks, while the pointer rests on the last day.
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(message.text())
+  })
+  // Tall enough that nothing scrolls away from the pointer.
+  await page.setViewportSize({ width: 1280, height: 1200 })
+  await page.goto('/dashboard/reports')
+  await page.waitForLoadState('networkidle')
+  const wide = (await chart.boundingBox())!
+  await page.mouse.move(wide.x + wide.width - 1, wide.y + 100)
+  await expect(label).toHaveText(/^0 /)
+  const period = page.getByLabel('Period', { exact: true })
+  await period.focus()
+  await period.selectOption('Last 90 days')
+  await expect(
+    chart.getByText(/^0 applications in the week from/),
+  ).toBeVisible()
+  await expect(period).toBeFocused()
+  expect(problems).toEqual([])
+
+  const expected = [
+    ['Candidates per stage', '< 1% of those who applied', /^In progress1< 1%$/],
+    ['Applied or sourced', '< 1% of applications', /^Applied1< 1%$/],
+    ['Sources', '< 1% of applications', /^LinkedIn1< 1%$/],
+  ] as const
+  for (const [name, note, row] of expected) {
+    await expect(section(name).getByText(note, { exact: true })).toBeVisible()
+    await section(name)
+      .getByRole('button', { name: /between chart and table$/ })
+      .click()
+    await expect(
+      section(name).getByRole('row').filter({ hasText: row }),
+    ).toHaveCount(1)
+  }
+})
+
+test('the figures stand in even rows, also with long values', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Even Rows')
+  await page.goto('/dashboard/reports')
+  await page.waitForLoadState('networkidle')
+  const figures = page.locator('dl > div')
+  await expect(figures).toHaveCount(6)
+  await page.locator('dd').evaluateAll((all) => {
+    for (const value of all) value.textContent = '999.9 days'
+  })
+  for (const [width, columns] of [
+    [375, 1],
+    [640, 2],
+    [768, 2],
+    [1023, 2],
+    [1024, 3],
+    [1280, 3],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    // Where the text of each value and label is, not the box around it.
+    const boxes = await figures.evaluateAll((all) =>
+      all.map((figure) => {
+        const text = document.createRange()
+        const { left, right, top } = figure.getBoundingClientRect()
+        const ends = [...figure.children].map((child) => {
+          text.selectNodeContents(child)
+          return text.getBoundingClientRect().right
+        })
+        return {
+          left: Math.round(left),
+          top: Math.round(top),
+          fits: Math.max(...ends) <= right,
+        }
+      }),
+    )
+    expect(boxes.every(({ fits }) => fits)).toBe(true)
+    const starts = boxes.map(({ left }) => left)
+    expect(new Set(starts).size).toBe(columns)
+    expect(starts).toEqual(starts.map((_, index) => starts[index % columns]))
+    expect(new Set(boxes.map(({ top }) => top)).size).toBe(6 / columns)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width)
+  }
 })
 
 test('exports need a session', async ({ request }) => {
