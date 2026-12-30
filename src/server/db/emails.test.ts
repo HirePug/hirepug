@@ -1438,9 +1438,248 @@ describe('the daily limit on emails to candidates', () => {
       getDb().transaction((tx) =>
         emails.emailCandidates(tx, orgA, [id], text, {}),
       )
-    expect(await call()).toBe(1)
+    expect(await call()).toEqual({ queued: 1, notSent: [] })
     await expect(call()).rejects.toThrow('has used its 1 email to candidates')
     expect(await counted()).toEqual([1])
+  })
+})
+
+describe('one email to several candidates', () => {
+  const env = getEnv()
+  const text = {
+    subject: '[first name] and [job title]',
+    body: 'Dear [full name], about [job title] at [company]',
+  }
+  const viewer = () => asOwner(orgA, ada)
+  const write = (ids: string[], by = viewer()) =>
+    emails.sendBulkEmail(by, ids, text)
+  const applyAll = async (...names: string[]) => {
+    const ids: string[] = []
+    for (const name of names) ids.push(await apply(name))
+    return ids
+  }
+  const limitTo = (trial: number) =>
+    Object.assign(env, { BILLING_ENABLED: true, EMAIL_DAILY_CAP_TRIAL: trial })
+  const counted = async () =>
+    (await getDb().select().from(emailCount)).map((row) => row.count)
+  const statuses = async (ids: string[]) => {
+    const all = []
+    for (const id of ids)
+      all.push(
+        (await find(id)).emails.map(
+          ({ status, unsentReason }) => unsentReason ?? status,
+        ),
+      )
+    return all
+  }
+  const nothingHappened = async () => {
+    expect(queue).not.toHaveBeenCalled()
+    expect(await getDb().$count(emailMessage)).toBe(0)
+    expect(await counted()).toEqual([])
+  }
+  afterEach(() => {
+    Object.assign(env, {
+      BILLING_ENABLED: false,
+      EMAIL_DAILY_CAP_TRIAL: 50,
+      INBOUND_DOMAIN: undefined,
+    })
+  })
+
+  it('fills in the details of each, and names nobody else', async () => {
+    env.INBOUND_DOMAIN = 'reply.example.com'
+    await emails.saveSignature(ada, 'Ada, 555')
+    const people = [
+      ['Grace Hopper', 'grace@example.com'],
+      ['Alan Turing', 'alan@example.com'],
+      ['Mary Shelley', 'mary@example.com'],
+    ] as const
+    const ids = await applyAll(...people.map(([name]) => name))
+    expect(await write(ids)).toEqual({ queued: 3, notSent: [] })
+    expect(queued()).toHaveLength(3)
+    for (const [index, [name, address]] of people.entries()) {
+      const message = queued()[index]!
+      const first = name.split(' ')[0]!
+      expect(message).toMatchObject({
+        to: address,
+        subject: `${first} and Cook`,
+        fromName: 'Ada Boss',
+      })
+      const body = `Dear ${name}, about Cook at Acme\n\nAda, 555`
+      expect(message.text).toContain(body)
+      for (const other of people) {
+        if (other[0] === name) continue
+        for (const part of [other[0].split(' ')[0]!, other[1]])
+          expect(JSON.stringify(message)).not.toContain(part)
+      }
+      const { emails: conversation } = await find(ids[index]!)
+      expect(conversation).toMatchObject([
+        { sender: 'Ada Boss', sendAs: null, body, status: 'queued' },
+      ])
+      const [row] = await getDb()
+        .select({ token: application.replyToken })
+        .from(application)
+        .where(eq(application.id, ids[index]!))
+      expect(message.replyTo).toBe(`reply+${row!.token}@reply.example.com`)
+    }
+    expect(new Set(queued().map(({ replyTo }) => replyTo)).size).toBe(3)
+  })
+
+  it('goes to the first ones when there are too few emails left', async () => {
+    limitTo(3)
+    const [e, d, c, b, a] = await applyAll('E', 'D', 'C', 'B', 'A')
+    await emails.sendCandidateEmail(viewer(), e!, { subject: 'x', body: 'x' })
+    queue.mockClear()
+    // Not the order in which they applied.
+    const order = [c!, a!, e!, d!, b!]
+    expect(await write(order)).toEqual({ queued: 2, notSent: [e, d, b] })
+    expect(queued().map(({ to }) => to)).toEqual([
+      'c@example.com',
+      'a@example.com',
+    ])
+    expect(await counted()).toEqual([3])
+    expect(await statuses([c!, a!, d!, b!])).toEqual([
+      ['queued'],
+      ['queued'],
+      ['daily_limit'],
+      ['daily_limit'],
+    ])
+    expect((await find(d!)).emails).toMatchObject([
+      {
+        status: 'not_sent',
+        sender: 'Ada Boss',
+        subject: 'D and Cook',
+        body: 'Dear D, about Cook at Acme',
+        scheduledFor: null,
+      },
+    ])
+    // A single one is refused, and so is a rejection.
+    await expect(emails.sendCandidateEmail(viewer(), d!, text)).rejects.toThrow(
+      'has used its 3 emails',
+    )
+    await expect(
+      applications.changeApplications(viewer(), order, {
+        action: 'reject',
+        email: text,
+      }),
+    ).rejects.toThrow('Nothing was sent or saved.')
+    expect((await find(d!)).status).toBe('active')
+    expect((await find(d!)).emails).toHaveLength(1)
+  })
+
+  it('is only recorded when no emails are left, also above the limit', async () => {
+    limitTo(1)
+    const ids = await applyAll('A', 'B')
+    await write([ids[0]!])
+    await getDb().update(emailCount).set({ count: 2 })
+    queue.mockClear()
+    expect(await write(ids)).toEqual({ queued: 0, notSent: ids })
+    expect(queue).not.toHaveBeenCalled()
+    expect(await counted()).toEqual([2])
+  })
+
+  it('has no limit on Unlimited and with billing off', async () => {
+    const ids = await applyAll('A', 'B')
+    env.EMAIL_DAILY_CAP_TRIAL = 1
+    expect((await write(ids)).queued).toBe(2)
+    limitTo(1)
+    await write([ids[0]!])
+    await getDb()
+      .update(subscription)
+      .set({ status: 'active', plan: 'unlimited' })
+    expect((await write(ids)).queued).toBe(2)
+  })
+
+  it('stays within the limit when two are sent at once', async () => {
+    limitTo(5)
+    const ids = await applyAll('A', 'B', 'C', 'D')
+    const results = await Promise.all([write(ids), write([...ids].reverse())])
+    expect(results.map(({ queued: n }) => n).sort()).toEqual([1, 4])
+    expect(results.flatMap(({ notSent }) => notSent)).toHaveLength(3)
+    expect(queue).toHaveBeenCalledTimes(5)
+    expect(await counted()).toEqual([5])
+  })
+
+  it.each(['can_review', 'can_create', undefined] as const)(
+    'is refused for a member with the role %s on the job of one of them',
+    async (role) => {
+      limitTo(50)
+      const [own] = await applyAll('Grace')
+      const first = jobId
+      jobId = await jobs.createJob(viewer(), { ...newJob, title: 'Baker' })
+      const [other] = await applyAll('Alan')
+      await addToTeam(viewer(), first, bob, 'can_hire')
+      if (role) await addToTeam(viewer(), jobId, bob, role)
+      const asBob = { orgId: orgA, userId: bob, role: 'member' }
+      await expect(write([own!, other!], asBob)).rejects.toThrow(
+        role === 'can_review'
+          ? 'Your role on this job does not allow this.'
+          : 'This application does not exist.',
+      )
+      await nothingHappened()
+      expect((await write([own!], asBob)).queued).toBe(1)
+    },
+  )
+
+  it('is refused for another company, also beside one of its own', async () => {
+    limitTo(50)
+    const [grace] = await applyAll('Grace')
+    await expect(write([grace!], asOwner(orgB, spy))).rejects.toThrow(
+      'does not exist',
+    )
+    const theirJob = await jobs.createJob(asOwner(orgB, spy), newJob)
+    const own = await applications.createApplication(orgB, theirJob, {
+      fullName: 'Own',
+      email: 'own@example.com',
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: 'careers_page',
+      consentGivenAt: new Date(),
+      resume: null,
+      answers: [],
+    })
+    await expect(write([own.id, grace!], asOwner(orgB, spy))).rejects.toThrow(
+      'does not exist',
+    )
+    await nothingHappened()
+  })
+
+  it('leaves out who was deleted, and writes to nobody twice', async () => {
+    const [a, b, c] = await applyAll('A', 'B', 'C')
+    await getDb().delete(application).where(eq(application.id, b!))
+    expect(await write([a!, b!, c!, a!])).toEqual({ queued: 2, notSent: [] })
+    expect(queued().map(({ to }) => to)).toEqual([
+      'a@example.com',
+      'c@example.com',
+    ])
+    await expect(write([b!])).rejects.toThrow('do not exist any more')
+  })
+
+  it('leaves out who is just being deleted', async () => {
+    const [a, b] = await applyAll('A', 'B')
+    let sending: ReturnType<typeof write> | undefined
+    await getDb().transaction(async (tx) => {
+      await tx.delete(application).where(eq(application.id, b!))
+      sending = write([b!, a!])
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        expect(rows).toHaveLength(1)
+      })
+    })
+    expect(await sending).toEqual({ queued: 1, notSent: [] })
+    expect(queued().map(({ to }) => to)).toEqual(['a@example.com'])
+  })
+
+  it('never goes to sample candidates', async () => {
+    limitTo(1)
+    const ids = await applyAll('A', 'B')
+    await getDb().update(jobTable).set({ isSample: true })
+    await expect(write(ids)).rejects.toThrow(
+      'Sample candidates never get emails.',
+    )
+    await nothingHappened()
   })
 })
 

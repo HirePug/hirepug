@@ -20,6 +20,28 @@ export const emailsLeftText = ({
     ? `${left} of ${emails(limit)} to candidates left today, for your whole company.`
     : usedUp(limit)
 
+/** The same for an email to several people, with who does not get it. */
+export const bulkLeftText = (
+  { left, limit }: { left: number; limit: number },
+  people: number,
+) => {
+  const line = emailsLeftText({ left, limit })
+  if (left >= people) return line
+  if (left === 0)
+    return `${line} Nobody gets this email now. It is marked "Not sent: daily limit".`
+  const first =
+    left === 1 ? 'person in the table gets' : `${left} people in the table get`
+  return `${line} Only the first ${first} this email. For the others it is marked "Not sent: daily limit".`
+}
+
+/** What happened to an email to several people. */
+export const bulkSentText = (queued: number, notSent: number) =>
+  notSent === 0
+    ? `${emails(queued)} queued`
+    : queued === 0
+      ? 'No email was sent: daily limit.'
+      : `${queued} of ${emails(queued + notSent)} queued. The others were not sent: daily limit.`
+
 const nothingSent = 'Nothing was sent or saved.'
 
 /** Why the server refuses emails. `day` is for emails that go later than today. */

@@ -959,7 +959,12 @@ function Correspondent({ email: { fromName, fromAddress } }: { email: Email }) {
 }
 
 function EmailEntry({ email }: { email: Email }) {
-  const what = isUnsent(email.status) ? 'scheduled' : 'sent'
+  const what =
+    email.unsentReason === 'daily_limit'
+      ? 'wrote'
+      : isUnsent(email.status)
+        ? 'scheduled'
+        : 'sent'
   return (
     <p className="wrap-anywhere">
       {email.direction === 'in' ? (

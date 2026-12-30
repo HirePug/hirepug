@@ -151,16 +151,19 @@ const wantsToStay = () => hasUnsavedText() && !confirmLeaving()
 /** Asks before a link, Back, a reload or closing the tab drops a note or a
  * review that is not saved. */
 export const useUnsavedQuestion = () =>
-  useBlocker({ shouldBlockFn: wantsToStay, enableBeforeUnload: hasUnsavedText })
+  useBlocker({
+    shouldBlockFn: wantsToStay,
+    enableBeforeUnload: () => hasUnsavedText(),
+  })
 
-/** Whether a form on the page has files, or differs from what is saved. React keeps the
- * default values up to date after saving. Nothing is saved any more in a form
- * that says so with `data-lost`. */
-const hasUnsavedText = () =>
-  document.querySelector('main form [data-unsaved]') !== null ||
+/** Whether a form on the page, or one that `forms` selects, has files or differs
+ * from what is saved. React keeps the default values up to date after saving.
+ * Nothing is saved any more in a form that says so with `data-lost`. */
+export const hasUnsavedText = (forms = 'main form') =>
+  document.querySelector(`${forms} [data-unsaved]`) !== null ||
   [
     ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      'main form :is(input, textarea)',
+      `${forms} :is(input, textarea)`,
     ),
   ].some((field) => {
     const isLost = field.closest('[data-lost]') !== null

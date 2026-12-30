@@ -4,6 +4,10 @@ import { Check, ChevronDown } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
+import {
+  BulkEmailDialog,
+  usePreparedEmail,
+} from '#/components/bulk-email-dialog.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
@@ -34,11 +38,13 @@ import {
 import { PAGE_SIZE, applicationStatuses } from '#/lib/application.ts'
 import type { ApplicationFilter, ApplicationStatus } from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
+import { bulkSentText } from '#/lib/email-limit.ts'
 import { changeApplications } from '#/lib/functions/applications.ts'
 import type {
   ApplicationChange,
   listApplications,
 } from '#/lib/functions/applications.ts'
+import { sendBulkEmail } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { tagCandidates } from '#/lib/functions/tags.ts'
 import type { Tag } from '#/lib/functions/tags.ts'
@@ -93,7 +99,7 @@ export function FilterSelect({
   )
 }
 
-/** Of the search in `ApplicationFilters`, to give it the focus. */
+/** Of the search above a table, to give it the focus. */
 export const searchId = 'application-search'
 
 /** The search, the stage and the status, with more filters in between. */
@@ -534,7 +540,10 @@ export function ApplicationTable({
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const bulk = canWork && rows.length > 0
-  // People who left the pipeline can only get a tag.
+  // Who the open dialog for an email is for. It stays when they all leave the
+  // tab in the meantime, or its text would be lost.
+  const [writing, setWriting] = useState<string[]>()
+  // People who left the pipeline can only get a tag or an email.
   // Not by the tab, which changes before the rows do.
   const canMove = rows.every(
     ({ status }) => status === 'active' || status === 'hired',
@@ -565,6 +574,7 @@ export function ApplicationTable({
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SearchBox
+          id={searchId}
           label="Search by name or email"
           value={filter.q}
           onSearch={(q) => onFilter({ q, page: 1 })}
@@ -584,12 +594,14 @@ export function ApplicationTable({
           rows.length > 0 && 'aria-busy:opacity-50 aria-busy:delay-300',
         )}
       >
-        {bulk && (
+        {(bulk || writing) && (
           <BulkActions
             people={selected}
             canMove={canMove}
             stages={stages}
             canEmail={!isSample}
+            writing={writing}
+            onWrite={setWriting}
             // A move still being saved would bring its note back.
             disabled={changes.saving.length > 0}
             onChange={changes.clear}
@@ -629,6 +641,8 @@ function BulkActions({
   canMove,
   stages,
   canEmail,
+  writing,
+  onWrite,
   disabled,
   onChange,
   onDone,
@@ -638,6 +652,9 @@ function BulkActions({
   canMove: boolean
   stages: Stage[]
   canEmail: boolean
+  /** Who the open dialog for an email is for. */
+  writing?: string[]
+  onWrite: (ids?: string[]) => void
   disabled: boolean
   onChange: () => void
   /** Gets the people it was for. More can be ticked by then. */
@@ -650,6 +667,8 @@ function BulkActions({
   // Who the open dialog is for.
   const [rejecting, setRejecting] = useState<string[]>()
   const rejectButton = useRef<HTMLButtonElement>(null)
+  const emailButton = useRef<HTMLButtonElement>(null)
+  usePreparedEmail(canEmail && ids.length > 0)
   // Until the table has reloaded, these people are still in it.
   const [changing, setChanging] = useState(false)
   const locked = disabled || changing || ids.length === 0
@@ -686,6 +705,20 @@ function BulkActions({
     ended()
     if (worked) onDone(people)
   }
+  /** The same for an email. Who did not get it stays selected. */
+  const reportSent = async (
+    people: string[],
+    saved: ReturnType<typeof sendBulkEmail>,
+  ) => {
+    await run(
+      () => saved,
+      ({ queued, notSent }) => bulkSentText(queued, notSent.length),
+      ({ queued }) => queued === 0,
+    )
+    const { notSent } = await saved
+    ended()
+    onDone(people.filter((id) => !notSent.includes(id)))
+  }
   const addTag = async (tag: Tag) => {
     setTagging(false)
     // They can have left the table while the list was open.
@@ -709,8 +742,9 @@ function BulkActions({
       aria-label="Selected candidates"
       className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:py-3"
     >
-      {/* On a phone always above the buttons, so that the bar keeps its height. */}
-      <span className="max-sm:basis-full">
+      {/* On a phone always above the buttons, and as wide for any number, so that
+          the bar keeps its height. */}
+      <span className="min-w-46 max-sm:basis-full">
         {ids.length > 0 ? candidates(ids.length) : 'Nobody'} selected
       </span>
       {canMove && (
@@ -768,6 +802,20 @@ function BulkActions({
           </Button>
         }
       />
+      {canEmail && (
+        <Button
+          ref={emailButton}
+          variant="secondary"
+          size="sm"
+          className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+          aria-disabled={locked}
+          onClick={() => {
+            if (!locked) onWrite(ids)
+          }}
+        >
+          Send email…
+        </Button>
+      )}
       {canMove && (
         <Button
           ref={rejectButton}
@@ -781,6 +829,32 @@ function BulkActions({
         >
           Reject…
         </Button>
+      )}
+      {writing && (
+        <BulkEmailDialog
+          count={writing.length}
+          who={candidates(writing.length)}
+          onSend={async (email) => {
+            start()
+            const saved = sendBulkEmail({
+              data: { applicationIds: writing, ...email },
+            })
+            try {
+              await saved
+            } catch (error) {
+              ended()
+              throw error
+            }
+            void reportSent(writing, saved)
+          }}
+          onClose={() => onWrite(undefined)}
+          onFocusBack={() =>
+            // The bar is gone when nobody is left in the tab.
+            (emailButton.current ?? document.getElementById(searchId))?.focus({
+              preventScroll: true,
+            })
+          }
+        />
       )}
       {rejecting && (
         <RejectDialog

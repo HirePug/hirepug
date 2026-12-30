@@ -48,7 +48,8 @@ const emailStatuses = {
   not_sent: 'Not sent',
 }
 
-/** Why HirePug stopped a scheduled email, if it did. */
+/** Why HirePug stopped a scheduled email, if it did. The badge says it for the
+ * daily limit. */
 function whyNotSent({ unsentReason, sender, sendAs }: Email) {
   switch (unsentReason) {
     case 'rejected':
@@ -77,7 +78,9 @@ export function EmailStatus({ email }: { email: Email }) {
         }
         className="align-middle"
       >
-        {emailStatuses[email.status]}
+        {email.unsentReason === 'daily_limit'
+          ? 'Not sent: daily limit'
+          : emailStatuses[email.status]}
       </Badge>
       {why && (
         <>

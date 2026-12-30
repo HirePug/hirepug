@@ -111,6 +111,65 @@ export function EmailFields({
   )
 }
 
+/** Puts the text and the files of a template into the form around it. */
+export function TemplateField({
+  files,
+  onFiles,
+  fill = (text) => text,
+  noSubject = '',
+  disabled,
+}: {
+  files: Attachment[]
+  onFiles: (files: Attachment[]) => void
+  /** Fills in the placeholders. Without this, they stay. */
+  fill?: (text: string) => string
+  /** The subject without one of a template. */
+  noSubject?: string
+  disabled: boolean
+}) {
+  const { data } = useQuery(templatesQuery)
+  const [templateId, setTemplateId] = useState('')
+
+  function choose(nextId: string, form: HTMLFormElement | null) {
+    setTemplateId(nextId)
+    const template = data?.templates.find((row) => row.id === nextId)
+    // Those of the template have no `file`.
+    onFiles([...files.filter(({ file }) => file), ...(template?.files ?? [])])
+    // Not as the default values: the page asks before it drops what differs
+    // from those.
+    const texts = {
+      subject: fill(template?.subject ?? '') || noSubject,
+      body: fill(template?.body ?? ''),
+    }
+    for (const [name, text] of Object.entries(texts)) {
+      const field = form?.elements.namedItem(name)
+      if (
+        field instanceof HTMLInputElement ||
+        field instanceof HTMLTextAreaElement
+      )
+        field.value = text
+    }
+  }
+
+  return (
+    <NativeSelectField
+      label="Template"
+      name="template"
+      hint="Choosing a template replaces the text below, and adds its files."
+      value={templateId}
+      disabled={disabled}
+      onChange={({ target }) => choose(target.value, target.form)}
+    >
+      <option value="">None</option>
+      {data?.templates.map((row) => (
+        <option key={row.id} value={row.id}>
+          {row.name}
+        </option>
+      ))}
+    </NativeSelectField>
+  )
+}
+
 /** When a scheduled email goes, in the viewer's time zone. Only once React is
  * ready, because the server does not know that zone. */
 export function ScheduleFields({
@@ -257,11 +316,12 @@ export function EmailComposer({
   onSent: () => void
 }) {
   const queryClient = useQueryClient()
-  const { data } = useQuery(templatesQuery)
-  const [templateId, setTemplateId] = useState('')
-  // Those of the template have no `file`.
   const [files, setFiles] = useState<Attachment[]>([])
   const attachments = useAttachments(files)
+  const changeFiles = (next: Attachment[]) => {
+    setFiles(next)
+    clearErrors()
+  }
   // An email that arrives while someone writes does not change it.
   const [subject] = useState(() =>
     replySubject(emails.find(({ status }) => !isUnsent(status))?.subject ?? ''),
@@ -316,34 +376,6 @@ export function EmailComposer({
       messageOf(element)?.focus({ preventScroll: true })
   }, [afterSending, element])
 
-  function choose(nextId: string) {
-    setTemplateId(nextId)
-    clearErrors()
-    const template = data?.templates.find((row) => row.id === nextId)
-    const fill = (text = '') =>
-      fillTemplate(text, {
-        candidate_first_name: firstName(candidate.fullName),
-        candidate_full_name: candidate.fullName,
-        job_title: job.title,
-        company_name: company,
-      })
-    setFiles([...files.filter(({ file }) => file), ...(template?.files ?? [])])
-    // Not as the default values: the page asks before it drops what differs
-    // from those.
-    const texts = {
-      subject: fill(template?.subject) || subject,
-      body: fill(template?.body),
-    }
-    for (const [name, text] of Object.entries(texts)) {
-      const field = element.current?.elements.namedItem(name)
-      if (
-        field instanceof HTMLInputElement ||
-        field instanceof HTMLTextAreaElement
-      )
-        field.value = text
-    }
-  }
-
   return (
     <form
       {...form}
@@ -370,21 +402,20 @@ export function EmailComposer({
         formError={formError}
         onChange={clearErrors}
       />
-      <NativeSelectField
-        label="Template"
-        name="template"
-        hint="Choosing a template replaces the text below, and adds its files."
-        value={templateId}
+      <TemplateField
+        files={files}
+        onFiles={changeFiles}
+        fill={(text) =>
+          fillTemplate(text, {
+            candidate_first_name: firstName(candidate.fullName),
+            candidate_full_name: candidate.fullName,
+            job_title: job.title,
+            company_name: company,
+          })
+        }
+        noSubject={subject}
         disabled={pending}
-        onChange={(event) => choose(event.target.value)}
-      >
-        <option value="">None</option>
-        {data?.templates.map((row) => (
-          <option key={row.id} value={row.id}>
-            {row.name}
-          </option>
-        ))}
-      </NativeSelectField>
+      />
       {/* What is typed while it is sent would be lost. */}
       <EmailFields
         subject={subject}
@@ -395,10 +426,7 @@ export function EmailComposer({
       <EmailAttachments
         attachments={attachments}
         disabled={pending}
-        onChange={(next) => {
-          setFiles(next)
-          clearErrors()
-        }}
+        onChange={changeFiles}
       />
       {scheduling && <ScheduleFields errors={errors} disabled={pending} />}
       {/* About today, so not for an email that goes on another day. */}

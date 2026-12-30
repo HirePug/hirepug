@@ -60,7 +60,12 @@ import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import type { EmailAction } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
-import { queueEmail, scheduleEmail, sendEmail } from '#/server/jobs/email.ts'
+import {
+  queueEmail,
+  recordUnsentEmail,
+  scheduleEmail,
+  sendEmail,
+} from '#/server/jobs/email.ts'
 import { logError } from '#/server/log-error.ts'
 
 // Data access for email templates and settings, and the emails about
@@ -425,8 +430,8 @@ async function senderHeaders(
 
 /** Makes other emails to the candidates of these applications wait, and what
  * changes, rejects or deletes them. Everyone locks these in the same order, and
- * only then the count of the daily limit. */
-async function lockForEmails(tx: Tx, orgId: string, applicationIds: string[]) {
+ * only then the count of the daily limit. Returns those that still exist. */
+async function lockExisting(tx: Tx, orgId: string, applicationIds: string[]) {
   await tx
     .select({ id: organization.id })
     .from(organization)
@@ -443,6 +448,12 @@ async function lockForEmails(tx: Tx, orgId: string, applicationIds: string[]) {
     )
     .orderBy(asc(application.id))
     .for('no key update')
+  return locked.map(({ id }) => id)
+}
+
+/** The same. Fails when one of them does not exist any more. */
+async function lockForEmails(tx: Tx, orgId: string, applicationIds: string[]) {
+  const locked = await lockExisting(tx, orgId, applicationIds)
   // Deleted since the caller found it.
   if (locked.length < applicationIds.length) {
     throw new Error('This application does not exist.')
@@ -452,9 +463,10 @@ async function lockForEmails(tx: Tx, orgId: string, applicationIds: string[]) {
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
  * for each of them. Leaves out the sample job, the only one with sample
- * candidates. Returns how many emails there are. On HirePug Cloud it fails when
- * they are more than the company can still send today, and nothing in the
- * transaction may be kept then.
+ * candidates. Returns how many emails go, and for which applications the daily
+ * limit stopped them. On HirePug Cloud it fails when they are more than the
+ * company can still send today, unless `dailyLimit` says otherwise, and nothing
+ * in the transaction may be kept then.
  */
 export async function emailCandidates(
   tx: Tx,
@@ -499,7 +511,11 @@ export async function emailCandidates(
     attach?: (to: { name: string; email: string }) => EmailMessage['calendar']
     /** Without this, the emails count toward the daily limit and are refused
      * above it. */
-    dailyLimit?: 'counts, but is never refused' | 'does not count'
+    dailyLimit?:
+      | 'counts, but is never refused'
+      | 'does not count'
+      /** In the order of `applicationIds`. */
+      | 'records the rest as not sent'
     /** Sends it at a later time, and counts it on that day. Only for emails with
      * nothing more than a text and files. `id` is that of the email it replaces. */
     schedule?: { at: Date; id?: string }
@@ -533,14 +549,23 @@ export async function emailCandidates(
       ),
     )
 
-  if (dailyLimit !== 'does not count') {
-    await countEmails(tx, orgId, rows.length, {
-      neverRefuse: dailyLimit === 'counts, but is never refused',
-      at: schedule?.at,
-    })
-  }
+  rows.sort(
+    (a, b) =>
+      applicationIds.indexOf(a.applicationId) -
+      applicationIds.indexOf(b.applicationId),
+  )
 
-  for (const { applicationId, name, email, jobTitle, company } of rows) {
+  const going =
+    dailyLimit === 'does not count'
+      ? rows.length
+      : await countEmails(tx, orgId, rows.length, {
+          neverRefuse: dailyLimit === 'counts, but is never refused',
+          partly: dailyLimit === 'records the rest as not sent',
+          at: schedule?.at,
+        })
+
+  for (const [index, row] of rows.entries()) {
+    const { applicationId, name, email, jobTitle, company } = row
     const fill = (value: string) =>
       fillTemplate(value, {
         candidate_first_name: firstName(name),
@@ -562,6 +587,14 @@ export async function emailCandidates(
       sendAs: sendAs === senderId ? undefined : sendAs,
       toCandidate: true,
       body,
+    }
+    if (index >= going) {
+      await recordUnsentEmail(
+        tx,
+        { ...record, to: email, subject, unsentReason: 'daily_limit' },
+        files,
+      )
+      continue
     }
     if (schedule) {
       const draft = {
@@ -594,7 +627,10 @@ export async function emailCandidates(
       files,
     )
   }
-  return rows.length
+  return {
+    queued: going,
+    notSent: rows.slice(going).map(({ applicationId }) => applicationId),
+  }
 }
 
 /** Fails unless the viewer's emails for a job can carry this person's name. */
@@ -608,6 +644,8 @@ async function checkSender(
   const senders = await listSenders(viewer, jobId, tx)
   if (!senders.some(({ id }) => id === sendAs)) throw new Error(senderRefused)
 }
+
+const sampleGetsNone = 'Sample candidates never get emails.'
 
 /** Sends an email to a candidate now, or at `sendAt`. */
 export const sendCandidateEmail = (
@@ -627,7 +665,7 @@ export const sendCandidateEmail = (
     await checkSender(tx, viewer, jobId, sendAs)
     await lockForEmails(tx, viewer.orgId, [applicationId])
     const files = await findAttached(tx, viewer.orgId, text.files ?? [])
-    const sent = await emailCandidates(
+    const { queued } = await emailCandidates(
       tx,
       viewer.orgId,
       [applicationId],
@@ -639,7 +677,46 @@ export const sendCandidateEmail = (
         schedule: sendAt && { at: sendAt },
       },
     )
-    if (sent === 0) throw new Error('Sample candidates never get emails.')
+    if (queued === 0) throw new Error(sampleGetsNone)
+  })
+
+/**
+ * Sends one email to each of several candidates, and leaves out those who were
+ * deleted. When the daily limit has too few places left, it goes to the first of
+ * them, and is recorded as not sent for the others.
+ */
+export const sendBulkEmail = (
+  viewer: Viewer,
+  applicationIds: string[],
+  text: { subject: string; body: string; files?: Attached[] },
+) =>
+  getDb().transaction(async (tx) => {
+    const locked = await lockExisting(tx, viewer.orgId, applicationIds)
+    // Not deleted, but of another company.
+    const all = await tx.$count(
+      application,
+      inArray(application.id, applicationIds),
+    )
+    if (all > locked.length) throw new Error('This application does not exist.')
+    if (all === 0) throw new Error('These candidates do not exist any more.')
+    for (const id of locked)
+      await checkApplication(tx, viewer, id, 'workWithCandidates')
+    const files = await findAttached(tx, viewer.orgId, text.files ?? [])
+    const result = await emailCandidates(
+      tx,
+      viewer.orgId,
+      // In the order that was asked for, each of them once.
+      [...new Set(applicationIds)].filter((id) => locked.includes(id)),
+      { ...text, files },
+      {
+        senderId: viewer.userId,
+        signed: true,
+        dailyLimit: 'records the rest as not sent',
+      },
+    )
+    if (result.queued + result.notSent.length === 0)
+      throw new Error(sampleGetsNone)
+    return result
   })
 
 const isScheduled = eq(emailMessage.status, 'scheduled')
