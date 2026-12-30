@@ -269,6 +269,42 @@ it('has one review for each person and stage', async () => {
   expect(await timeline()).toHaveLength(1)
 })
 
+it('deletes a draft that is empty, and nothing else', async () => {
+  const rows = () => getDb().select().from(review).orderBy(review.id)
+  await draft(cem, 'Interview', '')
+  expect(await rows()).toEqual([])
+  await draft(cem, 'Interview', 'Hm')
+  await draft(dan, 'Interview', 'Hm')
+  await submit(cem, 'Screening', yes)
+  const others = (await rows()).filter(
+    (row) => row.authorId === dan.userId || row.status === 'submitted',
+  )
+  expect(others).toHaveLength(2)
+  expect(await draft(cem, 'Interview', '  ')).toMatchObject([
+    { stageName: 'Screening', own: yes },
+  ])
+  expect(await rows()).toEqual(others)
+  // Without a text, but with a verdict.
+  await saveDraft(cem, applicationId, stages.Interview!, no)
+  expect(await see(cem, 'Interview')).toMatchObject({ own: no })
+  // Submitted in another tab.
+  await draft(cem, 'Screening', '')
+  expect(await see(cem, 'Screening')).toMatchObject({ own: yes })
+})
+
+it('saves a draft while another tab empties it', async () => {
+  for (let round = 0; round < 10; round++) {
+    await draft(cem, 'Interview', 'One')
+    await Promise.all([
+      draft(cem, 'Interview', ''),
+      draft(cem, 'Interview', 'Two'),
+      draft(cem, 'Interview', ''),
+    ])
+  }
+  await submit(cem, 'Interview', yes)
+  expect(await getDb().select().from(review)).toHaveLength(1)
+})
+
 it('only people who see the candidate review, each for themselves', async () => {
   await submit(cem, 'Interview', yes)
   await submit(dan, 'Interview', no)

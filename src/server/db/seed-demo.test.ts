@@ -11,9 +11,9 @@ import { listDepartments } from '#/server/db/departments.ts'
 import { listLocations } from '#/server/db/locations.ts'
 import { getReport } from '#/server/db/reports.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
-import { organization, user } from '#/server/db/schema.ts'
+import { organization, review, user } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
-import { seedDemo } from '#/server/db/seed-demo.ts'
+import { TAKEAWAYS, seedDemo } from '#/server/db/seed-demo.ts'
 import { getEnv } from '#/server/env.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
@@ -103,6 +103,17 @@ it('has reviews in several stages, some hidden from the owner, and one draft', a
   expect(
     await count(sql`select count(*) n from review where status = 'draft'`),
   ).toBe(1)
+})
+
+it('has reviews that say what their verdict says', async () => {
+  const reviews = await getDb()
+    .select()
+    .from(review)
+    .where(eq(review.status, 'submitted'))
+  expect(new Set(reviews.map((row) => row.verdict)).size).toBe(4)
+  for (const { verdict, takeaways } of reviews) {
+    expect(TAKEAWAYS[verdict!]).toContain(takeaways)
+  }
 })
 
 it('has figures for every open job in the last 30 days', async () => {

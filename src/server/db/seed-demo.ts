@@ -4,7 +4,7 @@ import { newJob } from '#/components/job-form.tsx'
 import { noAddress } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
 import { ADDED_BY_TEAM } from '#/lib/application.ts'
-import type { ActivityData } from '#/lib/application.ts'
+import type { ActivityData, Verdict } from '#/lib/application.ts'
 import { fillTemplate, firstName } from '#/lib/email-templates.ts'
 import type { questionTypes } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
@@ -337,14 +337,29 @@ const NOTES = [
   'The take-home task was excellent.',
   'Prefers remote. Fine for this role.',
 ]
-const TAKEAWAYS = [
-  'Solid answers, would like to see more depth.',
-  'Very strong, I would hire.',
-  'Not the right fit for this role.',
-  'Good culture add, some gaps in experience.',
-  'Excellent problem solving in the interview.',
-  '',
-]
+/** What a review can say, by its verdict. */
+export const TAKEAWAYS: Record<Verdict, string[]> = {
+  1: [
+    'Could not explain the work on the resume.',
+    'Did not prepare, and missed the basics of the role.',
+    '',
+  ],
+  2: [
+    'Not the right fit for this role.',
+    'Friendly, but too little experience for this role.',
+    '',
+  ],
+  3: [
+    'Solid answers, would like to see more depth.',
+    'Good culture add, some gaps in experience.',
+    '',
+  ],
+  4: [
+    'Very strong, I would hire.',
+    'Excellent problem solving in the interview.',
+    '',
+  ],
+}
 const COVER_LETTER =
   'Dear Copperleaf team,\n\nI am excited to apply for this role. In my current job I lead projects from idea to release, and I would love to bring that to your team.\n\nBest regards'
 
@@ -760,14 +775,15 @@ export async function seedDemo(login: { email: string; password: string }) {
           const good = ending === 'hired' || reached >= 3
           const step = Math.max(1, last - (index % 2))
           const createdAt = at(step)
+          const verdict = r.pick<Verdict>(good ? [3, 4] : [1, 2, 3])
           await db.insert(review).values({
             organizationId: orgId,
             applicationId,
             stageId: stages[step]!.id,
             stageName: stages[step]!.name,
             authorId,
-            verdict: good ? r.pick([3, 4]) : r.pick([1, 2, 3]),
-            takeaways: r.pick(TAKEAWAYS),
+            verdict,
+            takeaways: r.pick(TAKEAWAYS[verdict]),
             status: 'submitted',
             submittedAt: createdAt,
             createdAt,
