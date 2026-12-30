@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from 'drizzle-orm/errors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stopBoss } from './jobs/boss.ts'
 import startup from './startup.ts'
@@ -60,6 +61,20 @@ it.each([
   expect(rest).toEqual([])
   expect(logged).toHaveLength(args.length)
   args.forEach((arg, index) => expect(logged?.[index]).toBe(arg))
+})
+
+it('logs a failed query of a library without its values', () => {
+  const query = new DrizzleQueryError(
+    'select $1',
+    ['ada@example.com'],
+    new Error('no connections'),
+  )
+  expect(
+    logAfterStartup(
+      '# SERVER_ERROR: ',
+      new Error('Unhandled', { cause: query }),
+    ),
+  ).toEqual([['# SERVER_ERROR: ', 'no connections']])
 })
 
 it('stops taking jobs as soon as shutdown begins', () => {

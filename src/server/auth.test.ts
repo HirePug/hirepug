@@ -1,3 +1,4 @@
+import { inspect } from 'node:util'
 import { eq, inArray, ne, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
@@ -33,6 +34,7 @@ import {
 import { getEnv } from '#/server/env.ts'
 import type { sendEmail } from '#/server/jobs/email.ts'
 import { forBrowser } from '#/server/log-error.ts'
+import { filterErrors } from '#/server/startup.ts'
 
 const sent = vi.hoisted(
   (): { to: string; subject: string; text: string }[] => [],
@@ -57,6 +59,9 @@ async function signUp(name: string) {
     .join('; ')
   return { id: response.user.id, email, headers: new Headers({ cookie }) }
 }
+
+const current = async (headers: Headers) =>
+  (await api().getSession({ headers }))?.session
 
 async function createTeam(slug: string) {
   const owner = await signUp(`${slug}-owner`)
@@ -952,9 +957,6 @@ describe('sessions', () => {
     const [cookie] = headers.getSetCookie()
     return new Headers({ cookie: cookie!.split(';')[0]! })
   }
-  const current = async (headers: Headers) =>
-    (await api().getSession({ headers }))?.session
-
   it('tells the browser nothing of a failure without the database', async () => {
     const ann = await signUp('ann')
     const log = vi.spyOn(console, 'error').mockReturnValue()
@@ -1099,6 +1101,147 @@ describe('sessions', () => {
     }
     expect(await usedAfter(59)).toBe(false)
     expect(await usedAfter(61)).toBe(true)
+  })
+})
+
+describe('the log', () => {
+  /** Everything written to the console meanwhile, with the filter that the
+   * server starts with. */
+  async function logOf(action: () => Promise<unknown>) {
+    const methods = ['error', 'warn', 'info', 'log', 'debug'] as const
+    const lines: string[] = []
+    const spies = methods.map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        const values = args.map((arg) => inspect(arg, { depth: null }))
+        lines.push(`${method}: ${values.join(' ')}`)
+      }),
+    )
+    const consoleError = console.error
+    filterErrors()
+    try {
+      await action()
+    } finally {
+      console.error = consoleError
+      for (const spy of spies) spy.mockRestore()
+    }
+    return lines.join('\n')
+  }
+
+  /** The same, while every query fails, or only those with this text. */
+  async function logOfFailure(
+    action: () => Promise<unknown>,
+    reason = 'no connections',
+    only = '',
+  ) {
+    const pool = getPool()
+    const run = pool.query.bind(pool)
+    const query = vi
+      .spyOn(pool, 'query')
+      .mockImplementation((...args: Parameters<typeof run>) =>
+        inspect(args[0]).includes(only)
+          ? Promise.reject(new Error(reason))
+          : run(...args),
+      )
+    try {
+      return await logOf(action)
+    } finally {
+      query.mockRestore()
+    }
+  }
+
+  const post = (path: string, body: object) =>
+    getAuth().handler(
+      new Request(`http://localhost:3000/api/auth${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://localhost:3000',
+          'X-Forwarded-For': '10.8.8.8',
+        },
+        body: JSON.stringify(body),
+      }),
+    )
+
+  async function expectEmptyFailure(response: Promise<Response>) {
+    const answer = await response
+    expect(answer.status).toBe(500)
+    expect(await answer.text()).toBe('')
+  }
+
+  it('has no token when the session cannot be read', async () => {
+    const ann = await signUp('ann')
+    const { token } = (await current(ann.headers))!
+    const read = () => expect(current(ann.headers)).rejects.toThrow()
+
+    const log = await logOfFailure(read)
+    expect(log).toContain('[auth]')
+    expect(log).toContain('no connections')
+    expect(log).not.toContain(token)
+
+    expect(await logOfFailure(read, '')).toContain('a query failed')
+  })
+
+  it('has no values when only the person of a session cannot be read', async () => {
+    const ann = await signUp('ann')
+    const log = await logOfFailure(
+      () => expect(current(ann.headers)).rejects.toThrow(),
+      'no connections',
+      'from "user"',
+    )
+    expect(log).toContain('no connections')
+    expect(log).not.toContain(ann.id)
+  })
+
+  // Better Auth logs only the text of an error with "table" in it.
+  it.each(['ann@example.com', 'ann@stable.com'])(
+    'has no address when %s cannot sign in',
+    async (email) => {
+      const log = await logOfFailure(() =>
+        expectEmptyFailure(
+          post('/sign-in/email', { email, password: 'correct horse' }),
+        ),
+      )
+      expect(log).toContain('[auth]')
+      expect(log).toContain('no connections')
+      expect(log).not.toContain(email)
+    },
+  )
+
+  it('has no token of a link when a password cannot be reset', async () => {
+    const token = 'secret-of-the-link'
+    const log = await logOfFailure(() =>
+      expectEmptyFailure(
+        post('/reset-password', { token, newPassword: 'correct horse' }),
+      ),
+    )
+    expect(log).toContain('[auth]')
+    expect(log).toContain('no connections')
+    expect(log).not.toContain(token)
+  })
+
+  it('keeps warnings, and the details of other errors', async () => {
+    const { logger } = await getAuth().$context
+    const log = await logOf(async () => {
+      logger.info('not logged')
+      logger.warn('Invalid id token', { provider: 'google' })
+      logger.error('Failed to get user', new Error('Google said no'))
+    })
+    expect(log).toContain(
+      "warn: '[auth]' 'Invalid id token' { provider: 'google' }",
+    )
+    expect(log).toContain("error: '[auth]' 'Failed to get user' Error: Google")
+    expect(log).not.toContain('not logged')
+  })
+
+  // `pg` gives its errors a `where`, and a transaction that cannot begin fails
+  // with one that is no failed query.
+  it('keeps an error of the database itself', async () => {
+    const { logger } = await getAuth().$context
+    const error = Object.assign(new Error('too many clients'), {
+      where: undefined,
+    })
+    const log = await logOf(async () => logger.error('error', error))
+    expect(log).toContain('too many clients')
   })
 })
 
