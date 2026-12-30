@@ -990,7 +990,9 @@ for (const view of ['board', 'table']) {
     await expect(main.getByText('Closed', { exact: true })).toBeVisible()
     await expect.poll(() => waiting).toBe(1)
     await expect(toasts(page)).toHaveCount(0)
-    await main.getByRole('button', { name: /Ann One/ }).click()
+    await main
+      .getByRole('button', { name: /^Move Ann One|stage of Ann One/ })
+      .click()
     await page.getByRole('menuitem', { name: 'Interview' }).click()
     await expect(toasts(page)).toHaveText(['Job closed'])
     // The move asks for the list again.

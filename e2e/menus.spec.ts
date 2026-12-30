@@ -112,8 +112,8 @@ for (const touch of [false, true]) {
     }) => {
       await signUpWithCompany(page, 'Olga Owner', `Beside ${touch}`)
       const board = await createBoard(page, 'Baker', {
-        // Wanda is below the menu of Rosa.
-        Applied: ['Rosa Rye', ...'BCDEFG', 'Wanda Wheat'],
+        // Wanda is below the menu of Rosa. Cards are higher for a finger.
+        Applied: ['Rosa Rye', ...(touch ? 'BCDE' : 'BCDEFG'), 'Wanda Wheat'],
       })
       const other = page.getByRole('link', { name: 'Wanda Wheat' })
       await cardMenu(page, 'Rosa Rye').evaluate((element) =>

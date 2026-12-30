@@ -307,6 +307,10 @@ test('after the last "Show more", the first new name has the focus', async ({
       const left = (await person('Person 111').boundingBox())!.x
       expect(left - (await table.boundingBox())!.x).toBeGreaterThanOrEqual(5)
       await page.keyboard.press('Tab')
+      await expect(
+        page.getByRole('button', { name: 'Tags of Person 111' }),
+      ).toBeFocused()
+      await page.keyboard.press('Tab')
       await expect(menu(page, 'Person 111')).toBeFocused()
     }
 
