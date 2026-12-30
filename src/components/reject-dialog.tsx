@@ -4,6 +4,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
+import { takeDoubleClick } from '#/components/click-beside.ts'
+import {
+  EmailAttachments,
+  unlessStopped,
+  useAttachments,
+} from '#/components/email-attachments.tsx'
 import { EmailFields, EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
   FieldShell,
@@ -26,6 +32,7 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { rejectSchema } from '#/lib/application.ts'
+import type { Attachment } from '#/lib/application.ts'
 import { orWithoutEmail } from '#/lib/email-limit.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
 import type { ApplicationChange } from '#/lib/functions/applications.ts'
@@ -34,6 +41,8 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 import { isRefusal } from '#/lib/jobs.ts'
+
+const noFiles: Attachment[] = []
 
 /** What the server says about a reason that someone removed. */
 const reasonRefused =
@@ -65,6 +74,9 @@ export function RejectDialog({
   const reason = useRef<HTMLInputElement>(null)
   const { data } = useQuery(templatesQuery)
   const template = data?.templates.find((row) => row.kind === 'rejection')
+  // Like the text, those of the template until someone changes them.
+  const [files, setFiles] = useState<Attachment[]>()
+  const attachments = useAttachments(files ?? template?.files ?? noFiles)
   const { data: signature } = useQuery({
     ...signatureQuery,
     enabled: canEmail,
@@ -76,6 +88,9 @@ export function RejectDialog({
       clearErrors()
     })
     title.current?.focus()
+    // The steps are not equally tall, so a second click can land beside the
+    // dialog, which would close it.
+    takeDoubleClick(title.current)
   }
   /** Whether someone removed the reason. Its field then says so. */
   const isGone = (reasonId: string) =>
@@ -96,7 +111,10 @@ export function RejectDialog({
         action: 'reject',
         reasonId,
         details,
-        email: 'subject' in email ? emailSchema.parse(email) : undefined,
+        email:
+          'subject' in email
+            ? { ...emailSchema.parse(email), files: attachments.files }
+            : undefined,
       } as const
       try {
         await onReject(change)
@@ -112,6 +130,7 @@ export function RejectDialog({
           reason.current?.focus()
           return
         }
+        if (title.current && attachments.refuse(message)) return
         throw error
       }
       onClose()
@@ -155,7 +174,13 @@ export function RejectDialog({
               : 'You can re-qualify them later.'}
           </DialogDescription>
         </DialogHeader>
-        <form {...form} className="grid gap-4">
+        <form
+          {...form}
+          onSubmit={
+            writing ? unlessStopped(attachments, form.onSubmit) : form.onSubmit
+          }
+          className="grid grid-cols-1 gap-4"
+        >
           {/* Both steps stay in the form, so going back and forth keeps them. */}
           <div hidden={writing} className="grid gap-4">
             <ReasonField ref={reason} error={errors.reasonId} />
@@ -178,13 +203,21 @@ export function RejectDialog({
             )}
           </div>
           {canEmail && template && (
-            <div hidden={!writing} className="grid gap-4">
+            <div hidden={!writing} className="grid grid-cols-1 gap-4">
               <EmailNotSetUp />
               <EmailFields
                 subject={template.subject}
                 body={template.body}
                 signature={signature}
                 errors={errors}
+              />
+              <EmailAttachments
+                attachments={attachments}
+                disabled={pending}
+                onChange={(next) => {
+                  setFiles(next)
+                  clearErrors()
+                }}
               />
             </div>
           )}

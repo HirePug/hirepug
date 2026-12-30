@@ -9,6 +9,7 @@ import {
   addCandidateSchema,
   applicationFilterSchema,
   applicationTabSchema,
+  attachmentSchema,
   candidateSchema,
   rejectSchema,
   reviewDraftSchema,
@@ -19,6 +20,7 @@ import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
+import { readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
@@ -32,6 +34,7 @@ import * as feedback from '#/server/db/feedback.ts'
 import { listJobTeam, listSenders } from '#/server/db/job-access.ts'
 import { findJob } from '#/server/db/jobs.ts'
 import * as reviews from '#/server/db/reviews.ts'
+import { withUploads } from '#/server/email-files.ts'
 import { getEnv } from '#/server/env.ts'
 
 const id = z.uuid()
@@ -269,45 +272,55 @@ export function forgetOlderEmails(
   })
 }
 
-/** Changes one or more applications. Returns how many really changed. */
-export const changeApplications = createServerFn({ method: 'POST' })
-  .middleware([requireMember])
-  .validator(
-    z.object({
-      ids: z.array(id).min(1).max(PAGE_SIZE),
-      change: z.discriminatedUnion('action', [
-        z.object({ action: z.literal('move'), stageId: id }),
-        rejectSchema.extend({
-          action: z.literal('reject'),
-          email: emailSchema.optional(),
-        }),
-        z.object({ action: z.literal('withdraw') }),
-        z.object({ action: z.literal('restore') }),
-        rejectSchema
-          .pick({ reasonId: true })
-          .extend({ action: z.literal('change_reason') }),
-      ]),
+const emailWithFiles = emailSchema.extend({ files: z.array(attachmentSchema) })
+
+const changeSchema = z.object({
+  ids: z.array(id).min(1).max(PAGE_SIZE),
+  change: z.discriminatedUnion('action', [
+    z.object({ action: z.literal('move'), stageId: id }),
+    rejectSchema.extend({
+      action: z.literal('reject'),
+      email: emailWithFiles.optional(),
     }),
-  )
-  .handler(({ data: { ids, change }, context }) =>
-    applications.changeApplications(
-      context.membership,
-      ids,
-      change.action === 'reject'
-        ? {
-            action: 'reject',
-            reasonId: change.reasonId || undefined,
-            details: change.details || undefined,
-            email: change.email,
-          }
-        : change.action === 'change_reason'
+    z.object({ action: z.literal('withdraw') }),
+    z.object({ action: z.literal('restore') }),
+    rejectSchema
+      .pick({ reasonId: true })
+      .extend({ action: z.literal('change_reason') }),
+  ]),
+})
+export type ApplicationChange = z.input<typeof changeSchema>['change']
+
+const changeWithForm = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator((form: unknown) => changeSchema.parse(readForm(form)))
+  .handler(({ data: { ids, change }, context: { membership } }) => {
+    if (change.action !== 'reject') {
+      return applications.changeApplications(
+        membership,
+        ids,
+        change.action === 'change_reason'
           ? { ...change, reasonId: change.reasonId || undefined }
           : change,
-    ),
-  )
-export type ApplicationChange = Parameters<
-  typeof changeApplications
->[0]['data']['change']
+      )
+    }
+    const { reasonId, details, email } = change
+    return withUploads(membership, email?.files ?? [], (files) =>
+      applications.changeApplications(membership, ids, {
+        action: 'reject',
+        reasonId: reasonId || undefined,
+        details: details || undefined,
+        email: email && { ...email, files },
+      }),
+    )
+  })
+
+/** Changes one or more applications. Returns how many really changed. */
+export const changeApplications = ({
+  data,
+}: {
+  data: z.input<typeof changeSchema>
+}) => changeWithForm({ data: toForm(data) })
 
 const changedFirst = 'Someone else changed this application first.'
 
@@ -362,52 +375,73 @@ export const updateCandidate = createServerFn({ method: 'POST' })
     applications.updateCandidate(context.membership, candidateId, input),
   )
 
-export const sendCandidateEmail = createServerFn({ method: 'POST' })
+const newEmailSchema = emailWithFiles.extend({
+  applicationId: id,
+  sendAs: id.optional(),
+  // Text in a form.
+  sendAt: z.coerce.date<Date>().optional(),
+})
+
+const sendWithForm = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(
-    emailSchema.extend({
-      applicationId: id,
-      sendAs: id.optional(),
-      sendAt: z.date().optional(),
-    }),
+  .validator((form: unknown) => newEmailSchema.parse(readForm(form)))
+  .handler(
+    ({
+      data: { applicationId, sendAs, sendAt, files: attached, ...text },
+      context: { membership },
+    }) =>
+      withUploads(membership, attached, (files) =>
+        emails.sendCandidateEmail(
+          membership,
+          applicationId,
+          { ...text, files },
+          sendAs,
+          sendAt,
+        ),
+      ),
   )
-  .handler(({ data: { applicationId, sendAs, sendAt, ...text }, context }) =>
-    emails.sendCandidateEmail(
-      context.membership,
-      applicationId,
-      text,
-      sendAs,
-      sendAt,
-    ),
-  )
+
+export const sendCandidateEmail = ({
+  data,
+}: {
+  data: z.input<typeof newEmailSchema>
+}) => sendWithForm({ data: toForm(data) })
 
 const scheduled = z.object({ applicationId: id, emailId: id })
 
-export const editScheduledEmail = createServerFn({ method: 'POST' })
+const editedEmailSchema = emailWithFiles.extend({
+  ...scheduled.shape,
+  sendAs: id.optional(),
+  sendAt: z.coerce.date<Date>(),
+  savedAt: z.coerce.date<Date>(),
+})
+
+const editWithForm = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(
-    emailSchema.extend({
-      ...scheduled.shape,
-      sendAs: id.optional(),
-      sendAt: z.date(),
-      savedAt: z.date(),
-    }),
-  )
+  .validator((form: unknown) => editedEmailSchema.parse(readForm(form)))
   .handler(
     ({
-      data: { applicationId, emailId, sendAs, sendAt, savedAt, ...text },
-      context,
+      data: { applicationId, emailId, sendAs, sendAt, savedAt, ...email },
+      context: { membership },
     }) =>
-      emails.editScheduledEmail(
-        context.membership,
-        applicationId,
-        emailId,
-        savedAt,
-        text,
-        sendAt,
-        sendAs,
+      withUploads(membership, email.files, (files) =>
+        emails.editScheduledEmail(
+          membership,
+          applicationId,
+          emailId,
+          savedAt,
+          { ...email, files },
+          sendAt,
+          sendAs,
+        ),
       ),
   )
+
+export const editScheduledEmail = ({
+  data,
+}: {
+  data: z.input<typeof editedEmailSchema>
+}) => editWithForm({ data: toForm(data) })
 
 export const sendScheduledNow = createServerFn({ method: 'POST' })
   .middleware([requireMember])

@@ -8,7 +8,7 @@ import { getEnv } from '#/server/env.ts'
 let transport: Transporter | undefined
 
 export const smtpDriver: EmailDriver = {
-  async send({ calendar, fromName, ...message }) {
+  async send({ calendar, files, fromName, ...message }) {
     const env = getEnv()
     transport ??= createTransport({
       host: env.SMTP_HOST,
@@ -30,6 +30,11 @@ export const smtpDriver: EmailDriver = {
     await transport.sendMail({
       from: senderNamed(fromName),
       ...message,
+      attachments: files?.map(({ name, type, content }) => ({
+        filename: name,
+        contentType: type,
+        content,
+      })),
       icalEvent: calendar && { ...calendar, filename: 'interview.ics' },
     })
   },

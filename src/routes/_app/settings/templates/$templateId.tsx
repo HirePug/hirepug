@@ -3,6 +3,10 @@ import { createFileRoute, notFound, useRouter } from '@tanstack/react-router'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved } from '#/components/actions.tsx'
+import {
+  EmailAttachments,
+  useAttachments,
+} from '#/components/email-attachments.tsx'
 import { errorMessage, useIsOpen } from '#/components/form.tsx'
 import { BackIcon } from '#/components/icons.tsx'
 import {
@@ -14,6 +18,7 @@ import type { FieldNote } from '#/components/slug-field.tsx'
 import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
+import type { Attachment } from '#/lib/application.ts'
 import {
   defaultTemplates,
   fillTemplate,
@@ -49,13 +54,23 @@ export const Route = createFileRoute('/_app/settings/templates/$templateId')({
   component: TemplateEditor,
 })
 
-const textsOf = ({
+type Draft = {
+  name: string
+  subject: string
+  body: string
+  files: Attachment[]
+}
+const draftOf = ({ name, subject, body, files }: Draft): Draft => ({
   name,
   subject,
   body,
-}: Record<'name' | 'subject' | 'body', string>) => ({ name, subject, body })
+  files,
+})
 
-const blank = defaultTemplates.find((row) => row.kind === 'custom')!
+const blank = {
+  ...defaultTemplates.find((row) => row.kind === 'custom')!,
+  files: [],
+}
 
 // Most saves are too quick to show it.
 const whileSaving = 'transition disabled:delay-300'
@@ -73,21 +88,23 @@ function TemplateEditor() {
     id: undefined,
     name: '',
   }
-  const [draft, setDraft] = useState(textsOf(saved))
+  const [draft, setDraft] = useState(draftOf(saved))
   // A save can be answered after its editor was left and opened again. What
   // nobody touched follows what is saved, or saving would put the old text back.
   const [shown, setShown] = useState(draft)
   // Not when a teammate deleted it: the text is all that is left.
   if (saved.id && keysOf(shown).some((key) => shown[key] !== saved[key])) {
-    const follow = (key: keyof typeof shown) =>
+    const follow = <TKey extends keyof Draft>(key: TKey) =>
       draft[key] === shown[key] ? saved[key] : draft[key]
-    setShown(textsOf(saved))
+    setShown(draftOf(saved))
     setDraft({
       name: follow('name'),
       subject: follow('subject'),
       body: follow('body'),
+      files: follow('files'),
     })
   }
+  const attachments = useAttachments(draft.files)
   const [cursor, setCursor] = useState<number>()
   const [status, setStatus] = useState<FieldNote>()
   const [pending, setPending] = useState(false)
@@ -98,7 +115,8 @@ function TemplateEditor() {
   const dirty =
     draft.name !== saved.name ||
     draft.subject !== saved.subject ||
-    draft.body !== saved.body
+    draft.body !== saved.body ||
+    draft.files !== saved.files
   const odd = unknownPlaceholder(`${draft.subject}\n${draft.body}`)
   const missing = !draft.name.trim()
     ? 'Give the template a name.'
@@ -107,7 +125,7 @@ function TemplateEditor() {
       : !draft.body.trim()
         ? 'Write the message.'
         : ''
-  const ready = dirty && !missing && !odd
+  const ready = dirty && !missing && !odd && !attachments.problem
   const fill = (text: string) => fillTemplate(text, sample.values)
 
   const put = (changes: Partial<typeof draft>) => {
@@ -127,10 +145,11 @@ function TemplateEditor() {
     setPending(true)
     // Or why the last save failed stands there until the answer to this one.
     setStatus(undefined)
-    const name = draft.name.trim()
+    const { files, ...texts } = draft
+    const name = texts.name.trim()
     try {
       await saveTemplate({
-        data: { templateId: saved.id, template: { ...draft, name } },
+        data: { templateId: saved.id, template: { ...texts, name }, files },
       })
       await queryClient.invalidateQueries(templatesQuery)
       // They did not wait, and may be typing elsewhere by now.
@@ -138,14 +157,30 @@ function TemplateEditor() {
       toast.success(`${name} saved`)
     } catch (error) {
       if (isOpen(editor.current)) {
-        setStatus({ text: errorMessage(error), loud: true })
+        refuse(error, 'The template was not saved.')
       } else sayNotSaved(`${name} was not saved.`, errorMessage(error))
     }
     setPending(false)
   }
 
+  /** Says why something did not work: at the files, if it is about those. */
+  function refuse(error: unknown, notDone: string) {
+    const message = errorMessage(error)
+    setStatus({
+      text: attachments.refuse(message)
+        ? `${notDone} Check the attachments.`
+        : message,
+      loud: true,
+    })
+  }
+
   async function test() {
-    setStatus(undefined)
+    if (attachments.stop()) return
+    setStatus(
+      draft.files.some(({ file }) => file)
+        ? { text: 'Sending the test…' }
+        : undefined,
+    )
     try {
       await sendTemplateTest({ data: draft })
       setStatus({
@@ -154,7 +189,7 @@ function TemplateEditor() {
           : "Email isn't set up here, so the test went to the server log.",
       })
     } catch (error) {
-      setStatus({ text: errorMessage(error), loud: true })
+      refuse(error, 'The test was not sent.')
     }
   }
 
@@ -275,6 +310,12 @@ function TemplateEditor() {
               ))}
             </div>
           </div>
+          <EmailAttachments
+            attachments={attachments}
+            disabled={pending}
+            canDownload
+            onChange={(files) => put({ files })}
+          />
         </div>
         <section
           aria-label="Preview"
@@ -295,6 +336,18 @@ function TemplateEditor() {
             <div className="min-h-[260px] p-5 leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
               {fill(draft.body)}
             </div>
+            {draft.files.length > 0 && (
+              <ul
+                aria-label="Attachments"
+                className="flex flex-col gap-1 border-t border-[#c6d8ea] px-5 py-4 font-semibold [overflow-wrap:anywhere]"
+              >
+                {draft.files.map(({ id: fileId, name }) => (
+                  <li key={fileId}>
+                    <bdi>{name}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
       </div>
@@ -307,7 +360,7 @@ function TemplateEditor() {
         onSave={save}
         onDiscard={() => {
           if (!saved.id) return void leave()
-          setDraft(textsOf(saved))
+          setDraft(draftOf(saved))
           setStatus(undefined)
         }}
         note={note}

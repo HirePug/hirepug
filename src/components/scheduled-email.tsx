@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, sayNotSaved, useAction } from '#/components/actions.tsx'
 import {
+  EmailAttachments,
+  unlessStopped,
+  useAttachments,
+} from '#/components/email-attachments.tsx'
+import {
   EmailFields,
   ScheduleFields,
   SenderField,
@@ -26,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
+import type { Attachment } from '#/lib/application.ts'
 import {
   isSendAtProblem,
   scheduledEmailSchema,
@@ -127,6 +133,12 @@ export function EditEmailDialog({
     // An owner or admin who is not on the job can still write themselves.
     ({ name }) => `You can't send this as ${name}. Choose someone else.`,
   )
+  const [files, setFiles] = useState<Attachment[]>(() =>
+    email.attachments.flatMap(({ name, fileId, size }) =>
+      fileId ? { id: fileId, name, size: size ?? 0 } : [],
+    ),
+  )
+  const attachments = useAttachments(files)
   const timeZone = viewerTimeZone()
   const { form, errors, setErrors, clearErrors, formError, pending } = useForm(
     // Its time can pass while the dialog is open. The server then says that the
@@ -141,6 +153,7 @@ export function EditEmailDialog({
               emailId,
               savedAt,
               sendAs: sender.from.id,
+              files,
               ...text,
             },
           }),
@@ -149,6 +162,7 @@ export function EditEmailDialog({
         // The page behind the dialog shows what became of the email.
         void queryClient.invalidateQueries({ queryKey: jobsKey })
         const message = errorMessage(error)
+        if (isOpen() && attachments.refuse(message)) return
         if (!isOpen() || !isSendAtProblem(message)) throw error
         const field = sendAtField(text.sendAt, timeZone)
         setErrors({ [field]: message })
@@ -191,7 +205,11 @@ export function EditEmailDialog({
             email goes as it was.
           </DialogDescription>
         </DialogHeader>
-        <form {...form} className="grid grid-cols-1 gap-4">
+        <form
+          {...form}
+          onSubmit={unlessStopped(attachments, form.onSubmit)}
+          className="grid grid-cols-1 gap-4"
+        >
           <SenderField
             sender={sender}
             senders={senders}
@@ -206,6 +224,14 @@ export function EditEmailDialog({
             signature={sender.from.signature}
             errors={errors}
             readOnly={pending}
+          />
+          <EmailAttachments
+            attachments={attachments}
+            disabled={pending}
+            onChange={(next) => {
+              setFiles(next)
+              clearErrors()
+            }}
           />
           <ScheduleFields
             at={scheduledFor ?? undefined}

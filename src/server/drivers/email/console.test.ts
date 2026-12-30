@@ -3,6 +3,25 @@ import { consoleDriver } from './console.ts'
 
 const message = { to: 'b@x.com', subject: 'Hi', text: 'Text', html: '' }
 
+it('prints the names of the files', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const file = { type: 'application/pdf', content: Buffer.from('%PDF') }
+  await consoleDriver.send(
+    {
+      ...message,
+      files: [
+        { ...file, name: 'a.pdf' },
+        { ...file, name: 'b.pdf' },
+      ],
+    },
+    '1',
+  )
+  expect(log).toHaveBeenCalledWith(
+    '[email] To: b@x.com\nSubject: Hi\n\nText\n\nFiles: a.pdf, b.pdf\n',
+  )
+  log.mockReset()
+})
+
 it('prints the headers that are set', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   await consoleDriver.send(message, '1')

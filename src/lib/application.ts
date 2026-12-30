@@ -127,6 +127,56 @@ export const CAPTCHA_FIELD = 'captcha'
 export const fileExtension = (name: string) =>
   name.split('.').at(-1)!.toLowerCase()
 
+/** Of one email or template, whose files are checked like resumes, and are at
+ * most `MAX_RESUME_BYTES` together. */
+export const MAX_ATTACHMENTS = 20
+
+/** A file in the list of an email or a template that someone writes. */
+export type Attachment = {
+  id: string
+  name: string
+  size: number
+  /** Only of one that they chose, and that HirePug does not have yet. */
+  file?: File
+}
+
+/** The same as the server gets it. */
+export const attachmentSchema = z.union([
+  z.object({ name: z.string(), file: z.file() }),
+  z.object({ name: z.string(), id: z.uuid() }),
+])
+export type AttachmentInput = z.output<typeof attachmentSchema>
+
+const isWrongType = (name: string) => `${name} is not a PDF, DOC or DOCX file.`
+const isEmpty = (name: string) => `${name} is empty.`
+export const isWrongContent = (name: string) =>
+  `${name} is not a valid PDF, DOC or DOCX file.`
+export const isGone = (name: string) =>
+  `${name} is no longer there. Remove it from the list.`
+export const tooManyAttachments = `Attach at most ${MAX_ATTACHMENTS} files.`
+const tooLarge = 'The files are larger than 10 MB together. Remove one or more.'
+
+/** Why these files cannot go with an email, if so. */
+export function attachmentProblem(
+  files: Pick<Attachment, 'name' | 'size'>[],
+): string | undefined {
+  for (const { name, size } of files) {
+    if (!Object.hasOwn(resumeTypes, fileExtension(name)))
+      return isWrongType(name)
+    if (size === 0) return isEmpty(name)
+  }
+  if (files.length > MAX_ATTACHMENTS) return tooManyAttachments
+  if (files.reduce((sum, { size }) => sum + size, 0) > MAX_RESUME_BYTES)
+    return tooLarge
+}
+
+/** Whether the server refused something because of its files. */
+export const isAboutAttachments = (message: string) =>
+  [tooManyAttachments, tooLarge].includes(message) ||
+  [isWrongType, isEmpty, isWrongContent, isGone].some((say) =>
+    message.endsWith(say('')),
+  )
+
 export type FormSettings = Required<z.output<typeof formSettingsSchema>>
 export type Question = QuestionInput & { id: string }
 

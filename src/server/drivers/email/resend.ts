@@ -30,11 +30,19 @@ async function findMessageId(sent: Response): Promise<string | undefined> {
 
 export const resendDriver: EmailDriver = {
   async send(message, key) {
-    const { to, subject, text, html, replyTo, calendar } = message
+    const { to, subject, text, html, replyTo, calendar, files } = message
     const { messageId, inReplyTo, references, recordId } = message
+    const attached = [...(files ?? [])]
+    if (calendar) {
+      attached.push({
+        name: 'interview.ics',
+        type: `text/calendar; charset=utf-8; method=${calendar.method}`,
+        content: Buffer.from(calendar.content),
+      })
+    }
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(files ? 120_000 : 30_000),
       headers: {
         Authorization: `Bearer ${getEnv().RESEND_API_KEY}`,
         'Content-Type': 'application/json',
@@ -55,13 +63,14 @@ export const resendDriver: EmailDriver = {
         },
         // Emails to candidates, when HirePug receives events.
         tags: messageId && recordId && [{ name: RECORD_TAG, value: recordId }],
-        attachments: calendar && [
-          {
-            filename: 'interview.ics',
-            content: Buffer.from(calendar.content).toString('base64'),
-            content_type: `text/calendar; charset=utf-8; method=${calendar.method}`,
-          },
-        ],
+        attachments:
+          attached.length > 0
+            ? attached.map(({ name, type, content }) => ({
+                filename: name,
+                content: content.toString('base64'),
+                content_type: type,
+              }))
+            : undefined,
       }),
     })
     if (response.ok) return messageId ? findMessageId(response) : undefined

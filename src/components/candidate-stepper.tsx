@@ -153,10 +153,11 @@ const wantsToStay = () => hasUnsavedText() && !confirmLeaving()
 export const useUnsavedQuestion = () =>
   useBlocker({ shouldBlockFn: wantsToStay, enableBeforeUnload: hasUnsavedText })
 
-/** Whether a form on the page differs from what is saved. React keeps the
+/** Whether a form on the page has files, or differs from what is saved. React keeps the
  * default values up to date after saving. Nothing is saved any more in a form
  * that says so with `data-lost`. */
 const hasUnsavedText = () =>
+  document.querySelector('main form [data-unsaved]') !== null ||
   [
     ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
       'main form :is(input, textarea)',

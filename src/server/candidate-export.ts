@@ -42,14 +42,13 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     Awaited<ReturnType<typeof listEmailsToReview>>[number],
     'candidate'
   >) {
-    const received = message.direction === 'in'
     const list = []
     for (const { name, fileId } of attachments)
       list.push({ name, file: await addFile('attachments', fileId, name) })
     return {
       ...message,
-      status: received ? undefined : status,
-      attachments: received ? list : undefined,
+      status: message.direction === 'in' ? undefined : status,
+      attachments: list,
     }
   }
   const applications = []

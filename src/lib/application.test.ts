@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { answersSchema, applicationSchema } from './application.ts'
+import {
+  MAX_RESUME_BYTES,
+  answersSchema,
+  applicationSchema,
+  attachmentProblem,
+  attachmentSchema,
+  isAboutAttachments,
+  isGone,
+  isWrongContent,
+} from './application.ts'
 import type { FormSettings, Question } from './application.ts'
+import { readForm, toForm } from './form-data.ts'
 
 const settings: FormSettings = {
   resumeField: 'optional',
@@ -23,6 +33,55 @@ const problems = (changes: Partial<FormSettings>, input: object) =>
   applicationSchema({ ...settings, ...changes })
     .safeParse({ ...empty, ...input })
     .error?.issues.map((issue) => issue.path[0])
+
+describe('attachmentProblem', () => {
+  const files = (count: number, size = 1) =>
+    Array.from({ length: count }, () => ({ name: 'cv.PDF', size }))
+
+  it('allows 20 files of 10 MB together', () => {
+    expect(attachmentProblem([])).toBeUndefined()
+    expect(attachmentProblem(files(20))).toBeUndefined()
+    expect(attachmentProblem(files(2, MAX_RESUME_BYTES / 2))).toBeUndefined()
+  })
+
+  it.each([
+    [[{ name: 'a.png', size: 1 }], 'a.png is not a PDF, DOC or DOCX file.'],
+    [[{ name: 'pdf.toString', size: 1 }], /is not a PDF/],
+    [[{ name: 'a.doc', size: 0 }], 'a.doc is empty.'],
+    [files(21), 'Attach at most 20 files.'],
+    [[...files(1, MAX_RESUME_BYTES), ...files(1)], /larger than 10 MB/],
+  ])('says what is wrong', (list, message) => {
+    const problem = attachmentProblem(list)
+    expect(problem).toMatch(message)
+    expect(isAboutAttachments(problem!)).toBe(true)
+  })
+
+  it('knows what the server says about files', () => {
+    expect(isAboutAttachments(isWrongContent('a.pdf'))).toBe(true)
+    expect(isAboutAttachments(isGone('a.pdf'))).toBe(true)
+    expect(isAboutAttachments('Sample candidates never get emails.')).toBe(
+      false,
+    )
+  })
+})
+
+it('files travel in their places in a form', () => {
+  const own = new File(['x'], 'b.pdf')
+  const id = crypto.randomUUID()
+  const list = [
+    { id, name: 'a.pdf', size: 1 },
+    { id: 'new-1', name: 'b.pdf', size: 1, file: own },
+    { id, name: 'c.pdf', size: 1 },
+  ]
+  const read = readForm(toForm({ list })) as { list: unknown[] }
+  expect(read.list.map((item) => attachmentSchema.parse(item))).toEqual([
+    { id, name: 'a.pdf' },
+    { name: 'b.pdf', file: own },
+    { id, name: 'c.pdf' },
+  ])
+  // Not something that the browser only says is a file.
+  expect(attachmentSchema.safeParse({ name: 'x', file: 7 }).success).toBe(false)
+})
 
 describe('applicationSchema', () => {
   it('turns empty optional fields into null', () => {

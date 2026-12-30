@@ -710,6 +710,30 @@ export const emailTemplate = pgTable(
   (table) => [index().on(table.organizationId)],
 )
 
+export const emailTemplateFile = pgTable(
+  'email_template_file',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    // Empty for a day after the file was taken out of the template, or the
+    // template was deleted: see `deleteLeftoverFiles`.
+    templateId: uuid().references(() => emailTemplate.id, {
+      onDelete: 'set null',
+    }),
+    fileId: uuid()
+      .notNull()
+      .references(() => file.id, { onDelete: 'cascade' }),
+    // Within the template.
+    position: integer().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.templateId),
+    index().on(table.fileId),
+  ],
+)
+
 /** Emails about applications. Account emails are not recorded. */
 export const emailMessage = pgTable(
   'email_message',
@@ -779,7 +803,8 @@ export const emailMessage = pgTable(
   ],
 )
 
-/** The files of an answer from a candidate, also those that were not saved. */
+/** The files of an email to or from a candidate. Of an answer also those that
+ * were not saved. */
 export const emailAttachment = pgTable(
   'email_attachment',
   {

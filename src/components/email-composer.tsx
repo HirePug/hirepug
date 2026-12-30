@@ -7,6 +7,11 @@ import { toast } from 'sonner'
 import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
 import { keepInPlace } from '#/components/conversation.tsx'
 import {
+  EmailAttachments,
+  unlessStopped,
+  useAttachments,
+} from '#/components/email-attachments.tsx'
+import {
   Field,
   FieldShell,
   FormError,
@@ -21,6 +26,7 @@ import {
 } from '#/components/placeholder-picker.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import type { Attachment } from '#/lib/application.ts'
 import { emailsLeftText, isOverLimit } from '#/lib/email-limit.ts'
 import {
   emailSchema,
@@ -253,6 +259,9 @@ export function EmailComposer({
   const queryClient = useQueryClient()
   const { data } = useQuery(templatesQuery)
   const [templateId, setTemplateId] = useState('')
+  // Those of the template have no `file`.
+  const [files, setFiles] = useState<Attachment[]>([])
+  const attachments = useAttachments(files)
   // An email that arrives while someone writes does not change it.
   const [subject] = useState(() =>
     replySubject(emails.find(({ status }) => !isUnsent(status))?.subject ?? ''),
@@ -275,7 +284,7 @@ export function EmailComposer({
       try {
         await sender.orRefused(
           sendCandidateEmail({
-            data: { applicationId: id, sendAs: from.id, ...email },
+            data: { applicationId: id, sendAs: from.id, files, ...email },
           }),
         )
       } catch (error) {
@@ -285,6 +294,7 @@ export function EmailComposer({
         // In another tab of the timeline, nobody sees the form.
         if (isOpen() && !element.current?.checkVisibility())
           sayNotSaved(notSaved, errorMessage(error))
+        if (isOpen() && attachments.refuse(errorMessage(error))) return
         throw error
       }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
@@ -317,6 +327,7 @@ export function EmailComposer({
         job_title: job.title,
         company_name: company,
       })
+    setFiles([...files.filter(({ file }) => file), ...(template?.files ?? [])])
     // Not as the default values: the page asks before it drops what differs
     // from those.
     const texts = {
@@ -336,6 +347,7 @@ export function EmailComposer({
   return (
     <form
       {...form}
+      onSubmit={unlessStopped(attachments, form.onSubmit)}
       ref={element}
       aria-label="New email"
       className="grid scroll-m-3 gap-4 rounded-2xl border p-3"
@@ -361,7 +373,7 @@ export function EmailComposer({
       <NativeSelectField
         label="Template"
         name="template"
-        hint="Choosing a template replaces the text below."
+        hint="Choosing a template replaces the text below, and adds its files."
         value={templateId}
         disabled={pending}
         onChange={(event) => choose(event.target.value)}
@@ -379,6 +391,14 @@ export function EmailComposer({
         signature={from.signature}
         errors={errors}
         readOnly={pending}
+      />
+      <EmailAttachments
+        attachments={attachments}
+        disabled={pending}
+        onChange={(next) => {
+          setFiles(next)
+          clearErrors()
+        }}
       />
       {scheduling && <ScheduleFields errors={errors} disabled={pending} />}
       {/* About today, so not for an email that goes on another day. */}

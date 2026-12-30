@@ -51,6 +51,8 @@ import {
   seesJob,
   seesNote,
 } from '#/server/db/job-access.ts'
+import { findAttached, isTemplateFile } from '#/server/db/files.ts'
+import type { Attached } from '#/server/db/files.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
   lockReasonForUse,
@@ -608,12 +610,14 @@ const emailColumns = {
   status: emailMessage.status,
   isUnread: sql<boolean>`(${isUnread})`,
   /** In the order of the email. Without a `fileId` if it was not saved. */
-  attachments: sql<{ name: string; fileId: string | null }[]>`(
+  attachments: sql<
+    { name: string; fileId: string | null; size: number | null }[]
+  >`(
     select coalesce(
-      json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}) order by ${emailAttachment.position}),
+      json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}, 'size', ${file.sizeBytes}) order by ${emailAttachment.position}),
       '[]'
     )
-    from ${emailAttachment}
+    from ${emailAttachment} left join ${file} on ${file.id} = ${emailAttachment.fileId}
     where ${emailAttachment.emailMessageId} = ${emailMessage.id}
   )`,
   createdAt: emailMessage.createdAt,
@@ -1068,7 +1072,7 @@ export type ApplicationChange =
       reasonId?: string
       details?: string
       /** Sent to everyone who is rejected. */
-      email?: { subject: string; body: string }
+      email?: { subject: string; body: string; files?: Attached[] }
     }
   | { action: 'withdraw' }
   | { action: 'restore' }
@@ -1212,17 +1216,25 @@ export function changeApplications(
       await cancelScheduledEmails(tx, viewer.orgId, changed, status)
     }
     if (change.action === 'reject' && change.email) {
-      await emailCandidates(tx, viewer.orgId, changed, change.email, {
-        senderId: actorId,
-        signed: true,
-      })
+      const files = await findAttached(
+        tx,
+        viewer.orgId,
+        change.email.files ?? [],
+      )
+      await emailCandidates(
+        tx,
+        viewer.orgId,
+        changed,
+        { ...change.email, files },
+        { senderId: actorId, signed: true },
+      )
     }
     return rows.length
   })
 }
 
-/** A resume, or a file that came with an email, in any organization this user
- * belongs to. */
+/** A resume, or the file of an email or a template, in any organization this
+ * user belongs to. */
 export async function findFileForUser(userId: string, fileId: string) {
   const [row] = await getDb()
     .select({
@@ -1253,6 +1265,7 @@ export async function findFileForUser(userId: string, fileId: string) {
         eq(member.userId, userId),
         or(
           isNotNull(application.id),
+          isTemplateFile(),
           // Under "Needs review".
           and(isNotNull(emailMessage.candidateId), memberManages),
         ),

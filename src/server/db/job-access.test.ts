@@ -49,6 +49,7 @@ import {
   candidate,
   emailAttachment,
   emailMessage,
+  emailTemplateFile,
   file,
   interview,
   interviewInterviewer,
@@ -333,6 +334,34 @@ it('only people who can work with candidates get the files of emails', async () 
     expect(await gets(viewer, stored!.id)).toBe(true)
     expect(await names(viewer)).toEqual(['offer.pdf', 'photo.png'])
   }
+})
+
+it('everyone in the company gets the files of a template, and nobody else', async () => {
+  const [stored] = await getDb()
+    .insert(file)
+    .values({
+      organizationId: orgId,
+      storageKey: 'key',
+      originalName: 'offer.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 1,
+    })
+    .returning()
+  const gets = async ({ userId }: Viewer) =>
+    (await applications.findFileForUser(userId, stored!.id)) !== undefined
+  // Someone uploaded it, and has sent or saved nothing yet.
+  expect(await gets(ada)).toBe(false)
+  const [template] = await emails.listTemplates(orgId)
+  await getDb().insert(emailTemplateFile).values({
+    organizationId: orgId,
+    templateId: template!.id,
+    fileId: stored!.id,
+    position: 0,
+  })
+  const spy = await join('Spy', 'owner', await createOrg('other'))
+  for (const viewer of [ada, bea, cem, dan])
+    expect(await gets(viewer)).toBe(true)
+  expect(await gets(spy)).toBe(false)
 })
 
 it('only people who can work with candidates read the emails', async () => {
