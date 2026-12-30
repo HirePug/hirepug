@@ -630,7 +630,7 @@ test('the exports in the settings dialogs are refused above the dialog', async (
     await expectNoFile(tab, () =>
       tab.getByRole('link', { name: 'Export them as CSV' }).click(),
     )
-    // Nothing covers it, once it has slid in from above the window. Behind a
+    // Nothing covers it, once it has slid in from below the window. Behind a
     // dialog nothing takes a click, so look at the order instead.
     await expect
       .poll(() =>

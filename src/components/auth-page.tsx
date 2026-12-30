@@ -287,7 +287,7 @@ export async function signOut() {
   }
 }
 
-/** For pages that have no messages at the top. */
+/** For pages that have no floating messages. */
 export function SignOutButton({
   next = '/sign-in',
   ...button

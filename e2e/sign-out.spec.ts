@@ -125,7 +125,7 @@ test('the account menu says when signing out did not work', async ({
     .toBe(true)
   // The message leaves the menu free, to try again.
   const button = (await accountMenu(page).boundingBox())!
-  // It slides in from the top.
+  // It slides in from below.
   await expect
     .poll(async () => (await toasts(page).boundingBox())!.y)
     .toBeGreaterThanOrEqual(button.y + button.height)
