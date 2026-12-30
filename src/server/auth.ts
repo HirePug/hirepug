@@ -36,7 +36,7 @@ import * as schema from '#/server/db/schema.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
 import { sendEmail } from '#/server/jobs/email.ts'
-import { logError } from '#/server/log-error.ts'
+import { logError, withoutQuery } from '#/server/log-error.ts'
 
 // The "Last updated" date of https://hirepug.com/terms. Change it whenever that
 // date changes, or new accounts are recorded with the wrong version.
@@ -103,6 +103,17 @@ function isMicrosoftVerified(profile: MicrosoftEntraIDProfile) {
   return verified.some((address) => address?.toLowerCase() === email)
 }
 
+/** Better Auth's own messages. It passes on failed queries, with values such as
+ * the token of a session. */
+function logAuth(level: string, message: string, ...args: unknown[]) {
+  const details = args.filter(
+    // The values of a query that failed. The error itself is logged after it.
+    (arg) => !(typeof arg === 'object' && arg !== null && 'where' in arg),
+  )
+  if (level === 'error') logError('[auth]', message, ...details)
+  else console.warn('[auth]', ...[message, ...details].map(withoutQuery))
+}
+
 function createAuth() {
   const env = getEnv()
   // The console driver delivers nothing, so there is no inbox to verify.
@@ -113,6 +124,7 @@ function createAuth() {
     baseURL: env.APP_URL,
     secret: env.AUTH_SECRET,
     telemetry: { enabled: false },
+    logger: { log: logAuth },
     database: drizzleAdapter(getDb(), { provider: 'pg', schema }),
     advanced: { database: { generateId: 'uuid' } },
     onAPIError: { errorURL: '/sign-in' },

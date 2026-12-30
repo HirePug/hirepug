@@ -2,6 +2,7 @@ import { definePlugin } from 'nitro'
 import { getPool } from '#/server/db/client.ts'
 import { getEnv } from '#/server/env.ts'
 import { startBoss, stopBoss } from '#/server/jobs/boss.ts'
+import { withoutQuery } from '#/server/log-error.ts'
 
 /** Whether the other side closed the connection before it had an answer. Bun
  * has no code for it, and HirePug's own calls can fail with an AbortError. */
@@ -21,8 +22,9 @@ const isCausedByVisitor = (error: unknown) =>
 
 /** Anyone can break off a request or send too much, as often as they like, and
  * the libraries log those errors themselves. So they are left out here, for
- * every address. */
-function ignoreVisitorErrors() {
+ * every address. The libraries log failed queries too, so their values are left
+ * out as well. */
+export function filterErrors() {
   const log = console.error
   console.error = (...args: Array<unknown>) => {
     const isIgnored = args.some(
@@ -30,14 +32,14 @@ function ignoreVisitorErrors() {
         isCausedByVisitor(arg) ||
         (arg instanceof Error && isCausedByVisitor(arg.cause)),
     )
-    if (!isIgnored) log(...args)
+    if (!isIgnored) log(...args.map(withoutQuery))
   }
 }
 
 // Nitro runs plugins once when the server process starts, but does not wait
 // for them, and it logs uncaught errors instead of exiting.
 export default definePlugin((nitroApp) => {
-  ignoreVisitorErrors()
+  filterErrors()
   getEnv()
 
   startBoss().catch((error: unknown) => {
