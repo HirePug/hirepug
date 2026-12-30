@@ -3,11 +3,13 @@ import { Search } from 'lucide-react'
 
 /** Searches while typing. `value` is the search in the page's address. */
 export function SearchBox({
+  id,
   label,
   value,
   onSearch,
   className = '',
 }: {
+  id?: string
   label: string
   value: string
   onSearch: (text: string) => void
@@ -42,6 +44,7 @@ export function SearchBox({
     >
       <Search className="size-[18px] shrink-0" aria-hidden />
       <input
+        id={id}
         type="search"
         aria-label={label}
         placeholder={label}

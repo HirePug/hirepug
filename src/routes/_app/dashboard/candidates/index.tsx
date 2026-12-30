@@ -3,8 +3,10 @@ import {
   Link,
   createFileRoute,
   stripSearchParams,
+  useRouter,
   useRouterState,
 } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { z } from 'zod'
@@ -12,6 +14,7 @@ import {
   ApplicationFilters,
   ApplicationRows,
   FilterSelect,
+  searchId,
 } from '#/components/application-table.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
 import { EmptyState, PageHeader } from '#/components/page.tsx'
@@ -137,8 +140,8 @@ function Candidates() {
     <Button
       asChild
       variant="link"
-      // On a phone, it gets what the button beside it leaves.
-      className="min-w-24 flex-1 justify-start text-left whitespace-normal sm:flex-none"
+      // It gets what the button beside it leaves.
+      className="min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial"
     >
       <Link to="/dashboard/candidates/needs-review">
         {toReview.toLocaleString('en-US')}{' '}
@@ -221,7 +224,23 @@ function Candidates() {
     asked.current = { shown: search.shown, click, left: false }
     void change({ shown: search.shown + STEP })
   }
-  const clear = () => change({ q: '', job: '', stage: '', status: '', page: 1 })
+  const router = useRouter()
+  const clear = ({ detail, currentTarget: button }: MouseEvent) => {
+    // The button goes away. After a press with the keyboard, the search gets its
+    // focus. A tap would open the keyboard of a phone.
+    if (detail === 0) {
+      const stop = router.subscribe('onRendered', () => {
+        stop()
+        // Someone can have gone on to another control.
+        if (
+          [document.body, button].includes(document.activeElement ?? button)
+        ) {
+          document.getElementById(searchId)?.focus()
+        }
+      })
+    }
+    void change({ q: '', job: '', stage: '', status: '', page: 1 })
+  }
 
   if (!result) return null
   const { rows, total, people, exported } = result
@@ -240,31 +259,64 @@ function Candidates() {
   }
   return (
     <>
-      <PageHeader
-        title="Candidates"
-        description={
-          filtered
-            ? `${candidates(people)} ${people === 1 ? 'matches' : 'match'}`
-            : `${candidates(people)} across ${open} open ${open === 1 ? 'job' : 'jobs'}`
-        }
-        actions={
-          // Room for two lines on a phone, so that nothing below moves when a
-          // text changes or the link comes. Nobody else has a button.
-          <div className="flex items-start gap-x-4 not-empty:max-sm:min-h-[62px] max-sm:flex-row-reverse max-sm:justify-end">
-            {reviewLink}
-            <ExportMenu
-              filter={filter}
-              jobId={job || undefined}
-              loading={loading}
-              label={
-                filtered && inFile > 0
-                  ? `Export ${inFile.toLocaleString('en-US')} ${inFile === 1 ? 'application' : 'applications'} as CSV`
-                  : 'Export CSV'
+      {/* Always as high as with the longest texts, so that nothing below moves
+      when a filter changes them. Only the width decides whether the actions are
+      beside the title. */}
+      <div className="@container">
+        <div
+          className={cn(
+            'flex flex-col gap-4',
+            // shortcut: room for the sentence on two lines up to 999 candidates.
+            // More of them can still make it wrap in windows of 336 to 360px.
+            canManage
+              ? '@max-[17rem]:min-h-[178px]'
+              : '@max-[17rem]:min-h-[100px]',
+            reviewLink
+              ? '@max-[21rem]:min-h-[178px] @min-[43rem]:flex-row @min-[43rem]:items-center @min-[43rem]:justify-between'
+              : '@md:flex-row @md:items-center @md:justify-between @md:gap-3',
+          )}
+        >
+          <div className="shrink-0">
+            <PageHeader
+              title="Candidates"
+              description={
+                filtered
+                  ? `${candidates(people)} ${people === 1 ? 'matches' : 'match'}`
+                  : `${candidates(people)} across ${open} open ${open === 1 ? 'job' : 'jobs'}`
               }
             />
           </div>
-        }
-      />
+          {canManage && (
+            <div
+              className={cn(
+                // Room for two lines on a phone.
+                'flex min-w-0 items-start gap-x-4 max-sm:min-h-[62px] max-sm:flex-row-reverse max-sm:justify-end',
+                reviewLink
+                  ? [
+                      // The link wraps before the button does.
+                      'sm:*:last:shrink-0 @max-md:gap-x-2',
+                      // Or the long text would take four lines.
+                      filtered && '@max-2xs:*:first:min-w-19',
+                    ]
+                  : // Just room for two lines beside the title.
+                    '@md:@max-lg:*:last:px-3.5',
+              )}
+            >
+              {reviewLink}
+              <ExportMenu
+                filter={filter}
+                jobId={job || undefined}
+                loading={loading}
+                label={
+                  filtered && inFile > 0
+                    ? `Export ${inFile.toLocaleString('en-US')} ${inFile === 1 ? 'application' : 'applications'} as CSV`
+                    : 'Export CSV'
+                }
+              />
+            </div>
+          )}
+        </div>
+      </div>
       <ApplicationFilters
         filter={filter}
         onFilter={change}

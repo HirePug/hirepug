@@ -1,11 +1,13 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import {
+  addTeammate,
   createBoard,
   expect,
   holdReload,
   queryDatabase,
   setStatus,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -565,15 +567,14 @@ test('the filters on Candidates keep their places', async ({ page }) => {
   const search = page.getByLabel('Search by name or email')
   const menus = ['Job', 'Stage', 'Status'].map(filter)
   const boxOf = async (place: Locator) => (await place.boundingBox())!
-  /** Measured from the search, because the header above it can get higher. */
   const places = async () => {
     const from = await boxOf(search)
     const boxes = await Promise.all(menus.map(boxOf))
     const list = await boxOf(page.locator('[data-slot=table-container]'))
     return {
-      search: [from.x, from.width],
-      menus: boxes.map(({ x, y, width }) => [x, y - from.y, width]),
-      list: list.y - from.y,
+      search: [from.x, from.y, from.width],
+      menus: boxes.map(({ x, y, width }) => [x, y, width]),
+      list: list.y,
     }
   }
 
@@ -660,6 +661,227 @@ test('the filters on Candidates keep their places', async ({ page }) => {
   await clear.press('Enter')
   await expect(clear).toHaveCount(0)
   await expect(filter('Job')).toHaveValue('')
+})
+
+test('the header of Candidates keeps its height', async ({ page, browser }) => {
+  test.setTimeout(180_000)
+  await signUpWithCompany(page, 'Olga Owner', 'Steady Header')
+  const people = (name: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `${name} ${1001 + index}`)
+  const cook = jobOf(
+    await createBoard(page, 'Cook', {
+      Applied: people('Ann', 260),
+      Screening: people('Ben', 306),
+    }),
+  )
+
+  const check = async (at: Page, widths: number[], linked: boolean) => {
+    const filter = (label: string) => at.getByLabel(label, { exact: true })
+    const search = at.getByLabel('Search by name or email')
+    const clear = at.getByRole('button', { name: 'Clear filters' })
+    const list = at.locator('[data-slot=table-container]')
+    const exportButton = at.getByRole('button', { name: /^Export/ })
+    const link = at.getByRole('link', { name: '3 emails need review' })
+    const sentence = at.getByRole('main').locator('p[aria-live]')
+    const top = (place: Locator) =>
+      place.evaluate(
+        (element) => element.getBoundingClientRect().top + window.scrollY,
+      )
+    /** The room the text takes, not that of its block. */
+    const textBox = (place: Locator) =>
+      place.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const { left, right, top: from, bottom } = range.getBoundingClientRect()
+        return { left, right, top: from, bottom }
+      })
+    const expectButtonToFit = async () => {
+      expect(
+        await at.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        ),
+      ).toBeLessThanOrEqual(0)
+      if (!(await exportButton.count())) return
+      const button = (await exportButton.boundingBox())!
+      const column = await at.getByRole('main').evaluate((main) => {
+        const { left, right } = main.getBoundingClientRect()
+        const { paddingLeft, paddingRight } = getComputedStyle(main)
+        return [
+          left + parseFloat(paddingLeft),
+          right - parseFloat(paddingRight),
+        ]
+      })
+      expect(button.x).toBeGreaterThanOrEqual(column[0]! - 0.5)
+      expect(button.x + button.width).toBeLessThanOrEqual(column[1]! + 0.5)
+      for (const place of [
+        at.getByRole('heading', { name: 'Candidates', exact: true }),
+        sentence,
+        ...(linked ? [link] : []),
+      ]) {
+        const text = await textBox(place)
+        expect(
+          button.x >= text.right ||
+            button.x + button.width <= text.left ||
+            button.y >= text.bottom ||
+            button.y + button.height <= text.top,
+        ).toBe(true)
+      }
+    }
+
+    await at.goto('/dashboard/candidates')
+    await at.waitForLoadState('networkidle')
+    await expect(link).toHaveCount(linked ? 1 : 0)
+    for (const width of widths) {
+      await test.step(`${linked ? 'with the link' : 'without a link'} at ${width}`, async () => {
+        await at.setViewportSize({ width, height: 800 })
+        await expect(sentence).toHaveText('566 candidates across 0 open jobs')
+        const before = [await top(search), await top(list)]
+        for (const [filterBy, text] of [
+          [() => filter('Job').selectOption(cook), '566 candidates match'],
+          [
+            () => filter('Stage').selectOption('Applied'),
+            '260 candidates match',
+          ],
+          [
+            () => filter('Status').selectOption('active'),
+            '566 candidates match',
+          ],
+          [() => search.fill('ann 1001'), '1 candidate matches'],
+          [() => search.fill('nobody'), '0 candidates match'],
+        ] as const) {
+          await filterBy()
+          await expect(sentence).toHaveText(text)
+          expect(await top(search)).toBe(before[0])
+          if (text !== '0 candidates match') {
+            expect(await top(list)).toBe(before[1])
+          }
+          await expectButtonToFit()
+          await clear.click()
+          await expect(sentence).toHaveText('566 candidates across 0 open jobs')
+          expect([await top(search), await top(list)]).toEqual(before)
+        }
+        const height =
+          (await top(search.locator('..'))) -
+          24 -
+          (await top(
+            at.getByRole('heading', { name: 'Candidates', exact: true }),
+          ))
+        const heights: Record<number, number> = {
+          375: 154,
+          640: 76,
+          768: 76,
+          1024: 76,
+          1280: 76,
+        }
+        if (!linked && at === page && heights[width]) {
+          expect(height).toBeCloseTo(heights[width], 0)
+        }
+      })
+    }
+  }
+
+  const widths = [320, 375, 480, 560, 640, 768, 820, 860, 1024, 1280]
+  await check(page, widths, false)
+  await queryDatabase(
+    'open',
+    `insert into email_message
+       (organization_id, candidate_id, direction, "to", status, from_address,
+        subject, body)
+     select organization_id, candidate_id, 'in', '', 'sent', 'a@example.com',
+       'Hello', 'Hi'
+     from application where job_id = $1 limit 3`,
+    [cook],
+  )
+  await check(page, widths, true)
+
+  // Nobody else has the button or the link.
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await shareJobs('Steady Header')
+  await check(member, [320, 768], false)
+})
+
+test('the search gets the focus of a button that clears the filters', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Focus After Clear')
+  const cook = jobOf(
+    await createBoard(page, 'Cook', { Applied: ['Ann One', 'Ben Two'] }),
+  )
+  const filter = (label: string) => page.getByLabel(label, { exact: true })
+  const search = page.getByLabel('Search by name or email')
+  const clear = page.getByRole('button', { name: 'Clear filters' })
+  const all = page.getByRole('button', { name: 'Show all candidates' })
+  const rows = page.getByRole('row', { name: /Ann One|Ben Two/ })
+
+  await page.goto('/dashboard/candidates')
+  await page.waitForLoadState('networkidle')
+  for (const key of ['Enter', 'Space']) {
+    await filter('Job').selectOption(cook)
+    await filter('Status').selectOption('active')
+    await expect(page).toHaveURL(/job=.*status=active/)
+    await clear.press(key)
+    await expect(search).toBeFocused()
+    await expect(clear).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+    await expect(rows).toHaveCount(2)
+    await expect(search).toBeFocused()
+    await expect(search).toHaveValue('')
+    for (const label of ['Job', 'Stage', 'Status']) {
+      await expect(filter(label)).toHaveValue('')
+    }
+    await page.keyboard.press('Tab')
+    await expect(filter('Job')).toBeFocused()
+  }
+
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 600 })
+    await search.fill('nobody')
+    await all.press('Enter')
+    await expect(rows).toHaveCount(2)
+    await expect(search).toBeFocused()
+    await expect(search).toHaveValue('')
+    await expect(search).toBeInViewport({ ratio: 1 })
+  }
+
+  // So slow that "Loading…" hides the page, and the button with it.
+  const home = page.getByRole('link', { name: 'Home', exact: true })
+  for (const elsewhere of [false, true]) {
+    await page.goto('/dashboard/candidates?q=ann')
+    await page.waitForLoadState('networkidle')
+    const release = await holdReload(page)
+    await clear.press('Enter')
+    if (elsewhere) await home.focus()
+    await expect(search).toBeHidden()
+    release()
+    await expect(rows).toHaveCount(2)
+    await expect(elsewhere ? home : search).toBeFocused()
+    await page.unroute('**/_serverFn/**')
+  }
+})
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 700 } })
+
+  test('a tap that clears the filters does not open the keyboard', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Tap To Clear')
+    await createBoard(page, 'Cook', { Applied: ['Ann One', 'Ben Two'] })
+    const search = page.getByLabel('Search by name or email')
+    const rows = page.getByRole('row', { name: /Ann One|Ben Two/ })
+    for (const [text, name] of [
+      ['ann', 'Clear filters'],
+      ['nobody', 'Show all candidates'],
+    ] as const) {
+      await page.goto(`/dashboard/candidates?q=${text}`)
+      await page.waitForLoadState('networkidle')
+      await page.getByRole('button', { name }).tap()
+      await expect(rows).toHaveCount(2)
+      await page.waitForLoadState('networkidle')
+      await expect(search).toHaveValue('')
+      await expect(search).not.toBeFocused()
+    }
+  })
 })
 
 for (const touch of [false, true]) {
