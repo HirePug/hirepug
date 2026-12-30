@@ -74,8 +74,13 @@ it('says how many were hired and rejected', () => {
 it('writes periods and shares', () => {
   expect(dayRange('2026-11-22', '2026-12-20')).toBe('22 Nov to 20 Dec 2026')
   expect(dayRange('2025-12-01', '2026-01-31')).toBe('1 Dec 2025 to 31 Jan 2026')
-  expect(percent(29, 169)).toBe(17)
-  expect(percent(3, 0)).toBe(0)
+  expect(percent(0, 1240)).toBe('0%')
+  expect(percent(3, 1240)).toBe('< 1%')
+  expect(percent(6, 1000)).toBe('1%')
+  expect(percent(1, 100)).toBe('1%')
+  expect(percent(29, 169)).toBe('17%')
+  expect(percent(1240, 1240)).toBe('100%')
+  expect(percent(3, 0)).toBe('0%')
 })
 
 it('writes a wait in hours below a day, and in days from there', () => {
