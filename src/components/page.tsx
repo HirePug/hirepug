@@ -160,8 +160,7 @@ export function NotFoundPart() {
       {/* The route sets its title only when it loads, which is over when access
       is lost on the open page. */}
       <title>{notFoundTitle}</title>
-      {/* Lower beside the sidebar, where the messages would cover it. */}
-      <div className="grid gap-2 md:pt-16">
+      <div className="grid gap-2">
         <PageTitle ref={title}>Page not found</PageTitle>
         <p className="leading-6 text-muted-foreground">
           It may have been removed, or you may no longer have access to it.

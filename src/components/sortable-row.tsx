@@ -93,8 +93,15 @@ function reveal(control: HTMLElement, list: HTMLElement) {
   // It is in sight already.
   if (note?.contains(control)) return
   const { top, bottom } = control.getBoundingClientRect()
-  // The note is 16px above the bottom of the screen.
-  const end = window.innerHeight - (note ? note.offsetHeight + 16 : 0)
+  // The note is 16px above the bottom of the screen. A message that stays is
+  // above it.
+  const covered = document.documentElement.matches('[data-message-stays]')
+    ? parseFloat(
+        document.documentElement.style.getPropertyValue('--message-top'),
+      )
+    : 0
+  const end =
+    window.innerHeight - Math.max(covered, note ? note.offsetHeight + 16 : 0)
   // With 8px for the outline.
   if (top < 0) window.scrollBy(0, top - 8)
   else if (bottom > end) window.scrollBy(0, bottom - end + 8)

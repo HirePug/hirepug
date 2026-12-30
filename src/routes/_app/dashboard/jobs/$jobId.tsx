@@ -316,6 +316,7 @@ function JobLayout() {
       )}
       <div
         className="contents *:transition-opacity inert:*:opacity-50 inert:*:delay-300"
+        data-message-room
         inert={reopening && onDetails !== undefined}
       >
         {leaveTo ? (

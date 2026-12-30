@@ -792,8 +792,8 @@ test('after losing access, the page and its tab say so', async ({
       await expect
         .poll(async () => {
           const box = (await toast.boundingBox())!
-          const heading = (await title.boundingBox())!
-          return [box.y > 0, box.y + box.height <= heading.y]
+          const words = (await text.boundingBox())!
+          return [words.y + words.height <= box.y, box.y + box.height <= 720]
         })
         .toEqual([true, true])
     }

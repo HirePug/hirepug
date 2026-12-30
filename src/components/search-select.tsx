@@ -199,7 +199,7 @@ export function SearchSelect({
           sideOffset={4}
           collisionPadding={8}
           // Rounded to end halfway a row, which shows that there is more.
-          className="z-50 max-h-[calc(round(down,min(21.0625rem,var(--radix-popover-content-available-height,21.0625rem))-1.8125rem,2.75rem)+1.8125rem)] w-(--radix-popover-trigger-width) overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+          className="z-1000000000 max-h-[calc(round(down,min(21.0625rem,var(--radix-popover-content-available-height,21.0625rem))-1.8125rem,2.75rem)+1.8125rem)] w-(--radix-popover-trigger-width) overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
           // The focus stays in the field, so typing goes on there.
           onOpenAutoFocus={(event) => {
             event.preventDefault()

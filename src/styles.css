@@ -147,6 +147,21 @@
     ) {
     scroll-padding-bottom: var(--note-room);
   }
+  /* The same for a message that stays, when Tab moves the focus. */
+  html[data-message-stays][data-tabbing]:not(
+      :has(:is(aside, [data-save-bar], [data-table-note]) :focus)
+    ) {
+    scroll-padding-bottom: var(--message-top);
+  }
+  /* Room below the page, to scroll its end to above a message that stays. Only
+     in the innermost box, which can hold a bar that sticks to the bottom: the bar
+     then stays there. */
+  html[data-message-stays]
+    [data-message-room]:not(:has([data-message-room]))::after {
+    content: '';
+    flex: none;
+    height: var(--message-room);
+  }
   /* When a row at the top of the screen changes places with the next one, some
      browsers scroll the page along with one of them. */
   ol:has([data-move]) {
