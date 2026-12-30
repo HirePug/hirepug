@@ -183,9 +183,11 @@ test('Back and a reload bring no older draft back', async ({
     await expect(status).toHaveText('Draft saved')
   }
   const asked = watchQuestions(page)
-  const saves: string[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST') saves.push(request.url())
+  // Which tabs save a draft. Opening the page also sends other things.
+  const saves = new Set<string>()
+  context.on('request', (request) => {
+    if (!request.postData()?.includes('takeaways')) return
+    saves.add(request.frame().page() === page ? 'this tab' : 'the other tab')
   })
   const expectDraft = async (text: string, choice: string) => {
     // React is ready, and has looked for changes.
@@ -210,7 +212,7 @@ test('Back and a reload bring no older draft back', async ({
 
   await page.goto('/settings/team')
   expect(asked).toEqual([])
-  expect(saves).toEqual([])
+  expect([...saves]).toEqual(['the other tab'])
   expect(await reviewsOf('Newer Drafts')).toEqual([
     { takeaways: 'Newest', status: 'draft' },
   ])
