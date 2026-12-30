@@ -11,11 +11,13 @@ import {
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import { receiveApplication } from '#/server/applications.ts'
 import { handleBillingWebhook } from '#/server/billing/webhook.ts'
 import {
   applyBillingEvent,
   billingState,
   countOpenJobs,
+  findEmailsLeft,
   getBilling,
   isReadOnly,
   jobsToCloseFor,
@@ -24,7 +26,9 @@ import {
 } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import { refuseJobLink } from '#/server/db/rate-limit.ts'
 import {
+  application,
   billingEvent,
   job,
   organization,
@@ -42,6 +46,11 @@ import {
 } from '#/server/drivers/billing/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
+
+const queueEmail = vi.hoisted(() =>
+  vi.fn(async (_: unknown, __: unknown, ___: { to: string }) => {}),
+)
+vi.mock('#/server/jobs/email.ts', () => ({ queueEmail }))
 
 const SECRET = 'whsec_test'
 const env = getEnv()
@@ -143,7 +152,7 @@ it('the plan decides how many emails to candidates a day has', async () => {
     billingState({ ...trial, ...values }).dailyEmailLimit
   expect(limit({})).toBe(2)
   for (const status of ['active', 'past_due', 'canceled'] as const) {
-    const state = { status, currentPeriodEnd: later }
+    const state = { status, currentPeriodEnd: later, hasRun: true }
     for (const plan of ['starter', 'growth', 'scale'] as const) {
       expect(limit({ ...state, plan })).toBe(5)
     }
@@ -160,7 +169,7 @@ it('visitors cause no emails on trial, and 2,000 a day on every plan', async () 
   const currentPeriodEnd = new Date(Date.now() + 86_400_000)
   for (const status of ['active', 'past_due', 'canceled'] as const) {
     for (const plan of ['starter', 'growth', 'scale', 'unlimited'] as const) {
-      expect(limit({ status, plan, currentPeriodEnd })).toBe(2000)
+      expect(limit({ status, plan, currentPeriodEnd, hasRun: true })).toBe(2000)
     }
   }
 })
@@ -206,6 +215,132 @@ describe('the trial', () => {
   })
 })
 
+describe.each(['starter', 'unlimited'] as const)(
+  'a company on %s whose first payment has not arrived',
+  (plan) => {
+    const inAMonth = new Date(Date.now() + 30 * 86_400_000)
+    const sentAt = Date.now()
+    /** What Creem says about its subscription, `minutes` after the first time. */
+    const hear = async (
+      status: 'active' | 'past_due' | 'canceled',
+      minutes = 0,
+    ) =>
+      (
+        await applyBillingEvent({
+          id: crypto.randomUUID(),
+          at: new Date(sentAt + minutes * 60_000),
+          createdAt: new Date(sentAt),
+          state: {
+            organizationId: orgId,
+            subscriptionId: 'sub_1',
+            customerId: 'cust_1',
+            productId: `prod_${plan}_monthly`,
+            status,
+            currentPeriodEnd: inAMonth,
+          },
+        })
+      ).result
+    const endTrial = () =>
+      getDb()
+        .update(subscription)
+        .set({ trialEndsAt: new Date(Date.now() - 1000) })
+        .where(eq(subscription.organizationId, orgId))
+    const wholePlan = {
+      plan,
+      readOnly: false,
+      trialDaysLeft: null,
+      openJobLimit: plan === 'starter' ? 3 : null,
+      dailyEmailLimit: plan === 'starter' ? 500 : null,
+      visitorEmailLimit: 2000,
+      canHideBranding: plan === 'unlimited',
+    }
+
+    beforeEach(async () => {
+      await getBilling(orgId)
+      queueEmail.mockClear()
+    })
+
+    it.each(['past_due', 'canceled'] as const)(
+      'has what the trial gives while it is %s, and is read-only after it',
+      async (status) => {
+        const { trialEndsAt } = await row()
+        expect(await hear(status)).toBe('applied')
+        expect((await row()).trialEndsAt).toEqual(trialEndsAt)
+        expect(await getBilling(orgId)).toMatchObject({
+          plan,
+          status,
+          readOnly: false,
+          trialDaysLeft: 14,
+          openJobLimit: 3,
+          dailyEmailLimit: 50,
+          visitorEmailLimit: 0,
+          canHideBranding: false,
+        })
+        expect(await findEmailsLeft(orgId)).toEqual({ left: 50, limit: 50 })
+        await endTrial()
+        expect(await getBilling(orgId)).toMatchObject({
+          readOnly: true,
+          trialDaysLeft: 0,
+        })
+      },
+    )
+
+    it.each(['past_due', 'canceled'] as const)(
+      'causes no emails to visitors while it is %s',
+      async (status) => {
+        await hear(status)
+        await publishJobs(1, 3)
+        const [post] = await getDb().select().from(job)
+        const [org] = await getDb().select().from(organization)
+        await receiveApplication(org!, post!, {
+          fullName: 'Ada',
+          email: 'ada@example.com',
+          phone: null,
+          linkedinUrl: null,
+          coverLetter: null,
+          source: 'careers_page',
+          consentGivenAt: new Date(),
+          resume: null,
+          answers: [],
+        })
+        expect(await getDb().$count(application)).toBe(1)
+        expect(queueEmail.mock.calls.map(([, , { to }]) => to)).toEqual([
+          'owner@x.com',
+        ])
+        expect(await refuseJobLink('1.1.1.1', 'ada@example.com', orgId)).toBe(
+          'company',
+        )
+      },
+    )
+
+    it.each([
+      ['sent later', 1, 'applied'],
+      ['sent earlier, but late', -1, 'stale'],
+    ] as const)(
+      'has the whole plan once "active" arrives, %s',
+      async (_, minutes, result) => {
+        await hear('past_due')
+        await endTrial()
+        expect(await isReadOnly(orgId)).toBe(true)
+        expect(await hear('active', minutes)).toBe(result)
+        expect(await getBilling(orgId)).toMatchObject(wholePlan)
+      },
+    )
+
+    it('keeps the plan when a later payment fails, and until the end of the period when canceled', async () => {
+      await hear('active')
+      await endTrial()
+      await hear('past_due', 1)
+      expect(await getBilling(orgId)).toMatchObject(wholePlan)
+      await hear('canceled', 2)
+      expect(await getBilling(orgId)).toMatchObject(wholePlan)
+      expect(
+        billingState(await row(), new Date(inAMonth.getTime() + 1)).readOnly,
+      ).toBe(true)
+    })
+  },
+)
+
 describe('billingState', () => {
   const base = {
     ...({} as typeof subscription.$inferSelect),
@@ -213,6 +348,7 @@ describe('billingState', () => {
     interval: 'monthly' as const,
     trialEndsAt: new Date('2026-01-01'),
     providerSubscriptionId: 'sub_1',
+    hasRun: true,
   }
   const now = new Date('2026-06-01')
 
@@ -253,7 +389,9 @@ describe('the open-job limit', () => {
     await publishJobs(1, 3)
     await expect(
       jobs.changeJobStatus(asOwner(orgId), first!.id, 'reopen', 3),
-    ).rejects.toThrow(/allows 3 open jobs/)
+    ).rejects.toThrow(
+      'You can have 3 open jobs at the moment. Close one, or get room for more in Settings, Billing.',
+    )
   })
 
   it('gives back the place of a job that closed by itself', async () => {

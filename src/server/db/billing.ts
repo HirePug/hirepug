@@ -31,20 +31,22 @@ const VISITOR_EMAILS_PER_DAY = 2000
 
 /** What a subscription allows, at one moment. */
 export function billingState(row: SubscriptionRow, now = new Date()) {
-  const trialing = row.status === 'trialing'
-  const trialOver = trialing && row.trialEndsAt <= now
+  // Until a first payment arrives, a chosen plan gives no more than the trial.
+  const onTrial = !row.hasRun && row.status !== 'active'
   // A canceled plan stays usable until the end of what was paid for.
   const ended =
     row.status === 'canceled' &&
     (!row.currentPeriodEnd || row.currentPeriodEnd <= now)
-  const plan: Plan = trialing ? TRIAL_PLAN : row.plan
+  const plan: Plan = onTrial ? TRIAL_PLAN : row.plan
   return {
-    plan,
+    /** The plan that was chosen, which may not be paid for yet. */
+    plan: row.plan,
     interval: row.interval,
     status: row.status,
     /** Data can be seen, exported and deleted, nothing else. */
-    readOnly: trialOver || ended,
-    trialDaysLeft: trialing
+    readOnly: onTrial ? row.trialEndsAt <= now : ended,
+    /** Null once a plan was paid for. */
+    trialDaysLeft: onTrial
       ? Math.max(
           0,
           Math.ceil((row.trialEndsAt.getTime() - now.getTime()) / DAY),
@@ -53,15 +55,15 @@ export function billingState(row: SubscriptionRow, now = new Date()) {
     currentPeriodEnd: row.currentPeriodEnd,
     openJobLimit: plans[plan].openJobs,
     /** Emails to candidates per UTC day. Null: no limit. */
-    dailyEmailLimit: trialing
+    dailyEmailLimit: onTrial
       ? getEnv().EMAIL_DAILY_CAP_TRIAL
       : plan === 'unlimited'
         ? null
         : getEnv().EMAIL_DAILY_CAP_PAID,
     /** Emails that visitors make HirePug send, in any 24 hours. None on trial:
      * anyone can start one, and write what those emails say. */
-    visitorEmailLimit: trialing ? 0 : VISITOR_EMAILS_PER_DAY,
-    canHideBranding: !trialing && plans[plan].canHideBranding,
+    visitorEmailLimit: onTrial ? 0 : VISITOR_EMAILS_PER_DAY,
+    canHideBranding: !onTrial && plans[plan].canHideBranding,
     hasSubscription:
       Boolean(row.providerSubscriptionId) && row.status !== 'canceled',
     customerId: row.providerCustomerId,

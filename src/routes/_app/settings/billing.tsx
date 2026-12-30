@@ -529,6 +529,23 @@ function PlanStatus({
   currentPeriodEnd: string | null
   waiting: boolean
 }) {
+  const daysLeft = trialDaysLeft === 1 ? '1 day' : `${trialDaysLeft} days`
+  // The first payment: once one arrived, there is no trial any more.
+  if (status === 'past_due' && trialDaysLeft !== null) {
+    return readOnly ? (
+      <>
+        <strong>Read-only.</strong> Your payment failed. Update your card under
+        Manage subscription to make changes and take applications again. Nothing
+        has been deleted.
+      </>
+    ) : (
+      <>
+        <strong>Payment failed.</strong> Update your card under Manage
+        subscription. Until the payment arrives, your trial goes on: {daysLeft}{' '}
+        left.
+      </>
+    )
+  }
   if (readOnly) {
     return (
       <>
@@ -540,7 +557,7 @@ function PlanStatus({
     )
   }
   if (status === 'trialing') {
-    return <>{trialDaysLeft === 1 ? '1 day' : `${trialDaysLeft} days`} left</>
+    return <>{daysLeft} left</>
   }
   if (status === 'past_due') {
     return (

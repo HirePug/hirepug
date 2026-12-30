@@ -62,6 +62,15 @@ async function choosePlan(page: Page, plan: string, yearly = false) {
 // The bar at the top is a status too, and comes first.
 const planMessage = (page: Page) => page.getByRole('status').last()
 
+const roomForThree =
+  'You can have 3 open jobs at the moment. Close one, or get room for more in Settings, Billing.'
+const brandingShown =
+  'It always shows on a trial and on Starter. Growth, Scale and Unlimited can hide it once they are paid for.'
+const confirmationNotSent =
+  'Not sent during your trial. Once you have paid for a plan, everyone who applies for this job gets it.'
+const templateNotSent =
+  /^Not sent during your trial\. Once you have paid for a plan, sent as soon as someone applies\.?$/
+
 const thankYou = 'Thank you. Your plan is active.'
 const waitingLine =
   'Thank you. Your plan appears here as soon as the payment is confirmed. You do not need to choose a plan again.'
@@ -134,6 +143,25 @@ const setPlan = (
     'billing',
     `update subscription set plan = $2, interval = $3, status = $4 where organization_id = ${organizationOf}`,
     [slug, plan, interval, status],
+  )
+
+/** A first payment for Growth that did not arrive, with 9 days of the trial left. */
+const failFirstPayment = (slug: string, status: 'past_due' | 'canceled') =>
+  queryDatabase(
+    'billing',
+    `update subscription set plan = 'growth', status = $2, has_run = false,
+       provider_subscription_id = 'sub_' || $1, provider_customer_id = 'cust_' || $1,
+       current_period_end = now() + interval '30 days',
+       trial_ends_at = now() + interval '9 days'
+     where organization_id = ${organizationOf}`,
+    [slug, status],
+  )
+
+const endTrial = (slug: string) =>
+  queryDatabase(
+    'billing',
+    `update subscription set trial_ends_at = now() - interval '1 minute' where organization_id = ${organizationOf}`,
+    [slug],
   )
 
 /** Back to a page that waits for a payment, where plans can be chosen at once. */
@@ -223,7 +251,7 @@ test.describe('with billing on', () => {
     await createDraft(page, 'Four', 'Join us')
     const fourth = page.url()
     await page.getByRole('button', { name: 'Publish' }).click()
-    await expect(page.getByText(/Your plan allows 3 open jobs/)).toBeVisible()
+    await expect(page.getByText(roomForThree)).toBeVisible()
     await expect(shareDialog(page)).toHaveCount(0)
 
     await page.getByRole('link', { name: 'Choose a plan' }).click()
@@ -1201,7 +1229,7 @@ test.describe('with billing on', () => {
         if (trial) {
           await queryDatabase(
             'billing',
-            `update subscription set provider_subscription_id = null where organization_id = ${organizationOf}`,
+            `update subscription set provider_subscription_id = null, has_run = false where organization_id = ${organizationOf}`,
             [slug],
           )
         }
@@ -2173,7 +2201,7 @@ test.describe('with billing on', () => {
     const poweredBy = visitor.getByRole('link', { name: 'Powered by HirePug' })
 
     await page.goto('/settings/careers')
-    await expect(page.getByText('Your plan always shows it.')).toBeVisible()
+    await expect(page.getByText(brandingShown)).toBeVisible()
     await expect(
       page.getByRole('group', { name: 'Powered by HirePug' }),
     ).toHaveCount(0)
@@ -2280,10 +2308,7 @@ test.describe('with billing on', () => {
     const post = await publishJob(page, 'Gardener')
     await page.getByRole('link', { name: 'Application form' }).click()
     const form = page.url()
-    const onTrial = page.getByText(
-      'Not sent during your trial. Once you choose a plan, everyone who applies for this job gets it.',
-      { exact: true },
-    )
+    const onTrial = page.getByText(confirmationNotSent, { exact: true })
     const onPlan = page.getByText(
       'Sent to everyone who applies for this job.',
       { exact: true },
@@ -2294,15 +2319,13 @@ test.describe('with billing on', () => {
     await expectNoSidewaysScroll(page)
 
     // The templates say so too, in the list and on the template's own page.
-    const templateNotSent = page.getByText(
-      /^Not sent during your trial\. Once you choose a plan, sent as soon as someone applies\.?$/,
-    )
+    const notSent = page.getByText(templateNotSent)
     const hearBack = page.getByText(
       'HirePug sends these for you, so candidates always hear back.',
       { exact: true },
     )
     await page.goto('/settings/templates')
-    await expect(templateNotSent).toBeVisible()
+    await expect(notSent).toBeVisible()
     await expect(
       page.getByText('HirePug sends these for you.', { exact: true }),
     ).toBeVisible()
@@ -2310,7 +2333,7 @@ test.describe('with billing on', () => {
     await expectNoSidewaysScroll(page)
     await page.getByRole('link', { name: 'Edit Application received' }).click()
     await expect(page.getByLabel('Subject')).toBeVisible()
-    await expect(templateNotSent).toBeVisible()
+    await expect(notSent).toBeVisible()
     await expectNoSidewaysScroll(page)
     await page.setViewportSize({ width: 1280, height: 720 })
 
@@ -2355,9 +2378,122 @@ test.describe('with billing on', () => {
     await expect(
       page.getByText('Sent as soon as someone applies', { exact: true }),
     ).toBeVisible()
-    await expect(templateNotSent).toHaveCount(0)
+    await expect(notSent).toHaveCount(0)
     await apply('Paula Plan')
     await expect.poll(confirmed).toEqual([{ full_name: 'Paula Plan' }])
+  })
+
+  test('a company whose first payment failed has what the trial gives, and sees how to pay', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    const slug = 'first-card-co'
+    await signUpWithCompany(page, 'Owner', 'First Card Co')
+    await publishJob(page, 'Baker')
+    const jobPage = page.url()
+    await addOpenJobs('billing', slug, 1)
+    await failFirstPayment(slug, 'past_due')
+    await queryDatabase(
+      'billing',
+      `update organization set hide_branding = true where slug = $1`,
+      [slug],
+    )
+
+    await openBilling(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(page.getByText('2 of 3', { exact: true })).toBeVisible()
+    await expect(
+      page.getByText(
+        'Payment failed. Update your card under Manage subscription. Until the payment arrives, your trial goes on: 9 days left.',
+      ),
+    ).toBeVisible()
+    await expect(page.getByText('9 days left in your trial.')).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'Manage subscription' }),
+    ).toBeEnabled()
+    await expect(
+      planCard(page, 'Growth').getByRole('button', { name: 'Your plan' }),
+    ).toBeDisabled()
+    await expectNoSidewaysScroll(page)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    const checkouts: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/fake-checkout')) {
+        checkouts.push(request.url())
+      }
+    })
+    await page.getByRole('button', { name: 'Choose Scale' }).click()
+    await expect(
+      page.getByRole('alertdialog', { name: 'Change from Growth to Scale?' }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    expect(checkouts).toEqual([])
+
+    await page.goto(jobPage)
+    await page.getByRole('link', { name: 'Application form' }).click()
+    await expect(
+      page.getByText(confirmationNotSent, { exact: true }),
+    ).toBeVisible()
+    await page.goto('/settings/templates')
+    await expect(page.getByText(templateNotSent)).toBeVisible()
+    await page.getByRole('link', { name: 'Edit Application received' }).click()
+    await expect(page.getByLabel('Subject')).toBeVisible()
+    await expect(page.getByText(templateNotSent)).toBeVisible()
+    await page.goto('/settings/careers')
+    await expect(page.getByText(brandingShown)).toBeVisible()
+    const visitor = await newVisitor(browser, baseURL)
+    await visitor.goto(`/jobs/${slug}`)
+    await expect(
+      visitor.getByRole('link', { name: 'Powered by HirePug' }),
+    ).toBeVisible()
+
+    await publishJob(page, 'Third')
+    await createDraft(page, 'Fourth', 'Join us')
+    await page.getByRole('button', { name: 'Publish' }).click()
+    await expect(page.getByText(roomForThree)).toBeVisible()
+
+    await page.goto('/settings/organization')
+    await page.getByRole('button', { name: 'Delete organization' }).click()
+    await expect(
+      page.getByText(/^Your Growth plan is canceled right away/),
+    ).toBeVisible()
+
+    await endTrial(slug)
+    await openBilling(page)
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(
+      page.getByText(
+        'Read-only. Your payment failed. Update your card under Manage subscription to make changes and take applications again. Nothing has been deleted.',
+      ),
+    ).toBeVisible()
+    await expect(readOnlyUntil(page, 'a plan is chosen')).toBeVisible()
+    await expectNoSidewaysScroll(page)
+  })
+
+  test('a company whose first plan was canceled before it was paid for is on trial again', async ({
+    page,
+  }) => {
+    const slug = 'never-paid-co'
+    await signUpWithCompany(page, 'Owner', 'Never Paid Co')
+    await failFirstPayment(slug, 'canceled')
+    await openBilling(page)
+    await expect(page.getByText('Trial (Starter)')).toBeVisible()
+    await expect(page.getByText('9 days left', { exact: true })).toBeVisible()
+    await expect(page.getByText('9 days left in your trial.')).toBeVisible()
+    await expect(choosePlanButtons(page)).toHaveCount(4)
+
+    await endTrial(slug)
+    await page.reload({ waitUntil: 'networkidle' })
+    await expect(page.getByText('Trial (Starter)')).toBeVisible()
+    await expect(
+      page.getByText('Read-only. Choose a plan to make changes'),
+    ).toBeVisible()
+    const checkout = page.waitForRequest(/\/api\/billing\/fake-checkout/)
+    await page.getByRole('button', { name: 'Choose Growth' }).click()
+    expect((await checkout).url()).toContain('product=prod_e2e_growth_monthly')
+    await expect(page.getByText('Growth, paid monthly')).toBeVisible()
+    await expect(page.getByText('0 of 10')).toBeVisible()
   })
 
   test('a read-only company without a plan can be deleted', async ({

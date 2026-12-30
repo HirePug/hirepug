@@ -4,7 +4,13 @@ import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { requireAdmin, requireOwnerEvenIfReadOnly } from '#/lib/middleware.ts'
-import { intervals, planIds, plans, priceOf } from '#/server/billing/plans.ts'
+import {
+  TRIAL_PLAN,
+  intervals,
+  planIds,
+  plans,
+  priceOf,
+} from '#/server/billing/plans.ts'
 import { productId } from '#/server/billing/products.ts'
 import {
   countOpenJobs,
@@ -31,10 +37,13 @@ export const getBillingPage = createServerFn()
   .middleware([requireOwnerEvenIfReadOnly])
   .handler(async ({ context: { orgId } }) => {
     const billing = await billingOr404(orgId)
+    // Canceled before it was ever paid for: only the trial is left.
+    const backOnTrial =
+      billing.status === 'canceled' && billing.trialDaysLeft !== null
     return {
-      plan: billing.plan,
+      plan: backOnTrial ? TRIAL_PLAN : billing.plan,
       interval: billing.interval,
-      status: billing.status,
+      status: backOnTrial ? 'trialing' : billing.status,
       trialDaysLeft: billing.trialDaysLeft,
       readOnly: billing.readOnly,
       currentPeriodEnd: billing.currentPeriodEnd?.toISOString() ?? null,
@@ -139,7 +148,9 @@ export const saveBranding = createServerFn({ method: 'POST' })
     const billing = await billingOr404(context.orgId)
     if (data.hide && !billing.canHideBranding) {
       setResponseStatus(403)
-      throw new Error('Your plan always shows "Powered by HirePug".')
+      throw new Error(
+        'Only a paid Growth, Scale or Unlimited plan can hide "Powered by HirePug".',
+      )
     }
     await setHideBranding(context.orgId, data.hide)
   })
