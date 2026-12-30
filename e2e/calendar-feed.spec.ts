@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import {
   addTeammate,
   expect,
+  holdReload,
   holdSending,
   newVisitor,
   queryDatabase,
@@ -14,6 +15,10 @@ const field = (page: Page) => page.getByLabel('Calendar link', { exact: true })
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true })
 const toasts = (page: Page) => page.locator('[data-sonner-toast]')
+const resetUnseen =
+  'Calendar link reset, but you left before the new link was shown. Reset it again on My profile to get one.'
+const madeUnseen =
+  'Calendar link made, but you left before it was shown. Reset it on My profile to get a new one.'
 const madeEarlier = (page: Page) =>
   page.getByText(/^You have a calendar link, made on/)
 
@@ -27,6 +32,30 @@ async function confirmReset(page: Page) {
     .getByRole('alertdialog', { name: 'Reset your calendar link?' })
     .getByRole('button', { name: 'Reset link' })
     .click()
+}
+
+async function goTo(page: Page, name: string) {
+  await page.getByRole('link', { name, exact: true }).click()
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+}
+
+/** Goes to the profile without a new load. */
+async function goToProfile(page: Page) {
+  await button(page, 'Olga Owner, account menu').click()
+  await page.getByRole('menuitem', { name: 'My profile' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'My profile', level: 1 }),
+  ).toBeVisible()
+}
+
+/** The new link has the focus, and one press copies all of it. */
+async function expectReadyToCopy(page: Page) {
+  await expect(field(page)).toBeFocused()
+  await page.evaluate(() => navigator.clipboard.writeText('Something else'))
+  await page.keyboard.press('ControlOrMeta+c')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    await field(page).inputValue(),
+  )
 }
 
 /** On a phone nothing sticks out, and axe finds nothing. */
@@ -48,19 +77,20 @@ test('someone makes a calendar link, which is shown once, and resets it', async 
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 375, height: 667 })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await signUpWithCompany(page, 'Olga Owner', 'Calendar Link')
   await open(page)
   await expectSound(page)
   await button(page, 'Create link').focus()
   await page.keyboard.press('Enter')
-  await expect(field(page)).toBeFocused()
+  await expectReadyToCopy(page)
+  await expect(toasts(page)).toHaveCount(0)
   const link = await field(page).inputValue()
   expect(link).toMatch(
     new RegExp(`^${baseURL}/api/calendar/[0-9a-f]{32}\\.ics$`),
   )
   await expect(page.getByText(/^Copy it now\. It is shown only/)).toBeVisible()
   await expectSound(page)
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await button(page, 'Copy link').click()
   await expect(toasts(page)).toHaveText(['Copied the link'])
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link)
@@ -76,7 +106,10 @@ test('someone makes a calendar link, which is shown once, and resets it', async 
   expect(await answer.text()).toMatch(/^BEGIN:VCALENDAR\r\n[^]+END:VCALENDAR/)
 
   // Coming back to the tab loads the data again. The focus stays where it is.
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  await field(page).evaluate((input: HTMLInputElement) => {
+    input.setSelectionRange(0, 0)
+    input.blur()
+  })
   await expect(async () => {
     const loaded = page.waitForResponse(
       async (response) => {
@@ -92,6 +125,7 @@ test('someone makes a calendar link, which is shown once, and resets it', async 
   }).toPass({ timeout: 5000 })
   await page.waitForTimeout(200)
   await expect(field(page)).not.toBeFocused()
+  await expect(field(page)).toHaveJSProperty('selectionEnd', 0)
 
   const token = link.match(/[0-9a-f]{32}/)![0]
   const loaded = await page.reload({ waitUntil: 'networkidle' })
@@ -110,8 +144,14 @@ test('someone makes a calendar link, which is shown once, and resets it', async 
   await expect(button(page, 'Reset link')).toBeFocused()
   expect((await ask(link)).status()).toBe(200)
 
-  await confirmReset(page)
-  await expect(field(page)).toBeFocused()
+  await button(page, 'Reset link').focus()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Cancel')).toBeFocused()
+  await page.keyboard.press('Tab')
+  const scrolled = await page.evaluate(() => window.scrollY)
+  await page.keyboard.press('Enter')
+  await expectReadyToCopy(page)
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await expect(toasts(page)).toHaveText(['Calendar link reset'])
   const newer = await field(page).inputValue()
@@ -125,11 +165,11 @@ test('someone makes a calendar link, which is shown once, and resets it', async 
   // From one new link to the next.
   await confirmReset(page)
   await expect(field(page)).not.toHaveValue(newer)
-  await expect(field(page)).toBeFocused()
+  await expectReadyToCopy(page)
   expect((await ask(newer)).status()).toBe(404)
 })
 
-test('a link made or replaced in another tab, a failure and a late answer', async ({
+test('a link made or replaced in another tab, and a failure', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Calendar Tabs')
@@ -177,15 +217,82 @@ test('a link made or replaced in another tab, a failure and a late answer', asyn
     await expect(madeEarlier(page)).toBeVisible({ timeout: 500 })
   }).toPass({ timeout: 5000 })
   await expect(field(page)).toHaveCount(0)
+})
 
-  // The answer comes when they are on another page.
-  const late = await holdSending(other)
-  await confirmReset(other)
-  await other.getByRole('link', { name: 'Jobs', exact: true }).click()
-  await expect(other.getByRole('heading', { name: 'Jobs' })).toBeVisible()
+test('someone who left before the new link was shown reads that', async ({
+  page,
+}) => {
+  // Or axe measures the message while it fades in.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.clock.install()
+  await signUpWithCompany(page, 'Olga Owner', 'Calendar Left')
+  const close = toasts(page).getByRole('button', { name: 'Close message' })
+
+  /** The answer comes on "Jobs", and what it says stays until it is closed. */
+  async function expectToRead(text: string, release: () => void) {
+    await goTo(page, 'Jobs')
+    release()
+    await expect(toasts(page)).toHaveText([text])
+    await expect(page).toHaveURL('/dashboard/jobs')
+    await page.clock.runFor(10_000)
+    await expect(toasts(page)).toHaveText([text])
+    await expect(toasts(page)).toBeInViewport({ ratio: 1 })
+    await expectSound(page)
+    await close.click()
+    await expect(toasts(page)).toHaveCount(0)
+  }
+
+  await open(page)
+  const making = await holdSending(page)
+  await button(page, 'Create link').click()
+  await expectToRead(madeUnseen, making.release)
+
+  await goToProfile(page)
+  await expect(madeEarlier(page)).toBeVisible()
+  const resetting = await holdSending(page)
+  await confirmReset(page)
+  await expectToRead(resetUnseen, resetting.release)
+
+  // They are back before the answer.
+  await goToProfile(page)
+  const late = await holdSending(page)
+  await confirmReset(page)
+  await goTo(page, 'Jobs')
+  await goToProfile(page)
+  // Not twice at once: the server could then do the later one first.
+  await expect(button(page, 'Reset link')).toBeDisabled()
   late.release()
-  await expect(toasts(other)).toHaveText(['Calendar link reset'])
-  await expect(other).toHaveURL('/dashboard/jobs')
+  await expect(toasts(page)).toHaveText([resetUnseen])
+  await expect(madeEarlier(page)).toBeVisible()
+  await expect(field(page)).toHaveCount(0)
+  await confirmReset(page)
+  await expect(field(page)).toBeFocused()
+  await expect(toasts(page)).toHaveText(['Calendar link reset'])
+
+  // The next page still loads.
+  const load = await holdReload(page)
+  const leaving = await holdSending(page)
+  await confirmReset(page)
+  await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+  await expect(page).toHaveURL(/\/dashboard\/candidates/)
+  leaving.release()
+  await expect(toasts(page)).toHaveText([resetUnseen])
+  const candidates = page.getByRole('heading', { name: 'Candidates', level: 1 })
+  await expect(candidates).toHaveCount(0)
+  await expect(field(page)).toHaveCount(0)
+  load()
+  await expect(candidates).toBeVisible()
+  await expect(toasts(page)).toHaveText([resetUnseen])
+
+  await goToProfile(page)
+  const failing = await holdSending(page)
+  await confirmReset(page)
+  await goTo(page, 'Jobs')
+  failing.fail()
+  await expect(toasts(page)).toHaveText([
+    'HirePug could not be reached. Check your connection and try again.',
+  ])
 })
 
 test.describe('with billing on', () => {
