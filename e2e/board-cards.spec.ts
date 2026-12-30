@@ -239,9 +239,13 @@ test.describe('interviews on the cards', () => {
       expect(
         await card(page, name).evaluate((e) => e.scrollWidth - e.clientWidth),
       ).toBeLessThanOrEqual(0)
-      const button = (await card(page, name).getByRole('button').boundingBox())!
-      expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width)
-      expect(button.width).toBeGreaterThanOrEqual(44)
+      for (const label of [`Move ${name}`, `Tags of ${name}`]) {
+        const control = card(page, name).getByRole('button', { name: label })
+        const button = (await control.boundingBox())!
+        expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width)
+        expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height)
+        expect(button.width).toBeGreaterThanOrEqual(44)
+      }
     }
     // The date fits on one line, beside the button.
     const date = card(page, 'Ben Two').getByText('Applied 365d ago')

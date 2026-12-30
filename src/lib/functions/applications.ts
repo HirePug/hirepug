@@ -64,6 +64,7 @@ export const listApplications = createServerFn()
     applicationFilterSchema.extend({
       jobId: id.optional(),
       tab: applicationTabSchema.optional(),
+      tag: id.optional(),
       size: z.int().min(1).max(MAX_SHOWN).optional(),
       sort: z
         .object({ by: z.enum(applicationSorts), dir: z.enum(['asc', 'desc']) })
@@ -82,17 +83,30 @@ export const applicationsQuery = ({
   page,
   jobId,
   tab,
+  tag,
   size,
   sort,
   withIds,
 }: ApplicationFilter & {
   jobId?: string
   tab?: string
+  tag?: string
   size?: number
   sort?: ApplicationSort
   withIds?: boolean
 }) => {
-  const filter = { q, stage, status, page, jobId, tab, size, sort, withIds }
+  const filter = {
+    q,
+    stage,
+    status,
+    page,
+    jobId,
+    tab,
+    tag,
+    size,
+    sort,
+    withIds,
+  }
   return queryOptions({
     queryKey: [...jobsKey, 'applications', filter],
     queryFn: () => listApplications({ data: filter }),

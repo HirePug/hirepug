@@ -411,6 +411,44 @@ export const candidate = pgTable(
   ],
 )
 
+/** What a team remembers about people. Like `department`. */
+export const tag = pgTable(
+  'tag',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    position: integer().notNull(),
+    archived: boolean().notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('tag_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
+export const candidateTag = pgTable(
+  'candidate_tag',
+  {
+    organizationId: organizationId(),
+    candidateId: uuid()
+      .notNull()
+      .references(() => candidate.id, { onDelete: 'cascade' }),
+    // No cascade: one in use cannot be deleted, only archived.
+    tagId: uuid()
+      .notNull()
+      .references(() => tag.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.candidateId, table.tagId] }),
+    index().on(table.tagId),
+    index().on(table.organizationId),
+  ],
+)
+
 export const file = pgTable(
   'file',
   {

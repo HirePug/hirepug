@@ -16,12 +16,14 @@ import { addLocation } from '#/server/db/locations.ts'
 import { isSlugTaken } from '#/server/db/organizations.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { listSources } from '#/server/db/sources.ts'
+import { addTag } from '#/server/db/tags.ts'
 import {
   account,
   activity,
   application,
   applicationAnswer,
   candidate,
+  candidateTag,
   emailMessage,
   file,
   interview,
@@ -43,6 +45,13 @@ import { sanitizeDescription } from '#/server/sanitize.ts'
 // every stage, and half a year of history for the reports. Every address is at
 // example.com, and nothing is emailed.
 
+const TAGS = [
+  'Silver medalist',
+  'Speaks German',
+  'Open to relocation',
+  'Freelancer',
+  'Met at a conference',
+]
 const COMPANY = { name: 'Copperleaf Studio', slug: 'copperleaf-studio' }
 const DAY = 86_400_000
 const isoDay = (date: Date) => date.toISOString().slice(0, 10)
@@ -935,5 +944,21 @@ export async function seedDemo(login: { email: string; password: string }) {
     }
     await db.insert(jobViewDaily).values(views)
   }
+
+  const tagIds: string[] = []
+  for (const name of TAGS) tagIds.push(await addTag(orgId, { name }))
+  // The first person has all of them, and one in five has one or two.
+  await db
+    .insert(candidateTag)
+    .values(
+      people.flatMap(({ id }, n) =>
+        tagIds
+          .filter(
+            (_, index) =>
+              n === 0 || (n % 5 === 0 && [n % 3, n % 4].includes(index)),
+          )
+          .map((tagId) => ({ organizationId: orgId, candidateId: id, tagId })),
+      ),
+    )
   return { orgId, created: owner.created }
 }

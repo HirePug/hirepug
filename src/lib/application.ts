@@ -304,6 +304,10 @@ export const addCandidateSchema = candidateSchema.extend({
   sourceId: z.union([z.literal(''), z.uuid()]),
 })
 
+/** Why an item with the name of an archived one cannot be added. */
+export const isArchived = (noun: string, name: string) =>
+  `There is already an archived ${noun} called "${name}". An owner or admin can restore it in Settings.`
+
 const itemName = (noun: string) =>
   z
     .string()
@@ -314,6 +318,7 @@ const itemName = (noun: string) =>
 export const departmentNameSchema = itemName('department')
 export const locationNameSchema = itemName('location')
 export const reasonNameSchema = itemName('reason')
+export const tagNameSchema = itemName('tag')
 export const sourceNameSchema = itemName('source').refine(
   (name) => name.toLowerCase() !== ADDED_BY_TEAM.toLowerCase(),
   `"${ADDED_BY_TEAM}" is shown for candidates without a source. Choose another name.`,

@@ -19,6 +19,7 @@ const pages = [
   ['Email templates', '/settings/templates'],
   ['Rejection reasons', '/settings/rejection-reasons'],
   ['Sources', '/settings/sources'],
+  ['Tags', '/settings/tags'],
   ['Privacy', '/settings/privacy'],
   ['Audit log', '/settings/audit'],
 ] as const
@@ -26,9 +27,9 @@ const everything = [
   'Company',
   ...pages.slice(0, 6).map(([name]) => name),
   'Hiring',
-  ...pages.slice(6, 10).map(([name]) => name),
+  ...pages.slice(6, 11).map(([name]) => name),
   'Data',
-  ...pages.slice(10).map(([name]) => name),
+  ...pages.slice(11).map(([name]) => name),
 ]
 const without = (...names: string[]) =>
   everything.filter((name) => !names.includes(name))
@@ -199,6 +200,7 @@ test.describe('with billing on', () => {
          jsonb_build_object('member', $2::text, 'to', 'admin')`,
       `insert into department (organization_id, name, position) select id, $2, 0`,
       `insert into location (organization_id, name, position) select id, $2, 0`,
+      `insert into tag (organization_id, name, position) select id, $2, 0`,
     ]) {
       await queryDatabase(
         'billing',

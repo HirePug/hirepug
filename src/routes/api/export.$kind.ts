@@ -23,6 +23,7 @@ const filterSchema = z.object({
   status: z.enum(['', ...keysOf(applicationStatuses)]).default(''),
   job: z.uuid().optional(),
   tab: applicationTabSchema.optional(),
+  tag: z.uuid().optional(),
 })
 
 /** Sends text as it is made, and stops making it when the download stops. */

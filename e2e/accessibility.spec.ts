@@ -95,6 +95,14 @@ test('the main pages have no accessibility problems axe can find', async ({
     page.getByRole('link', { name: 'Download cv.pdf' }),
   ).toBeVisible()
   found.push(...(await problems(page, 'application')))
+  await page.getByRole('button', { name: 'Tags of Ada Lovelace' }).click()
+  await page.getByRole('combobox', { name: 'Search or add a tag' }).fill('Math')
+  await page.getByRole('option', { name: 'Add "Math"' }).click()
+  await expect(
+    page.getByRole('option', { name: 'Math', selected: true }),
+  ).toBeVisible()
+  found.push(...(await problems(page, 'the tags of a person')))
+  await page.keyboard.press('Escape')
   for (const tab of ['Notes', 'Emails'] as const) {
     await openTab(page, tab)
     found.push(...(await problems(page, `application, ${tab}`)))

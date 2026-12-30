@@ -69,6 +69,7 @@ import {
   EditEmailDialog,
   ScheduledButtons,
 } from '#/components/scheduled-email.tsx'
+import { PersonTags } from '#/components/tags.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import {
   LocalTime,
@@ -329,6 +330,14 @@ function Header({
               <RoomForAnyDay text={arrived} />
             </span>
           </>
+        }
+        tags={
+          <PersonTags
+            candidateId={candidate.id}
+            name={candidate.fullName}
+            tags={application.tags}
+            canTag={application.canTag}
+          />
         }
         actions={
           canWork && (

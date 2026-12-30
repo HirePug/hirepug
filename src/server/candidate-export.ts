@@ -141,6 +141,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       location,
       linkedinUrl,
       websiteUrl,
+      tags: person.tags.map(({ name }) => name),
       addedAt: person.createdAt,
     },
     applications,

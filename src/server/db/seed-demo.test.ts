@@ -13,6 +13,7 @@ import { getReport } from '#/server/db/reports.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, review, user } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
+import { listTags } from '#/server/db/tags.ts'
 import { TAKEAWAYS, seedDemo } from '#/server/db/seed-demo.ts'
 import { getEnv } from '#/server/env.ts'
 import { asOwner } from '../../../test/viewer.ts'
@@ -201,6 +202,16 @@ it('starts with the default sources, and uses them', async () => {
   expect(
     await count(sql`select count(distinct source_id) n from application`),
   ).toBeGreaterThan(3)
+})
+
+it('has tags on several people, and more than three on one', async () => {
+  const tags = await listTags(asOwner(orgId))
+  expect(tags.length).toBeGreaterThan(3)
+  for (const { inUse } of tags) expect(inUse).toBeGreaterThan(0)
+  expect(
+    await count(sql`select count(*) n from (
+      select from candidate_tag group by candidate_id having count(*) > 3) p`),
+  ).toBe(1)
 })
 
 it('signs in with the chosen password, and refuses to run twice', async () => {

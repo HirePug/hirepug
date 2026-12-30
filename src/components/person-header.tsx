@@ -12,6 +12,7 @@ export function PersonHeader({
   candidateId,
   name,
   meta,
+  tags,
   actions,
 }: {
   /** A link back, with `backLinkClass`. */
@@ -19,6 +20,8 @@ export function PersonHeader({
   candidateId: string
   name: ReactNode
   meta?: ReactNode
+  /** Below `meta`. */
+  tags?: ReactNode
   actions?: ReactNode
 }) {
   return (
@@ -36,6 +39,7 @@ export function PersonHeader({
                 {meta}
               </div>
             )}
+            {tags}
           </div>
         </div>
         {actions && (
