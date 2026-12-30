@@ -322,7 +322,7 @@ test('a long list comes in parts, and is marked as read at once', async ({
   await expect(markAll(page)).toBeFocused()
   await page.unroute('**/_serverFn/**')
   await markAll(page).press('Enter')
-  await expect(toasts(page)).toHaveText('All marked as read')
+  await expect(toasts(page)).toHaveText(['All marked as read'])
   await expect(unreadItems(page)).toHaveCount(0)
   await expect(items(page).filter({ hasText: 'New Ned' })).toHaveCount(1)
   await expect(markAll(page)).toHaveCount(0)
