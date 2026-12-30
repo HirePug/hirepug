@@ -36,8 +36,8 @@ export function AuthNote({ children }: { children: ReactNode }) {
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
 
-const linkSent =
-  'We sent a link to your email address. Open it to finish signing in.'
+// Also when there is an account already, or none: only the email says so.
+const linkSent = 'We sent a link to your email address. Open it to go on.'
 
 /** Why a button failed. Stands below it, so that the button stays in place, and
  * scrolls into view when it is not. */

@@ -9,6 +9,7 @@ import {
   session,
   user,
 } from '#/server/db/schema.ts'
+import type { Env } from '#/server/env.ts'
 import type { sendEmail } from '#/server/jobs/email.ts'
 import { cookiesOf, idToken, startServer } from '../../test/auth-server.ts'
 
@@ -42,6 +43,63 @@ const people = () =>
     .select({ email: user.email, verified: user.emailVerified })
     .from(user)
     .orderBy(user.email)
+
+/** What each new email is about. */
+const hasAccount = {
+  to: email,
+  subject: 'You already have a HirePug account',
+  text: `Someone tried to sign in to HirePug with Microsoft, using this email address. It already has an account, but Microsoft did not confirm that the address is theirs, so they were not signed in. If it was you, sign in with your password instead.
+
+Sign in: http://localhost:3000/sign-in
+
+If you have no password or forgot it, you can reset it there. If this was not you, you can ignore this email.`,
+  html: expect.stringContaining('href="http://localhost:3000/sign-in"'),
+}
+const hasNoAccount = {
+  to: email,
+  subject: 'There is no HirePug account for this email address',
+  text: `Someone tried to sign in to HirePug with Microsoft, using this email address, which has no account yet. If it was you, create an account first.
+
+Create an account: http://localhost:3000/sign-up
+
+If you were invited to a team, open the link in your invitation instead. If this was not you, you can ignore this email.`,
+  html: expect.stringContaining('href="http://localhost:3000/sign-up"'),
+}
+const notInvited = {
+  to: email,
+  subject: 'There is no HirePug account for this email address',
+  text: `Someone tried to sign in to HirePug with Microsoft, using this email address, which has no account yet. This HirePug is invite-only. If it was you, ask an owner or admin of your team to invite you.
+
+If this was not you, you can ignore this email.`,
+  html: expect.not.stringContaining('href'),
+}
+/** A company, and an invitation to it for each address. */
+async function addTeam(...invited: string[]) {
+  const [owner] = await getDb()
+    .insert(user)
+    .values({ name: 'Owner', email: 'owner@example.com', emailVerified: true })
+    .returning()
+  const [org] = await getDb()
+    .insert(organization)
+    .values({ name: 'Team', slug: 'team' })
+    .returning()
+  const ids: string[] = []
+  for (const address of invited) {
+    const [invite] = await getDb()
+      .insert(invitation)
+      .values({
+        email: address,
+        role: 'member',
+        status: 'pending',
+        organizationId: org!.id,
+        inviterId: owner!.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      })
+      .returning()
+    ids.push(invite!.id)
+  }
+  return { orgId: org!.id, ids }
+}
 
 const linked = () =>
   getDb()
@@ -205,31 +263,8 @@ describe('a new person', () => {
       ...withMail,
       SIGNUP_MODE: 'single',
     })
-    const [owner] = await getDb()
-      .insert(user)
-      .values({
-        name: 'Owner',
-        email: 'owner@example.com',
-        emailVerified: true,
-      })
-      .returning()
-    const [org] = await getDb()
-      .insert(organization)
-      .values({ name: 'Team', slug: 'team' })
-      .returning()
-    const [invite] = await getDb()
-      .insert(invitation)
-      .values({
-        email,
-        role: 'member',
-        status: 'pending',
-        organizationId: org!.id,
-        inviterId: owner!.id,
-        expiresAt: new Date(Date.now() + 60_000),
-      })
-      .returning()
-
-    const callbackURL = `/invite/${invite!.id}`
+    const { orgId, ids } = await addTeam(email)
+    const callbackURL = `/invite/${ids[0]}`
     let { location, cookie } = await microsoft({ callbackURL })
     if (more !== confirmed) {
       expect(location).toBe(mustConfirm)
@@ -239,10 +274,10 @@ describe('a new person', () => {
     }
     expect(location).toBe(callbackURL)
     await auth.api.acceptInvitation({
-      body: { invitationId: invite!.id },
+      body: { invitationId: ids[0]! },
       headers: new Headers({ cookie }),
     })
-    expect(await listMembers(org!.id)).toHaveLength(1)
+    expect(await listMembers(orgId)).toHaveLength(1)
   })
 })
 
@@ -254,10 +289,10 @@ describe('an account that exists', () => {
       await addPerson(email, true)
       const { microsoft } = await startServer(withMail)
       const { location, cookie } = await microsoft()
-      expect(location).toBe(notLinked)
+      expect(location).toBe(mustConfirm)
       expect(cookie).not.toContain('session_token')
       expect(await linked()).toEqual([])
-      expect(send).not.toHaveBeenCalled()
+      expect(send.mock.calls).toEqual([[hasAccount]])
     },
   )
 
@@ -282,8 +317,9 @@ describe('an account that exists', () => {
       await addPerson(email, false)
       const { microsoft } = await startServer(withMail)
       const { location, cookie } = await microsoft()
-      expect(location).toBe(notLinked)
+      expect(location).toBe(more === confirmed ? notLinked : mustConfirm)
       expect(cookie).not.toContain('session_token')
+      expect(send.mock.calls).toEqual(more === confirmed ? [] : [[hasAccount]])
       expect(await linked()).toEqual([])
       expect(await people()).toEqual([{ email, verified: false }])
     },
@@ -309,9 +345,14 @@ describe('an account that exists', () => {
   })
 
   it.each([
-    ['closed to it when the address was never verified', {}, false, notLinked],
+    [
+      'closed to it when the address was never verified',
+      {},
+      false,
+      mustConfirm,
+    ],
     // The link can have come from a stranger who typed this address.
-    ['closed to it when its owner opened the link', {}, true, notLinked],
+    ['closed to it when its owner opened the link', {}, true, mustConfirm],
     ['open to it when it confirms the address', confirmed, false, '/dashboard'],
   ])(
     'loses Microsoft with a new password, and is %s',
@@ -350,4 +391,165 @@ describe('an account that exists', () => {
       expect(cookie.includes('session_token')).toBe(next === '/dashboard')
     },
   )
+})
+
+describe('an address that Microsoft did not confirm', () => {
+  const invited = 'invited@example.com'
+  const single = { SIGNUP_MODE: 'single' } as const
+  const onSignUp = { ...agreed, errorCallbackURL: '/sign-up?invite=1' }
+
+  it.each<[string, Partial<Env>, object, string[]]>([
+    ['on sign-in on HirePug Cloud', cloud, {}, []],
+    ['on sign-up on HirePug Cloud', cloud, onSignUp, []],
+    ['on sign-in, self-hosted', {}, {}, []],
+    ['on sign-up, self-hosted', {}, { errorCallbackURL: '/sign-up' }, []],
+    ['on an invite-only instance', single, {}, [invited]],
+  ])(
+    'gets the same answer with and without an account, %s',
+    async (_, settings, body, invitations) => {
+      const { microsoft } = await startServer({ ...withMail, ...settings })
+      await addTeam(...invitations)
+      await addPerson('known@example.com', true)
+      await addPerson('unverified@example.com', false)
+
+      const answers = []
+      for (const [index, address] of [
+        'known@example.com',
+        'unverified@example.com',
+        'new@example.com',
+        ...invitations,
+      ].entries()) {
+        for (const more of [{}, { email_verified: true }]) {
+          says({ oid: `person-${index}`, email: address, ...more })
+          const { answer, cookie, location } = await microsoft(body)
+          expect(cookie).not.toContain('session_token')
+          expect(location).toMatch(/[?&]error=email_not_verified$/)
+          expect(location).not.toContain('error_description')
+          answers.push(answer)
+          expect(send).toHaveBeenCalledTimes(answers.length)
+          expect(send.mock.lastCall![0].to).toBe(address)
+        }
+      }
+      for (const answer of answers) expect(answer).toEqual(answers[0])
+      expect(await getDb().select().from(session)).toEqual([])
+    },
+  )
+
+  it.each<[string, Partial<Env>, boolean | null, object]>([
+    ['with a verified account', cloud, true, hasAccount],
+    ['with an account that is not verified', cloud, false, hasAccount],
+    ['without an account', cloud, null, hasNoAccount],
+    ['that was not invited', single, null, notInvited],
+  ])(
+    '%s gets one email for each attempt, with links of our own',
+    async (_, settings, verified, message) => {
+      const { microsoft } = await startServer({ ...withMail, ...settings })
+      await addTeam()
+      if (verified !== null) await addPerson(email, verified)
+      const before = await people()
+
+      const answers = []
+      for (const times of [1, 2]) {
+        const { answer, location } = await microsoft({
+          callbackURL: '/dashboard?chosen=by-a-stranger',
+        })
+        expect(location).toBe(mustConfirm)
+        answers.push(answer)
+        expect(send).toHaveBeenCalledTimes(times)
+        expect(send).toHaveBeenLastCalledWith(message)
+      }
+      send.mockRejectedValueOnce(new Error('no queue'))
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      answers.push((await microsoft()).answer)
+      expect(log).toHaveBeenCalledWith(
+        '[auth] could not queue an email:',
+        expect.any(Error),
+      )
+      log.mockRestore()
+
+      expect(answers[1]).toEqual(answers[0])
+      expect(answers[2]).toEqual(answers[0])
+      expect(await people()).toEqual(before)
+      expect(await linked()).toEqual([])
+      expect(await getDb().select().from(session)).toEqual([])
+    },
+  )
+
+  it('gets the same answer when its account could not be made', async () => {
+    const { microsoft } = await startServer(withMail)
+    await addPerson('known@example.com', true)
+    says({ email: 'known@example.com' })
+    const { answer } = await microsoft()
+    // Postgres refuses this name, as it refuses the second of two accounts.
+    says({ name: 'Ada\0' })
+    expect((await microsoft()).answer).toEqual(answer)
+    expect(await people()).toHaveLength(1)
+  })
+
+  it('gets the same answer when the page to return to has an error', async () => {
+    const { microsoft } = await startServer({ ...withMail, ...cloud })
+    const errorCallbackURL = '/sign-in?error=a&error_description=b'
+    const { answer, location } = await microsoft({ errorCallbackURL })
+    expect(location).toBe(`${errorCallbackURL}&error=email_not_verified`)
+    await addPerson(email, true)
+    expect((await microsoft({ errorCallbackURL })).answer).toEqual(answer)
+  })
+
+  it('signs in who is connected already, also to a page that names an error', async () => {
+    const { microsoft } = await startServer(withMail)
+    await addPerson(email, true)
+    says(confirmed)
+    await microsoft()
+    says({})
+    const callbackURL = '/dashboard?error=account_not_linked'
+    const { location, cookie } = await microsoft({ callbackURL })
+    expect(location).toBe(callbackURL)
+    expect(cookie).toContain('session_token')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Partial<Env>, object, boolean, string]>([
+    ['confirmed', cloud, confirmed, false, 'signup_disabled'],
+    ['confirmed', single, confirmed, false, 'INVITE_ONLY'],
+    ['confirmed', {}, confirmed, true, 'account_not_linked'],
+    ['no email', cloud, {}, false, 'signup_disabled'],
+    ['no email', single, {}, false, 'INVITE_ONLY'],
+    ['no email', {}, {}, true, 'account_not_linked'],
+  ])(
+    'is told on the page when it is %s: %j',
+    async (why, settings, more, exists, error) => {
+      says(more)
+      const { microsoft } = await startServer({
+        EMAIL_DRIVER: why === 'confirmed' ? 'smtp' : 'console',
+        ...settings,
+      })
+      await addTeam()
+      if (exists) await addPerson(email, false)
+      const { location, cookie } = await microsoft()
+      expect(new URL(location!, 'http://x').searchParams.get('error')).toBe(
+        error,
+      )
+      expect(cookie).not.toContain('session_token')
+      expect(send).not.toHaveBeenCalled()
+    },
+  )
+
+  it('cannot be asked about with a token instead of the page', async () => {
+    const { request } = await startServer(withMail)
+    await addPerson(email, true)
+    const answers = []
+    for (const address of [email, 'new@example.com']) {
+      const response = await request('/sign-in/social', {
+        provider: 'microsoft',
+        idToken: { token: idToken({ oid: '1', email: address }) },
+      })
+      answers.push({ status: response.status, body: await response.json() })
+    }
+    expect(answers[0]).toMatchObject({
+      status: 404,
+      body: { code: 'ID_TOKEN_NOT_SUPPORTED' },
+    })
+    expect(answers[1]).toEqual(answers[0])
+    expect(send).not.toHaveBeenCalled()
+  })
 })

@@ -1,8 +1,17 @@
-import { getCurrentAuthEndpointContext } from '@better-auth/core/context'
+import {
+  defineRequestState,
+  getCurrentAuthEndpointContext,
+} from '@better-auth/core/context'
 import type { MicrosoftEntraIDProfile } from '@better-auth/core/social-providers'
+import { appendQueryParams } from '@better-auth/core/utils/url'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
+import {
+  APIError,
+  createAuthMiddleware,
+  getOAuthState,
+  isAPIError,
+} from 'better-auth/api'
 import { organization } from 'better-auth/plugins'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
 import { and, desc, eq, gt, ne } from 'drizzle-orm'
@@ -101,6 +110,80 @@ function isMicrosoftVerified(profile: MicrosoftEntraIDProfile) {
     profile.verified_secondary_email,
   ].flat()
   return verified.some((address) => address?.toLowerCase() === email)
+}
+
+/** The address in the current answer of Microsoft, if it did not confirm it. */
+const unconfirmedAddress = defineRequestState<string | undefined>(
+  () => undefined,
+)
+
+/** What to write to such an address, by the reason why nobody was signed in.
+ * The links never come from the request, because a stranger can choose those. */
+function refusalEmails(appUrl: string) {
+  const someone =
+    'Someone tried to sign in to HirePug with Microsoft, using this email address'
+  const noAccount = 'There is no HirePug account for this email address'
+  const ignore = 'If this was not you, you can ignore this email.'
+  return new Map([
+    [
+      'account_not_linked',
+      {
+        subject: 'You already have a HirePug account',
+        ...renderEmail({
+          body: `${someone}. It already has an account, but Microsoft did not confirm that the address is theirs, so they were not signed in. If it was you, sign in with your password instead.`,
+          action: { label: 'Sign in', url: `${appUrl}/sign-in` },
+          footer: `If you have no password or forgot it, you can reset it there. ${ignore}`,
+        }),
+      },
+    ],
+    [
+      'signup_disabled',
+      {
+        subject: noAccount,
+        ...renderEmail({
+          body: `${someone}, which has no account yet. If it was you, create an account first.`,
+          action: { label: 'Create an account', url: `${appUrl}/sign-up` },
+          footer: `If you were invited to a team, open the link in your invitation instead. ${ignore}`,
+        }),
+      },
+    ],
+    [
+      'INVITE_ONLY',
+      {
+        subject: noAccount,
+        ...renderEmail({
+          body: `${someone}, which has no account yet. This HirePug is invite-only. If it was you, ask an owner or admin of your team to invite you.`,
+          footer: ignore,
+        }),
+      },
+    ],
+    // Only happens to an address without an account, such as when two attempts
+    // at once both try to make it. The other one sends the email.
+    ['unable_to_create_user', undefined],
+  ])
+}
+
+/** Where to go instead when the answer would tell whether an address that
+ * Microsoft did not confirm has an account. An email to the address tells. */
+async function hideRefusal(location: string, appUrl: string) {
+  const to = await unconfirmedAddress.get()
+  const state = await getOAuthState()
+  if (!to || !state?.errorURL) return
+  // The page to return to can have an `error` of its own, before this one.
+  const error = new URL(location, appUrl).searchParams.getAll('error').at(-1)
+  const emails = refusalEmails(appUrl)
+  if (!error || !emails.has(error)) return
+  const email = emails.get(error)
+  try {
+    if (email) await sendEmail({ to, ...email })
+  } catch (cause) {
+    logError('[auth] could not queue an email:', cause)
+  }
+  // Exactly what Better Auth answers after "Verify your email".
+  return appendQueryParams(
+    state.errorURL,
+    new URLSearchParams({ error: 'email_not_verified' }),
+  )
 }
 
 /** Better Auth's own messages. It passes on failed queries, with values such as
@@ -246,10 +329,16 @@ function createAuth() {
             scope: ['openid', 'profile', 'email'],
             disableProfilePhoto: true,
             requireEmailVerification: verifyEmail,
-            mapProfileToUser: (profile) => ({
-              image: undefined,
-              emailVerified: isMicrosoftVerified(profile),
-            }),
+            // Unused. Its answers would tell who has an account.
+            disableIdTokenSignIn: true,
+            mapProfileToUser: async (profile) => {
+              const emailVerified = isMicrosoftVerified(profile)
+              // Without email there is no other way to tell people.
+              if (verifyEmail && !emailVerified) {
+                await unconfirmedAddress.set(profile.email?.toLowerCase())
+              }
+              return { image: undefined, emailVerified }
+            },
           },
         }),
     },
@@ -285,6 +374,15 @@ function createAuth() {
           ctx.context.returned.status === 'UNAUTHORIZED'
         ) {
           return ctx.json(null)
+        }
+        const location = ctx.context.responseHeaders?.get('location')
+        if (
+          ctx.path === '/callback/:id' &&
+          location &&
+          !ctx.context.newSession
+        ) {
+          const instead = await hideRefusal(location, env.APP_URL)
+          if (instead) throw ctx.redirect(instead)
         }
       }),
     },
