@@ -66,8 +66,8 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * For the ref of the dark part behind a dialog, or for a dialog that changes in
- * place. The rest of the double or triple click that did that does nothing,
+ * For the ref of the dark part behind a dialog, or for something that changes
+ * in place. The rest of the double or triple click that did that does nothing,
  * wherever it lands.
  */
 export function takeDoubleClick(opened: HTMLElement | null) {

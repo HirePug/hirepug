@@ -67,6 +67,8 @@ const draftOf = ({ name, subject, body, files }: Draft): Draft => ({
   files,
 })
 
+const idsOf = (files: Attachment[]) => files.map(({ id }) => id).join()
+
 const blank = {
   ...defaultTemplates.find((row) => row.kind === 'custom')!,
   files: [],
@@ -124,8 +126,12 @@ function TemplateEditor() {
       ? 'Add a subject.'
       : !draft.body.trim()
         ? 'Write the message.'
-        : ''
-  const ready = dirty && !missing && !odd && !attachments.problem
+        : attachments.problem
+          ? 'Check the attachments.'
+          : ''
+  const ready = dirty && !missing && !odd
+  // Which can take a while.
+  const uploading = draft.files.some(({ file }) => file)
   const fill = (text: string) => fillTemplate(text, sample.values)
 
   const put = (changes: Partial<typeof draft>) => {
@@ -144,7 +150,7 @@ function TemplateEditor() {
   async function save() {
     setPending(true)
     // Or why the last save failed stands there until the answer to this one.
-    setStatus(undefined)
+    setStatus(uploading ? { text: 'Saving…' } : undefined)
     const { files, ...texts } = draft
     const name = texts.name.trim()
     try {
@@ -176,11 +182,7 @@ function TemplateEditor() {
 
   async function test() {
     if (attachments.stop()) return
-    setStatus(
-      draft.files.some(({ file }) => file)
-        ? { text: 'Sending the test…' }
-        : undefined,
-    )
+    setStatus(uploading ? { text: 'Sending the test…' } : undefined)
     try {
       await sendTemplateTest({ data: draft })
       setStatus({
@@ -314,7 +316,13 @@ function TemplateEditor() {
             attachments={attachments}
             disabled={pending}
             canDownload
-            onChange={(files) => put({ files })}
+            onChange={(files) =>
+              // A file that was added and removed again is no change.
+              put({
+                files:
+                  idsOf(files) === idsOf(saved.files) ? saved.files : files,
+              })
+            }
           />
         </div>
         <section

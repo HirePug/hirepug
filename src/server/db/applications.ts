@@ -1271,5 +1271,7 @@ export async function findFileForUser(userId: string, fileId: string) {
         ),
       ),
     )
+    // Many emails can have the same file.
+    .limit(1)
   return row
 }

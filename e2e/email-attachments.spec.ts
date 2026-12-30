@@ -215,6 +215,31 @@ test('the page asks before it drops a file, and not after sending', async ({
   expect(questions).toHaveLength(1)
 })
 
+test('a double click on "Remove" removes one file', async ({ page }) => {
+  await openCandidate(page, 'Quick Removers')
+  const form = composer(page)
+  await choose(form, page, ...['a', 'b', 'c', 'd'].map((n) => pdf(`${n}.pdf`)))
+  await button(form, 'Remove a.pdf').dblclick()
+  await expect(files(form)).toHaveText(['b.pdf', 'c.pdf', 'd.pdf'])
+  await expect(button(form, 'Remove b.pdf')).toBeFocused()
+  // Separate ones, by mouse and with the keyboard, each remove one.
+  await button(form, 'Remove b.pdf').click()
+  await button(form, 'Remove c.pdf').click()
+  await expect(files(form)).toHaveText(['d.pdf'])
+  await choose(form, page, pdf('e.pdf'))
+  await button(form, 'Remove d.pdf').focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(files(form)).toHaveCount(0)
+  // Nor does the one on the last file open the file chooser.
+  await choose(form, page, pdf('a.pdf'))
+  let opened = 0
+  page.on('filechooser', () => opened++)
+  await button(form, 'Remove a.pdf').dblclick()
+  await expect(button(form, 'Add files')).toBeFocused()
+  expect(opened).toBe(0)
+})
+
 test('files cannot be chosen before the page is ready', async ({ page }) => {
   await openCandidate(page, 'Early Attachers')
   const held = Promise.withResolvers<void>()
@@ -275,6 +300,11 @@ test('a template has files, which come into an email', async ({ page }) => {
   await expect(files(page)).toHaveText(['map.pdf', long])
 
   // A test has what is in the editor.
+  await choose(page, page, pdf('photo.png'))
+  await expect(page.getByText('Check the attachments.')).toBeVisible()
+  await expect(button(page, 'Save template')).toBeDisabled()
+  await button(page, 'Remove photo.png').click()
+  await expect(button(page, 'Discard')).toHaveCount(0)
   await choose(page, page, pdf('new.pdf'))
   await button(page, 'Send me a test').click()
   await expect(page.getByText(/the test went to the server log/)).toBeVisible()

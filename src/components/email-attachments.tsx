@@ -3,6 +3,7 @@ import { useId, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { acceptedFiles } from '#/components/application-form.tsx'
+import { takeDoubleClick } from '#/components/click-beside.ts'
 import { DownloadIcon, PlusIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -128,8 +129,12 @@ export function EmailAttachments({
       setAdded('')
       onChange(files.filter((_, other) => other !== index))
     })
-    const next = list.current?.children[index]?.querySelector('button')
-    ;(next ?? button.current)?.focus()
+    const next =
+      list.current?.children[index]?.querySelector('button') ?? button.current
+    next?.focus()
+    // It is under the pointer now, where the second click of a double click
+    // would remove that file too.
+    takeDoubleClick(next)
   }
 
   return (
