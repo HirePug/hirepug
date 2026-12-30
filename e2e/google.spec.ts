@@ -236,7 +236,7 @@ test.describe('failing at sign-up', () => {
     for (const [error, text] of [
       [
         'account_not_linked',
-        'An account with this email already exists. Sign in the way you did before.',
+        'An account with this email already exists. Sign in with your password, or reset it.',
       ],
       ['INVITE_ONLY', notInvited],
       [

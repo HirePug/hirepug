@@ -157,10 +157,10 @@ function createAuth() {
       enabled: true,
       requireEmailVerification: verifyEmail,
       revokeSessionsOnPasswordReset: true,
-      // A stranger can have signed up with this address at Microsoft, before
-      // its owner took the account over.
+      // A stranger can have signed up with this address at Microsoft, also when
+      // its owner opened the link in the email since. If Microsoft confirms the
+      // address, the next sign-in there adds it again.
       onPasswordReset: async ({ user }) => {
-        if (user.emailVerified) return
         const { account } = schema
         await getDb()
           .delete(account)
@@ -278,7 +278,7 @@ function createAuth() {
               !(await hasUsableInvitation(user.email))
             ) {
               throw new APIError('FORBIDDEN', {
-                // With a code, Google and Microsoft go back to the page it started
+                // With a code, Google and Microsoft go back to the page they started
                 // from. Without one, the browser stays on this error as JSON.
                 code: 'INVITE_ONLY',
                 message: 'This instance is invite-only.',

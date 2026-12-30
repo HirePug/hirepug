@@ -309,34 +309,45 @@ describe('an account that exists', () => {
   })
 
   it.each([
-    ['loses Microsoft when its address was never verified', {}, []],
-    ['keeps Microsoft when its address was verified', confirmed, [{ email }]],
-  ])('after a new password, it %s', async (_, more, left) => {
-    says(more)
-    const { request, microsoft } = await startServer(withMail)
-    await microsoft()
-    expect(await linked()).toEqual([{ email }])
+    ['closed to it when the address was never verified', {}, false, notLinked],
+    // The link can have come from a stranger who typed this address.
+    ['closed to it when its owner opened the link', {}, true, notLinked],
+    ['open to it when it confirms the address', confirmed, false, '/dashboard'],
+  ])(
+    'loses Microsoft with a new password, and is %s',
+    async (_, more, opensLink, next) => {
+      says(more)
+      const { request, microsoft } = await startServer(withMail)
+      await microsoft()
+      if (opensLink) {
+        await request(emailedPath())
+        expect((await microsoft()).location).toBe('/dashboard')
+      }
+      expect(await linked()).toEqual([{ email }])
 
-    await request('/request-password-reset', {
-      email,
-      redirectTo: '/reset-password',
-    })
-    const token = /^\/reset-password\/([^?]+)/.exec(emailedPath())![1]
-    const reset = await request('/reset-password', {
-      newPassword: 'correct horse',
-      token,
-    })
-    expect(reset.status).toBe(200)
-    expect(await linked()).toEqual(left)
-    // The new password is there.
-    expect(
-      await getDb()
-        .select({ id: account.id })
-        .from(account)
-        .where(eq(account.providerId, 'credential')),
-    ).toHaveLength(1)
-    expect((await microsoft()).location).toBe(
-      left.length ? '/dashboard' : notLinked,
-    )
-  })
+      await request('/request-password-reset', {
+        email,
+        redirectTo: '/reset-password',
+      })
+      const token = /^\/reset-password\/([^?]+)/.exec(emailedPath())![1]
+      const reset = await request('/reset-password', {
+        newPassword: 'correct horse',
+        token,
+      })
+      expect(reset.status).toBe(200)
+      expect(await linked()).toEqual([])
+      expect(await getDb().select().from(session)).toEqual([])
+      // The new password is there.
+      expect(
+        await getDb()
+          .select({ id: account.id })
+          .from(account)
+          .where(eq(account.providerId, 'credential')),
+      ).toHaveLength(1)
+
+      const { location, cookie } = await microsoft()
+      expect(location).toBe(next)
+      expect(cookie.includes('session_token')).toBe(next === '/dashboard')
+    },
+  )
 })

@@ -172,7 +172,7 @@ Register an application in the [Microsoft Entra admin center](https://entra.micr
 
 Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did.
 
-Microsoft is added to an existing HirePug account only if Microsoft confirmed the address and that account's email address was verified.
+Microsoft is added to an existing HirePug account only if Microsoft confirmed the address and that account's email address was verified. Resetting the password removes Microsoft from the account. If Microsoft confirms the address, the next sign-in adds it again. Otherwise the person signs in with the new password.
 
 ## Deleting candidates
 

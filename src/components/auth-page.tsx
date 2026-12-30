@@ -70,7 +70,7 @@ export function SubmitWithError({
 export const providerErrors = new Map([
   [
     'account_not_linked',
-    'An account with this email already exists. Sign in the way you did before.',
+    'An account with this email already exists. Sign in with your password, or reset it.',
   ],
   [
     'invite_only',
