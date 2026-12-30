@@ -798,11 +798,14 @@ describe('the emails that a page loads', () => {
     )
     await receive(id, numbers(60, 'a'), day(1))
     await receive(other.id, numbers(30, 'b'), day(2))
-    const { candidate } = (await applications.findApplication(viewer(), id))!
+    const { candidate: person } = (await applications.findApplication(
+      viewer(),
+      id,
+    ))!
     const count = async (known?: string[]) => {
       const { emails, mailboxes } = await applications.listCandidateEmails(
         viewer(),
-        candidate.id,
+        person.id,
         known,
       )
       return [id, other.id].map((key) => [

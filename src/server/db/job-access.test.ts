@@ -650,7 +650,7 @@ describe('a new answer', () => {
 
     const older = (viewer: Viewer) =>
       applications.listOlderEmails(viewer, inB, from)
-    const none = { total: 0, unread: 0, limitReachedAt: null }
+    const empty = { total: 0, unread: 0, limitReachedAt: null }
     const spy = await join('Spy', 'owner', await createOrg('other'))
     for (const viewer of [cem, spy]) {
       await expect(older(viewer)).rejects.toThrow('does not exist')
@@ -667,7 +667,7 @@ describe('a new answer', () => {
     await expect(older(cem)).rejects.toThrow(roleRefused)
     expect(
       await applications.findApplication(cem, inB, [oldest]),
-    ).toMatchObject({ emails: [], mailbox: none })
+    ).toMatchObject({ emails: [], mailbox: empty })
     expect(
       await applications.listCandidateEmails(cem, found.candidate.id),
     ).toEqual({ emails: [], mailboxes: {} })
