@@ -865,6 +865,44 @@ export const emailAttachment = pgTable(
   ],
 )
 
+/** What someone on the team is told about in HirePug. Without a name or a text, and
+ * without the job, which an application never changes: they are looked up when it
+ * is shown. */
+export const notification = pgTable(
+  'notification',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    type: text({ enum: ['application', 'answer', 'mention'] }).notNull(),
+    applicationId: applicationId(),
+    /** The note with a mention. */
+    noteId: uuid().references(() => note.id, { onDelete: 'cascade' }),
+    /** The answer. */
+    emailMessageId: uuid().references(() => emailMessage.id, {
+      onDelete: 'cascade',
+    }),
+    readAt: timestamp({ withTimezone: true }),
+    // In milliseconds, as in the browser, which asks for those before one.
+    createdAt: timestamp({ withTimezone: true, precision: 3 })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index().on(table.organizationId, table.userId, table.createdAt, table.id),
+    // Every open tab counts these once a minute.
+    index('notification_unread_index')
+      .on(table.userId, table.organizationId)
+      .where(sql`${table.readAt} is null`),
+    index().on(table.userId),
+    index().on(table.applicationId),
+    index().on(table.emailMessageId),
+    uniqueIndex().on(table.noteId, table.userId),
+  ],
+)
+
 /** What owners can look up later. Never contains anything about candidates. */
 export const auditLog = pgTable(
   'audit_log',

@@ -9,6 +9,7 @@ import { getAuth } from '#/server/auth.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listDepartments } from '#/server/db/departments.ts'
 import { listLocations } from '#/server/db/locations.ts'
+import { listNotifications } from '#/server/db/notifications.ts'
 import { getReport } from '#/server/db/reports.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { organization, review, user } from '#/server/db/schema.ts'
@@ -27,6 +28,14 @@ beforeAll(async () => {
   await getDb().delete(user)
   ;({ orgId } = await seedDemo(login))
 }, 60_000)
+
+const ownerOf = async () => {
+  const [owner] = await getDb()
+    .select({ id: user.id })
+    .from(user)
+    .where(eq(user.email, login.email))
+  return asOwner(orgId, owner!.id)
+}
 
 const count = async (query: ReturnType<typeof sql>) =>
   Number((await getDb().execute<{ n: string }>(query)).rows[0]!.n)
@@ -77,6 +86,23 @@ it('has one application with a conversation, and an unread answer', async () => 
     await count(sql`select count(*) n from email_message e
       join application a on a.id = e.application_id
       where e.created_at < a.applied_at or e.created_at > now()`),
+  ).toBe(0)
+})
+
+it('tells its owner of a few things of each type, some of them read', async () => {
+  const { items } = await listNotifications(await ownerOf())
+  for (const type of ['application', 'answer', 'mention'])
+    expect(
+      new Set(
+        items.filter((item) => item.type === type).map((item) => item.isUnread),
+      ),
+    ).toEqual(new Set([true, false]))
+  expect(
+    await count(sql`select count(*) n from notification t
+      join application a on a.id = t.application_id
+      join "user" u on u.id = t.user_id
+      where t.created_at < a.applied_at - interval '1 millisecond'
+        or t.created_at > now() or u.email <> ${login.email}`),
   ).toBe(0)
 })
 
