@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import type {
   Browser,
   ConsoleMessage,
@@ -405,7 +406,9 @@ test('going to Sign in without a connection says so', async ({ page }) => {
   const answer = page.waitForResponse('**/pug.svg')
   check.release()
   await (await answer).finished()
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)))
+  await page.evaluate(
+    () => new Promise((resolve) => window.setTimeout(resolve)),
+  )
   await expect(page.getByLabel('Email')).toHaveValue('typed@example.com')
   await page.unroute('**/pug.svg')
 
@@ -495,13 +498,19 @@ test('the dashboard stays without a connection, and asks again after it', async 
   await expect(heading).toBeVisible()
   await page.clock.fastForward('02:00')
   await page.context().setOffline(true)
-  const failed = page.waitForEvent('requestfailed')
+  let failures = 0
+  page.on('requestfailed', () => failures++)
   await page.evaluate(() =>
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
   )
-  await failed
-  // Past all the times that it tries again.
-  await page.clock.runFor(10_000)
+  await expect.poll(() => failures).toBeGreaterThan(0)
+  // Until it has given up trying again.
+  let before
+  do {
+    before = failures
+    await page.clock.runFor(10_000)
+    await setTimeout(300)
+  } while (failures > before)
   await expect(heading).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
 
