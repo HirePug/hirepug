@@ -249,6 +249,41 @@ test('a double click that opens a form leaves the focus in its first field', asy
   await expect(dialog).toHaveCount(0)
 })
 
+test('Enter leaves a form open that a slow double click opened', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Twice Slowly')
+  await createBoard(page, 'Potter', { Applied: ['Ann One'] })
+  await page.waitForLoadState('networkidle')
+  const open = button(page, 'Add candidate')
+  const dialog = page.getByRole('dialog')
+  const name = dialog.getByLabel('Full name')
+  const beside = { x: 100, y: 300 }
+  await pin(open, beside)
+  await pressTwice(page, beside, 'slow mouse')
+  await expectOpen(page, dialog, name)
+  await page.keyboard.type('Ada Lovelace')
+  await page.keyboard.press('Enter')
+  // Later than it would have closed.
+  await page.waitForTimeout(300)
+  await expect(dialog).toHaveAttribute('data-state', 'open')
+  await expect(name).toHaveValue('Ada Lovelace')
+  await expect(dialog.getByLabel('Email')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  // One separate click beside it closes it.
+  await page.mouse.click(beside.x, beside.y)
+  await expect(dialog).toHaveCount(0)
+
+  // So does a second click that the browser does not count as a double click.
+  await page.mouse.click(beside.x, beside.y)
+  await expect(name).toBeFocused()
+  await page.waitForTimeout(700)
+  await page.mouse.click(beside.x, beside.y)
+  await expect(dialog).toHaveCount(0)
+})
+
 test('a double click on "Hiring team" leaves the dialog open', async ({
   page,
 }) => {

@@ -295,8 +295,8 @@ test('the note stays in sight, and never covers the focus', async ({
   await expect(undo).toBeInViewport({ ratio: 1 })
 })
 
-/** The page scrolls only when the arrow of a moved row is not wholly in view,
- * and then only as far as needed. */
+/** The page scrolls only when the arrow of a moved row is not wholly in view with
+ * 8px above the note for its outline, and then only as far as needed. */
 async function expectSmallScrolls(page: Page, up: string, down: string) {
   const noteBox = () =>
     page.locator('[data-table-note]').evaluate((element) => {
@@ -335,7 +335,8 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
     const box = (await arrow.boundingBox())!
     const { top, height } = await noteBox()
     expect(box.y).toBeGreaterThanOrEqual(0)
-    expect(box.y + box.height).toBeLessThanOrEqual(top)
+    // The outline reaches 5px outside it.
+    expect(box.y + box.height).toBeLessThanOrEqual(top - 5)
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(375)
@@ -346,7 +347,8 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
   const screen = page.viewportSize()!.height
   for (const by of [1, -1] as const) {
     for (const [place, moves] of [
-      ['just above the note', false],
+      ['above the note', false],
+      ['just above the note', true],
       ['at the top', false],
       ['behind the note', true],
       ['below the screen', true],
@@ -358,6 +360,7 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
       const { scrolled, limit } = await move(
         by,
         {
+          'above the note': { bottom: top - 10 },
           'just above the note': { bottom: top - 2 },
           'at the top': { top: 2 },
           'behind the note': { bottom: top + 30 },
@@ -368,7 +371,9 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
       const what = `${place}, ${by > 0 ? 'down' : 'up'}`
       if (moves) {
         expect(Math.abs(scrolled), what).toBeGreaterThan(0)
-        expect(Math.abs(scrolled), what).toBeLessThanOrEqual(limit)
+        expect(Math.abs(scrolled), what).toBeLessThanOrEqual(
+          place === 'just above the note' ? 8 : limit,
+        )
       } else {
         expect(scrolled, what).toBe(0)
       }
@@ -379,25 +384,42 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
   }
 }
 
+/** Where what has the focus is now, and how far the page has scrolled. */
+const look = (page: Page) =>
+  page.evaluate(() => {
+    const focused = document.activeElement!
+    const { top, bottom } = focused.getBoundingClientRect()
+    const floating = document.querySelector('[data-table-note]')!
+    return {
+      top,
+      bottom,
+      end: floating.getBoundingClientRect().top,
+      inNote: floating.contains(focused),
+      inList: focused.closest('ol') !== null,
+      scrolled: window.scrollY,
+    }
+  })
+
+/** Tab through the rest of the list leaves the whole outline of everything in
+ * sight, above the note. */
+async function expectClearTabs(page: Page) {
+  let reached = 0
+  for (;;) {
+    await page.keyboard.press('Tab')
+    const { top, bottom, end, inNote, inList } = await look(page)
+    if (inNote || !inList) break
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(bottom).toBeLessThanOrEqual(end - 5)
+    reached++
+  }
+  expect(reached).toBeGreaterThan(5)
+}
+
 /** After a move whose arrow ends just above the note, Tab and Shift+Tab scroll
- * the page only to what is not wholly in view and clear of the note. Browsers
- * look at whole pixels, so what gets the focus can be a part of one lower. */
+ * the page only to what is not wholly in view and 8px above the note, which is
+ * room for its outline of 5px. Browsers look at whole pixels, so what gets the
+ * focus can be a part of one lower. */
 async function expectStillTabs(page: Page, up: string, down: string) {
-  /** Where what has the focus is now, and how far the page has scrolled. */
-  const look = () =>
-    page.evaluate(() => {
-      const focused = document.activeElement!
-      const { top, bottom } = focused.getBoundingClientRect()
-      const floating = document.querySelector('[data-table-note]')!
-      return {
-        top,
-        bottom,
-        end: floating.getBoundingClientRect().top,
-        inNote: floating.contains(focused),
-        inList: focused.closest('ol') !== null,
-        scrolled: window.scrollY,
-      }
-    })
   async function move(by: 1 | -1, end?: number) {
     const arrow = button(page, by > 0 ? down : up)
     await arrow.evaluate(
@@ -429,19 +451,22 @@ async function expectStillTabs(page: Page, up: string, down: string) {
     for (const key of ['Tab', 'Shift+Tab']) {
       // The note of this move is as tall as that of the next one.
       await move(by)
-      await move(by, (await look()).end - 2)
-      const before = await look()
+      await move(by, (await look(page)).end - 2)
+      const before = await look(page)
       await page.keyboard.press(key)
-      const after = await look()
+      const after = await look(page)
       const scrolled = after.scrolled - before.scrolled
       const wasInView =
         after.top + scrolled >= 0 && after.bottom + scrolled <= before.end
       if (wasInView) {
-        expect(scrolled, `${key}, ${by}`).toBe(0)
+        const isClear = after.bottom + scrolled <= before.end - 8
+        expect(Math.abs(scrolled), `${key}, ${by}`).toBeLessThanOrEqual(
+          isClear ? 0 : 8,
+        )
         still++
       }
       expect(after.top).toBeGreaterThanOrEqual(0)
-      expect(after.bottom).toBeLessThan(after.end + 1)
+      expect(after.bottom).toBeLessThanOrEqual(after.end - 5)
       // Back to the middle of the list.
       await move(by > 0 ? -1 : 1)
       await move(by > 0 ? -1 : 1)
@@ -451,17 +476,8 @@ async function expectStillTabs(page: Page, up: string, down: string) {
   expect(still).toBeGreaterThanOrEqual(2)
 
   await move(1)
-  await move(1, (await look()).end - 2)
-  let reached = 0
-  for (;;) {
-    await page.keyboard.press('Tab')
-    const { top, bottom, end, inNote, inList } = await look()
-    if (inNote || !inList) break
-    expect(top).toBeGreaterThanOrEqual(0)
-    expect(bottom).toBeLessThan(end + 1)
-    reached++
-  }
-  expect(reached).toBeGreaterThan(5)
+  await move(1, (await look(page)).end - 2)
+  await expectClearTabs(page)
   await move(-1)
   await move(-1)
 }
@@ -521,9 +537,8 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
     }
   })
 
-  test('in the rejection reasons', async ({ page }) => {
-    test.slow()
-    const company = 'Calm Reasons'
+  /** A new company with these reasons after the default ones. */
+  async function openReasons(page: Page, company: string) {
     await signUpWithCompany(page, 'Owner', company)
     // The first visit adds the default ones.
     const open = () =>
@@ -540,10 +555,40 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
     )
     await watchFocus(page)
     await open()
+  }
+
+  test('in the rejection reasons', async ({ page }) => {
+    test.slow()
+    await openReasons(page, 'Calm Reasons')
     for (const name of ['Row 7', longName]) {
       await expectSmallScrolls(page, `Move ${name} up`, `Move ${name} down`)
       await expectStillTabs(page, `Move ${name} up`, `Move ${name} down`)
     }
+  })
+
+  test('with two notes, Tab leaves the focus above the upper one', async ({
+    page,
+  }) => {
+    const company = 'Two Notes'
+    await openReasons(page, company)
+    await button(page, 'Rename Row 8').click()
+    await queryDatabase(
+      'open',
+      `delete from rejection_reason using organization
+       where organization_id = organization.id
+         and organization.name = $1 and rejection_reason.name = 'Row 8'`,
+      [company],
+    )
+    await button(page, 'Archive Row 9').click()
+    const notes = page.locator('[data-table-note]').getByRole('status')
+    await expect(notes).toHaveText([
+      'Someone else deleted "Row 8".',
+      /^Row 9 archived\./,
+    ])
+    await expect(button(page, 'Undo')).toBeFocused()
+    await button(page, 'Rename Row 1').focus()
+    await expectClearTabs(page)
+    await expect(notes.first()).toBeVisible()
   })
 })
 

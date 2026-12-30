@@ -102,20 +102,23 @@ function reveal(control: HTMLElement, list: HTMLElement) {
     : 0
   const end =
     window.innerHeight - Math.max(covered, note ? note.offsetHeight + 16 : 0)
-  // With 8px for the outline.
+  // With 8px for the outline, which the note would cover. A message has room
+  // around it already.
   if (top < 0) window.scrollBy(0, top - 8)
-  else if (bottom > end) window.scrollBy(0, bottom - end + 8)
+  else if (bottom > end - (note && !covered ? 8 : 0))
+    window.scrollBy(0, bottom - end + 8)
 }
 
 /** For the ref of the box of a note that floats 16px above the bottom of the
- * screen. What gets the focus then scrolls to above it, see `src/styles.css`. */
+ * screen. What gets the focus then scrolls to above it, with 8px for its outline,
+ * see `src/styles.css`. */
 export function keepNoteRoom(note: HTMLElement | null) {
   if (!note) return
   const { style } = document.documentElement
   const observer = new ResizeObserver(() =>
     style.setProperty(
       '--note-room',
-      `${note.getBoundingClientRect().height + 16}px`,
+      `${note.getBoundingClientRect().height + 24}px`,
     ),
   )
   observer.observe(note)
