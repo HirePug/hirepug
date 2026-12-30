@@ -31,7 +31,7 @@ async function send(extra: Partial<Parameters<typeof smtpDriver.send>[0]>) {
   )
   const head = String(message).split('\r\n\r\n')[0]!
   const lines = head.replace(/\r\n[ \t]+/g, ' ').split('\r\n')
-  return { lines, envelope }
+  return { lines, envelope, message: String(message) }
 }
 
 it('passes on the headers of a thread', async () => {
@@ -82,4 +82,21 @@ it.each([
   expect(senders[0]).toMatch(/^From: [^<>]+ <hiring@example\.com>$/)
   expect(lines.filter((line) => /^b?cc:/i.test(line))).toEqual([])
   expect(envelope).toEqual({ from: 'hiring@example.com', to: ['b@x.com'] })
+})
+
+it('attaches files next to a calendar file', async () => {
+  const content = Buffer.from([0x25, 0x50, 0xff, 0x00])
+  const { message } = await send({
+    calendar: { method: 'REQUEST', content: 'BEGIN:VCALENDAR' },
+    files: [
+      { name: 'offer.pdf', type: 'application/pdf', content },
+      { name: 'Zoë 李.docx', type: 'application/x-docx', content },
+    ],
+  })
+  expect(message).toMatch(
+    /Content-Type: application\/pdf; name=offer\.pdf[^]*?Content-Disposition: attachment; filename=offer\.pdf/,
+  )
+  expect(message).toContain('Content-Type: application/x-docx')
+  expect(message.split(content.toString('base64'))).toHaveLength(3)
+  expect(message).toContain('interview.ics')
 })

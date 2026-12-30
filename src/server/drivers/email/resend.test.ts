@@ -41,6 +41,29 @@ it('sends the email with its calendar file and a key against doubles', async () 
   })
 })
 
+it('sends files in front of the calendar file', async () => {
+  const fetch = vi.fn(async (..._: [string, RequestInit]) => Response.json({}))
+  vi.stubGlobal('fetch', fetch)
+  const content = Buffer.from([0x25, 0xff, 0x00])
+  await resendDriver.send(
+    {
+      ...message,
+      calendar: { method: 'REQUEST', content: 'x' },
+      files: [{ name: 'Zoë.pdf', type: 'application/pdf', content }],
+    },
+    'job-1',
+  )
+  const body = JSON.parse(String(fetch.mock.calls[0]![1].body))
+  expect(body.attachments).toMatchObject([
+    {
+      filename: 'Zoë.pdf',
+      content: content.toString('base64'),
+      content_type: 'application/pdf',
+    },
+    { filename: 'interview.ics' },
+  ])
+})
+
 it('fails when Resend refuses the email', async () => {
   vi.stubGlobal('fetch', async () => new Response('bad key', { status: 401 }))
   await expect(resendDriver.send(message, 'job-1')).rejects.toMatchObject({

@@ -5,7 +5,12 @@ import { fromDrizzle } from 'pg-boss'
 import type { JobWithMetadata, PgBoss } from 'pg-boss'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { emailMessage, invitation } from '#/server/db/schema.ts'
+import { loadFiles } from '#/server/db/files.ts'
+import {
+  emailAttachment,
+  emailMessage,
+  invitation,
+} from '#/server/db/schema.ts'
 import { getEmailDriver } from '#/server/drivers/email/index.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { logError } from '#/server/log-error.ts'
@@ -68,7 +73,11 @@ export async function deliver(
   }
   let messageId: string | undefined
   try {
-    messageId = await getEmailDriver().send(message, jobId)
+    const files = message.fileIds && (await loadFiles(message.fileIds))
+    messageId = await getEmailDriver().send(
+      files ? { ...message, files } : message,
+      jobId,
+    )
   } catch (error) {
     // The code only: mail servers put addresses in the message.
     const { code, message: reason } = error as NodeJS.ErrnoException
@@ -150,6 +159,27 @@ export async function forgetInvitations(tx: Tx, orgId: string): Promise<void> {
 
 type EmailRecord = typeof emailMessage.$inferInsert
 
+/** The files of an email, in their order. */
+type Files = { id: string; name: string }[]
+
+async function addFiles(
+  tx: Tx,
+  organizationId: string,
+  emailMessageId: string,
+  files: Files,
+) {
+  if (files.length === 0) return
+  await tx.insert(emailAttachment).values(
+    files.map(({ id, name }, position) => ({
+      organizationId,
+      emailMessageId,
+      fileId: id,
+      name,
+      position,
+    })),
+  )
+}
+
 /**
  * Records and queues an email. Both are part of the transaction, so nothing is
  * sent if it fails.
@@ -170,13 +200,19 @@ export async function queueEmail(
     | 'scheduledFor'
   >,
   message: EmailMessage,
+  files: Files = [],
 ): Promise<void> {
   const { to, subject, messageId } = message
   const [row] = await tx
     .insert(emailMessage)
     .values({ ...record, to, subject, messageId })
     .returning({ id: emailMessage.id })
-  const data: EmailMessage = { ...message, recordId: row!.id }
+  await addFiles(tx, record.organizationId, row!.id, files)
+  const data: EmailMessage = {
+    ...message,
+    recordId: row!.id,
+    ...(files.length > 0 && { fileIds: files.map(({ id }) => id) }),
+  }
   await getBoss().send(QUEUE, data, { db: fromDrizzle(tx, sql) })
 }
 
@@ -186,11 +222,13 @@ export async function scheduleEmail(
   tx: Tx,
   record: EmailRecord,
   at: Date,
+  files: Files,
 ): Promise<void> {
   const [row] = await tx
     .insert(emailMessage)
     .values({ ...record, status: 'scheduled', scheduledFor: at })
     .returning({ id: emailMessage.id })
+  await addFiles(tx, record.organizationId, row!.id, files)
   await getBoss().send(
     SCHEDULED_QUEUE,
     { recordId: row!.id },

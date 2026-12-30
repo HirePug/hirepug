@@ -11,6 +11,7 @@ import {
   sql,
 } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import type { Attachment } from '#/lib/application.ts'
 import {
   defaultTemplates,
   fillTemplate,
@@ -33,6 +34,8 @@ import {
 } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
+import { deleteUnusedFiles, findAttached } from '#/server/db/files.ts'
+import type { Attached } from '#/server/db/files.ts'
 import {
   checkApplication,
   listSenders,
@@ -43,8 +46,11 @@ import { isMember } from '#/server/db/organizations.ts'
 import {
   application,
   candidate,
+  emailAttachment,
   emailMessage,
   emailTemplate,
+  emailTemplateFile,
+  file,
   job,
   member,
   organization,
@@ -60,6 +66,16 @@ import { logError } from '#/server/log-error.ts'
 // Data access for email templates and settings, and the emails about
 // applications. As everywhere, `orgId` never comes from client input.
 
+/** For queries with `email_template`: its files, in their order. */
+const templateFiles = (tx: Tx) =>
+  sql<Omit<Attachment, 'file'>[]>`${tx
+    .select({
+      list: sql`coalesce(json_agg(json_build_object('id', ${file.id}, 'name', ${file.originalName}, 'size', ${file.sizeBytes}) order by ${emailTemplateFile.position}), '[]')`,
+    })
+    .from(emailTemplateFile)
+    .innerJoin(file, eq(file.id, emailTemplateFile.fileId))
+    .where(eq(emailTemplateFile.templateId, emailTemplate.id))}`
+
 /** The templates of an organization. The first call adds the default ones. */
 export function listTemplates(orgId: string, db: Tx | null = null) {
   const run = async (tx: Tx) => {
@@ -71,6 +87,7 @@ export function listTemplates(orgId: string, db: Tx | null = null) {
           name: emailTemplate.name,
           subject: emailTemplate.subject,
           body: emailTemplate.body,
+          files: templateFiles(tx),
         })
         .from(emailTemplate)
         .where(eq(emailTemplate.organizationId, orgId))
@@ -102,10 +119,14 @@ const findTemplate = async (tx: Tx, orgId: string, kind: TemplateKind) =>
 const isTemplate = (orgId: string, templateId: string) =>
   and(eq(emailTemplate.id, templateId), eq(emailTemplate.organizationId, orgId))
 
-/** The text that a job sends to whoever applies, if not the standard one. */
+/** The text and the files that a job sends to whoever applies, if not the standard one. */
 export async function findConfirmation(tx: Tx, orgId: string, jobId: string) {
   const [row] = await tx
-    .select({ subject: emailTemplate.subject, body: emailTemplate.body })
+    .select({
+      subject: emailTemplate.subject,
+      body: emailTemplate.body,
+      files: templateFiles(tx),
+    })
     .from(job)
     .innerJoin(emailTemplate, eq(emailTemplate.id, job.confirmationTemplateId))
     .where(and(eq(job.id, jobId), eq(job.organizationId, orgId)))
@@ -151,20 +172,53 @@ async function confirmationUse(tx: Tx, templateId: string) {
     : `${jobs.length} jobs use this as their confirmation email.`
 }
 
+/** Leaves a template without its files. For a day they can still be sent and
+ * downloaded, see `deleteLeftoverFiles`. */
+const releaseFiles = (tx: Tx, templateId: string) =>
+  tx
+    .update(emailTemplateFile)
+    .set({ templateId: null })
+    .where(eq(emailTemplateFile.templateId, templateId))
+
+/** Gives a template exactly these files. */
+async function setTemplateFiles(
+  tx: Tx,
+  orgId: string,
+  templateId: string,
+  attached: Attached[],
+) {
+  const files = await findAttached(tx, orgId, attached)
+  await releaseFiles(tx, templateId)
+  if (files.length === 0) return
+  await tx.insert(emailTemplateFile).values(
+    files.map(({ id }, position) => ({
+      organizationId: orgId,
+      templateId,
+      fileId: id,
+      position,
+    })),
+  )
+}
+
 /** Updates a template, or adds one when there is no id. */
 export async function saveTemplate(
   orgId: string,
   templateId: string | undefined,
   input: unknown,
+  files: Attached[] = [],
 ) {
   if (!templateId) {
-    await getDb()
-      .insert(emailTemplate)
-      .values({
-        ...templateSchema('custom').parse(input),
-        kind: 'custom',
-        organizationId: orgId,
-      })
+    await getDb().transaction(async (tx) => {
+      const [added] = await tx
+        .insert(emailTemplate)
+        .values({
+          ...templateSchema('custom').parse(input),
+          kind: 'custom',
+          organizationId: orgId,
+        })
+        .returning({ id: emailTemplate.id })
+      await setTemplateFiles(tx, orgId, added!.id, files)
+    })
     return
   }
   await getDb().transaction(async (tx) => {
@@ -183,6 +237,7 @@ export async function saveTemplate(
       .update(emailTemplate)
       .set(template)
       .where(isTemplate(orgId, templateId))
+    await setTemplateFiles(tx, orgId, templateId, files)
   })
 }
 
@@ -201,6 +256,7 @@ export async function deleteTemplate(orgId: string, templateId: string) {
     if (rows.length === 0) throw new Error('This template cannot be deleted.')
     const use = await confirmationUse(tx, templateId)
     if (use) throw new Error(`${use} Choose another one there first.`)
+    await releaseFiles(tx, templateId)
     await tx.delete(emailTemplate).where(isCustom)
   })
 }
@@ -253,9 +309,12 @@ export async function findTemplateSample(orgId: string) {
 export async function sendTemplateTest(
   orgId: string,
   to: string,
-  text: { subject: string; body: string },
+  text: { subject: string; body: string; files?: Attached[] },
 ) {
   const { fullName, values } = await findTemplateSample(orgId)
+  const files = await getDb().transaction((tx) =>
+    findAttached(tx, orgId, text.files ?? []),
+  )
   await sendEmail({
     to,
     subject: `Test: ${fillTemplate(text.subject, values)}`.replace(/\s+/g, ' '),
@@ -263,6 +322,7 @@ export async function sendTemplateTest(
       body: fillTemplate(text.body, values),
       footer: `A test of a template at ${values.company_name}, with the details of ${fullName}. Nobody else got it.`,
     }),
+    ...(files.length > 0 && { fileIds: files.map(({ id }) => id) }),
   })
 }
 
@@ -400,7 +460,14 @@ export async function emailCandidates(
   tx: Tx,
   orgId: string,
   applicationIds: string[],
-  text: { subject: string; body: string } | TemplateKind,
+  text:
+    | {
+        subject: string
+        body: string
+        /** From `findAttached`. */
+        files?: { id: string; name: string }[]
+      }
+    | TemplateKind,
   {
     senderId,
     sendAs = senderId,
@@ -434,7 +501,7 @@ export async function emailCandidates(
      * above it. */
     dailyLimit?: 'counts, but is never refused' | 'does not count'
     /** Sends it at a later time, and counts it on that day. Only for emails with
-     * nothing more than a text. `id` is that of the email it replaces. */
+     * nothing more than a text and files. `id` is that of the email it replaces. */
     schedule?: { at: Date; id?: string }
   },
 ) {
@@ -443,6 +510,7 @@ export async function emailCandidates(
   if (problem) throw new Error(problem)
   const template =
     typeof text === 'string' ? await findTemplate(tx, orgId, text) : text
+  const files = template.files ?? []
   const sender = await findSender(tx, sendAs)
   await lockForEmails(tx, orgId, applicationIds)
   const rows = await tx
@@ -505,20 +573,26 @@ export async function emailCandidates(
         tx,
         { ...record, to: email, subject, draft },
         schedule.at,
+        files,
       )
       continue
     }
-    await queueEmail(tx, record, {
-      to: email,
-      subject,
-      ...renderEmail({
-        body,
-        action,
-        footer: footer ?? defaultFooter(company),
-      }),
-      ...(await senderHeaders(tx, applicationId, sender)),
-      calendar: attach?.({ name, email }),
-    })
+    await queueEmail(
+      tx,
+      record,
+      {
+        to: email,
+        subject,
+        ...renderEmail({
+          body,
+          action,
+          footer: footer ?? defaultFooter(company),
+        }),
+        ...(await senderHeaders(tx, applicationId, sender)),
+        calendar: attach?.({ name, email }),
+      },
+      files,
+    )
   }
   return rows.length
 }
@@ -539,7 +613,7 @@ async function checkSender(
 export const sendCandidateEmail = (
   viewer: Viewer,
   applicationId: string,
-  text: { subject: string; body: string },
+  text: { subject: string; body: string; files?: Attached[] },
   sendAs = viewer.userId,
   sendAt?: Date,
 ) =>
@@ -551,11 +625,13 @@ export const sendCandidateEmail = (
       'workWithCandidates',
     )
     await checkSender(tx, viewer, jobId, sendAs)
+    await lockForEmails(tx, viewer.orgId, [applicationId])
+    const files = await findAttached(tx, viewer.orgId, text.files ?? [])
     const sent = await emailCandidates(
       tx,
       viewer.orgId,
       [applicationId],
-      text,
+      { ...text, files },
       {
         senderId: viewer.userId,
         sendAs,
@@ -586,6 +662,14 @@ async function findScheduled(tx: Tx, condition: SQL | undefined) {
       savedAt: emailMessage.createdAt,
       to: candidate.email,
       company: organization.name,
+      files: sql<{ id: string; name: string }[]>`(
+        select coalesce(
+          json_agg(json_build_object('id', ${emailAttachment.fileId}, 'name', ${emailAttachment.name}) order by ${emailAttachment.position}),
+          '[]'
+        )
+        from ${emailAttachment}
+        where ${emailAttachment.emailMessageId} = ${emailMessage.id}
+      )`,
     })
     .from(emailMessage)
     .innerJoin(application, eq(application.id, emailMessage.applicationId))
@@ -621,7 +705,7 @@ async function whoCannotSend(
  * candidate has now. */
 async function sendScheduled(tx: Tx, email: Scheduled) {
   const { id, organizationId, applicationId, sentBy, sendAs } = email
-  const { subject, body, scheduledFor, to, company } = email
+  const { subject, body, scheduledFor, to, company, files } = email
   await tx.delete(emailMessage).where(eq(emailMessage.id, id))
   await queueEmail(
     tx,
@@ -645,6 +729,7 @@ async function sendScheduled(tx: Tx, email: Scheduled) {
         await findSender(tx, sendAs ?? sentBy),
       )),
     },
+    files,
   )
 }
 
@@ -749,7 +834,7 @@ export const editScheduledEmail = (
   emailId: string,
   /** When the version was saved that the viewer started from. */
   savedAt: Date,
-  text: { subject: string; body: string },
+  text: { subject: string; body: string; files?: Attached[] },
   sendAt: Date,
   sendAs = viewer.userId,
 ) =>
@@ -761,16 +846,32 @@ export const editScheduledEmail = (
       )
     }
     await checkSender(tx, viewer, email.jobId, sendAs)
+    const files = await findAttached(
+      tx,
+      viewer.orgId,
+      text.files ?? [],
+      emailId,
+    )
     const isSameDay = limitDay(email.scheduledFor) === limitDay(sendAt)
     if (!isSameDay) await uncountEmails(tx, viewer.orgId, [email.scheduledFor])
     await tx.delete(emailMessage).where(eq(emailMessage.id, emailId))
-    await emailCandidates(tx, viewer.orgId, [applicationId], text, {
-      senderId: viewer.userId,
-      sendAs,
-      signed: true,
-      schedule: { at: sendAt, id: emailId },
-      dailyLimit: isSameDay ? 'does not count' : undefined,
-    })
+    await emailCandidates(
+      tx,
+      viewer.orgId,
+      [applicationId],
+      { ...text, files },
+      {
+        senderId: viewer.userId,
+        sendAs,
+        signed: true,
+        schedule: { at: sendAt, id: emailId },
+        dailyLimit: isSameDay ? 'does not count' : undefined,
+      },
+    )
+    await deleteUnusedFiles(
+      tx,
+      email.files.map(({ id }) => id),
+    )
   })
 
 export const sendScheduledNow = (

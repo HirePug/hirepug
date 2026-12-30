@@ -38,7 +38,7 @@ HirePug is configured with environment variables. The app checks them when it st
 
 The example `AUTH_SECRET` in `.env.example` is public. The app accepts it only while `APP_URL` is on `localhost`.
 
-If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run: no email is sent, scheduled emails wait until a worker runs again, and jobs stay open after their closing date. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files.
+If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=only`, or background jobs will not run: no email is sent, scheduled emails wait until a worker runs again, and jobs stay open after their closing date. With `STORAGE_DRIVER=local`, both need the same folder, because the worker deletes files, and reads those that it sends by email.
 
 ## Careers pages on their own hostname
 
@@ -97,6 +97,8 @@ Without `INBOUND_DOMAIN`, HirePug does not receive email. Emails that a team mem
 "Email me this link" on a job page sends its email at once, without the queue, so that the visitor's address is not stored. If that fails, the visitor sees it and can try again; HirePug does not retry. With `console` the button is hidden.
 
 Every email that a team member sends to a candidate shows the name of the person it is from, in place of the name in `EMAIL_FROM`. The address stays the one in `EMAIL_FROM`.
+
+Emails to candidates and email templates can have PDF, DOC and DOCX files of up to 10 MB in total. Files grow when they are sent by email, so with `smtp` the mail server must accept messages of about 14 MB.
 
 People who choose one email a day get it at 07:00 UTC.
 

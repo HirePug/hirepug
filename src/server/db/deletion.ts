@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
-import type { SQL, SQLWrapper } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { noLongerListed } from '#/lib/application.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import {
@@ -11,6 +11,7 @@ import { isRealJob, isToReview } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { deleteUnusedFiles } from '#/server/db/files.ts'
 import { findOrganization } from '#/server/db/organizations.ts'
 import {
   activity,
@@ -75,56 +76,44 @@ async function deleteLocked(tx: Tx, orgId: string, ids: string[]) {
   await forgetEmails(tx, isEmailOfTheirs)
   await forgetSentDailyEmails(tx, orgId)
   // Before the candidates, whose rows lead to the files.
-  await deleteFileRows(
-    tx,
-    tx
-      .select({ id: application.resumeFileId })
-      .from(application)
-      .where(isTheirs),
-  )
-  await deleteEmailFiles(tx, isEmailOfTheirs)
+  const resumes = await tx
+    .select({ id: application.resumeFileId })
+    .from(application)
+    .where(isTheirs)
+  const fileIds = await findEmailFiles(tx, isEmailOfTheirs)
   await tx.delete(candidate).where(inArray(candidate.id, ids))
+  await deleteUnusedFiles(tx, [
+    ...resumes.flatMap(({ id }) => id ?? []),
+    ...fileIds,
+  ])
 }
 
-/** Deletes files, also from the storage. */
-async function deleteFileRows(tx: Tx, fileIds: SQLWrapper) {
-  const files = await tx
-    .delete(file)
-    .where(inArray(file.id, fileIds))
-    .returning({ key: file.storageKey })
-  await deleteFiles(
-    tx,
-    files.map((row) => row.key),
-  )
+/** The ids of the files of emails. Others can have the same ones. */
+async function findEmailFiles(tx: Tx, isTheEmail: SQL | undefined) {
+  const rows = await tx
+    .select({ id: emailAttachment.fileId })
+    .from(emailAttachment)
+    .innerJoin(
+      emailMessage,
+      eq(emailMessage.id, emailAttachment.emailMessageId),
+    )
+    .where(isTheEmail)
+  return rows.flatMap(({ id }) => id ?? [])
 }
-
-/** The same for the files of emails. */
-const deleteEmailFiles = (tx: Tx, isTheEmail: SQL | undefined) =>
-  deleteFileRows(
-    tx,
-    tx
-      .select({ id: emailAttachment.fileId })
-      .from(emailAttachment)
-      .innerJoin(
-        emailMessage,
-        eq(emailMessage.id, emailAttachment.emailMessageId),
-      )
-      .where(isTheEmail),
-  )
 
 /** Deletes an email under "Needs review" with its files. Fails when a teammate
  * was faster. */
 export const discardEmail = (viewer: Viewer, emailId: string) =>
   getDb().transaction(async (tx) => {
     const isTheEmail = and(eq(emailMessage.id, emailId), isToReview(viewer))
-    // In the same order as with a candidate, or the two could deadlock.
-    await deleteEmailFiles(tx, isTheEmail)
+    const fileIds = await findEmailFiles(tx, isTheEmail)
     const deleted = await tx
       .delete(emailMessage)
       .where(isTheEmail)
       .returning({ id: emailMessage.id })
-    // Also undoes the deletion of the files.
     if (deleted.length === 0) throw new Error(noLongerListed)
+    // In the same order as with a candidate, or the two could deadlock.
+    await deleteUnusedFiles(tx, fileIds)
   })
 
 export function deleteCandidate(

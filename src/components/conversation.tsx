@@ -401,7 +401,9 @@ export function Message({
         </p>
       )}
       <EmailText body={email.body} received={received} />
-      {email.attachments.length > 0 && <Files files={email.attachments} />}
+      {email.attachments.length > 0 && (
+        <Files files={email.attachments} received={received} />
+      )}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
         <LocalTime at={timeOf(email)} />
         <EmailStatus email={email} />
@@ -411,8 +413,14 @@ export function Message({
   )
 }
 
-/** What came with an email. The sender chose the names. */
-function Files({ files }: { files: Email['attachments'] }) {
+/** What came with an email. Whoever attached it chose the names. */
+function Files({
+  files,
+  received,
+}: {
+  files: Email['attachments']
+  received: boolean
+}) {
   return (
     <>
       <ul aria-label="Attachments" className="grid grid-cols-1 gap-2">
@@ -442,7 +450,7 @@ function Files({ files }: { files: Email['attachments'] }) {
           </li>
         ))}
       </ul>
-      {files.some(({ fileId }) => !fileId) && (
+      {received && files.some(({ fileId }) => !fileId) && (
         <p className="text-sm text-muted-foreground">
           HirePug could not save every file. It takes PDF, DOC and DOCX files of
           up to 10 MB, at most 20 per email.

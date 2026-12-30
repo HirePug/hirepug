@@ -12,8 +12,8 @@ import {
 } from '#/server/file-page.ts'
 import { logError } from '#/server/log-error.ts'
 
-/** Resumes and the files of emails are private: `findFileForUser` says who gets
- * them. */
+/** Resumes and the files of emails and templates are private: `findFileForUser`
+ * says who gets them. */
 export const Route = createFileRoute('/api/files/$fileId')({
   server: {
     handlers: {

@@ -2,6 +2,8 @@ import { queryOptions } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { attachmentSchema } from '#/lib/application.ts'
+import { readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import {
@@ -20,6 +22,7 @@ import * as applications from '#/server/db/applications.ts'
 import { discardEmail as deleteEmail } from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import { attachEmail as moveEmail } from '#/server/db/inbound.ts'
+import { withUploads } from '#/server/email-files.ts'
 import { getEnv } from '#/server/env.ts'
 
 /** Everyone can write to candidates, so everyone can read the templates. */
@@ -38,23 +41,39 @@ export const templatesQuery = queryOptions({
   queryFn: () => listTemplates(),
 })
 
-/** Adds a template, or changes the one with `templateId`. */
-export const saveTemplate = createServerFn({ method: 'POST' })
+const filesSchema = z.array(attachmentSchema)
+
+const savedTemplateSchema = z.object({
+  templateId: z.uuid().optional(),
+  // The rules depend on the kind, see `templateSchema`.
+  template: z.object({
+    name: z.string(),
+    subject: z.string(),
+    body: z.string(),
+  }),
+  files: filesSchema,
+})
+
+const saveWithForm = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
-  .validator(
-    z.object({
-      templateId: z.uuid().optional(),
-      // The rules depend on the kind, see `templateSchema`.
-      template: z.object({
-        name: z.string(),
-        subject: z.string(),
-        body: z.string(),
-      }),
-    }),
+  .validator((form: unknown) => savedTemplateSchema.parse(readForm(form)))
+  .handler(({ data, context: { membership } }) =>
+    withUploads(membership, data.files, (files) =>
+      emails.saveTemplate(
+        membership.orgId,
+        data.templateId,
+        data.template,
+        files,
+      ),
+    ),
   )
-  .handler(({ data, context }) =>
-    emails.saveTemplate(context.orgId, data.templateId, data.template),
-  )
+
+/** Adds a template, or changes the one with `templateId`. */
+export const saveTemplate = ({
+  data,
+}: {
+  data: z.input<typeof savedTemplateSchema>
+}) => saveWithForm({ data: toForm(data) })
 
 export const getTemplateSample = createServerFn()
   .middleware([requireAdmin])
@@ -65,13 +84,23 @@ export const templateSampleQuery = queryOptions({
   queryFn: () => getTemplateSample(),
 })
 
-/** Sends the text in the editor, saved or not, to the person editing it. */
-export const sendTemplateTest = createServerFn({ method: 'POST' })
+const testSchema = emailSchema.extend({ files: filesSchema })
+
+const testWithForm = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
-  .validator(emailSchema)
-  .handler(({ data, context }) =>
-    emails.sendTemplateTest(context.orgId, context.user.email, data),
+  .validator((form: unknown) => testSchema.parse(readForm(form)))
+  .handler(({ data, context: { membership, user } }) =>
+    withUploads(membership, data.files, (files) =>
+      emails.sendTemplateTest(membership.orgId, user.email, { ...data, files }),
+    ),
   )
+
+/** Sends what is in the editor, saved or not, to the person editing it. */
+export const sendTemplateTest = ({
+  data,
+}: {
+  data: z.input<typeof testSchema>
+}) => testWithForm({ data: toForm(data) })
 
 export const deleteTemplate = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])

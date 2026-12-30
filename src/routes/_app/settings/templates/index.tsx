@@ -77,7 +77,7 @@ function Templates() {
   async function undo() {
     const deleted = note?.deleted
     if (!deleted) return
-    const { name, subject, body } = deleted
+    const { name, subject, body, files } = deleted
     const before = note.before ?? templates.map(({ id }) => id)
     const isRestored = (template: Template) =>
       !before.includes(template.id) &&
@@ -92,7 +92,9 @@ function Templates() {
       const isBack =
         note.before && (await listTemplates()).templates.some(isRestored)
       if (!isBack) {
-        await saveTemplate({ data: { template: { name, subject, body } } })
+        await saveTemplate({
+          data: { template: { name, subject, body }, files },
+        })
       }
     } catch (error) {
       const text = errorMessage(error)

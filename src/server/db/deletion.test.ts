@@ -1085,7 +1085,7 @@ it('exportCandidate has the data and the resume, and only for the team', async (
     { name: '../lost home.example.pdf', file: null },
     { name: 'lost home.example.zip', file: null },
   ])
-  expect(first).not.toHaveProperty('attachments')
+  expect(first.attachments).toEqual([])
   expect([first, kiwi]).toEqual([
     expect.objectContaining({
       direction: 'out',

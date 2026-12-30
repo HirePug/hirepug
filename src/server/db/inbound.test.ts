@@ -877,7 +877,9 @@ describe('attachments', () => {
     const found = await applications.findApplication(asOwner(orgA), ann)
     return found!.emails
       .filter((row) => row.direction === 'in')
-      .map((row) => row.attachments)
+      .map((row) =>
+        row.attachments.map(({ name, fileId }) => ({ name, fileId })),
+      )
   }
   const teamEmails = async () =>
     (await queued()).filter((row) => row.name === 'email')
