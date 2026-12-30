@@ -145,9 +145,11 @@ export function useStageChanges(
     },
     onError: (error, { card, to, undoes }, rejected) => {
       undoNext.current = undefined
-      // It loses the focus when it goes back to its column.
-      if (document.activeElement?.id === stageMenuId(card.id)) {
+      const menu = document.getElementById(stageMenuId(card.id))
+      if (menu && menu === document.activeElement) {
+        // It loses the focus when it goes back to its column.
         focusNext.current = { id: card.id }
+        focusMenu(menu)
       }
       if (rejected) {
         update(card.jobId, (cards) => [
@@ -212,14 +214,33 @@ export function useStageChanges(
   }, [])
   /** Gives the menu of a card or a row, a name, or Undo, the focus.
    * With a mouse or a tap, the page stays where it is. With the keyboard, it
-   * scrolls as far as needed to show it, on the board with the whole card. */
+   * scrolls as far as needed to show it, on the board with the whole card, and
+   * above a message that stays. */
   function focusMenu(menu: HTMLElement) {
     menu.focus({ preventScroll: true })
     // The note is in view already, but scrolling to it would go down the page.
-    if (keyboard.current && !menu.closest('[data-table-note]')) {
-      const shown = menu.closest('li') ?? menu
-      shown.scrollIntoView({ block: 'nearest' })
-    }
+    if (!keyboard.current || menu.closest('[data-table-note]')) return
+    const root = document.documentElement
+    const show = () =>
+      (menu.closest('li') ?? menu).scrollIntoView({ block: 'nearest' })
+    // As after Tab, see `src/styles.css`.
+    root.toggleAttribute('data-tabbing', true)
+    show()
+    // The message goes up a moment later, for the note or for why it was refused.
+    const top = () => root.style.getPropertyValue('--message-top')
+    let before = top()
+    const moves = new MutationObserver(() => {
+      if (top() === before) return
+      before = top()
+      if (document.activeElement === menu) show()
+    })
+    moves.observe(root, { attributeFilter: ['style'] })
+    // Until the person goes on.
+    for (const type of ['keydown', 'pointerdown', 'wheel'])
+      window.addEventListener(type, () => moves.disconnect(), {
+        capture: true,
+        once: true,
+      })
   }
 
   /** Gives a name the focus after the last "Show more". The Enter that pressed

@@ -97,7 +97,7 @@ export function Tabs({
 /** Props for a router link that looks like a tab. */
 export const tabLink = {
   className:
-    'flex min-h-12 shrink-0 items-center px-4 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground',
+    'flex min-h-12 shrink-0 items-center px-4 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:-outline-offset-3',
   activeProps: {
     className:
       'font-bold! text-foreground! shadow-[inset_0_-3px_0_var(--primary)]',

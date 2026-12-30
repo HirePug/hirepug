@@ -840,3 +840,120 @@ test('spaces typed in a description stay where they were typed', async ({
   ).toBeDisabled()
   await expect(page.getByText('You have unsaved changes.')).toHaveCount(0)
 })
+
+test('nothing moves for "Save your changes first."', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Still Forms', { sample: true })
+  const paths: string[] = []
+  await page.goto('/dashboard/jobs')
+  await page.getByRole('link', { name: 'Open the sample job' }).click()
+  await tab(page, 'Details').click()
+  await expect(page).toHaveURL(/details$/)
+  paths.push(page.url())
+  await createDraft(page, 'Cook', 'Food')
+  paths.push(page.url())
+  await createDraft(page, 'Baker', 'Bread')
+  await publishDraft(page)
+  paths.push(page.url())
+
+  const title = page.getByLabel('Job title')
+  const sentence = page.getByText('Save your changes first.')
+  const places = async () => [
+    await title.boundingBox(),
+    await tab(page, 'Details').boundingBox(),
+    await page.evaluate(() => document.documentElement.scrollHeight),
+  ]
+  for (const path of paths) {
+    for (const width of [375, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(path, { waitUntil: 'networkidle' })
+      const before = await places()
+      await title.press('End')
+      await page.keyboard.type('x')
+      await expect(sentence).toBeVisible()
+      expect(await places()).toEqual(before)
+      await expectNoSidewaysScroll(page)
+      const { y, height } = (await sentence.boundingBox())!
+      const buttons = (await page
+        .getByRole('link', { name: /job post$/ })
+        .boundingBox())!
+      expect(y).toBeGreaterThanOrEqual(buttons.y + buttons.height)
+      const next = page
+        .getByRole('region', { name: 'About this sample job' })
+        .or(page.getByRole('navigation', { name: 'Job sections' }))
+        .first()
+      expect(y + height).toBeLessThanOrEqual((await next.boundingBox())!.y)
+      await page.keyboard.press('Backspace')
+      await expect(sentence).toHaveCount(0)
+      expect(await places()).toEqual(before)
+    }
+  }
+})
+
+/** All of the focus ring is inside every box that hides what does not fit. */
+async function expectWholeRing(control: Locator) {
+  await control.focus()
+  await expect(control).toHaveCSS('outline-style', 'solid')
+  const cut = await control.evaluate((element) => {
+    // Room is added in the box, so a phone may have to scroll it to its edge.
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const box = element.closest('nav, [data-slot=table-container]')!
+    const style = getComputedStyle(element)
+    const ring =
+      parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+    const at = element.getBoundingClientRect()
+    const edge = box.getBoundingClientRect()
+    if (at.left - ring < edge.left) box.scrollLeft = 0
+    if (at.right + ring > edge.right) box.scrollLeft = box.scrollWidth
+    const { left, right, top, bottom } = element.getBoundingClientRect()
+    return [
+      left - ring < edge.left && 'left',
+      right + ring > edge.right && 'right',
+      top - ring < edge.top && 'top',
+      bottom + ring > edge.bottom && 'bottom',
+    ].filter(Boolean)
+  })
+  expect(cut).toEqual([])
+}
+
+test('the focus ring of a tab, and of what is in the table, is whole', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Inner Rings')
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await publishDraft(page)
+  const job = page.url()
+  // So that the browser shows the ring.
+  const useKeyboard = () => page.keyboard.press('Tab')
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const [path, name, count] of [
+      [job, 'Job sections', 4],
+      ['/dashboard/jobs', 'Job status', 4],
+    ] as const) {
+      await page.goto(path, { waitUntil: 'networkidle' })
+      await useKeyboard()
+      const tabs = page.getByRole('navigation', { name }).getByRole('link')
+      await expect(tabs).toHaveCount(count)
+      for (const link of await tabs.all()) await expectWholeRing(link)
+    }
+  }
+  const table = page.getByRole('main').getByRole('table')
+  const controls = table.locator('a, button').filter({ visible: true })
+  for (const width of [375, 640, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/dashboard/jobs', { waitUntil: 'networkidle' })
+    await useKeyboard()
+    expect(await controls.count()).toBeGreaterThan(5)
+    for (const control of await controls.all()) await expectWholeRing(control)
+    await expectNoSidewaysScroll(page)
+    // The table is as wide as what is above it.
+    if (width >= 640) {
+      const { x, width: wide } = (await table.boundingBox())!
+      const above = (await page
+        .getByRole('navigation', { name: 'Job status' })
+        .locator('..')
+        .boundingBox())!
+      expect([x, wide]).toEqual([above.x, above.width])
+    }
+  }
+})

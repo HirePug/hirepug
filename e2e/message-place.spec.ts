@@ -539,3 +539,235 @@ test('a short question stays in its place beside a message', async ({
   await closeMessage(page)
   await expect(question).toBeVisible()
 })
+
+test('"Discard" leaves the page and the focus where they are', async ({
+  page,
+}) => {
+  test.slow()
+  await openDetails(page, 'Still Discards')
+  await page
+    .getByRole('textbox', { name: 'Description' })
+    .fill(Array.from({ length: 30 }, (_, n) => `Line ${n + 1}`).join('\n'))
+  await button(page, 'Save changes').click()
+  await expect(page.getByText(/^Saved/)).toBeVisible()
+  const job = page.url()
+  const title = page.getByLabel('Job title')
+  const discard = button(page, 'Discard')
+  // Where the button was.
+  const place = saveBar(page).locator('> div')
+  const press = {
+    click: () => discard.click(),
+    enter: () => discard.press('Enter'),
+  }
+  for (const size of [{ width: 1280, height: 800 }, phone]) {
+    await page.setViewportSize(size)
+    for (const stays of [false, true]) {
+      for (const how of ['click', 'enter'] as const) {
+        await page.goto(job, { waitUntil: 'networkidle' })
+        if (stays) await (await failLater(page))()
+        await title.fill('Head archivist')
+        await expect(discard).toBeVisible()
+        await toEnd(page)
+        await nextPicture(page)
+        const before = await scrollY(page)
+        expect(before).toBeGreaterThan(300)
+        await press[how]()
+        await expect(title).toHaveValue('Archivist')
+        await expect(place).toBeFocused()
+        await expect(place).toHaveCSS(
+          'outline-style',
+          how === 'enter' ? 'solid' : 'none',
+        )
+        // The editor starts a moment later.
+        await page.waitForTimeout(500)
+        expect(await scrollY(page)).toBe(before)
+        await page.keyboard.press('Shift+Tab')
+        await expect(page.getByLabel('Time zone')).toBeFocused()
+      }
+    }
+  }
+
+  // A new change can be saved, and leaving asks nothing.
+  let asked = 0
+  page.on('dialog', (question) => {
+    asked++
+    void question.accept()
+  })
+  await title.fill('Head archivist')
+  await button(page, 'Save changes').click()
+  await expect(page.getByText(/^Saved/)).toBeVisible()
+  await title.fill('Archivist')
+  await discard.press('Enter')
+  await expect(title).toHaveValue('Head archivist')
+  await page.goto('/dashboard/jobs/new', { waitUntil: 'networkidle' })
+  await title.fill('Cook')
+  await discard.press('Enter')
+  await expect(title).toHaveValue('')
+  await expect(place).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByLabel('Time zone')).toBeFocused()
+  await page.getByRole('link', { name: 'All jobs' }).click()
+  await expect(page).toHaveURL('/dashboard/jobs')
+  expect(asked).toBe(0)
+})
+
+test('Tab into the description shows all of it above a message, if it fits', async ({
+  page,
+}) => {
+  await openDetails(page, 'Whole Editors')
+  const text = page.getByRole('textbox', { name: 'Description' })
+  await text.fill(
+    Array.from({ length: 13 }, (_, n) => `Line ${n + 1}`).join('\n'),
+  )
+  await button(page, 'Save changes').click()
+  await expect(page.getByText(/^Saved/)).toBeVisible()
+  const ways = {
+    Tab: button(page, 'Link').and(page.locator('[title]')),
+    'Shift+Tab': page.getByLabel('From', { exact: true }),
+  }
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 1374, height: 857 },
+    { width: 1440, height: 900 },
+    phone,
+  ]) {
+    await page.setViewportSize(size)
+    for (const [key, from] of Object.entries(ways)) {
+      await page.reload({ waitUntil: 'networkidle' })
+      await (
+        await failLater(page)
+      )()
+      if (key === 'Shift+Tab') await toEnd(page)
+      await from.focus()
+      await expect(async () => {
+        await page.keyboard.press(key)
+        await expect(text).toBeFocused({ timeout: 100 })
+      }).toPass()
+      await nextPicture(page)
+      const box = await boxOf(text)
+      const { top } = await boxOf(message(page))
+      expect(box.top).toBeGreaterThanOrEqual(0)
+      if (size === phone) expect(box.top).toBeLessThan(top - 40)
+      // With its outline.
+      else expect(box.bottom + 6).toBeLessThanOrEqual(top)
+      const before = await scrollY(page)
+      await page.keyboard.type('a')
+      await nextPicture(page)
+      expect(await scrollY(page)).toBe(before)
+      page.once('dialog', (question) => question.accept())
+    }
+  }
+})
+
+test('a change with the keyboard keeps its focus above a message', async ({
+  page,
+}) => {
+  test.setTimeout(240_000)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Clear Moves')
+  const board = await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 12 }, (_, n) => `Person ${n + 1}`),
+    Interview: Array.from({ length: 9 }, (_, n) => `Guest ${n + 1}`),
+  })
+  const menu = page.locator('main button[id^=stage-]')
+  const undo = button(page, 'Undo')
+  const focused = page.locator('main :focus')
+  let refuse = false
+  await page.route('**/_serverFn/**', (route) =>
+    refuse && route.request().method() === 'POST'
+      ? route.abort()
+      : route.continue(),
+  )
+  /** Has a menu partly behind the message, or just above it. */
+  const open = async (path: string, below: number) => {
+    refuse = false
+    await page.goto(path, { waitUntil: 'networkidle' })
+    await (
+      await failLater(page)
+    )()
+    const it = menu.nth(6)
+    await it.evaluate((element, more) => {
+      const box = element.closest('main li') ?? element
+      const toast = document.querySelector('[data-sonner-toast]')!
+      const { top } = toast.getBoundingClientRect()
+      window.scrollBy(0, box.getBoundingClientRect().bottom - top - more)
+    }, below)
+    await nextPicture(page)
+    await it.evaluate((element) => element.focus({ preventScroll: true }))
+    return it
+  }
+  const choose = async (name: RegExp) => {
+    await page.keyboard.press('Enter')
+    await page.getByRole('menuitem', { name }).focus()
+    await page.keyboard.press('Enter')
+  }
+  const expectClear = () =>
+    expect(async () => {
+      await expect(focused).toHaveCount(1)
+      const box = await focused.evaluate((element) => {
+        const shown = element.closest('main li') ?? element
+        const { top, bottom } = shown.getBoundingClientRect()
+        return { top, bottom, undo: element.textContent === 'Undo' }
+      })
+      const tops = await message(page).evaluateAll((all) =>
+        all.map((one) => one.getBoundingClientRect().top),
+      )
+      const top = Math.min(...tops)
+      // The message is above the note with "Undo".
+      if (box.undo && box.bottom > top)
+        return expectAbove(message(page).first(), undo)
+      expect(box.top).toBeGreaterThanOrEqual(0)
+      expect(box.bottom + 5).toBeLessThanOrEqual(top)
+    }).toPass({ timeout: 5000 })
+
+  for (const size of [phone, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(size)
+    for (const path of [
+      board,
+      `${board}?view=table`,
+      '/dashboard/candidates',
+    ]) {
+      await test.step(`${path} at ${size.width}px`, async () => {
+        for (const below of [-4, 20]) {
+          await open(path, below)
+          await choose(/Screening/)
+          await expect(undo).toBeEnabled()
+          await expectClear()
+          await undo.evaluate((element) => {
+            element.focus({ preventScroll: true })
+          })
+          await page.keyboard.press('Enter')
+          await expect(undo).toHaveCount(0)
+          await expectClear()
+
+          await open(path, below)
+          refuse = true
+          await choose(/Screening/)
+          await expect(message(page)).toHaveCount(2)
+          await expectClear()
+
+          // Without a change, nothing scrolls.
+          const it = await open(path, below)
+          const before = await scrollY(page)
+          await page.keyboard.press('Enter')
+          await expect(page.getByRole('menu')).toBeVisible()
+          await page.keyboard.press('Escape')
+          await expect(it).toBeFocused()
+          expect(await scrollY(page)).toBe(before)
+          if (path !== board) {
+            await page.keyboard.press('Enter')
+            await page.getByLabel('Current').locator('..').focus()
+            await page.keyboard.press('Enter')
+            await expect(it).toBeFocused()
+            expect(await scrollY(page)).toBe(before)
+          }
+          // Nor with the mouse.
+          await it.click({ position: { x: 10, y: 5 } })
+          await page.getByRole('menuitem', { name: /Screening/ }).click()
+          await expect(undo).toBeEnabled()
+          expect(await scrollY(page)).toBe(before)
+        }
+      })
+    }
+  }
+})

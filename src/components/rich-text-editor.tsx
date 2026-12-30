@@ -36,7 +36,19 @@ const extensions = [
 ]
 
 const textClass =
-  'rich-text min-h-60 px-5 pt-[18px] pb-6 leading-[1.55] wrap-break-word outline-none [font-variant-ligatures:none] [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-bold [&_li+li]:mt-1 [&_p]:max-w-[72ch] [&_ul]:pl-[22px] [&_ol]:pl-[22px]'
+  'rich-text min-h-60 scroll-my-2 px-5 pt-[18px] pb-6 leading-[1.55] wrap-break-word outline-none [font-variant-ligatures:none] [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-bold [&_li+li]:mt-1 [&_p]:max-w-[72ch] [&_ul]:pl-[22px] [&_ol]:pl-[22px]'
+
+/** After Tab, scrolls the whole editor, or else its text, to above a message that
+ * stays. The browser only shows where the cursor is. */
+function showAboveMessage(editor: HTMLElement, text: HTMLElement) {
+  const root = document.documentElement
+  if (!root.matches('[data-message-stays][data-tabbing]')) return
+  const room =
+    window.innerHeight - parseFloat(getComputedStyle(root).scrollPaddingBottom)
+  // With 8px for the outline.
+  const box = [editor, text].find((part) => part.offsetHeight + 16 <= room)
+  box?.scrollIntoView({ block: 'nearest' })
+}
 
 /** A form field that holds HTML. Its label is only for screen readers,
  * because the section around it names it. */
@@ -80,7 +92,13 @@ export function RichTextField({
         {label}
       </Label>
       <input type="hidden" name={name} value={html} />
-      <div className="overflow-clip rounded-[14px] border border-input bg-background focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-primary">
+      <div
+        className="scroll-my-2 overflow-clip rounded-[14px] border border-input bg-background focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-primary"
+        onFocus={({ currentTarget, target }) => {
+          if (target === editor?.view.dom)
+            showAboveMessage(currentTarget, target)
+        }}
+      >
         <Toolbar editor={editor} />
         {editor ? (
           <EditorContent editor={editor} className="min-h-60" />
