@@ -208,7 +208,7 @@ function ConfirmationEmail() {
       title="Confirmation email"
       description={
         onTrial
-          ? 'Not sent during your trial. Once you choose a plan, everyone who applies for this job gets it.'
+          ? 'Not sent during your trial. Once you have paid for a plan, everyone who applies for this job gets it.'
           : 'Sent to everyone who applies for this job.'
       }
     >

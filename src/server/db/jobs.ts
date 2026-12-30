@@ -393,7 +393,7 @@ export function changeJobStatus(
       (await countOpenJobs(viewer.orgId, tx)) >= openJobLimit
     ) {
       throw new OpenJobLimitError(
-        `Your plan allows ${openJobLimit} open ${openJobLimit === 1 ? 'job' : 'jobs'}. Close one, or choose a bigger plan in Settings, Billing.`,
+        `You can have ${openJobLimit} open ${openJobLimit === 1 ? 'job' : 'jobs'} at the moment. Close one, or get room for more in Settings, Billing.`,
       )
     }
     await tx

@@ -386,7 +386,8 @@ function BrandingSection({
         />
       ) : (
         <p className="text-[17px]">
-          Your plan always shows it. Growth, Scale and Unlimited can hide it.
+          It always shows on a trial and on Starter. Growth, Scale and Unlimited
+          can hide it once they are paid for.
         </p>
       )}
     </Section>

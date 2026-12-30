@@ -124,21 +124,21 @@ What to expect:
 
 ## Billing
 
-`BILLING_ENABLED=true` is for HirePug Cloud. Plans are priced by open jobs, never by users, and are listed in `src/server/billing/plans.ts`. A new organization gets a `TRIAL_DAYS` trial with the smallest plan's limit, without a card. When a trial ends without a plan, or a canceled subscription runs out, the organization becomes read-only: people can still see, export and delete everything, its job pages stop taking applications, and nothing is deleted. Choosing a plan undoes it.
+`BILLING_ENABLED=true` is for HirePug Cloud. Plans are priced by open jobs, never by users, and are listed in `src/server/billing/plans.ts`. A new organization gets a `TRIAL_DAYS` trial with the smallest plan's limit, without a card. A company that chose a plan whose first payment has not arrived has the limits of the trial, and is read-only when the trial ends. When a trial ends without a paid plan, or a canceled subscription runs out, the organization becomes read-only: people can still see, export and delete everything, its job pages stop taking applications, and nothing is deleted. Choosing a plan undoes it, once it is paid for.
 
 This setting also makes people agree to HirePug Cloud's Terms of Service when they create an account. Those terms do not cover your own instance, so keep it off when you self-host.
 
-With billing on, a company can send a limited number of emails to candidates per day: `EMAIL_DAILY_CAP_TRIAL` during the trial, `EMAIL_DAILY_CAP_PAID` on Starter, Growth and Scale, and any number on Unlimited. The whole company shares the limit. A day starts at 00:00 UTC, and a new plan counts at once.
+With billing on, a company can send a limited number of emails to candidates per day: `EMAIL_DAILY_CAP_TRIAL` until a plan is paid for, then `EMAIL_DAILY_CAP_PAID` on Starter, Growth and Scale, and any number on Unlimited. The whole company shares the limit. A day starts at 00:00 UTC, and a new plan counts as soon as it is paid for.
 
 - What counts: emails that someone writes to a candidate, rejection emails (one per person), and interview invitations, changes and cancellations. An email counts when it is queued, and keeps counting when it fails, is replaced by a newer one, or its candidate is deleted.
 - An email that is scheduled for later counts on the day on which it is to go, from the moment it is scheduled. When it is canceled or moved to another day, or HirePug does not send it, it no longer counts on that day.
 - What does not count: the emails that visitors cause, which have the limit below, tests of a template, and emails to the team or about an account.
 - Above the limit, HirePug refuses the email and saves nothing. Only the cancellation of an interview is always sent.
 
-The emails that visitors cause have a limit of their own with billing on, which is not a setting. These are the confirmation that an applicant gets, "Application received" or the job's own template, and "Email me this link". A company on trial sends none of them. On every paid plan, Unlimited too, a company sends at most 2,000 in any 24 hours, both kinds together. When a company can send no more:
+The emails that visitors cause have a limit of their own with billing on, which is not a setting. These are the confirmation that an applicant gets, "Application received" or the job's own template, and "Email me this link". A company on trial, or whose first payment has not arrived, sends none of them. On every paid plan, Unlimited too, a company sends at most 2,000 in any 24 hours, both kinds together. When a company can send no more:
 
 - An application is received as always, and the team gets its emails. Only the confirmation is missing, and it is not sent later.
-- "Email me this link" says that the email could not be sent. On trial, job pages and the widget do not show it.
+- "Email me this link" says that the email could not be sent. For a company that sends none, job pages and the widget do not show it.
 
 To count them, HirePug keeps the company's ID and the time of each for 24 hours, and nothing about the visitor.
 
