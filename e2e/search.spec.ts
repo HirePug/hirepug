@@ -193,14 +193,63 @@ test('Back and Forward close the search', async ({ page }) => {
     }
   }
 
-  // The list changes the address by itself a moment later.
+  // The list changes the address by itself a moment later. Until then, time
+  // stands still.
+  await page.clock.install()
+  await page.goto('/dashboard/jobs', { waitUntil: 'networkidle' })
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
   await page.getByLabel('Search title or location').fill('waiter')
   await page.keyboard.press('Control+k')
   await expect(field(page)).toBeFocused()
   expect(page.url()).not.toContain('waiter')
+  await page.clock.resume()
   await expect(page).toHaveURL(/waiter/)
   await page.waitForTimeout(300)
   await expect(field(page)).toBeFocused()
+})
+
+test('closing a message leaves the cursor in the search where it was', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Kept Cursors')
+  await goHome(page)
+  await page.route('**/api/auth/sign-out', (route) => route.abort())
+  const message = page.locator('[data-sonner-toast]')
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 667 })
+    for (const { keys, selected, typed, result } of [
+      { keys: [], selected: '', typed: ' Co', result: 'Sara Co' },
+      {
+        keys: ['ArrowLeft', 'ArrowLeft'],
+        selected: '',
+        typed: 'x',
+        result: 'Saxra',
+      },
+      {
+        keys: ['ArrowLeft', 'Shift+ArrowLeft', 'Shift+ArrowLeft'],
+        selected: 'ar',
+        typed: 'x',
+        result: 'Sxa',
+      },
+    ]) {
+      await page.getByRole('button', { name: /account menu$/ }).click()
+      await page.getByRole('menuitem', { name: 'Sign out' }).click()
+      await expect(message).toHaveText(/^You are not signed out yet\./)
+      await openSearch(page)
+      await page.keyboard.type('Sara')
+      for (const key of keys) await page.keyboard.press(key)
+      await message.getByRole('button', { name: 'Close message' }).click()
+      await expect(message).toHaveCount(0)
+      await expect(field(page)).toBeFocused()
+      expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+        selected,
+      )
+      await page.keyboard.type(typed)
+      await expect(field(page)).toHaveValue(result)
+      await page.keyboard.press('Escape')
+      await expect(dialog(page)).toHaveCount(0)
+    }
+  }
 })
 
 test('the focus ring in the main menu is whole on a phone', async ({
@@ -237,6 +286,46 @@ test('the focus ring in the main menu is whole on a phone', async ({
     await expect
       .poll(room, { message: `step ${step}` })
       .toBeGreaterThanOrEqual(0)
+  }
+  expect(await overflow(page)).toBeLessThanOrEqual(0)
+})
+
+test('the current entry of the main menu does not cover the focus ring beside it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Rings On Top')
+  const menu = page.getByRole('navigation', { name: 'Main' })
+  const entries = menu.locator('a, button')
+  const places = () =>
+    entries.evaluateAll((all) =>
+      all.map((entry) => JSON.stringify(entry.getBoundingClientRect())),
+    )
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 667 })
+    // The entry before the current one gets the focus from either side.
+    for (const [path, index, from, key] of [
+      ['/dashboard', 0, 1, 'Shift+Tab'],
+      ['/dashboard/jobs', 1, 0, 'Tab'],
+      ['/dashboard/jobs', 1, 2, 'Shift+Tab'],
+    ] as const) {
+      await page.goto(path, { waitUntil: 'networkidle' })
+      const before = await places()
+      await entries.nth(from).focus()
+      await page.keyboard.press(key)
+      const entry = entries.nth(index)
+      await expect(entry).toBeFocused()
+      expect(await places()).toEqual(before)
+
+      // The ring looks the same as when nothing can lie on top of it.
+      const { x, y, width: wide, height } = (await entry.boundingBox())!
+      const clip = { x: x - 6, y: y - 6, width: wide + 12, height: height + 12 }
+      const ring = await page.screenshot({ clip })
+      await entry.evaluate((focused) => {
+        focused.style.position = 'relative'
+        focused.style.zIndex = '1'
+      })
+      expect(ring.equals(await page.screenshot({ clip }))).toBe(true)
+    }
   }
   expect(await overflow(page)).toBeLessThanOrEqual(0)
 })
