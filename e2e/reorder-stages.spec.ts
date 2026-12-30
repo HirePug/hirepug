@@ -776,29 +776,23 @@ test.describe('on a phone', () => {
     }
     const scrolled = () => page.evaluate(() => window.scrollY)
 
-    // A little above the row, so there is room to scroll down.
-    const place = () =>
-      row(page, 'Screening').evaluate((element) =>
-        window.scrollBy(0, element.getBoundingClientRect().top - 300),
-      )
-    await place()
-    const before = await scrolled()
-    const name = await middle(row(page, 'Screening').getByText('Screening'))
-    await swipe(name.x, name.y, name.y - 150)
-    await expect.poll(scrolled).toBeGreaterThan(before)
-    await expectStages(page, five)
-
-    await place()
+    // The drag comes first: after a swipe the page coasts on, and the finger
+    // would come down beside the handle.
     const from = await middle(handle(page, 'Screening'))
     const to = await middle(row(page, 'Interview'))
     await swipe(from.x, from.y, to.y + 20)
     await expect(note(page)).toContainText('Screening moved down.')
-    await expectStages(page, [
-      'Applied',
-      'Interview',
-      'Screening',
-      'Offer',
-      'Hired',
-    ])
+    const order = ['Applied', 'Interview', 'Screening', 'Offer', 'Hired']
+    await expectStages(page, order)
+
+    // A little above the row, so there is room to scroll down.
+    await row(page, 'Screening').evaluate((element) =>
+      window.scrollBy(0, element.getBoundingClientRect().top - 300),
+    )
+    const before = await scrolled()
+    const name = await middle(row(page, 'Screening').getByText('Screening'))
+    await swipe(name.x, name.y, name.y - 150)
+    await expect.poll(scrolled).toBeGreaterThan(before)
+    await expectStages(page, order)
   })
 })
