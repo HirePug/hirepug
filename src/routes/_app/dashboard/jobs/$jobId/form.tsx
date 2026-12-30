@@ -13,6 +13,7 @@ import { Segmented } from '#/components/segmented.tsx'
 import {
   ListNote,
   MoveButtons,
+  keepNoteRoom,
   moved,
   movedButton,
   rowOf,
@@ -278,8 +279,8 @@ function Questions() {
   const move = (index: number, by: 1 | -1) => async () => {
     const { id, label } = questions[index]!
     // Short, or the note would cover much of a phone.
-    const start = [...label].slice(0, 40).join('')
-    const name = start === label ? label : `${start.trimEnd()}…`
+    const short = [...label].slice(0, 40).join('')
+    const name = short === label ? label : `${short.trimEnd()}…`
     changed.current = id
     await changes.run(
       () =>
@@ -440,6 +441,7 @@ function Questions() {
           </Button>
         )}
         <div
+          ref={keepNoteRoom}
           data-table-note={floating ? '' : undefined}
           className={`mt-4 flex flex-col self-start ${floating ? 'sticky bottom-4 z-10' : ''}`}
         >

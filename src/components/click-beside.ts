@@ -56,3 +56,56 @@ export function takeRestOfClick() {
   // There is no click when the press became a scroll, for example.
   window.addEventListener('pointerdown', () => rest.abort(), options)
 }
+
+/** The last click or tap, which may have opened what is on the screen now. */
+let lastClick = { clientX: 0, clientY: 0, timeStamp: 0, detail: 0 }
+if (typeof window !== 'undefined') {
+  window.addEventListener('click', (event) => (lastClick = event), {
+    capture: true,
+  })
+}
+
+/**
+ * For the ref of the dark part behind a dialog. The rest of the double or triple
+ * click that opened the dialog does nothing, wherever it lands.
+ */
+export function takeDoubleClick(opened: HTMLElement | null) {
+  // Not opened with the keyboard.
+  if (!opened || lastClick.detail === 0) return
+  const guard = new AbortController()
+  const options = { capture: true, signal: guard.signal }
+  /** Whether a press of the mouse still waits for its count, which comes with
+   * the mousedown. A menu that opens on the press lets none follow. */
+  let waits = false
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (waits) return guard.abort()
+      waits = event.pointerType === 'mouse'
+      const { clientX, clientY, timeStamp } = lastClick
+      // A finger does not land on the same spot twice.
+      const again =
+        event.timeStamp - timeStamp < 500 &&
+        Math.hypot(event.clientX - clientX, event.clientY - clientY) < 30
+      if (again) event.stopPropagation()
+      if (waits) return
+      // Safari on a phone does not count taps.
+      if (again) takeRestOfClick()
+      else guard.abort()
+    },
+    options,
+  )
+  window.addEventListener(
+    'mousedown',
+    (event) => {
+      if (!waits) return
+      if (event.detail === 1) return guard.abort()
+      waits = false
+      event.preventDefault()
+      event.stopPropagation()
+      takeRestOfClick()
+    },
+    options,
+  )
+  return () => guard.abort()
+}

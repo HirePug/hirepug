@@ -354,8 +354,11 @@ export function FloatingChangeNote({
   useEffect(() => {
     if (!last || !note.current) return
     const { style } = document.documentElement
-    // Long names take more room than the style sheet leaves.
-    style.setProperty('--note-room', `${note.current.offsetHeight + 24}px`)
+    // At least 8rem, more for long names.
+    style.setProperty(
+      '--note-room',
+      `max(8rem, ${note.current.offsetHeight + 24}px)`,
+    )
     const menu = document.getElementById(stageMenuId(last.card.id))
     if (menu && menu === document.activeElement) focusMenu(menu)
     return () => {

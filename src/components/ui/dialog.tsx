@@ -3,6 +3,7 @@ import { cn } from 'cn'
 import { XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 
+import { takeDoubleClick } from '#/components/click-beside.ts'
 import { Button } from '#/components/ui/button.tsx'
 
 function Dialog({
@@ -56,7 +57,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay />
+      <DialogOverlay ref={takeDoubleClick} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
