@@ -38,7 +38,7 @@ export function Segmented<T extends string>({
               sm
                 ? 'min-h-10 min-w-[88px] rounded-[10px] px-3 text-[15px]'
                 : 'min-h-11 rounded-full px-[18px]'
-            } ${on ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+            } ${on ? 'bg-background text-foreground' : 'text-muted-foreground enabled:hover:text-foreground'}`}
           >
             {option.label}
           </button>
