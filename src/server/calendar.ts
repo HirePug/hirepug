@@ -1,6 +1,6 @@
 import { senderAddress } from '#/server/drivers/email/from.ts'
 
-// Calendar files (iCalendar, RFC 5545) for interview invitations.
+// Calendar files (iCalendar, RFC 5545) for invitations and feeds of interviews.
 
 export type CalendarEvent = {
   method: 'REQUEST' | 'CANCEL'

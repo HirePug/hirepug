@@ -75,6 +75,24 @@ test('someone makes a calendar link, which is shown once, and resets it', async 
   })
   expect(await answer.text()).toMatch(/^BEGIN:VCALENDAR\r\n[^]+END:VCALENDAR/)
 
+  // Coming back to the tab loads the data again. The focus stays where it is.
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  await expect(async () => {
+    const loaded = page.waitForResponse(
+      async (response) => {
+        const text = await response.text()
+        return text.includes('createdAt') && !text.includes('ipAddress')
+      },
+      { timeout: 500 },
+    )
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    )
+    await loaded
+  }).toPass({ timeout: 5000 })
+  await page.waitForTimeout(200)
+  await expect(field(page)).not.toBeFocused()
+
   const token = link.match(/[0-9a-f]{32}/)![0]
   const loaded = await page.reload({ waitUntil: 'networkidle' })
   expect(await loaded!.text()).not.toContain(token)

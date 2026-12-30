@@ -141,7 +141,8 @@ function CalendarSection() {
       (outcome.current === 'made' && field.current) ||
       buttons.current?.querySelector('button:last-of-type')
     if (place instanceof HTMLElement) place.focus({ preventScroll: true })
-  }, [pending, saved])
+    // Not after every load, which gives a new `saved` for the same link.
+  }, [pending, saved?.createdAt.getTime()])
 
   async function make(change: typeof createCalendarLink, message?: string) {
     // Or the message of the last try stands beside the new result.
