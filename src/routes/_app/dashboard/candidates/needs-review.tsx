@@ -293,19 +293,23 @@ function AttachDialog({
                 clearErrors()
                 showFocused()
               }}
+              // The browser shows only the radio button, not its text.
+              onKeyUp={({ key }) => {
+                if (key === 'Tab') showFocused()
+              }}
             >
               <legend className="sr-only">Application</legend>
               {applications.map((application) => (
                 <label
                   key={application.id}
-                  className="flex cursor-pointer scroll-mb-36 items-start gap-3.5 border-b border-border py-3"
+                  className="flex cursor-pointer scroll-mb-44 items-start gap-3.5 border-b border-border py-3"
                 >
                   <input
                     type="radio"
                     name="applicationId"
                     value={application.id}
                     defaultChecked={application.id === only}
-                    className="mt-px size-[22px] flex-none scroll-mb-36 accent-primary"
+                    className="mt-px size-[22px] flex-none accent-primary"
                   />
                   <span className="grid min-w-0 gap-1 wrap-anywhere">
                     <span className="font-semibold">

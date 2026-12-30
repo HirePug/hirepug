@@ -327,6 +327,23 @@ test('the buttons stay in view below long applications on a phone', async ({
       document.documentElement.scrollWidth <= window.innerWidth,
     ]),
   ).toEqual([true, true])
+
+  // Below a longer error, back from the buttons with the keyboard.
+  await choices.nth(1).check()
+  const sending = await holdSending(page)
+  sending.fail()
+  await submit.click()
+  await expect(error).toContainText('could not be reached')
+  const cancel = dialog.getByRole('button', { name: 'Cancel' })
+  for (const top of [0, 100]) {
+    await cancel.focus()
+    await dialog.evaluate((box, to) => {
+      box.scrollTop = to
+    }, top)
+    await page.keyboard.press('Shift+Tab')
+    await expect(choices.nth(1)).toBeFocused()
+    await expectUncovered(1)
+  }
 })
 
 test('a member cannot discard an email that needs review', async ({
