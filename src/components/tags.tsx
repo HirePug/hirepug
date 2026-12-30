@@ -345,8 +345,9 @@ function TagSearch({
 }
 
 const mutationKey = ['tag-candidate']
-/** The last message that a change was not saved. */
-let failed: string | number | undefined
+/** The last message that a change was not saved. Not undefined, which would
+ * dismiss all messages. */
+let failed: string | number = ''
 /** Of the one picker that is open, wherever it is. The lists load again when it
  * closes, or a row could go away under it. */
 const picker = { isOpen: false, changed: false }

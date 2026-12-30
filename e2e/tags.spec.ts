@@ -267,8 +267,22 @@ test('people who were rejected can be selected and tagged', async ({
   await page.getByRole('button', { name: 'Add tag…' }).click()
   await field(page).fill('Next time')
   await field(page).press('Enter')
-  await expect(page.getByText('2 candidates tagged Next time')).toBeVisible()
+  const message = page.getByText('2 candidates tagged Next time')
+  await expect(message).toBeVisible()
   await expect(tagsIn(row(page, 'Ben Two'))).toHaveText(['Next time'])
+
+  // A change of one person leaves other messages alone. The pointer keeps this
+  // one there.
+  await message.hover()
+  await button(page, 'Ben Two').press('Enter')
+  await expect(option(page, 'Next time', true)).toBeVisible()
+  await field(page).press('ArrowDown')
+  await field(page).press('Enter')
+  await expect(tagsIn(row(page, 'Ben Two'))).toHaveCount(0)
+  // Not one that is on its way out.
+  await expect(
+    page.locator('[data-sonner-toast][data-removed="false"]'),
+  ).toHaveText('2 candidates tagged Next time')
 })
 
 test('the row of a filtered list stays until the tags close', async ({
