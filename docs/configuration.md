@@ -173,7 +173,7 @@ Register an application in the [Microsoft Entra admin center](https://entra.micr
 - `MICROSOFT_CLIENT_ID` is the application (client) ID.
 - `MICROSOFT_CLIENT_SECRET` is the _value_ of a client secret, not its ID. Replace the secret before it expires, or nobody can sign in with Microsoft.
 
-Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did.
+Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did. When HirePug can send email, the page then does not say whether an address has an account. An email to that address does.
 
 Microsoft is added to an existing HirePug account only if Microsoft confirmed the address and that account's email address was verified. Resetting the password removes Microsoft from the account. If Microsoft confirms the address, the next sign-in adds it again. Otherwise the person signs in with the new password.
 
