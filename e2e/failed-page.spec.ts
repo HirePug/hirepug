@@ -12,6 +12,7 @@ import {
   newVisitor,
   publishJob,
   queryDatabase,
+  signIn as enter,
   signUpWithCompany,
   test,
   website,
@@ -430,6 +431,84 @@ test('going to Sign in without a connection says so', async ({ page }) => {
   await page.goto('/forgot-password')
   await back.click()
   await expect(signIn).toBeEnabled()
+})
+
+/** The card about the connection is there soon, and not "Loading…". */
+async function expectUnreachable(page: Page) {
+  await expect(page.getByText(unreachable)).toBeVisible({ timeout: 2000 })
+  await expect(page.getByText('Loading…')).toHaveCount(0)
+  expect(await isWide(page)).toBe(false)
+}
+
+test('going to Sign up without a connection says so, and so does Back', async ({
+  page,
+}) => {
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Sliding Doors')
+  await page.context().clearCookies()
+  await page.setViewportSize({ width: 375, height: 700 })
+  const heading = (name: string) => page.getByRole('heading', { name })
+  const create = page.getByRole('link', { name: 'Create an account' })
+
+  // Who is signed in is forgotten after five minutes.
+  await page.clock.install()
+  await page.goto('/sign-in')
+  await page.waitForLoadState('networkidle')
+  await page.clock.fastForward('06:00')
+  await page.context().setOffline(true)
+  await create.click()
+  await expectUnreachable(page)
+  await expect(page).toHaveURL('/sign-up')
+  await page.goBack()
+  await expect(page).toHaveURL('/sign-in')
+  await expectUnreachable(page)
+  await page.context().setOffline(false)
+  await page.getByRole('link', { name: 'Try again' }).click()
+  await expect(heading('Sign in')).toBeVisible()
+
+  // And once someone is signed in.
+  await page.route('**/dashboard', () => {}) // Never answers.
+  const asked = page.waitForRequest('**/dashboard')
+  await enter(page, email)
+  await asked
+  const browser = await page.context().newCDPSession(page)
+  await browser.send('Page.stopLoading')
+  await expect(page.getByRole('link', { name: 'Go on' })).toBeVisible()
+  await page.unroute('**/dashboard')
+  await page.context().setOffline(true)
+  await create.click()
+  await expectUnreachable(page)
+  await page.goBack()
+  await expectUnreachable(page)
+  await page.context().setOffline(false)
+  await page.getByRole('link', { name: 'Try again' }).click()
+  await expect(heading('Home')).toBeVisible()
+})
+
+test('the dashboard stays without a connection, and asks again after it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Steady Doors')
+  await page.clock.install()
+  await page.goto('/dashboard/reports')
+  await page.waitForLoadState('networkidle')
+  const heading = page.getByRole('heading', { name: 'Reports' })
+  await expect(heading).toBeVisible()
+  await page.clock.fastForward('02:00')
+  await page.context().setOffline(true)
+  const failed = page.waitForEvent('requestfailed')
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+  await failed
+  // Past all the times that it tries again.
+  await page.clock.runFor(10_000)
+  await expect(heading).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
+
+  // Signed out meanwhile, which only that question can tell.
+  await page.context().clearCookies()
+  await page.context().setOffline(false)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 })
 
 test('someone who is signed in goes from Sign in to the dashboard', async ({
