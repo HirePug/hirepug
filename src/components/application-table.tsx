@@ -675,6 +675,8 @@ function BulkActions({
   // Not disabled, which would lose the focus.
   const whileLocked =
     'transition aria-disabled:pointer-events-none aria-disabled:delay-300'
+  // Grey already, so not dimmed as well before the page is ready.
+  const greyWhileLocked = `${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`
 
   const start = () => {
     // Before too: undoing during the change could revert it.
@@ -756,8 +758,7 @@ function BulkActions({
             <Button
               variant="secondary"
               size="sm"
-              // Grey already, so not dimmed as well before the page is ready.
-              className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+              className={greyWhileLocked}
               aria-disabled={locked}
             >
               Move to…
@@ -795,7 +796,7 @@ function BulkActions({
           <Button
             variant="secondary"
             size="sm"
-            className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+            className={greyWhileLocked}
             aria-disabled={locked}
           >
             Add tag…
@@ -807,7 +808,7 @@ function BulkActions({
           ref={emailButton}
           variant="secondary"
           size="sm"
-          className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+          className={greyWhileLocked}
           aria-disabled={locked}
           onClick={() => {
             if (!locked) onWrite(ids)

@@ -45,7 +45,7 @@ import {
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 
-export type BulkEmail = { subject: string; body: string; files: Attachment[] }
+type BulkEmail = { subject: string; body: string; files: Attachment[] }
 
 /** Loads what the dialog shows, so that it does not grow while it is open. */
 export function usePreparedEmail(enabled: boolean) {
