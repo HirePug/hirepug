@@ -7,6 +7,7 @@ import {
   expect,
   fillJobTitle,
   fillSignUp,
+  holdScripts,
   invite,
   newVisitor,
   publishDraft,
@@ -16,6 +17,7 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
+  withoutSample,
 } from './fixtures.ts'
 
 const title = (page: Page) => page.getByLabel('Job title')
@@ -37,20 +39,6 @@ async function openEarly(
   await expect(save(page)).toBeDisabled()
   await release()
   await ready(page)
-}
-
-/** Lets no script load until the function that it returns is called. */
-async function holdScripts(page: Page) {
-  const held = Promise.withResolvers<void>()
-  await page.route('**/*.js', async (route) => {
-    await held.promise
-    await route.continue()
-  })
-  return async () => {
-    held.resolve()
-    await page.waitForLoadState()
-    await page.unroute('**/*.js')
-  }
 }
 
 /** The list of zones is filled in once React is ready. */
@@ -726,4 +714,258 @@ test('filters chosen before the list of jobs is ready count', async ({
         await expect(page.getByLabel(label)).toHaveValue(value)
     }
   }
+})
+
+/** The settings of the careers page. */
+const look = (page: Page) => ({
+  intro: page.getByLabel('Intro text'),
+  code: page.getByLabel('Brand colour', { exact: true }),
+  picker: page.getByLabel('Pick a brand colour'),
+  policy: page.getByLabel('Privacy policy'),
+  preview: page.getByRole('img', { name: 'Preview of your careers page' }),
+  theme: page.getByRole('group', { name: 'Theme' }).getByRole('button'),
+  opens: page
+    .getByRole('group', { name: 'Where a job opens' })
+    .getByRole('button'),
+})
+
+/** Opens the settings of the careers page, and changes them before any script
+ * has run. */
+async function openCareersEarly(page: Page, change?: () => Promise<unknown>) {
+  const release = await holdScripts(page)
+  await page.goto('/settings/careers', { waitUntil: 'commit' })
+  await change?.()
+  await expect(save(page)).toBeDisabled()
+  await release()
+  await careersReady(page)
+}
+
+/** The buttons in a tray stay disabled until then. */
+const careersReady = (page: Page) =>
+  expect(look(page).theme.first()).toBeEnabled()
+
+async function saveCareers(page: Page) {
+  await save(page).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+}
+
+test('an intro typed before the careers settings are ready counts', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Early Intros')
+  const { intro, policy, preview } = look(page)
+  // Also without a saved text, which React treats differently.
+  for (const text of ['We bake.', 'We bake bread.']) {
+    await openCareersEarly(page, () => intro.fill(text))
+    await expect(intro).toHaveValue(text)
+    await expect(preview.getByText(text)).toBeVisible()
+    await expectUnsaved(page)
+    await saveCareers(page)
+  }
+
+  await openCareersEarly(page, () => intro.fill('Something else'))
+  await expectUnsaved(page)
+  await discard(page).click()
+  await expect(intro).toHaveValue('We bake bread.')
+  await expectNothingToSave(page)
+
+  // Saved together with another field, changed later.
+  await openCareersEarly(page, () => intro.fill('We bake cakes.'))
+  await policy.fill('example.com/privacy')
+  await saveCareers(page)
+  await openCareersEarly(page)
+  await expect(intro).toHaveValue('We bake cakes.')
+  await expect(policy).toHaveValue('https://example.com/privacy')
+  await expectNothingToSave(page)
+})
+
+test('an early brand colour and privacy policy count', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Early Colours')
+  const { intro, code, picker, policy, preview } = look(page)
+  const apply = preview.getByText('Apply', { exact: true })
+
+  await openCareersEarly(page, () => code.fill('#2C715F'))
+  await expect(code).toHaveValue('#2C715F')
+  await expect(picker).toHaveValue('#2c715f')
+  await expect(apply).toHaveCSS('background-color', 'rgb(44, 113, 95)')
+  await expectUnsaved(page)
+  await discard(page).click()
+  await expect(code).toHaveValue('#2F170E')
+  await expect(picker).toHaveValue('#2f170e')
+  await expectNothingToSave(page)
+
+  await openCareersEarly(page, () => picker.fill('#2c715f'))
+  await expect(picker).toHaveValue('#2c715f')
+  await expect(code).toHaveValue(/^#2c715f$/i)
+  await expect(apply).toHaveCSS('background-color', 'rgb(44, 113, 95)')
+  await expectUnsaved(page)
+
+  // The code wins.
+  await openCareersEarly(page, async () => {
+    await code.fill('#14213D')
+    await picker.fill('#2c715f')
+  })
+  await expect(code).toHaveValue('#14213D')
+  await expect(picker).toHaveValue('#14213d')
+
+  await openCareersEarly(page, () => code.fill('#12'))
+  await expect(code).toHaveValue('#12')
+  await expect(
+    page.getByText('Enter a colour code, such as #2C715F.'),
+  ).toBeVisible()
+  await expect(save(page)).toBeDisabled()
+  await expect(discard(page)).toBeVisible()
+
+  await openCareersEarly(page, () => policy.fill('example.com/privacy'))
+  await expect(policy).toHaveValue('example.com/privacy')
+  await expectUnsaved(page)
+
+  await openCareersEarly(page, async () => {
+    await intro.fill('We paint.')
+    await code.fill('#2C715F')
+    await policy.fill('example.com/privacy')
+  })
+  await saveCareers(page)
+  await openCareersEarly(page)
+  await expect(intro).toHaveValue('We paint.')
+  await expect(code).toHaveValue('#2C715F')
+  await expect(policy).toHaveValue('https://example.com/privacy')
+  await expectNothingToSave(page)
+})
+
+test('early choices for the widget count', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Early Widgets')
+  for (const [job, department, location] of [
+    ['Baker', 'Kitchen', 'Berlin'],
+    ['Cook', 'Kitchen', 'Paris'],
+    ['Driver', 'Transport', 'Paris'],
+  ] as const) {
+    await createDraft(page, job, 'Text')
+    await chooseDepartment(page, department)
+    await chooseLocation(page, location)
+    await save(page).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+    await publishDraft(page)
+  }
+  const { theme, opens } = look(page)
+  const department = page.getByLabel('Show this department first')
+  const location = page.getByLabel('Show this location first')
+  const shownDepartment = page.getByLabel('Preview department')
+  const shownLocation = page.getByLabel('Preview location')
+  const jobs = page.getByRole('region', { name: 'Jobs in the preview' })
+  const code = page.locator('code').filter({ hasText: 'data-org' })
+
+  await openCareersEarly(page, async () => {
+    await department.selectOption('Kitchen')
+    await location.selectOption('Paris')
+  })
+  await expect(department).toHaveValue('Kitchen')
+  await expect(location).toHaveValue('Paris')
+  await expect(code).toContainText('data-department="Kitchen"')
+  await expect(code).toContainText('data-location="Paris"')
+  await expect(shownDepartment).toHaveValue('Kitchen')
+  await expect(shownLocation).toHaveValue('Paris')
+  await expect(jobs.getByText('Cook')).toBeVisible()
+  await expect(jobs.getByText('Baker')).toHaveCount(0)
+  await expect(jobs.getByText('Driver')).toHaveCount(0)
+
+  // The preview's own choice wins there.
+  await openCareersEarly(page, async () => {
+    await department.selectOption('Kitchen')
+    await shownDepartment.selectOption('Transport')
+  })
+  await expect(code).toContainText('data-department="Kitchen"')
+  await expect(shownDepartment).toHaveValue('Transport')
+  await expect(jobs.getByText('Driver')).toBeVisible()
+  await expect(jobs.getByText('Cook')).toHaveCount(0)
+
+  await openCareersEarly(page, () => shownLocation.selectOption('Berlin'))
+  await expect(shownLocation).toHaveValue('Berlin')
+  await expect(location).toHaveValue('')
+  await expect(code).not.toContainText('data-location')
+  await expect(jobs.getByText('Baker')).toBeVisible()
+  await expect(jobs.getByText('Cook')).toHaveCount(0)
+
+  // The buttons in a tray wait.
+  const buttons = [theme.first(), theme.last(), opens.first(), opens.last()]
+  const places = () =>
+    Promise.all(
+      buttons.map((button) =>
+        button.evaluate((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect()
+          return { x, y: y + scrollY, width, height }
+        }),
+      ),
+    )
+  let before: Awaited<ReturnType<typeof places>> = []
+  await openCareersEarly(page, async () => {
+    for (const button of buttons) await expect(button).toBeDisabled()
+    await page.evaluate(() => document.fonts.ready)
+    before = await places()
+  })
+  await expectNothingToSave(page)
+  for (const button of buttons) await expect(button).toBeEnabled()
+  expect(await places()).toEqual(before)
+  await theme.last().click()
+  await expect(code).toContainText('data-theme="dark"')
+  await opens.last().click()
+  await expect(
+    page.getByText(/^Jobs now open on your careers page/),
+  ).toBeVisible()
+})
+
+test('Back does not bring an old intro back', async ({ page, context }) => {
+  await signUpWithCompany(page, 'Owner', 'Newer Intros')
+  const other = await context.newPage()
+  const saveIntro = async (text: string) => {
+    await other.goto('/settings/careers')
+    await careersReady(other)
+    await look(other).intro.fill(text)
+    await saveCareers(other)
+  }
+  await saveIntro('Old')
+  await page.goto('/settings/careers')
+  await careersReady(page)
+  await saveIntro('New')
+  await page.goto('/settings/team')
+  await page.goBack()
+  await careersReady(page)
+  await expect(look(page).intro).toHaveValue('New')
+  await expectNothingToSave(page)
+})
+
+test('Back does not bring a draft into the settings of another company', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Drafts Here')
+  await page.goto('/create-organization')
+  const next = page.getByRole('button', { name: 'Continue', exact: true })
+  await expect(next).toBeEnabled()
+  await page.getByLabel('Company name').fill('Drafts There')
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await withoutSample(page, 'Drafts There')
+  await next.click()
+  const switcher = page.getByRole('button', { name: /Switch organization/ })
+  await expect(switcher).toContainText('Drafts There')
+
+  await page.goto('/settings/careers')
+  await careersReady(page)
+  const { intro, code, policy } = look(page)
+  await intro.fill('Only for this company')
+  await code.fill('#2C715F')
+  await policy.fill('example.com/privacy')
+  await expectUnsaved(page)
+  await switcher.click()
+  await page.getByRole('menuitem', { name: 'Drafts Here' }).click()
+  await expect(switcher).toContainText('Drafts Here')
+  await page.goBack()
+  await expect(page).toHaveURL('/settings/careers')
+  await careersReady(page)
+  await expect(switcher).toContainText('Drafts Here')
+  await expect(intro).toHaveValue('')
+  await expect(code).toHaveValue('#2F170E')
+  await expect(policy).toHaveValue('')
+  await expectNothingToSave(page)
 })

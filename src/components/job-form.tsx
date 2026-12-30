@@ -345,6 +345,7 @@ function Form({
     <form
       {...form}
       ref={formRef}
+      data-message-room
       onSubmit={(event) => {
         setTried(true)
         return form.onSubmit(event)
@@ -594,7 +595,10 @@ function Form({
           </div>
         </div>
       </Section>
-      <div className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5">
+      <div
+        data-save-bar
+        className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5"
+      >
         <p
           role="status"
           className={`flex-[1_1_260px] text-[15px] leading-[1.45] ${problem ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}

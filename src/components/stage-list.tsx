@@ -237,7 +237,7 @@ export function StageList({
     // A wrapper, so the section counts as the first and has no line above.
     <div ref={root}>
       <Section title={title} description={description}>
-        <div className="flex flex-col">
+        <div data-message-room className="flex flex-col">
           <ol className="border-t-[1.5px] border-foreground">
             {stages.map((stage, index) => {
               const applicants = stage.applicants ?? 0

@@ -14,11 +14,12 @@ import {
 import { cn } from 'cn'
 import { Bell, Check, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Toaster, toast } from 'sonner'
+import { toast } from 'sonner'
 import { untilClosed } from '#/components/actions.tsx'
 import { signOut } from '#/components/auth-page.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { GlobalSearch } from '#/components/global-search.tsx'
+import { Messages } from '#/components/messages.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
@@ -197,7 +198,10 @@ function AppLayout() {
           </a>
         </div>
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col gap-6 rounded-[20px] bg-background px-[clamp(20px,3.4vw,48px)] pt-8 pb-7">
+      <main
+        data-message-room
+        className="flex min-w-0 flex-1 flex-col gap-6 rounded-[20px] bg-background px-[clamp(20px,3.4vw,48px)] pt-8 pb-7"
+      >
         {viewer.billing && (
           <PlanBanner
             // Each visit after a checkout waits for a payment anew.
@@ -210,14 +214,7 @@ function AppLayout() {
         <Outlet />
       </main>
       <RememberViewed />
-      {/* At the top: the bottom right is where the pages keep Save buttons. */}
-      <Toaster
-        position="top-center"
-        // On a phone, a message that stays is below the button of the account
-        // menu. All of them move, because they lie on top of each other.
-        className="max-md:has-[[data-close-button]]:mt-12!"
-        toastOptions={{ closeButtonAriaLabel: 'Close message' }}
-      />
+      <Messages />
     </div>
   )
 }
@@ -395,8 +392,7 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
           <UpDownIcon />
         </button>
       </DropdownMenuTrigger>
-      {/* Above the message of a sign-out that failed, to try it again. */}
-      <DropdownMenuContent align="start" className="z-1000000000 w-60">
+      <DropdownMenuContent align="start" className="w-60">
         <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
           {email}
         </DropdownMenuLabel>
