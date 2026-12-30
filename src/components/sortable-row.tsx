@@ -86,10 +86,21 @@ export const stillAtUndo = () =>
 /** The query announces new data in a timeout, so wait until the page has it. */
 export const dataShown = () => new Promise((resolve) => setTimeout(resolve))
 
+/** Where Tab scrolls to: above the note, which is 16px above the bottom of the
+ * screen, with 8px for the outline. */
+const setNoteRoom = (note: HTMLElement) =>
+  document.documentElement.style.setProperty(
+    '--note-room',
+    `${note.getBoundingClientRect().height + 24}px`,
+  )
+
 /** Scrolls the page only as far as needed to show all of `control`, above the
  * note that floats at the end of `list`. */
 function reveal(control: HTMLElement, list: HTMLElement) {
   const note = list.querySelector<HTMLElement>('[data-table-note]')
+  // It can just have become taller, which `keepNoteRoom` hears a moment later,
+  // so a quick Tab would go behind it.
+  if (note) setNoteRoom(note)
   // It is in sight already.
   if (note?.contains(control)) return
   const { top, bottom } = control.getBoundingClientRect()
@@ -102,26 +113,22 @@ function reveal(control: HTMLElement, list: HTMLElement) {
     : 0
   const end =
     window.innerHeight - Math.max(covered, note ? note.offsetHeight + 16 : 0)
-  // With 8px for the outline.
+  // With 8px for the outline, which the note would cover. A message has room
+  // around it already.
   if (top < 0) window.scrollBy(0, top - 8)
-  else if (bottom > end) window.scrollBy(0, bottom - end + 8)
+  else if (bottom > end - (note && !covered ? 8 : 0))
+    window.scrollBy(0, bottom - end + 8)
 }
 
 /** For the ref of the box of a note that floats 16px above the bottom of the
  * screen. What gets the focus then scrolls to above it, see `src/styles.css`. */
 export function keepNoteRoom(note: HTMLElement | null) {
   if (!note) return
-  const { style } = document.documentElement
-  const observer = new ResizeObserver(() =>
-    style.setProperty(
-      '--note-room',
-      `${note.getBoundingClientRect().height + 16}px`,
-    ),
-  )
+  const observer = new ResizeObserver(() => setNoteRoom(note))
   observer.observe(note)
   return () => {
     observer.disconnect()
-    style.removeProperty('--note-room')
+    document.documentElement.style.removeProperty('--note-room')
   }
 }
 

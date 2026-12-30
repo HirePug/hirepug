@@ -1,5 +1,8 @@
 import { useLayoutEffect } from 'react'
 
+/** The last press that only closed something, see `useClickBeside`. */
+let closing: Event | undefined
+
 /**
  * While something is open, the first click or tap beside it only closes it.
  * Nothing else notices that click, and the focus stays where it is.
@@ -23,6 +26,7 @@ export function useClickBeside({
       (event) => {
         if (event.target instanceof Element && isInside(event.target)) return
         event.stopPropagation()
+        closing = event
         takeRestOfClick()
         onClose()
       },
@@ -91,13 +95,22 @@ export function takeSecondClick(uncounted = true) {
   /** Whether a press of the mouse still waits for its count, which comes with
    * the mousedown. A menu that opens on the press lets none follow. */
   let waits = false
+  /** A press beside a dialog, which would then wait for the click to close. It
+   * only gets the press once that turns out to be a new one. */
+  let held: PointerEvent | undefined
   window.addEventListener(
     'pointerdown',
     (event) => {
       if (waits) return guard.abort()
       waits = event.pointerType === 'mouse'
       const again = isAgain(event)
-      if (again) event.stopPropagation()
+      held =
+        waits &&
+        event.target instanceof Element &&
+        event.target.matches('[data-slot=dialog-overlay]')
+          ? event
+          : undefined
+      if (again || held) event.stopPropagation()
       if (waits) return
       // Safari on a phone does not count taps.
       if (again) takeRestOfClick()
@@ -110,7 +123,11 @@ export function takeSecondClick(uncounted = true) {
     (event) => {
       if (!waits) return
       if (event.detail === 1 && !(uncounted && isAgain(event))) {
-        return guard.abort()
+        guard.abort()
+        // A list in the dialog can have taken it.
+        if (held && held !== closing)
+          event.target?.dispatchEvent(new PointerEvent(held.type, held))
+        return
       }
       waits = false
       event.preventDefault()
