@@ -73,6 +73,15 @@ function DialogContent({
             event.preventDefault()
           onInteractOutside?.(event)
         }}
+        // Radix would take the focus back from a message too, but it then selects
+        // all the text of a field. Here the cursor stays where it was.
+        onBlur={({ currentTarget, target, relatedTarget }) => {
+          if (
+            currentTarget.contains(target) &&
+            relatedTarget?.closest('[data-sonner-toaster]')
+          )
+            target.focus({ preventScroll: true })
+        }}
         {...props}
       >
         {children}

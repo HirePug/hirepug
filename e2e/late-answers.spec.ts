@@ -1085,13 +1085,20 @@ test('a message that stays can be closed over an open dialog', async ({
   await page.route('**/_serverFn/**', (route) =>
     route.request().method() === 'GET' ? route.abort() : route.fallback(),
   )
+  await button(team, 'Invite someone new').click()
+  const email = team.getByLabel('Email')
   // On a phone, the message lies on the dialog.
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 667 })
     await failToUpdate()
+    await email.fill('')
+    await email.pressSequentially('new.mate@')
     await close.click()
     await expect(toasts(page)).toHaveCount(0)
     await expect(team).toBeVisible()
+    await expect(email).toBeFocused()
+    await page.keyboard.type('example.com')
+    await expect(email).toHaveValue('new.mate@example.com')
   }
   await page.setViewportSize({ width: 1280, height: 720 })
   // A press beside the dialog still closes it.
@@ -1125,11 +1132,11 @@ test('a message that stays can be closed over an open dialog', async ({
   await failAndLeave()
   await button(page, 'More').click()
   await page.getByRole('menuitem', { name: 'Archive job' }).click()
-  const question = page.getByRole('alertdialog')
-  await expect(question).toBeVisible()
+  const confirmation = page.getByRole('alertdialog')
+  await expect(confirmation).toBeVisible()
   await close.click()
   await expect(toasts(page)).toHaveCount(0)
-  await expect(question).toBeVisible()
+  await expect(confirmation).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(question).toHaveCount(0)
+  await expect(confirmation).toHaveCount(0)
 })
