@@ -272,7 +272,7 @@ test('the number stays in the title, whatever changes that', async ({
 test('a long list comes in parts, and is marked as read at once', async ({
   page,
 }) => {
-  const company = 'Long Lists'
+  const company = 'Fifty Told'
   await signUpWithCompany(page, 'Olga Owner', company)
   await createBoard(page, 'Cook', {
     Applied: ['Ann One', 'Ben Two', 'New Ned'],
