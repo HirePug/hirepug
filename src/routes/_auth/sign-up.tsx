@@ -8,6 +8,7 @@ import {
   authLink,
   providerErrors,
   useGoOn,
+  useOnBack,
 } from '#/components/auth-page.tsx'
 import { Field, SubmitButton, unwrap, useForm } from '#/components/form.tsx'
 import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
@@ -56,17 +57,23 @@ function SignUp() {
   const terms = useRef<HTMLInputElement>(null)
   // Goes away when someone tries Google or Microsoft again, or is signed in.
   const [error, setError] = useState(search.error)
-  const { password, goOn, stopped } = useGoOn(next, () => setError(undefined))
+  const { password, goOn, leaving, stopped } = useGoOn(next, () =>
+    setError(undefined),
+  )
   const { form, errors, setErrors, formError, clearErrors, pending } = useForm(
     config.mustAgreeToTerms ? cloudSignUpSchema : signUpSchema,
     async (data) => {
       const result = await unwrap(
         authClient.signUp.email({ ...data, callbackURL: next }),
       )
-      if (result?.token) await goOn()
+      if (result?.token) goOn()
       else setVerifying(data.email)
     },
   )
+  useOnBack(() => {
+    setError(undefined)
+    clearErrors()
+  })
 
   function checkAgreed() {
     if (terms.current?.checked) return true
@@ -216,7 +223,9 @@ function SignUp() {
             error={errors.password}
           />
           <div className="grid gap-2">
-            <SubmitButton pending={pending}>Create account</SubmitButton>
+            <SubmitButton pending={pending || leaving}>
+              Create account
+            </SubmitButton>
             {stopped}
             <ButtonError>{formError}</ButtonError>
           </div>

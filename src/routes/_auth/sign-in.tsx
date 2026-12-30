@@ -8,6 +8,7 @@ import {
   authLink,
   providerErrors,
   useGoOn,
+  useOnBack,
 } from '#/components/auth-page.tsx'
 import {
   Field,
@@ -28,11 +29,7 @@ export const Route = createFileRoute('/_auth/sign-in')({
     error: z.string().optional().catch(undefined),
   }),
   beforeLoad: async ({ context, search }) => {
-    const viewer = await context.queryClient.ensureQueryData({
-      ...viewerQuery,
-      // Fails without a connection, instead of waiting for it to come back.
-      networkMode: 'always',
-    })
+    const viewer = await context.queryClient.ensureQueryData(viewerQuery)
     if (viewer) {
       // Loads fresh, like `goTo`: browsers may keep this page, see server.ts.
       throw redirect({
@@ -63,14 +60,20 @@ function SignIn() {
   // On HirePug Cloud, they only sign in here to accounts that exist.
   const noAccount = error === 'signup_disabled'
   const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
-  const { password, goOn, stopped } = useGoOn(next, () => setError(undefined))
+  const { password, goOn, leaving, stopped } = useGoOn(next, () =>
+    setError(undefined),
+  )
   const { form, errors, formError, clearErrors, pending } = useForm(
     signInSchema,
     async (data) => {
       await unwrap(authClient.signIn.email({ ...data, callbackURL: next }))
-      await goOn()
+      goOn()
     },
   )
+  useOnBack(() => {
+    setError(undefined)
+    clearErrors()
+  })
 
   return (
     <>
@@ -106,7 +109,7 @@ function SignIn() {
           />
           {/* The errors stand below the button, so that it stays in place. */}
           <div className="grid gap-2">
-            <SubmitButton pending={pending}>Sign in</SubmitButton>
+            <SubmitButton pending={pending || leaving}>Sign in</SubmitButton>
             {stopped}
             {/* On its own, so a wrong password does not take the link away. */}
             {noAccount && (
