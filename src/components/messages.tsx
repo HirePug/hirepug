@@ -73,16 +73,22 @@ function place(messages: HTMLElement) {
   const room = height + 2 * gap
   root.style.setProperty('--message-room', `${room}px`)
   let bottom = edge
+  // Above a bar that sticks. At the top of a page it can hang partly below the
+  // window, and the scroll to what gets the focus lifts it, with the message.
+  let stuck = edge
   for (const bar of bars) {
     if (stays) holdBar(bar, room)
     const box = bar.getBoundingClientRect()
     const reaches = box.bottom > window.innerHeight - edge - height - gap
     if (reaches && box.top < window.innerHeight)
       bottom = Math.max(bottom, window.innerHeight - box.top + gap)
+    const below = parseFloat(getComputedStyle(bar).bottom)
+    stuck = Math.max(stuck, below + box.height + gap)
   }
   // The last one keeps its place while it fades out.
   if (front) root.style.setProperty('--message-bottom', `${bottom}px`)
-  root.style.setProperty('--message-top', `${bottom + height + gap}px`)
+  const top = Math.max(bottom, stuck) + height + gap
+  root.style.setProperty('--message-top', `${top}px`)
 
   const start =
     shown.length > 0 ? window.innerHeight - bottom - height : Infinity

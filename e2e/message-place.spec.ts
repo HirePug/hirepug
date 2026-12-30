@@ -40,6 +40,15 @@ async function failLater(page: Page) {
   }
 }
 
+/** The message follows a page that scrolls with the next picture. */
+const nextPicture = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  )
+
 async function closeMessage(page: Page) {
   await close(page).click()
   await expect(message(page)).toHaveCount(0)
@@ -249,6 +258,8 @@ for (const size of [phone, wide]) {
         let steps = 0
         for (; steps < 120; steps++) {
           await page.keyboard.press(key)
+          // Or the next press hides that the message came over the focus.
+          await nextPicture(page)
           const at = await page.evaluate(() => {
             const focused = document.activeElement
             if (!focused?.closest('main')) return
@@ -373,15 +384,7 @@ test('a message is above the note with "Undo"', async ({ page }) => {
         })
         expect(apart).toBe(true)
         await page.mouse.wheel(0, 150)
-        // The message follows with the next picture.
-        await page.waitForFunction(
-          () =>
-            new Promise((resolve) =>
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => resolve(true)),
-              ),
-            ),
-        )
+        await nextPicture(page)
       }
       await toEnd(page)
       // A list in the settings has questions below it.
