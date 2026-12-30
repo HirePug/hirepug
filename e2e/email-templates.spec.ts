@@ -183,6 +183,21 @@ test('the focus after "Delete" goes to where the list goes on', async ({
   await expect(button(page, 'Delete Three')).toBeFocused()
   await expectFocusInSight(page)
 
+  // In Safari, a click on a button leaves the focus on nothing. The page would
+  // scroll to show the button.
+  held = await holdSending(page)
+  await button(page, 'Delete Three').click()
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  const reloaded = page.waitForResponse(
+    (answer) =>
+      answer.url().includes('/_serverFn/') &&
+      answer.request().method() === 'GET',
+  )
+  held.release()
+  await reloaded
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)))
+  await expect(page.locator('body')).toBeFocused()
+
   await deleteElsewhere(company, 'Four')
   await button(page, 'Delete Four').press('Enter')
   await expect(note(page)).toHaveText('This template cannot be deleted.')

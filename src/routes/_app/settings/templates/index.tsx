@@ -95,11 +95,12 @@ function Templates() {
     await dataShown()
     const button = `${rowOf(template.id)} [data-delete]`
     // Unless the person went on to something else. With a mouse, nothing scrolls
-    // to show a button that was refused.
-    if (
-      last.current === mine &&
-      document.activeElement?.matches(`body, ${button}:focus-visible`)
-    ) {
+    // to show a button that was refused, also in Safari, where a click on a
+    // button leaves the focus on nothing.
+    const place = root.current?.querySelector(button)
+      ? `${button}:focus-visible`
+      : 'body'
+    if (last.current === mine && document.activeElement?.matches(place)) {
       void focusOn(undoSelector, button)
     }
   }
