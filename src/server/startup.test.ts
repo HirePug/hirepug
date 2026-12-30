@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stopBoss } from './jobs/boss.ts'
 import startup from './startup.ts'
 
@@ -26,12 +26,20 @@ function logAfterStartup(...args: Array<unknown>) {
 
 const closed = new DOMException('The connection was closed.', 'AbortError')
 
-it.each([
-  ['by itself', [closed]],
-  ['after a text', ['# SERVER_ERROR: ', closed]],
-  ['as a cause', [new Error('Unhandled', { cause: closed })]],
-])('does not log a connection that breaks off, %s', (_, args) => {
-  expect(logAfterStartup(...args)).toEqual([])
+const tooLarge = 'Request body exceeded maxRequestBodySize'
+
+describe.each([
+  ['a connection that breaks off', closed],
+  ['a body that is too large', new DOMException(tooLarge, 'AbortError')],
+  ['a body that is too large, as an ordinary error', new Error(tooLarge)],
+])('does not log %s', (_, error) => {
+  it.each([
+    ['by itself', [error]],
+    ['after a text', ['# SERVER_ERROR: ', error]],
+    ['as a cause', [new Error('Unhandled', { cause: error })]],
+  ])('%s', (__, args) => {
+    expect(logAfterStartup(...args)).toEqual([])
+  })
 })
 
 it.each([
@@ -45,6 +53,7 @@ it.each([
     new DOMException('The connection was closed.', 'TimeoutError'),
   ],
   ['a plain text', 'AbortError: The connection was closed.'],
+  ['a plain text about a large body', tooLarge],
 ])('still logs %s, unchanged', (_, error) => {
   const args = ['[test]', error, { status: 500 }]
   const [logged, ...rest] = logAfterStartup(...args)

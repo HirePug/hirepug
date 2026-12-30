@@ -23,8 +23,7 @@ export const searchQuery = (q: string) =>
     queryFn: async ({ signal }) => {
       await new Promise((resolve) => setTimeout(resolve, 150))
       signal.throwIfAborted()
-      // Not cancelled itself: the server logs each connection that closes.
-      return search({ data: { q } })
+      return search({ data: { q }, signal })
     },
     staleTime: Infinity,
     // The same text finds what is there by then.
