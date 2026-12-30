@@ -488,6 +488,39 @@ test('only the results for the text in the field show', async ({ page }) => {
   await expect(options(page)).toHaveText([/^Ann One/])
 })
 
+test('typing on or closing the search cancels the request that waits', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Cancelled Searches')
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'Bob Two'] })
+  const cancelled: Array<string | undefined> = []
+  page.on('requestfailed', (request) => {
+    if (request.failure()?.errorText === 'net::ERR_ABORTED')
+      cancelled.push(searchedText(request.url()))
+  })
+  let asked = 0
+  // The first two searches never get an answer.
+  await page.route('**/_serverFn/**', async (route) => {
+    if (searchedText(route.request().url()) === 'ann' && ++asked <= 2) return
+    await route.continue()
+  })
+  await openSearch(page, 'ann')
+  await expect.poll(() => asked).toBe(1)
+  expect(cancelled).toEqual([])
+  await field(page).fill('bob')
+  await expect.poll(() => cancelled).toEqual(['ann'])
+  await expect(options(page)).toHaveText([/^Bob Two/])
+
+  await field(page).fill('ann')
+  await expect.poll(() => asked).toBe(2)
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+  await expect.poll(() => cancelled).toEqual(['ann', 'ann'])
+  await openSearch(page, 'ann')
+  await expect(options(page)).toHaveText([/^Ann One/])
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0)
+})
+
 test('says why a search failed, and tries again', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Lost Searches')
   await createBoard(page, 'Team cook', { Applied: ['Ann One'] })

@@ -10,15 +10,25 @@ const isClosedConnection = (error: unknown) =>
   error.name === 'AbortError' &&
   error.message === 'The connection was closed.'
 
-/** Anyone can break off a request, as often as they like, and the libraries
- * log that error themselves. So it is left out here, for every address. */
-function ignoreClosedConnections() {
+/** Whether the body was too large. Bun throws this as an AbortError, and also
+ * as an ordinary error. */
+const isBodyTooLarge = (error: unknown) =>
+  error instanceof Error &&
+  error.message === 'Request body exceeded maxRequestBodySize'
+
+const isCausedByVisitor = (error: unknown) =>
+  isClosedConnection(error) || isBodyTooLarge(error)
+
+/** Anyone can break off a request or send too much, as often as they like, and
+ * the libraries log those errors themselves. So they are left out here, for
+ * every address. */
+function ignoreVisitorErrors() {
   const log = console.error
   console.error = (...args: Array<unknown>) => {
     const isIgnored = args.some(
       (arg) =>
-        isClosedConnection(arg) ||
-        (arg instanceof Error && isClosedConnection(arg.cause)),
+        isCausedByVisitor(arg) ||
+        (arg instanceof Error && isCausedByVisitor(arg.cause)),
     )
     if (!isIgnored) log(...args)
   }
@@ -27,7 +37,7 @@ function ignoreClosedConnections() {
 // Nitro runs plugins once when the server process starts, but does not wait
 // for them, and it logs uncaught errors instead of exiting.
 export default definePlugin((nitroApp) => {
-  ignoreClosedConnections()
+  ignoreVisitorErrors()
   getEnv()
 
   startBoss().catch((error: unknown) => {
