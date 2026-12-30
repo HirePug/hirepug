@@ -162,17 +162,16 @@ export const oldestEmail = (
     .at(-1)
 
 /** Which emails a page has, so that a reload brings them again with all newer
- * ones: the oldest of each application, and those that are scheduled, which get
- * a place among the others when they are canceled. */
+ * ones: the oldest of each application. */
 function knownEmails(queryClient: QueryClient, queryKey: QueryKey) {
   const loaded = queryClient.getQueryData<WithEmails>(queryKey)?.emails ?? []
-  return loaded
-    .filter(
-      (email) =>
-        email.status === 'scheduled' ||
-        email === oldestEmail(loaded, email.applicationId),
-    )
-    .map((email) => email.id)
+  // The last one of each application stays in the map.
+  const oldest = new Map(
+    loaded
+      .filter(({ status }) => status !== 'scheduled')
+      .map((email) => [email.applicationId, email.id]),
+  )
+  return [...oldest.values()]
 }
 
 export const applicationQuery = (applicationId: string) =>
