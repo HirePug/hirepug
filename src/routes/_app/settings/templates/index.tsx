@@ -117,7 +117,7 @@ function Templates() {
     last.current++
     // The button goes away. A second click does nothing, also not to the row that
     // was behind it.
-    takeSecondClick()
+    const stopTaking = takeSecondClick()
     setNote(undefined)
     try {
       // An answer can be lost after the template was saved. Not the query, which
@@ -130,6 +130,8 @@ function Templates() {
         })
       }
     } catch (error) {
+      // The button is back, and a quick press on it is meant.
+      stopTaking?.()
       const text = errorMessage(error)
       // HirePug deletes the files after a day, so trying again is no use.
       const lost = files.find((file) => text === isGone(file.name))
