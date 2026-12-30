@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
   closeJob,
@@ -599,6 +599,149 @@ test('a note that is open follows what is saved in another tab', async ({
   await link(page, 'Reports').click()
   await expect(heading(page, 'Reports')).toBeVisible()
   await expectAsked()
+})
+
+test('a note that was changed in another tab is not overwritten', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Tardy Overwrites'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await openApplication(page)
+  await openTab(page, 'Notes')
+  for (const text of ['Other', 'Old']) {
+    await page.getByLabel('Add a note').fill(text)
+    await button(page, 'Add note').click()
+    await expect(page.getByRole('listitem').getByText(text)).toBeVisible()
+  }
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  const field = page.getByRole('textbox', { name: 'Edit note' })
+  const isPrivate = page.getByRole('switch', { name: 'Private note' }).nth(1)
+  const save = button(page, 'Save')
+  const item = (text: string) =>
+    page.getByRole('listitem').filter({ hasText: text })
+  const edit = (text: string) =>
+    item(text).getByRole('button', { name: 'Edit note' }).click()
+  /** In another tab, so that this page does not know. */
+  const change = (from: string, body: string, hidden: boolean) =>
+    queryDatabase(
+      'open',
+      `update note set body = $3, is_private = $4::boolean from organization
+       where organization.id = organization_id and organization.name = $1
+         and body = $2`,
+      [company, from, body, String(hidden)],
+    )
+  const stored = (body: string) =>
+    queryDatabase<{ is_private: boolean }>(
+      'open',
+      `select is_private from note join organization
+         on organization.id = organization_id and organization.name = $1
+       where body = $2`,
+      [company, body],
+    )
+  const refusal = page.getByText('This note has changed in the meantime.')
+  const expectRefused = async () => {
+    await expect(refusal).toHaveText(
+      'This note has changed in the meantime. Check the text and "Private note". If you save again, this version replaces the newer one.',
+    )
+    await expect(save).toBeEnabled()
+    await expect(toasts(page)).toHaveCount(0)
+  }
+  const expectSaved = async () => {
+    await expect(toast(page, 'Note saved')).toBeVisible()
+    await expect(field).toHaveCount(0)
+    await expect(refusal).toHaveCount(0)
+    await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  }
+
+  // The text was typed here, and "Private note" switched there.
+  await edit('Old')
+  await field.fill('Typed')
+  await change('Old', 'Newer', true)
+  await save.press('Enter')
+  await expectRefused()
+  await expect(save).toBeFocused()
+  await expect(field).toHaveValue('Typed')
+  await expect(isPrivate).toBeChecked()
+  expect(await stored('Newer')).toEqual([{ is_private: true }])
+  // Once more in the meantime.
+  await change('Newer', 'Newest', true)
+  await save.press('Enter')
+  await expectRefused()
+  await expect(field).toHaveValue('Typed')
+  await save.press('Enter')
+  await expectSaved()
+  expect(await stored('Typed')).toEqual([{ is_private: true }])
+
+  // Twice in a row, without a refusal.
+  await edit('Typed')
+  await field.fill('Typed again')
+  await save.click()
+  await expectSaved()
+
+  // Nothing was touched here, so there is nothing to ask about either.
+  const { expectAsked } = watchQuestions(page)
+  await edit('Typed again')
+  await change('Typed again', 'Newer', false)
+  await save.click()
+  await expectRefused()
+  await expect(field).toHaveValue('Newer')
+  await expect(isPrivate).not.toBeChecked()
+  await link(page, 'Reports').click()
+  await expect(heading(page, 'Reports')).toBeVisible()
+  await expectAsked()
+  await page.goBack()
+  await openTab(page, 'Notes')
+
+  // Only "Private note" was switched here, and only the text changed there.
+  await edit('Newer')
+  await isPrivate.click()
+  await change('Newer', 'Newest', false)
+  await save.click()
+  await expectRefused()
+  await expect(field).toHaveValue('Newest')
+  await expect(isPrivate).toBeChecked()
+  await button(page, 'Cancel').click()
+  await expect(item('Newest')).toBeVisible()
+  await expect(item('Newest').getByText('Private')).toHaveCount(0)
+
+  // The newer note cannot be loaded.
+  await edit('Newest')
+  await field.fill('Kept')
+  await change('Newest', 'Newer', false)
+  const noLoads = async (route: Route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback()
+  await page.route('**/_serverFn/**', noLoads)
+  await save.click()
+  await expect(refusal).toBeVisible({ timeout: 20_000 })
+  await expect(field).toHaveValue('Kept')
+  await page.unroute('**/_serverFn/**', noLoads)
+  await save.click()
+  await expectRefused()
+  await expect(field).toHaveValue('Kept')
+  await save.click()
+  await expectSaved()
+
+  // The answer comes after the form has gone.
+  await edit('Kept')
+  await field.fill('Lost')
+  await change('Kept', 'Newer', true)
+  const release = await holdSave(page)
+  await save.click()
+  await expect(field).toBeDisabled()
+  await edit('Other')
+  await field.fill('Typed since')
+  release()
+  await expect(
+    toast(page, 'The note was not saved. It has changed in the meantime.'),
+  ).toBeVisible()
+  await expect(toasts(page)).toHaveCount(1)
+  await expect(refusal).toHaveCount(0)
+  await expect(item('Newer').getByText('Private')).toBeVisible()
+  await expect(field).toHaveValue('Typed since')
+  await expect(field).toBeFocused()
+  expect(await stored('Lost')).toEqual([])
 })
 
 test('after a failed save, Save and the error are in view', async ({

@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { noteChanged } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
 import { fromZonedTime } from '#/lib/interviews.ts'
@@ -174,6 +175,8 @@ export function updateNote(
   body: string,
   /** Stays as it is when left out. */
   isPrivate?: boolean,
+  /** The note as the form last showed it. Refused when it has changed since. */
+  startedFrom?: Pick<Note, 'body' | 'isPrivate'>,
 ) {
   return getDb().transaction(async (tx) => {
     const [before] = await tx
@@ -182,6 +185,11 @@ export function updateNote(
       .where(isOwnNote(viewer, noteId))
       .for('update')
     if (!before) throw new Error('You can only edit your own notes.')
+    const isStored = (version: { body: string; isPrivate?: boolean }) =>
+      version.body === before.body && version.isPrivate === before.isPrivate
+    // Not when it was saved already, and only the answer got lost.
+    if (startedFrom && !isStored(startedFrom) && !isStored({ body, isPrivate }))
+      throw new Error(noteChanged)
     const [saved] = await tx
       .update(note)
       .set({ body, isPrivate })

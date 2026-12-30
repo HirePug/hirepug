@@ -282,6 +282,21 @@ export const noteSchema = z.object({
     .max(10_000, 'Use at most 10,000 characters.'),
 })
 
+/** Adds a note, or changes `note`, given as the form last showed it. Strict, or
+ * a change that does not say what it started from would add a note. */
+export const saveNoteSchema = z.strictObject({
+  ...noteSchema.shape,
+  applicationId: z.uuid(),
+  isPrivate: z.boolean(),
+  note: z
+    .object({ id: z.uuid(), body: z.string(), isPrivate: z.boolean() })
+    .optional(),
+})
+
+/** Why a changed note is not saved: it was changed in another tab. */
+export const noteChanged =
+  'This note has changed in the meantime. Check the text and "Private note". If you save again, this version replaces the newer one.'
+
 export const reviewSchema = z.object({
   verdict: z.coerce
     .number('Choose a verdict.')
