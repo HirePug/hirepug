@@ -5,6 +5,7 @@ import {
   expect,
   expectConfirmedFocus,
   openTab,
+  publishJob,
   queryDatabase,
   signUpWithCompany,
   test,
@@ -286,3 +287,63 @@ test('removing someone in the hiring team dialog focuses its title', async ({
     page.getByRole('heading', { name: 'Hiring team', exact: true }),
   ).toBeFocused()
 })
+
+for (const touch of [false, true]) {
+  test.describe(touch ? 'with a finger' : 'with a mouse', () => {
+    test.use({ hasTouch: touch })
+
+    test('a click beside a question leaves the focus on its button', async ({
+      page,
+    }) => {
+      await signUpWithCompany(page, 'Olga Owner', `Clicked Beside ${touch}`)
+      await publishJob(page, 'Cook', 'Food')
+      const job = new URL(page.url()).pathname.split('/')[3]!
+      await queryDatabase(
+        'open',
+        `insert into job_question
+           (organization_id, job_id, label, type, required, position)
+         select organization_id, id, 'Why us?', 'short_text', false, 1
+         from job where id = $1`,
+        [job],
+      )
+      const dialog = page.getByRole('alertdialog')
+      const beside = async (focused: Locator) => {
+        await expect(focused).toBeFocused()
+        // Its colour takes a moment to appear.
+        const outline = () =>
+          focused.evaluate((element) => {
+            const { outlineStyle, outlineWidth } = getComputedStyle(element)
+            return `${outlineStyle} ${outlineWidth}`
+          })
+        const before = await outline()
+        if (touch) await page.touchscreen.tap(20, 20)
+        else await page.mouse.click(20, 20)
+        // Later than the question would close.
+        await page.waitForTimeout(300)
+        await expect(dialog).toHaveAttribute('data-state', 'open')
+        await expect(focused).toBeFocused()
+        expect(await outline()).toBe(before)
+      }
+      const inDialog = (name: string) =>
+        dialog.getByRole('button', { name, exact: true })
+
+      // Not made with ConfirmButton.
+      await page.reload({ waitUntil: 'networkidle' })
+      await page.getByRole('button', { name: 'More' }).click()
+      await page.getByRole('menuitem', { name: 'Close job' }).click()
+      await beside(inDialog('Keep it open'))
+      await page.keyboard.press('Tab')
+      await beside(inDialog('Close job'))
+
+      await page.goto(`/dashboard/jobs/${job}/form`, {
+        waitUntil: 'networkidle',
+      })
+      await page.getByRole('button', { name: 'Delete: Why us?' }).click()
+      await beside(inDialog('Cancel'))
+      await page.keyboard.press('Tab')
+      await beside(inDialog('Delete'))
+      await page.keyboard.press('Enter')
+      await expect(page.getByText('Question deleted.')).toBeVisible()
+    })
+  })
+}

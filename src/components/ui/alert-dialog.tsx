@@ -2,6 +2,7 @@ import type * as React from 'react'
 import { cn } from 'cn'
 import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
 
+import { takeDoubleClick } from '#/components/click-beside.ts'
 import { Button } from '#/components/ui/button.tsx'
 
 function AlertDialog({
@@ -37,6 +38,8 @@ function AlertDialogOverlay({
         'fixed inset-0 z-50 bg-overlay data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
         className,
       )}
+      // A click beside a question does not close it, so the focus stays too.
+      onMouseDown={(event) => event.preventDefault()}
       {...props}
     />
   )
@@ -51,7 +54,7 @@ function AlertDialogContent({
 }) {
   return (
     <AlertDialogPortal>
-      <AlertDialogOverlay />
+      <AlertDialogOverlay ref={takeDoubleClick} />
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         data-size={size}

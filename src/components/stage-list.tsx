@@ -7,6 +7,7 @@ import {
   DragHandle,
   ListNote,
   MoveButtons,
+  keepNoteRoom,
   moved,
   movedButton,
   rowOf,
@@ -434,6 +435,7 @@ export function StageList({
             })}
           </ol>
           <div
+            ref={keepNoteRoom}
             data-table-note={floating ? '' : undefined}
             className={`mt-4 flex flex-col ${floating ? 'sticky bottom-4 z-10 self-start' : ''}`}
           >

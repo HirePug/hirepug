@@ -379,6 +379,93 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
   }
 }
 
+/** After a move whose arrow ends just above the note, Tab and Shift+Tab scroll
+ * the page only to what is not wholly in view and clear of the note. Browsers
+ * look at whole pixels, so what gets the focus can be a part of one lower. */
+async function expectStillTabs(page: Page, up: string, down: string) {
+  /** Where what has the focus is now, and how far the page has scrolled. */
+  const look = () =>
+    page.evaluate(() => {
+      const focused = document.activeElement!
+      const { top, bottom } = focused.getBoundingClientRect()
+      const floating = document.querySelector('[data-table-note]')!
+      return {
+        top,
+        bottom,
+        end: floating.getBoundingClientRect().top,
+        inNote: floating.contains(focused),
+        inList: focused.closest('ol') !== null,
+        scrolled: window.scrollY,
+      }
+    })
+  async function move(by: 1 | -1, end?: number) {
+    const arrow = button(page, by > 0 ? down : up)
+    await arrow.evaluate(
+      (element, [step, bottom]) => {
+        const item = element.closest('li')!
+        const other =
+          step > 0 ? item.nextElementSibling! : item.previousElementSibling!
+        if (bottom !== undefined)
+          window.scrollBy(
+            0,
+            element.getBoundingClientRect().bottom +
+              step * other.getBoundingClientRect().height -
+              bottom,
+          )
+        if (!(element instanceof HTMLElement)) return
+        // The focus only follows the row of someone who did not go on.
+        element.focus({ preventScroll: true })
+        delete document.documentElement.dataset.focusScrolled
+        element.click()
+      },
+      [by, end] as const,
+    )
+    await expect(page.locator('html')).toHaveAttribute('data-focus-scrolled')
+    await expect(arrow).toBeFocused()
+  }
+
+  let still = 0
+  for (const by of [1, -1] as const) {
+    for (const key of ['Tab', 'Shift+Tab']) {
+      // The note of this move is as tall as that of the next one.
+      await move(by)
+      await move(by, (await look()).end - 2)
+      const before = await look()
+      await page.keyboard.press(key)
+      const after = await look()
+      const scrolled = after.scrolled - before.scrolled
+      const wasInView =
+        after.top + scrolled >= 0 && after.bottom + scrolled <= before.end
+      if (wasInView) {
+        expect(scrolled, `${key}, ${by}`).toBe(0)
+        still++
+      }
+      expect(after.top).toBeGreaterThanOrEqual(0)
+      expect(after.bottom).toBeLessThan(after.end + 1)
+      // Back to the middle of the list.
+      await move(by > 0 ? -1 : 1)
+      await move(by > 0 ? -1 : 1)
+    }
+  }
+  // Up and down are beside each other, so this is most of the time.
+  expect(still).toBeGreaterThanOrEqual(2)
+
+  await move(1)
+  await move(1, (await look()).end - 2)
+  let reached = 0
+  for (;;) {
+    await page.keyboard.press('Tab')
+    const { top, bottom, end, inNote, inList } = await look()
+    if (inNote || !inList) break
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(bottom).toBeLessThan(end + 1)
+    reached++
+  }
+  expect(reached).toBeGreaterThan(5)
+  await move(-1)
+  await move(-1)
+}
+
 test.describe('on a phone, a move scrolls no more than needed', () => {
   test.use({ viewport: { width: 375, height: 667 } })
   /** Twelve names, with this one in sixth place. */
@@ -410,6 +497,7 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
     })
     for (const label of ['Row 7', long]) {
       await expectSmallScrolls(page, `Move up: ${label}`, `Move down: ${label}`)
+      await expectStillTabs(page, `Move up: ${label}`, `Move down: ${label}`)
     }
     // Without the space before the dots.
     await expect(note(page)).toContainText(
@@ -429,6 +517,7 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
     })
     for (const name of ['Row 7', longName]) {
       await expectSmallScrolls(page, `Move ${name} up`, `Move ${name} down`)
+      await expectStillTabs(page, `Move ${name} up`, `Move ${name} down`)
     }
   })
 
@@ -453,6 +542,7 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
     await open()
     for (const name of ['Row 7', longName]) {
       await expectSmallScrolls(page, `Move ${name} up`, `Move ${name} down`)
+      await expectStillTabs(page, `Move ${name} up`, `Move ${name} down`)
     }
   })
 })

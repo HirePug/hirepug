@@ -10,6 +10,7 @@ import {
   ListNote,
   MoveButtons,
   dataShown,
+  keepNoteRoom,
   moved,
   movedButton,
   rowOf,
@@ -572,6 +573,7 @@ export function ManagedList({
       )}
       {system && group(system.title, system.text, shownSystem)}
       <div
+        ref={keepNoteRoom}
         data-table-note={floating ? '' : undefined}
         data-lost={lost ? '' : undefined}
         // Clicks go through the empty part, next to the shorter message.

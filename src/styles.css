@@ -145,13 +145,7 @@
   html:has([data-table-note]:not(:empty)):not(
       :has(:is(aside, [data-table-note]) :focus)
     ) {
-    scroll-padding-bottom: max(8rem, var(--note-room, 0px));
-  }
-  /* There can be two of them then. */
-  html:has([data-table-note][data-lost]):not(
-      :has(:is(aside, [data-table-note]) :focus)
-    ) {
-    scroll-padding-bottom: 14rem;
+    scroll-padding-bottom: var(--note-room);
   }
   /* When a row at the top of the screen changes places with the next one, some
      browsers scroll the page along with one of them. */

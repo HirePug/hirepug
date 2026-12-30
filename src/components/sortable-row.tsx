@@ -100,6 +100,24 @@ function reveal(control: HTMLElement, list: HTMLElement) {
   else if (bottom > end) window.scrollBy(0, bottom - end + 8)
 }
 
+/** For the ref of the box of a note that floats 16px above the bottom of the
+ * screen. What gets the focus then scrolls to above it, see `src/styles.css`. */
+export function keepNoteRoom(note: HTMLElement | null) {
+  if (!note) return
+  const { style } = document.documentElement
+  const observer = new ResizeObserver(() =>
+    style.setProperty(
+      '--note-room',
+      `${note.getBoundingClientRect().height + 16}px`,
+    ),
+  )
+  observer.observe(note)
+  return () => {
+    observer.disconnect()
+    style.removeProperty('--note-room')
+  }
+}
+
 /**
  * Moves the focus after a change to a list in `root`: to the first of the
  * selectors that is there, or else of `fallback`. Not while the list is `busy`,
