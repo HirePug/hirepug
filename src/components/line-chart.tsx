@@ -12,7 +12,8 @@ export function scale(max: number) {
 
 /**
  * An area over time. Without a pointer on it, the tooltip shows the highest
- * point. `label` describes the chart to people who cannot see it.
+ * point. `label` describes the chart to people who cannot see it. The margin
+ * above is room for the tooltip of a point at the very top.
  */
 export function LineChart({
   label,
@@ -40,7 +41,7 @@ export function LineChart({
     <div
       role="img"
       aria-label={label}
-      className="relative mr-2 mb-9 ml-9 h-[250px]"
+      className="relative mt-7 mr-2 mb-9 ml-9 h-[250px]"
       onPointerMove={(event) => {
         const box = event.currentTarget.getBoundingClientRect()
         const index = Math.round(
@@ -111,7 +112,9 @@ export function LineChart({
             style={{
               left: `${x(shown)}%`,
               top: `${y(values[shown]!)}%`,
-              translate: `${align(x(shown))} calc(-100% - 12px)`,
+              // As far along itself as the point is along the chart, so that
+              // it does not stick out at the sides.
+              translate: `-${x(shown)}% calc(-100% - 12px)`,
             }}
           >
             {points[shown]!.tip}
