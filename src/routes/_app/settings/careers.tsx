@@ -112,24 +112,6 @@ function CareersSettings() {
   )
 }
 
-/**
- * The intro as typed before the page was ready. React puts the saved text back
- * into a textarea while it takes over the page, so this is read before that. Kept
- * outside the component until then, because React can start over halfway.
- */
-let earlyIntro: string | undefined
-
-function readEarlyIntro() {
-  if (typeof document === 'undefined') return
-  const field = document.getElementById('intro')
-  if (
-    field instanceof HTMLTextAreaElement &&
-    field.value !== field.defaultValue
-  )
-    earlyIntro ??= field.value
-  return earlyIntro
-}
-
 function LookSection() {
   const { data } = useSuspenseQuery(careersSettingsQuery)
   const queryClient = useQueryClient()
@@ -143,7 +125,6 @@ function LookSection() {
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
 
-  const [typedIntro] = useState(readEarlyIntro)
   const introRef = useRef<HTMLTextAreaElement>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
@@ -154,11 +135,10 @@ function LookSection() {
     const code = codeRef.current!.value
     const picked = code === saved.colour && picker.value !== picker.defaultValue
     setForm({
-      intro: typedIntro ?? introRef.current!.value,
+      intro: introRef.current!.value,
       colour: picked ? picker.value : code,
       policy: policyRef.current!.value,
     })
-    earlyIntro = undefined
   }, [])
 
   const hex = hexOf(form.colour)
