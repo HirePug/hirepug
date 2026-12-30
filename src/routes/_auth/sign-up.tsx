@@ -4,9 +4,9 @@ import { z } from 'zod'
 import {
   AuthNote,
   ButtonError,
-  GoogleButton,
+  ProviderButtons,
   authLink,
-  googleErrors,
+  providerErrors,
   useGoOn,
 } from '#/components/auth-page.tsx'
 import { Field, SubmitButton, unwrap, useForm } from '#/components/form.tsx'
@@ -22,7 +22,7 @@ import { cloudSignUpSchema, signUpSchema, termsMessage } from '#/lib/schemas.ts'
 export const Route = createFileRoute('/_auth/sign-up')({
   validateSearch: z.object({
     invite: z.uuid().optional().catch(undefined),
-    // Set by Better Auth when Google sign-up fails.
+    // Set by Better Auth when Google or Microsoft fails.
     error: z.string().optional().catch(undefined),
   }),
   beforeLoad: async ({ context, search }) => {
@@ -54,7 +54,7 @@ function SignUp() {
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
   const terms = useRef<HTMLInputElement>(null)
-  // Goes away when someone tries Google again, or is signed in.
+  // Goes away when someone tries Google or Microsoft again, or is signed in.
   const [error, setError] = useState(search.error)
   const { password, goOn, stopped } = useGoOn(next, () => setError(undefined))
   const { form, errors, setErrors, formError, clearErrors, pending } = useForm(
@@ -173,24 +173,23 @@ function SignUp() {
             )}
           </div>
         )}
-        {config.google && (
-          <GoogleButton
-            callbackURL={next}
-            errorCallbackURL={
-              search.invite ? `/sign-up?invite=${search.invite}` : '/sign-up'
-            }
-            error={
-              error &&
-              (googleErrors.get(error.toLowerCase()) ??
-                'That did not work. Please try again.')
-            }
-            onAttempt={() => {
-              setError(undefined)
-              clearErrors()
-            }}
-            checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
-          />
-        )}
+        <ProviderButtons
+          config={config}
+          callbackURL={next}
+          errorCallbackURL={
+            search.invite ? `/sign-up?invite=${search.invite}` : '/sign-up'
+          }
+          error={
+            error &&
+            (providerErrors.get(error.toLowerCase()) ??
+              'That did not work. Please try again.')
+          }
+          onAttempt={() => {
+            setError(undefined)
+            clearErrors()
+          }}
+          checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
+        />
         <form {...form} id="sign-up" className="grid gap-5">
           <Field
             label="Your name"

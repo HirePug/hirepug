@@ -1,4 +1,5 @@
 import { getCurrentAuthEndpointContext } from '@better-auth/core/context'
+import type { MicrosoftEntraIDProfile } from '@better-auth/core/social-providers'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
@@ -89,6 +90,19 @@ async function currentUserId(): Promise<string> {
   return session!.user.id
 }
 
+/** Whether Microsoft vouches for the address. Any company's administrator can
+ * set `email`, and `email_verified` too. */
+function isMicrosoftVerified(profile: MicrosoftEntraIDProfile) {
+  const email = profile.email?.toLowerCase()
+  if (!email) return false
+  // Both are missing unless the app is set up to get them.
+  const verified: (string | undefined)[] = [
+    profile.verified_primary_email,
+    profile.verified_secondary_email,
+  ].flat()
+  return verified.some((address) => address?.toLowerCase() === email)
+}
+
 function createAuth() {
   const env = getEnv()
   // The console driver delivers nothing, so there is no inbox to verify.
@@ -143,6 +157,20 @@ function createAuth() {
       enabled: true,
       requireEmailVerification: verifyEmail,
       revokeSessionsOnPasswordReset: true,
+      // A stranger can have signed up with this address at Microsoft, also when
+      // its owner opened the link in the email since. If Microsoft confirms the
+      // address, the next sign-in there adds it again.
+      onPasswordReset: async ({ user }) => {
+        const { account } = schema
+        await getDb()
+          .delete(account)
+          .where(
+            and(
+              eq(account.userId, user.id),
+              eq(account.providerId, 'microsoft'),
+            ),
+          )
+      },
       sendResetPassword: ({ user, url }) =>
         sendEmail({
           to: user.email,
@@ -181,18 +209,36 @@ function createAuth() {
           }),
         }),
     },
-    socialProviders:
-      env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
-        ? {
-            google: {
-              clientId: env.GOOGLE_CLIENT_ID,
-              clientSecret: env.GOOGLE_CLIENT_SECRET,
-              // On HirePug Cloud only the sign-up page, which asks people to
-              // agree to the terms, creates accounts.
-              disableImplicitSignUp: env.BILLING_ENABLED,
-            },
-          }
-        : {},
+    // On HirePug Cloud only the sign-up page, which asks people to agree to the
+    // terms, creates accounts.
+    socialProviders: {
+      ...(env.GOOGLE_CLIENT_ID &&
+        env.GOOGLE_CLIENT_SECRET && {
+          google: {
+            clientId: env.GOOGLE_CLIENT_ID,
+            clientSecret: env.GOOGLE_CLIENT_SECRET,
+            disableImplicitSignUp: env.BILLING_ENABLED,
+          },
+        }),
+      ...(env.MICROSOFT_CLIENT_ID &&
+        env.MICROSOFT_CLIENT_SECRET && {
+          microsoft: {
+            clientId: env.MICROSOFT_CLIENT_ID,
+            clientSecret: env.MICROSOFT_CLIENT_SECRET,
+            disableImplicitSignUp: env.BILLING_ENABLED,
+            prompt: 'select_account',
+            // The default adds User.Read and offline_access.
+            disableDefaultScope: true,
+            scope: ['openid', 'profile', 'email'],
+            disableProfilePhoto: true,
+            requireEmailVerification: verifyEmail,
+            mapProfileToUser: (profile) => ({
+              image: undefined,
+              emailVerified: isMicrosoftVerified(profile),
+            }),
+          },
+        }),
+    },
     hooks: {
       // Both ways to create an account pass here first. Checked before
       // looking up the email, so the answer does not tell who has an account.
@@ -225,21 +271,21 @@ function createAuth() {
       },
       user: {
         create: {
-          // Covers email and Google sign-up.
+          // Covers every way to sign up.
           before: async (user) => {
             if (
               !(await canCreateOrganization()) &&
               !(await hasUsableInvitation(user.email))
             ) {
               throw new APIError('FORBIDDEN', {
-                // With a code, Google sign-in goes back to the page it started
+                // With a code, Google and Microsoft go back to the page they started
                 // from. Without one, the browser stays on this error as JSON.
                 code: 'INVITE_ONLY',
                 message: 'This instance is invite-only.',
               })
             }
             // Names appear in invitation emails. Cut rather than refuse, so a
-            // long name at Google does not block signing up.
+            // long name at Google or Microsoft does not block signing up.
             return {
               data: {
                 name: user.name.trim().slice(0, 80),

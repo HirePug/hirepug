@@ -22,18 +22,24 @@ test('the health endpoint reports the database and worker', async ({
   }).toPass()
 })
 
-test('Google sign-in is absent when it is not configured', async ({
+test('Google and Microsoft are absent when they are not configured', async ({
   page,
   request,
 }) => {
   for (const path of ['/sign-in', '/sign-up']) {
     await page.goto(path)
-    await expect(page.getByRole('button', { name: /Google/ })).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: /Google|Microsoft/ }),
+    ).toHaveCount(0)
+    await expect(page.getByText('or', { exact: true })).toHaveCount(0)
   }
-  const callback = await request.get('/api/auth/callback/google', {
-    maxRedirects: 0,
-  })
-  expect(callback.status()).toBe(404)
+  for (const provider of ['google', 'microsoft']) {
+    const callback = await request.get(`/api/auth/callback/${provider}`, {
+      maxRedirects: 0,
+    })
+    expect(callback.status()).toBe(404)
+  }
 })
 
 test('the running version is public, and linked from the dashboard', async ({

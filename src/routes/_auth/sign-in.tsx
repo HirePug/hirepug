@@ -4,9 +4,9 @@ import { z } from 'zod'
 import {
   AuthNote,
   ButtonError,
-  GoogleButton,
+  ProviderButtons,
   authLink,
-  googleErrors,
+  providerErrors,
   useGoOn,
 } from '#/components/auth-page.tsx'
 import {
@@ -24,7 +24,7 @@ import { localPathSchema, signInSchema } from '#/lib/schemas.ts'
 export const Route = createFileRoute('/_auth/sign-in')({
   validateSearch: z.object({
     redirect: localPathSchema.optional().catch(undefined),
-    // Set by Better Auth when Google sign-in or a link fails.
+    // Set by Better Auth when Google, Microsoft or a link fails.
     error: z.string().optional().catch(undefined),
   }),
   beforeLoad: async ({ context, search }) => {
@@ -44,7 +44,7 @@ export const Route = createFileRoute('/_auth/sign-in')({
 })
 
 const errorTexts = new Map([
-  ...googleErrors,
+  ...providerErrors,
   ['token_expired', 'This link has expired. Sign in to get a new one.'],
   ['invalid_token', 'This link is not valid. Sign in to get a new one.'],
 ])
@@ -53,9 +53,9 @@ function SignIn() {
   const config = Route.useLoaderData()
   const search = Route.useSearch()
   const next = search.redirect ?? '/dashboard'
-  // Goes away when someone tries Google again, or is signed in.
+  // Goes away when someone tries Google or Microsoft again, or is signed in.
   const [error, setError] = useState(search.error)
-  // On HirePug Cloud, Google here only signs in to accounts that exist.
+  // On HirePug Cloud, they only sign in here to accounts that exist.
   const noAccount = error === 'signup_disabled'
   const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
   const { password, goOn, stopped } = useGoOn(next, () => setError(undefined))
@@ -70,20 +70,19 @@ function SignIn() {
   return (
     <>
       <AuthPage title="Sign in">
-        {config.google && (
-          <GoogleButton
-            callbackURL={next}
-            errorCallbackURL={
-              search.redirect
-                ? `/sign-in?redirect=${encodeURIComponent(search.redirect)}`
-                : '/sign-in'
-            }
-            onAttempt={() => {
-              setError(undefined)
-              clearErrors()
-            }}
-          />
-        )}
+        <ProviderButtons
+          config={config}
+          callbackURL={next}
+          errorCallbackURL={
+            search.redirect
+              ? `/sign-in?redirect=${encodeURIComponent(search.redirect)}`
+              : '/sign-in'
+          }
+          onAttempt={() => {
+            setError(undefined)
+            clearErrors()
+          }}
+        />
         <form {...form} className="grid gap-5">
           <Field
             label="Email"
@@ -107,7 +106,7 @@ function SignIn() {
             {/* On its own, so a wrong password does not take the link away. */}
             {noAccount && (
               <FormError>
-                There is no account for this Google address yet.{' '}
+                There is no account for this email address yet.{' '}
                 <Link to="/sign-up" search={{ invite }} className={authLink}>
                   Create an account
                 </Link>

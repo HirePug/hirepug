@@ -117,6 +117,7 @@ export const signOutOtherSessions = createServerFn({ method: 'POST' })
 
 export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),
+  microsoft: Boolean(getEnv().MICROSOFT_CLIENT_ID),
   canCreateOrganization: await canCreateOrganization(),
   careersBase: careersUrl(),
   // HirePug Cloud's terms do not cover self-hosted instances.

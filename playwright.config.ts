@@ -24,6 +24,8 @@ function server(
     SIGNUP_MODE: 'open',
     GOOGLE_CLIENT_ID: '',
     GOOGLE_CLIENT_SECRET: '',
+    MICROSOFT_CLIENT_ID: '',
+    MICROSOFT_CLIENT_SECRET: '',
     INBOUND_DOMAIN: '',
     RESEND_API_KEY: '',
     CAPTCHA_DRIVER: 'none',
@@ -84,6 +86,9 @@ export default defineConfig({
       HTTP_PROXY: 'http://127.0.0.1:9',
       HTTPS_PROXY: 'http://127.0.0.1:9',
       RESEND_WEBHOOK_SECRET: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
+      // Without Google, to see its button alone.
+      MICROSOFT_CLIENT_ID: 'id',
+      MICROSOFT_CLIENT_SECRET: 'secret',
     }),
     // HirePug Cloud's plans, with the fake payment driver.
     server('billing', 3105, {
@@ -93,6 +98,8 @@ export default defineConfig({
       EMAIL_DAILY_CAP_TRIAL: '2',
       GOOGLE_CLIENT_ID: 'id',
       GOOGLE_CLIENT_SECRET: 'secret',
+      MICROSOFT_CLIENT_ID: 'id',
+      MICROSOFT_CLIENT_SECRET: 'secret',
       ...Object.fromEntries(
         ['STARTER', 'GROWTH', 'SCALE', 'UNLIMITED'].flatMap((plan) =>
           ['MONTHLY', 'ANNUAL'].map((interval) => [
@@ -114,6 +121,8 @@ export default defineConfig({
       SMTP_PASSWORD: 'password',
       GOOGLE_CLIENT_ID: 'id',
       GOOGLE_CLIENT_SECRET: 'secret',
+      MICROSOFT_CLIENT_ID: 'id',
+      MICROSOFT_CLIENT_SECRET: 'secret',
     }),
   ],
 })

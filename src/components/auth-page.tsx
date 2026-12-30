@@ -28,6 +28,9 @@ export function AuthNote({ children }: { children: ReactNode }) {
 export const authLink =
   'font-semibold text-link underline-offset-2 hover:text-primary hover:underline'
 
+const linkSent =
+  'We sent a link to your email address. Open it to finish signing in.'
+
 /** Why a button failed. Stands below it, so that the button stays in place, and
  * scrolls into view when it is not. */
 export function ButtonError({ children }: { children?: string }) {
@@ -39,7 +42,15 @@ export function ButtonError({ children }: { children?: string }) {
       line.current?.scrollIntoView({ block: 'nearest' })
     }
   }, [children])
-  return <FormError ref={line}>{children}</FormError>
+  return (
+    <FormError
+      ref={line}
+      // Nothing went wrong, so not in red.
+      className={children === linkSent ? 'text-foreground' : undefined}
+    >
+      {children}
+    </FormError>
+  )
 }
 
 export function SubmitWithError({
@@ -54,41 +65,56 @@ export function SubmitWithError({
   )
 }
 
-/** What to say about an error that Google sign-in came back with, by its code. */
-export const googleErrors = new Map([
+/** What to say about an error that Google or Microsoft came back with, by its
+ * code. */
+export const providerErrors = new Map([
   [
     'account_not_linked',
-    'An account with this email already exists. Sign in with your password.',
+    'An account with this email already exists. Sign in with your password, or reset it.',
   ],
   [
     'invite_only',
-    'This instance is invite-only, and that Google address was not invited.',
+    'This instance is invite-only, and that email address was not invited.',
+  ],
+  ['email_not_verified', linkSent],
+  [
+    'email_not_found',
+    'That account has no email address. Use your email and a password instead.',
   ],
 ])
 
-/** False again when Back restores the page as it was left. */
-function useUntilBack() {
-  const state = useState(false)
+/** `initial` again when Back restores the page as it was left. */
+function useUntilBack<T>(initial: T) {
+  const state = useState(initial)
   const set = state[1]
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) set(false)
+      if (event.persisted) set(initial)
     }
     window.addEventListener('pageshow', onPageShow)
     return () => window.removeEventListener('pageshow', onPageShow)
-  }, [set])
+  }, [set, initial])
   return state
 }
 
-export function GoogleButton({
+const providers = [
+  { id: 'google', name: 'Google' },
+  { id: 'microsoft', name: 'Microsoft' },
+] as const
+type Provider = (typeof providers)[number]
+
+/** Google and Microsoft, when they are set up, and the line below them. */
+export function ProviderButtons({
+  config,
   callbackURL,
   errorCallbackURL,
   onAttempt,
   checkAgreed,
   error,
 }: {
+  config: Record<Provider['id'], boolean>
   callbackURL: string
-  /** This page, with what it needs to go on after Google failed. */
+  /** This page, with what it needs to go on after a failure. */
   errorCallbackURL: string
   /** Clears what the page says about earlier attempts. */
   onAttempt: () => void
@@ -98,18 +124,22 @@ export function GoogleButton({
   error?: string
 }) {
   const [message, setMessage] = useState<string>()
-  const [pending, setPending] = useUntilBack()
+  const [opening, setOpening] = useUntilBack<Provider['id'] | undefined>(
+    undefined,
+  )
+  const shown = providers.filter(({ id }) => config[id])
+  if (shown.length === 0) return null
 
-  async function openGoogle() {
+  async function open({ id, name }: Provider) {
     setMessage(undefined)
     onAttempt()
     if (checkAgreed && !checkAgreed()) return
-    setPending(true)
+    setOpening(id)
     try {
-      // Stays pending when this works: the browser is on its way to Google.
+      // Stays pending when this works: the browser is on its way there.
       await unwrap(
         authClient.signIn.social({
-          provider: 'google',
+          provider: id,
           callbackURL,
           errorCallbackURL,
           ...(checkAgreed && {
@@ -119,22 +149,29 @@ export function GoogleButton({
         }),
       )
     } catch {
-      setMessage('Could not open Google. Please try again.')
-      setPending(false)
+      setMessage(`Could not open ${name}. Please try again.`)
+      setOpening(undefined)
     }
   }
 
   return (
     <>
-      <SubmitWithError
-        type="button"
-        variant="outline"
-        pending={pending}
-        error={message ?? error}
-        onClick={openGoogle}
-      >
-        {pending ? 'Opening Google…' : 'Continue with Google'}
-      </SubmitWithError>
+      <div className="grid gap-2">
+        {shown.map((provider) => (
+          <SubmitButton
+            key={provider.id}
+            type="button"
+            variant="outline"
+            pending={opening !== undefined}
+            onClick={() => open(provider)}
+          >
+            {opening === provider.id
+              ? `Opening ${provider.name}…`
+              : `Continue with ${provider.name}`}
+          </SubmitButton>
+        ))}
+        <ButtonError>{message ?? error}</ButtonError>
+      </div>
       <div className="flex items-center gap-3 text-[15px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
         or
       </div>
@@ -153,7 +190,7 @@ export function goTo(path: string) {
  * `onStop` clears what the page says about earlier attempts. Not every browser
  * tells: there, the form keeps waiting. */
 export function useGoOn(next: string, onStop: () => void) {
-  const [stopped, setStopped] = useUntilBack()
+  const [stopped, setStopped] = useUntilBack(false)
   const password = useRef<HTMLInputElement>(null)
   const line = useRef<HTMLParagraphElement>(null)
   useEffect(() => {

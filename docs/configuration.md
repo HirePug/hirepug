@@ -16,6 +16,7 @@ HirePug is configured with environment variables. The app checks them when it st
 | `CAPTCHA_DRIVER`                                                                    | `none`                  | `none`, or `altcha`: an extra check against spam on the forms for candidates. See [spam](#spam).                                                                  |
 | `ALTCHA_HMAC_KEY`                                                                   | not set                 | Required with `altcha`. Secret for signing its challenges, at least 32 characters. Generate one with `openssl rand -base64 32`.                                   |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                          | not set                 | Turns on Google sign-in. Set both or neither.                                                                                                                     |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`                                    | not set                 | Turns on Microsoft sign-in. Set both or neither.                                                                                                                  |
 | `STORAGE_DRIVER`                                                                    | `local`                 | Where uploaded files are kept. `local`: on disk. `s3`: any S3-compatible storage.                                                                                 |
 | `STORAGE_LOCAL_PATH`                                                                | `/data/uploads`         | Folder for the `local` driver.                                                                                                                                    |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | not set                 | Required with `s3`. See below.                                                                                                                                    |
@@ -160,7 +161,18 @@ To find those plans, search the log for `of a deleted organization`. Act only on
 
 Create an OAuth client of type "Web application" in the Google Cloud console, and add `{APP_URL}/api/auth/callback/google` as an authorized redirect URI.
 
-Google links to an existing HirePug account only if that account's email address was verified. Otherwise the person signs in with their password.
+Google links to an existing HirePug account only if that account's email address was verified. Otherwise the person signs in the way they did before.
+
+## Microsoft sign-in
+
+Register an application in the [Microsoft Entra admin center](https://entra.microsoft.com), for accounts in any organization and personal Microsoft accounts. Add `{APP_URL}/api/auth/callback/microsoft` as a redirect URI of type "Web".
+
+- `MICROSOFT_CLIENT_ID` is the application (client) ID.
+- `MICROSOFT_CLIENT_SECRET` is the _value_ of a client secret, not its ID. Replace the secret before it expires, or nobody can sign in with Microsoft.
+
+Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did.
+
+Microsoft is added to an existing HirePug account only if Microsoft confirmed the address and that account's email address was verified. Resetting the password removes Microsoft from the account. If Microsoft confirms the address, the next sign-in adds it again. Otherwise the person signs in with the new password.
 
 ## Deleting candidates
 
