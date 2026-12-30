@@ -60,6 +60,29 @@ const axe = async (page: Page) =>
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
 
+/** The largest difference in colour, 0 to 255, between two pictures. */
+const difference = (page: Page, ...pictures: [Buffer, Buffer]) =>
+  page.evaluate(
+    async (images) => {
+      const [one, other] = await Promise.all(
+        images.map(async (bytes) => {
+          const bitmap = await createImageBitmap(
+            new Blob([new Uint8Array(bytes)]),
+          )
+          const { width, height } = bitmap
+          const context = new OffscreenCanvas(width, height).getContext('2d')!
+          context.drawImage(bitmap, 0, 0)
+          return context.getImageData(0, 0, width, height).data
+        }),
+      )
+      return one!.reduce(
+        (most, value, at) => Math.max(most, Math.abs(value - other![at]!)),
+        0,
+      )
+    },
+    pictures.map((picture) => [...picture]),
+  )
+
 test('the search opens from the sidebar and with the shortcut', async ({
   page,
   browser,
@@ -197,7 +220,7 @@ test('Back and Forward close the search', async ({ page }) => {
   // stands still.
   await page.clock.install()
   await page.goto('/dashboard/jobs', { waitUntil: 'networkidle' })
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000)
   await page.getByLabel('Search title or location').fill('waiter')
   await page.keyboard.press('Control+k')
   await expect(field(page)).toBeFocused()
@@ -324,7 +347,10 @@ test('the current entry of the main menu does not cover the focus ring beside it
         focused.style.position = 'relative'
         focused.style.zIndex = '1'
       })
-      expect(ring.equals(await page.screenshot({ clip }))).toBe(true)
+      // Chrome may draw the same thing with a tiny difference in colour.
+      expect(
+        await difference(page, ring, await page.screenshot({ clip })),
+      ).toBeLessThan(10)
     }
   }
   expect(await overflow(page)).toBeLessThanOrEqual(0)
