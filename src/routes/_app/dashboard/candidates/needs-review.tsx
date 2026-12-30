@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
@@ -38,6 +38,7 @@ import {
 } from '#/lib/functions/emails.ts'
 import type { EmailToReview } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { isRefusal } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/candidates/needs-review')(
   {
@@ -188,6 +189,11 @@ function NeedsReview() {
           email={emails.find(({ id }) => id === attaching.id) ?? attaching}
           run={run}
           onClose={() => setAttaching(undefined)}
+          onDealtWith={() =>
+            setAttaching((open) =>
+              open?.id === attaching.id ? undefined : open,
+            )
+          }
           onClosed={() => {
             if (pressed.current?.isConnected)
               pressed.current.focus({ preventScroll: true })
@@ -210,38 +216,58 @@ function AttachDialog({
   email: { id, subject, candidate, applications },
   run,
   onClose,
+  onDealtWith,
   onClosed,
 }: {
   email: EmailToReview
   run: ReturnType<typeof useAction>
   onClose: () => void
+  /** Closes the dialog of this email, also one that was opened since. */
+  onDealtWith: () => void
   /** Gives the focus back. */
   onClosed: () => void
 }) {
   const timeZone = useTimeZone()
+  const queryClient = useQueryClient()
   const element = useRef<HTMLFormElement>(null)
+  // Not one that is left after the others have gone: nobody chose that.
+  const [only] = useState(applications.length === 1 && applications[0]?.id)
   const { form, errors, formError, clearErrors, pending } = useForm(
     attachSchema,
-    async ({ applicationId }) => {
+    async ({ applicationId }, _, isOpen) => {
       const change = attachEmail({ data: { emailId: id, applicationId } })
-      // Someone can have closed the dialog by now, and opened that of another
-      // email, or left the page.
-      const isOpen = () => element.current?.isConnected
+      let dealtWith = true
       try {
         await change
       } catch (error) {
-        if (isOpen() && !finalErrors.includes(errorMessage(error))) throw error
+        const message = errorMessage(error)
+        dealtWith = finalErrors.includes(message)
+        // The application has gone, so show those that are left.
+        if (isRefusal(message) && isOpen())
+          await queryClient.invalidateQueries({ queryKey: jobsKey })
+        // Someone can have closed this dialog by now, or left the page.
+        if (!dealtWith && isOpen()) throw error
       }
-      if (isOpen()) onClose()
+      if (dealtWith) onDealtWith()
       const job = applications.find((row) => row.id === applicationId)
       await run(() => change, `Attached to ${job?.jobTitle}`)
+      // Someone can have opened it again while the list loaded.
+      if (dealtWith) onDealtWith()
     },
   )
+  /** The bar at the bottom can cover a part of the application. */
+  const showFocused = () =>
+    element.current
+      ?.querySelector('label:focus-within')
+      ?.scrollIntoView({ block: 'nearest' })
+  useEffect(() => {
+    if (errors.applicationId) showFocused()
+  }, [errors])
   const hasNone = applications.length === 0
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="max-h-[90svh] grid-cols-1 overflow-y-auto"
+        className="max-h-[90svh] grid-cols-1 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           onClosed()
@@ -263,19 +289,26 @@ function AttachDialog({
             <fieldset
               className="min-w-0 border-t border-border"
               aria-describedby={errors.applicationId && 'application-message'}
-              onChange={clearErrors}
+              onChange={() => {
+                clearErrors()
+                showFocused()
+              }}
+              // The browser shows only the radio button, not its text.
+              onKeyUp={({ key }) => {
+                if (key === 'Tab') showFocused()
+              }}
             >
               <legend className="sr-only">Application</legend>
               {applications.map((application) => (
                 <label
                   key={application.id}
-                  className="flex cursor-pointer items-start gap-3.5 border-b border-border py-3"
+                  className="flex cursor-pointer scroll-mb-44 items-start gap-3.5 border-b border-border py-3"
                 >
                   <input
                     type="radio"
                     name="applicationId"
                     value={application.id}
-                    defaultChecked={applications.length === 1}
+                    defaultChecked={application.id === only}
                     className="mt-px size-[22px] flex-none accent-primary"
                   />
                   <span className="grid min-w-0 gap-1 wrap-anywhere">
@@ -298,23 +331,29 @@ function AttachDialog({
               ))}
             </fieldset>
           )}
-          <FormError>
-            {errors.applicationId ? (
-              <span id="application-message">{errors.applicationId}</span>
-            ) : (
-              formError
-            )}
-          </FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                {hasNone ? 'Close' : 'Cancel'}
-              </Button>
-            </DialogClose>
+          {/* As wide as the dialog, with its padding below. What scrolls behind it
+              fades out. */}
+          <div className="sticky bottom-0 -mx-7 grid gap-4 bg-background px-7 pb-7 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2.5 before:bg-linear-to-t before:from-background">
             {!hasNone && (
-              <SubmitButton pending={pending}>Attach email</SubmitButton>
+              <FormError>
+                {errors.applicationId ? (
+                  <span id="application-message">{errors.applicationId}</span>
+                ) : (
+                  formError
+                )}
+              </FormError>
             )}
-          </DialogFooter>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  {hasNone ? 'Close' : 'Cancel'}
+                </Button>
+              </DialogClose>
+              {!hasNone && (
+                <SubmitButton pending={pending}>Attach email</SubmitButton>
+              )}
+            </DialogFooter>
+          </div>
         </form>
       </DialogContent>
     </Dialog>

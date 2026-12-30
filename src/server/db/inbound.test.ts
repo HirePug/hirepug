@@ -949,6 +949,16 @@ describe('attachments', () => {
     }
   })
 
+  it('have no company in the name of the stored file', async () => {
+    fetchEmail.mockResolvedValueOnce(answer(attachment('cv.pdf')))
+    await receiveEmail('resend-1')
+    const [saved] = await getDb().select().from(file)
+    expect(saved!.storageKey).toMatch(/^attachments\/[0-9a-f-]{36}\.pdf$/)
+    const found = await applications.findFileForUser(ada, saved!.id)
+    const content = await getStorageDriver().get(found!.storageKey)
+    expect(Buffer.from(content!)).toEqual(pdf)
+  })
+
   it('are saved up to 20, and listed up to 100', async () => {
     fetchEmail.mockResolvedValueOnce(
       answer(
