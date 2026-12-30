@@ -227,7 +227,7 @@ function createAuth() {
             clientSecret: env.MICROSOFT_CLIENT_SECRET,
             disableImplicitSignUp: env.BILLING_ENABLED,
             prompt: 'select_account',
-            // The default also asks for the profile and for lasting access.
+            // The default adds User.Read and offline_access.
             disableDefaultScope: true,
             scope: ['openid', 'profile', 'email'],
             disableProfilePhoto: true,
