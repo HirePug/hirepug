@@ -547,7 +547,7 @@ function ReviewForm({
     takeSecondClick()
     clearErrors()
     setNotDeleted('')
-    if (own || inDoubt.current) {
+    if (saved || inDoubt.current) {
       setDeleting(true)
       try {
         await sending.current
