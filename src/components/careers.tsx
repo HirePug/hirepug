@@ -272,13 +272,14 @@ export function JobList({
 
 /** Before the router runs, a press on "Apply for this job" makes an entry in the
  * history without the router's number, which then counts as 0. This gives it the
- * number after that of the page. */
+ * number after that of the page, or that of the page if it was at #apply already:
+ * a press then makes no new entry, but Firefox still drops the number. */
 const numberEarlyPress = `{
-  const index = history.state?.__TSR_index ?? 0
+  const index = (history.state?.__TSR_index ?? 0) + (location.hash !== '#apply')
   onpopstate = () => {
     if (history.state) return
     const key = 'early' + Date.now()
-    history.replaceState({ __TSR_index: index + 1, __TSR_key: key, key }, '')
+    history.replaceState({ __TSR_index: index, __TSR_key: key, key }, '')
   }
 }`
 
