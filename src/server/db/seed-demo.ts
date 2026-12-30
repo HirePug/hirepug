@@ -1,5 +1,5 @@
 import { hashPassword } from 'better-auth/crypto'
-import { eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { newJob } from '#/components/job-form.tsx'
 import { noAddress } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
@@ -34,6 +34,7 @@ import {
   jobViewDaily,
   member,
   note,
+  notification,
   organization,
   review,
   user,
@@ -334,6 +335,13 @@ const description = ({ title, department, location }: Job) =>
   <h2>What we offer</h2>
   <p>Flexible hours, 30 days of holiday, a learning budget and a team that likes working together.</p>`)
 
+const OWNER = 'Demo Owner'
+/** After the name of the owner. */
+const MENTIONS = [
+  'what do you think? I would like to call them this week.',
+  'can you check the salary range with me?',
+  'they know someone from your last team.',
+]
 const NOTES = [
   'Strong portfolio. Worth a call.',
   'Good first call. Clear about what they want next.',
@@ -473,11 +481,7 @@ export async function seedDemo(login: { email: string; password: string }) {
   const now = Date.now()
   const daysAgo = (days: number) => new Date(now - days * DAY)
 
-  const owner = await findOrCreateUser(
-    'Demo Owner',
-    login.email,
-    login.password,
-  )
+  const owner = await findOrCreateUser(OWNER, login.email, login.password)
   const [org] = await db
     .insert(organization)
     .values({
@@ -960,5 +964,72 @@ export async function seedDemo(login: { email: string; password: string }) {
           .map((tagId) => ({ organizationId: orgId, candidateId: id, tagId })),
       ),
     )
+
+  // What the owner is told: of the last people who applied, and of notes about
+  // some of them. Only the latest are unread.
+  const latest = await db
+    .select({ applicationId: application.id, at: application.appliedAt })
+    .from(application)
+    .where(
+      and(
+        eq(application.organizationId, orgId),
+        eq(application.origin, 'applied'),
+      ),
+    )
+    .orderBy(desc(application.appliedAt))
+    .limit(6)
+  const mentions = []
+  for (const [index, { applicationId, at }] of latest.slice(0, 3).entries()) {
+    const values = {
+      organizationId: orgId,
+      applicationId,
+      createdAt: new Date((at.getTime() + now) / 2),
+    }
+    const authorId = team[index + 1]!
+    const body = `@${OWNER} ${MENTIONS[index]}`
+    const [added] = await db
+      .insert(note)
+      .values({ ...values, authorId, body, emailedIds: [owner.id] })
+      .returning({ id: note.id })
+    await db
+      .insert(activity)
+      .values({ ...values, actorId: authorId, type: 'note_added' })
+    mentions.push({ applicationId, at: values.createdAt, noteId: added!.id })
+  }
+  const received = await db
+    .select({
+      applicationId: application.id,
+      at: emailMessage.createdAt,
+      emailMessageId: emailMessage.id,
+      readAt: emailMessage.readAt,
+    })
+    .from(emailMessage)
+    .innerJoin(application, eq(application.id, emailMessage.applicationId))
+    .where(
+      and(
+        eq(emailMessage.organizationId, orgId),
+        eq(emailMessage.direction, 'in'),
+      ),
+    )
+  await db.insert(notification).values(
+    [
+      ...latest.map((row, index) => ({
+        ...row,
+        type: 'application' as const,
+        readAt: index < 2 ? null : row.at,
+      })),
+      ...mentions.map((row, index) => ({
+        ...row,
+        type: 'mention' as const,
+        readAt: index < 1 ? null : row.at,
+      })),
+      ...received.map((row) => ({ ...row, type: 'answer' as const })),
+    ].map(({ at, ...row }) => ({
+      ...row,
+      organizationId: orgId,
+      userId: owner.id,
+      createdAt: at,
+    })),
+  )
   return { orgId, created: owner.created }
 }

@@ -21,6 +21,7 @@ import {
   seesApplication,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { addNotifications } from '#/server/db/notifications.ts'
 import {
   activity,
   application,
@@ -79,7 +80,7 @@ export function addNote(
 
 type Note = typeof note.$inferSelect
 
-/** Emails teammates who can see a note, that it mentions by name or in a group.
+/** Tells teammates who can see a note, that it mentions by name or in a group.
  * Not those who could read the same mention before, or got an email about it.
  * When the note became private, stops the emails that still wait for people who
  * can no longer read it. */
@@ -157,6 +158,12 @@ async function emailMentions(
     subject: `${author} mentioned you in a note about ${about!.candidate}`,
     body,
     sentBy: viewer.userId,
+    noteId: saved.id,
+  })
+  await addNotifications(tx, people, {
+    organizationId: viewer.orgId,
+    applicationId,
+    type: 'mention',
     noteId: saved.id,
   })
 }
