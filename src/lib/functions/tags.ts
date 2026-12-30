@@ -3,10 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { PAGE_SIZE } from '#/lib/application.ts'
-import {
-  applicationQuery,
-  candidateQuery,
-} from '#/lib/functions/applications.ts'
+import { candidateQuery } from '#/lib/functions/applications.ts'
 import type {
   ApplicationDetails,
   getPipeline,
@@ -118,7 +115,7 @@ export function showTags(
     (person) => person && { ...person, tags: change(person.tags) },
   )
   queryClient.setQueriesData<ApplicationDetails>(
-    { queryKey: applicationQuery('').queryKey.slice(0, -1) },
+    { queryKey: [...jobsKey, 'application'] },
     (found) =>
       found?.candidate.id === candidateId
         ? { ...found, tags: change(found.tags) }
