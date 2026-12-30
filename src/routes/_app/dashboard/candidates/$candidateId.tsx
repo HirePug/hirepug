@@ -9,7 +9,8 @@ import {
   EditCandidateDialog,
 } from '#/components/candidate-form.tsx'
 import type { DetailsSave } from '#/components/candidate-form.tsx'
-import { Conversation } from '#/components/conversation.tsx'
+import { Conversation, useOlderEmails } from '#/components/conversation.tsx'
+import type { LoadOlder } from '#/components/conversation.tsx'
 import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
@@ -58,7 +59,9 @@ export const Route = createFileRoute('/_app/dashboard/candidates/$candidateId')(
 function Candidate() {
   const timeZone = useTimeZone()
   const { candidateId } = Route.useParams()
-  const { data: candidate } = useSuspenseQuery(candidateQuery(candidateId))
+  const query = candidateQuery(candidateId)
+  const { data: candidate } = useSuspenseQuery(query)
+  const loadOlder = useOlderEmails(query.queryKey, candidateId)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   // The route sets its title only when it loads, not when the name changes.
   useEffect(() => {
@@ -196,7 +199,7 @@ function Candidate() {
             </TableBody>
           </Table>
         </Section>
-        {canWork && <Emails candidate={candidate} />}
+        {canWork && <Emails candidate={candidate} loadOlder={loadOlder} />}
         {viewer?.organization?.canManage && (
           <PersonalData id={candidateId} name={candidate.fullName} />
         )}
@@ -216,16 +219,22 @@ function Candidate() {
 
 /** The emails about each application, to read. They are answered there. */
 function Emails({
-  candidate: { email, emails, applications },
+  candidate: { email, emails, mailboxes, applications },
+  loadOlder,
 }: {
   candidate: Awaited<ReturnType<typeof getCandidate>>
+  loadOlder: LoadOlder
 }) {
-  const conversations = applications
-    .map((application) => ({
-      ...application,
-      emails: emails.filter((row) => row.applicationId === application.id),
-    }))
-    .filter((application) => application.emails.length > 0)
+  const conversations = applications.flatMap((application) => {
+    const mailbox = mailboxes[application.id]
+    return mailbox
+      ? {
+          ...application,
+          mailbox,
+          emails: emails.filter((row) => row.applicationId === application.id),
+        }
+      : []
+  })
   return (
     <Section
       title="Emails"
@@ -240,8 +249,8 @@ function Emails({
               <summary className="min-h-11 cursor-pointer py-3 wrap-anywhere marker:text-link">
                 <span className="font-semibold">{application.jobTitle}</span>{' '}
                 <span className="text-muted-foreground">
-                  {application.emails.length}{' '}
-                  {application.emails.length === 1 ? 'email' : 'emails'}
+                  {application.mailbox.total}{' '}
+                  {application.mailbox.total === 1 ? 'email' : 'emails'}
                 </span>{' '}
                 {application.hasNewEmail && (
                   <Badge className="align-middle">New email</Badge>
@@ -250,6 +259,8 @@ function Emails({
               <div className="grid grid-cols-1 gap-4 pt-1 pb-5">
                 <Conversation
                   emails={application.emails}
+                  mailbox={application.mailbox}
+                  loadOlder={loadOlder}
                   candidateEmail={email}
                 />
                 <Button

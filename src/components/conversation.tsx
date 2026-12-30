@@ -1,14 +1,28 @@
+import { useQueryClient } from '@tanstack/react-query'
+import type { QueryKey } from '@tanstack/react-query'
+import { useHydrated } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { personName } from '#/components/feedback.tsx'
+import { FormError } from '#/components/form.tsx'
 import { DownloadIcon, WarningIcon } from '#/components/icons.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { MAX_RECEIVED } from '#/lib/application.ts'
 import { isUnsent } from '#/lib/email-templates.ts'
-import type { ApplicationDetails } from '#/lib/functions/applications.ts'
+import {
+  addOlderEmails,
+  forgetOlderEmails,
+  getOlderEmails,
+  oldestEmail,
+} from '#/lib/functions/applications.ts'
+import type {
+  ApplicationDetails,
+  ApplicationEmail,
+} from '#/lib/functions/applications.ts'
 import { splitQuote } from '#/lib/quoted-text.ts'
 
 type Sent =
@@ -19,8 +33,8 @@ type Sent =
   | 'draft'
   | 'unsentReason'
 /** One under "Needs review" was not sent by anyone on the team. */
-type Email = Omit<ApplicationDetails['emails'][number], Sent> &
-  Partial<Pick<ApplicationDetails['emails'][number], Sent>>
+type Email = Omit<ApplicationEmail, Sent> &
+  Partial<Pick<ApplicationEmail, Sent>>
 
 /** How many emails are shown at first. */
 const SHOWN = 5
@@ -90,15 +104,142 @@ export function keepInPlace(element: HTMLElement, change: () => void) {
   requestAnimationFrame(restore)
 }
 
+/** Adds items to a list without moving what is on the screen, and gives the
+ * first of them the focus, unless someone has gone on to another control. */
+function showMore(
+  list: HTMLElement | null,
+  button: HTMLElement,
+  change: () => void,
+) {
+  // They went to another page or tab. It starts again when they come back.
+  if (!list) return
+  const items = () => [...list.querySelectorAll<HTMLElement>(':scope > li')]
+  const { activeElement } = document
+  const wasHere = activeElement === button || activeElement === document.body
+  const before = items()
+  const visible =
+    before.find((item) => item.getBoundingClientRect().bottom > 0) ??
+    before.at(-1)
+  keepInPlace(visible ?? list, change)
+  // The button can be gone, and the focus with it.
+  if (wasHere)
+    items()
+      .find((item) => !before.includes(item))
+      ?.focus({ preventScroll: true })
+}
+
+/** Gets the emails before the oldest one. Then calls `show` with what adds them
+ * to the page. */
+export type LoadOlder = (
+  oldest: ApplicationEmail,
+  show: (add: () => void) => void,
+) => Promise<void>
+
+/** For the component that reads the data of a page with emails. */
+export function useOlderEmails(queryKey: QueryKey, pageId: string): LoadOlder {
+  const queryClient = useQueryClient()
+  const [, render] = useState({})
+  useEffect(
+    () => () => forgetOlderEmails(queryClient, queryKey),
+    [queryClient, pageId],
+  )
+  return async (oldest, show) => {
+    const { id: oldestId, applicationId } = oldest
+    try {
+      const older = await getOlderEmails({ data: { applicationId, oldestId } })
+      show(() => {
+        addOlderEmails(queryClient, queryKey, oldest, older)
+        // Now, for `keepInPlace`: the query tells the page a moment later.
+        render({})
+      })
+    } catch (error) {
+      // They may not read them any more. The page then says so.
+      void queryClient.invalidateQueries({ queryKey })
+      throw error
+    }
+  }
+}
+
+/** How many emails of an application are not loaded, and how many of them are
+ * unread. */
+export const notLoaded = (
+  { total, unread }: ApplicationDetails['mailbox'],
+  emails: ApplicationEmail[],
+) => ({
+  count: total - emails.length,
+  unread: unread - emails.filter((email) => email.isUnread).length,
+})
+
+export function OlderEmailsButton({
+  list,
+  unread,
+  onPress,
+}: {
+  /** The list that gets them. */
+  list: RefObject<HTMLElement | null>
+  /** How many new ones are not loaded. */
+  unread: number
+  /** Calls `show` with what adds them. */
+  onPress: (show: (add: () => void) => void) => Promise<void>
+}) {
+  const hydrated = useHydrated()
+  const [state, setState] = useState<'loading' | 'slow' | 'failed'>()
+  const loading = state === 'loading' || state === 'slow'
+  async function press(button: HTMLElement) {
+    if (loading) return
+    setState('loading')
+    const timer = setTimeout(() => setState('slow'), 300)
+    try {
+      await onPress((add) =>
+        showMore(list.current, button, () => {
+          // At the same time, because on a phone it can have a line of its own.
+          setState(undefined)
+          add()
+        }),
+      )
+      setState(undefined)
+    } catch {
+      setState('failed')
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={!hydrated}
+        // Not disabled, which would lose the focus.
+        aria-disabled={loading}
+        className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
+        onClick={(event) => press(event.currentTarget)}
+      >
+        Show older emails{unread > 0 && ` (${unread} new)`}
+      </Button>
+      <span aria-live="polite" className="text-muted-foreground empty:hidden">
+        {state === 'slow' && 'Loading…'}
+      </span>
+      <FormError>
+        {state === 'failed' && 'Could not load older emails. Try again.'}
+      </FormError>
+    </div>
+  )
+}
+
 /** The emails to and from a candidate about one application, the latest at the
  * bottom. */
 export function Conversation({
   emails,
+  mailbox,
+  loadOlder,
   candidateEmail,
   scheduledButtons,
 }: {
   /** The newest first, and before them those that are scheduled. */
-  emails: Email[]
+  emails: ApplicationEmail[]
+  mailbox: ApplicationDetails['mailbox']
+  loadOlder: LoadOlder
   candidateEmail: string
   /** What can be done with an email that is scheduled. */
   scheduledButtons?: (emailId: string) => ReactNode
@@ -125,25 +266,41 @@ export function Conversation({
   const hidden = all ? 0 : firstNew < 0 ? latest : Math.min(latest, firstNew)
   const list = useRef<HTMLOListElement>(null)
 
-  function showEarlier() {
-    const top = list.current?.firstElementChild
-    if (top instanceof HTMLElement) keepInPlace(top, () => setAll(true))
-    // The button has gone, and the focus with it.
-    const earliest = list.current?.firstElementChild
-    if (earliest instanceof HTMLElement) earliest.focus({ preventScroll: true })
+  const older = notLoaded(mailbox, emails)
+
+  const showAll = () => setAll(true)
+
+  async function showOlder(show: (add: () => void) => void) {
+    const [email] = emails
+    const oldest = email && oldestEmail(emails, email.applicationId)
+    if (hidden > 0 || !oldest) return show(showAll)
+    await loadOlder(oldest, (add) =>
+      show(() => {
+        add()
+        showAll()
+      }),
+    )
   }
 
   return (
     <div className="grid grid-cols-1 gap-3">
-      {hidden > 0 && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="justify-self-center"
-          onClick={showEarlier}
-        >
-          Show {hidden} earlier {hidden === 1 ? 'email' : 'emails'}
-        </Button>
+      {mailbox.limitReachedAt && (
+        <p className="flex gap-2 rounded-2xl bg-cream px-4 py-3 leading-normal">
+          <WarningIcon className="mt-0.5 size-[18px]" />
+          <span className="min-w-0">
+            This application reached the limit of {MAX_RECEIVED} received emails
+            in 24 hours on <LocalTime at={mailbox.limitReachedAt} after="." />{' '}
+            HirePug does not store emails above the limit, so an answer may be
+            missing.
+          </span>
+        </p>
+      )}
+      {(hidden > 0 || older.count > 0) && (
+        <OlderEmailsButton
+          list={list}
+          unread={older.unread}
+          onPress={showOlder}
+        />
       )}
       <ol ref={list} className="grid grid-cols-1 gap-3">
         {ordered.slice(hidden).map((email) => (

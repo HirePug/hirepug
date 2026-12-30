@@ -315,6 +315,12 @@ export const reviewDraftSchema = reviewSchema.extend({
 /** Applications per page, and the most that one bulk action can change. */
 export const PAGE_SIZE = 50
 
+/** How many received emails an application stores in 24 hours. */
+export const MAX_RECEIVED = 50
+
+/** How many emails of an application a page loads at a time. */
+export const EMAILS_AT_ONCE = 20
+
 /** How the list of applications can be narrowed down. Empty means all. */
 export const applicationFilterSchema = z.object({
   // A search such as "42" arrives as a number.

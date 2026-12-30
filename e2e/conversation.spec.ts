@@ -771,7 +771,7 @@ test('a long conversation shows its latest emails, and its new ones', async ({
   const fourth = page.getByText('Text 4', { exact: true })
   await fourth.scrollIntoViewIfNeeded()
   const { y } = (await fourth.boundingBox())!
-  await page.getByRole('button', { name: 'Show 3 earlier emails' }).click()
+  await page.getByRole('button', { name: 'Show older emails' }).click()
   await expect(messages(page)).toHaveCount(8)
   await expect(messages(page).first()).toBeFocused()
   await expect
@@ -797,8 +797,241 @@ test('a long conversation shows its latest emails, and its new ones', async ({
   await openTab(page, 'Emails')
   await expect(messages(page)).toHaveCount(12)
   await expect(
-    page.getByRole('button', { name: 'Show 2 earlier emails' }),
+    page.getByRole('button', { name: 'Show older emails', exact: true }),
   ).toBeVisible()
+})
+
+/** Opens the application of Ann One with emails from her: "Mail 1." and so on,
+ * the last one the newest. Returns its id. */
+async function openLong(
+  page: Page,
+  company: string,
+  count: number,
+  read: boolean,
+) {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const id = applicationId(page)
+  await addEmails(
+    id,
+    Array.from({ length: count }, (_, index) => ({
+      from: 'ann.one@example.com',
+      subject: `Mail ${index + 1}.`,
+      body: lines(3),
+      read,
+    })),
+  )
+  await page.reload()
+  return id
+}
+const olderButton = (page: Page) =>
+  page.getByRole('button', { name: /^Show older emails/ })
+/** The subjects "Mail <from>." to "Mail <to>.", one after the other. */
+const mails = (from: number, to: number) =>
+  Array.from(
+    { length: to - from + 1 },
+    (_, index) => new RegExp(`Mail ${from + index}\\.`),
+  )
+
+test('a very long conversation loads in parts, and stays', async ({ page }) => {
+  test.slow()
+  const id = await openLong(page, 'Endless Letters', 60, true)
+  // Something else that happened, between two of the emails.
+  await queryDatabase(
+    'open',
+    `insert into activity (organization_id, application_id, type, created_at)
+     select organization_id, application_id, 'withdrawn',
+       created_at + interval '30 seconds'
+     from email_message where application_id = $1 and subject = 'Mail 10.'`,
+    [id],
+  )
+  const html = await (
+    await page.request.get(`/dashboard/applications/${id}`)
+  ).text()
+  expect(html).toContain('Mail 41.')
+  expect(html).not.toContain('Mail 40.')
+
+  await openTab(page, 'Emails')
+  await expect(messages(page)).toHaveText(mails(56, 60))
+  // The 50th of them came at a time that the page names.
+  const [{ at } = { at: '' }] = await queryDatabase<{ at: string }>(
+    'open',
+    `select created_at::text as at from email_message
+     where application_id = $1 and subject = 'Mail 50.'`,
+    [id],
+  )
+  const time = await page.evaluate(
+    (moment) =>
+      new Date(moment).toLocaleString('en-GB', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }),
+    at,
+  )
+  const limit = page.getByText('This application reached the limit of 50')
+  await expect(limit).toContainText(time)
+  await expect(limit).toContainText('so an answer may be missing.')
+
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(41, 60))
+  await expect(messages(page).first()).toBeFocused()
+
+  // Without a connection it fails at once, and can be pressed again.
+  const top = messages(page).first()
+  await olderButton(page).focus()
+  await page.context().setOffline(true)
+  await page.keyboard.press('Enter')
+  const error = page.getByText('Could not load older emails. Try again.')
+  await expect(error).toBeVisible()
+  await expect(olderButton(page)).toBeFocused()
+  await expect(messages(page)).toHaveCount(20)
+  await page.setViewportSize({ width: 375, height: 700 })
+  expect(await fits(page)).toBe(true)
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.context().setOffline(false)
+
+  // Slowly, while the page loads its data again.
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  await olderButton(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(error).toHaveCount(0)
+  await expect(page.getByText('Loading…', { exact: true })).toBeVisible()
+  await expect(olderButton(page)).toBeFocused()
+  await page.keyboard.press('Enter')
+  const { y } = (await top.boundingBox())!
+  const oldTop = messages(page).filter({ hasText: 'Mail 41.' })
+  held.resolve()
+  await expect(messages(page)).toHaveText(mails(21, 60))
+  await expect(messages(page).first()).toBeFocused()
+  await expect
+    .poll(async () => Math.abs((await oldTop.boundingBox())!.y - y))
+    .toBeLessThan(2)
+  await page.unrouteAll({ behavior: 'wait' })
+
+  // One arrives, and one is sent. Both reload the page's data.
+  await addEmails(id, [{ from: 'ann.one@example.com', subject: 'Mail 61.' }])
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = now()
+     where application_id = $1 and subject = 'Mail 61.'`,
+    [id],
+  )
+  await subject(page).fill('Mail 62.')
+  await message(page).fill('Mine')
+  await send(page).click()
+  await expect(message(page)).toHaveValue('')
+  await expect(messages(page)).toHaveText(mails(21, 62))
+
+  // The other tab has the same ones, among what else happened.
+  await openTab(page, 'Activity')
+  const entries = page
+    .getByRole('tabpanel', { name: 'Activity' })
+    .getByRole('listitem')
+  await expect(entries).toHaveText([...mails(21, 62).reverse(), /withdrawn/])
+  const missing = page.getByText('Older emails are not in this list yet.')
+  await expect(missing).toBeVisible()
+  await olderButton(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(entries).toHaveText([
+    ...mails(11, 62).reverse(),
+    /withdrawn/,
+    ...mails(1, 10).reverse(),
+  ])
+  await expect(missing).toHaveCount(0)
+  await expect(olderButton(page)).toHaveCount(0)
+  await expect(entries.filter({ hasText: 'Mail 20.' })).toBeFocused()
+  await openTab(page, 'Emails')
+  await expect(messages(page)).toHaveText(mails(1, 62))
+  await expect(olderButton(page)).toHaveCount(0)
+
+  // On the way back from another candidate, it starts again.
+  await page.getByRole('button', { name: 'Next candidate' }).click()
+  await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
+  await page.getByRole('button', { name: 'Previous candidate' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await expect(missing).toBeVisible()
+  await expect(entries).toHaveCount(21)
+
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const conversation = page.getByRole('group').filter({ hasText: '62 emails' })
+  await conversation.locator('summary').click()
+  const shown = conversation.locator('ol > li[id]')
+  await expect(shown).toHaveText(mails(58, 62))
+  await expect(limit).toBeVisible()
+  await page.setViewportSize({ width: 375, height: 700 })
+  expect(await fits(page)).toBe(true)
+  for (const from of [43, 23, 3, 1]) {
+    await olderButton(page).click()
+    await expect(shown).toHaveText(mails(from, 62))
+    await expect(shown.first()).toBeFocused()
+  }
+  await expect(olderButton(page)).toHaveCount(0)
+})
+
+test('new emails that are not loaded stay new, and are counted', async ({
+  page,
+}) => {
+  test.slow()
+  const id = await openLong(page, 'Unread Heaps', 50, false)
+  await expect(emailsTab(page)).toHaveText('Emails 50 new')
+  await openTab(page, 'Emails')
+  await expect(messages(page)).toHaveText(mails(31, 50))
+  await expect(messages(page).first()).toBeInViewport()
+  await expect(olderButton(page)).toHaveText('Show older emails (30 new)')
+  await page.setViewportSize({ width: 375, height: 700 })
+  expect(await fits(page)).toBe(true)
+  await page.setViewportSize({ width: 1280, height: 700 })
+
+  const readAll = async () => {
+    for (const email of await messages(page).all()) {
+      await email.scrollIntoViewIfNeeded()
+      await page.waitForTimeout(100)
+    }
+  }
+  await readAll()
+  await expect(emailsTab(page)).toHaveText('Emails 30 new')
+  await expect(olderButton(page)).toHaveText('Show older emails (30 new)')
+  const expectMark = async (count: number) => {
+    await page.getByRole('link', { name: 'Baker', exact: true }).click()
+    await expect(page.getByRole('link', { name: 'Ann One' })).toBeVisible()
+    await expect(newEmail(page)).toHaveCount(count)
+    await page.getByRole('link', { name: 'Ann One' }).click()
+    await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  }
+  await expectMark(1)
+
+  await openTab(page, 'Emails')
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(31, 50))
+  // On a phone, "Loading…" has a line of its own beside this button.
+  await page.setViewportSize({ width: 375, height: 700 })
+  const seen = messages(page).filter({ hasText: 'Mail 32.' })
+  await seen.scrollIntoViewIfNeeded()
+  await olderButton(page).scrollIntoViewIfNeeded()
+  const { y } = (await seen.boundingBox())!
+  await slowDown(page)
+  await olderButton(page).click()
+  await expect(page.getByText('Loading…', { exact: true })).toBeVisible()
+  expect(await fits(page)).toBe(true)
+  await expect(messages(page)).toHaveText(mails(11, 50))
+  await expect(messages(page).first()).toBeFocused()
+  const moved = async () => Math.abs((await seen.boundingBox())!.y - y)
+  // Not further than the line that it came with.
+  await expect.poll(moved).toBeLessThan(40)
+  await page.unrouteAll({ behavior: 'wait' })
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(1, 50))
+  await readAll()
+  await expect(emailsTab(page)).toHaveText('Emails')
+  expect(await isRead(id)).toEqual(Array(50).fill(true))
+  await expectMark(0)
 })
 
 test('warns about another address, on a phone too', async ({ page }) => {

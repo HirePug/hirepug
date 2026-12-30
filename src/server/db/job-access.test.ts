@@ -564,9 +564,9 @@ describe('a new answer', () => {
       ),
       table: list.rows.some((row) => row.id === inB && row.hasNewEmail),
       candidate: person?.applications.some((row) => row.hasNewEmail) ?? false,
-      emails: (await applications.listCandidateEmails(viewer, bob)).filter(
-        (row) => row.isUnread,
-      ).length,
+      emails: (
+        await applications.listCandidateEmails(viewer, bob)
+      ).emails.filter((row) => row.isUnread).length,
       application:
         (await applications.findApplication(viewer, inB))?.emails.filter(
           (row) => row.isUnread,
@@ -617,7 +617,7 @@ describe('a new answer', () => {
       .values({ ...email(), applicationId: bobInA })
     const bob = (await applications.findApplication(ada, inB))!.candidate.id
     const seen = async (viewer: Viewer) =>
-      (await applications.listCandidateEmails(viewer, bob)).map(
+      (await applications.listCandidateEmails(viewer, bob)).emails.map(
         (row) => row.applicationId,
       )
     const marked = async (viewer: Viewer) =>
@@ -632,6 +632,48 @@ describe('a new answer', () => {
     expect((await seen(ada)).sort()).toEqual([bobInA, inB].sort())
     const other = { ...ada, orgId: await createOrg('other') }
     expect(await seen(other)).toEqual([])
+  })
+
+  it('has its number, the limit and older ones only for who reads it', async () => {
+    const oldest = await answer()
+    await getDb()
+      .insert(emailMessage)
+      .values(Array.from({ length: 50 }, email))
+    const found = (await applications.findApplication(ada, inB))!
+    expect(found.mailbox).toEqual({
+      total: 51,
+      unread: 51,
+      limitReachedAt: expect.any(Date),
+    })
+    const from = found.emails.at(-1)!.id
+    expect(await applications.listOlderEmails(ada, inB, from)).toHaveLength(20)
+
+    const older = (viewer: Viewer) =>
+      applications.listOlderEmails(viewer, inB, from)
+    const none = { total: 0, unread: 0, limitReachedAt: null }
+    const spy = await join('Spy', 'owner', await createOrg('other'))
+    for (const viewer of [cem, spy]) {
+      await expect(older(viewer)).rejects.toThrow('does not exist')
+      expect(
+        await applications.findApplication(viewer, inB, [oldest]),
+      ).toBeUndefined()
+      expect(
+        await applications.listCandidateEmails(viewer, found.candidate.id, [
+          oldest,
+        ]),
+      ).toEqual({ emails: [], mailboxes: {} })
+    }
+    await putOn(jobB, cem, 'can_review')
+    await expect(older(cem)).rejects.toThrow(roleRefused)
+    expect(
+      await applications.findApplication(cem, inB, [oldest]),
+    ).toMatchObject({ emails: [], mailbox: none })
+    expect(
+      await applications.listCandidateEmails(cem, found.candidate.id),
+    ).toEqual({ emails: [], mailboxes: {} })
+    // Nor through an application whose emails they read.
+    await setRole(jobA, cem, 'can_hire')
+    expect(await applications.listOlderEmails(cem, inA, from)).toEqual([])
   })
 
   it('is marked as read only by who can read it', async () => {

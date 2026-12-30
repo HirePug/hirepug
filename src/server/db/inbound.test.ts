@@ -1,8 +1,8 @@
-import { createHmac } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
 import {
   afterAll,
@@ -63,7 +63,7 @@ import {
   registerInboundWorker,
 } from '#/server/jobs/inbound.ts'
 import { runtime } from '#/server/runtime.ts'
-import { noLongerListed } from '#/lib/application.ts'
+import { MAX_RECEIVED, noLongerListed } from '#/lib/application.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // The rest of the driver is the real one.
@@ -846,6 +846,12 @@ const nothingSaved = async () => {
 describe('attachments', () => {
   const answer = (...attachments: ReceivedAttachment[]) =>
     email({ recipients: [replyTo('a')], attachments })
+  /** The database refuses to store it: its id is too long for the index. */
+  const unstorable = (...attachments: ReceivedAttachment[]) => ({
+    ...answer(...attachments),
+    messageId: '',
+    id: randomBytes(5000).toString('hex'),
+  })
   /** What the page shows. */
   const shown = async () => {
     const found = await applications.findApplication(asOwner(orgA), ann)
@@ -1060,10 +1066,9 @@ describe('attachments', () => {
       during = inStorage().length
       return pdf
     })
-    fetchEmail.mockResolvedValueOnce({
-      ...answer(attachment('a.pdf'), attachment('b.pdf')),
-      receivedAt: new Date(NaN),
-    })
+    fetchEmail.mockResolvedValueOnce(
+      unstorable(attachment('a.pdf'), attachment('b.pdf')),
+    )
     await expect(receiveEmail('resend-1')).rejects.toThrow()
     expect(during).toBe(1)
     await nothingSaved()
@@ -1184,10 +1189,9 @@ describe('attachments', () => {
     [
       'could not be stored',
       () => {
-        fetchEmail.mockReset().mockResolvedValueOnce({
-          ...answer(attachment('Secret.pdf')),
-          receivedAt: new Date(NaN),
-        })
+        fetchEmail
+          .mockReset()
+          .mockResolvedValueOnce(unstorable(attachment('Secret.pdf')))
       },
     ],
     [
@@ -1244,10 +1248,7 @@ describe('attachments', () => {
       remove.mockRestore()
       send.mockRestore()
     })
-    fetchEmail.mockResolvedValueOnce({
-      ...answer(attachment('Secret.pdf')),
-      receivedAt: new Date(NaN),
-    })
+    fetchEmail.mockResolvedValueOnce(unstorable(attachment('Secret.pdf')))
     await expect(receiveEmail('resend-1')).rejects.toThrow()
     const [path] = inStorage()
     expect(console.error).toHaveBeenCalledWith(
@@ -1476,6 +1477,175 @@ describe('an email that comes in during a deletion', () => {
       ...Array.from({ length: 5 }, () => receiveEmail('resend-1')),
     ])
     expect(await received()).toEqual([])
+  })
+})
+
+describe('the limit of received emails', () => {
+  const HOUR = 3_600_000
+  const ago = (hours: number) => new Date(Date.now() - hours * HOUR)
+  /** Stores emails that were received some hours ago. */
+  const stored = (hours: number[], applicationId = ann) =>
+    getDb()
+      .insert(emailMessage)
+      .values(
+        hours.map((hour) => ({
+          organizationId: orgA,
+          applicationId,
+          direction: 'in' as const,
+          status: 'sent' as const,
+          to: '',
+          subject: 'Before',
+          body: 'x',
+          createdAt: ago(hour),
+        })),
+      )
+  const times = (count: number, hour: number) =>
+    Array.from({ length: count }, () => hour)
+  let sent = 0
+  async function arrive(changes: Parameters<typeof email>[0] = {}) {
+    fetchEmail.mockResolvedValueOnce(
+      email({
+        recipients: [replyTo('a')],
+        messageId: `<limit-${++sent}@x.com>`,
+        receivedAt: new Date(),
+        attachments: [attachment('cv.pdf')],
+        ...changes,
+      }),
+    )
+    await receiveEmail('resend-1')
+  }
+  const count = (applicationId = ann) =>
+    getDb().$count(
+      emailMessage,
+      and(isReceived, eq(emailMessage.applicationId, applicationId)),
+    )
+  const mailbox = async () =>
+    (await applications.findApplication(asOwner(orgA), ann))!.mailbox
+
+  it('stores and tells of the 50th, and nothing of the next', async () => {
+    // Those that the team sent do not count, nor those of others.
+    await getDb()
+      .insert(emailMessage)
+      .values(
+        times(60, 1).map(() => ({
+          organizationId: orgA,
+          applicationId: ann,
+          toCandidate: true,
+          status: 'sent' as const,
+          to: 'ann@example.com',
+          subject: 'x',
+          body: 'x',
+        })),
+      )
+    await stored(times(50, 1), ben)
+    // 40 are too long ago for the team to hear of one more.
+    await stored([...times(45, 25), ...times(4, 2)])
+    await arrive()
+    expect(await count()).toBe(50)
+    expect(await queued()).toMatchObject([{ data: { to: 'ada@x.com' } }])
+    expect(inStorage()).toHaveLength(1)
+
+    await stored(times(45, 1))
+    expect(await count()).toBe(95)
+    await boss.deleteAllJobs('email')
+    fetchFile.mockClear()
+    await arrive()
+    expect(await count()).toBe(95)
+    expect(fetchFile).not.toHaveBeenCalled()
+    expect(inStorage()).toHaveLength(1)
+    expect(await getDb().$count(emailAttachment)).toBe(1)
+    expect(await queued()).toEqual([])
+  })
+
+  it('stores exactly one of several at once', async () => {
+    await stored(times(49, 1))
+    await Promise.all(times(5, 0).map(() => arrive()))
+    expect(await count()).toBe(50)
+    expect(inStorage()).toHaveLength(1)
+    expect(await getDb().$count(file)).toBe(1)
+  })
+
+  it('stores the next once the oldest is a day old', async () => {
+    await stored([23.99, ...times(49, 2)])
+    await arrive()
+    expect(await count()).toBe(50)
+    await getDb()
+      .update(emailMessage)
+      .set({ createdAt: ago(24.01) })
+      .where(and(isReceived, sql`${emailMessage.createdAt} < ${ago(23)}`))
+    await arrive()
+    expect(await count()).toBe(51)
+  })
+
+  it('goes by when an email was received, not when it is stored', async () => {
+    // Tried again for hours, while others were stored.
+    await stored([...times(20, 30), ...times(29, 10)])
+    await arrive({ receivedAt: ago(20) })
+    expect(await count()).toBe(50)
+    for (const hour of [29, 20, 9]) await arrive({ receivedAt: ago(hour) })
+    expect(await count()).toBe(50)
+    // Only 30 from then on, and only 20 up to then.
+    await arrive({ receivedAt: ago(5) })
+    await arrive({ receivedAt: ago(40) })
+    expect(await count()).toBe(52)
+  })
+
+  it('does not offer it to another application, or "Needs review"', async () => {
+    await stored(times(50, 1))
+    await arrive({ recipients: [replyTo('a'), replyTo('b')] })
+    await arrive({ headers: { 'in-reply-to': `<to-ben@${domain}>` } })
+    expect(await count(ben)).toBe(0)
+    expect((await applications.getEmailsToReview(asOwner(orgA))).total).toBe(0)
+    // Ben's own still arrives.
+    await arrive({ recipients: [replyTo('b')] })
+    expect(await count(ben)).toBe(1)
+  })
+
+  it('leaves one alone that is delivered again', async () => {
+    await stored(times(49, 1))
+    await arrive({ messageId: '<same@x.com>' })
+    const before = await received()
+    await arrive({ messageId: '<same@x.com>' })
+    expect(await received()).toEqual(before)
+    expect(inStorage()).toHaveLength(1)
+  })
+
+  it('never refuses one that someone attaches, which then counts', async () => {
+    const attach = async () => {
+      await arrive({ recipients: [`hello@${domain}`] })
+      const { emails } = await applications.getEmailsToReview(asOwner(orgA))
+      await attachEmail(asOwner(orgA, ada), emails[0]!.id, ann)
+    }
+    await stored(times(49, 1))
+    await attach()
+    expect(await count()).toBe(50)
+    await arrive()
+    expect(await count()).toBe(50)
+    await attach()
+    expect(await count()).toBe(51)
+  })
+
+  it('is on the page for 30 days, with the time of the 50th', async () => {
+    const reachedAfter = async (hours: number[]) => {
+      await getDb().delete(emailMessage).where(isReceived)
+      await stored(hours)
+      const { limitReachedAt } = await mailbox()
+      return (
+        limitReachedAt &&
+        Math.round((Date.now() - limitReachedAt.getTime()) / HOUR)
+      )
+    }
+    expect(await reachedAfter(times(MAX_RECEIVED - 1, 5))).toBeNull()
+    expect(await reachedAfter([...times(49, 6), 5])).toBe(5)
+    // Not that of one more, which someone attached.
+    expect(await reachedAfter([...times(49, 6), 5, 4])).toBe(5)
+    // The oldest is a day older.
+    expect(await reachedAfter([30, ...times(48, 6), 5])).toBeNull()
+    const month = 30 * 24
+    expect(await reachedAfter(times(50, month - 1))).toBe(month - 1)
+    expect(await reachedAfter(times(50, month + 1))).toBeNull()
+    // The latest time counts.
+    expect(await reachedAfter([...times(50, 200), ...times(50, 100)])).toBe(100)
   })
 })
 

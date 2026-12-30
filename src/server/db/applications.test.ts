@@ -17,6 +17,7 @@ import {
   applicationAttempt,
   candidate,
   emailCount,
+  emailMessage,
   file,
   member,
   organization,
@@ -677,5 +678,150 @@ describe('listApplications', () => {
       everything,
     )
     expect(all).toMatchObject({ total: 2, people: 1 })
+  })
+})
+
+describe('the emails that a page loads', () => {
+  const viewer = () => asOwner(orgA.id, userA)
+  /** Adds emails from the candidate, the first one first. */
+  const receive = (applicationId: string, subjects: string[], at: Date) =>
+    getDb()
+      .insert(emailMessage)
+      .values(
+        subjects.map((subject) => ({
+          organizationId: orgA.id,
+          applicationId,
+          direction: 'in' as const,
+          status: 'sent' as const,
+          to: '',
+          subject,
+          body: 'x',
+          createdAt: at,
+        })),
+      )
+  const numbers = (count: number, name: string) =>
+    Array.from({ length: count }, (_, index) => `${name} ${index}`)
+  const day = (n: number) => new Date(Date.UTC(2026, 0, n))
+  const ids = (rows: { id: string }[]) => rows.map(({ id }) => id)
+
+  it('are the newest 20, then those before them, each once', async () => {
+    const { id } = await applications.createApplication(orgA.id, jobId, input)
+    // Many have the same time.
+    await receive(id, numbers(30, 'old'), day(1))
+    await receive(id, numbers(30, 'new'), day(2))
+    const all = (await applications.findApplication(viewer(), id, [], 'all'))!
+    expect(all.emails).toHaveLength(60)
+    const first = (await applications.findApplication(viewer(), id))!
+    expect(ids(first.emails)).toEqual(ids(all.emails).slice(0, 20))
+    expect(first.mailbox).toEqual({
+      total: 60,
+      unread: 60,
+      limitReachedAt: null,
+    })
+    const loaded = [...first.emails]
+    for (const count of [40, 60, 60]) {
+      loaded.push(
+        ...(await applications.listOlderEmails(
+          viewer(),
+          id,
+          loaded.at(-1)!.id,
+        )),
+      )
+      expect(ids(loaded)).toEqual(ids(all.emails).slice(0, count))
+    }
+  })
+
+  it('stay when a page loads them again, and newer ones join them', async () => {
+    const { id } = await applications.createApplication(orgA.id, jobId, input)
+    await receive(id, numbers(50, 'old'), day(1))
+    const all = (await applications.findApplication(viewer(), id, [], 'all'))!
+    await receive(id, numbers(3, 'new'), day(2))
+    for (const count of [5, 20, 40]) {
+      const again = (await applications.findApplication(viewer(), id, [
+        all.emails[count - 1]!.id,
+      ]))!
+      expect(again.emails).toHaveLength(Math.max(20, count + 3))
+      expect(ids(again.emails).slice(3)).toEqual(
+        ids(all.emails).slice(0, Math.max(17, count)),
+      )
+    }
+  })
+
+  it('are all that are scheduled, and those do not use up the 20', async () => {
+    const { id } = await applications.createApplication(orgA.id, jobId, input)
+    await receive(id, numbers(25, 'in'), day(3))
+    const scheduled = await getDb()
+      .insert(emailMessage)
+      .values(
+        [2, 1].map((hours) => ({
+          organizationId: orgA.id,
+          applicationId: id,
+          toCandidate: true,
+          status: 'scheduled' as const,
+          to: 'ada@example.com',
+          subject: `in ${hours} hours`,
+          body: 'x',
+          scheduledFor: new Date(Date.now() + hours * 3_600_000),
+          createdAt: day(1),
+        })),
+      )
+      .returning()
+    const first = (await applications.findApplication(viewer(), id))!
+    expect(first.emails).toHaveLength(22)
+    expect(ids(first.emails).slice(0, 2)).toEqual(ids(scheduled))
+    expect(first.mailbox.total).toBe(27)
+    const older = await applications.listOlderEmails(
+      viewer(),
+      id,
+      first.emails.at(-1)!.id,
+    )
+    expect(older).toHaveLength(5)
+    // Canceled, it is older than all others. It stays, without a gap.
+    await getDb()
+      .update(emailMessage)
+      .set({ status: 'canceled' })
+      .where(eq(emailMessage.id, scheduled[0]!.id))
+    const again = (await applications.findApplication(viewer(), id, [
+      ...ids(scheduled),
+      first.emails.at(-1)!.id,
+    ]))!
+    expect(again.emails).toHaveLength(27)
+    expect(again.emails.at(-1)!.id).toBe(scheduled[0]!.id)
+  })
+
+  it('are 20 of each application on the page of a candidate', async () => {
+    const { id } = await applications.createApplication(orgA.id, jobId, input)
+    const other = await applications.createApplication(
+      orgA.id,
+      await createJob(orgA.id),
+      input,
+    )
+    await receive(id, numbers(60, 'a'), day(1))
+    await receive(other.id, numbers(30, 'b'), day(2))
+    const { candidate } = (await applications.findApplication(viewer(), id))!
+    const count = async (known?: string[]) => {
+      const { emails, mailboxes } = await applications.listCandidateEmails(
+        viewer(),
+        candidate.id,
+        known,
+      )
+      return [id, other.id].map((key) => [
+        emails.filter((row) => row.applicationId === key).length,
+        mailboxes[key]!.total,
+      ])
+    }
+    expect(await count()).toEqual([
+      [20, 60],
+      [20, 30],
+    ])
+    const older = await applications.listOlderEmails(
+      viewer(),
+      id,
+      (await applications.findApplication(viewer(), id))!.emails.at(-1)!.id,
+    )
+    expect(await count([older.at(-1)!.id])).toEqual([
+      [40, 60],
+      [20, 30],
+    ])
   })
 })
