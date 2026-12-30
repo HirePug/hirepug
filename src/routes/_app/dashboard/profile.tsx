@@ -1,4 +1,9 @@
-import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import {
   createFileRoute,
   useBlocker,
@@ -6,7 +11,12 @@ import {
 } from '@tanstack/react-router'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton, CopyButton, useAction } from '#/components/actions.tsx'
+import {
+  ConfirmButton,
+  CopyButton,
+  untilClosed,
+  useAction,
+} from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
   Field,
@@ -15,6 +25,7 @@ import {
   TextareaField,
   errorMessage,
   useForm,
+  useIsOpen,
 } from '#/components/form.tsx'
 import { PageTitle, Section } from '#/components/page.tsx'
 import { LocalTime, formatLocal } from '#/components/time.tsx'
@@ -111,9 +122,9 @@ function SignatureSection() {
 
 function CalendarSection() {
   const queryClient = useQueryClient()
+  const isOpen = useIsOpen()
   const { data: saved, error } = useSuspenseQuery(calendarLinkQuery)
   const hydrated = useHydrated()
-  const [pending, setPending] = useState(false)
   /** The link that was just made. It cannot be loaded again. */
   const [made, setMade] =
     useState<Awaited<ReturnType<typeof createCalendarLink>>>()
@@ -123,6 +134,48 @@ function CalendarSection() {
     !isOtherPersonError(error)
       ? made?.url
       : undefined
+  // Also when they left meanwhile and are back: two at once can be done in either
+  // order, and then the link that is shown can be the one that is replaced.
+  const mutationKey = calendarLinkQuery.queryKey
+  const pending = useIsMutating({ mutationKey }) > 0
+  const { mutate: make } = useMutation({
+    mutationKey,
+    // Without a connection it fails at once, instead of waiting for one.
+    networkMode: 'always',
+    mutationFn: async ({
+      change,
+      unseen,
+      message,
+    }: {
+      change: typeof createCalendarLink
+      /** Said when nobody sees the new link. */
+      unseen: string
+      message?: string
+    }) => {
+      // Or the message of the last try stands beside the new result.
+      toast.dismiss()
+      try {
+        const link = await change()
+        // An older answer that is still on its way must not replace it.
+        await queryClient.cancelQueries(calendarLinkQuery)
+        queryClient.setQueryData(calendarLinkQuery.queryKey, {
+          createdAt: link.createdAt,
+        })
+        outcome.current = 'made'
+        if (isOpen(buttons.current)) {
+          setMade(link)
+          if (message) toast.success(message)
+        } else {
+          toast.success(unseen, untilClosed)
+        }
+      } catch (failure) {
+        outcome.current = 'failed'
+        toast.error(errorMessage(failure))
+      }
+      // Another tab may have made or replaced one.
+      void queryClient.invalidateQueries(calendarLinkQuery)
+    },
+  })
   const field = useRef<HTMLInputElement>(null)
   const buttons = useRef<HTMLFieldSetElement>(null)
   /** What came of the last press of a button. */
@@ -141,31 +194,10 @@ function CalendarSection() {
       (outcome.current === 'made' && field.current) ||
       buttons.current?.querySelector('button:last-of-type')
     if (place instanceof HTMLElement) place.focus({ preventScroll: true })
+    // Ready to copy with the keyboard.
+    if (place instanceof HTMLInputElement) place.select()
     // Not after every load, which gives a new `saved` for the same link.
   }, [pending, saved?.createdAt.getTime()])
-
-  async function make(change: typeof createCalendarLink, message?: string) {
-    // Or the message of the last try stands beside the new result.
-    toast.dismiss()
-    setPending(true)
-    try {
-      const link = await change()
-      // An older answer that is still on its way must not replace it.
-      await queryClient.cancelQueries(calendarLinkQuery)
-      queryClient.setQueryData(calendarLinkQuery.queryKey, {
-        createdAt: link.createdAt,
-      })
-      setMade(link)
-      outcome.current = 'made'
-      if (message) toast.success(message)
-    } catch (failure) {
-      outcome.current = 'failed'
-      toast.error(errorMessage(failure))
-    }
-    setPending(false)
-    // Another tab may have made or replaced one.
-    void queryClient.invalidateQueries(calendarLinkQuery)
-  }
 
   return (
     <Section
@@ -207,11 +239,24 @@ function CalendarSection() {
             title="Reset your calendar link?"
             description="The old link stops working at once, and you get a new one to add to your calendar. Calendars that used the old one get no more updates, and can keep the interviews they already have."
             onConfirm={() =>
-              void make(resetCalendarLink, 'Calendar link reset')
+              make({
+                change: resetCalendarLink,
+                unseen:
+                  'Calendar link reset, but you left before the new link was shown. Reset it again on My profile to get one.',
+                message: 'Calendar link reset',
+              })
             }
           />
         ) : (
-          <Button onClick={() => void make(createCalendarLink)}>
+          <Button
+            onClick={() =>
+              make({
+                change: createCalendarLink,
+                unseen:
+                  'Calendar link made, but you left before it was shown. Reset it on My profile to get a new one.',
+              })
+            }
+          >
             Create link
           </Button>
         )}
