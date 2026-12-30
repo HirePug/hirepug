@@ -103,8 +103,8 @@ test('the search opens from the sidebar and with the shortcut', async ({
       else {
         await expect(hint).toBeAttached()
         await expect(hint).toBeHidden()
-        // Home and Jobs are still on the screen beside it.
-        for (const name of ['Home', 'Jobs']) {
+        // These are still on the screen beside it.
+        for (const name of ['Home', 'Notifications', 'Jobs']) {
           await expect(
             who
               .getByRole('navigation', { name: 'Main' })
@@ -283,7 +283,7 @@ test('the focus ring in the main menu is whole on a phone', async ({
   await goHome(page)
   const menu = page.getByRole('navigation', { name: 'Main' })
   const entries = menu.locator('a, button')
-  await expect(entries).toHaveCount(6)
+  await expect(entries).toHaveCount(7)
   /** How far the ring is inside the menu, on the side with the least room. */
   const room = () =>
     menu.evaluate((nav) => {
@@ -302,9 +302,9 @@ test('the focus ring in the main menu is whole on a phone', async ({
       )
     })
   await button(page).focus()
-  const order = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0]
+  const order = [0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0]
   for (const [step, index] of order.entries()) {
-    if (step > 0) await page.keyboard.press(step > 5 ? 'Shift+Tab' : 'Tab')
+    if (step > 0) await page.keyboard.press(step > 6 ? 'Shift+Tab' : 'Tab')
     await expect(entries.nth(index)).toBeFocused()
     await expect
       .poll(room, { message: `step ${step}` })
