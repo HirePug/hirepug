@@ -128,12 +128,9 @@ function showMore(
       ?.focus({ preventScroll: true })
 }
 
-/** Gets the emails before the oldest one. Then calls `show` with what adds them
- * to the page. */
-export type LoadOlder = (
-  oldest: ApplicationEmail,
-  show: (add: () => void) => void,
-) => Promise<void>
+/** Gets the emails before the oldest one, and returns what adds them to the
+ * page. */
+export type LoadOlder = (oldest: ApplicationEmail) => Promise<() => void>
 
 /** For the component that reads the data of a page with emails. */
 export function useOlderEmails(queryKey: QueryKey, pageId: string): LoadOlder {
@@ -143,15 +140,15 @@ export function useOlderEmails(queryKey: QueryKey, pageId: string): LoadOlder {
     () => () => forgetOlderEmails(queryClient, queryKey),
     [queryClient, pageId],
   )
-  return async (oldest, show) => {
+  return async (oldest) => {
     const { id: oldestId, applicationId } = oldest
     try {
       const older = await getOlderEmails({ data: { applicationId, oldestId } })
-      show(() => {
+      return () => {
         addOlderEmails(queryClient, queryKey, oldest, older)
         // Now, for `keepInPlace`: the query tells the page a moment later.
         render({})
-      })
+      }
     } catch (error) {
       // They may not read them any more. The page then says so.
       void queryClient.invalidateQueries({ queryKey })
@@ -179,8 +176,8 @@ export function OlderEmailsButton({
   list: RefObject<HTMLElement | null>
   /** How many new ones are not loaded. */
   unread: number
-  /** Calls `show` with what adds them. */
-  onPress: (show: (add: () => void) => void) => Promise<void>
+  /** Returns what adds them. */
+  onPress: () => Promise<() => void>
 }) {
   const hydrated = useHydrated()
   const [state, setState] = useState<'loading' | 'slow' | 'failed'>()
@@ -190,13 +187,12 @@ export function OlderEmailsButton({
     setState('loading')
     const timer = setTimeout(() => setState('slow'), 300)
     try {
-      await onPress((add) =>
-        showMore(list.current, button, () => {
-          // At the same time, because on a phone it can have a line of its own.
-          setState(undefined)
-          add()
-        }),
-      )
+      const add = await onPress()
+      showMore(list.current, button, () => {
+        // At the same time, because on a phone it can have a line of its own.
+        setState(undefined)
+        add()
+      })
       setState(undefined)
     } catch {
       setState('failed')
@@ -270,16 +266,15 @@ export function Conversation({
 
   const showAll = () => setAll(true)
 
-  async function showOlder(show: (add: () => void) => void) {
+  async function showOlder() {
     const [email] = emails
     const oldest = email && oldestEmail(emails, email.applicationId)
-    if (hidden > 0 || !oldest) return show(showAll)
-    await loadOlder(oldest, (add) =>
-      show(() => {
-        add()
-        showAll()
-      }),
-    )
+    if (hidden > 0 || !oldest) return showAll
+    const add = await loadOlder(oldest)
+    return () => {
+      add()
+      showAll()
+    }
   }
 
   return (

@@ -789,7 +789,7 @@ function Timeline({
               <OlderEmailsButton
                 list={activity}
                 unread={older.unread}
-                onPress={(show) => loadOlder(oldest, show)}
+                onPress={() => loadOlder(oldest)}
               />
             </div>
           )}
