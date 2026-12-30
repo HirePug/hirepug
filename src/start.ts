@@ -5,7 +5,7 @@ import {
 } from '@tanstack/react-start'
 import { forBrowser } from '#/server/log-error.ts'
 
-/** Server errors reach the browser as they are. */
+/** Other server errors reach the browser as they are. */
 const hideInternalErrors = createMiddleware({ type: 'function' }).server(
   async ({ next }) => {
     try {
