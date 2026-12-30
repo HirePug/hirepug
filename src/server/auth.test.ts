@@ -9,7 +9,7 @@ import {
   listSessions,
 } from '#/server/auth.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
-import { getDb } from '#/server/db/client.ts'
+import { getDb, getPool } from '#/server/db/client.ts'
 import { getHiringTeam } from '#/server/db/job-access.ts'
 import { createJob } from '#/server/db/jobs.ts'
 import {
@@ -32,6 +32,7 @@ import {
 } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 import type { sendEmail } from '#/server/jobs/email.ts'
+import { forBrowser } from '#/server/log-error.ts'
 
 const sent = vi.hoisted(
   (): { to: string; subject: string; text: string }[] => [],
@@ -953,6 +954,41 @@ describe('sessions', () => {
   }
   const current = async (headers: Headers) =>
     (await api().getSession({ headers }))?.session
+
+  it('tells the browser nothing of a failure without the database', async () => {
+    const ann = await signUp('ann')
+    const log = vi.spyOn(console, 'error').mockReturnValue()
+    const query = vi
+      .spyOn(getPool(), 'query')
+      .mockImplementation(() => Promise.reject(new Error('no connections')))
+    const internal: unknown = await current(ann.headers).catch(
+      (error: unknown) => error,
+    )
+    const listed: unknown = await listSessions(ann.id, ann.id).catch(
+      (error: unknown) => error,
+    )
+    query.mockRestore()
+    expect(internal).toHaveProperty('message', 'Failed to get session')
+    expect(listed).toHaveProperty('message', expect.stringContaining('select'))
+    for (const error of [internal, listed]) {
+      expect(forBrowser(error)).toEqual(
+        new Error('Something went wrong. Please try again.'),
+      )
+    }
+    log.mockRestore()
+
+    // What HirePug wrote for people stays, also when Better Auth passes it on.
+    const refused: unknown = await api()
+      .createOrganization({
+        body: { name: 'Org', slug: 'Not a slug' },
+        headers: ann.headers,
+      })
+      .catch((error: unknown) => error)
+    expect(refused).toHaveProperty('statusCode', 400)
+    for (const error of [refused, new Error('Only owners can do this.')]) {
+      expect(forBrowser(error)).toBe(error)
+    }
+  })
 
   it('lists the sessions that still work, the current one first, without tokens', async () => {
     const ann = await signUp('ann')

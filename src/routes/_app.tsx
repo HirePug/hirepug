@@ -7,10 +7,10 @@ import {
   linkOptions,
   redirect,
   useMatch,
+  useMatches,
   useParams,
   useRouter,
 } from '@tanstack/react-router'
-import type { ErrorComponentProps } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Bell, Check, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -80,7 +80,7 @@ export const Route = createFileRoute('/_app')({
     void queryClient.prefetchQuery({ ...yourJobsQuery, staleTime: 0 })
     await checkPage()
   },
-  component: AppLayout,
+  component: App,
   errorComponent: AppError,
 })
 
@@ -101,6 +101,16 @@ const settingsLink = linkOptions({
   label: 'Settings',
   icon: SettingsIcon,
 })
+
+/** When a page below fails, its error takes the place of the whole layout. The
+ * browser's router does that by itself, but the server's shows the error inside
+ * the layout, until the scripts have run. */
+function App() {
+  const failed = useMatches({
+    select: (matches) => matches.find(({ status }) => status === 'error'),
+  })
+  return failed ? <AppError error={failed.error} /> : <AppLayout />
+}
 
 function AppLayout() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
@@ -476,7 +486,7 @@ function OrganizationMenu({
   )
 }
 
-function AppError({ error }: ErrorComponentProps) {
+function AppError({ error }: { error: unknown }) {
   return (
     <ProblemPage title="You can’t open this page">
       <p className="leading-normal break-words text-muted-foreground">
