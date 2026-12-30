@@ -129,6 +129,26 @@ async function apply(orgId: string, name: string, letter: string) {
   return id
 }
 
+/** One more application of Ann. */
+async function applyAgain() {
+  const jobId = await jobs.createJob(asOwner(orgA, ada), {
+    ...newJob,
+    title: 'Second job',
+  })
+  const { id } = await applications.createApplication(orgA, jobId, {
+    fullName: 'Ann',
+    email: 'ann@example.com',
+    phone: null,
+    linkedinUrl: null,
+    coverLetter: null,
+    source: 'careers_page',
+    consentGivenAt: new Date(),
+    resume: null,
+    answers: [],
+  })
+  return id
+}
+
 beforeEach(async () => {
   fetchEmail.mockReset()
   fetchFile.mockReset().mockImplementation(async () => pdf)
@@ -1501,6 +1521,15 @@ describe('the limit of received emails', () => {
       )
   const times = (count: number, hour: number) =>
     Array.from({ length: count }, () => hour)
+  /** Another application of Ann, with the token d. */
+  async function second() {
+    const id = await applyAgain()
+    await getDb()
+      .update(application)
+      .set({ replyToken: token('d') })
+      .where(eq(application.id, id))
+    return id
+  }
   let sent = 0
   async function arrive(changes: Parameters<typeof email>[0] = {}) {
     fetchEmail.mockResolvedValueOnce(
@@ -1537,7 +1566,7 @@ describe('the limit of received emails', () => {
           body: 'x',
         })),
       )
-    await stored(times(50, 1), ben)
+    await stored(times(50, 1), await second())
     // 40 are too long ago for the team to hear of one more.
     await stored([...times(45, 25), ...times(4, 2)])
     await arrive()
@@ -1592,13 +1621,15 @@ describe('the limit of received emails', () => {
 
   it('does not offer it to another application, or "Needs review"', async () => {
     await stored(times(50, 1))
-    await arrive({ recipients: [replyTo('a'), replyTo('b')] })
+    const other = await second()
+    await arrive({ recipients: [replyTo('a'), replyTo('d')] })
     await arrive({ headers: { 'in-reply-to': `<to-ben@${domain}>` } })
+    expect(await count(other)).toBe(0)
     expect(await count(ben)).toBe(0)
     expect((await applications.getEmailsToReview(asOwner(orgA))).total).toBe(0)
-    // Ben's own still arrives.
-    await arrive({ recipients: [replyTo('b')] })
-    expect(await count(ben)).toBe(1)
+    // What is only for the other one still arrives.
+    await arrive({ recipients: [replyTo('d')] })
+    expect(await count(other)).toBe(1)
   })
 
   it('leaves one alone that is delivered again', async () => {
@@ -1663,25 +1694,6 @@ describe('"Needs review"', () => {
   const candidateOf = async (orgId: string, applicationId: string) =>
     (await applications.findApplication(asOwner(orgId), applicationId))!
       .candidate.id
-  /** One more application of Ann. */
-  async function applyAgain() {
-    const jobId = await jobs.createJob(asOwner(orgA, ada), {
-      ...newJob,
-      title: 'Second job',
-    })
-    const { id } = await applications.createApplication(orgA, jobId, {
-      fullName: 'Ann',
-      email: 'ann@example.com',
-      phone: null,
-      linkedinUrl: null,
-      coverLetter: null,
-      source: 'careers_page',
-      consentGivenAt: new Date(),
-      resume: null,
-      answers: [],
-    })
-    return id
-  }
   async function joinTeam(name: string, role: string, orgId = orgA) {
     const [person] = await getDb()
       .insert(user)
