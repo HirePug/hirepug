@@ -1163,11 +1163,9 @@ describe('the log', () => {
     )
 
   async function expectEmptyFailure(response: Promise<Response>) {
-    const { status, text } = await response.then(async (answer) => ({
-      status: answer.status,
-      text: await answer.text(),
-    }))
-    expect({ status, text }).toEqual({ status: 500, text: '' })
+    const answer = await response
+    expect(answer.status).toBe(500)
+    expect(await answer.text()).toBe('')
   }
 
   it('has no token when the session cannot be read', async () => {
@@ -1233,6 +1231,17 @@ describe('the log', () => {
     )
     expect(log).toContain("error: '[auth]' 'Failed to get user' Error: Google")
     expect(log).not.toContain('not logged')
+  })
+
+  // `pg` gives its errors a `where`, and a transaction that cannot begin fails
+  // with one that is no failed query.
+  it('keeps an error of the database itself', async () => {
+    const { logger } = await getAuth().$context
+    const error = Object.assign(new Error('too many clients'), {
+      where: undefined,
+    })
+    const log = await logOf(async () => logger.error('error', error))
+    expect(log).toContain('too many clients')
   })
 })
 

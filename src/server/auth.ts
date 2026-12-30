@@ -108,7 +108,9 @@ function isMicrosoftVerified(profile: MicrosoftEntraIDProfile) {
 function logAuth(level: string, message: string, ...args: unknown[]) {
   const details = args.filter(
     // The values of a query that failed. The error itself is logged after it.
-    (arg) => !(typeof arg === 'object' && arg !== null && 'where' in arg),
+    (arg) =>
+      arg instanceof Error ||
+      !(typeof arg === 'object' && arg !== null && 'where' in arg),
   )
   if (level === 'error') logError('[auth]', message, ...details)
   else console.warn('[auth]', ...[message, ...details].map(withoutQuery))
