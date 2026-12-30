@@ -419,6 +419,177 @@ test('a title of one long word leaves the other columns their place', async ({
   await expect(page.getByRole('heading', { name: long })).toBeVisible()
 })
 
+/** Nothing scrolls sideways, and every "Review" is whole. */
+async function expectJobsFit(page: Page, reviews: number) {
+  const main = page.getByRole('main')
+  const box = main.locator('[data-slot=table-container]')
+  await expectNoSidewaysScroll(page)
+  expect(
+    await box.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0)
+  const { x, width } = (await box.boundingBox())!
+  const buttons = main.getByRole('link', { name: /^Review/ })
+  await expect(buttons).toHaveCount(reviews)
+  for (const button of await buttons.all()) {
+    const at = (await button.boundingBox())!
+    expect(at.x + at.width).toBeLessThanOrEqual(x + width + 0.5)
+  }
+}
+
+test('the jobs fit beside the sidebar, with the whole Review button', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Whole Buttons')
+  const usual = 'Customer Support Specialist'
+  await createBoard(page, usual, {
+    Applied: Array.from({ length: 19 }, (_, index) => `Usual Applied ${index}`),
+    Interview: ['Una Usual'],
+  })
+  await publishDraft(page)
+  const long = 'Donaudampfschiff'.repeat(8).slice(0, 120)
+  const people = (stage: string) =>
+    Array.from({ length: 208 }, (_, index) => `${stage} ${index}`)
+  const board = await createBoard(page, long, {
+    Applied: people('Applied'),
+    Interview: people('Interview'),
+    Offer: people('Offer'),
+  })
+  await publishDraft(page)
+  await queryDatabase(
+    'open',
+    `with place as (
+       insert into location (organization_id, name, position)
+       select id, $2, 99 from organization where name = $1
+       returning id, organization_id)
+     update job set location_id = place.id from place
+     where job.organization_id = place.organization_id and title = $3`,
+    ['Whole Buttons', 'Llanfair'.repeat(15), long],
+  )
+
+  const table = page.getByRole('main').getByRole('table')
+  const row = table.getByRole('row').filter({ hasText: long })
+  const heading = (name: string) =>
+    table.getByRole('columnheader', { name: new RegExp(`^${name}`) })
+  // The dots are only for the eye: they are beside the number, in one picture.
+  const dots = table.getByRole('img').locator('> :last-child > *')
+  await page.goto('/dashboard/jobs')
+  await expect(table.getByRole('row')).toHaveCount(3)
+  await expect(row).toContainText('Llanfair'.repeat(15))
+
+  for (const width of [640, 767, 768, 900, 1024, 1100, 1279, 1280, 1466]) {
+    await test.step(`${width}px`, async () => {
+      await page.setViewportSize({ width, height: 720 })
+      await expectJobsFit(page, 2)
+      for (const name of ['Job', 'Applied', 'In progress', 'Offer']) {
+        await expect(heading(name)).toBeVisible()
+      }
+      // The heading and the cells go together.
+      const everyone = width !== 768
+      await expect(heading('Everyone')).toBeVisible({ visible: everyone })
+      await expect(row.getByText('624', { exact: true })).toBeVisible({
+        visible: everyone,
+      })
+      // All of them, or none.
+      const shown = await dots.evaluateAll((all) =>
+        all.map((element) => element.getClientRects().length > 0),
+      )
+      expect(shown.length).toBeGreaterThan(0)
+      expect(new Set(shown).size).toBe(1)
+      if (width >= 1280) expect(shown[0]).toBe(true)
+      if (width <= 1100) expect(shown[0]).toBe(false)
+
+      // Each number and its dots end before the next column.
+      for (const label of [
+        '208 applied',
+        '208 in progress',
+        '208 with an offer',
+      ]) {
+        const count = row.getByRole('img', { name: label, exact: true })
+        await expect(count).toBeInViewport()
+        expect(
+          await count.evaluate((element) => {
+            const cell = element.closest('td')!.getBoundingClientRect()
+            return [...element.querySelectorAll('span')].every(
+              (part) => part.getBoundingClientRect().right <= cell.right,
+            )
+          }),
+        ).toBe(true)
+      }
+      await expect(row.getByRole('cell')).toHaveCount(everyone ? 5 : 4)
+
+      const job = (await heading('Job').boundingBox())!
+      expect(job.width).toBeGreaterThanOrEqual(100)
+      expect(
+        await table
+          .getByRole('link', { name: usual, exact: true })
+          .evaluate((link, word) => {
+            const text = link.firstChild!
+            const range = document.createRange()
+            range.setStart(text, text.textContent!.indexOf(word))
+            range.setEnd(text, text.textContent!.length)
+            return range.getClientRects().length
+          }, 'Specialist'),
+      ).toBe(1)
+    })
+  }
+
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 720 })
+    for (const name of ['Job', 'In progress', 'Offer', 'Everyone', 'Applied']) {
+      if (name === 'Everyone' && width === 768) continue
+      await heading(name).getByRole('button').click()
+      await expect(heading(name)).toHaveAttribute(
+        'aria-sort',
+        name === 'Job' ? 'ascending' : 'descending',
+      )
+      await expect(heading(name)).toContainText(name === 'Job' ? '▲' : '▼')
+      await expectJobsFit(page, 2)
+    }
+    await row.getByRole('link', { name: /^Review 208 new/ }).click()
+    await expect(page).toHaveURL(new RegExp(`${board}$`))
+    await page.goto('/dashboard/jobs')
+    await expect(table.getByRole('row')).toHaveCount(3)
+  }
+
+  // A column that goes keeps its order.
+  await heading('Everyone').getByRole('button').click()
+  await heading('Everyone').getByRole('button').click()
+  await expect(table.getByRole('rowheader').first()).toContainText(usual)
+  await page.setViewportSize({ width: 768, height: 720 })
+  await expect(heading('Everyone')).toBeHidden()
+  await expect(table.getByRole('rowheader').first()).toContainText(usual)
+
+  // A phone scrolls the whole table inside its box.
+  await page.setViewportSize({ width: 375, height: 720 })
+  await expectNoSidewaysScroll(page)
+  expect((await table.boundingBox())!.width).toBe(980)
+  await expect(heading('Everyone')).toBeVisible()
+  await expect(dots.first()).toBeVisible()
+
+  // Someone who may not see the numbers of one job.
+  const mia = await addTeammate(page, browser, 'Mia Member')
+  await shareJobs('Whole Buttons')
+  await queryDatabase(
+    'open',
+    `update job_member set role = 'can_create' from job, "user"
+     where job.id = job_id and "user".id = user_id
+       and "user".name = 'Mia Member' and job.title = $1`,
+    [long],
+  )
+  await mia.goto('/dashboard/jobs')
+  const hidden = mia.getByRole('row').filter({ hasText: long })
+  for (const width of [768, 1280]) {
+    await mia.setViewportSize({ width, height: 720 })
+    await expect(
+      hidden.getByRole('cell', { name: 'Not shown for your role' }),
+    ).toHaveCount(width === 768 ? 3 : 4)
+    await expect(hidden.getByText('–').first()).toBeVisible()
+    await expectJobsFit(mia, 1)
+  }
+})
+
 /** One hour each and ten minutes apart, so that they all overlap. */
 const planInterviews = (
   organization: string,
