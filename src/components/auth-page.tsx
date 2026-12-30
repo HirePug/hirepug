@@ -13,7 +13,13 @@ import { authClient } from '#/lib/auth-client.ts'
 export function Logo() {
   return (
     <span className="flex items-center gap-2.5 font-heading text-[23px] font-[750] tracking-[-0.03em]">
-      <img src="/pug.svg" alt="" className="h-9 w-[50px] shrink-0" />
+      <img
+        src="/pug.svg"
+        alt=""
+        className="h-9 w-[50px] shrink-0"
+        // Without a connection, the name stands in the centre by itself.
+        onError={(event) => (event.currentTarget.hidden = true)}
+      />
       HirePug
     </span>
   )

@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useState } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 
 // Kept apart from auth-page.tsx: every page loads these, public ones included,
@@ -37,14 +38,74 @@ const failedTitle = 'This page could not be loaded'
 export const failedText = (error: unknown) =>
   isUnreachable(error) ? errorMessage(error) : 'Please try again in a moment.'
 
-/** Loads the same address again. A link, so that it also works before the page's
+const unreachable =
+  'HirePug could not be reached. Check your connection and try again.'
+
+/** Whether HirePug answers at all. Asks for a file that the separate careers
+ * hostname has too, and that counts as no view of a job. */
+async function isReachable() {
+  // Without a connection this fails at once, and a press would seem to do
+  // nothing.
+  const shown = new Promise((resolve) => setTimeout(resolve, 500))
+  try {
+    await fetch('/pug.svg', {
+      method: 'HEAD',
+      cache: 'no-store',
+      // Any answer will do, also one that leads to another website.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
+    })
+    return true
+  } catch {
+    await shown
+    return false
+  }
+}
+
+/** Why the page failed, and "Try again". That loads the same address again, but
+ * only when HirePug can be reached: otherwise the browser's own error page would
+ * take the place of this one. A link, so that it also works before the page's
  * scripts have run. */
-function TryAgain() {
-  return (
-    <Button asChild variant="outline">
-      <a href="">Try again</a>
-    </Button>
-  )
+function useTryAgain(error: unknown) {
+  const [checking, setChecking] = useState(false)
+  const [misses, setMisses] = useState(0)
+
+  async function tryAgain(event: MouseEvent<HTMLAnchorElement>) {
+    // Opens in a new tab or window.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    if (checking) return
+    const link = event.currentTarget
+    const address = location.href
+    setChecking(true)
+    const reachable = await isReachable()
+    // Also before the page loads: the Stop button or Back can bring this back.
+    setChecking(false)
+    // Someone who went to another page meanwhile stays there.
+    if (!link.isConnected || location.href !== address) return
+    if (reachable) location.reload()
+    else setMisses((count) => count + 1)
+  }
+
+  return {
+    reason: (
+      <span role="alert">
+        {/* A new one each time, so that it is read out again. */}
+        <span key={misses}>{misses ? unreachable : failedText(error)}</span>
+      </span>
+    ),
+    button: (
+      <Button
+        asChild
+        variant="outline"
+        className="aria-disabled:text-muted-foreground"
+      >
+        <a href="" aria-disabled={checking || undefined} onClick={tryAgain}>
+          {checking ? 'Trying again…' : 'Try again'}
+        </a>
+      </Button>
+    ),
+  }
 }
 
 /** For a page without a dashboard that fails. The server only shows it for a
@@ -52,12 +113,11 @@ function TryAgain() {
  * also needs `codeSplitGroupings` without 'errorComponent'. Otherwise this is in
  * a script of its own, which cannot be loaded without a connection. */
 export function FailedPage({ error }: { error: unknown }) {
+  const { reason, button } = useTryAgain(error)
   return (
     <ProblemPage title={failedTitle}>
-      <p className="mb-2 leading-normal text-muted-foreground">
-        {failedText(error)}
-      </p>
-      <TryAgain />
+      <p className="mb-2 leading-normal text-muted-foreground">{reason}</p>
+      {button}
     </ProblemPage>
   )
 }
@@ -91,20 +151,22 @@ export function AuthPage({
 
 /** For a step that fails on the server. The logo above has the pug already. */
 export function AuthFailed({ error }: { error: unknown }) {
+  const { reason, button } = useTryAgain(error)
   return (
-    <AuthPage title={failedTitle} description={failedText(error)}>
-      <TryAgain />
+    <AuthPage title={failedTitle} description={reason}>
+      {button}
     </AuthPage>
   )
 }
 
 /** The same in the widget, which stands in a company's own website. */
 export function FailedCard({ error }: { error: unknown }) {
+  const { reason, button } = useTryAgain(error)
   return (
     <div className="grid justify-items-start gap-1 rounded-2xl border border-border bg-card px-5 py-5">
       <h1 className="font-semibold">{failedTitle}</h1>
-      <p className="mb-3 text-muted-foreground">{failedText(error)}</p>
-      <TryAgain />
+      <p className="mb-3 text-muted-foreground">{reason}</p>
+      {button}
     </div>
   )
 }
@@ -122,7 +184,7 @@ export const isUnreachable = (error: unknown) =>
 
 export function errorMessage(error: unknown): string {
   if (isUnreachable(error)) {
-    return 'HirePug could not be reached. Check your connection and try again.'
+    return unreachable
   }
   // What TanStack says about an answer it cannot read, such as an empty one.
   return error instanceof Error &&

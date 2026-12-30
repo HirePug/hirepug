@@ -1,10 +1,17 @@
-import type { Browser, ConsoleMessage, Locator, Page } from '@playwright/test'
+import type {
+  Browser,
+  ConsoleMessage,
+  FrameLocator,
+  Locator,
+  Page,
+} from '@playwright/test'
 import {
   addTeammate,
   createDraft,
   expect,
   newVisitor,
   publishJob,
+  queryDatabase,
   signUpWithCompany,
   test,
   website,
@@ -18,6 +25,8 @@ const words = [
   'Please try again in a moment.',
   'Try again',
 ]
+const unreachable =
+  'HirePug could not be reached. Check your connection and try again.'
 
 const isWide = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
@@ -41,6 +50,81 @@ async function expectWords(page: Page, pug: boolean) {
   expect(await isWide(page)).toBe(false)
 }
 
+/** Holds what "Try again" asks HirePug first, until the function it returns runs. */
+async function holdCheck(page: Page) {
+  const held = Promise.withResolvers<void>()
+  const asked = Promise.withResolvers<void>()
+  await page.route('**/pug.svg', async (route) => {
+    if (route.request().resourceType() !== 'fetch') return route.fallback()
+    asked.resolve()
+    await held.promise
+    await route.continue()
+  })
+  return { asked: asked.promise, release: () => held.resolve() }
+}
+
+/** Presses "Try again" twice without a connection, on a page that failed. */
+async function expectToStay(page: Page, at: Page | FrameLocator = page) {
+  await page.context().setOffline(true)
+  const address = page.url()
+  const title = at.getByRole('heading', { level: 1 })
+  const again = at.getByRole('link', { name: 'Try again', exact: true })
+  const trying = at.getByRole('link', { name: 'Trying again…' })
+  const alert = at.getByRole('alert')
+  const old = alert.locator('[data-old]')
+  const mark = () =>
+    alert.locator('span').evaluate((node) => (node.dataset.old = ''))
+  const before = await alert.innerText()
+
+  const check = await holdCheck(page)
+  await mark()
+  await again.focus()
+  await page.keyboard.press('Enter')
+  await check.asked
+  await expect(trying).toBeFocused()
+  await expect(title).toHaveText(words[0]!)
+  // Not said again yet, and another press does nothing.
+  await expect(old).toHaveText(before)
+  await page.keyboard.press('Enter')
+  await expect(trying).toBeFocused()
+  expect(await isWide(page)).toBe(false)
+  check.release()
+  await expect(old).toHaveCount(0)
+  await expect(alert).toHaveText(unreachable)
+  await expect(again).toBeFocused()
+  await page.unroute('**/pug.svg')
+
+  // The same words are put there anew, and not before someone can see that
+  // something happened.
+  await mark()
+  const pressed = Date.now()
+  await page.keyboard.press('Enter')
+  await expect(old).toHaveCount(0)
+  expect(Date.now() - pressed).toBeGreaterThanOrEqual(500)
+  await expect(alert).toHaveText(unreachable)
+  await expect(again).toBeFocused()
+  await expect(title).toHaveText(words[0]!)
+  expect(await isWide(page)).toBe(false)
+  expect(page.url()).toBe(address)
+}
+
+/** Opens a job from its list without a connection, and again with one. */
+async function expectJobAgain(visitor: Page, list: string, title: string) {
+  await visitor.goto(list)
+  await visitor.waitForLoadState('networkidle')
+  await visitor.context().setOffline(true)
+  await visitor.getByRole('link', { name: title }).click()
+  await expect(visitor.getByText(unreachable)).toBeVisible()
+  // No box of an image that could not be loaded.
+  await expect(visitor.locator('main img')).toBeHidden()
+  await expectToStay(visitor)
+  const address = visitor.url()
+  await visitor.context().setOffline(false)
+  await visitor.getByRole('link', { name: 'Try again' }).click()
+  await expect(visitor.getByRole('heading', { name: title })).toBeVisible()
+  expect(visitor.url()).toBe(address)
+}
+
 const isHydrated = (main: Locator) =>
   main.evaluate((node) =>
     Object.keys(node).some((key) => key.startsWith('__react')),
@@ -62,7 +146,19 @@ for (const [name, path, pug] of [
       javaScriptEnabled: false,
     })
     const plain = await context.newPage()
-    await expectFailed(plain, path, pug)
+    const search = `${path}?department=x`
+    const pressAgain = async (at: Page) => {
+      const again = at.waitForRequest(
+        (request) =>
+          request.isNavigationRequest() && request.url().endsWith(search),
+      )
+      await at.getByRole('link', { name: 'Try again' }).focus()
+      await at.keyboard.press('Enter')
+      await again
+      await expectWords(at, pug)
+    }
+    await expectFailed(plain, search, pug)
+    await pressAgain(plain)
     await context.close()
 
     // The same before and after the scripts have run.
@@ -71,23 +167,26 @@ for (const [name, path, pug] of [
       await held.promise
       await route.continue()
     })
-    await page.goto(path, { waitUntil: 'commit' })
+    await page.goto(search, { waitUntil: 'commit' })
     await expectWords(page, pug)
+    expect(await isHydrated(page.getByRole('main'))).toBe(false)
+    await pressAgain(page)
     expect(await isHydrated(page.getByRole('main'))).toBe(false)
     held.resolve()
     await expect.poll(() => isHydrated(page.getByRole('main'))).toBe(true)
     await expectWords(page, pug)
 
     // Loads the same address again, with its search part.
-    await page.goto(`${path}?department=x`)
-    const again = page.waitForRequest(
-      (request) =>
-        request.isNavigationRequest() &&
-        request.url().endsWith(`${path}?department=x`),
-    )
-    await page.getByRole('link', { name: 'Try again' }).focus()
-    await page.keyboard.press('Enter')
-    await again
+    await pressAgain(page)
+    // In a new tab, this one stays as it is.
+    await expect.poll(() => isHydrated(page.getByRole('main'))).toBe(true)
+    const tab = page.context().waitForEvent('page')
+    await page
+      .getByRole('link', { name: 'Try again' })
+      .click({ modifiers: ['ControlOrMeta'] })
+    await expectWords(await tab, pug)
+    expect((await tab).url()).toBe(page.url())
+    await expectWords(page, pug)
   })
 }
 
@@ -236,28 +335,132 @@ test('a job fails in the widget, and without a connection', async ({
       'background-color',
       'rgba(0, 0, 0, 0)',
     )
+    // The words about the connection take the place of the ones above.
+    await expect(frame.getByRole('alert')).toHaveText(words[1]!)
+    await expectToStay(page, frame)
+    await expect(frame.getByRole('link', { name: 'Try again' })).toBeInViewport(
+      { ratio: 1 },
+    )
+    await page.context().setOffline(false)
   }
 
   // The connection is really gone, also for scripts not loaded so far.
   // A new visitor has not seen the pug either.
   const visitor = await newVisitor(browser, baseURL)
   await visitor.setViewportSize({ width: 375, height: 700 })
-  for (const list of ['/jobs/unlucky-pages', '/embed/unlucky-pages']) {
-    await visitor.goto(list)
-    await visitor.waitForLoadState('networkidle')
-    await visitor.context().setOffline(true)
-    await visitor.getByRole('link', { name: /Juggler/ }).click()
-    await expect(
-      visitor.getByText(
-        'HirePug could not be reached. Check your connection and try again.',
-      ),
-    ).toBeVisible()
-    // No box of an image that could not be loaded.
-    await expect(visitor.locator('main img')).toBeHidden()
-    await visitor.context().setOffline(false)
-    await visitor.getByRole('link', { name: 'Try again' }).click()
-    await expect(
-      visitor.getByRole('heading', { name: 'Juggler' }),
-    ).toBeVisible()
+  await expectJobAgain(visitor, '/jobs/unlucky-pages', 'Juggler')
+  await expectJobAgain(visitor, '/embed/unlucky-pages?theme=dark', 'Juggler')
+  await expect(visitor).toHaveURL(/theme=dark/)
+
+  // One view for each time that the job opened.
+  const views = async () => {
+    const [row] = await queryDatabase<{ views: number }>(
+      'open',
+      `select coalesce(sum(count), 0)::int as views
+       from job_view_daily join organization on organization.id = organization_id
+       where organization.name = $1`,
+      ['Unlucky Pages'],
+    )
+    return row!.views
   }
+  await expect.poll(views).toBe(2)
+  await visitor.waitForLoadState('networkidle')
+  expect(await views()).toBe(2)
+})
+
+test.describe('with a hostname for careers pages', () => {
+  test.use({ baseURL: 'http://localhost:3104' })
+
+  test('"Try again" works there too', async ({ page, browser }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Distant Doors')
+    const address = await publishJob(page, 'Fire Eater')
+    expect(new URL(address).host).toBe('jobs.localhost:3104')
+    const visitor = await newVisitor(browser)
+    await visitor.setViewportSize({ width: 375, height: 700 })
+    await expectJobAgain(visitor, new URL('.', address).href, 'Fire Eater')
+  })
+})
+
+test('going to Sign in without a connection says so', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 })
+  const back = page.getByRole('link', { name: 'Back to sign in' })
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+  await page.goto('/forgot-password')
+  await page.waitForLoadState('networkidle')
+  await page.context().setOffline(true)
+  await back.click()
+  await expect(page.getByText(unreachable)).toBeVisible()
+  await expect(page.getByText('Loading…')).toHaveCount(0)
+  await expect(page).toHaveURL('/sign-in')
+  await expectToStay(page)
+
+  // Someone who leaves before the answer stays where they went.
+  await page.context().setOffline(false)
+  const check = await holdCheck(page)
+  await page.getByRole('link', { name: 'Try again' }).click()
+  await check.asked
+  await page.goBack()
+  await page.getByLabel('Email').fill('typed@example.com')
+  const answer = page.waitForResponse('**/pug.svg')
+  check.release()
+  await (await answer).finished()
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)))
+  await expect(page.getByLabel('Email')).toHaveValue('typed@example.com')
+  await page.unroute('**/pug.svg')
+
+  // No answer at all counts as no connection, after ten seconds.
+  test.slow()
+  await page.context().setOffline(true)
+  await back.click()
+  await expect(page.getByText(unreachable)).toBeVisible()
+  await page.context().setOffline(false)
+  await holdCheck(page)
+  await page.getByRole('link', { name: 'Try again' }).click()
+  await expect(page.getByRole('link', { name: 'Trying again…' })).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: 'Try again', exact: true }),
+  ).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText(unreachable)).toBeVisible()
+  await page.unroute('**/pug.svg')
+
+  await page.getByRole('link', { name: 'Try again' }).click()
+  await expect(signIn).toBeEnabled()
+  await expect(page).toHaveURL('/sign-in')
+
+  await page.goto('/forgot-password')
+  await back.click()
+  await expect(signIn).toBeEnabled()
+})
+
+test('someone who is signed in goes from Sign in to the dashboard', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Revolving Doors')
+  await page.goto('/sign-in')
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await expect(page).toHaveURL('/dashboard')
+})
+
+test('the name above Sign in is in the centre when the pug cannot be loaded', async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>()
+  await page.route('**/pug.svg', async (route) => {
+    await held.promise
+    await route.abort()
+  })
+  await page.goto('/sign-in', { waitUntil: 'commit' })
+  const main = page.getByRole('main')
+  await expect.poll(() => isHydrated(main)).toBe(true)
+  const logo = main.locator(':scope > span')
+  await expect(logo.locator('img')).toBeVisible()
+  held.resolve()
+  await expect(logo.locator('img')).toBeHidden()
+  const offCentre = await logo.evaluate((node) => {
+    const text = document.createRange()
+    text.selectNodeContents(node.lastChild!)
+    const { left, right } = text.getBoundingClientRect()
+    return Math.abs((left + right - document.documentElement.clientWidth) / 2)
+  })
+  expect(offCentre).toBeLessThan(1)
 })

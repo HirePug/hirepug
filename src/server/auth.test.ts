@@ -990,6 +990,31 @@ describe('sessions', () => {
     }
   })
 
+  it('counts as signed out when the session is deleted while it is extended', async () => {
+    const ann = await signUp('ann')
+    const { id, expiresAt } = (await current(ann.headers))!
+    // Two hours after it was last extended.
+    await getDb()
+      .update(session)
+      .set({ expiresAt: new Date(expiresAt.getTime() - day / 12) })
+      .where(eq(session.id, id))
+    const { reading } = await getDb().transaction(async (tx) => {
+      await tx.delete(session).where(eq(session.id, id))
+      // Still finds the session, and then waits here to extend it.
+      const read = api().getSession({ headers: ann.headers })
+      await vi.waitFor(async () => {
+        const { rows } = await getPool().query(
+          `select from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock'
+             and query like 'update "session"%'`,
+        )
+        expect(rows).toHaveLength(1)
+      })
+      return { reading: read }
+    })
+    expect(await reading).toBeNull()
+  })
+
   it('lists the sessions that still work, the current one first, without tokens', async () => {
     const ann = await signUp('ann')
     await signUp('ben')

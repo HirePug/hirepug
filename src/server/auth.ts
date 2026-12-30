@@ -263,6 +263,15 @@ function createAuth() {
         ) {
           await auditFailedSignIn(ctx.body.email)
         }
+        // The session was deleted while Better Auth extended it, so there is
+        // none. Its other failures to read one have status 500.
+        if (
+          ctx.path === '/get-session' &&
+          isAPIError(ctx.context.returned) &&
+          ctx.context.returned.status === 'UNAUTHORIZED'
+        ) {
+          return ctx.json(null)
+        }
       }),
     },
     databaseHooks: {
