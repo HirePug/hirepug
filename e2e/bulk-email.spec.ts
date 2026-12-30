@@ -370,7 +370,10 @@ test('the server checks the email too', async ({ page }) => {
 })
 
 test('closing asks first when something would be lost', async ({ page }) => {
-  await openTable(page, 'Careful Closers', { Applied: ['Ann One'] })
+  await signUpWithCompany(page, 'Olga Owner', 'Careful Closers')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  // Not a new load, so that Back stays within the app.
+  await button(page, 'Table').click()
   await box(page, 'Ann One').check()
   const asked = answering(page)
   const ways = {
