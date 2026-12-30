@@ -428,10 +428,14 @@ test('job views show ten jobs, and all of them when asked', async ({
   await expectBars(twelve)
   // It ends with the visit.
   await page.getByRole('link', { name: 'Candidates' }).click()
-  await expect(page).toHaveURL(/candidates/)
+  // The address changes while Reports is still there.
+  await expect(section).toHaveCount(0)
   await page.goBack()
   await expectBars(ten)
-  await expect(all).toBeEnabled()
+  await all.click()
+  await expectBars(twelve)
+  await page.reload()
+  await expectBars(ten)
 })
 
 test('one of many is not 0%, and the label of the chart covers no text', async ({
