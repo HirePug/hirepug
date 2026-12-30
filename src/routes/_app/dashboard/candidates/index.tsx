@@ -31,7 +31,10 @@ import {
   applicationsQuery,
   jobStagesQuery,
 } from '#/lib/functions/applications.ts'
-import { emailsToReviewCountQuery } from '#/lib/functions/emails.ts'
+import {
+  countEmailsToReview,
+  emailsToReviewCountQuery,
+} from '#/lib/functions/emails.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 import { tagsQuery } from '#/lib/functions/tags.ts'
 
@@ -65,6 +68,17 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     shown: z.int().min(1).max(MAX_SHOWN).default(STEP).catch(STEP),
   }),
   search: { middlewares: [stripSearchParams(defaults)] },
+  // Not in the loader: a page that was open before shows without waiting for it,
+  // and whether there is a link is decided as the page opens.
+  beforeLoad: async ({ context: { queryClient }, cause }) => {
+    if (cause !== 'enter') return
+    const viewer = await queryClient.ensureQueryData(viewerQuery)
+    if (!viewer?.organization?.canManage) return
+    // Not through the query, which can be waiting for a connection. Without the
+    // number, there is no link.
+    const count = await countEmailsToReview().catch(() => undefined)
+    queryClient.setQueryData(emailsToReviewCountQuery.queryKey, count)
+  },
   loaderDeps: ({ search }) => search,
   loader: async ({ context: { queryClient }, deps, cause }) => {
     // After "Show more", the page shows the rows it has and loads the others
@@ -80,8 +94,9 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
       queryClient.ensureQueryData(applicationsQuery(listOf(deps))),
       queryClient.ensureQueryData(jobStagesQuery),
       queryClient.ensureQueryData(tagsQuery),
-      // Never fails: without the number, there is no link.
-      viewer?.organization?.canManage &&
+      // Never fails: the number then stays as it was.
+      cause === 'stay' &&
+        viewer?.organization?.canManage &&
         queryClient.prefetchQuery(emailsToReviewCountQuery),
     ])
   },
@@ -148,16 +163,26 @@ function Candidates() {
     ...emailsToReviewCountQuery,
     enabled: canManage,
   })
-  const reviewLink = canManage && toReview > 0 && (
+  // The last number in the link, which keeps its room when nothing is left. It
+  // stays 0 when there was nothing as the page opened: a link that appears would
+  // move the list.
+  const [linkCount, setLinkCount] = useState(canManage ? toReview : 0)
+  if (linkCount > 0 && toReview > 0 && toReview !== linkCount) {
+    setLinkCount(toReview)
+  }
+  const reviewLink = canManage && linkCount > 0 && (
     <Button
       asChild
       variant="link"
       // It gets what the button beside it leaves.
-      className="min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial"
+      className={cn(
+        'min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial',
+        toReview === 0 && 'invisible',
+      )}
     >
       <Link to="/dashboard/candidates/needs-review">
-        {toReview.toLocaleString('en-US')}{' '}
-        {toReview === 1 ? 'email needs review' : 'emails need review'}
+        {linkCount.toLocaleString('en-US')}{' '}
+        {linkCount === 1 ? 'email needs review' : 'emails need review'}
       </Link>
     </Button>
   )
@@ -297,13 +322,14 @@ function Candidates() {
         <div
           className={cn(
             'flex flex-col gap-4',
-            // shortcut: room for the sentence on two lines up to 999 candidates.
-            // More of them can still make it wrap in windows of 336 to 360px.
+            // shortcut: room for the sentence on two lines up to 9,999 candidates
+            // across 99 open jobs. More of them can still make it wrap in windows
+            // of 360 to 376px, and then a filter moves the list.
             canManage
-              ? '@max-[17rem]:min-h-[178px]'
-              : '@max-[17rem]:min-h-[100px]',
+              ? '@max-[18.5rem]:min-h-[178px]'
+              : '@max-[18.5rem]:min-h-[100px]',
             reviewLink
-              ? '@max-[21rem]:min-h-[178px] @min-[43rem]:flex-row @min-[43rem]:items-center @min-[43rem]:justify-between'
+              ? '@max-[17rem]:min-h-[188px] @max-[21rem]:min-h-[178px] @min-[43rem]:flex-row @min-[43rem]:items-center @min-[43rem]:justify-between'
               : '@md:flex-row @md:items-center @md:justify-between @md:gap-3',
           )}
         >
@@ -326,8 +352,10 @@ function Candidates() {
                   ? [
                       // The link wraps before the button does.
                       'sm:*:last:shrink-0 @max-md:gap-x-2',
-                      // Or the long text would take four lines.
-                      filtered && '@max-2xs:*:first:min-w-19',
+                      // Or the long text would take four lines. The link takes
+                      // two, and only in the narrowest windows more.
+                      filtered &&
+                        '@max-2xs:*:first:min-w-[94.5px] @max-[17rem]:*:first:min-w-19',
                     ]
                   : // Just room for two lines beside the title.
                     '@md:@max-lg:*:last:px-3.5',
