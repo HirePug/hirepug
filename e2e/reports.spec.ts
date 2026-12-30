@@ -6,6 +6,7 @@ import {
   createBoard,
   createDraft,
   expect,
+  holdScripts,
   queryDatabase,
   shareJobs,
   signUpWithCompany,
@@ -295,6 +296,146 @@ test('job views stand beside how many people applied', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     375,
   )
+})
+
+test('job views show ten jobs, and all of them when asked', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Busy Windows')
+  // Twelve jobs were viewed two months ago, ten of them also three weeks ago,
+  // and nine also today. Job 7 and job 8 have as many views.
+  await queryDatabase(
+    'open',
+    `with added as (
+       insert into job (organization_id, title, slug, status, published_at,
+         workplace_type, employment_type, salary_currency, salary_period)
+       select id, 'Job ' || n, 'job-' || n, 'open', now(), 'remote',
+         'full_time', 'USD', 'year'
+       from organization, generate_series(1, 12) n where name = $1
+       returning id, organization_id, substr(title, 5)::int as n
+     ), staged as (
+       insert into stage (organization_id, job_id, name, position, kind)
+       select organization_id, id, 'Applied', 0, 'applied' from added
+     )
+     insert into job_view_daily (organization_id, job_id, day, count)
+     select organization_id, id, (now() at time zone 'UTC')::date - ago,
+       case n when 7 then 8 else n end * 10
+     from added, (values (60, 1), (20, 3), (0, 4)) as days (ago, first)
+     where n >= first`,
+    ['Busy Windows'],
+  )
+  const names = (...numbers: number[]) => numbers.map((n) => `Job ${n}`)
+  const ten = names(12, 11, 10, 9, 7, 8, 6, 5, 4, 3)
+  const twelve = [...ten, ...names(2, 1)]
+  const section = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Job views' }),
+  })
+  const bars = section.getByRole('listitem')
+  const all = section.getByRole('button', { name: 'Show all 12 jobs' })
+  const less = section.getByRole('button', { name: 'Show less' })
+  const either = section.getByRole('button', { name: /^Show / })
+  const swap = section.getByRole('button', { name: /between chart and table$/ })
+  const expectBars = async (jobs: string[]) => {
+    await expect(bars.locator('span:first-child')).toHaveText(jobs)
+    await expect(section.getByRole('row')).toHaveCount(0)
+  }
+  const expectRows = async (jobs: string[]) => {
+    await expect(section.getByRole('rowheader')).toHaveText(jobs)
+    await expect(section.getByRole('row')).toHaveCount(jobs.length + 1)
+    await expect(bars).toHaveCount(0)
+  }
+  const expectNoSideways = async () =>
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(page.viewportSize()!.width)
+
+  const release = await holdScripts(page)
+  await page.goto('/dashboard/reports?period=90d', { waitUntil: 'commit' })
+  await expect(all).toBeDisabled()
+  await release()
+  await all.click()
+  await expectBars(twelve)
+  await less.click()
+  await expectBars(ten)
+  // The other sections have no such button.
+  await expect(page.getByRole('button', { name: /^Show / })).toHaveCount(1)
+
+  for (const width of [375, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expectBars(ten)
+    await expectNoSideways()
+    const texts = await bars.allTextContents()
+    const places = () =>
+      bars.evaluateAll((items) =>
+        items.slice(0, 10).map((item) => {
+          const bar = item.querySelector('[style]')!.getBoundingClientRect()
+          return [bar.top, bar.left, bar.width].map(Math.round)
+        }),
+      )
+    await all.scrollIntoViewIfNeeded()
+    await all.focus()
+    const before = await places()
+    await expect(all).toHaveAttribute('aria-expanded', 'false')
+    await page.keyboard.press('Enter')
+    await expectBars(twelve)
+    await expect(less).toBeFocused()
+    await expect(less).toHaveAttribute('aria-expanded', 'true')
+    expect(await places()).toEqual(before)
+    expect((await bars.allTextContents()).slice(0, 10)).toEqual(texts)
+    await expectNoSideways()
+    await less.scrollIntoViewIfNeeded()
+    await page.keyboard.press('Enter')
+    await expectBars(ten)
+    await expect(all).toBeFocused()
+    await expect(all).toHaveAttribute('aria-expanded', 'false')
+    await expect(all).toBeInViewport({ ratio: 1 })
+
+    // The chart and the table share the choice.
+    await all.click()
+    await swap.click()
+    await expectRows(twelve)
+    await expectNoSideways()
+    await less.click()
+    await expectRows(ten)
+    await expect(all).toBeInViewport({ ratio: 1 })
+    await expectNoSideways()
+    await all.click()
+    await expectRows(twelve)
+    await less.click()
+    await swap.click()
+    await expectBars(ten)
+  }
+
+  // The choice stays while the period and the job change.
+  await all.click()
+  const job = page.getByLabel('Job', { exact: true })
+  await job.selectOption('Job 2')
+  await expectBars(names(2))
+  await expect(either).toHaveCount(0)
+  await job.selectOption('All jobs')
+  await expectBars(twelve)
+  const period = page.getByLabel('Period', { exact: true })
+  await period.selectOption('Last 30 days')
+  await expectBars(ten)
+  await expect(either).toHaveCount(0)
+  await period.selectOption('Custom')
+  await page.getByLabel('From').fill(new Date().toISOString().slice(0, 10))
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expectBars(ten.slice(0, 9))
+  await expect(either).toHaveCount(0)
+  await period.selectOption('Last 90 days')
+  await expectBars(twelve)
+  // It ends with the visit.
+  await page.getByRole('link', { name: 'Candidates' }).click()
+  // The address changes while Reports is still there.
+  await expect(section).toHaveCount(0)
+  await page.goBack()
+  await expectBars(ten)
+  await all.click()
+  await expectBars(twelve)
+  await page.reload()
+  await expectBars(ten)
 })
 
 test('one of many is not 0%, and the label of the chart covers no text', async ({

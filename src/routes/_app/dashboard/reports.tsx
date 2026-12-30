@@ -1,8 +1,13 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
+import {
+  createFileRoute,
+  stripSearchParams,
+  useHydrated,
+} from '@tanstack/react-router'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { BarList } from '#/components/bar-list.tsx'
+import { keepInPlace } from '#/components/conversation.tsx'
 import { Field, nativeSelectClass } from '#/components/form.tsx'
 import { LineChart } from '#/components/line-chart.tsx'
 import { PageHeader, PageTitle } from '#/components/page.tsx'
@@ -287,8 +292,14 @@ const ofThose: Record<string, string> = {
   offer: 'with an offer',
 }
 
+/** How many jobs "Job views" shows at first. */
+const SHOWN_JOBS = 10
+
 function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
   const { stages, stageDays, origins, sources, numbers, jobViews } = report
+  const hydrated = useHydrated()
+  const [allJobs, setAllJobs] = useState(false)
+  const shownJobs = allJobs ? jobViews : jobViews.slice(0, SHOWN_JOBS)
   // Stages of one job have their own names; all jobs are compared by kind.
   const stageName = (stage: string) =>
     oneJob ? stage : (kindNames[stage] ?? stage)
@@ -381,7 +392,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
           <DataTable
             columns={['Job', 'Views', 'Applied', 'Rate']}
             widths={[40, 20, 24, 16]}
-            rows={jobViews.map(({ title, views, applied }) => [
+            rows={shownJobs.map(({ title, views, applied }) => [
               title,
               formatCount(views),
               formatCount(applied),
@@ -389,9 +400,28 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
             ])}
           />
         }
+        more={
+          jobViews.length > SHOWN_JOBS && (
+            <Button
+              variant="link"
+              className="self-start"
+              aria-expanded={allJobs}
+              disabled={!hydrated}
+              onClick={(event) => {
+                if (allJobs)
+                  keepInPlace(event.currentTarget, () => setAllJobs(false))
+                else setAllJobs(true)
+              }}
+            >
+              {allJobs
+                ? 'Show less'
+                : `Show all ${formatCount(jobViews.length)} jobs`}
+            </Button>
+          )
+        }
       >
         <BarList
-          rows={jobViews.map(({ title, views, applied }) => ({
+          rows={shownJobs.map(({ title, views, applied }) => ({
             label: title,
             value: views,
             text: formatCount(views),
@@ -453,12 +483,15 @@ function ChartSection({
   description,
   empty,
   table,
+  more,
   children,
 }: {
   title: string
   description: string
   empty: boolean
   table: ReactNode
+  /** Below the chart, and below the table. */
+  more?: ReactNode
   children: ReactNode
 }) {
   const [asTable, setAsTable] = useState(false)
@@ -494,6 +527,7 @@ function ChartSection({
       ) : (
         children
       )}
+      {more}
     </section>
   )
 }
