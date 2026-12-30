@@ -313,6 +313,20 @@ test('a long list comes in parts, and is marked as read at once', async ({
   await expect(items(page).last().getByRole('link')).toBeFocused()
   await expect(showMore(page)).toHaveCount(0)
 
+  // The rest of a double click lands on a new one, and does not open it.
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  await showMore(page).scrollIntoViewIfNeeded()
+  const { x, y, width, height } = (await showMore(page).boundingBox())!
+  await page.mouse.click(x + width / 2, y + height / 2)
+  await page.waitForFunction(
+    () => document.querySelectorAll('main li').length > 50,
+  )
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(feed)
+  await expect(items(page)).toHaveCount(52)
+
   await page.goto(feed, { waitUntil: 'networkidle' })
   await expect(items(page)).toHaveCount(50)
   await cutOff(page, 'POST')

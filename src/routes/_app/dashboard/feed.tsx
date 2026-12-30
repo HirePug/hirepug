@@ -5,12 +5,13 @@ import {
 } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { MouseEvent, RefObject } from 'react'
 import { toast } from 'sonner'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { personName } from '#/components/feedback.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { EmptyState, PageTitle } from '#/components/page.tsx'
+import { ignoreDoubleClick } from '#/components/stage-change.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -83,15 +84,16 @@ function Feed() {
   const items = data.pages.flatMap((page) => page.items)
 
   // The first new one gets the focus, unless someone has gone on.
-  const added = useRef<number>(undefined)
+  const asked = useRef<{ shown: number; click: MouseEvent }>(undefined)
   useEffect(() => {
-    if (added.current === undefined || items.length <= added.current) return
+    const from = asked.current
+    if (!from || items.length <= from.shown) return
+    asked.current = undefined
+    const added = [...(list.current?.children ?? [])].slice(from.shown)
+    ignoreDoubleClick(from.click, added)
     const { activeElement } = document
     if (activeElement === document.body || activeElement === moreButton.current)
-      list.current?.children[added.current]
-        ?.querySelector('a')
-        ?.focus({ preventScroll: true })
-    added.current = undefined
+      added[0]?.querySelector('a')?.focus({ preventScroll: true })
   }, [items.length])
 
   return (
@@ -137,13 +139,13 @@ function Feed() {
               disabled={!hydrated}
               aria-disabled={busy}
               className={askingClass}
-              onClick={() =>
+              onClick={(click) =>
                 ask(async () => {
-                  added.current = items.length
+                  asked.current = { shown: items.length, click }
                   try {
                     await fetchNextPage({ throwOnError: true })
                   } catch (error) {
-                    added.current = undefined
+                    asked.current = undefined
                     // Nobody waits for it on another page.
                     if (list.current) throw error
                   }
