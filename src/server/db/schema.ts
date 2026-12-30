@@ -685,6 +685,17 @@ export const interviewInterviewer = pgTable(
   ],
 )
 
+/** The secret link with which a person's calendar reads their interviews, in all
+ * their organizations. */
+export const calendarFeed = pgTable('calendar_feed', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  /** Of the token in the link, which is not stored. */
+  tokenHash: text().notNull().unique(),
+  createdAt: timestamp({ withTimezone: true }).notNull(),
+})
+
 export const emailTemplate = pgTable(
   'email_template',
   {

@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
+import { isLink } from '#/lib/interviews.ts'
 
 export function PageTitle({
   children,
@@ -288,8 +289,6 @@ export function Pages({
     </nav>
   )
 }
-
-export const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text)
 
 /** A text from a person. It becomes a link if it is a web address. */
 export function TextOrLink({

@@ -18,6 +18,9 @@ export function isTimeZone(timeZone: string) {
   }
 }
 
+/** Whether a text is nothing but a web address. */
+export const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text)
+
 export const interviewSchema = z.object({
   date: z.iso.date('Choose a date.'),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Choose a time.'),

@@ -6,18 +6,26 @@ import {
 } from '@tanstack/react-router'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton, useAction } from '#/components/actions.tsx'
+import { ConfirmButton, CopyButton, useAction } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
+  Field,
   FormError,
   SubmitButton,
   TextareaField,
+  errorMessage,
   useForm,
 } from '#/components/form.tsx'
 import { PageTitle, Section } from '#/components/page.tsx'
 import { LocalTime, formatLocal } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
+import { Button } from '#/components/ui/button.tsx'
 import { signatureSchema } from '#/lib/email-templates.ts'
+import {
+  calendarLinkQuery,
+  createCalendarLink,
+  resetCalendarLink,
+} from '#/lib/functions/calendar.ts'
 import { saveSignature, signatureQuery } from '#/lib/functions/emails.ts'
 import {
   sessionsQuery,
@@ -31,6 +39,7 @@ export const Route = createFileRoute('/_app/dashboard/profile')({
     Promise.all([
       queryClient.ensureQueryData(sessionsQuery),
       queryClient.ensureQueryData(signatureQuery),
+      queryClient.ensureQueryData(calendarLinkQuery),
     ]),
   head: () => ({ meta: [{ title: 'My profile · HirePug' }] }),
   component: Profile,
@@ -42,6 +51,7 @@ function Profile() {
       <PageTitle>My profile</PageTitle>
       <div>
         <SignatureSection />
+        <CalendarSection />
         <SessionsSection />
       </div>
     </>
@@ -95,6 +105,117 @@ function SignatureSection() {
           Save
         </SubmitButton>
       </form>
+    </Section>
+  )
+}
+
+function CalendarSection() {
+  const queryClient = useQueryClient()
+  const { data: saved, error } = useSuspenseQuery(calendarLinkQuery)
+  const hydrated = useHydrated()
+  const [pending, setPending] = useState(false)
+  /** The link that was just made. It cannot be loaded again. */
+  const [made, setMade] =
+    useState<Awaited<ReturnType<typeof createCalendarLink>>>()
+  // Not once it was replaced elsewhere, or someone else is signed in.
+  const url =
+    made?.createdAt.getTime() === saved?.createdAt.getTime() &&
+    !isOtherPersonError(error)
+      ? made?.url
+      : undefined
+  const field = useRef<HTMLInputElement>(null)
+  const buttons = useRef<HTMLFieldSetElement>(null)
+  /** What came of the last press of a button. */
+  const outcome = useRef<'made' | 'failed'>(undefined)
+  useLayoutEffect(() => {
+    // The button lost the focus while it was off, or is gone. Someone can be
+    // somewhere else by now.
+    if (
+      pending ||
+      !outcome.current ||
+      document.activeElement !== document.body
+    ) {
+      return
+    }
+    const place =
+      (outcome.current === 'made' && field.current) ||
+      buttons.current?.querySelector('button:last-of-type')
+    if (place instanceof HTMLElement) place.focus({ preventScroll: true })
+    // Not after every load, which gives a new `saved` for the same link.
+  }, [pending, saved?.createdAt.getTime()])
+
+  async function make(change: typeof createCalendarLink, message?: string) {
+    // Or the message of the last try stands beside the new result.
+    toast.dismiss()
+    setPending(true)
+    try {
+      const link = await change()
+      // An older answer that is still on its way must not replace it.
+      await queryClient.cancelQueries(calendarLinkQuery)
+      queryClient.setQueryData(calendarLinkQuery.queryKey, {
+        createdAt: link.createdAt,
+      })
+      setMade(link)
+      outcome.current = 'made'
+      if (message) toast.success(message)
+    } catch (failure) {
+      outcome.current = 'failed'
+      toast.error(errorMessage(failure))
+    }
+    setPending(false)
+    // Another tab may have made or replaced one.
+    void queryClient.invalidateQueries(calendarLinkQuery)
+  }
+
+  return (
+    <Section
+      title="Calendar"
+      description="See your interviews from all your organizations in Google Calendar, Outlook or Apple Calendar. Add the link there as a calendar from a URL. Changes can take a day to show up."
+    >
+      {url ? (
+        <Field
+          ref={field}
+          label="Calendar link"
+          name="calendarLink"
+          value={url}
+          readOnly
+          hint="Copy it now. It is shown only once. Anyone who has it can see your interviews, so keep it to yourself."
+        />
+      ) : (
+        saved && (
+          <p className="leading-normal">
+            You have a calendar link, made on{' '}
+            <LocalTime at={saved.createdAt} after="." /> It was shown only once.
+            If you lost it, reset it to get a new one.
+          </p>
+        )
+      )}
+      <fieldset
+        ref={buttons}
+        disabled={pending || !hydrated}
+        // Alone, the text of "Reset link" starts where the text above does.
+        className={`flex flex-wrap items-center gap-2 ${saved && !url ? '-ml-3.5' : ''}`}
+      >
+        {url && <CopyButton size="sm" text={url} />}
+        {saved ? (
+          <ConfirmButton
+            // Closes the dialog at once, so that it does not take the focus
+            // from the new link.
+            key={made?.createdAt.getTime()}
+            label="Reset link"
+            ariaLabel="Reset link"
+            title="Reset your calendar link?"
+            description="The old link stops working at once, and you get a new one to add to your calendar. Calendars that used the old one get no more updates, and can keep the interviews they already have."
+            onConfirm={() =>
+              void make(resetCalendarLink, 'Calendar link reset')
+            }
+          />
+        ) : (
+          <Button onClick={() => void make(createCalendarLink)}>
+            Create link
+          </Button>
+        )}
+      </fieldset>
     </Section>
   )
 }
