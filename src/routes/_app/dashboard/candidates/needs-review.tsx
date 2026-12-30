@@ -267,7 +267,7 @@ function AttachDialog({
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="max-h-[90svh] grid-cols-1 overflow-y-auto"
+        className="max-h-[90svh] grid-cols-1 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           onClosed()
@@ -327,8 +327,9 @@ function AttachDialog({
               ))}
             </fieldset>
           )}
-          {/* Over the padding of the dialog. What scrolls behind it fades out. */}
-          <div className="sticky bottom-0 -mx-7 -mb-7 grid gap-4 bg-background px-7 pb-7 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2.5 before:bg-linear-to-t before:from-background">
+          {/* As wide as the dialog, with its padding below. What scrolls behind it
+              fades out. */}
+          <div className="sticky bottom-0 -mx-7 grid gap-4 bg-background px-7 pb-7 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2.5 before:bg-linear-to-t before:from-background">
             {!hasNone && (
               <FormError>
                 {errors.applicationId ? (
