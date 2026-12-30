@@ -22,7 +22,6 @@ function holdBar(bar: HTMLElement, room: number) {
   if (!holder || bar.parentElement !== holder) return
   // Where it is when it does not stick.
   bar.style.position = 'static'
-  bar.style.top = 'auto'
   const { top } = bar.getBoundingClientRect()
   bar.style.position = ''
   // The gap is of the box that lays it out.
@@ -30,7 +29,7 @@ function holdBar(bar: HTMLElement, room: number) {
   const added = room + (parseFloat(getComputedStyle(box).rowGap) || 0)
   const { scrollHeight } = document.documentElement
   const end = Math.max(0, scrollHeight - added - window.innerHeight)
-  bar.style.top = `${top + window.scrollY - end}px`
+  bar.style.setProperty('--bar-top', `${top + window.scrollY - end}px`)
 }
 
 /** Lets a dialog that would reach behind a message, which starts at `start`, end
@@ -76,7 +75,6 @@ function place(messages: HTMLElement) {
   let bottom = edge
   for (const bar of bars) {
     if (stays) holdBar(bar, room)
-    else bar.style.top = ''
     const box = bar.getBoundingClientRect()
     const reaches = box.bottom > window.innerHeight - edge - height - gap
     if (reaches && box.top < window.innerHeight)

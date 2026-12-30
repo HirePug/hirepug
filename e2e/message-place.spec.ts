@@ -399,6 +399,34 @@ test('a message is above the note with "Undo"', async ({ page }) => {
   }
 })
 
+test('a note that comes after a message is in sight in a lower window', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Later Notes')
+  await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 12 }, (_, n) => `Person ${n + 1}`),
+  })
+  await page.setViewportSize(phone)
+  await page.reload({ waitUntil: 'networkidle' })
+  const undo = button(page, 'Undo')
+  const move = async () => {
+    await button(page, 'Move Person 3').click()
+    await page.getByRole('menuitem', { name: /Interview/ }).click()
+    await expect(undo).toBeEnabled()
+  }
+  await move()
+  await (
+    await failLater(page)
+  )()
+  await undo.click()
+  await expect(undo).toHaveCount(0)
+  await closeMessage(page)
+  await page.setViewportSize({ width: 375, height: 450 })
+  await move()
+  await expectFree(undo)
+})
+
 test('a dialog ends above a message, and its top stays where it is', async ({
   page,
 }) => {

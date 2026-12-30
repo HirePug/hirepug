@@ -162,6 +162,9 @@
     flex: none;
     height: var(--message-room);
   }
+  html[data-message-stays] main :is([data-save-bar], [data-table-note]) {
+    top: var(--bar-top);
+  }
   /* When a row at the top of the screen changes places with the next one, some
      browsers scroll the page along with one of them. */
   ol:has([data-move]) {
