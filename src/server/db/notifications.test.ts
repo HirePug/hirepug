@@ -1,0 +1,409 @@
+import { and, asc, eq } from 'drizzle-orm'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
+import { newJob } from '#/components/job-form.tsx'
+import type { JobRole } from '#/lib/jobs.ts'
+import { receiveApplication } from '#/server/applications.ts'
+import { getEmailsToReview } from '#/server/db/applications.ts'
+import { getDb } from '#/server/db/client.ts'
+import * as feedback from '#/server/db/feedback.ts'
+import { attachEmail, storeReceivedEmail } from '#/server/db/inbound.ts'
+import {
+  addToTeam,
+  changeTeamRole,
+  removeFromTeam,
+} from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
+import * as jobs from '#/server/db/jobs.ts'
+import {
+  countUnread,
+  listNotifications,
+  markRead,
+} from '#/server/db/notifications.ts'
+import { findMembership } from '#/server/db/organizations.ts'
+import {
+  application,
+  candidate,
+  emailMessage,
+  jobMember,
+  member,
+  note,
+  notification,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+import { getEnv } from '#/server/env.ts'
+
+const queueEmail = vi.hoisted(() =>
+  vi.fn(async (_: unknown, __: unknown, ___: { to: string }) => {}),
+)
+const scheduleEmail = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('#/server/jobs/email.ts', () => ({ queueEmail, scheduleEmail }))
+
+// Ada owns the company, Bea is an admin, and Cem and Dan are members. Ada leads
+// the job. Dan is not on it.
+let orgId: string
+let ada: Viewer
+let bea: Viewer
+let cem: Viewer
+let dan: Viewer
+let jobId: string
+
+async function join(name: string, role: string, org = orgId) {
+  const [person] = await getDb()
+    .insert(user)
+    .values({ name, email: `${name}@x.com` })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId: person!.id, organizationId: org, role })
+  return (await findMembership(person!.id, org))!
+}
+
+async function createOrg(slug: string) {
+  const [row] = await getDb()
+    .insert(organization)
+    .values({ name: slug, slug })
+    .returning()
+  return row!.id
+}
+
+/** Through the careers page. Returns the application's id. */
+async function apply(fullName: string) {
+  await receiveApplication(
+    { id: orgId, name: 'acme', slug: 'acme' },
+    { id: jobId, title: 'Cook', slug: 'cook' },
+    {
+      fullName,
+      email: `${fullName}@example.com`,
+      phone: null,
+      linkedinUrl: null,
+      coverLetter: null,
+      source: 'careers_page',
+      consentGivenAt: new Date(),
+      resume: null,
+      answers: [],
+    },
+  )
+  const [row] = await getDb()
+    .select({ id: application.id })
+    .from(application)
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .where(eq(candidate.fullName, fullName))
+  return row!.id
+}
+
+const token = (applicationId: string) => applicationId.replaceAll('-', '')
+const receive = (from: string, to: string, id: string = crypto.randomUUID()) =>
+  storeReceivedEmail(
+    {
+      id,
+      receivedAt: new Date(),
+      recipients: [`${to}@reply.example.com`],
+      from,
+      subject: 'Secret subject',
+      text: 'Secret text',
+      html: '',
+      messageId: `<${id}@mail.example>`,
+      headers: new Map(),
+      attachments: [],
+    },
+    [],
+  )
+const answer = async (applicationId: string, from = 'Ann@example.com') => {
+  await getDb()
+    .update(application)
+    .set({ replyToken: token(applicationId) })
+    .where(eq(application.id, applicationId))
+  await receive(from, `reply+${token(applicationId)}`)
+}
+
+const setRole = (person: Viewer, role: Exclude<JobRole, 'lead'>) =>
+  changeTeamRole(ada, jobId, person.userId, role)
+const items = async (viewer: Viewer) => (await listNotifications(viewer)).items
+const types = async (viewer: Viewer) =>
+  (await items(viewer)).map(({ type }) => type)
+
+/** Who has one of a type, whether they can see it or not. */
+const told = async (type: 'application' | 'answer' | 'mention') =>
+  (
+    await getDb()
+      .select({ name: user.name })
+      .from(notification)
+      .innerJoin(user, eq(user.id, notification.userId))
+      .where(eq(notification.type, type))
+      .orderBy(asc(user.name))
+  ).map(({ name }) => name)
+const emailed = () =>
+  queueEmail.mock.calls
+    .map(([, , { to }]) => to)
+    .filter((to) => to.endsWith('@x.com'))
+    .map((to) => to.replace('@x.com', ''))
+    .sort()
+
+beforeEach(async () => {
+  getEnv().INBOUND_DOMAIN = 'reply.example.com'
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  orgId = await createOrg('acme')
+  ada = await join('Ada', 'owner')
+  bea = await join('Bea', 'admin')
+  cem = await join('Cem', 'member')
+  dan = await join('Dan', 'member')
+  jobId = await jobs.createJob(ada, { ...newJob, title: 'Cook' })
+  await addToTeam(ada, jobId, cem.userId, 'full_access')
+  queueEmail.mockClear()
+})
+afterEach(() => {
+  getEnv().INBOUND_DOMAIN = undefined
+})
+
+describe('a new application', () => {
+  it('is for the hiring team that sees candidates, whatever emails they want', async () => {
+    const eve = await join('Eve', 'member')
+    await addToTeam(ada, jobId, eve.userId, 'can_create')
+    await getDb()
+      .update(member)
+      .set({ applicationEmails: 'off' })
+      .where(eq(member.userId, cem.userId))
+    const id = await apply('Ann')
+    // Bea sees every job, but is not on this one.
+    expect(await told('application')).toEqual(['Ada', 'Cem'])
+    expect(emailed()).toEqual(['Ada'])
+    expect(await items(cem)).toEqual([
+      {
+        id: expect.any(String),
+        type: 'application',
+        createdAt: expect.any(Date),
+        isUnread: true,
+        applicationId: id,
+        candidateId: expect.any(String),
+        candidate: 'Ann',
+        job: 'Cook',
+        author: null,
+        isFromCandidate: false,
+      },
+    ])
+    for (const viewer of [bea, dan, eve]) {
+      expect(await items(viewer)).toEqual([])
+      expect(await countUnread(viewer)).toBe(0)
+    }
+  })
+
+  it('is saved also when telling the team fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
+    queueEmail.mockRejectedValueOnce(new Error('No queue'))
+    expect(await apply('Ann')).toBeDefined()
+    expect(log).toHaveBeenCalled()
+    expect(await told('application')).toEqual([])
+  })
+})
+
+describe('an answer', () => {
+  it('is for who gets the email, also from "Needs review"', async () => {
+    const id = await apply('Ann')
+    await getDb().insert(emailMessage).values({
+      organizationId: orgId,
+      applicationId: id,
+      sentBy: cem.userId,
+      toCandidate: true,
+      to: 'Ann@example.com',
+      subject: 'Hi',
+      body: 'Hi',
+      status: 'sent',
+    })
+    queueEmail.mockClear()
+    await answer(id)
+    // The lead, and who wrote to them last.
+    expect(await told('answer')).toEqual(emailed())
+    expect(await told('answer')).toEqual(['Ada', 'Cem'])
+    expect((await items(ada))[0]).toMatchObject({
+      type: 'answer',
+      candidate: 'Ann',
+      isFromCandidate: true,
+    })
+    await answer(id, 'elsewhere@example.com')
+    expect((await items(ada))[0]).toMatchObject({ isFromCandidate: false })
+
+    // Not for who attached it.
+    await getDb().delete(notification)
+    queueEmail.mockClear()
+    for (const viewer of [ada, bea]) {
+      await receive('Ann@example.com', 'hello')
+      const [waiting] = (await getEmailsToReview(viewer)).emails
+      await attachEmail(viewer, waiting!.id, id)
+      expect(await told('answer')).toEqual(emailed())
+      expect((await told('answer')).includes('Ada')).toBe(viewer !== ada)
+    }
+  })
+
+  it('has the same limit a day as the emails', async () => {
+    const id = await apply('Ann')
+    queueEmail.mockClear()
+    for (let count = 0; count < 12; count++) await answer(id)
+    expect(emailed()).toHaveLength(10)
+    expect(await told('answer')).toHaveLength(10)
+  })
+})
+
+describe('a mention', () => {
+  it('is for who gets the email, once for each note', async () => {
+    const id = await apply('Ann')
+    queueEmail.mockClear()
+    await feedback.addNote(ada, id, '@everyone please look')
+    // Not the author, and not Dan, who cannot see the application.
+    expect(await told('mention')).toEqual(emailed())
+    expect(await told('mention')).toEqual(['Bea', 'Cem'])
+    expect((await items(cem))[0]).toMatchObject({
+      type: 'mention',
+      author: 'Ada',
+      candidate: 'Ann',
+      job: 'Cook',
+    })
+
+    const [saved] = await getDb().select().from(note)
+    await setRole(cem, 'can_review')
+    await feedback.updateNote(ada, saved!.id, '@everyone look again')
+    await feedback.updateNote(ada, saved!.id, '@everyone look again', true)
+    await feedback.updateNote(ada, saved!.id, '@everyone look again', false)
+    expect(await told('mention')).toEqual(['Bea', 'Cem'])
+    // Someone who is added to it later gets their first one.
+    await feedback.addNote(ada, id, 'Nobody')
+    const [other] = await getDb()
+      .select()
+      .from(note)
+      .where(eq(note.body, 'Nobody'))
+    await feedback.updateNote(ada, other!.id, 'Now @Cem')
+    expect(await told('mention')).toEqual(['Bea', 'Cem', 'Cem'])
+    // Taking the name out takes nothing back.
+    await feedback.updateNote(ada, other!.id, 'Nobody')
+    expect(await told('mention')).toEqual(['Bea', 'Cem', 'Cem'])
+
+    await feedback.deleteNote(ada, other!.id)
+    expect(await told('mention')).toEqual(['Bea', 'Cem'])
+    await getDb().delete(user).where(eq(user.id, ada.userId))
+    expect((await items(bea))[0]).toMatchObject({ author: null })
+  })
+})
+
+it('shows only what the viewer can see now, with the current names', async () => {
+  const id = await apply('Ann')
+  await answer(id)
+  await feedback.addNote(ada, id, 'Hi @Cem')
+  // As if Cem had written to the candidate.
+  const [toAda] = await getDb()
+    .select()
+    .from(notification)
+    .where(eq(notification.type, 'answer'))
+  await getDb()
+    .insert(notification)
+    .values({ ...toAda!, id: undefined, userId: cem.userId })
+  const all = ['mention', 'answer', 'application']
+  const expectShown = async (shown: string[]) => {
+    expect((await types(cem)).sort()).toEqual([...shown].sort())
+    expect(await countUnread(cem)).toBe(shown.length)
+  }
+  await expectShown(all)
+
+  await setRole(cem, 'can_review')
+  await expectShown(['mention', 'application'])
+  const [saved] = await getDb().select().from(note)
+  await feedback.updateNote(ada, saved!.id, 'Hi @Cem', true)
+  await expectShown(['application'])
+  // What they cannot see stays unread.
+  await markRead(cem)
+  await expect(countUnread(cem)).resolves.toBe(0)
+  await setRole(cem, 'can_create')
+  expect(await types(cem)).toEqual([])
+  await removeFromTeam(ada, jobId, cem.userId)
+  expect(await types(cem)).toEqual([])
+
+  await addToTeam(ada, jobId, cem.userId, 'full_access')
+  await feedback.updateNote(ada, saved!.id, 'Hi @Cem', false)
+  await getDb().update(candidate).set({ fullName: 'Ann Married' })
+  const back = await items(cem)
+  expect(back.map(({ type }) => type).sort()).toEqual([...all].sort())
+  expect(new Set(back.map((item) => item.candidate))).toEqual(
+    new Set(['Ann Married']),
+  )
+  expect(
+    back.filter(({ isUnread }) => isUnread).map(({ type }) => type),
+  ).toEqual(['mention', 'answer'])
+})
+
+it('is only of one person in one company', async () => {
+  const id = await apply('Ann')
+  const other = await apply('Ben')
+  const elsewhere = await createOrg('other')
+  await getDb()
+    .insert(member)
+    .values({ userId: ada.userId, organizationId: elsewhere, role: 'owner' })
+  const adaElsewhere = (await findMembership(ada.userId, elsewhere))!
+  const spy = await join('Spy', 'owner', elsewhere)
+  for (const viewer of [adaElsewhere, spy, bea, dan]) {
+    expect(await items(viewer)).toEqual([])
+    expect(await countUnread(viewer)).toBe(0)
+    expect(await markRead(viewer, id)).toBe(false)
+    expect(await markRead(viewer)).toBe(false)
+  }
+  expect(await countUnread(ada)).toBe(2)
+
+  // Only what is about one application, and not that of a teammate.
+  expect(await markRead(ada, id)).toBe(true)
+  expect(await markRead(ada, id)).toBe(false)
+  expect(
+    (await items(ada)).map((item) => [item.applicationId, item.isUnread]),
+  ).toEqual([
+    [other, true],
+    [id, false],
+  ])
+  expect(await countUnread(cem)).toBe(2)
+})
+
+it('comes in parts, without a double or a missing one', async () => {
+  const id = await apply('Ann')
+  await getDb().delete(notification)
+  const row = {
+    organizationId: orgId,
+    userId: ada.userId,
+    applicationId: id,
+    type: 'application' as const,
+  }
+  // Many at the same moment.
+  const createdAt = new Date('2026-04-03T10:00:00.123Z')
+  await getDb()
+    .insert(notification)
+    .values(Array.from({ length: 101 }, () => ({ ...row, createdAt })))
+  expect(await countUnread(ada)).toBe(100)
+  const first = await listNotifications(ada)
+  expect([first.items.length, first.hasMore]).toEqual([50, true])
+  await getDb().insert(notification).values(row)
+  const second = await listNotifications(ada, first.items.at(-1))
+  expect([second.items.length, second.hasMore]).toEqual([50, true])
+  const third = await listNotifications(ada, second.items.at(-1))
+  expect([third.items.length, third.hasMore]).toEqual([1, false])
+  const ids = [first, second, third].flatMap((part) =>
+    part.items.map((item) => item.id),
+  )
+  expect(new Set(ids).size).toBe(101)
+  await markRead(ada)
+  expect(await countUnread(ada)).toBe(0)
+})
+
+it('goes with the person, and stays with who leaves only their job', async () => {
+  await apply('Ann')
+  await getDb()
+    .delete(jobMember)
+    .where(and(eq(jobMember.jobId, jobId), eq(jobMember.userId, cem.userId)))
+  expect(await told('application')).toEqual(['Ada', 'Cem'])
+  await getDb().delete(user).where(eq(user.id, cem.userId))
+  expect(await told('application')).toEqual(['Ada'])
+})

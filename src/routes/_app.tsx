@@ -23,6 +23,7 @@ import { Messages } from '#/components/messages.tsx'
 import { ProblemPage } from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
+  BellIcon,
   HomeIcon,
   JobsIcon,
   PeopleIcon,
@@ -31,6 +32,7 @@ import {
   UpDownIcon,
 } from '#/components/icons.tsx'
 import { RememberViewed } from '#/components/recently-viewed.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   DropdownMenu,
@@ -42,7 +44,9 @@ import {
 import { authClient } from '#/lib/auth-client.ts'
 import { billingPageQuery } from '#/lib/functions/billing.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
+import { unreadQuery } from '#/lib/functions/notifications.ts'
 import { checkPage, viewerQuery } from '#/lib/functions/session.ts'
+import { MAX_UNREAD } from '#/lib/notifications.ts'
 import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
@@ -75,10 +79,17 @@ export const Route = createFileRoute('/_app')({
   // Also when another page opens, which can come from memory.
   shouldReload: ({ cause }) => cause === 'stay' || undefined,
   loader: async ({ context: { queryClient }, cause }) => {
-    // Never fails: without the list, the pages still work.
-    if (cause !== 'stay') return queryClient.prefetchQuery(yourJobsQuery)
+    // Never fails: without the list and the number, the pages still work.
+    if (cause !== 'stay') {
+      await Promise.all([
+        queryClient.prefetchQuery(yourJobsQuery),
+        queryClient.prefetchQuery(unreadQuery),
+      ])
+      return
+    }
     // They may be on other jobs by now. The page does not wait for it.
     void queryClient.prefetchQuery({ ...yourJobsQuery, staleTime: 0 })
+    void queryClient.prefetchQuery({ ...unreadQuery, staleTime: 0 })
     await checkPage()
   },
   component: App,
@@ -93,6 +104,7 @@ const links = linkOptions([
     // Every other page is below this address.
     activeOptions: { exact: true },
   },
+  { to: '/dashboard/feed', label: 'Notifications', icon: BellIcon },
   { to: '/dashboard/jobs', label: 'Jobs', icon: JobsIcon },
   { to: '/dashboard/candidates', label: 'Candidates', icon: PeopleIcon },
   { to: '/dashboard/reports', label: 'Reports', icon: ReportsIcon },
@@ -113,8 +125,43 @@ function App() {
   return failed ? <AppError error={failed.error} /> : <AppLayout />
 }
 
+/** Puts the number before the title of the browser tab, whichever part of a page
+ * sets that, and whenever. */
+function useNumberInTitle(number: string) {
+  useEffect(() => {
+    if (!number) return
+    const withNumber = (text: string) => `(${number}) ${text}`
+    /** The titles as the pages set them. */
+    const own = new Map<HTMLTitleElement, string>()
+    const update = () => {
+      for (const title of document.head.querySelectorAll('title')) {
+        const before = own.get(title)
+        if (before !== undefined && title.text === withNumber(before)) continue
+        own.set(title, title.text)
+        title.text = withNumber(title.text)
+      }
+    }
+    update()
+    const changes = new MutationObserver(update)
+    changes.observe(document.head, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    })
+    return () => {
+      changes.disconnect()
+      for (const [title, text] of own)
+        if (title.text === withNumber(text)) title.text = text
+    }
+  }, [number])
+}
+
 function AppLayout() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const { data: unread = 0 } = useQuery(unreadQuery)
+  const number =
+    unread > MAX_UNREAD ? `${MAX_UNREAD}+` : unread > 0 ? String(unread) : ''
+  useNumberInTitle(number)
   const checkout = useMatch({
     from: '/_app/settings/billing',
     shouldThrow: false,
@@ -175,11 +222,29 @@ function AppLayout() {
                 <Link
                   key={link.to}
                   {...link}
-                  className="flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60"
+                  className={cn(
+                    'flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60',
+                    // On a phone always as wide, so that a new number does not
+                    // move the entries after it.
+                    link.to === '/dashboard/feed' &&
+                      'max-md:relative max-md:w-16 max-md:justify-center max-md:px-0',
+                  )}
                   activeProps={{ className: 'bg-peach hover:bg-peach!' }}
                 >
                   <Icon className="size-5" />
-                  {label}
+                  {link.to === '/dashboard/feed' ? (
+                    <>
+                      <span className="max-md:sr-only">{label}</span>
+                      {number && (
+                        <Badge className="ml-auto bg-primary px-2 text-primary-foreground tabular-nums max-md:absolute max-md:top-0.5 max-md:left-7 max-md:min-w-5 max-md:px-1 max-md:py-0 max-md:text-xs">
+                          {number}
+                          <span className="sr-only"> unread</span>
+                        </Badge>
+                      )}
+                    </>
+                  ) : (
+                    label
+                  )}
                 </Link>
               ),
             )}

@@ -5,6 +5,7 @@ import {
   setResponseStatus,
 } from '@tanstack/react-start/server'
 import {
+  isOutdatedError,
   pageOwnerHeaders,
   refuseOtherOrganization,
   refuseOtherPerson,
@@ -22,26 +23,39 @@ export const sendPageOwner = createMiddleware({
   type: 'function',
 }).client(({ next }) => next({ headers: pageOwnerHeaders() }))
 
+const signInFirst = 'Sign in to continue.'
+const notMember = 'You are not a member of an organization.'
+
+/** Whether nobody may answer the page any more: the session ended, or it is now of
+ * someone else or for another organization. */
+export const isPageOver = (error: unknown) =>
+  isOutdatedError(error) ||
+  (error instanceof Error && [signInFirst, notMember].includes(error.message))
+
 /** Who is signed in. Refuses a page that was opened for someone else. */
-export const requireUser = createMiddleware({ type: 'function' })
-  .middleware([sendPageOwner])
-  .server(async ({ next }) => {
-    const session = await getAuth().api.getSession({
-      headers: getRequestHeaders(),
+const user = (session: 'extend' | 'only read') =>
+  createMiddleware({ type: 'function' })
+    .middleware([sendPageOwner])
+    .server(async ({ next }) => {
+      const found = await getAuth().api.getSession({
+        headers: getRequestHeaders(),
+        query: { disableRefresh: session === 'only read' },
+      })
+      if (!found) {
+        setResponseStatus(401)
+        throw new Error(signInFirst)
+      }
+      refuseOtherPerson(found.user.id)
+      return next({
+        context: {
+          user: found.user,
+          sessionId: found.session.id,
+          preferredOrgId: found.session.activeOrganizationId ?? undefined,
+        },
+      })
     })
-    if (!session) {
-      setResponseStatus(401)
-      throw new Error('Sign in to continue.')
-    }
-    refuseOtherPerson(session.user.id)
-    return next({
-      context: {
-        user: session.user,
-        sessionId: session.session.id,
-        preferredOrgId: session.session.activeOrganizationId ?? undefined,
-      },
-    })
-  })
+
+export const requireUser = user('extend')
 
 /**
  * The member's organization. Refuses a page that was opened for another one.
@@ -49,9 +63,9 @@ export const requireUser = createMiddleware({ type: 'function' })
  * refused, except where `whenReadOnly` allows them, such as deleting data or
  * choosing a plan.
  */
-const member = (whenReadOnly: 'refuse' | 'allow') =>
+const member = (whenReadOnly: 'refuse' | 'allow', base = requireUser) =>
   createMiddleware({ type: 'function' })
-    .middleware([requireUser])
+    .middleware([base])
     .server(async ({ next, context }) => {
       const membership = await findMembership(
         context.user.id,
@@ -59,7 +73,7 @@ const member = (whenReadOnly: 'refuse' | 'allow') =>
       )
       if (!membership) {
         setResponseStatus(403)
-        throw new Error('You are not a member of an organization.')
+        throw new Error(notMember)
       }
       refuseOtherOrganization(membership.orgId)
       if (
@@ -78,6 +92,9 @@ const member = (whenReadOnly: 'refuse' | 'allow') =>
 export const requireMember = member('refuse')
 /** Also for read-only organizations. */
 export const requireMemberEvenIfReadOnly = member('allow')
+/** For what an open tab asks by itself. It does not count as using the session, or
+ * a forgotten tab would stay signed in for ever. */
+export const requireMemberInBackground = member('allow', user('only read'))
 
 const admin = (base: typeof requireMember) =>
   createMiddleware({ type: 'function' })

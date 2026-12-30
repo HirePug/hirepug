@@ -25,6 +25,9 @@ function icon(paths: React.ReactNode, strokeWidth = 1.8) {
 }
 
 export const HomeIcon = icon(<path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" />)
+export const BellIcon = icon(
+  <path d="M6 17V10.5a6 6 0 0 1 12 0V17l1.5 1.5h-15zM10 21.5h4" />,
+)
 export const JobsIcon = icon(
   <>
     <rect x="3" y="7" width="18" height="13" rx="2" />

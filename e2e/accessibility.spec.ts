@@ -143,6 +143,19 @@ test('the main pages have no accessibility problems axe can find', async ({
   await page.getByRole('group').filter({ hasText: '3 emails' }).click()
   await expect(page.getByRole('link', { name: 'Answer' })).toBeVisible()
   found.push(...(await problems(page, 'candidate')))
+  await page.goto('/dashboard/feed')
+  await expect(page.getByText('No notifications yet')).toBeVisible()
+  found.push(...(await problems(page, 'no notifications')))
+  await queryDatabase(
+    'open',
+    `insert into notification
+       (organization_id, user_id, application_id, type, read_at)
+     select a.organization_id, member.user_id, a.id, 'application', t.read_at
+     from application a join member using (organization_id),
+       (values (null), (now())) as t (read_at)
+     where a.id = $1`,
+    [applicationId],
+  )
 
   await invite(page, 'someone.with.a.long.name@subsidiary.example.com')
   await addAuditEntry('Accessible Co')
@@ -159,6 +172,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/dashboard/candidates', 'Candidates'],
     ['/dashboard/reports', 'Reports'],
     ['/dashboard/profile', 'My profile'],
+    ['/dashboard/feed', 'Notifications'],
     ['/settings/organization', 'Settings'],
     ['/settings/careers', 'Settings'],
     ['/settings/team', 'Settings'],
@@ -230,6 +244,7 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(page, 'the settings menu on a phone')))
 
   for (const [path, width] of [
+    ['/dashboard/feed', 375],
     ['/settings/team', 375],
     ['/settings/audit', 375],
     ['/settings/audit', 768],
@@ -237,9 +252,11 @@ test('the main pages have no accessibility problems axe can find', async ({
     await page.setViewportSize({ width, height: 667 })
     await page.goto(path)
     await expect(
-      path === '/settings/team'
-        ? page.getByRole('table', { name: 'Pending invitations' })
-        : page.getByRole('region', { name: 'Audit log' }),
+      path === '/dashboard/feed'
+        ? page.getByRole('button', { name: 'Mark all as read' })
+        : path === '/settings/team'
+          ? page.getByRole('table', { name: 'Pending invitations' })
+          : page.getByRole('region', { name: 'Audit log' }),
     ).toBeVisible()
     found.push(...(await problems(page, `${path} at ${width}`)))
   }

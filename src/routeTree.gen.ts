@@ -22,6 +22,7 @@ import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as EmbedOrgSlugRouteImport } from './routes/embed/$orgSlug'
 import { Route as AppDashboardIndexRouteImport } from './routes/_app/dashboard/index'
+import { Route as AppDashboardFeedRouteImport } from './routes/_app/dashboard/feed'
 import { Route as AppDashboardNotificationsRouteImport } from './routes/_app/dashboard/notifications'
 import { Route as AppDashboardProfileRouteImport } from './routes/_app/dashboard/profile'
 import { Route as AppDashboardReportsRouteImport } from './routes/_app/dashboard/reports'
@@ -131,6 +132,11 @@ const EmbedOrgSlugRoute = EmbedOrgSlugRouteImport.update({
 const AppDashboardIndexRoute = AppDashboardIndexRouteImport.update({
   id: '/dashboard/',
   path: '/dashboard/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppDashboardFeedRoute = AppDashboardFeedRouteImport.update({
+  id: '/dashboard/feed',
+  path: '/dashboard/feed',
   getParentRoute: () => AppRoute,
 } as any)
 const AppDashboardNotificationsRoute =
@@ -396,6 +402,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
+  '/dashboard/feed': typeof AppDashboardFeedRoute
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/profile': typeof AppDashboardProfileRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
@@ -454,6 +461,7 @@ export interface FileRoutesByTo {
   '/sign-up': typeof AuthSignUpRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
+  '/dashboard/feed': typeof AppDashboardFeedRoute
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/profile': typeof AppDashboardProfileRoute
   '/dashboard/reports': typeof AppDashboardReportsRoute
@@ -516,6 +524,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
+  '/_app/dashboard/feed': typeof AppDashboardFeedRoute
   '/_app/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/_app/dashboard/profile': typeof AppDashboardProfileRoute
   '/_app/dashboard/reports': typeof AppDashboardReportsRoute
@@ -578,6 +587,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/version'
     | '/embed/$orgSlug'
+    | '/dashboard/feed'
     | '/dashboard/notifications'
     | '/dashboard/profile'
     | '/dashboard/reports'
@@ -636,6 +646,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/api/health'
     | '/api/version'
+    | '/dashboard/feed'
     | '/dashboard/notifications'
     | '/dashboard/profile'
     | '/dashboard/reports'
@@ -697,6 +708,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/version'
     | '/embed/$orgSlug'
+    | '/_app/dashboard/feed'
     | '/_app/dashboard/notifications'
     | '/_app/dashboard/profile'
     | '/_app/dashboard/reports'
@@ -861,6 +873,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard/'
       preLoaderRoute: typeof AppDashboardIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/dashboard/feed': {
+      id: '/_app/dashboard/feed'
+      path: '/dashboard/feed'
+      fullPath: '/dashboard/feed'
+      preLoaderRoute: typeof AppDashboardFeedRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/dashboard/notifications': {
@@ -1258,6 +1277,7 @@ const AppDashboardJobsJobIdRouteWithChildren =
 
 interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
+  AppDashboardFeedRoute: typeof AppDashboardFeedRoute
   AppDashboardNotificationsRoute: typeof AppDashboardNotificationsRoute
   AppDashboardProfileRoute: typeof AppDashboardProfileRoute
   AppDashboardReportsRoute: typeof AppDashboardReportsRoute
@@ -1273,6 +1293,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRouteWithChildren,
+  AppDashboardFeedRoute: AppDashboardFeedRoute,
   AppDashboardNotificationsRoute: AppDashboardNotificationsRoute,
   AppDashboardProfileRoute: AppDashboardProfileRoute,
   AppDashboardReportsRoute: AppDashboardReportsRoute,

@@ -68,8 +68,13 @@ export const hasRight = (
 export const seesJob = (viewer: Viewer, jobId: SQLWrapper) =>
   hasRight(viewer, undefined, jobId)
 
-/** Whether they can see an application, for a column with its id. */
-export const seesApplication = (viewer: Viewer, applicationId: Column) =>
+/** Whether they can see an application, for a column with its id, or have another
+ * right on its job. */
+export const seesApplication = (
+  viewer: Viewer,
+  applicationId: Column,
+  right: JobRight = 'seeCandidates',
+) =>
   canManage(viewer.role)
     ? undefined
     : inArray(
@@ -77,12 +82,12 @@ export const seesApplication = (viewer: Viewer, applicationId: Column) =>
         getDb()
           .select({ id: application.id })
           .from(application)
-          .where(hasRight(viewer, 'seeCandidates', application.jobId)),
+          .where(hasRight(viewer, right, application.jobId)),
       )
 
 /** For queries with `note`: whether someone who can see its application, which
  * is for this job, can see the note too. */
-export const seesNote = (viewer: Viewer, jobId: string) =>
+export const seesNote = (viewer: Viewer, jobId: string | Column) =>
   canManage(viewer.role)
     ? undefined
     : or(
@@ -226,7 +231,7 @@ export const memberSeesCandidates = (jobId: Column | string) =>
 export const memberWorksWithCandidates = (jobId: Column | string) =>
   memberHasRight(jobId, 'workWithCandidates')
 
-/** The same for whether they get emails about its new applications. */
+/** The same for whether they hear about its new applications. */
 export const memberHearsOfApplications = (jobId: Column | string) =>
   and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
 
@@ -250,18 +255,20 @@ export const listJobTeam = (
     .where(and(eq(member.organizationId, orgId), memberSeesCandidates(jobId)))
     .orderBy(asc(member.createdAt))
 
-/** Who gets an email at once about a new application for a job. */
+/** Who hears about a new application for a job, and whether they want an email at
+ * once. */
 export const listApplicationRecipients = (orgId: string, jobId: string) =>
   getDb()
-    .select({ name: user.name, email: user.email })
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      emails: member.applicationEmails,
+    })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .where(
-      and(
-        eq(member.organizationId, orgId),
-        eq(member.applicationEmails, 'immediate'),
-        memberHearsOfApplications(jobId),
-      ),
+      and(eq(member.organizationId, orgId), memberHearsOfApplications(jobId)),
     )
 
 /** Whose name the viewer's emails to the candidates of a job can carry: their own
@@ -308,7 +315,7 @@ export const listAnswerRecipients = (
   attachedBy?: string,
 ) =>
   tx
-    .select({ name: user.name, email: user.email })
+    .select({ id: user.id, name: user.name, email: user.email })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .where(

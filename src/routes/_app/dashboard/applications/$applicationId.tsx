@@ -107,6 +107,10 @@ import type {
   ApplicationEmail as Email,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import {
+  markRead,
+  showAsRead as showNotificationsAsRead,
+} from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 
 export const Route = createFileRoute(
@@ -114,7 +118,7 @@ export const Route = createFileRoute(
 )({
   validateSearch: z.object({
     /** The tab of the timeline to start with. */
-    tab: z.enum(['emails']).optional().catch(undefined),
+    tab: z.enum(['emails', 'notes']).optional().catch(undefined),
   }),
   loader: ({ context, params }) =>
     context.queryClient.ensureQueryData(applicationQuery(params.applicationId)),
@@ -160,12 +164,13 @@ function ApplicationParts({
   const search = Route.useSearch()
   const [tab, setTab] = useState<string>(search.tab ?? 'activity')
   const composer = useRef<HTMLFormElement>(null)
-  // A link to the emails loses its #timeline when someone has to sign in first.
-  // They would be at the top of the page, with the emails out of sight.
+  // A link to a tab loses its #timeline when someone has to sign in first. They
+  // would be at the top of the page, with the tab out of sight.
   const navigate = Route.useNavigate()
   // Both from `location`, which is already the next page while that one loads.
   const lostHash = useLocation({
-    select: (location) => location.search.tab === 'emails' && !location.hash,
+    select: ({ search: { tab: to }, hash }) =>
+      (to === 'emails' || to === 'notes') && !hash,
   })
   useEffect(() => {
     if (!lostHash) return
@@ -178,6 +183,17 @@ function ApplicationParts({
       ignoreBlocker: true,
     })
   }, [lostHash, navigate])
+  // Whoever opens the application has seen what they were told about it.
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    markRead({ data: { applicationId: application.id } }).then(
+      (marked) => {
+        if (marked) void showNotificationsAsRead(queryClient, application.id)
+      },
+      // They stay unread, and nobody has to do anything about that.
+      () => {},
+    )
+  }, [application.id, queryClient])
   // Once the router is done with this page, and has scrolled it.
   const hash = useRouterState({
     select: ({ resolvedLocation }) =>
