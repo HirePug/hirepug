@@ -1,10 +1,12 @@
 import type { Page, Route } from '@playwright/test'
 import {
+  addTeammate,
   chooseDepartment,
   closeJob,
   createDraft,
   emailedLink,
   expect,
+  holdScripts,
   holdSending,
   leaveQuestion,
   newVisitor,
@@ -597,6 +599,101 @@ for (const [host, baseURL, server, company, path] of [
       await visitor.getByRole('link', { name: 'Apply for this job' }).click()
       await expect.poll(scrolled).toBeGreaterThan(0)
     })
+
+    test('two pages back asks too after an early press', async ({
+      page,
+      browser,
+    }) => {
+      test.slow()
+      await signUpWithCompany(page, 'Owner', `${company} Hasty`)
+      const address = await publishJob(page, 'Waiter')
+      const list = address.replace(/\/waiter$/, '')
+      const visitor = await newVisitor(browser)
+      const question = leaveQuestion(visitor)
+      const asked: string[] = []
+      visitor.on('dialog', (dialog) => {
+        asked.push(dialog.type())
+        void dialog.dismiss()
+      })
+      /** Presses before the scripts have run, sends, and holds that back. */
+      const sendEarly = async (load: () => Promise<unknown>, presses = 1) => {
+        const release = await holdScripts(visitor)
+        await load()
+        const apply = visitor.getByRole('link', { name: 'Apply for this job' })
+        for (let press = 0; press < presses; press++) {
+          await apply.click()
+          await expect(visitor).toHaveURL(`${address}#apply`)
+          await expect(
+            visitor.getByRole('heading', { name: 'Apply', exact: true }),
+          ).toBeInViewport()
+        }
+        await expect(
+          visitor.getByRole('button', { name: 'Send application' }),
+        ).toBeDisabled()
+        await release()
+        await fillApplication(visitor, 'Wim Waiter', uniqueEmail('hasty'))
+        await visitor.waitForTimeout(3000)
+        const sending = await holdSending(visitor)
+        await visitor.getByRole('button', { name: 'Send application' }).click()
+        await expect(
+          visitor.getByRole('button', { name: 'Sending…' }),
+        ).toBeDisabled()
+        return sending
+      }
+      const twoBack = () => visitor.evaluate(() => history.go(-2))
+      const backTwice = async () => {
+        await visitor.goBack()
+        await expect(visitor).toHaveURL(address)
+        await visitor.evaluate(() => history.back())
+      }
+      for (const [answer, back, presses] of [
+        ['Stay', twoBack, 1],
+        ['Leave', twoBack, 2],
+        ['Leave', backTwice, 1],
+      ] as const) {
+        // Until the list is ready, the link loads a new page.
+        await expect(async () => {
+          await visitor.goto(list)
+          const loads: string[] = []
+          visitor.once('domcontentloaded', () => loads.push('new'))
+          await visitor
+            .getByRole('link', { name: /Waiter/ })
+            .last()
+            .click()
+          await expect(visitor).toHaveURL(address)
+          await expect(
+            visitor.getByRole('button', { name: 'Send application' }),
+          ).toBeEnabled()
+          expect(loads).toEqual([])
+        }).toPass()
+        const sending = await sendEarly(
+          () => visitor.reload({ waitUntil: 'commit' }),
+          presses,
+        )
+        await back()
+        await expect(question).toBeVisible()
+        await question.getByRole('button', { name: answer }).click()
+        await expect(question).toHaveCount(0)
+        if (answer === 'Leave') await expect(visitor).toHaveURL(list)
+        sending.release()
+        if (answer === 'Stay') await expect(thanks(visitor)).toBeVisible()
+        else {
+          await visitor.waitForTimeout(500)
+          await expect(visitor).toHaveURL(list)
+        }
+      }
+      expect(asked).toEqual([])
+
+      // The list is not part of the same load, so the browser asks.
+      await visitor.goto(list)
+      const sending = await sendEarly(() =>
+        visitor.goto(address, { waitUntil: 'commit' }),
+      )
+      await twoBack()
+      await expect.poll(() => asked).toEqual(['beforeunload'])
+      sending.release()
+      await expect(thanks(visitor)).toBeVisible()
+    })
   })
 }
 
@@ -749,6 +846,8 @@ test('a jump in the history to another job opens that job anew', async ({
 
     await toSecond()
     await change(`status = 'closed'`)
+    // Gone after a reload.
+    await visitor.evaluate(() => (document.body.dataset.same = 'yes'))
     await jump()
     await expect(
       at.getByText(
@@ -756,6 +855,14 @@ test('a jump in the history to another job opens that job anew', async ({
       ),
     ).toBeVisible()
     await expect(name).toHaveCount(0)
+    if (at === visitor) {
+      await expect(visitor.locator('body')).toHaveAttribute('data-same', 'yes')
+      await at
+        .getByRole('link', { name: 'See jobs at Straight Across' })
+        .click()
+      await expect(visitor).toHaveURL(list)
+      await expect(at.getByRole('link', { name: /Baker/ })).toBeVisible()
+    }
   }
 })
 
@@ -798,12 +905,27 @@ test('visitors get no link into the app when a page is not found', async ({
   browser,
   baseURL,
 }) => {
+  test.slow()
   await signUpWithCompany(page, 'Owner', 'Dead Ends')
-  const closed = await publishJob(page, 'Gone')
+  const closed = await publishJob(page, 'Gone Fishing')
   await closeJob(page)
   await expect(page.getByText('Job closed')).toBeVisible()
+  await publishJob(page, 'Still Here')
+  await createDraft(page, 'Top Secret', 'Not yet')
+  const draft = `/jobs/dead-ends/${new URL(page.url()).pathname.split('/')[3]}`
+  await createDraft(page, 'Long Past', 'Old')
+  await createDraft(page, 'Quiet Exit', 'Hidden')
+  const change = (set: string, title: string) =>
+    queryDatabase('open', `update job set ${set} where title = $1`, [title])
+  await change(`status = 'archived', slug = 'long-past'`, 'Long Past')
+  await change(
+    `status = 'closed', visibility = 'unlisted', slug = 'quiet-exit'`,
+    'Quiet Exit',
+  )
+
   const visitor = await newVisitor(browser, baseURL)
-  for (const path of ['/jobs/nobody', closed, '/nothing']) {
+  const links = visitor.getByRole('main').getByRole('link')
+  const open = async (path: string) => {
     // Finds out who is signed in, after the page is there.
     const viewer = visitor.waitForResponse(/\/_serverFn\//)
     expect((await visitor.goto(path))?.status(), path).toBe(404)
@@ -811,8 +933,107 @@ test('visitors get no link into the app when a page is not found', async ({
     await expect(
       visitor.getByRole('heading', { name: 'Page not found' }),
     ).toBeVisible()
-    await expect(visitor.getByRole('main').getByRole('link')).toHaveCount(0)
+    await expect(visitor).toHaveTitle('HirePug')
   }
+  for (const path of ['/jobs/nobody', '/jobs/nobody/some-job', '/nothing']) {
+    await open(path)
+    await expect(links).toHaveCount(0)
+  }
+
+  /** What the server sends, without what differs between any two requests. */
+  const source = async (path: string) => {
+    const html = await (await visitor.request.get(path)).text()
+    return html
+      .replaceAll(path.split('/').pop()!, 'ADDRESS')
+      .replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g, 'NONCE')
+      .replace(/\d{13}/g, 'TIME')
+  }
+  const never = await source('/jobs/dead-ends/never-was-a-job')
+  expect(never).toMatch(/<a [^>]*href="\/jobs\/dead-ends"/)
+  for (const path of [
+    '/jobs/dead-ends/never-was-a-job',
+    draft,
+    '/jobs/dead-ends/long-past',
+    '/jobs/dead-ends/quiet-exit',
+    closed,
+  ]) {
+    await open(path)
+    await expect(links).toHaveCount(1)
+    await expect(links).toHaveAccessibleName('See jobs at Dead Ends')
+    // Nothing tells whether there is such a job.
+    expect(await source(path), path).toBe(never)
+  }
+  await links.click()
+  await expect(visitor).toHaveURL('/jobs/dead-ends')
+  await expect(visitor.getByRole('link', { name: /Still Here/ })).toBeVisible()
+  await expect(visitor.getByText('Gone Fishing')).toHaveCount(0)
+
+  // Its hiring team still gets the preview.
+  await page.goto(closed)
+  await expect(page.getByText(/This job is closed/)).toBeVisible()
+
+  const long = 'Donaudampfschifffahrtsgesellschaftskapitaensmuetze'
+  await queryDatabase(
+    'open',
+    'update organization set name = $1 where slug = $2',
+    [long, 'dead-ends'],
+  )
+  await visitor.setViewportSize({ width: 375, height: 667 })
+  await open(closed)
+  await expect(links).toHaveText(`See jobs at ${long}`)
+  const sizes = await links.evaluate((link) => {
+    const card = link.parentElement!
+    const { paddingLeft, paddingRight } = getComputedStyle(card)
+    return {
+      link: link.getBoundingClientRect().width,
+      room:
+        card.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight),
+      cutOff:
+        link.scrollWidth > link.clientWidth ||
+        link.scrollHeight > link.clientHeight,
+      page: document.documentElement.scrollWidth,
+    }
+  })
+  expect(sizes.link).toBeLessThanOrEqual(sizes.room)
+  expect(sizes.cutOff).toBe(false)
+  expect(sizes.page).toBe(375)
+})
+
+test('a member who may not see a closed job gets both ways on', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Two Ways On')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  const closed = await publishJob(page, 'Gatekeeper')
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+
+  const jobs = member.getByRole('link', { name: 'See jobs at Two Ways On' })
+  const app = member.getByRole('link', { name: 'Go to Jobs' })
+  for (const width of [1280, 375]) {
+    await member.setViewportSize({ width, height: 667 })
+    // Who is signed in is known only later.
+    const { promise, resolve } = Promise.withResolvers<void>()
+    await member.route(/\/_serverFn\//, async (route) => {
+      await promise
+      await route.continue()
+    })
+    const asked = member.waitForRequest(/\/_serverFn\//)
+    expect((await member.goto(closed))?.status()).toBe(404)
+    await asked
+    await expect(app).toHaveCount(0)
+    const before = await jobs.boundingBox()
+    resolve()
+    await expect(app).toBeVisible()
+    expect(await jobs.boundingBox()).toEqual(before)
+    await member.unrouteAll({ behavior: 'wait' })
+  }
+  await jobs.click()
+  await expect(member).toHaveURL('/jobs/two-ways-on')
+  await member.goBack()
+  await app.click()
+  await expect(member).toHaveURL(/\/dashboard\/jobs(\?|$)/)
 })
 
 test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
@@ -875,6 +1096,14 @@ test.describe('with careers pages on their own hostname', () => {
       page.getByRole('heading', { name: 'Page not found' }),
     ).toBeVisible()
     await expect(page.getByRole('link')).toHaveCount(0)
+    expect((await page.goto(`${careers}/two-hosts/gone`))?.status()).toBe(404)
+    await page.waitForLoadState('networkidle')
+    const link = page.getByRole('link')
+    await expect(link).toHaveCount(1)
+    await expect(link).toHaveAccessibleName('See jobs at Two Hosts')
+    await link.click()
+    await expect(page).toHaveURL(`${careers}/two-hosts`)
+    await expect(page.getByRole('link', { name: /Host/ }).last()).toBeVisible()
 
     const visitor = await newVisitor(browser, baseURL)
     const status = async (url: string) => {

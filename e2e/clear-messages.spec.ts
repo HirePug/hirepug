@@ -120,7 +120,7 @@ test('without a connection, every message says so and nothing typed is lost', as
   await createDraft(page, 'Cook', 'Work')
   const job = page.url()
 
-  // A form, and a message at the top.
+  // A form, and a floating message.
   await open(page, job)
   await page.getByLabel('Job title').fill('Chef')
   await offline(page)
@@ -792,8 +792,8 @@ test('after losing access, the page and its tab say so', async ({
       await expect
         .poll(async () => {
           const box = (await toast.boundingBox())!
-          const heading = (await title.boundingBox())!
-          return [box.y > 0, box.y + box.height <= heading.y]
+          const words = (await text.boundingBox())!
+          return [words.y + words.height <= box.y, box.y + box.height <= 720]
         })
         .toEqual([true, true])
     }

@@ -203,7 +203,7 @@ function PlaceholderPicker({
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 max-h-(--radix-popover-content-available-height) min-w-44 overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+          className="z-1000000000 max-h-(--radix-popover-content-available-height) min-w-44 overflow-y-auto rounded-[14px] border border-input bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
           // The focus stays in the field, so typing goes on there.
           onOpenAutoFocus={(event) => event.preventDefault()}
           onMouseDown={(event) => event.preventDefault()}

@@ -1158,9 +1158,28 @@ test.describe('with billing on', () => {
       )
       await expect(toasts(page)).toBeInViewport({ ratio: 1 })
       await expectNoSidewaysScroll(page)
-      await expect(readOnlyUntil(page, 'a plan is chosen')).toHaveCount(
-        daysLeft > 0 ? 0 : 1,
-      )
+      const bar = page
+        .getByRole('status')
+        .filter({ has: readOnlyUntil(page, 'a plan is chosen') })
+      await expect(bar).toHaveCount(daysLeft > 0 ? 0 : 1)
+      if (daysLeft === 0) {
+        const yourPlan = page.getByRole('heading', { name: 'Your plan' })
+        for (const [size, parts] of [
+          [{ width: 1280, height: 900 }, [bar, yourPlan, ended]],
+          [{ width: 375, height: 667 }, [bar]],
+        ] as const) {
+          await page.setViewportSize(size)
+          await page.evaluate(() => window.scrollTo(0, 0))
+          await expect(async () => {
+            const { y } = (await toasts(page).boundingBox())!
+            for (const part of parts) {
+              const box = (await part.boundingBox())!
+              expect(box.y + box.height).toBeLessThan(y)
+            }
+          }).toPass()
+        }
+        await barLink(page).click({ trial: true })
+      }
       await expect(card).toBeFocused()
       await expect(choosePlanButtons(page)).toHaveCount(4)
       for (const button of await choosePlanButtons(page).all()) {
@@ -1352,7 +1371,7 @@ test.describe('with billing on', () => {
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
-  test('on a phone, a message that stays leaves the account menu free', async ({
+  test('on a phone, a message that stays is at the bottom, below the account menu', async ({
     page,
   }) => {
     await signUpWithCompany(page, 'Christopher Montgomery', 'Phone Card Co')
@@ -1368,7 +1387,7 @@ test.describe('with billing on', () => {
     await expect(toasts(page)).toHaveText([cardFailed])
     await page.evaluate(() => window.scrollTo(0, 0))
     const accountMenu = page.getByRole('button', { name: /account menu$/ })
-    // It slides in from the top.
+    // It slides in from below.
     await expect
       .poll(async () => {
         const box = (await toasts(page).boundingBox())!

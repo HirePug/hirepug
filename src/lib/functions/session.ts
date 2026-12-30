@@ -77,6 +77,11 @@ export const viewerQuery = queryOptions({
   queryKey: ['viewer'],
   queryFn: () => getViewer(),
   staleTime: 60_000,
+  // Fails without a connection, instead of waiting for it to come back. Whoever
+  // needs the answer next would wait too.
+  networkMode: 'always',
+  // Off by default with that mode.
+  refetchOnReconnect: true,
 })
 
 let lastCheck = Promise.resolve()

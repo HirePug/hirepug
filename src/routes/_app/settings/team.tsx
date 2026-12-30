@@ -202,18 +202,18 @@ function InviteSection({
             error={errors.email}
           />
         </div>
-        <div className="grid gap-2">
-          <Label htmlFor="role">Role</Label>
-          <RoleSelect
-            id="role"
-            name="role"
-            defaultValue="member"
-            allowOwner={team.viewerRole === 'owner'}
-          />
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="grid gap-2">
+            <Label htmlFor="role">Role</Label>
+            <RoleSelect
+              id="role"
+              name="role"
+              defaultValue="member"
+              allowOwner={team.viewerRole === 'owner'}
+            />
+          </div>
+          <SubmitButton pending={pending}>Send invitation</SubmitButton>
         </div>
-        <SubmitButton pending={pending} className="mt-5.5">
-          Send invitation
-        </SubmitButton>
       </form>
       <FormError>
         {formError === alreadyInvited && !isRefused ? undefined : formError}

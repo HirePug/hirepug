@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import {
@@ -8,6 +9,7 @@ import {
 } from '#/components/form.tsx'
 import type { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 
 /** The pug and the name, as at the top of the sidebar. */
 export function Logo() {
@@ -89,18 +91,15 @@ export const providerErrors = new Map([
   ],
 ])
 
-/** `initial` again when Back restores the page as it was left. */
-function useUntilBack<T>(initial: T) {
-  const state = useState(initial)
-  const set = state[1]
+/** For when Back restores the page as it was left. */
+export function useOnBack(onBack: () => void) {
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) set(initial)
+      if (event.persisted) onBack()
     }
     window.addEventListener('pageshow', onPageShow)
     return () => window.removeEventListener('pageshow', onPageShow)
-  }, [set, initial])
-  return state
+  })
 }
 
 const providers = [
@@ -130,9 +129,11 @@ export function ProviderButtons({
   error?: string
 }) {
   const [message, setMessage] = useState<string>()
-  const [opening, setOpening] = useUntilBack<Provider['id'] | undefined>(
-    undefined,
-  )
+  const [opening, setOpening] = useState<Provider['id']>()
+  useOnBack(() => {
+    setMessage(undefined)
+    setOpening(undefined)
+  })
   const shown = providers.filter(({ id }) => config[id])
   if (shown.length === 0) return null
 
@@ -191,49 +192,83 @@ export function goTo(path: string) {
 }
 
 /** For after signing in or up. `goOn` opens the next page, and the form waits
- * until then: a press while it loads would ask for the password again. When the
- * browser's Stop button ends that, `stopped` says so below the button, and
- * `onStop` clears what the page says about earlier attempts. Not every browser
- * tells: there, the form keeps waiting. */
+ * while `leaving`: a press while it loads would ask for the password again. When
+ * the browser's Stop button ends that, `stopped` says so below the button, and
+ * `onStop` clears what the page says about earlier attempts. Its link makes the
+ * form wait too. Not every browser tells: there, the form keeps waiting. */
 export function useGoOn(next: string, onStop: () => void) {
-  const [stopped, setStopped] = useUntilBack(false)
+  const queryClient = useQueryClient()
+  const [leaving, setLeaving] = useState(false)
+  const [stopped, setStopped] = useState(false)
   const password = useRef<HTMLInputElement>(null)
   const line = useRef<HTMLParagraphElement>(null)
+  const signedIn = useRef(false)
+  const loading = useRef(false)
   useEffect(() => {
     if (stopped) line.current?.scrollIntoView({ block: 'nearest' })
   }, [stopped])
+  useOnBack(() => {
+    signedIn.current = false
+    loading.current = false
+    setLeaving(false)
+    setStopped(false)
+  })
 
-  // Back can restore the form as it was left.
-  function emptyPassword() {
+  function leave() {
+    // Back can restore the form as it was left.
     if (password.current) password.current.value = ''
+    setLeaving(true)
   }
 
-  async function goOn() {
-    emptyPassword()
+  useEffect(() => {
+    if (!('navigation' in window)) return
+    // Not for a link that opens in a new tab.
+    const onNavigate = ({ destination }: NavigateEvent) => {
+      // After signing out, Back can lead to the same page.
+      if (!signedIn.current) return
+      if (destination.url !== new URL(next, location.href).href) return
+      loading.current = true
+      leave()
+    }
+    const onError = () => {
+      if (!loading.current) return
+      loading.current = false
+      // Also comes just before the `navigate` of a load that takes over, such as
+      // the link's, or `goTo` after Better Auth's own.
+      setTimeout(() => {
+        if (loading.current) return
+        setLeaving(false)
+        setStopped(true)
+        onStop()
+      })
+    }
+    navigation.addEventListener('navigate', onNavigate)
+    navigation.addEventListener('navigateerror', onError)
+    return () => {
+      navigation.removeEventListener('navigate', onNavigate)
+      navigation.removeEventListener('navigateerror', onError)
+    }
+  })
+
+  function goOn() {
+    signedIn.current = true
+    // That nobody was signed in. The links to the other pages ask again.
+    queryClient.removeQueries({ queryKey: viewerQuery.queryKey })
+    leave()
     goTo(next)
-    const wasStopped = await new Promise<boolean>((resolve) => {
-      window.addEventListener('pageshow', () => resolve(false), { once: true })
-      if ('navigation' in window) {
-        navigation.addEventListener('navigateerror', () => resolve(true), {
-          once: true,
-        })
-      }
-    })
-    if (!wasStopped) return
-    setStopped(true)
-    onStop()
   }
 
   return {
     password,
     goOn,
+    leaving,
     stopped: (
       <FormError ref={line}>
         {stopped && (
           <>
             You are signed in, but the next page did not open.{' '}
             {/* Not a Link: this loads the page fresh, like `goTo`. */}
-            <a href={next} onClick={emptyPassword} className={authLink}>
+            <a href={next} className={authLink}>
               Go on
             </a>
           </>
@@ -252,7 +287,7 @@ export async function signOut() {
   }
 }
 
-/** For pages that have no messages at the top. */
+/** For pages that have no floating messages. */
 export function SignOutButton({
   next = '/sign-in',
   ...button
