@@ -55,7 +55,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
   const applications = []
   const hidden = []
   for (const { id, stage } of person.applications) {
-    const found = await findApplication(viewer, id)
+    const found = await findApplication(viewer, id, [], 'all')
     if (!found) continue
     const { resume } = found
     const resumeFile =

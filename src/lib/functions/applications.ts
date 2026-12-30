@@ -1,9 +1,10 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
+  EMAILS_AT_ONCE,
   PAGE_SIZE,
   addCandidateSchema,
   applicationFilterSchema,
@@ -105,12 +106,19 @@ export const jobStagesQuery = queryOptions({
   queryFn: () => listJobStages(),
 })
 
+/** For a page with emails: which of them it has, see `knownEmails`. */
+const pageSchema = z.object({ id: z.string(), known: z.array(id) })
+
 export const getApplication = createServerFn()
   .middleware([requireMember])
-  .validator(z.object({ id: z.string() }))
+  .validator(pageSchema)
   .handler(async ({ data, context }) => {
     const application = isUuid(data.id)
-      ? await applications.findApplication(context.membership, data.id)
+      ? await applications.findApplication(
+          context.membership,
+          data.id,
+          data.known,
+        )
       : undefined
     if (!application) throw notFound()
     const [stageReviews, interviews, team, senders, emailsLeft] =
@@ -138,10 +146,41 @@ export const getApplication = createServerFn()
   })
 export type ApplicationDetails = Awaited<ReturnType<typeof getApplication>>
 
+export type ApplicationEmail = ApplicationDetails['emails'][number]
+type WithEmails = { emails: ApplicationEmail[] }
+
+/** The one after which `listOlderEmails` goes on. */
+export const oldestEmail = (
+  loaded: ApplicationEmail[],
+  applicationId: string,
+) =>
+  loaded
+    .filter(
+      (email) =>
+        email.applicationId === applicationId && email.status !== 'scheduled',
+    )
+    .at(-1)
+
+/** Which emails a page has, so that a reload brings them again with all newer
+ * ones: the oldest of each application. */
+function knownEmails(queryClient: QueryClient, queryKey: QueryKey) {
+  const loaded = queryClient.getQueryData<WithEmails>(queryKey)?.emails ?? []
+  // The last one of each application stays in the map.
+  const oldest = new Map(
+    loaded
+      .filter(({ status }) => status !== 'scheduled')
+      .map((email) => [email.applicationId, email.id]),
+  )
+  return [...oldest.values()]
+}
+
 export const applicationQuery = (applicationId: string) =>
   queryOptions({
     queryKey: [...jobsKey, 'application', applicationId],
-    queryFn: () => getApplication({ data: { id: applicationId } }),
+    queryFn: ({ client, queryKey }) =>
+      getApplication({
+        data: { id: applicationId, known: knownEmails(client, queryKey) },
+      }),
     // Shows when the worker has sent an email, also a scheduled one.
     refetchInterval: ({ state }) => {
       const waits = (state.data?.emails ?? []).flatMap(
@@ -161,7 +200,7 @@ export const applicationQuery = (applicationId: string) =>
 
 export const getCandidate = createServerFn()
   .middleware([requireMember])
-  .validator(z.object({ id: z.string() }))
+  .validator(pageSchema)
   .handler(async ({ data, context }) => {
     const candidate = isUuid(data.id)
       ? await applications.findCandidate(context.membership, data.id)
@@ -169,18 +208,66 @@ export const getCandidate = createServerFn()
     if (!candidate) throw notFound()
     return {
       ...candidate,
-      emails: await applications.listCandidateEmails(
+      ...(await applications.listCandidateEmails(
         context.membership,
         candidate.id,
-      ),
+        data.known,
+      )),
     }
   })
 
 export const candidateQuery = (candidateId: string) =>
   queryOptions({
     queryKey: [...jobsKey, 'candidate', candidateId],
-    queryFn: () => getCandidate({ data: { id: candidateId } }),
+    queryFn: ({ client, queryKey }) =>
+      getCandidate({
+        data: { id: candidateId, known: knownEmails(client, queryKey) },
+      }),
   })
+
+export const getOlderEmails = createServerFn()
+  .middleware([requireMember])
+  .validator(z.object({ applicationId: id, oldestId: id }))
+  .handler(({ data: { applicationId, oldestId }, context }) =>
+    applications.listOlderEmails(context.membership, applicationId, oldestId),
+  )
+
+/** Adds the emails before `oldest` to what the browser remembers of a page. */
+export function addOlderEmails(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  oldest: ApplicationEmail,
+  older: ApplicationEmail[],
+) {
+  queryClient.setQueryData<WithEmails>(queryKey, (found) =>
+    // Not when they are there by now, or `oldest` is not: that leaves a gap.
+    found && oldestEmail(found.emails, oldest.applicationId)?.id === oldest.id
+      ? { ...found, emails: [...found.emails, ...older] }
+      : found,
+  )
+  // What is on its way was asked for without them.
+  if (queryClient.isFetching({ queryKey }) > 0) {
+    void queryClient.invalidateQueries({ queryKey })
+  }
+}
+
+/** Leaves only the emails that a page starts with. */
+export function forgetOlderEmails(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+) {
+  queryClient.setQueryData<WithEmails>(queryKey, (found) => {
+    if (!found) return undefined
+    const kept = new Map<string, number>()
+    const newest = found.emails.filter(({ applicationId, status }) => {
+      if (status === 'scheduled') return true
+      const count = (kept.get(applicationId) ?? 0) + 1
+      kept.set(applicationId, count)
+      return count <= EMAILS_AT_ONCE
+    })
+    return { ...found, emails: newest }
+  })
+}
 
 /** Changes one or more applications. Returns how many really changed. */
 export const changeApplications = createServerFn({ method: 'POST' })
@@ -370,12 +457,25 @@ export function showAsRead(
     )
   const application = queryClient.setQueryData(
     applicationQuery(applicationId).queryKey,
-    (found) => found && { ...found, emails: clearEmails(found.emails) },
+    (found) =>
+      found && {
+        ...found,
+        emails: clearEmails(found.emails),
+        mailbox: {
+          ...found.mailbox,
+          unread:
+            found.mailbox.unread -
+            found.emails.filter(
+              (email) => email.isUnread && emailIds.includes(email.id),
+            ).length,
+        },
+      },
   )
-  const allRead = application?.emails.every((email) => !email.isUnread)
+  // Also of those that are not loaded.
+  const unread = application?.mailbox.unread
   const clear = <T extends { id: string; hasNewEmail: boolean }>(rows: T[]) =>
     rows.map((row) =>
-      allRead && row.id === applicationId
+      unread === 0 && row.id === applicationId
         ? { ...row, hasNewEmail: false }
         : row,
     )
@@ -394,6 +494,14 @@ export function showAsRead(
         ...person,
         applications: clear(person.applications),
         emails: clearEmails(person.emails),
+        mailboxes: Object.fromEntries(
+          Object.entries(person.mailboxes).map(([key, mailbox]) => [
+            key,
+            key === applicationId && unread !== undefined
+              ? { ...mailbox, unread }
+              : mailbox,
+          ]),
+        ),
       },
   )
   // Also for what was on its way by then. But not while someone moves a card:

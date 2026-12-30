@@ -227,7 +227,7 @@ test('the scheduled ones are last, are edited, and go by themselves', async ({
   )
   await page.reload()
   await openTab(page, 'Emails')
-  await expect(button(page, 'Show 2 earlier emails')).toBeVisible()
+  await expect(button(page, 'Show older emails')).toBeVisible()
   await expect(messages(page)).toHaveCount(7)
   await expect(messages(page).nth(5)).toContainText('Near')
   await expect(messages(page).nth(6)).toContainText('Far')

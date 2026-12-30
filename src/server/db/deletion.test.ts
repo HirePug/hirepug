@@ -45,6 +45,7 @@ import {
   replacedSubscription,
   subscription,
   user,
+  emailMessage,
 } from '#/server/db/schema.ts'
 import {
   organizationMetadata,
@@ -1116,4 +1117,27 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   expect(
     readFileSync(join(folder, data.applications[0].resume.file), 'utf8'),
   ).toBe('%PDF Grace')
+})
+
+it('exportCandidate has every email of a long conversation', async () => {
+  const { id, candidateId } = await apply('Grace')
+  await getDb()
+    .insert(emailMessage)
+    .values(
+      Array.from({ length: 45 }, (_, index) => ({
+        organizationId: orgA,
+        applicationId: id,
+        direction: 'in' as const,
+        status: 'sent' as const,
+        to: '',
+        subject: `Long ${index}.`,
+        body: 'x',
+      })),
+    )
+  const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
+  const path = join(folder, 'export.zip')
+  writeFileSync(path, (await exportCandidate(asOwner(orgA, ada), candidateId))!)
+  execFileSync('unzip', ['-q', path, '-d', folder])
+  const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
+  expect(data.applications[0].emails).toHaveLength(45)
 })

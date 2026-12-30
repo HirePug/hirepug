@@ -16,7 +16,12 @@ import {
 } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { Column, SQL, SQLWrapper } from 'drizzle-orm'
-import { ADDED_BY_TEAM, PAGE_SIZE } from '#/lib/application.ts'
+import {
+  ADDED_BY_TEAM,
+  EMAILS_AT_ONCE,
+  MAX_RECEIVED,
+  PAGE_SIZE,
+} from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import type {
   ApplicationFilter,
@@ -614,10 +619,56 @@ const emailColumns = {
   createdAt: emailMessage.createdAt,
 }
 
-/** The emails to and from candidates that the viewer can read, the newest
- * first. Before them those that are scheduled. */
-const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
-  getDb()
+/** For queries with `email_message` and `application`: the emails to and from
+ * candidates that the viewer can read. */
+const isReadable = (viewer: Viewer, condition: SQL) =>
+  and(
+    eq(application.organizationId, viewer.orgId),
+    hasRight(viewer, 'workWithCandidates', application.jobId),
+    or(eq(emailMessage.toCandidate, true), eq(emailMessage.direction, 'in')),
+    condition,
+  )
+
+/** Those emails, the newest first. Before them those that are scheduled.
+ * `known` are ids of emails that a page has. Without `part`, it gets the newest
+ * of each application, down to the oldest that it has. */
+function selectEmails(
+  db: Tx,
+  viewer: Viewer,
+  condition: SQL,
+  known: string[],
+  part?: 'older' | 'all',
+) {
+  const ranked = db.$with('ranked').as(
+    db
+      .select({
+        id: emailMessage.id,
+        applicationId: emailMessage.applicationId,
+        isScheduled: sql<boolean>`${emailMessage.status} = 'scheduled'`.as(
+          'is_scheduled',
+        ),
+        // In the order below.
+        position:
+          sql<number>`row_number() over (partition by ${emailMessage.applicationId}, ${emailMessage.status} = 'scheduled' order by ${emailMessage.createdAt} desc, ${emailMessage.scheduledFor} desc, ${emailMessage.id} desc)`.as(
+            'position',
+          ),
+      })
+      .from(emailMessage)
+      .innerJoin(application, eq(application.id, emailMessage.applicationId))
+      .where(isReadable(viewer, condition)),
+  )
+  const oldest = db.$with('oldest').as(
+    db
+      .select({
+        applicationId: ranked.applicationId,
+        position: sql<number>`max(${ranked.position})`.as('oldest_position'),
+      })
+      .from(ranked)
+      .where(and(inArray(ranked.id, known), eq(ranked.isScheduled, false)))
+      .groupBy(ranked.applicationId),
+  )
+  return db
+    .with(ranked, oldest)
     .select({
       ...emailColumns,
       applicationId: application.id,
@@ -633,19 +684,23 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
       unsentReason: emailMessage.unsentReason,
     })
     .from(emailMessage)
+    .innerJoin(ranked, eq(ranked.id, emailMessage.id))
     .innerJoin(application, eq(application.id, emailMessage.applicationId))
+    .leftJoin(oldest, eq(oldest.applicationId, application.id))
     .leftJoin(user, eq(user.id, emailMessage.sentBy))
     .leftJoin(namedSender, eq(namedSender.id, emailMessage.sendAs))
     .where(
-      and(
-        eq(application.organizationId, viewer.orgId),
-        hasRight(viewer, 'workWithCandidates', application.jobId),
-        or(
-          eq(emailMessage.toCandidate, true),
-          eq(emailMessage.direction, 'in'),
-        ),
-        condition,
-      ),
+      part === 'all'
+        ? undefined
+        : part === 'older'
+          ? and(
+              eq(ranked.isScheduled, false),
+              sql`${ranked.position} - ${oldest.position} between 1 and ${EMAILS_AT_ONCE}`,
+            )
+          : or(
+              eq(ranked.isScheduled, true),
+              sql`${ranked.position} <= greatest(${EMAILS_AT_ONCE}, ${oldest.position})`,
+            ),
     )
     .orderBy(
       // Those that wait come after all others, the one that goes last at the end.
@@ -655,11 +710,94 @@ const selectEmails = (viewer: Viewer, condition: SQL | undefined) =>
       desc(emailMessage.scheduledFor),
       desc(emailMessage.id),
     )
+}
 
-/** The emails of all applications of a candidate, as far as the viewer can read
- * them. */
-export const listCandidateEmails = (viewer: Viewer, candidateId: string) =>
-  selectEmails(viewer, eq(application.candidateId, candidateId))
+/** About all emails of an application, also those that are not loaded. */
+export type Mailbox = {
+  total: number
+  unread: number
+  /** When it last got as many emails as it stores in 24 hours. Only for as long
+   * as the provider keeps those that HirePug dropped after that. */
+  limitReachedAt: Date | null
+}
+
+const emptyMailbox: Mailbox = { total: 0, unread: 0, limitReachedAt: null }
+
+/** By application. Those without emails are left out. */
+async function selectMailboxes(db: Tx, viewer: Viewer, condition: SQL) {
+  const at = emailMessage.createdAt
+  /** Whether one received so many emails before is from the last 24 hours. */
+  const isRecent = (before: number) =>
+    sql`${at} - lag(${at}, ${before}) over (partition by ${emailMessage.applicationId}, ${emailMessage.direction} order by ${at}) <= interval '24 hours'`
+  const dated = db
+    .select({
+      applicationId: application.id,
+      isUnread: sql<boolean>`(${isUnread})`.as('is_unread'),
+      limitReachedAt:
+        sql`case when ${emailMessage.direction} = 'in' and ${at} > now() - interval '30 days' and ${isRecent(MAX_RECEIVED - 1)} and (${isRecent(MAX_RECEIVED)}) is not true then ${at} end`.as(
+          'limit_reached_at',
+        ),
+    })
+    .from(emailMessage)
+    .innerJoin(application, eq(application.id, emailMessage.applicationId))
+    .where(isReadable(viewer, condition))
+    .as('dated')
+  const rows = await db
+    .select({
+      applicationId: dated.applicationId,
+      total: count(),
+      unread: sql`count(*) filter (where ${dated.isUnread})`.mapWith(Number),
+      limitReachedAt: sql`max(${dated.limitReachedAt})`.mapWith(at),
+    })
+    .from(dated)
+    .groupBy(dated.applicationId)
+  return Object.fromEntries(
+    rows.map(({ applicationId, ...mailbox }): [string, Mailbox] => [
+      applicationId,
+      mailbox,
+    ]),
+  )
+}
+
+/** Emails with the numbers about all of them, from the same moment. */
+const readEmails = (
+  viewer: Viewer,
+  condition: SQL,
+  known: string[],
+  part?: 'all',
+) =>
+  getDb().transaction(
+    async (tx) => ({
+      emails: await selectEmails(tx, viewer, condition, known, part),
+      mailboxes: await selectMailboxes(tx, viewer, condition),
+    }),
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  )
+
+/** The newest emails of each application of a candidate, as far as the viewer
+ * can read them. For `known`, see `selectEmails`. */
+export const listCandidateEmails = (
+  viewer: Viewer,
+  candidateId: string,
+  known: string[] = [],
+) => readEmails(viewer, eq(application.candidateId, candidateId), known)
+
+/** The emails that come before the oldest one that a page has. */
+export const listOlderEmails = (
+  viewer: Viewer,
+  applicationId: string,
+  oldestId: string,
+) =>
+  getDb().transaction(async (tx) => {
+    await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
+    return selectEmails(
+      tx,
+      viewer,
+      eq(application.id, applicationId),
+      [oldestId],
+      'older',
+    )
+  })
 
 /** For queries with `email_message`: whether it is under "Needs review", for
  * owners and admins only. Such an email belongs to no job yet. */
@@ -745,8 +883,14 @@ export const markEmailsRead = (
       )
   })
 
-/** Everything the application page shows. */
-export async function findApplication(viewer: Viewer, applicationId: string) {
+/** Everything the application page shows, with its newest emails, or all. For
+ * `known`, see `selectEmails`. */
+export async function findApplication(
+  viewer: Viewer,
+  applicationId: string,
+  known: string[] = [],
+  part?: 'all',
+) {
   const db = getDb()
   const [found] = await db
     .select({
@@ -791,7 +935,7 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
     )
   if (!found) return undefined
 
-  const [stages, answers, notes, timeline, emails] = await Promise.all([
+  const [stages, answers, notes, timeline, loaded] = await Promise.all([
     db
       .select({ id: stage.id, name: stage.name, kind: stage.kind })
       .from(stage)
@@ -837,9 +981,17 @@ export async function findApplication(viewer: Viewer, applicationId: string) {
       .leftJoin(user, eq(user.id, activity.actorId))
       .where(eq(activity.applicationId, applicationId))
       .orderBy(desc(activity.createdAt)),
-    selectEmails(viewer, eq(application.id, applicationId)),
+    readEmails(viewer, eq(application.id, applicationId), known, part),
   ])
-  return { ...found, stages, answers, notes, timeline, emails }
+  return {
+    ...found,
+    stages,
+    answers,
+    notes,
+    timeline,
+    emails: loaded.emails,
+    mailbox: loaded.mailboxes[applicationId] ?? emptyMailbox,
+  }
 }
 
 type Stage = Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>

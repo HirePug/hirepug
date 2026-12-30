@@ -11,7 +11,7 @@ import {
 import type { Column, SQL } from 'drizzle-orm'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { noLongerListed } from '#/lib/application.ts'
+import { MAX_RECEIVED, noLongerListed } from '#/lib/application.ts'
 import { unsentStatuses } from '#/lib/email-templates.ts'
 import { isToReview } from '#/server/db/applications.ts'
 import { applicationUrl, emailTeam } from '#/server/db/emails.ts'
@@ -309,6 +309,43 @@ const answersDeleted = (email: ReceivedEmail) =>
     id.toLowerCase().endsWith(`@${getEnv().INBOUND_DOMAIN?.toLowerCase()}>`),
   )
 
+/** Whether one more email would be too many for an application, in any 24 hours
+ * around the time it was received: an email that is tried again comes late. */
+async function isFull(tx: Tx, applicationId: string, receivedAt: Date) {
+  // Several emails at once count each other.
+  await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(eq(application.id, applicationId))
+    .for('no key update')
+  const at = sql`${receivedAt.toISOString()}::timestamptz`
+  // Each email with the one that makes it `MAX_RECEIVED`.
+  const others = tx
+    .select({
+      first: emailMessage.createdAt,
+      last: sql`lead(${emailMessage.createdAt}, ${MAX_RECEIVED - 1}) over (order by ${emailMessage.createdAt})`.as(
+        'last',
+      ),
+    })
+    .from(emailMessage)
+    .where(
+      and(
+        eq(emailMessage.applicationId, applicationId),
+        eq(emailMessage.direction, 'in'),
+        sql`${emailMessage.createdAt} between ${at} - interval '24 hours' and ${at} + interval '24 hours'`,
+      ),
+    )
+    .as('others')
+  const full = await tx.$count(
+    others,
+    and(
+      isNotNull(others.last),
+      sql`greatest(${others.last}, ${at}) - least(${others.first}, ${at}) <= interval '24 hours'`,
+    ),
+  )
+  return full > 0
+}
+
 type Target = {
   organizationId: string
   /** The application that an email answers. */
@@ -325,7 +362,11 @@ async function findTarget(
   if (isAutomatic(email.headers)) return undefined
   for (const applicationId of await findMatches(tx, email)) {
     const found = await holdApplication(tx, eq(application.id, applicationId))
-    if (found) return found
+    // Above the limit, it does not go to the next match either.
+    if (found)
+      return (await isFull(tx, applicationId, email.receivedAt))
+        ? undefined
+        : found
   }
   return answersDeleted(email) ? undefined : findSender(tx, email)
 }

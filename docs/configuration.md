@@ -116,9 +116,10 @@ What to expect:
 - Answers are on the application, and no longer in the sender's own inbox.
 - HirePug emails whoever wrote to the candidate, the person whose name that email carried, and the job lead, that there is a new answer, for at most 10 answers per application in 24 hours. The email does not say what the answer is, and nobody else gets one.
 - Owners, admins, and people who can work with candidates on the job can read them.
+- An application stores at most 50 received emails in 24 hours. HirePug drops further ones, with their files, and the application says so for 30 days. An email that someone attaches from "Needs review" is always kept, and counts too.
 - PDF, DOC and DOCX files of up to 10 MB are saved with the answer, at most 20 per email. Other files are listed by name as "Not saved", up to 100 per email. If HirePug still cannot get a file from Resend after its last try, it stores the answer without it.
 - An email that answers none of HirePug's, but comes from the address of a candidate, goes to "Needs review". Owners and admins find that list through a link on the Candidates page, which is there while the list is not empty. They attach each email to one of the candidate's applications, or discard it. Nobody is emailed about the list, and it holds at most 20 emails per candidate: further ones are dropped until some are attached or discarded.
-- HirePug drops every other email: from an address that is no candidate's, or that is a candidate's in more than one organization, answers to an application that was deleted, automatic replies, and mailing lists.
+- HirePug also drops: emails from an address that is no candidate's, or that is a candidate's in more than one organization, answers to an application that was deleted, automatic replies, and mailing lists.
 - If HirePug cannot get an email from Resend, it tries again for about 17 hours. Each failure is in the log.
 - An email to a candidate that did not arrive shows "Not delivered". An email that could not even be sent always does. A bounce after that shows only with `EMAIL_DRIVER=resend`, with an API key of the same Resend account as the webhook. With SMTP, the message about a bounce goes to the address in `EMAIL_FROM`.
 - Resend keeps its own copy for 30 days, also after the candidate is deleted in HirePug.

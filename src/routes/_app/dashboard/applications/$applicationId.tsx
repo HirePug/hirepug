@@ -44,8 +44,12 @@ import {
 import {
   Conversation,
   EmailStatus,
+  OlderEmailsButton,
+  notLoaded,
   timeOf,
+  useOlderEmails,
 } from '#/components/conversation.tsx'
+import type { LoadOlder } from '#/components/conversation.tsx'
 import { EmailComposer, goToComposer } from '#/components/email-composer.tsx'
 import { Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
@@ -93,11 +97,13 @@ import {
   applicationQuery,
   changeApplication,
   markEmailsRead,
+  oldestEmail,
   showAsRead,
 } from '#/lib/functions/applications.ts'
 import type {
   ApplicationChange,
   ApplicationDetails,
+  ApplicationEmail as Email,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
@@ -129,18 +135,26 @@ export const Route = createFileRoute(
 
 function Application() {
   const { applicationId } = Route.useParams()
-  const { data: application } = useSuspenseQuery(
-    applicationQuery(applicationId),
-  )
+  const query = applicationQuery(applicationId)
+  const { data: application } = useSuspenseQuery(query)
+  const loadOlder = useOlderEmails(query.queryKey, applicationId)
   useUnsavedQuestion()
   // A new key empties the forms when going to another application.
-  return <ApplicationParts key={applicationId} application={application} />
+  return (
+    <ApplicationParts
+      key={applicationId}
+      application={application}
+      loadOlder={loadOlder}
+    />
+  )
 }
 
 function ApplicationParts({
   application,
+  loadOlder,
 }: {
   application: ApplicationDetails
+  loadOlder: LoadOlder
 }) {
   const search = Route.useSearch()
   const [tab, setTab] = useState<string>(search.tab ?? 'activity')
@@ -215,7 +229,7 @@ function ApplicationParts({
           <Reviews application={application} />
           <Interviews application={application} />
           <Timeline
-            {...{ application, tab, setTab, composer }}
+            {...{ application, loadOlder, tab, setTab, composer }}
             arrived={arrived}
           />
         </div>
@@ -686,20 +700,25 @@ function useReadEmails(application: ApplicationDetails, isOpen: boolean) {
 
 function Timeline({
   application,
+  loadOlder,
   tab,
   setTab,
   composer,
   arrived,
 }: {
   application: ApplicationDetails
+  loadOlder: LoadOlder
   tab: string
   setTab: (tab: string) => void
   composer: RefObject<HTMLFormElement | null>
   /** Not while the page still has to go to the emails. */
   arrived: boolean
 }) {
-  const { timeline, emails, candidate, canWork, job } = application
-  const unread = emails.filter((email) => email.isUnread).length
+  const { timeline, emails, mailbox, candidate, canWork, job } = application
+  const { unread } = mailbox
+  const older = notLoaded(mailbox, emails)
+  const oldest = oldestEmail(emails, application.id)
+  const activity = useRef<HTMLOListElement>(null)
   useReadEmails(application, tab === 'emails' && arrived)
   // Not for "Send email", which opens the tab to write.
   const pressed = useRef(false)
@@ -756,8 +775,24 @@ function Timeline({
             )}
           </Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content value="activity">
-          <Entries entries={entries} candidate={candidate.fullName} />
+        <Tabs.Content value="activity" className="grid grid-cols-1 gap-5">
+          <Entries
+            list={activity}
+            entries={entries}
+            candidate={candidate.fullName}
+          />
+          {oldest && older.count > 0 && (
+            <div className="grid grid-cols-1 gap-3">
+              <p className="text-muted-foreground">
+                Older emails are not in this list yet.
+              </p>
+              <OlderEmailsButton
+                list={activity}
+                unread={older.unread}
+                onPress={() => loadOlder(oldest)}
+              />
+            </div>
+          )}
         </Tabs.Content>
         {/* Always there, so that unsaved text survives. */}
         <Tabs.Content
@@ -775,6 +810,8 @@ function Timeline({
           {emails.length > 0 ? (
             <Conversation
               emails={emails}
+              mailbox={mailbox}
+              loadOlder={loadOlder}
               candidateEmail={candidate.email}
               scheduledButtons={(emailId) =>
                 canWork && (
@@ -822,7 +859,6 @@ function Timeline({
 }
 
 type Activity = ApplicationDetails['timeline'][number]
-type Email = ApplicationDetails['emails'][number]
 
 const activityIcons = {
   applied: UserPlus,
@@ -842,14 +878,16 @@ const activityIcons = {
 } satisfies Record<Activity['type'], unknown>
 
 function Entries({
+  list,
   entries,
   candidate,
 }: {
+  list: RefObject<HTMLOListElement | null>
   entries: (Activity | Email)[]
   candidate: string
 }) {
   return (
-    <ol className="grid gap-5">
+    <ol ref={list} className="grid gap-5">
       {entries.map((entry) => {
         const Icon =
           'subject' in entry
@@ -858,7 +896,7 @@ function Entries({
               : Send
             : activityIcons[entry.type]
         return (
-          <li key={entry.id} className="flex gap-3">
+          <li key={entry.id} tabIndex={-1} className="flex gap-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-tint-strong text-link">
               <Icon className="size-[18px]" />
             </span>
