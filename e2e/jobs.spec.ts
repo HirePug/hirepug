@@ -873,7 +873,7 @@ test('nothing moves for "Save your changes first."', async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
       await page.goto(path, { waitUntil: 'networkidle' })
       const before = await places()
-      await title.press('End')
+      await title.focus()
       await page.keyboard.type('x')
       await expect(sentence).toBeVisible()
       expect(await places()).toEqual(before)
