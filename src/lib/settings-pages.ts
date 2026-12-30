@@ -22,6 +22,7 @@ const allGroups = [
       { to: '/settings/templates', label: 'Email templates' },
       { to: '/settings/rejection-reasons', label: 'Rejection reasons' },
       { to: '/settings/sources', label: 'Sources' },
+      { to: '/settings/tags', label: 'Tags' },
     ]),
   },
   {

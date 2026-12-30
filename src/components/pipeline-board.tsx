@@ -10,6 +10,7 @@ import type {
   StageChanges,
   Target,
 } from '#/components/stage-change.tsx'
+import { TagList, TagPicker } from '#/components/tags.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import {
   formatDate,
@@ -255,6 +256,7 @@ function CardItem({
   onChange: (to: Target) => void
 }) {
   const timeZone = useTimeZone()
+  const hasButtons = canMove || card.canTag
   const menu = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (focusNext.current?.id !== card.id) return
@@ -281,11 +283,11 @@ function CardItem({
       }
       onDragEnd={() => onDrag(undefined)}
       // The margin leaves room for the focus ring when the board scrolls to it.
-      className={`flex min-h-[60px] scroll-m-2 flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pl-[11px] ${canMove ? 'cursor-grab pr-0.5 active:cursor-grabbing' : 'pr-[11px]'}`}
+      className={`flex min-h-[60px] scroll-m-2 flex-wrap items-center rounded-xl border border-sidebar-border bg-background py-1.5 pl-[11px] ${canMove ? 'cursor-grab active:cursor-grabbing' : ''} ${hasButtons ? 'pr-0.5' : 'pr-[11px]'}`}
     >
       <div
-        // Without the button, all of the line, so that the interview wraps.
-        className={`flex min-w-0 flex-col gap-px ${canMove ? 'flex-1' : 'basis-full'}`}
+        // Without the buttons, all of the line, so that the interview wraps.
+        className={`flex min-w-0 flex-col gap-px ${hasButtons ? 'flex-1' : 'basis-full'}`}
       >
         <Link
           to="/dashboard/applications/$applicationId"
@@ -305,57 +307,75 @@ function CardItem({
         </span>
         {card.hasNewEmail && <Badge className="my-0.5">New email</Badge>}
       </div>
+      {card.tags.length > 0 && (
+        <div className="order-last min-w-0 basis-full py-0.5 pr-2.5">
+          <TagList tags={card.tags} max={3} />
+        </div>
+      )}
       {card.interview && <NextInterview {...card.interview} />}
-      {/* The way to move a card with a keyboard or on a phone. */}
-      {canMove && (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              ref={menu}
-              id={stageMenuId(card.id)}
-              variant="ghost"
-              size="icon"
-              className="text-link hover:bg-tint-strong"
-              aria-label={`Move ${card.fullName} to another stage`}
-            >
-              <NextIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            collisionPadding={8}
-            // The button's own id replaces the one the menu would look for.
-            aria-labelledby={stageMenuId(card.id)}
-            className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
-          >
-            <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">
-              Move to
-            </DropdownMenuLabel>
-            {targets.map((stage) => (
-              <DropdownMenuItem
-                key={stage.id}
-                className={`gap-2.5 focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
-                onSelect={() => onChange(stage)}
+      {hasButtons && (
+        // One above the other, no higher than the card is without them. A finger
+        // gets more room.
+        <div className="-my-1.5 flex flex-col [&_button]:h-7.5 pointer-coarse:[&_button]:h-11">
+          {/* The way to move a card with a keyboard or on a phone. */}
+          {canMove && (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  ref={menu}
+                  id={stageMenuId(card.id)}
+                  variant="ghost"
+                  size="icon"
+                  className="text-link hover:bg-tint-strong"
+                  aria-label={`Move ${card.fullName} to another stage`}
+                >
+                  <NextIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                collisionPadding={8}
+                // The button's own id replaces the one the menu would look for.
+                aria-labelledby={stageMenuId(card.id)}
+                className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
               >
-                <StageDot kind={stage.kind} position={stage.position} />
-                <span className="min-w-0 flex-1 wrap-anywhere">
-                  {stage.name}
-                </span>
-                {stage.id === next && (
-                  <span className="text-sm text-link">Next</span>
-                )}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator className="mx-0 my-1.5 bg-sidebar-border" />
-            <DropdownMenuItem
-              variant="destructive"
-              className="font-semibold"
-              onSelect={() => onChange('reject')}
-            >
-              Reject
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <DropdownMenuLabel className="px-3 pt-2 pb-1 font-normal text-muted-foreground">
+                  Move to
+                </DropdownMenuLabel>
+                {targets.map((stage) => (
+                  <DropdownMenuItem
+                    key={stage.id}
+                    className={`gap-2.5 focus:bg-tint-strong ${stage.id === next ? 'bg-tint' : ''}`}
+                    onSelect={() => onChange(stage)}
+                  >
+                    <StageDot kind={stage.kind} position={stage.position} />
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      {stage.name}
+                    </span>
+                    {stage.id === next && (
+                      <span className="text-sm text-link">Next</span>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator className="mx-0 my-1.5 bg-sidebar-border" />
+                <DropdownMenuItem
+                  variant="destructive"
+                  className="font-semibold"
+                  onSelect={() => onChange('reject')}
+                >
+                  Reject
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {card.canTag && (
+            <TagPicker
+              candidateId={card.candidateId}
+              name={card.fullName}
+              tags={card.tags}
+            />
+          )}
+        </div>
       )}
     </li>
   )

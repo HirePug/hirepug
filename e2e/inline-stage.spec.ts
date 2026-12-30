@@ -565,7 +565,19 @@ test('the filters on Candidates keep their places', async ({ page }) => {
   const filter = (label: string) => page.getByLabel(label, { exact: true })
   const clear = page.getByRole('button', { name: 'Clear filters' })
   const search = page.getByLabel('Search by name or email')
-  const menus = ['Job', 'Stage', 'Status'].map(filter)
+  await queryDatabase(
+    'open',
+    `with added as (
+       insert into tag (organization_id, name, position)
+       select organization_id, 'Speaks Dutch', 0 from job where id = $1
+       returning id, organization_id
+     )
+     insert into candidate_tag (organization_id, candidate_id, tag_id)
+     select organization_id, candidate.id, added.id
+     from added join candidate using (organization_id)`,
+    [cook],
+  )
+  const menus = ['Job', 'Tag', 'Stage', 'Status'].map(filter)
   const boxOf = async (place: Locator) => (await place.boundingBox())!
   const places = async () => {
     const from = await boxOf(search)
@@ -590,6 +602,12 @@ test('the filters on Candidates keep their places', async ({ page }) => {
         `update stage set name = $2 where job_id = $1 and name = 'Applied'`,
         [waiter, 'First conversation with the whole team and the owners'],
       )
+      await queryDatabase(
+        'open',
+        `update tag set name = $2 from job
+         where job.id = $1 and tag.organization_id = job.organization_id`,
+        [waiter, 'Would like to come back after the parental leave'],
+      )
     }
     await page.goto('/dashboard/candidates')
     await page.waitForLoadState('networkidle')
@@ -599,6 +617,7 @@ test('the filters on Candidates keep their places', async ({ page }) => {
         const before = await places()
         for (const filterBy of [
           () => filter('Job').selectOption(cook),
+          () => filter('Tag').selectOption({ index: 1 }),
           () => filter('Stage').selectOption({ index: 1 }),
           () => filter('Status').selectOption('active'),
           () => search.fill('one'),

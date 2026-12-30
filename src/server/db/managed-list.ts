@@ -2,20 +2,24 @@ import { and, asc, count, eq, ne, not, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Address } from '#/lib/address.ts'
+import { isArchived } from '#/lib/application.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { organization } from '#/server/db/schema.ts'
 import type {
   application,
+  candidateTag,
   department,
   job,
   location,
   rejectionReason,
   source,
+  tag,
 } from '#/server/db/schema.ts'
 
-async function lockOrganization(tx: Tx, orgId: string) {
+/** Makes other changes to the lists of a company wait. */
+export async function lockOrganization(tx: Tx, orgId: string) {
   await tx
     .select({ id: organization.id })
     .from(organization)
@@ -25,8 +29,8 @@ async function lockOrganization(tx: Tx, orgId: string) {
 
 /**
  * A list for a member of the team with this role in the company. How many
- * applications have an item includes those for jobs whose candidates a member
- * cannot see, so it is null for them.
+ * applications or people have an item includes those of jobs whose candidates a
+ * member cannot see, so it is null for them.
  */
 export const forRole = <T extends { inUse: number }>(
   role: string,
@@ -39,7 +43,7 @@ export const forRole = <T extends { inUse: number }>(
 
 /**
  * Data access for a list that a company manages in the settings, and that its
- * applications or jobs point to. As everywhere, `orgId` never comes from client
+ * applications, jobs or candidates have. As everywhere, `orgId` never comes from client
  * input.
  */
 export function managedList({
@@ -52,15 +56,20 @@ export function managedList({
   lock = lockOrganization,
 }: {
   table:
-    typeof rejectionReason | typeof source | typeof department | typeof location
+    | typeof rejectionReason
+    | typeof source
+    | typeof department
+    | typeof location
+    | typeof tag
   /** What has the items. */
-  usedIn: typeof application | typeof job
+  usedIn: typeof application | typeof job | typeof candidateTag
   /** Its column that points to an item. */
   usedBy:
     | typeof application.rejectedReasonId
     | typeof application.sourceId
     | typeof job.departmentId
     | typeof job.locationId
+    | typeof candidateTag.tagId
   /** Such as "reason". */
   noun: string
   nameSchema: z.ZodType<string>
@@ -93,7 +102,7 @@ export function managedList({
         name: table.name,
         archived: table.archived,
         system: system ?? sql<boolean>`false`,
-        inUse: count(usedIn.id),
+        inUse: count(usedBy),
       })
       .from(table)
       .leftJoin(
@@ -144,7 +153,7 @@ export function managedList({
     if (taken) {
       throw new Error(
         taken.archived
-          ? `There is already an archived ${noun} called "${taken.name}". An owner or admin can restore it in Settings.`
+          ? isArchived(noun, taken.name)
           : `There is already a ${noun} called "${taken.name}".`,
       )
     }
@@ -175,32 +184,35 @@ export function managedList({
     await savePositions(tx, ids)
   }
 
+  type NewItem = {
+    name: string
+    index?: number
+    archived?: boolean
+    /** Only for a location. */
+    address?: Address
+  }
+
   /** Adds an item at the end. Undoing a deletion says where it was instead. */
-  function add(
-    orgId: string,
-    input: {
-      name: string
-      index?: number
-      archived?: boolean
-      /** Only for a location. */
-      address?: Address
-    },
-  ) {
-    return getDb().transaction(async (tx) => {
+  const add = (orgId: string, input: NewItem) =>
+    getDb().transaction(async (tx) => {
       await lock(tx, orgId)
-      const [row] = await tx
-        .insert(table)
-        .values({
-          organizationId: orgId,
-          name: await checkName(tx, orgId, input.name),
-          position: 0,
-          archived: input.archived,
-          ...input.address,
-        })
-        .returning({ id: table.id })
-      if (!input.archived) await place(tx, orgId, row!.id, input.index)
-      return row!.id
+      return (await insert(tx, orgId, input)).id
     })
+
+  /** The same as a part of `tx`, which has made other changes wait. */
+  async function insert(tx: Tx, orgId: string, input: NewItem) {
+    const [row] = await tx
+      .insert(table)
+      .values({
+        organizationId: orgId,
+        name: await checkName(tx, orgId, input.name),
+        position: 0,
+        archived: input.archived,
+        ...input.address,
+      })
+      .returning({ id: table.id, name: table.name })
+    if (!input.archived) await place(tx, orgId, row!.id, input.index)
+    return row!
   }
 
   function rename(orgId: string, id: string, input: string) {
@@ -271,5 +283,5 @@ export function managedList({
     })
   }
 
-  return { list, lockForUse, add, rename, reorder, setArchived, remove }
+  return { list, lockForUse, add, insert, rename, reorder, setArchived, remove }
 }

@@ -64,6 +64,7 @@ import {
   application,
   applicationAnswer,
   candidate,
+  candidateTag,
   emailAttachment,
   emailMessage,
   file,
@@ -78,6 +79,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import { findSourceForUse, sourceName } from '#/server/db/sources.ts'
+import { tagsOf } from '#/server/db/tags.ts'
 
 // Data access for candidates, their applications and files. As everywhere,
 // `orgId` never comes from client input.
@@ -298,7 +300,10 @@ export function listPipeline(viewer: Viewer, jobId: string) {
     .select({
       id: application.id,
       jobId: application.jobId,
+      candidateId: candidate.id,
       fullName: candidate.fullName,
+      tags: tagsOf(candidate.id),
+      canTag: canWork(viewer),
       stageId: application.stageId,
       origin: application.origin,
       appliedAt: application.appliedAt,
@@ -326,12 +331,14 @@ export type ApplicationConditions = Omit<ApplicationFilter, 'page'> & {
   jobId?: string
   /** A tab of the job's table, see `applicationTabSchema`. */
   tab?: string
+  /** The id of a tag that the person has. */
+  tag?: string
 }
 
 /** For queries that join the candidate and the stage of an application. */
 export const matchingApplications = (
   viewer: Viewer,
-  { q, stage: stageName, status, jobId, tab }: ApplicationConditions,
+  { q, stage: stageName, status, jobId, tab, tag }: ApplicationConditions,
 ) =>
   and(
     eq(application.organizationId, viewer.orgId),
@@ -344,6 +351,20 @@ export const matchingApplications = (
       : tab
         ? and(eq(application.stageId, tab), inPipeline)
         : undefined,
+    tag
+      ? inArray(
+          application.candidateId,
+          getDb()
+            .select({ id: candidateTag.candidateId })
+            .from(candidateTag)
+            .where(
+              and(
+                eq(candidateTag.organizationId, viewer.orgId),
+                eq(candidateTag.tagId, tag),
+              ),
+            ),
+        )
+      : undefined,
     q
       ? or(contains(candidate.fullName, q), contains(candidate.email, q))
       : undefined,
@@ -483,6 +504,8 @@ const selectApplications = (
       candidateId: candidate.id,
       fullName: candidate.fullName,
       email: candidate.email,
+      tags: tagsOf(candidate.id),
+      canTag: canWork(viewer),
       jobId: job.id,
       jobTitle: job.title,
       stageId: stage.id,
@@ -548,6 +571,7 @@ export async function findCandidate(viewer: Viewer, candidateId: string) {
   const [person] = await getDb()
     .select({
       ...getTableColumns(candidate),
+      tags: tagsOf(candidate.id),
       canWork: canWork(viewer),
       canEdit: canEdit(viewer),
     })
@@ -901,6 +925,8 @@ export async function findApplication(
       id: application.id,
       canWork: sql<boolean>`${hasRight(viewer, 'workWithCandidates', application.jobId)}`,
       canEditDetails: canEdit(viewer),
+      tags: tagsOf(candidate.id),
+      canTag: canWork(viewer),
       status: application.status,
       rejectedReason,
       rejection: {

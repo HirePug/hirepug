@@ -17,6 +17,7 @@ export function ExportMenu({
   filter: { q, stage, status },
   jobId,
   tab,
+  tag,
   label = 'Export CSV',
   loading = false,
 }: {
@@ -24,6 +25,8 @@ export function ExportMenu({
   jobId?: string
   /** Of the job's table. */
   tab?: string
+  /** Of the candidates page. */
+  tag?: string
   label?: string
   /** The filter and the label are still those of the list before. */
   loading?: boolean
@@ -36,6 +39,7 @@ export function ExportMenu({
   const filters = new URLSearchParams({ q, stage, status })
   if (jobId) filters.set('job', jobId)
   if (tab) filters.set('tab', tab)
+  if (tag) filters.set('tag', tag)
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>

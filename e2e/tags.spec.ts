@@ -1,0 +1,571 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  addTeammate,
+  createBoard,
+  drag,
+  expect,
+  holdSending,
+  queryDatabase,
+  setStatus,
+  shareJobs,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const button = (at: Page | Locator, name: string) =>
+  at.getByRole('button', { name: `Tags of ${name}` })
+const picker = (page: Page, name: string) =>
+  page.getByRole('dialog', { name: `Tags of ${name}` })
+const field = (page: Page) =>
+  page.getByRole('combobox', { name: 'Search or add a tag' })
+/** Of the open list, not of the filters. */
+const options = (page: Page) => page.getByRole('listbox').getByRole('option')
+const option = (page: Page, name: string, selected?: boolean) =>
+  page.getByRole('listbox').getByRole('option', { name, exact: true, selected })
+const tagsIn = (place: Locator | Page) =>
+  place.getByRole('list', { name: 'Tags' }).getByRole('listitem')
+const row = (page: Page, name: string) => page.getByRole('row', { name })
+const card = (page: Page, name: string) =>
+  page.getByRole('listitem').filter({
+    has: page.getByRole('link', { name, exact: true }),
+  })
+const filter = (page: Page) => page.getByLabel('Tag', { exact: true })
+
+/** Opens someone's tags. The button works once React is ready. */
+async function openTags(page: Page, name: string, at: Page | Locator = page) {
+  await button(at, name).click()
+  await expect(field(page)).toBeFocused()
+}
+
+/** Makes tags in the company of a board, and gives them to people there. */
+async function giveTags(board: string, name: string, ...tags: string[]) {
+  for (const tag of tags) {
+    await queryDatabase(
+      'open',
+      `with company as (select organization_id id from job where id = $1),
+       added as (
+         insert into tag (organization_id, name, position)
+         select id, $3, (select count(*) from tag where organization_id = company.id)
+         from company
+         on conflict (organization_id, lower(name)) do update set name = excluded.name
+         returning id
+       )
+       insert into candidate_tag (organization_id, candidate_id, tag_id)
+       select company.id, candidate.id, added.id from company, added, candidate
+       where candidate.organization_id = company.id and full_name = $2`,
+      [board.split('/')[3]!, name, tag],
+    )
+  }
+}
+
+const saved = (page: Page) => page.waitForLoadState('networkidle')
+const sideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+
+test('tags two people in bulk with a new tag, and finds them by it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Bulk Tags')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two', 'Cas Three'],
+  })
+  await page.goto('/settings/tags')
+  await expect(page.getByText('No tags yet')).toBeVisible()
+  await page.goto('/dashboard/candidates')
+  await expect(row(page, 'Ann One')).toBeVisible()
+  await expect(filter(page)).toHaveCount(0)
+
+  await page.goto(`${board}?view=table`)
+  await page.getByLabel('Select Ann One').check()
+  await page.getByLabel('Select Ben Two').check()
+  const add = page.getByRole('button', { name: 'Add tag…' })
+  await add.click()
+  await field(page).fill('x'.repeat(61))
+  await field(page).press('Enter')
+  await expect(page.getByText('Use at most 60 characters.')).toBeVisible()
+  await expect(field(page)).toHaveValue('x'.repeat(61))
+  await field(page).fill('Silver medalist')
+  await page.getByRole('option', { name: 'Add "Silver medalist"' }).click()
+  await expect(
+    page.getByText('2 candidates tagged Silver medalist'),
+  ).toBeVisible()
+  await expect(field(page)).toHaveCount(0)
+  await expect(page.getByText('Nobody selected')).toBeVisible()
+  await expect(add).toBeFocused()
+  await expect(tagsIn(row(page, 'Ann One'))).toHaveText(['Silver medalist'])
+
+  await page.getByLabel('Select all on this page').check()
+  await add.click()
+  await option(page, 'Silver medalist').click()
+  await expect(
+    page.getByText(
+      '1 of 3 candidates tagged Silver medalist. The others had it already.',
+    ),
+  ).toBeVisible()
+  await openTags(page, 'Cas Three')
+  await option(page, 'Silver medalist', true).click()
+  await expect(option(page, 'Silver medalist', false)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await saved(page)
+
+  // Refused: nobody is tagged, and the selection stays.
+  await page.getByLabel('Select Ann One').check()
+  const sending = await holdSending(page)
+  sending.fail()
+  await add.click()
+  await field(page).fill('Lost')
+  await field(page).press('Enter')
+  await expect(page.locator('[data-sonner-toast]').first()).toBeVisible()
+  await expect(page.getByText('1 candidate selected')).toBeVisible()
+  await page.unrouteAll()
+
+  await page.goto('/settings/tags')
+  await expect(
+    page.getByRole('listitem').filter({ hasText: 'Silver medalist' }),
+  ).toContainText('In use: 2')
+  await expect(page.getByText('Lost')).toHaveCount(0)
+
+  await page.goto('/dashboard/candidates')
+  await filter(page).selectOption('Silver medalist')
+  await expect(page.getByText('2 candidates match')).toBeVisible()
+  await expect(page.getByRole('rowheader')).toHaveCount(2)
+  await expect(row(page, 'Cas Three')).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Export 2 applications as CSV' }),
+  ).toBeVisible()
+  // The files have the same people.
+  const id = new URL(page.url()).searchParams.get('tag')!
+  const csv = await page.request.get(`/api/export/candidates?tag=${id}`)
+  expect((await csv.text()).trim().split('\r\n')).toHaveLength(3)
+  const wrong = await page.request.get('/api/export/candidates?tag=x')
+  expect(wrong.status()).toBe(400)
+
+  await page.goBack()
+  await expect(page.getByRole('rowheader')).toHaveCount(3)
+  await expect(filter(page)).toHaveValue('')
+  await page.goForward()
+  await expect(page.getByRole('rowheader')).toHaveCount(2)
+  await expect(filter(page)).toHaveValue(id)
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page.getByRole('rowheader')).toHaveCount(3)
+  await expect(filter(page)).toHaveValue('')
+
+  await page.goto(`/dashboard/candidates?tag=${crypto.randomUUID()}`)
+  await expect(page.getByText('No candidates match')).toBeVisible()
+  await page.getByRole('button', { name: 'Show all candidates' }).click()
+  await expect(page.getByRole('rowheader')).toHaveCount(3)
+})
+
+test('adds and removes a tag in every place', async ({ page }) => {
+  test.setTimeout(90_000)
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Places')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const application = new URL(page.url()).pathname
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(page.getByText('Personal data')).toBeVisible()
+  const candidate = new URL(page.url()).pathname
+
+  for (const [path, place, tag] of [
+    [application, page.locator('main'), 'From application'],
+    [candidate, page.locator('main'), 'From candidate'],
+    ['/dashboard/candidates', row(page, 'Ann One'), 'From all'],
+    [`${board}?view=table`, row(page, 'Ann One'), 'From table'],
+    [board, card(page, 'Ann One'), 'From card'],
+  ] as const) {
+    await test.step(tag, async () => {
+      await page.goto(path)
+      await expect(tagsIn(place)).toHaveCount(0)
+      await openTags(page, 'Ann One')
+      await field(page).fill(tag)
+      await page.getByRole('option', { name: `Add "${tag}"` }).click()
+      await expect(option(page, tag, true)).toBeVisible()
+      // Ready for the next one.
+      await expect(field(page)).toHaveValue('')
+      await expect(field(page)).toBeFocused()
+      await expect(tagsIn(place)).toHaveText([tag])
+      // It opened neither the person nor the card.
+      expect(new URL(page.url()).pathname).toBe(path.split('?')[0])
+      // A click beside it only closes it.
+      await page.getByRole('link', { name: 'Reports' }).click()
+      await expect(field(page)).toHaveCount(0)
+      await expect(button(page, 'Ann One')).toBeFocused()
+      expect(new URL(page.url()).pathname).toBe(path.split('?')[0])
+      await saved(page)
+      await page.reload()
+      await expect(tagsIn(place)).toHaveText([tag])
+
+      await openTags(page, 'Ann One')
+      await option(page, tag, true).click()
+      await expect(option(page, tag, false)).toBeVisible()
+      await expect(tagsIn(place)).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await saved(page)
+      await page.reload()
+      await expect(button(page, 'Ann One')).toBeEnabled()
+      await expect(tagsIn(place)).toHaveCount(0)
+    })
+  }
+})
+
+test('works with only the keyboard', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Keys')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Nobody', 'Dutch', 'Danish', 'Greek')
+  await page.reload()
+  await expect(button(page, 'Ann One')).toBeEnabled()
+  await button(page, 'Ann One').focus()
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toBeFocused()
+  await expect(options(page)).toHaveText(['Dutch', 'Danish', 'Greek'])
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(option(page, 'Danish', true)).toBeVisible()
+  await page.keyboard.type('GREEK')
+  await expect(options(page)).toHaveText(['Greek'])
+  await page.keyboard.press('Enter')
+  await expect(option(page, 'Greek', true)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(field(page)).toHaveCount(0)
+  await expect(button(page, 'Ann One')).toBeFocused()
+  await expect(tagsIn(card(page, 'Ann One'))).toHaveText(['Danish', 'Greek'])
+})
+
+test('text dragged in the open list does not drag the card', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Drags')
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await openTags(page, 'Ann One')
+  await field(page).fill('Speaks Dutch and Danish')
+  await field(page).selectText()
+  await drag(page, field(page), page.getByRole('region', { name: 'Offer' }))
+  await expect(page.locator('[data-dragging]')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Applied' })).toContainText(
+    'Ann One',
+  )
+})
+
+test('people who were rejected can be selected and tagged', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Rejected')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await setStatus(board, 'Ann One', 'rejected')
+  await setStatus(board, 'Ben Two', 'rejected')
+  await page.goto(`${board}?view=table&tab=rejected`)
+  await page.getByLabel('Select all on this page').check()
+  await expect(
+    page
+      .getByRole('group', { name: 'Selected candidates' })
+      .getByRole('button'),
+  ).toHaveText(['Add tag…'])
+  await page.getByRole('button', { name: 'Add tag…' }).click()
+  await field(page).fill('Next time')
+  await field(page).press('Enter')
+  await expect(page.getByText('2 candidates tagged Next time')).toBeVisible()
+  await expect(tagsIn(row(page, 'Ben Two'))).toHaveText(['Next time'])
+})
+
+test('the row of a filtered list stays until the tags close', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Leaves')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await giveTags(board, 'Ann One', 'Dutch')
+  await giveTags(board, 'Ben Two', 'Dutch')
+  await page.goto('/dashboard/candidates')
+  await filter(page).selectOption('Dutch')
+  await expect(page.getByText('2 candidates match')).toBeVisible()
+
+  for (const [name, next] of [
+    ['Ben Two', page.getByRole('link', { name: 'Ann One' })],
+    ['Ann One', page.getByRole('button', { name: 'Show all candidates' })],
+  ] as const) {
+    await openTags(page, name)
+    await option(page, 'Dutch', true).click()
+    await expect(option(page, 'Dutch', false)).toBeVisible()
+    await saved(page)
+    await expect(row(page, name)).toBeVisible()
+    await expect(picker(page, name)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(row(page, name)).toHaveCount(0)
+    await expect(next).toBeFocused()
+  }
+  await expect(page.getByText('No candidates match')).toBeVisible()
+})
+
+test('a change that is not saved goes back, and says so', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Fails')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Ann One', 'Dutch')
+  await giveTags(board, 'Nobody', 'Greek')
+  await page.reload()
+  const tags = tagsIn(card(page, 'Ann One'))
+  let sending = await holdSending(page)
+  await openTags(page, 'Ann One')
+  const message = picker(page, 'Ann One').getByRole('alert')
+
+  await option(page, 'Dutch', true).click()
+  await expect(tags).toHaveCount(0)
+  sending.fail()
+  await expect(tags).toHaveText(['Dutch'])
+  await expect(message).toBeVisible()
+
+  // Also with a new tag. What was typed stays.
+  await field(page).fill('Danish')
+  await expect(message).toHaveCount(0)
+  await field(page).press('Enter')
+  await expect(message).toBeVisible()
+  await expect(field(page)).toHaveValue('Danish')
+  await expect(tags).toHaveText(['Dutch'])
+
+  // On the page, for someone who has closed the list.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  sending = await holdSending(page)
+  await field(page).fill('')
+  await option(page, 'Greek').click()
+  await expect(tags).toHaveText(['Dutch', 'Greek'])
+  await page.keyboard.press('Escape')
+  sending.fail()
+  const toast = page.locator('[data-sonner-toast]')
+  await expect(toast).toBeVisible()
+  await expect(tags).toHaveText(['Dutch'])
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await openTags(page, 'Ann One')
+  await option(page, 'Greek').click()
+  await expect(toast).toHaveCount(0)
+  await expect(option(page, 'Greek', true)).toBeVisible()
+  await expect(message).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await saved(page)
+  await page.reload()
+  await expect(tags).toHaveText(['Dutch', 'Greek'])
+})
+
+test('says when the tags cannot be loaded, and tries again', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Offline')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Nobody', 'Dutch')
+  await page.reload()
+  await expect(button(page, 'Ann One')).toBeEnabled()
+  await page.context().setOffline(true)
+  await openTags(page, 'Ann One')
+  await expect(picker(page, 'Ann One')).toContainText('Loading…')
+  await expect(page.getByText('The tags could not be loaded.')).toBeVisible()
+  await page.context().setOffline(false)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(option(page, 'Dutch')).toBeVisible()
+  await expect(field(page)).toBeFocused()
+})
+
+test('an answer from before a change does not bring the old tags back', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Races')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Ann One', 'Dutch')
+  await page.reload()
+  await openTags(page, 'Ann One')
+  const sending = await holdSending(page)
+  await option(page, 'Dutch', true).click()
+  await expect(tagsIn(card(page, 'Ann One'))).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // The next page asks before the change is saved, and gets its answer after.
+  const answered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let caught = false
+  await page.route('**/_serverFn/**', async (route) => {
+    if (caught || route.request().method() !== 'GET') return route.fallback()
+    caught = true
+    const response = await route.fetch()
+    answered.resolve()
+    await release.promise
+    await route.fulfill({ response })
+  })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await answered.promise
+  const done = page.waitForResponse(
+    (response) => response.request().method() === 'POST',
+  )
+  sending.release()
+  await done
+  release.resolve()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await expect(tagsIn(page)).toHaveCount(0)
+})
+
+test('an archived tag stays on who has it, and a new name shows', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Archive')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await giveTags(board, 'Ann One', 'Dutch', 'Greek')
+  await page.goto('/settings/tags')
+  await page.getByRole('button', { name: 'Rename Greek' }).click()
+  await page.getByLabel('New name for Greek').fill('Speaks Greek')
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByText('Greek is now called Speaks Greek.'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Archive Dutch' }).click()
+  await expect(page.getByText('Dutch archived.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete Dutch' })).toHaveCount(
+    0,
+  )
+
+  await page.goto('/dashboard/candidates')
+  await expect(filter(page).getByRole('option')).toHaveText([
+    'All tags',
+    'Speaks Greek',
+    'Dutch (archived)',
+  ])
+  await openTags(page, 'Ben Two')
+  await expect(options(page)).toHaveText(['Speaks Greek'])
+  await field(page).fill('dutch')
+  await field(page).press('Enter')
+  await expect(
+    page.getByText(
+      'There is already an archived tag called "Dutch". An owner or admin can restore it in Settings.',
+    ),
+  ).toBeVisible()
+  await expect(field(page)).toHaveValue('dutch')
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByText('Personal data')).toBeVisible()
+  await expect(tagsIn(page)).toHaveText(['Speaks Greek', 'Dutch'])
+  await openTags(page, 'Ann One')
+  await option(page, 'Dutch', true).click()
+  await expect(option(page, 'Dutch')).toHaveCount(0)
+  await expect(tagsIn(page)).toHaveText(['Speaks Greek'])
+})
+
+test('Can review sees the tags, and no button to change them', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Readers')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Ann One', 'Dutch')
+  await shareJobs('Tag Readers')
+  const setRole = (role: string) =>
+    queryDatabase(
+      'open',
+      `update job_member set role = $2 from member
+       where job_id = $1 and member.user_id = job_member.user_id
+         and member.role = 'member'`,
+      [board.split('/')[3]!, role],
+    )
+  await setRole('can_review')
+  for (const path of [board, `${board}?view=table`, '/dashboard/candidates']) {
+    await mia.goto(path)
+    await expect(tagsIn(mia)).toHaveText(['Dutch'])
+    await expect(button(mia, 'Ann One')).toHaveCount(0)
+    await expect(mia.getByRole('button', { name: 'Add tag…' })).toHaveCount(0)
+  }
+  await mia.goto(board)
+  await mia.getByRole('link', { name: 'Ann One' }).click()
+  await expect(mia.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await expect(tagsIn(mia)).toHaveText(['Dutch'])
+  await expect(button(mia, 'Ann One')).toHaveCount(0)
+
+  // Their role changes while the page is open.
+  await setRole('can_hire')
+  await mia.reload()
+  await openTags(mia, 'Ann One')
+  await setRole('can_review')
+  await option(mia, 'Dutch', true).click()
+  await expect(
+    mia.getByText('Your role on this job does not allow this.'),
+  ).toBeVisible()
+  await expect(tagsIn(mia)).toHaveText(['Dutch'])
+  await mia.keyboard.press('Escape')
+  await expect(button(mia, 'Ann One')).toHaveCount(0)
+  await expect(mia.getByRole('heading', { name: 'Ann One' })).toBeFocused()
+})
+
+test('Next closes the list, and shows the tags of the next person', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Steps')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await giveTags(board, 'Ann One', 'Dutch')
+  await giveTags(board, 'Ben Two', 'Greek')
+  await page.reload()
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(tagsIn(page)).toHaveText(['Dutch'])
+  await openTags(page, 'Ann One')
+  await page
+    .getByRole('button', { name: 'Next candidate' })
+    .evaluate((next: HTMLElement) => next.click())
+  await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
+  await expect(field(page)).toHaveCount(0)
+  await expect(tagsIn(page)).toHaveText(['Greek'])
+})
+
+test('long names and many tags fit a phone', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Widths')
+  const long = 'Wolfeschlegelsteinhausenbergerdorffxyz'
+  const board = await createBoard(page, 'Cook', { Applied: [long] })
+  const word = 'x'.repeat(60)
+  await giveTags(board, long, word, 'Dutch', 'Greek', 'Danish', 'French')
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto(board)
+  // The hidden names are there for a screen reader.
+  await expect(tagsIn(card(page, long))).toHaveText([
+    word,
+    'Dutch',
+    'Greek',
+    '+2Danish, French',
+  ])
+  expect(
+    await card(page, long).evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(0)
+  expect(await sideways(page)).toBeLessThanOrEqual(0)
+  await page.getByRole('link', { name: long }).click()
+  await expect(tagsIn(page)).toHaveCount(5)
+  expect(await sideways(page)).toBeLessThanOrEqual(0)
+  await openTags(page, long)
+  expect(await sideways(page)).toBeLessThanOrEqual(0)
+  const box = (await picker(page, long).boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(375)
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(page.getByText('Personal data')).toBeVisible()
+  await expect(tagsIn(page)).toHaveCount(5)
+  for (const path of [
+    undefined,
+    '/settings/tags',
+    '/dashboard/candidates',
+    `${board}?view=table`,
+  ]) {
+    if (path) await page.goto(path)
+    await expect(page.getByText(word).first()).toBeAttached()
+    expect(await sideways(page), path).toBeLessThanOrEqual(0)
+  }
+})
+
+test('the search finds the settings page', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Search')
+  await page.getByRole('button', { name: /^Search/ }).click()
+  await page.keyboard.type('tags')
+  await page.getByRole('option', { name: /Tags/ }).click()
+  await expect(page).toHaveURL('/settings/tags')
+})

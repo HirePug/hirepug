@@ -16,6 +16,7 @@ import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { NotFoundPart, Section, notFoundTitle } from '#/components/page.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
+import { PersonTags } from '#/components/tags.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatDate, useTimeZone } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -109,6 +110,14 @@ function Candidate() {
             />
             {candidate.location && <span>{candidate.location}</span>}
           </>
+        }
+        tags={
+          <PersonTags
+            candidateId={candidate.id}
+            name={candidate.fullName}
+            tags={candidate.tags}
+            canTag={canWork}
+          />
         }
         actions={
           canEdit && (

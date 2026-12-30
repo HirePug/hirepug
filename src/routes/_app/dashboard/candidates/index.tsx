@@ -33,6 +33,7 @@ import {
 } from '#/lib/functions/applications.ts'
 import { emailsToReviewCountQuery } from '#/lib/functions/emails.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
+import { tagsQuery } from '#/lib/functions/tags.ts'
 
 /** How many rows come first, and how many more each "Show more" adds. */
 const STEP = 20
@@ -43,6 +44,7 @@ const defaults = {
   status: '',
   page: 1,
   job: '',
+  tag: '',
   sort: 'applied',
   dir: 'desc',
   shown: STEP,
@@ -51,6 +53,10 @@ const defaults = {
 export const Route = createFileRoute('/_app/dashboard/candidates/')({
   validateSearch: applicationFilterSchema.extend({
     job: z
+      .union([z.literal(''), z.uuid()])
+      .default('')
+      .catch(''),
+    tag: z
       .union([z.literal(''), z.uuid()])
       .default('')
       .catch(''),
@@ -73,6 +79,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     await Promise.all([
       queryClient.ensureQueryData(applicationsQuery(listOf(deps))),
       queryClient.ensureQueryData(jobStagesQuery),
+      queryClient.ensureQueryData(tagsQuery),
       // Never fails: without the number, there is no link.
       viewer?.organization?.canManage &&
         queryClient.prefetchQuery(emailsToReviewCountQuery),
@@ -85,10 +92,11 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
 type Search = ReturnType<typeof Route.useSearch>
 
 /** The first rows, as many as are shown, in the chosen order. */
-const listOf = ({ job, sort, dir, shown, ...filter }: Search) => ({
+const listOf = ({ job, tag, sort, dir, shown, ...filter }: Search) => ({
   ...filter,
   page: 1,
   jobId: job || undefined,
+  tag: tag || undefined,
   size: shown,
   sort: { by: sort, dir },
 })
@@ -102,7 +110,7 @@ const candidates = (count: number) =>
 
 function Candidates() {
   const search = Route.useSearch()
-  const { job, ...filter } = search
+  const { job, tag, ...filter } = search
   const navigate = Route.useNavigate()
   // The address has the next filter then, but `search` is still the one before.
   const loading = useRouterState({ select: (state) => state.isLoading })
@@ -130,6 +138,10 @@ function Candidates() {
   /** For the rows after "Show more". */
   const waiting = !loaded && before !== undefined
   const { data: jobs } = useSuspenseQuery(jobStagesQuery)
+  const { data: allTags } = useSuspenseQuery(tagsQuery)
+  const tags = allTags.filter(
+    ({ id, archived, isShown }) => !archived || isShown || id === tag,
+  )
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const canManage = viewer?.organization?.canManage === true
   const { data: toReview = 0 } = useQuery({
@@ -159,7 +171,9 @@ function Candidates() {
       .flatMap(({ stages }) => stages.map(({ name }) => name)),
   )
   const open = jobs.filter((row) => row.status === 'open').length
-  const filtered = Boolean(job || filter.q || filter.stage || filter.status)
+  const filtered = Boolean(
+    job || tag || filter.q || filter.stage || filter.status,
+  )
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (!waiting) return
@@ -239,8 +253,25 @@ function Candidates() {
         }
       })
     }
-    void change({ q: '', job: '', stage: '', status: '', page: 1 })
+    void change({ q: '', job: '', tag: '', stage: '', status: '', page: 1 })
   }
+
+  // Someone lost the tag of the filter, so their row leaves. The focus with it.
+  const left = useRef<{ id: string; at: number }>(undefined)
+  const allButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const shown = result?.rows
+    const from = left.current
+    if (!shown || !from || shown.some(({ id }) => id === from.id)) return
+    left.current = undefined
+    // Someone can have gone on to another control.
+    if (document.activeElement !== document.body) return
+    const next = shown.at(from.at) ?? shown.at(-1)
+    const place = next
+      ? document.getElementById(nameId(next.id))
+      : allButton.current
+    if (place) moves.focusName(place)
+  }, [result?.rows])
 
   if (!result) return null
   const { rows, total, people, exported } = result
@@ -306,6 +337,7 @@ function Candidates() {
               <ExportMenu
                 filter={filter}
                 jobId={job || undefined}
+                tag={tag || undefined}
                 loading={loading}
                 label={
                   filtered && inFile > 0
@@ -336,6 +368,27 @@ function Candidates() {
             </option>
           ))}
         </FilterSelect>
+        {(tags.length > 0 || tag) && (
+          <FilterSelect
+            label="Tag"
+            // Its own width, because the tags change with what people add. On a
+            // phone it fits beside the stages.
+            className="w-30 xl:max-w-30 xl:flex-none"
+            value={tag}
+            onChange={(value) => change({ tag: value })}
+          >
+            <option value="">All tags</option>
+            {tags.map(({ id, name, archived }) => (
+              <option key={id} value={id}>
+                {name}
+                {archived && ' (archived)'}
+              </option>
+            ))}
+            {tag && !tags.some(({ id }) => id === tag) && (
+              <option value={tag}>Deleted tag</option>
+            )}
+          </FilterSelect>
+        )}
       </ApplicationFilters>
       {rows.length > 0 ? (
         <ApplicationRows
@@ -343,6 +396,12 @@ function Candidates() {
           allJobs
           stagesOf={(row) => stagesOf.get(row.jobId)}
           changes={moves}
+          onTagsClose={(row) => {
+            left.current =
+              tag && !row.tags.some(({ id }) => id === tag)
+                ? { id: row.id, at: rows.indexOf(row) }
+                : undefined
+          }}
           sort={{ by: search.sort, dir: search.dir }}
           onSort={({ by, dir }) => change({ sort: by, dir })}
         />
@@ -353,6 +412,7 @@ function Candidates() {
             Try part of a name or email, or remove a filter.
           </p>
           <Button
+            ref={allButton}
             variant="secondary"
             size="sm"
             className="mt-3"

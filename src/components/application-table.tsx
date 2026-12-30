@@ -12,6 +12,7 @@ import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
 import { nameId, stageMenuId } from '#/components/stage-change.tsx'
 import type { Stage, StageChanges } from '#/components/stage-change.tsx'
+import { TagList, TagPicker, TagPopover, choiceOf } from '#/components/tags.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatAgo, formatDate, useTimeZone } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -39,6 +40,8 @@ import type {
   listApplications,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { tagCandidates } from '#/lib/functions/tags.ts'
+import type { Tag } from '#/lib/functions/tags.ts'
 import { stageHint } from '#/lib/pipeline.ts'
 
 type Result = Awaited<ReturnType<typeof listApplications>>
@@ -256,6 +259,7 @@ export function ApplicationRows({
   onPick,
   stagesOf,
   changes,
+  onTagsClose,
 }: {
   rows: Row[]
   /** All matching applications, to step through on an application's page. */
@@ -273,6 +277,8 @@ export function ApplicationRows({
    * move people. */
   stagesOf: (row: Row) => Stage[] | undefined
   changes: StageChanges
+  /** After someone looked at or changed the tags in a row. */
+  onTagsClose?: (row: Row) => void
 }) {
   const timeZone = useTimeZone()
   const hydrated = useHydrated()
@@ -283,7 +289,7 @@ export function ApplicationRows({
     ? { name: 'w-[28%]', job: 'w-[22%]', stage: 'w-[20%]', applied: 'w-[13%]' }
     : {}
   return (
-    <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[640px]'}>
+    <Table className={allJobs ? 'min-w-[920px] table-fixed' : 'min-w-[700px]'}>
       <TableHeader>
         <TableRow>
           {picked && onPick && (
@@ -376,29 +382,47 @@ export function ApplicationRows({
                 <div className="flex items-center gap-3.5">
                   <CandidateAvatar id={row.candidateId} />
                   <div className="grid min-w-0 gap-px">
-                    <Link
-                      id={nameId(row.id)}
-                      {...(allJobs
-                        ? {
-                            to: '/dashboard/candidates/$candidateId',
-                            params: { candidateId: row.candidateId },
-                          }
-                        : {
-                            to: '/dashboard/applications/$applicationId',
-                            params: { applicationId: row.id },
-                            state: { steps },
-                          })}
-                      // The margin leaves room for the focus ring when the table
-                      // scrolls to it.
-                      className="scroll-m-2 text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
-                    >
-                      {row.fullName}
-                    </Link>
+                    <div className="flex items-center">
+                      <Link
+                        id={nameId(row.id)}
+                        {...(allJobs
+                          ? {
+                              to: '/dashboard/candidates/$candidateId',
+                              params: { candidateId: row.candidateId },
+                            }
+                          : {
+                              to: '/dashboard/applications/$applicationId',
+                              params: { applicationId: row.id },
+                              state: { steps },
+                            })}
+                        // The margin leaves room for the focus ring when the table
+                        // scrolls to it.
+                        className="min-w-0 scroll-m-2 text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
+                      >
+                        {row.fullName}
+                      </Link>
+                      {row.canTag && (
+                        <TagPicker
+                          candidateId={row.candidateId}
+                          name={row.fullName}
+                          tags={row.tags}
+                          onClose={onTagsClose && (() => onTagsClose(row))}
+                          // Above the link that covers the row, and no higher than
+                          // the name.
+                          className="relative z-10 -my-2.5 -mr-3 -ml-1"
+                        />
+                      )}
+                    </div>
                     <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                       {row.email}
                     </span>
                     {row.hasNewEmail && (
                       <Badge className="mt-1">New email</Badge>
+                    )}
+                    {row.tags.length > 0 && (
+                      <div className="mt-1 min-w-0">
+                        <TagList tags={row.tags} max={3} />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -509,12 +533,12 @@ export function ApplicationTable({
   changes: StageChanges
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
-  // Neither bulk action works on people who left the pipeline.
+  const bulk = canWork && rows.length > 0
+  // People who left the pipeline can only get a tag.
   // Not by the tab, which changes before the rows do.
-  const bulk =
-    canWork &&
-    rows.length > 0 &&
-    rows.every(({ status }) => status === 'active' || status === 'hired')
+  const canMove = rows.every(
+    ({ status }) => status === 'active' || status === 'hired',
+  )
   // Only rows that are still on the page.
   const selected = bulk ? rows.filter((row) => picked.has(row.id)) : []
   const first = (page - 1) * PAGE_SIZE
@@ -562,7 +586,8 @@ export function ApplicationTable({
       >
         {bulk && (
           <BulkActions
-            ids={selected.map((row) => row.id)}
+            people={selected}
+            canMove={canMove}
             stages={stages}
             canEmail={!isSample}
             // A move still being saved would bring its note back.
@@ -600,14 +625,17 @@ const candidates = (count: number) =>
   count === 1 ? '1 candidate' : `${count} candidates`
 
 function BulkActions({
-  ids,
+  people: selected,
+  canMove,
   stages,
   canEmail,
   disabled,
   onChange,
   onDone,
 }: {
-  ids: string[]
+  people: Row[]
+  /** Whether they are in the pipeline, to move and reject them. */
+  canMove: boolean
   stages: Stage[]
   canEmail: boolean
   disabled: boolean
@@ -616,7 +644,9 @@ function BulkActions({
   onDone: (ids: string[]) => void
 }) {
   const run = useAction(jobsKey)
+  const ids = selected.map((row) => row.id)
   const [choosing, setChoosing] = useState(false)
+  const [tagging, setTagging] = useState(false)
   // Who the open dialog is for.
   const [rejecting, setRejecting] = useState<string[]>()
   const rejectButton = useRef<HTMLButtonElement>(null)
@@ -627,10 +657,13 @@ function BulkActions({
   const whileLocked =
     'transition aria-disabled:pointer-events-none aria-disabled:delay-300'
 
-  const change = (people: string[], what: ApplicationChange) => {
+  const start = () => {
     // Before too: undoing during the change could revert it.
     onChange()
     setChanging(true)
+  }
+  const change = (people: string[], what: ApplicationChange) => {
+    start()
     return changeApplications({ data: { ids: people, change: what } })
   }
   const ended = () => {
@@ -653,66 +686,102 @@ function BulkActions({
     ended()
     if (worked) onDone(people)
   }
+  const addTag = async (tag: Tag) => {
+    setTagging(false)
+    // They can have left the table while the list was open.
+    if (ids.length === 0) return
+    start()
+    const candidateIds = selected.map((row) => row.candidateId)
+    const worked = await run(
+      () => tagCandidates({ data: { candidateIds, tag: choiceOf(tag) } }),
+      ({ name, added }) =>
+        added === ids.length
+          ? `${candidates(added)} tagged ${name}`
+          : `${added} of ${candidates(ids.length)} tagged ${name}. The others had it already.`,
+    )
+    ended()
+    if (worked) onDone(ids)
+  }
 
   return (
     <div
       role="group"
       aria-label="Selected candidates"
-      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:py-3"
+      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:gap-x-2 max-sm:py-3 max-sm:*:data-[slot=button]:px-3.5"
     >
       {/* On a phone always above the buttons, so that the bar keeps its height. */}
       <span className="max-sm:basis-full">
         {ids.length > 0 ? candidates(ids.length) : 'Nobody'} selected
       </span>
-      <DropdownMenu
-        open={choosing}
-        onOpenChange={(next) => setChoosing(next && !locked)}
-      >
-        <DropdownMenuTrigger asChild>
+      {canMove && (
+        <DropdownMenu
+          open={choosing}
+          onOpenChange={(next) => setChoosing(next && !locked)}
+        >
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="secondary"
+              size="sm"
+              // Grey already, so not dimmed as well before the page is ready.
+              className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
+              aria-disabled={locked}
+            >
+              Move to…
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+          >
+            {stages.map((stage) => (
+              <DropdownMenuItem
+                key={stage.id}
+                onSelect={() => {
+                  // They can have left the table while the menu was open.
+                  if (ids.length === 0) return
+                  void report(
+                    ids,
+                    change(ids, { action: 'move', stageId: stage.id }),
+                    `moved to ${stage.name}`,
+                  )
+                }}
+              >
+                <span className="min-w-0 wrap-anywhere">{stage.name}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <TagPopover
+        label="Add tag"
+        open={tagging}
+        onOpenChange={(next) => setTagging(next && !locked)}
+        onChoose={addTag}
+        button={
           <Button
             variant="secondary"
             size="sm"
-            // Grey already, so not dimmed as well before the page is ready.
             className={`${whileLocked} disabled:opacity-100 aria-disabled:bg-idle aria-disabled:text-muted-foreground`}
             aria-disabled={locked}
           >
-            Move to…
+            Add tag…
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          className="max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))]"
+        }
+      />
+      {canMove && (
+        <Button
+          ref={rejectButton}
+          variant="destructive-outline"
+          size="sm"
+          className={`${whileLocked} aria-disabled:opacity-50`}
+          aria-disabled={locked}
+          onClick={() => {
+            if (!locked) setRejecting(ids)
+          }}
         >
-          {stages.map((stage) => (
-            <DropdownMenuItem
-              key={stage.id}
-              onSelect={() => {
-                // They can have left the table while the menu was open.
-                if (ids.length === 0) return
-                void report(
-                  ids,
-                  change(ids, { action: 'move', stageId: stage.id }),
-                  `moved to ${stage.name}`,
-                )
-              }}
-            >
-              <span className="min-w-0 wrap-anywhere">{stage.name}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Button
-        ref={rejectButton}
-        variant="destructive-outline"
-        size="sm"
-        className={`${whileLocked} aria-disabled:opacity-50`}
-        aria-disabled={locked}
-        onClick={() => {
-          if (!locked) setRejecting(ids)
-        }}
-      >
-        Reject…
-      </Button>
+          Reject…
+        </Button>
+      )}
       {rejecting && (
         <RejectDialog
           who={candidates(rejecting.length)}
