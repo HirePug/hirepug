@@ -532,7 +532,7 @@ const elsewhere =
 test('text stays when the review is submitted in another tab', async ({
   page,
 }) => {
-  const address = await openCandidate(page, 'Two Tabs')
+  const address = await openCandidate(page, 'Split Tabs')
   await open(page, address)
   const asked = watchQuestions(page)
   const here = stage(page, 'Screening')
@@ -563,7 +563,7 @@ test('text stays when the review is submitted in another tab', async ({
   await button(here, 'Cancel').click()
   await expect(here.getByText('From the second tab')).toBeVisible()
   await expect(button(here, 'Edit')).toBeFocused()
-  expect(await reviewsOf('Two Tabs')).toEqual([
+  expect(await reviewsOf('Split Tabs')).toEqual([
     { takeaways: 'From the second tab', status: 'submitted' },
   ])
 })
