@@ -120,7 +120,7 @@ test('without a connection, every message says so and nothing typed is lost', as
   await createDraft(page, 'Cook', 'Work')
   const job = page.url()
 
-  // A form, and a message at the top.
+  // A form, and a floating message.
   await open(page, job)
   await page.getByLabel('Job title').fill('Chef')
   await offline(page)
