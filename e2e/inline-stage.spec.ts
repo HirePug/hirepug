@@ -961,11 +961,12 @@ test('the link to the emails to review never moves the list', async ({
     expect(await link.count()).toBe(1)
     expect(await place(search)).toEqual(before)
 
-    // Without a connection, the page still opens.
+    // Without a connection, the page still opens, without the old number.
     await leave()
     await page.context().setOffline(true)
     await page.goBack()
     await expect(sentence).toHaveText(everyone)
+    await expect(link).toHaveCount(0)
     await page.context().setOffline(false)
     await removeEmails(cook)
   }
