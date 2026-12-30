@@ -222,6 +222,8 @@ test('a link made or replaced in another tab, and a failure', async ({
 test('someone who left before the new link was shown reads that', async ({
   page,
 }) => {
+  // Or axe measures the message while it fades in.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 375, height: 667 })
   await page.clock.install()
   await signUpWithCompany(page, 'Olga Owner', 'Calendar Left')
