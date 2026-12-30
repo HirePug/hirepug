@@ -84,7 +84,6 @@ async function mustKeep(orgId: string, keys: string[]) {
 
 /** Saves an attachment by the rules for resumes. Undefined if they refuse it. */
 async function saveFile(
-  orgId: string,
   emailId: string,
   { id, name, type, size }: ReceivedAttachment,
 ): Promise<Attachment['saved']> {
@@ -97,7 +96,8 @@ async function saveFile(
     content,
   )
   if (!detected) return
-  const storageKey = `${orgId}/attachments/${crypto.randomUUID()}.${detected.extension}`
+  // Not with the company in it: the email can still go to another one.
+  const storageKey = `attachments/${crypto.randomUUID()}.${detected.extension}`
   try {
     await getStorageDriver().put(storageKey, content)
   } catch (error) {
@@ -127,7 +127,7 @@ async function receive(emailId: string, lastAttempt: boolean) {
       let saved: Attachment['saved']
       if (keys.length < MAX_SAVED) {
         try {
-          saved = await saveFile(orgId, emailId, { ...attachment, name })
+          saved = await saveFile(emailId, { ...attachment, name })
         } catch (error) {
           if (!lastAttempt) throw error
           logError('[inbound] could not save a file:', error)
