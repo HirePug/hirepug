@@ -28,7 +28,12 @@ export const Route = createFileRoute('/_auth/sign-in')({
     error: z.string().optional().catch(undefined),
   }),
   beforeLoad: async ({ context, search }) => {
-    if (await context.queryClient.ensureQueryData(viewerQuery)) {
+    const viewer = await context.queryClient.ensureQueryData({
+      ...viewerQuery,
+      // Fails without a connection, instead of waiting for it to come back.
+      networkMode: 'always',
+    })
+    if (viewer) {
       // Loads fresh, like `goTo`: browsers may keep this page, see server.ts.
       throw redirect({
         href: search.redirect ?? '/dashboard',
