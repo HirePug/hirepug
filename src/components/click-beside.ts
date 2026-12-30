@@ -70,8 +70,21 @@ if (typeof window !== 'undefined') {
  * click that opened the dialog does nothing, wherever it lands.
  */
 export function takeDoubleClick(opened: HTMLElement | null) {
-  // Not opened with the keyboard.
-  if (!opened || lastClick.detail === 0) return
+  if (opened) return takeSecondClick(false)
+}
+
+/**
+ * Call this in a click handler. The rest of its double or triple click does
+ * nothing, wherever it lands. `uncounted` is for a quick second press that the
+ * browser does not count, because the page changed under the pointer.
+ */
+export function takeSecondClick(uncounted = true) {
+  // From the keyboard.
+  if (lastClick.detail === 0) return
+  const isAgain = ({ clientX, clientY, timeStamp }: MouseEvent) =>
+    timeStamp - lastClick.timeStamp < 500 &&
+    // A finger does not land on the same spot twice.
+    Math.hypot(clientX - lastClick.clientX, clientY - lastClick.clientY) < 30
   const guard = new AbortController()
   const options = { capture: true, signal: guard.signal }
   /** Whether a press of the mouse still waits for its count, which comes with
@@ -82,11 +95,7 @@ export function takeDoubleClick(opened: HTMLElement | null) {
     (event) => {
       if (waits) return guard.abort()
       waits = event.pointerType === 'mouse'
-      const { clientX, clientY, timeStamp } = lastClick
-      // A finger does not land on the same spot twice.
-      const again =
-        event.timeStamp - timeStamp < 500 &&
-        Math.hypot(event.clientX - clientX, event.clientY - clientY) < 30
+      const again = isAgain(event)
       if (again) event.stopPropagation()
       if (waits) return
       // Safari on a phone does not count taps.
@@ -99,7 +108,9 @@ export function takeDoubleClick(opened: HTMLElement | null) {
     'mousedown',
     (event) => {
       if (!waits) return
-      if (event.detail === 1) return guard.abort()
+      if (event.detail === 1 && !(uncounted && isAgain(event))) {
+        return guard.abort()
+      }
       waits = false
       event.preventDefault()
       event.stopPropagation()

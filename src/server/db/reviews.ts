@@ -154,6 +154,8 @@ async function holdStage(
   return found.name
 }
 
+type Locked = { own: typeof review.$inferSelect; stageName: string }
+
 /** Makes changes to the viewer's own review for a stage wait for each other, and
  * reads it. A new one is an empty draft. */
 async function lockOwn(
@@ -161,7 +163,7 @@ async function lockOwn(
   viewer: Viewer,
   applicationId: string,
   stageId: string,
-) {
+): Promise<Locked> {
   const stageName = await holdStage(tx, viewer, applicationId, stageId)
   await tx
     .insert(review)
@@ -184,11 +186,14 @@ async function lockOwn(
       ),
     )
     .for('update')
-  return { own: own!, stageName }
+  // Emptied in another tab while this waited for it.
+  if (!own) return lockOwn(tx, viewer, applicationId, stageId)
+  return { own, stageName }
 }
 
-/** Saves a draft. Changes nothing once the review is submitted. Like the other
- * changes, returns what the viewer can read after it. */
+/** Saves a draft, or deletes it when it is empty. Changes nothing once the review
+ * is submitted. Like the other changes, returns what the viewer can read after
+ * it. */
 export function saveDraft(
   viewer: Viewer,
   applicationId: string,
@@ -197,8 +202,13 @@ export function saveDraft(
 ) {
   return getDb().transaction(async (tx) => {
     const { own } = await lockOwn(tx, viewer, applicationId, stageId)
+    const isTheirs = eq(review.id, own.id)
     if (own.status === 'draft') {
-      await tx.update(review).set(input).where(eq(review.id, own.id))
+      if (input.verdict === null && !input.takeaways.trim()) {
+        await tx.delete(review).where(isTheirs)
+      } else {
+        await tx.update(review).set(input).where(isTheirs)
+      }
     }
     return listReviews(viewer, applicationId, tx)
   })

@@ -86,6 +86,53 @@ async function moveTo(page: Page, name: string) {
   await expect(page.getByText(`Moved to ${name}`)).toBeVisible()
 }
 
+/** Deletes a stage like a teammate does, whose candidate goes to another one. */
+async function deleteStage(company: string, name: string, next: string) {
+  const change = (query: string) =>
+    queryDatabase(
+      'open',
+      `with place as (
+         select stage.id, stage.job_id from stage
+         join organization on organization.id = organization_id
+         where organization.name = $1 and stage.name = $2
+       ) ${query}`,
+      query.includes('$3') ? [company, name, next] : [company, name],
+    )
+  await change(
+    `update application set stage_id = stage.id from place, stage
+     where application.stage_id = place.id and stage.job_id = place.job_id
+       and stage.name = $3`,
+  )
+  await change(
+    `delete from review using place
+     where stage_id = place.id and status = 'draft'`,
+  )
+  await change('delete from stage using place where stage.id = place.id')
+}
+
+/** Lets the page load its data again, as when someone comes back to the tab. */
+async function comeBack(page: Page) {
+  await page.clock.setFixedTime(
+    (await page.evaluate(() => Date.now())) + 60_000,
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+}
+
+/** Cuts the connection of one tab. Returns what brings it back. */
+async function cutLine(page: Page) {
+  await page.route('**/*', (route) => route.abort())
+  return () => page.unroute('**/*')
+}
+
+const reviewsOf = (company: string) =>
+  queryDatabase<{ takeaways: string; status: string }>(
+    'open',
+    `select takeaways, status from review
+     join organization on organization.id = organization_id
+     where organization.name = $1`,
+    [company],
+  )
+
 test('a draft saves by itself, and only its author ever sees it', async ({
   page,
   browser,
@@ -351,28 +398,7 @@ test('the text stays when the stage is deleted meanwhile', async ({ page }) => {
   await verdict(page, 'Yes').check()
   await takeaways(page).fill('Worth keeping')
   await expect(page.getByText('Draft saved')).toBeVisible()
-  await queryDatabase(
-    'open',
-    `with place as (
-       select application.id, application.job_id from application
-       join candidate on candidate.id = candidate_id
-       join organization on organization.id = application.organization_id
-       where organization.name = $1
-     ), moved as (
-       update application set stage_id = stage.id from place, stage
-       where application.id = place.id and stage.job_id = place.job_id
-         and stage.name = 'Offer'
-     )
-     delete from review using place where application_id = place.id`,
-    ['Lost Stages'],
-  )
-  await queryDatabase(
-    'open',
-    `delete from stage using organization
-     where organization.id = organization_id and organization.name = $1
-       and stage.name = 'Screening'`,
-    ['Lost Stages'],
-  )
+  await deleteStage('Lost Stages', 'Screening', 'Offer')
   await button(page, 'Submit review').click()
   await expect(page.getByText(gone)).toBeVisible()
   const lost = stage(page, 'Screening (deleted stage)')
@@ -498,4 +524,424 @@ test('long names and words fit a phone', async ({ page, browser }) => {
   await expect(
     page.getByText(`${name} submitted a review for ${long}`),
   ).toBeVisible()
+})
+
+const elsewhere =
+  'You submitted this review in another tab. Your changes here are not saved yet.'
+
+test('text stays when the review is submitted in another tab', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Split Tabs')
+  await open(page, address)
+  const asked = watchQuestions(page)
+  const here = stage(page, 'Screening')
+  const reconnect = await cutLine(page)
+  await takeaways(here).fill('From the first tab')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  const other = await page.context().newPage()
+  await open(other, address)
+  await submit(other, 'Screening', 'No', 'From the second tab')
+
+  await reconnect()
+  await takeaways(here).press('ArrowLeft')
+  await comeBack(page)
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  await expect(takeaways(here)).toHaveValue('From the first tab')
+  await expect(takeaways(here)).toBeFocused()
+  expect(
+    await takeaways(here).evaluate((field) =>
+      field instanceof HTMLTextAreaElement ? field.selectionStart : -1,
+    ),
+  ).toBe('From the first tab'.length - 1)
+  // Nobody chose one here.
+  await expect(verdict(here, 'No')).toBeChecked()
+  await expect(button(here, 'Submit review')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Home' }).click()
+  await expect.poll(() => asked).toEqual([question])
+
+  await button(here, 'Cancel').click()
+  await expect(here.getByText('From the second tab')).toBeVisible()
+  await expect(button(here, 'Edit')).toBeFocused()
+  expect(await reviewsOf('Split Tabs')).toEqual([
+    { takeaways: 'From the second tab', status: 'submitted' },
+  ])
+})
+
+test('a review that another tab submitted can still be changed', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Later Tabs')
+  await open(page, address)
+  const here = stage(page, 'Screening')
+  const reconnect = await cutLine(page)
+  await verdict(here, 'Yes').check()
+  await takeaways(here).fill('First')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  const other = await page.context().newPage()
+  await open(other, address)
+  await submit(other, 'Screening', 'No', 'Second')
+  await reconnect()
+  // Finds out by saving its draft.
+  await takeaways(here).fill('First again')
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  await expect(verdict(here, 'Yes')).toBeChecked()
+  await button(here, 'Save changes').click()
+  await expect(page.getByText('Review saved')).toBeVisible()
+  await expect(button(here, 'Edit')).toBeFocused()
+  await expect(here.getByText('Olga Owner: Yes')).toBeVisible()
+  await expect(here.getByText('First again')).toBeVisible()
+  await page.reload()
+  await expect(here.getByText('First again')).toBeVisible()
+})
+
+test('a form without changes closes when another tab submits', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Quiet Tabs')
+  await open(page, address)
+  await takeaways(page).fill('Draft')
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  const other = await page.context().newPage()
+  await open(other, address)
+  await submit(other, 'Screening', 'No', 'Final')
+  await comeBack(page)
+  await expect(page.getByText('Olga Owner: No')).toBeVisible()
+  await expect(page.getByText('Final')).toBeVisible()
+  await expect(takeaways(page)).toHaveCount(0)
+  await expect(button(page, 'Edit')).toBeFocused()
+})
+
+test('an emptied draft is deleted, and its form closes', async ({
+  page,
+  browser,
+}) => {
+  const address = await openCandidate(page, 'Empty Pages')
+  await open(page, address)
+  const here = stage(page, 'Screening')
+  // Always open at the current stage.
+  await expect(button(here, 'Submit review')).toBeVisible()
+  await expect(button(here, 'Cancel')).toHaveCount(0)
+  const status = here.getByRole('status')
+  const drafts = () => reviewsOf('Empty Pages')
+  await takeaways(here).fill('Oops')
+  await expect(status).toHaveText('Draft saved')
+  await takeaways(here).fill('  ')
+  await expect(status).toHaveText('')
+  await expect.poll(drafts).toEqual([])
+  await takeaways(here).fill('Again')
+  await expect(status).toHaveText('Draft saved')
+  await moveTo(page, 'Offer')
+  await expect(button(here, 'Cancel')).toBeVisible()
+  await takeaways(here).fill('')
+  await expect(status).toHaveText('')
+  await expect.poll(drafts).toEqual([])
+  await expect(takeaways(here)).toBeFocused()
+  await page.reload()
+  await expect(stages(page)).toHaveText(['Offer'])
+
+  // "Add review" is for a stage that has a review.
+  const mate = await addReviewer(page, 'Empty Pages', address, () =>
+    addTeammate(page, browser, 'Mia Mate'),
+  )
+  await submit(mate, 'Offer', 'Yes')
+  await moveTo(page, 'Interview')
+  const offer = stage(page, 'Offer')
+  await button(offer, 'Add review').click()
+  await button(offer, 'Cancel').click()
+  await expect(takeaways(offer)).toHaveCount(0)
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(button(offer, 'Add review')).toBeFocused()
+})
+
+test('a draft is deleted after a question', async ({ page }) => {
+  const address = await openCandidate(page, 'Dropped Drafts')
+  await open(page, address)
+  const here = stage(page, 'Screening')
+  await verdict(here, 'Yes').check()
+  await takeaways(here).fill('Half')
+  await expect(here.getByText('Draft saved')).toBeVisible()
+  await moveTo(page, 'Offer')
+  const cancel = button(here, 'Cancel')
+  const dialog = page.getByRole('alertdialog', { name: 'Delete this draft?' })
+  await cancel.click()
+  await expect(
+    dialog.getByText('Your verdict and text for Screening will be deleted.'),
+  ).toBeVisible()
+  await button(dialog, 'Cancel').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(cancel).toBeFocused()
+  await expect(takeaways(here)).toHaveValue('Half')
+  await expect(verdict(here, 'Yes')).toBeChecked()
+
+  // Without a connection.
+  const reconnect = await cutLine(page)
+  await cancel.click()
+  await button(dialog, 'Delete draft').click()
+  await expect(here.getByRole('alert')).toHaveText(
+    'Your draft was not deleted. HirePug could not be reached. Check your connection and try again.',
+  )
+  await expect(takeaways(here)).toHaveValue('Half')
+  await expect(dialog).toHaveCount(0)
+  await expect(cancel).toBeFocused()
+  await reconnect()
+  await takeaways(here).fill('Half a')
+  await expect(here.getByRole('alert')).toHaveCount(0)
+  await expect(here.getByRole('status')).toHaveText('Draft saved')
+
+  // While a draft is on its way.
+  const saving = await holdSending(page)
+  const sent = page.waitForRequest((request) => request.method() === 'POST')
+  await takeaways(here).fill('Half a thought')
+  await sent
+  await cancel.click()
+  await button(dialog, 'Delete draft').click()
+  await expect(takeaways(here)).toBeDisabled()
+  saving.release()
+  await expect(here).toHaveCount(0)
+  await expect(
+    page.getByRole('group', { name: 'Reviews', exact: true }),
+  ).toBeFocused()
+  await page.reload()
+  await expect(stages(page)).toHaveText(['Offer'])
+  expect(await reviewsOf('Dropped Drafts')).toEqual([])
+})
+
+test('nothing is deleted when another tab submitted the draft', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Kept Reviews')
+  await verdict(page, 'Yes').check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await moveTo(page, 'Offer')
+  await open(page, address)
+  const other = await page.context().newPage()
+  await open(other, address)
+  await button(stage(other, 'Screening'), 'Submit review').click()
+  await expect(other.getByText('Review submitted')).toBeVisible()
+  const here = stage(page, 'Screening')
+  await button(here, 'Cancel').click()
+  await button(page.getByRole('alertdialog'), 'Delete draft').click()
+  await expect(here.getByText('Olga Owner: Yes')).toBeVisible()
+  await expect(button(here, 'Edit')).toBeFocused()
+  await expect(takeaways(here)).toHaveCount(0)
+})
+
+for (const width of [1280, 375]) {
+  test(`the form stays first when its stage is deleted, at ${width}px`, async ({
+    page,
+    browser,
+  }) => {
+    const company = `First Forms ${width}`
+    const address = await openCandidate(page, company, 'Interview')
+    const mate = await addReviewer(page, company, address, () =>
+      addTeammate(page, browser, 'Mia Mate'),
+    )
+    await submit(mate, 'Interview', 'No', 'Rather not')
+    await page.setViewportSize({ width, height: 700 })
+    await open(page, address)
+    const mine = stage(page, 'Interview (deleted stage)')
+    await takeaways(page).pressSequentially('Mine')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    // At the very top, so that anything that goes away above it pushes it out.
+    await takeaways(page).evaluate((field) => field.scrollIntoView())
+    await deleteStage(company, 'Interview', 'Offer')
+    await comeBack(page)
+    await expect(mine.getByText(gone)).toBeVisible()
+    await expect(stages(page)).toHaveText([
+      'Interview (deleted stage)',
+      'Offer',
+    ])
+    await expect(takeaways(mine)).toHaveValue('Mine')
+    await expect(takeaways(mine)).toBeFocused()
+    await expect(takeaways(mine)).toBeInViewport({ ratio: 0.99 })
+    await expect(takeaways(stage(page, 'Offer'))).toHaveValue('')
+    await expect(mine.getByText('1 × No')).toBeVisible()
+    const text = (await mine.getByText(gone).boundingBox())!
+    const review = (await mine.getByText('Rather not').boundingBox())!
+    expect(review.y).toBeGreaterThan(text.y)
+  })
+}
+
+test('a draft that nobody touched stays when its stage is deleted', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Untouched Drafts')
+  await takeaways(page).fill('Yesterday')
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await moveTo(page, 'Offer')
+  await open(page, address)
+  await deleteStage('Untouched Drafts', 'Screening', 'Offer')
+  // The answer to a save has the reviews only, not the stages.
+  await takeaways(stage(page, 'Offer')).fill('Today')
+  const lost = stage(page, 'Screening (deleted stage)')
+  await expect(lost.getByText(gone)).toBeVisible()
+  await expect(takeaways(lost)).toHaveValue('Yesterday')
+  await expect(takeaways(stage(page, 'Offer'))).toBeFocused()
+  await expect(stages(page)).toHaveText(['Offer', 'Screening (deleted stage)'])
+  // Nothing is left to copy.
+  await takeaways(lost).fill('')
+  await expect(lost).toHaveCount(0)
+})
+
+test('skipping at a deleted stage does not speak of a text', async ({
+  page,
+  browser,
+}) => {
+  const address = await openCandidate(page, 'Skipped Stages', 'Interview')
+  const mate = await addReviewer(page, 'Skipped Stages', address, () =>
+    addTeammate(page, browser, 'Mia Mate'),
+  )
+  await submit(mate, 'Interview', 'No', 'Rather not')
+  await open(page, address)
+  await deleteStage('Skipped Stages', 'Interview', 'Offer')
+  await button(page, 'Skip and show reviews').click()
+  await expect(
+    page.getByText('This stage does not exist any more.', { exact: true }),
+  ).toBeVisible()
+  await expect(page.getByText('Rather not')).toBeVisible()
+  await expect(stages(page)).toHaveText(['Offer', 'Interview (deleted stage)'])
+  await expect(page.getByText('Copy your text')).toHaveCount(0)
+  await expect(
+    page.getByRole('group', { name: 'Reviews', exact: true }),
+  ).toBeFocused()
+})
+
+/** Puts "Add interview" under the pointer right after the first click, as when
+ * the section gets shorter. */
+const swapAfterClick = (page: Page, { x, y }: { x: number; y: number }) =>
+  button(page, 'Add interview').evaluate(
+    (element, at) => {
+      window.addEventListener(
+        'click',
+        () => {
+          const { width, height } = element.getBoundingClientRect()
+          Object.assign(element.style, {
+            position: 'fixed',
+            left: `${at.x - width / 2}px`,
+            top: `${at.y - height / 2}px`,
+          })
+          for (
+            let box: Element | null = element;
+            box && box !== document.body;
+            box = box.parentElement
+          )
+            if (box instanceof HTMLElement) box.style.zIndex = '40'
+        },
+        { once: true },
+      )
+    },
+    { x, y },
+  )
+
+test('the rest of a double click presses nothing else', async ({
+  page,
+  browser,
+}) => {
+  const address = await openCandidate(page, 'Twice Reviewed')
+  const mate = await addReviewer(page, 'Twice Reviewed', address, () =>
+    addTeammate(page, browser, 'Mia Mate'),
+  )
+  await submit(mate, 'Screening', 'Yes')
+  const dialog = page.getByRole('dialog')
+  for (const [name, done] of [
+    ['Skip and show reviews', 'Reviews shown'],
+    ['Submit review', 'Review submitted'],
+  ] as const) {
+    // One that only the settings of the computer make a double click, and a
+    // quick one that the browser does not count.
+    for (const counted of [true, false]) {
+      await queryDatabase(
+        'open',
+        `with mine as (
+           delete from review using organization, "user"
+           where organization.id = organization_id and organization.name = $1
+             and "user".id = author_id and "user".name = 'Olga Owner'
+         )
+         delete from review_skip using organization
+         where organization.id = organization_id and organization.name = $1`,
+        ['Twice Reviewed'],
+      )
+      await open(page, address)
+      if (name === 'Submit review') await verdict(page, 'No').check()
+      await button(page, name).scrollIntoViewIfNeeded()
+      const box = (await button(page, name).boundingBox())!
+      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      await swapAfterClick(page, at)
+      await page.mouse.click(at.x, at.y)
+      await page.waitForTimeout(counted ? 700 : 150)
+      const clickCount = counted ? 2 : 1
+      await page.mouse.down({ clickCount })
+      await page.mouse.up({ clickCount })
+      await expect(page.getByText(done)).toBeVisible()
+      await page.waitForTimeout(600)
+      await expect(dialog).toHaveCount(0)
+      await page.mouse.click(at.x, at.y)
+      await expect(dialog).toBeVisible()
+    }
+  }
+})
+
+test('submitting without a connection says so once', async ({ page }) => {
+  const address = await openCandidate(page, 'One Message')
+  await open(page, address)
+  const here = stage(page, 'Screening')
+  const reconnect = await cutLine(page)
+  await verdict(here, 'Yes').check()
+  const status = here.getByRole('status')
+  await expect(status).toHaveText('Draft not saved. Check your connection.')
+  const { height } = (await status.boundingBox())!
+  await button(here, 'Submit review').click()
+  await expect(here.getByRole('alert')).toHaveText(
+    'HirePug could not be reached. Check your connection and try again.',
+  )
+  await expect(status).toHaveText('')
+  expect((await status.boundingBox())!.height).toBe(height)
+  // The draft tries again by itself, and says nothing either.
+  await page.waitForTimeout(1500)
+  await expect(status).toHaveText('')
+  await reconnect()
+  await takeaways(here).fill('Good')
+  await expect(here.getByRole('alert')).toHaveCount(0)
+  await expect(status).toHaveText('Draft saved')
+})
+
+test('the focus ring after a skip has room', async ({ page, browser }) => {
+  const address = await openCandidate(page, 'Roomy Rings')
+  const mate = await addReviewer(page, 'Roomy Rings', address, () =>
+    addTeammate(page, browser, 'Mia Mate'),
+  )
+  await submit(mate, 'Screening', 'Yes', 'Fine')
+  await page.setViewportSize({ width: 375, height: 700 })
+  await page.reload()
+  await expect(button(page, 'Skip and show reviews')).toBeEnabled()
+  await button(page, 'Skip and show reviews').press('Enter')
+  const list = page
+    .locator('[tabindex="-1"]')
+    .filter({ hasText: '1 × Yes' })
+    .last()
+  await expect(list).toBeFocused()
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    const {
+      offset,
+      left,
+      right,
+      page: wide,
+    } = await list.evaluate((box) => {
+      const { outlineOffset, outlineWidth } = getComputedStyle(box)
+      const { left: start, right: end } = box.getBoundingClientRect()
+      const ring = parseFloat(outlineOffset) + parseFloat(outlineWidth)
+      return {
+        offset: parseFloat(outlineOffset),
+        left: start - ring,
+        right: end + ring,
+        page: document.documentElement.scrollWidth,
+      }
+    })
+    expect(offset).toBeGreaterThanOrEqual(6)
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThanOrEqual(width)
+    expect(wide).toBeLessThanOrEqual(width)
+  }
 })
