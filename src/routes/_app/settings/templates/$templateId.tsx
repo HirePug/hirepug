@@ -22,6 +22,7 @@ import type { Attachment } from '#/lib/application.ts'
 import {
   defaultTemplates,
   fillTemplate,
+  otherConfirmation,
   placeholders,
   unknownPlaceholder,
   whenSent,
@@ -72,6 +73,17 @@ const idsOf = (files: Attachment[]) => files.map(({ id }) => id).join()
 const blank = {
   ...defaultTemplates.find((row) => row.kind === 'custom')!,
   files: [],
+}
+
+/** For the ref of the box around the buttons. It never gets lower, or a message
+ * below them that gets shorter would move them at the end of the page. */
+function keepHeight(box: HTMLElement | null) {
+  if (!box) return
+  const observer = new ResizeObserver(() => {
+    box.style.minHeight = `${box.offsetHeight}px`
+  })
+  observer.observe(box)
+  return () => observer.disconnect()
 }
 
 // Most saves are too quick to show it.
@@ -222,12 +234,17 @@ function TemplateEditor() {
           <BackIcon />
           All templates
         </Button>
-        <h2 className="text-[28px] leading-[1.2] font-bold tracking-[-0.02em]">
+        <h2 className="text-[28px] leading-[1.2] font-bold tracking-[-0.02em] wrap-anywhere">
           {saved.id ? saved.name : 'New template'}
         </h2>
         <p className="text-[15px] leading-[1.45] text-muted-foreground">
           {whenSent(saved.kind, onTrial)}.
         </p>
+        {saved.kind === 'application_received' && (
+          <p className="text-[15px] leading-[1.45] text-muted-foreground">
+            {otherConfirmation}
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[1_1_400px] flex-col gap-5">
@@ -359,24 +376,26 @@ function TemplateEditor() {
           </div>
         </section>
       </div>
-      <SaveBar
-        className="border-t border-input pt-5"
-        label="Save template"
-        ready={ready}
-        dirty={dirty}
-        pending={pending}
-        onSave={save}
-        onDiscard={() => {
-          if (!saved.id) return void leave()
-          setDraft(draftOf(saved))
-          setStatus(undefined)
-        }}
-        note={note}
-      >
-        <Button variant="outline" onClick={test}>
-          Send me a test
-        </Button>
-      </SaveBar>
+      <div ref={keepHeight}>
+        <SaveBar
+          className="border-t border-input pt-5"
+          label="Save template"
+          ready={ready}
+          dirty={dirty}
+          pending={pending}
+          onSave={save}
+          onDiscard={() => {
+            if (!saved.id) return void leave()
+            setDraft(draftOf(saved))
+            setStatus(undefined)
+          }}
+          note={note}
+        >
+          <Button variant="outline" onClick={test}>
+            Send me a test
+          </Button>
+        </SaveBar>
+      </div>
     </div>
   )
 }

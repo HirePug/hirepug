@@ -35,6 +35,7 @@ export function SaveBar({
   // The Save button, if it had the focus when it was pressed.
   const pressed = useRef<HTMLButtonElement>(null)
   const status = useRef<HTMLSpanElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
   const failed = note?.loud
   useEffect(() => {
     // It lost the focus while it was disabled. After a save that worked it still
@@ -48,7 +49,15 @@ export function SaveBar({
     }
   }, [pending])
   return (
-    <div className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${className}`}>
+    <div
+      ref={bar}
+      className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${className}`}
+      onBlur={({ target, currentTarget }) => {
+        // Not when the person only goes to another window.
+        if (target === currentTarget && document.activeElement !== target)
+          target.removeAttribute('tabindex')
+      }}
+    >
       <Button
         ref={saveRef}
         type="button"
@@ -67,7 +76,13 @@ export function SaveBar({
           type="button"
           variant="outline"
           disabled={pending}
-          onClick={onDiscard}
+          onClick={() => {
+            // This button goes away, and Save is disabled then: Tab goes on from
+            // here. Only now, or a click beside a button would take the focus.
+            bar.current?.setAttribute('tabindex', '-1')
+            bar.current?.focus({ preventScroll: true })
+            onDiscard()
+          }}
         >
           Discard
         </Button>

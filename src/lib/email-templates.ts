@@ -21,6 +21,10 @@ export const whenSent = (kind: TemplateKind, onTrial: boolean) =>
     ? 'Not sent during your trial. Once you have paid for a plan, sent as soon as someone applies'
     : templateKinds[kind]
 
+/** What to know about "Application received", which only some jobs send. */
+export const otherConfirmation =
+  'A job can send another template instead. Choose it on the job\'s "Application form" tab.'
+
 /** HirePug sends these by itself; the others are picked by a person. */
 export const automaticKinds: TemplateKind[] = [
   'application_received',
