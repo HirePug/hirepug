@@ -138,6 +138,9 @@ async function checkPhone(page: Page) {
   }
   await message.fill('')
 
+  // While a message is shown, a dialog ends above it, which leaves the list other
+  // room than this is about.
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
   // With the keyboard open, neither side of the line has room for the list.
   await page.setViewportSize({ width: 375, height: 300 })
   const subject = page.getByRole('textbox', { name: 'Subject' })
