@@ -810,7 +810,7 @@ describe('two that are saved at almost the same moment', () => {
   })
 
   it('do not block a deletion of the company', async () => {
-    const { deletion, added } = await getDb().transaction(async (tx) => {
+    const both = await getDb().transaction(async (tx) => {
       await tell(tx, first)
       const deletion = getDb().transaction(async (other) => {
         await other
@@ -825,9 +825,9 @@ describe('two that are saved at almost the same moment', () => {
       const added = getDb().transaction((other) => tell(other, second))
       onTestFinished(() => added)
       await expectWaiting(2)
-      return { deletion, added }
+      return [deletion, added]
     })
-    await Promise.all([deletion, added])
+    await Promise.all(both)
     expect(await shown()).toEqual([])
   })
 })
