@@ -744,6 +744,190 @@ test('a note that was changed in another tab is not overwritten', async ({
   expect(await stored('Lost')).toEqual([])
 })
 
+test('a note that is changed here is never shared by another tab', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Tardy Secrets'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await openApplication(page)
+  await openTab(page, 'Notes')
+  for (const text of ['Seen 0', 'Old']) {
+    await page.getByLabel('Add a note').fill(text)
+    await button(page, 'Add note').click()
+    await expect(page.getByRole('listitem').getByText(text)).toBeVisible()
+  }
+  const field = page.getByRole('textbox', { name: 'Edit note' })
+  const form = page.locator('form').filter({ has: field })
+  const isPrivate = form.getByRole('switch', { name: 'Private note' })
+  const save = button(page, 'Save')
+  const item = (text: string) =>
+    page.getByRole('listitem').filter({ hasText: text })
+  const edit = (text: string) =>
+    item(text).getByRole('button', { name: 'Edit note' }).click()
+  /** In another tab, so that this page does not know. */
+  const change = (from: string, body: string, hidden: boolean) =>
+    queryDatabase(
+      'open',
+      `update note set body = $3, is_private = $4::boolean from organization
+       where organization.id = organization_id and organization.name = $1
+         and body = $2`,
+      [company, from, body, String(hidden)],
+    )
+  const setPrivate = (body: string, hidden: boolean) =>
+    change(body, body, hidden)
+  let seen = 0
+  /** Loads what changed. The other note shows that it has arrived. */
+  const load = async () => {
+    await change(`Seen ${seen}`, `Seen ${seen + 1}`, false)
+    seen++
+    await comeBack(page)
+    await expect(item(`Seen ${seen}`)).toBeVisible()
+  }
+  const expectPrivate = async () => {
+    await expect(isPrivate).toBeChecked()
+    await expect(form).toHaveClass(/bg-cream/)
+    await expect(form).toContainText(
+      'Only you, the job lead, owners and admins see this.',
+    )
+  }
+  const expectSaved = async (body: string, hidden: boolean) => {
+    await expect(field).toHaveCount(0)
+    await expect(item(body)).toBeVisible()
+    expect(
+      await queryDatabase<{ is_private: boolean }>(
+        'open',
+        `select is_private from note join organization
+           on organization.id = organization_id and organization.name = $1
+         where body = $2`,
+        [company, body],
+      ),
+    ).toEqual([{ is_private: hidden }])
+  }
+  const { answer, expectAsked } = watchQuestions(page)
+
+  // Text typed here, and shared there.
+  await setPrivate('Old', true)
+  await load()
+  await edit('Old')
+  await field.fill('Typed')
+  await setPrivate('Old', false)
+  await load()
+  await expectPrivate()
+  await expect(field).toHaveValue('Typed')
+  await save.click()
+  await expectSaved('Typed', true)
+
+  // The same, and then shared here too.
+  await edit('Typed')
+  await field.fill('Shared')
+  await setPrivate('Typed', false)
+  await load()
+  await expectPrivate()
+  await isPrivate.click()
+  await expect(form).not.toHaveClass(/bg-cream/)
+  await expect(form).not.toContainText('see this')
+  await expect(form).not.toContainText('will see this note')
+  await save.click()
+  await expectSaved('Shared', false)
+
+  // Switched on here. There, private and then shared again.
+  await edit('Shared')
+  await isPrivate.click()
+  await setPrivate('Shared', true)
+  await load()
+  await expectPrivate()
+  await setPrivate('Shared', false)
+  await load()
+  await expectPrivate()
+  await save.click()
+  await expectSaved('Shared', true)
+
+  // Only a mention was added here.
+  await edit('Shared')
+  await form.getByRole('button', { name: 'Mention' }).click()
+  await page.getByRole('menuitem', { name: '@team' }).click()
+  await expect(field).toHaveValue('Shared @team ')
+  await setPrivate('Shared', false)
+  await load()
+  await expectPrivate()
+  await button(page, 'Cancel').click()
+
+  // Text typed here, and made private there.
+  await edit('Shared')
+  await field.fill('Hidden')
+  await setPrivate('Shared', true)
+  await load()
+  await expectPrivate()
+  await save.click()
+  await expectSaved('Hidden', true)
+
+  // Switched off here. Only the text changed there, and then also the switch.
+  await edit('Hidden')
+  await isPrivate.click()
+  await change('Hidden', 'Newer', true)
+  await load()
+  await expect(field).toHaveValue('Newer')
+  await expect(isPrivate).not.toBeChecked()
+  await setPrivate('Newer', false)
+  await load()
+  await expect(isPrivate).not.toBeChecked()
+  await setPrivate('Newer', true)
+  await load()
+  await expectPrivate()
+  await button(page, 'Cancel').click()
+
+  // Shared there without this page knowing.
+  await edit('Newer')
+  await field.fill('Refused')
+  await setPrivate('Newer', false)
+  await save.click()
+  await expect(
+    page.getByText('This note has changed in the meantime.'),
+  ).toBeVisible()
+  await expect(save).toBeEnabled()
+  await expectPrivate()
+  await expect(field).toHaveValue('Refused')
+  await save.click()
+  await expectSaved('Refused', true)
+
+  // Nothing changed here, so it follows, and there is nothing to ask about.
+  await edit('Refused')
+  await setPrivate('Refused', false)
+  await load()
+  await expect(isPrivate).not.toBeChecked()
+  await setPrivate('Refused', true)
+  await load()
+  await expectPrivate()
+  await setPrivate('Refused', false)
+  await load()
+  await expect(isPrivate).not.toBeChecked()
+  await link(page, 'Reports').click()
+  await expect(heading(page, 'Reports')).toBeVisible()
+  await expectAsked()
+  await page.goBack()
+  await openTab(page, 'Notes')
+
+  // Text that is back to what it was still counts. The switch differs from what
+  // is saved, so leaving asks.
+  await setPrivate('Refused', true)
+  await load()
+  await edit('Refused')
+  await field.fill('Something else')
+  await field.fill('Refused')
+  await setPrivate('Refused', false)
+  await load()
+  await expectPrivate()
+  await link(page, 'Reports').click()
+  await expectAsked(question)
+  await expectPrivate()
+  answer.leave = true
+  await link(page, 'Reports').click()
+  await expect(heading(page, 'Reports')).toBeVisible()
+  await expectAsked(question)
+})
+
 test('after a failed save, Save and the error are in view', async ({
   page,
 }) => {
