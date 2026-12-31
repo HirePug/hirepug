@@ -361,6 +361,25 @@ export type ApplicationConditions = Omit<ApplicationFilter, 'page'> & {
   tag?: string
 }
 
+/** Whether the person with this id has the tag, for a column with that id. */
+export const hasTag = (orgId: string, candidateId: Column, tagId: string) =>
+  inArray(
+    candidateId,
+    getDb()
+      .select({ id: candidateTag.candidateId })
+      .from(candidateTag)
+      .where(
+        and(
+          eq(candidateTag.organizationId, orgId),
+          eq(candidateTag.tagId, tagId),
+        ),
+      ),
+  )
+
+/** For queries with `candidate`: whether the name or the email has this text. */
+export const matchesText = (q: string) =>
+  or(contains(candidate.fullName, q), contains(candidate.email, q))
+
 /** For queries that join the candidate and the stage of an application. */
 export const matchingApplications = (
   viewer: Viewer,
@@ -377,23 +396,8 @@ export const matchingApplications = (
       : tab
         ? and(eq(application.stageId, tab), inPipeline)
         : undefined,
-    tag
-      ? inArray(
-          application.candidateId,
-          getDb()
-            .select({ id: candidateTag.candidateId })
-            .from(candidateTag)
-            .where(
-              and(
-                eq(candidateTag.organizationId, viewer.orgId),
-                eq(candidateTag.tagId, tag),
-              ),
-            ),
-        )
-      : undefined,
-    q
-      ? or(contains(candidate.fullName, q), contains(candidate.email, q))
-      : undefined,
+    tag ? hasTag(viewer.orgId, application.candidateId, tag) : undefined,
+    q ? matchesText(q) : undefined,
   )
 
 /** Whether a job is not the sample, for a column with its id. */

@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, inArray, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, notExists, sql } from 'drizzle-orm'
 import { unionAll } from 'drizzle-orm/pg-core'
 import type { Viewed } from '#/lib/recently-viewed.ts'
 import { isUuid } from '#/lib/schemas.ts'
-import { matchingApplications } from '#/server/db/applications.ts'
+import { matchesText, matchingApplications } from '#/server/db/applications.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import { departmentName } from '#/server/db/departments.ts'
 import {
@@ -60,7 +60,7 @@ export async function search(viewer: Viewer, q: string) {
       and(
         eq(candidate.organizationId, viewer.orgId),
         isInPool(viewer),
-        or(contains(candidate.fullName, q), contains(candidate.email, q)),
+        matchesText(q),
         notExists(
           getDb()
             .select({ id: application.id })

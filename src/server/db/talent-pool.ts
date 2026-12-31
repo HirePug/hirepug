@@ -1,17 +1,22 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import { PAGE_SIZE } from '#/lib/application.ts'
 import type { candidateSchema } from '#/lib/application.ts'
 import { roleRefused } from '#/lib/jobs.ts'
-import { hasApplication, savePerson } from '#/server/db/applications.ts'
-import { contains, getDb } from '#/server/db/client.ts'
+import {
+  hasApplication,
+  hasTag,
+  matchesText,
+  savePerson,
+} from '#/server/db/applications.ts'
+import { getDb } from '#/server/db/client.ts'
 import {
   hasRightOnCandidate,
   isInPool,
   seesPool,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
-import { candidate, candidateTag, user } from '#/server/db/schema.ts'
+import { candidate, user } from '#/server/db/schema.ts'
 import { holdCandidates, tagsOf } from '#/server/db/tags.ts'
 
 // The people a company wants to remember, whether they applied or not. Everyone
@@ -40,23 +45,8 @@ export async function listTalentPool(
   const matches = and(
     eq(candidate.organizationId, viewer.orgId),
     isInPool(viewer),
-    q
-      ? or(contains(candidate.fullName, q), contains(candidate.email, q))
-      : undefined,
-    tag
-      ? inArray(
-          candidate.id,
-          db
-            .select({ id: candidateTag.candidateId })
-            .from(candidateTag)
-            .where(
-              and(
-                eq(candidateTag.organizationId, viewer.orgId),
-                eq(candidateTag.tagId, tag),
-              ),
-            ),
-        )
-      : undefined,
+    q ? matchesText(q) : undefined,
+    tag ? hasTag(viewer.orgId, candidate.id, tag) : undefined,
   )
   const [total, rows] = await Promise.all([
     db.$count(candidate, matches),
