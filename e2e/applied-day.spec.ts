@@ -154,9 +154,10 @@ async function whatGrows(
   const widths = [780, 1280, 1366, 1440, 1600]
   for (let width = 340; width <= 460; width += 5) widths.push(width)
   for (const [path, selector] of parts) {
-    await page.goto(path)
+    // First, as the loaded page marks emails as read, and the next one to open
+    // folds those away.
     await plain.goto(path)
-    await page.waitForLoadState('networkidle')
+    await page.goto(path, { waitUntil: 'networkidle' })
     for (const width of widths) {
       const heights: string[] = []
       for (const one of [plain, page]) {
