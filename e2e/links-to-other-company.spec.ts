@@ -236,7 +236,7 @@ test('what someone may not see is not found, and nothing switches', async ({
   }
 })
 
-test('an address that the browser loads ahead of time switches when it is opened, not before', async ({
+test('with two companies, an address that the browser loads ahead of time gets its page when it is opened, not before', async ({
   page,
   browser,
 }) => {
@@ -266,13 +266,16 @@ test('an address that the browser loads ahead of time switches when it is opened
       'Candidates',
     ],
   ]
-  for (const [path, heading] of addresses) {
+  const expectNoPage = async (path: string) => {
     for (const purpose of ['prefetch', 'prefetch;prerender']) {
       expect(await ahead(page, path, purpose), path).toEqual({
         status: 503,
         text: '',
       })
     }
+  }
+  for (const [path, heading] of addresses) {
+    await expectNoPage(path)
     await expectCurrent(page, 'Lagoon One')
     expect((await ahead(page, path)).status, path).toBe(503)
     await page.goto(path)
@@ -283,18 +286,24 @@ test('an address that the browser loads ahead of time switches when it is opened
     await switchTo(page, 'Lagoon One')
   }
 
-  // Nothing to switch: the page is loaded ahead as before.
-  for (const [path, text] of [
+  // The same for pages of the current company, and of none in particular: another
+  // tab can switch before they are opened.
+  for (const [path, heading] of [
+    ['/dashboard', 'Home'],
+    [list, 'Candidates'],
+    ['/settings/careers', 'Settings'],
     [inOne.application, 'Lena Lagoon'],
-    [inOne.template, 'All templates'],
-    ['/dashboard', 'Lagoon Cook'],
+    [inOne.template, 'Settings'],
   ] as const) {
-    const answer = await ahead(page, path)
-    expect(answer.status, path).toBe(200)
-    expect(answer.text, path).toContain(text)
+    await expectNoPage(path)
+    await page.goto(path)
+    await expect(
+      page.getByRole('heading', { name: heading, exact: true }),
+    ).toBeVisible()
+    await expect(switcher(page)).toContainText('Lagoon One')
   }
 
-  // Neither does an address that is no page, or no template of theirs.
+  // Nothing switches for an address that is no page, or no template of theirs.
   for (const path of [
     `${inTwo.job}/nothing`,
     `/settings/templates/${crypto.randomUUID()}`,
@@ -310,6 +319,60 @@ test('an address that the browser loads ahead of time switches when it is opened
   expect(answer.status).toBe(200)
   expect(answer.text).toContain('Dora Lagoon')
   expect((await ahead(single, inTwo.application)).status).toBe(404)
+  const home = await ahead(single, '/dashboard')
+  expect(home.status).toBe(200)
+  expect(home.text).toContain('Lagoon Diver')
+
+  // Signed out, the header makes no difference.
+  await single.context().clearCookies()
+  const signedOut = async (headers?: Record<string, string>) => {
+    const response = await single.request.get('/dashboard', {
+      headers,
+      maxRedirects: 0,
+    })
+    return { status: response.status(), to: response.headers()['location'] }
+  }
+  const without = await signedOut()
+  expect(without.to).toContain('/sign-in')
+  expect(await signedOut({ 'Sec-Purpose': 'prefetch' })).toEqual(without)
+})
+
+test('a page that the browser loaded ahead shows the company that is current when it opens', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Glacier One')
+  await createCompany(page, 'Glacier Two')
+  // The policy of our pages refuses the rules below. The browser also loads ahead
+  // by itself, such as from its address bar, which no test can make it do.
+  const context = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    storageState: await page.context().storageState(),
+    bypassCSP: true,
+  })
+  const tab = await context.newPage()
+  await tab.goto('/settings/careers')
+  await expect(switcher(tab)).toContainText('Glacier Two')
+  const loadedAhead = tab.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/dashboard' &&
+      response.request().headers()['sec-purpose'] === 'prefetch',
+  )
+  await tab.evaluate(() => {
+    const rules = document.createElement('script')
+    rules.type = 'speculationrules'
+    rules.textContent = JSON.stringify({
+      prefetch: [{ urls: ['/dashboard'], eagerness: 'immediate' }],
+    })
+    document.head.append(rules)
+  })
+  await (await loadedAhead).finished()
+
+  await page.goto('/dashboard')
+  await switchTo(page, 'Glacier One')
+  await tab.evaluate(() => location.assign('/dashboard'))
+  await expectHome(tab, 'Glacier One')
+  await context.close()
 })
 
 test('an email template that is not found keeps the menus', async ({
