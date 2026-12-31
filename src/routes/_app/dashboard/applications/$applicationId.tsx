@@ -47,12 +47,18 @@ import {
   EmailStatus,
   OlderEmailsButton,
   automaticEmailText,
+  isOnScreen,
   notLoaded,
   timeOf,
   useOlderEmails,
 } from '#/components/conversation.tsx'
 import type { LoadOlder } from '#/components/conversation.tsx'
-import { EmailComposer, goToComposer } from '#/components/email-composer.tsx'
+import {
+  EmailComposer,
+  goToComposer,
+  messageOf,
+  showField,
+} from '#/components/email-composer.tsx'
 import { Notes, personName } from '#/components/feedback.tsx'
 import { Interviews } from '#/components/interviews.tsx'
 import {
@@ -220,10 +226,16 @@ function ApplicationParts({
         : undefined,
   })
   const [arrived, setArrived] = useState(false)
+  const isWriting = useRef(false)
   useLayoutEffect(() => {
     // Without one, #timeline is on its way.
     if (arrived || hash === undefined || (search.tab && !hash)) return
     setArrived(true)
+    // Whoever was faster stays there. The router has just moved the page.
+    const field =
+      document.activeElement?.closest('input, textarea, select') ??
+      (isWriting.current && messageOf(composer))
+    if (field) return showField(field)
     if (tab !== 'emails') return
     // From "Answer" on the candidate's page.
     if (hash === 'answer') goToComposer(composer)
@@ -236,6 +248,7 @@ function ApplicationParts({
         drawer={drawer}
         onDrawer={setDrawer}
         onWriteEmail={() => {
+          isWriting.current = true
           // Now, because nothing in a hidden tab can get the focus.
           flushSync(() => setTab('emails'))
           goToComposer(composer)
@@ -763,13 +776,14 @@ function Resume({
 // On a phone, the row has room for the number of new emails too.
 const timelineTab = `${tabLink.className} max-sm:px-3 focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
-/** Shows the oldest unread email, if there is one. */
+/** Shows the oldest unread email, if there is one. Returns it if that moved the
+ * page. */
 function goToFirstUnread({ emails }: ApplicationDetails) {
   const first = emails.filter((email) => email.isUnread).at(-1)
   const element = first && document.getElementById(first.id)
-  if (!element) return
-  const { top, bottom } = element.getBoundingClientRect()
-  if (top < 0 || bottom > window.innerHeight) element.scrollIntoView()
+  if (!element || isOnScreen(element)) return undefined
+  element.scrollIntoView()
+  return element
 }
 
 /** Marks received emails as read once they have been on the screen. */
@@ -813,14 +827,25 @@ function useReadEmails(application: ApplicationDetails, isOpen: boolean) {
       }
       return observer
     }
-    const observers = [
-      // Half of the email.
-      observe({ threshold: 0.5 }),
-      // The middle of the screen: one that is taller than the screen, and fills
-      // half of it, is there.
-      observe({ rootMargin: '-50% 0px' }),
-    ]
-    return () => observers.forEach((observer) => observer.disconnect())
+    let observers: IntersectionObserver[] = []
+    const stop = () => observers.forEach((observer) => observer.disconnect())
+    const start = () => {
+      stop()
+      observers = [
+        // Half of the email.
+        observe({ threshold: 0.5 }),
+        // The middle of the screen: one that is taller than the screen, and
+        // fills half of it, is there.
+        observe({ rootMargin: '-50% 0px' }),
+      ]
+    }
+    start()
+    // Back in the browser tab, it looks again for those that failed.
+    document.addEventListener('visibilitychange', start)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', start)
+    }
   }, [applicationId, isOpen, unread, queryClient])
 }
 
@@ -849,8 +874,18 @@ function Timeline({
   // Not for "Send email", which opens the tab to write.
   const pressed = useRef(false)
   useLayoutEffect(() => {
-    if (pressed.current && tab === 'emails') goToFirstUnread(application)
+    const email =
+      pressed.current && tab === 'emails' && goToFirstUnread(application)
     pressed.current = false
+    // With the arrow keys, the focus is on the tab.
+    const { activeElement } = document
+    if (
+      email &&
+      activeElement instanceof HTMLElement &&
+      activeElement.matches('[role=tab]') &&
+      !isOnScreen(activeElement)
+    )
+      email.focus({ preventScroll: true })
   }, [tab, application])
   // A new key starts the next email.
   const [sent, setSent] = useState(0)
@@ -914,6 +949,8 @@ function Timeline({
               </p>
               <OlderEmailsButton
                 list={activity}
+                goThere
+                count={older.count}
                 unread={older.unread}
                 onPress={() => loadOlder(oldest)}
               />
@@ -1023,7 +1060,7 @@ function Entries({
               : Send
             : activityIcons[entry.type]
         return (
-          <li key={entry.id} tabIndex={-1} className="flex gap-3">
+          <li key={entry.id} tabIndex={-1} className="flex scroll-my-3 gap-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-tint-strong text-link">
               <Icon className="size-[18px]" />
             </span>

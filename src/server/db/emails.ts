@@ -1071,21 +1071,26 @@ export const cancelScheduledEmails = (
     },
   )
 
-/** Sends a scheduled email whose time has come, or records why not. Does nothing
- * for one that was moved, canceled, sent or deleted since. */
+/** Finds a scheduled email whose time has come, and locks its application.
+ * Nothing for one that was moved, canceled, sent or deleted since. */
+async function lockDue(tx: Tx, emailId: string) {
+  const isDue = and(
+    eq(emailMessage.id, emailId),
+    isScheduled,
+    lte(emailMessage.scheduledFor, sql`now()`),
+  )
+  const found = await findScheduled(tx, isDue)
+  if (!found) return undefined
+  await lockForEmails(tx, found.organizationId, [found.applicationId])
+  return findScheduled(tx, isDue)
+}
+
+/** Sends a scheduled email whose time has come, or records why not. */
 export const sendDueEmail = (emailId: string) =>
   getDb().transaction(async (tx) => {
-    const isDue = and(
-      eq(emailMessage.id, emailId),
-      isScheduled,
-      lte(emailMessage.scheduledFor, sql`now()`),
-    )
-    const found = await findScheduled(tx, isDue)
-    if (!found) return
-    const { organizationId: orgId, applicationId } = found
-    await lockForEmails(tx, orgId, [applicationId])
-    const email = await findScheduled(tx, isDue)
+    const email = await lockDue(tx, emailId)
     if (!email) return
+    const { organizationId: orgId } = email
     const canceledFor = whyCanceled(email)
     const unsentReason =
       canceledFor ??
@@ -1097,6 +1102,19 @@ export const sendDueEmail = (emailId: string) =>
         unsentReason,
       })
     } else await sendScheduled(tx, email)
+  })
+
+/** Records that this failed for the last time. */
+export const giveUpDueEmail = (emailId: string) =>
+  getDb().transaction(async (tx) => {
+    const email = await lockDue(tx, emailId)
+    if (!email) return
+    await stopScheduled(
+      tx,
+      email.organizationId,
+      eq(emailMessage.id, emailId),
+      { status: 'not_sent', unsentReason: 'error' },
+    )
   })
 
 /** Finds an email that waits for its time, for a change. Its sending and other

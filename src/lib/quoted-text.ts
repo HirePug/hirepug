@@ -12,9 +12,12 @@ const isQuoted = (line: string) => line.trimStart().startsWith('>')
 const join = (lines: string[]) => lines.map((line) => line.trim()).join(' ')
 const hasDate = (text: string) => /\b\d{4}\b|\d[:.]\d\d/.test(text)
 const lastSentence = (text: string) => text.split(/[.!?…]\s+|[。！？]/).at(-1)!
+/** A sentence of the writer's own: "In your email you wrote:". */
+const isOwn = (sentence: string) =>
+  /^(?:\p{Lu}.*\sy|Y)ou wrote:$/u.test(sentence) && !hasDate(sentence)
 /** Also with a full stop in the name: "On 3 Apr 2026, J. Smith wrote:". */
 const isEnglish = (text: string) =>
-  /^On\s.*\bwrote:$/.test(text) && !/[.!?…]\s+You wrote:$/.test(text)
+  /^On\s.*\bwrote:$/.test(text) && !isOwn(lastSentence(text))
 
 /** Whether these lines introduce a quote: "On 3 Apr 2026, at 10:00, Ann wrote:",
  * in any language. An ordinary line can end with a colon too, so there must be

@@ -885,10 +885,11 @@ function selectEmails(
       applicationId: application.id,
       sender: user.name,
       /** Whose name it carries, if not the sender's own. A scheduled one still
-       * knows of an account that was deleted. */
+       * knows of an account that was deleted, and so does one that was not sent
+       * because of that. */
       sendAs: sql<
         string | null
-      >`coalesce(${namedSender.name}, case when ${emailMessage.draft}->>'from' <> ${emailMessage.sentBy}::text then 'Deleted user' end)`,
+      >`coalesce(${namedSender.name}, case when ${emailMessage.draft}->>'from' <> ${emailMessage.sentBy}::text or ${emailMessage.unsentReason} = 'send_as' then 'Deleted user' end)`,
       scheduledFor: emailMessage.scheduledFor,
       /** Whether it is the automatic email of a stage. The sender is then who
        * moved them there. */

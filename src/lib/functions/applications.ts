@@ -20,7 +20,7 @@ import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { emailSchema, requestIdSchema } from '#/lib/email-templates.ts'
-import { readForm, toForm } from '#/lib/form-data.ts'
+import { fetchWholeAnswer, readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
@@ -335,11 +335,11 @@ const changeWithForm = createServerFn({ method: 'POST' })
 
 /** Changes one or more applications. Returns how many really changed, and which
  * automatic emails that started. */
-export const changeApplications = ({
+export const changeApplications = async ({
   data,
 }: {
   data: z.input<typeof changeSchema>
-}) => changeWithForm({ data: toForm(data) })
+}) => changeWithForm({ data: await toForm(data) })
 
 const changedFirst = 'Someone else changed this application first.'
 
@@ -441,11 +441,11 @@ const sendWithForm = createServerFn({ method: 'POST' })
       ),
   )
 
-export const sendCandidateEmail = ({
+export const sendCandidateEmail = async ({
   data,
 }: {
   data: z.input<typeof newEmailSchema>
-}) => sendWithForm({ data: toForm(data) })
+}) => sendWithForm({ data: await toForm(data), fetch: fetchWholeAnswer })
 
 const scheduled = z.object({ applicationId: id, emailId: id })
 
@@ -477,11 +477,11 @@ const editWithForm = createServerFn({ method: 'POST' })
       ),
   )
 
-export const editScheduledEmail = ({
+export const editScheduledEmail = async ({
   data,
 }: {
   data: z.input<typeof editedEmailSchema>
-}) => editWithForm({ data: toForm(data) })
+}) => editWithForm({ data: await toForm(data) })
 
 export const sendScheduledNow = createServerFn({ method: 'POST' })
   .middleware([requireMember])

@@ -284,6 +284,9 @@ const networkErrors = [
 export const isUnreachable = (error: unknown) =>
   error instanceof TypeError && networkErrors.includes(error.message)
 
+/** Whether this is `errorMessage` of such an error, also with more after it. */
+export const isAnswerLost = (message: string) => message.startsWith(unreachable)
+
 export function errorMessage(error: unknown): string {
   if (isUnreachable(error)) {
     return unreachable

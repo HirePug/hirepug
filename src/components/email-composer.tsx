@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHydrated } from '@tanstack/react-router'
 import { Clock } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { KeyboardEvent, RefObject } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
 import { keepInPlace } from '#/components/conversation.tsx'
@@ -24,7 +24,7 @@ import {
   PlaceholderInput,
   PlaceholderTextarea,
 } from '#/components/placeholder-picker.tsx'
-import { isUnreachable } from '#/components/problem-page.tsx'
+import { isAnswerLost, isUnreachable } from '#/components/problem-page.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import type { Attachment } from '#/lib/application.ts'
@@ -116,6 +116,11 @@ export function EmailFields({
   )
 }
 
+/** For a menu in a form that sends: Enter on a closed one would submit it. */
+const ignoreEnter = (event: KeyboardEvent) => {
+  if (event.key === 'Enter') event.preventDefault()
+}
+
 /** Puts the text and the files of a template into the form around it. */
 export function TemplateField({
   files,
@@ -163,6 +168,7 @@ export function TemplateField({
       hint="Choosing a template replaces the text below, and adds its files."
       value={templateId}
       disabled={disabled}
+      onKeyDown={ignoreEnter}
       onChange={({ target }) => choose(target.value, target.form)}
     >
       <option value="">None</option>
@@ -251,9 +257,12 @@ export function useSendOnce() {
   return { sendOnce, mayBeSaved }
 }
 
-/** Says that an email failed when nobody sees its form. */
-export const sayNotSent = (what: string, message: string) =>
-  isSavedBefore(message) ? toast.error(message) : sayNotSaved(what, message)
+/** Says that an email failed when nobody sees its form. `unsure` is for a lost
+ * answer: the email can have been saved. */
+export const sayNotSent = (what: string, unsure: string, message: string) =>
+  isSavedBefore(message)
+    ? toast.error(message)
+    : sayNotSaved(isAnswerLost(message) ? unsure : what, message)
 
 type Sender = { id: string; name: string; signature?: string }
 type Senders = (Sender & { email: string })[]
@@ -316,6 +325,7 @@ export function SenderField({
       aria-invalid={gone && true}
       // Not twice: the form can say it too, beside its button.
       error={gone && formError !== refusal ? refusal : undefined}
+      onKeyDown={ignoreEnter}
       onChange={(event) => {
         choose(event.target.value)
         onChange()
@@ -379,7 +389,13 @@ export function EmailComposer({
   const [shownLeft, setShownLeft] = useState(left)
   // What was left when the limit refused an email.
   const [refusedAt, setRefusedAt] = useState('')
-  const notSaved = `The email was not ${scheduling ? 'scheduled' : 'sent'}.`
+  const done = scheduling ? 'scheduled' : 'sent'
+  const sayFailed = (message: string) =>
+    sayNotSent(
+      `The email was not ${done}.`,
+      `The email may not have been ${done}.`,
+      message,
+    )
   const { sendOnce, mayBeSaved } = useSendOnce()
   const { form, errors, clearErrors, formError, pending } = useForm(
     scheduling
@@ -410,8 +426,7 @@ export function EmailComposer({
         const { queryKey } = applicationQuery(id)
         setRefusedAt(leftText(queryClient.getQueryData(queryKey)?.emailsLeft))
         // In another tab of the timeline, nobody sees the form.
-        if (isOpen() && !element.current?.checkVisibility())
-          sayNotSent(notSaved, message)
+        if (isOpen() && !element.current?.checkVisibility()) sayFailed(message)
         if (isOpen() && attachments.refuse(message)) return
         throw error
       }
@@ -419,7 +434,7 @@ export function EmailComposer({
       toast.success('sendAt' in email ? 'Email scheduled' : 'Email queued')
       onSent()
     },
-    (message) => sayNotSent(notSaved, message),
+    sayFailed,
   )
   const overLimit = isOverLimit(formError ?? '')
   // The refusal is about a number that has changed since, unless it is about
@@ -501,7 +516,13 @@ export function EmailComposer({
           size="sm"
           className="min-w-37 px-3.5 sm:min-w-40"
         >
-          {scheduling ? 'Schedule email' : 'Send'}
+          {scheduling
+            ? pending
+              ? 'Scheduling…'
+              : 'Schedule email'
+            : pending
+              ? 'Sending…'
+              : 'Send'}
         </SubmitButton>
         <Button
           type="button"
@@ -526,11 +547,28 @@ export function EmailComposer({
   )
 }
 
-const messageOf = (form: RefObject<HTMLFormElement | null>) =>
+export const messageOf = (form: RefObject<HTMLFormElement | null>) =>
   form.current?.querySelector('textarea')
+
+/** Shows a field with its whole form. When that is taller than the window, with
+ * the button of the form if there is room. */
+export function showField(field: Element) {
+  const form = field.closest('form')
+  for (const part of [form, form?.querySelector('[type=submit]'), field])
+    part?.scrollIntoView({ block: 'nearest' })
+}
 
 /** Shows the form of an email that is on the page, and starts its message. */
 export function goToComposer(form: RefObject<HTMLFormElement | null>) {
-  form.current?.scrollIntoView({ block: 'nearest' })
-  messageOf(form)?.focus()
+  const message = messageOf(form)
+  if (!message) return
+  message.focus({ preventScroll: true })
+  showField(message)
+  // Long emails above it only get their "Show all" once they are laid out, and
+  // push it down.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === message) showField(message)
+    }),
+  )
 }

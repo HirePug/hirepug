@@ -3,7 +3,7 @@ import { useId, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { acceptedFiles } from '#/components/application-form.tsx'
-import { takeDoubleClick } from '#/components/click-beside.ts'
+import { takeSecondClick } from '#/components/click-beside.ts'
 import { DownloadIcon, PlusIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -57,13 +57,18 @@ export function useAttachments(files: Attachment[]) {
       }
       return problem !== undefined
     },
-    /** Shows why the server refused something, if that is about the files.
+    /** Shows why something was refused, if that is about the files.
      * Returns whether it is. */
     refuse(message: string) {
       if (!isAboutAttachments(message)) return false
       flushSync(() => setRefused({ files, message }))
-      // Someone can be in another field by now.
-      if (document.activeElement?.contains(button.current)) {
+      const { activeElement } = document
+      // Someone can be in another field by now. A button that was just disabled
+      // still has the focus for a moment.
+      if (
+        activeElement?.matches(':disabled') ||
+        activeElement?.contains(button.current)
+      ) {
         button.current?.focus({ preventScroll: true })
         show()
       }
@@ -132,9 +137,9 @@ export function EmailAttachments({
     const next =
       list.current?.children[index]?.querySelector('button') ?? button.current
     next?.focus()
-    // It is under the pointer now, where the second click of a double click
-    // would remove that file too.
-    takeDoubleClick(next)
+    // It is under the pointer now, where a quick second click would remove that
+    // file too.
+    takeSecondClick()
   }
 
   return (

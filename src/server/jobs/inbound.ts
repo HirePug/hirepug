@@ -18,7 +18,10 @@ import {
   WebhookSignatureError,
   getInboundDriver,
 } from '#/server/drivers/inbound/index.ts'
-import type { ReceivedAttachment } from '#/server/drivers/inbound/index.ts'
+import type {
+  ReceivedAttachment,
+  ReceivedEmail,
+} from '#/server/drivers/inbound/index.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { deleteFiles } from '#/server/jobs/files.ts'
@@ -69,10 +72,10 @@ async function discard(keys: string[]) {
 
 /** Whether to keep the files of an email that could not be stored: the database
  * can have it, when only its answer was lost. */
-async function mustKeep(orgId: string, keys: string[]) {
+async function mustKeep(email: ReceivedEmail, keys: string[]) {
   if (keys.length === 0) return false
   try {
-    return await areFilesStored(orgId, keys)
+    return await areFilesStored(email, keys)
   } catch (error) {
     logError(
       `[inbound] these files stay, and may belong to no email: ${keys.join(', ')}:`,
@@ -116,8 +119,7 @@ async function saveFile(
  * attempt leaves out the files that fail, rather than losing the text. */
 async function receive(emailId: string, lastAttempt: boolean) {
   const email = await getInboundDriver().fetchEmail(emailId)
-  const orgId = await findReceiver(email)
-  if (!orgId) return
+  if (!(await findReceiver(email))) return
   const attachments: Attachment[] = []
   const keys: string[] = []
   let keep = false
@@ -139,7 +141,7 @@ async function receive(emailId: string, lastAttempt: boolean) {
     try {
       keep = await storeReceivedEmail(email, attachments)
     } catch (error) {
-      keep = await mustKeep(orgId, keys)
+      keep = await mustKeep(email, keys)
       throw error
     }
   } finally {

@@ -94,6 +94,29 @@ it('tries every address of the name', async () => {
   expect(lines).toContain('To: b@x.com')
 })
 
+it('gives a slow address longer when no other one answers', async () => {
+  const lines = await mailServer()
+  const { connect } = net
+  const spy = vi
+    .spyOn(net, 'connect')
+    // The first address answers after more than half a second, the last never.
+    .mockImplementation(((options: net.TcpNetConnectOpts) =>
+      (options.autoSelectFamilyAttemptTimeout ?? 500) > 2000
+        ? connect({ host: '127.0.0.1', port: env.SMTP_PORT })
+        : connect({
+            ...options,
+            // An address that nobody has, and one where nobody listens.
+            lookup: (_host, _options, callback) =>
+              callback(null, [
+                { address: '192.0.2.1', family: 4 },
+                { address: '::1', family: 6 },
+              ]),
+          })) as typeof net.connect)
+  await send()
+  expect(lines).toContain('To: b@x.com')
+  expect(spy).toHaveBeenCalledTimes(2)
+})
+
 it('works with an IP address', async () => {
   env.SMTP_HOST = '127.0.0.1'
   const lines = await mailServer()

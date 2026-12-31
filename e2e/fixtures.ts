@@ -525,17 +525,29 @@ export async function holdSending(page: Page) {
 }
 
 /** Lets the server save the next request with this text in it, but loses its
- * answer, as when the connection breaks. */
-export async function loseAnswer(page: Page, text: string) {
+ * answer: the connection breaks, or `answer` comes instead, made of the real
+ * one. */
+export async function loseAnswer(
+  page: Page,
+  text: string,
+  answer?: (real: string) => { status: number; body: string },
+) {
   let lost = false
   await page.route('**/_serverFn/**', async (route) => {
     const body = route.request().postDataBuffer()?.toString('latin1')
     if (lost || !body?.includes(text)) return route.fallback()
     lost = true
-    await route.fetch()
-    await route.abort()
+    const response = await route.fetch()
+    if (!answer) return route.abort()
+    await route.fulfill({ response, ...answer(await response.text()) })
   })
 }
+
+/** Reloads the data of the page, as when someone comes back to the browser tab. */
+export const comeBack = (page: Page) =>
+  page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
 
 /** Lets no script load until the function that it returns is called. */
 export async function holdScripts(page: Page) {

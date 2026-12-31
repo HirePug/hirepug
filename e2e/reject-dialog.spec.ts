@@ -6,6 +6,7 @@ import {
   createDraft,
   expect,
   holdReload,
+  holdSending,
   queryDatabase,
   reasonField,
   recordedEmails,
@@ -249,7 +250,10 @@ test('the email is written in a second step', async ({ page }) => {
   await expect(field(page, 'Message')).toHaveValue('Sorry, [first name]')
   await page.unroute('**/_serverFn/**')
 
+  const { release } = await holdSending(page)
   await button(page, 'Reject and send').click()
+  await expect(button(page, 'Sending…')).toBeDisabled()
+  release()
   await expect(
     page.getByText(
       'Olga Owner rejected Rosa Rye: Missing skills: No sourdough',

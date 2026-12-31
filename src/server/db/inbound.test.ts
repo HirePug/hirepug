@@ -691,7 +691,7 @@ describe('the team hears of an answer', () => {
     expect(mail).toContain(
       `http://localhost:3000/dashboard/applications/${ann}?tab=emails#timeline`,
     )
-    expect(mail).not.toMatch(/secret|ann@example|aaaa/i)
+    expect(mail).not.toMatch(/secret|ann@example|a{32}/i)
   })
 
   it('also the person whose name it carries, each once', async () => {
@@ -1088,7 +1088,7 @@ describe('attachments', () => {
       expect(await teamEmails()).toHaveLength(2)
       expect(
         JSON.stringify(vi.mocked(console.error).mock.calls.map(String)),
-      ).not.toMatch(/secret|example\.com|aaaa/i)
+      ).not.toMatch(/secret|example\.com|a{32}/i)
     },
   )
 
@@ -1160,7 +1160,7 @@ describe('attachments', () => {
     const expectNothingPrivate = () =>
       expect(
         JSON.stringify(vi.mocked(console.error).mock.calls.map(String)),
-      ).not.toMatch(/secret|example\.com|hello|see you|aaaa/i)
+      ).not.toMatch(/secret|example\.com|hello|see you|a{32}/i)
 
     // First it looks for the receiver, then it stores the email.
     it.each(['after', 'while'] as const)(
@@ -1184,6 +1184,23 @@ describe('attachments', () => {
         expectNothingPrivate()
       },
     )
+
+    it('stay with an email that was stored for another company', async () => {
+      fetchFile.mockImplementationOnce(async () => {
+        await getDb().delete(application).where(eq(application.id, ann))
+        return pdf
+      })
+      fetchEmail.mockResolvedValueOnce(
+        email({
+          recipients: [replyTo('a'), replyTo('c')],
+          attachments: [attachment('Secret a.pdf')],
+        }),
+      )
+      lose({ 2: 'while' })
+      await expect(receiveEmail('resend-1')).rejects.toThrow()
+      expect(await received()).toMatchObject([{ organizationId: orgB }])
+      expect(inStorage()).toHaveLength(1)
+    })
 
     it('are deleted when the email was not stored', async () => {
       lose({ 2: 'before' })
@@ -1414,7 +1431,7 @@ describe('the job', () => {
     expect(log).toHaveBeenCalledTimes(2)
     expect(
       JSON.stringify(log.mock.calls.map((call) => call.map(String))),
-    ).not.toMatch(/example\.com|Hello|See you|aaaa/)
+    ).not.toMatch(/example\.com|Hello|See you|a{32}/)
     await receiveEmail('resend-1')
     await receiveEmail('resend-1')
     expect(await received()).toHaveLength(1)

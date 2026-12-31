@@ -144,13 +144,20 @@ export function matchingPlaceholders(
   return placeholders.filter(({ name }) => name.startsWith(typed.toLowerCase()))
 }
 
+/** Leaves out the invisible U+200C and U+200D between two letters, which belong
+ * in Persian and some Indian names. The letter before can have marks. */
+const withoutJoiners = (name: string) =>
+  name.replace(/(\p{L}\p{M}*)[\u200C\u200D](?=\p{L})/gu, '$1')
+
 /**
  * The name to greet a candidate with. Strangers can enter any name with anyone
  * else's email address, so anything that could be a link is left out.
  */
 export function firstName(fullName: string): string {
   const [first = ''] = fullName.trim().split(/\s+/)
-  return /^[\p{L}\p{M}'’-]{1,40}$/u.test(first) ? first : 'there'
+  return /^[\p{L}\p{M}'’-]{1,40}$/u.test(withoutJoiners(first))
+    ? first
+    : 'there'
 }
 
 /**
@@ -160,7 +167,7 @@ export function firstName(fullName: string): string {
 export function safeFullName(fullName: string): string {
   const name = fullName.trim()
   // A full stop only before a space or at the end, as in "J. Smith Jr."
-  return /^(?:[\p{L}\p{M} '’-]|\.(?= |$))+$/u.test(name)
+  return /^(?:[\p{L}\p{M} '’-]|\.(?= |$))+$/u.test(withoutJoiners(name))
     ? name
     : firstName(name)
 }
@@ -268,6 +275,8 @@ export const unsentReasons = [
   'moved',
   /** It was paused or removed when its time came. */
   'turned_off',
+  /** HirePug failed each time it tried. */
+  'error',
 ] as const
 
 /** A scheduled email as it was written, to edit it. */
@@ -278,7 +287,7 @@ export type EmailDraft = {
   from?: string
 }
 
-const inThePast = 'Choose a time in the future.'
+const inThePast = 'Choose a date and time in the future.'
 const tooFar = 'Choose a date at most a year from now.'
 export const isSendAtProblem = (message: string) =>
   [inThePast, tooFar].includes(message)

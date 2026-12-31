@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import {
@@ -175,7 +176,7 @@ test('files go with an email, and what is wrong with one is said', async ({
   // Without a connection. Nothing changes the list meanwhile.
   const { fail } = await holdSending(page)
   await button(form, 'Send').click()
-  await expect(button(form, 'Send')).toBeDisabled()
+  await expect(button(form, 'Sending…')).toBeDisabled()
   await button(form, 'Remove offer.pdf').click({ force: true })
   await expect(files(form)).toHaveCount(2)
   fail()
@@ -222,8 +223,18 @@ test('a double click on "Remove" removes one file', async ({ page }) => {
   await button(form, 'Remove a.pdf').dblclick()
   await expect(files(form)).toHaveText(['b.pdf', 'c.pdf', 'd.pdf'])
   await expect(button(form, 'Remove b.pdf')).toBeFocused()
+  // Longer than two clicks can be apart.
+  const wait = () => page.waitForTimeout(600)
+  await wait()
+  // Two quick presses that the browser does not count as a double click.
+  await button(form, 'Remove b.pdf').hover()
+  for (let press = 0; press < 2; press++) {
+    await page.mouse.down({ clickCount: 1 })
+    await page.mouse.up({ clickCount: 1 })
+  }
+  await expect(files(form)).toHaveText(['c.pdf', 'd.pdf'])
   // Separate ones, by mouse and with the keyboard, each remove one.
-  await button(form, 'Remove b.pdf').click()
+  await wait()
   await button(form, 'Remove c.pdf').click()
   await expect(files(form)).toHaveText(['d.pdf'])
   await choose(form, page, pdf('e.pdf'))
@@ -238,6 +249,48 @@ test('a double click on "Remove" removes one file', async ({ page }) => {
   await button(form, 'Remove a.pdf').dblclick()
   await expect(button(form, 'Add files')).toBeFocused()
   expect(opened).toBe(0)
+})
+
+test('a file that changed on the computer is named, and nothing is sent', async ({
+  page,
+}, info) => {
+  const name = 'changing.pdf'
+  const path = info.outputPath(name)
+  /** Chooses it, and then changes it. */
+  const chooseAndChange = async (within: Page | Locator) => {
+    writeFileSync(path, '%PDF-1')
+    await field(within).locator('input[type=file]').setInputFiles(path)
+    await expect(files(within)).toHaveText([name])
+    writeFileSync(path, '%PDF-1 and more')
+  }
+  const text = `${name} was changed or moved on your computer. Remove it and choose it again.`
+  const to = await openCandidate(page, 'Changing Attachers')
+  const form = composer(page)
+  await write(page)
+  await chooseAndChange(form)
+  await button(form, 'Send').click()
+  await expect(problem(form)).toHaveText(text)
+  await expect(button(form, 'Add files')).toBeFocused()
+  await expect(form.getByText('could not be reached')).toHaveCount(0)
+  expect(await recorded(to)).toEqual([])
+  await button(form, `Remove ${name}`).click()
+  await form.locator('input[type=file]').setInputFiles(path)
+  await button(form, 'Send').click()
+  await expect(toast(page, 'Email queued')).toBeVisible()
+  expect(await recorded(to)).toEqual([[name]])
+
+  await page.goto('/settings/templates')
+  await link(page, 'Add template').click()
+  await page.getByLabel('Template name').fill('Changing')
+  await page.getByLabel('Subject').fill('Hello')
+  await message(page).fill('Hi')
+  await chooseAndChange(page)
+  await button(page, 'Save template').click()
+  await expect(problem(page)).toHaveText(text)
+  await expect(
+    page.getByText('The template was not saved. Check the attachments.'),
+  ).toBeVisible()
+  await expect(page).toHaveURL(/templates\/new$/)
 })
 
 test('files cannot be chosen before the page is ready', async ({ page }) => {
