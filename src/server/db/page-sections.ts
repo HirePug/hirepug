@@ -21,6 +21,12 @@ const none: PageSection[] = [
   { type: 'perks', enabled: false, content: [] },
 ]
 
+const isOfPage = (orgId: string, jobId: string | null) =>
+  and(
+    eq(pageSection.organizationId, orgId),
+    jobId ? eq(pageSection.jobId, jobId) : isNull(pageSection.jobId),
+  )
+
 /** All of them in order, also those that are off. For the public: leave those out
  * with `isShown`. */
 export async function listSections(
@@ -35,12 +41,7 @@ export async function listSections(
       content: pageSection.content,
     })
     .from(pageSection)
-    .where(
-      and(
-        eq(pageSection.organizationId, orgId),
-        jobId ? eq(pageSection.jobId, jobId) : isNull(pageSection.jobId),
-      ),
-    )
+    .where(isOfPage(orgId, jobId))
     .orderBy(asc(pageSection.position))
   return [
     ...rows.map(({ enabled, ...row }) => ({
@@ -94,14 +95,7 @@ function change(
     }
     const before = await listSections(orgId, jobId, tx)
     const after = await edit(before, tx)
-    await tx
-      .delete(pageSection)
-      .where(
-        and(
-          eq(pageSection.organizationId, orgId),
-          jobId ? eq(pageSection.jobId, jobId) : isNull(pageSection.jobId),
-        ),
-      )
+    await tx.delete(pageSection).where(isOfPage(orgId, jobId))
     await tx.insert(pageSection).values(
       after.map((section, position) => ({
         ...section,
