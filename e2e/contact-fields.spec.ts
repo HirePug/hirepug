@@ -355,3 +355,94 @@ test('the team enters, changes and clears the new details', async ({
   for (const label of ['Pronouns', 'Date of birth', 'Address', 'X'])
     await expect(detail(page, label)).toHaveCount(0)
 })
+
+for (const [width, height] of [
+  [1280, 720],
+  [375, 667],
+] as const) {
+  test(`the buttons and the error stay in sight in a window of ${width} by ${height}`, async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', `Contact Corner ${width}`)
+    const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+    await page.setViewportSize({ width, height })
+    const dialog = page.getByRole('dialog')
+    const button = (name: string) =>
+      dialog.getByRole('button', { name, exact: true })
+
+    const staysInSight = async (open: string, save: string) => {
+      await expect(async () => {
+        await page
+          .getByRole('main')
+          .getByRole('button', { name: open, exact: true })
+          .click()
+        await expect(dialog).toBeVisible({ timeout: 1000 })
+      }).toPass()
+      const inSight = async () => {
+        for (const name of ['Cancel', save])
+          await expect(button(name)).toBeInViewport({ ratio: 1 })
+      }
+      await inSight()
+      expect(await dialog.evaluate((element) => element.scrollTop)).toBe(0)
+
+      const isUncovered = (input: Locator) =>
+        input.evaluate((element) => {
+          const { left, right, bottom, top } = element.getBoundingClientRect()
+          return [top + 2, bottom - 2].every((y) =>
+            element.contains(document.elementFromPoint((left + right) / 2, y)),
+          )
+        })
+
+      // The bar with the buttons covers no field that the keyboard comes to.
+      const inputs = dialog.locator('input, select, textarea')
+      await inputs.first().focus()
+      const count = await inputs.count()
+      for (let at = 0; at < count; at++) {
+        const input = inputs.nth(at)
+        // A date has a place for the day, the month, the year and the calendar.
+        await expect(async () => {
+          if (!(await input.evaluate((e) => e === document.activeElement)))
+            await page.keyboard.press('Tab')
+          await expect(input).toBeFocused({ timeout: 100 })
+        }).toPass()
+        await expect.poll(() => isUncovered(input)).toBe(true)
+      }
+      await inSight()
+
+      // Nor what someone types.
+      const address = dialog.getByLabel('Address')
+      await dialog.evaluate((element) => element.scrollTo({ top: 0 }))
+      await address.focus()
+      for (const line of ['Flat 1', 'Main Street 2', 'Berlin', 'Germany']) {
+        await page.keyboard.type(line)
+        await page.keyboard.press('Enter')
+      }
+      await expect.poll(() => isUncovered(address)).toBe(true)
+
+      // A failed save says so there, wherever the dialog is scrolled to.
+      await dialog.getByLabel('Full name').fill('Ann One')
+      await dialog.getByLabel('Email').fill('ann.one@example.com')
+      await dialog.evaluate((element) => element.scrollTo({ top: 0 }))
+      await page.route('**/_serverFn/**', (route) =>
+        route.request().method() === 'POST' ? route.abort() : route.fallback(),
+      )
+      await button(save).click()
+      await expect(dialog.getByRole('alert')).toHaveText(/could not be reached/)
+      await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 })
+      await inSight()
+      await page.unroute('**/_serverFn/**')
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    }
+
+    await staysInSight('Add candidate', 'Add candidate')
+    await page.goto('/dashboard/candidates?view=pool')
+    await staysInSight('Add person', 'Add to talent pool')
+    await page.goto(board)
+    await page.getByRole('link', { name: 'Ann One' }).click()
+    await page
+      .getByRole('link', { name: 'Edit details and see all applications' })
+      .click()
+    await staysInSight('Edit details', 'Save')
+  })
+}

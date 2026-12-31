@@ -23,6 +23,7 @@ import { formatDate } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
+  DialogBottom,
   DialogClose,
   DialogContent,
   DialogFooter,
@@ -73,7 +74,15 @@ export function CandidateFields({
         />
         <Field label="Location (optional)" {...field('location')} />
         <div className="sm:col-span-2">
-          <TextareaField label="Address (optional)" {...field('address')} />
+          <TextareaField
+            label="Address (optional)"
+            {...field('address')}
+            // The browser shows only the line with the cursor.
+            onKeyUp={({ key, currentTarget }) => {
+              if (key === 'Tab')
+                currentTarget.scrollIntoView({ block: 'nearest' })
+            }}
+          />
         </div>
         <Field label="LinkedIn URL (optional)" {...field('linkedinUrl')} />
         <Field label="GitHub URL (optional)" {...field('githubUrl')} />
@@ -133,7 +142,7 @@ export function AddCandidateDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90svh] overflow-y-auto"
+        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
@@ -168,15 +177,17 @@ export function AddCandidateDialog({
             hint="The candidate does not get an email."
             error={errors.sourceId}
           />
-          <FormError>{formError}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <SubmitButton pending={pending}>Add candidate</SubmitButton>
-          </DialogFooter>
+          <DialogBottom>
+            <FormError>{formError}</FormError>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <SubmitButton pending={pending}>Add candidate</SubmitButton>
+            </DialogFooter>
+          </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>
@@ -271,7 +282,7 @@ export function EditCandidateDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90svh] overflow-y-auto"
+        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
@@ -282,15 +293,17 @@ export function EditCandidateDialog({
         </DialogHeader>
         <form {...form} ref={formRef} className="grid gap-4">
           <CandidateFields candidate={candidate} errors={errors} />
-          <FormError>{formError}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <SubmitButton pending={saving}>Save</SubmitButton>
-          </DialogFooter>
+          <DialogBottom>
+            <FormError>{formError}</FormError>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <SubmitButton pending={saving}>Save</SubmitButton>
+            </DialogFooter>
+          </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>
