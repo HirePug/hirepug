@@ -818,7 +818,10 @@ test.describe('with the options for colours, groups and layout', () => {
     await row('Cook').click()
     await expect(send).toHaveCSS('background-color', green)
     await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
-    await send.focus()
+    // With the keyboard, or there is no ring after a click.
+    await frame.getByRole('link', { name: 'privacy policy' }).focus()
+    await visitor.keyboard.press('Tab')
+    await expect(send).toBeFocused()
     await expect(send).toHaveCSS('outline-color', green)
     const back = frame.getByRole('link', { name: 'Back to all jobs' })
     for (const link of [
