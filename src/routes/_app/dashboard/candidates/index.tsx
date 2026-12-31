@@ -275,8 +275,18 @@ function Candidates() {
   if (linkCount > 0 && toReview > 0 && toReview !== linkCount) {
     setLinkCount(toReview)
   }
+  const review = useRef<HTMLButtonElement>(null)
+  // The link hides with the last email, and the focus would go with it.
+  useLayoutEffect(() => {
+    if (toReview > 0 || document.activeElement !== review.current) return
+    const title = document.querySelector('h1')
+    if (!title) return
+    title.tabIndex = -1
+    title.focus({ preventScroll: true })
+  }, [toReview])
   const reviewLink = canManage && linkCount > 0 && (
     <Button
+      ref={review}
       asChild
       variant="link"
       // It gets what the button beside it leaves.
@@ -417,9 +427,10 @@ function Candidates() {
   const tagFilter = (tags.length > 0 || tag) && (
     <FilterSelect
       label="Tag"
-      // Its own width, because the tags change with what people add. On a
-      // phone it fits beside the stages.
-      className="w-30 xl:max-w-30 xl:flex-none"
+      // Its own width, because the tags change with what people add: that of the
+      // stages, or less where all filters just fit on one line.
+      className="w-[min(11rem,50%-0.375rem)] xl:w-36 xl:max-w-44 xl:flex-none min-[85.375rem]:w-44"
+      title={tags.find(({ id }) => id === tag)?.name}
       value={tag}
       onChange={(value) => change({ tag: value })}
     >

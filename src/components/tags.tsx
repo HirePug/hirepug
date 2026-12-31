@@ -102,7 +102,7 @@ function sideOf(button: HTMLElement) {
   const below = window.innerHeight - bottom
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
   // With the space around the list.
-  return below >= 24 * rem + 12 || below >= top ? 'bottom' : 'top'
+  return below >= 24.5 * rem + 12 || below >= top ? 'bottom' : 'top'
 }
 
 /** A button that opens the list of tags, with a search. */
@@ -145,7 +145,7 @@ export function TagPopover({
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-1000000000 flex max-h-[min(24rem,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1rem))] flex-col rounded-[14px] border border-input bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+          className="z-1000000000 flex max-h-[min(24.5rem,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1rem))] flex-col rounded-[14px] border border-input bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
           // React also tells the card that the button is on, which would think
           // that it is dragged when text in the search is.
           onDragStart={(event) => event.stopPropagation()}
@@ -180,6 +180,8 @@ function TagSearch({
   const errorId = useId()
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const head = useRef<HTMLDivElement>(null)
+  const [headHeight, setHeadHeight] = useState(0)
   const [typed, setTyped] = useState('')
   const [activeId, setActiveId] = useState('')
   const [error, setError] = useState('')
@@ -213,6 +215,13 @@ function TagSearch({
   const active =
     choices.find(({ id }) => id === activeId) ??
     (search ? choices[0] : undefined)
+  // Without a limit of its own when all rows fit. Otherwise it ends halfway a row,
+  // which shows that there is more.
+  // shortcut: takes each row for one line, measure them if many teams have tags
+  // with longer names.
+  const room = `(min(24.5rem, var(--radix-popover-content-available-height)) - 2px - ${headHeight}px)`
+  const rows = `${choices.length * 2.75 + 0.375}rem`
+  const maxHeight = `max(round(down, ${room} - 1.375rem, 2.75rem) + 1.375rem, (${room} - ${rows} + 1px) * 999)`
   const optionId = (id: string) =>
     `${listId}-${choices.findIndex((tag) => tag.id === id)}`
 
@@ -221,6 +230,10 @@ function TagSearch({
     setWaits(false)
     if (active) void choose(active)
   }, [waits, data])
+  // An error makes it higher.
+  useLayoutEffect(() => {
+    if (head.current) setHeadHeight(head.current.offsetHeight)
+  }, [error])
   // Other matches start at the top again.
   useEffect(() => {
     list.current?.scrollTo(0, 0)
@@ -270,7 +283,7 @@ function TagSearch({
 
   return (
     <>
-      <div className="grid gap-1.5 p-1.5">
+      <div ref={head} className="grid gap-1.5 p-1.5">
         <Input
           ref={field}
           role="combobox"
@@ -341,6 +354,7 @@ function TagSearch({
           role="listbox"
           aria-label={label}
           aria-multiselectable={has ? true : undefined}
+          style={{ maxHeight }}
           className="min-h-0 overflow-y-auto p-1.5 pt-0"
           // The focus stays in the field, so typing goes on there.
           onMouseDown={(event) => event.preventDefault()}
@@ -378,6 +392,9 @@ let failed: string | number = ''
 /** Of the one picker that is open, wherever it is. The lists load again when it
  * closes, or a row could go away under it. */
 const picker = { isOpen: false, changed: false }
+/** Of each tag of a person that is being changed: whether it is saved that they
+ * have it, and how many changes are on their way. */
+const changing = new Map<string, { saved: boolean; count: number }>()
 
 /** Loads again what shows tags. `saving` is how many changes may be on their way:
  * the last one that ends does this. */
@@ -448,6 +465,10 @@ export function TagPicker({
       return tag
     },
     onMutate: async ({ tag, on }) => {
+      const key = candidateId + tag.id
+      const change = changing.get(key) ?? { saved: !on, count: 0 }
+      change.count++
+      changing.set(key, change)
       picker.changed = true
       toast.dismiss(failed)
       // Only what is on the screen: a page that is loading would fail.
@@ -457,8 +478,10 @@ export function TagPicker({
         predicate: ({ state }) => state.data !== undefined,
       })
       show(tag, on)
+      return change
     },
-    onSuccess: ({ id, name: saved }, { tag, on }) => {
+    onSuccess: ({ id, name: saved }, { tag, on }, change) => {
+      change.saved = on
       if (isNew(tag)) {
         show(tag, false)
         void queryClient.invalidateQueries({ queryKey: tagsQuery.queryKey })
@@ -469,8 +492,14 @@ export function TagPicker({
       // Again, over an answer from before it was saved.
       show({ id, name: saved }, on)
     },
-    onError: (_error, { tag, on }) => show(tag, !on),
-    onSettled: () => reload(queryClient, 1),
+    onError: (_error, { tag }, change) => {
+      // Otherwise what they pressed last shows, until that is saved or not.
+      if (change?.count === 1) show(tag, change.saved)
+    },
+    onSettled: (_saved, _error, { tag }, change) => {
+      if (change && --change.count === 0) changing.delete(candidateId + tag.id)
+      reload(queryClient, 1)
+    },
   })
 
   const isOpen = useRef(false)

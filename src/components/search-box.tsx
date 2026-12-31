@@ -49,7 +49,7 @@ export function SearchBox({
         aria-label={label}
         placeholder={label}
         maxLength={200}
-        className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
+        className="min-w-0 flex-1 bg-transparent text-ellipsis text-foreground outline-none placeholder:text-muted-foreground"
         value={text}
         onChange={(event) => search(event.target.value)}
       />

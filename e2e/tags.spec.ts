@@ -377,6 +377,154 @@ test('a change that is not saved goes back, and says so', async ({ page }) => {
   await expect(tags).toHaveText(['Dutch', 'Greek'])
 })
 
+test('after saves that failed, the tags are those that are saved', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Presses')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Ann One', 'Greek')
+  await giveTags(board, 'Nobody', 'Dutch')
+  await page.reload()
+  const tags = tagsIn(card(page, 'Ann One'))
+  await openTags(page, 'Ann One')
+  const message = picker(page, 'Ann One').getByRole('alert')
+  /** Presses a tag again and again, before the first save has failed. */
+  const press = async (tag: string, has: boolean, times: number) => {
+    const sending = await holdSending(page)
+    for (let time = 1; time <= times; time++) {
+      await option(page, tag).click()
+      await expect(option(page, tag, time % 2 ? !has : has)).toBeVisible()
+    }
+    const failed: string[] = []
+    page.on('requestfailed', (request) => {
+      if (request.method() === 'POST') failed.push(request.url())
+    })
+    sending.fail()
+    await expect.poll(() => failed.length).toBe(times)
+    page.removeAllListeners('requestfailed')
+    await expect(message).toBeVisible()
+    await expect(option(page, tag, has)).toBeVisible()
+    await expect(tags).toHaveText(['Greek'])
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  }
+  await press('Dutch', false, 2)
+  await press('Greek', true, 2)
+  await press('Dutch', false, 3)
+  await press('Greek', true, 3)
+
+  // The first is saved, and the second is not.
+  const release = Promise.withResolvers<void>()
+  let sent = 0
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') return route.continue()
+    if (++sent === 2) return route.abort()
+    await release.promise
+    await route.continue()
+  })
+  await option(page, 'Dutch', false).click()
+  await option(page, 'Dutch', true).click()
+  await expect(option(page, 'Dutch', false)).toBeVisible()
+  release.resolve()
+  await expect(message).toBeVisible()
+  await expect(option(page, 'Dutch', true)).toBeVisible()
+  await expect(tags).toHaveText(['Greek', 'Dutch'])
+  await page.keyboard.press('Escape')
+  await saved(page)
+  await page.reload()
+  await expect(tags).toHaveText(['Greek', 'Dutch'])
+})
+
+test('a list with more tags than it shows ends halfway a tag', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Halves')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const add = (from: number, to: number) =>
+    giveTags(
+      board,
+      'Nobody',
+      ...Array.from({ length: to - from }, (_, at) => `Tag ${from + at + 1}`),
+    )
+  /** How much of the last tag in view shows, and the room below it. */
+  const end = () =>
+    page.getByRole('listbox').evaluate((list) => {
+      const { bottom } = list.getBoundingClientRect()
+      const rows = [...list.children].map((child) =>
+        child.getBoundingClientRect(),
+      )
+      const last = rows.filter(({ top }) => top < bottom).at(-1)!
+      return {
+        hidden: rows.length - rows.indexOf(last) - 1,
+        shows: Math.min(1, (bottom - last.top) / last.height),
+        below: bottom - last.bottom,
+      }
+    })
+  const expectCut = () =>
+    expect(async () => {
+      const { shows } = await end()
+      expect(shows).toBeGreaterThan(0.25)
+      expect(shows).toBeLessThan(0.75)
+    }).toPass({ timeout: 5000 })
+  /** With only the space at the end of the list. */
+  const expectWhole = () =>
+    expect(async () => {
+      const { hidden, shows, below } = await end()
+      expect([hidden, shows]).toEqual([0, 1])
+      expect(below).toBeCloseTo(6, 0)
+    }).toPass({ timeout: 5000 })
+
+  // On a page with the button near the top, so that the window limits the list.
+  await page.getByRole('link', { name: 'Ann One', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Ann One', level: 1 }),
+  ).toBeVisible()
+  await add(0, 2)
+  await page.reload()
+  await openTags(page, 'Ann One')
+  await expect(options(page)).toHaveCount(2)
+  await expectWhole()
+
+  await add(2, 5)
+  await page.reload()
+  await openTags(page, 'Ann One')
+  await expect(options(page)).toHaveCount(5)
+  const list = (await picker(page, 'Ann One').boundingBox())!
+  // Just enough room for all of them, and just not.
+  const low = Math.ceil(list.y + list.height + 8)
+  await page.setViewportSize({ width: 1280, height: low })
+  await expectWhole()
+  await page.setViewportSize({ width: 1280, height: low - 4 })
+  await expectCut()
+
+  await add(5, 12)
+  for (const [width, height] of [
+    [1280, 800],
+    [375, 812],
+    [375, 560],
+    [1280, low],
+    [1280, low + 20],
+    [1280, low + 40],
+  ] as const) {
+    await test.step(`${width}x${height}`, async () => {
+      await page.setViewportSize({ width, height })
+      await page.reload()
+      await openTags(page, 'Ann One')
+      await expect(options(page)).toHaveCount(12)
+      await expectCut()
+      expect(
+        (await picker(page, 'Ann One').boundingBox())!.height,
+      ).toBeLessThanOrEqual(392)
+    })
+  }
+
+  // Also below an error.
+  const sending = await holdSending(page)
+  sending.fail()
+  await option(page, 'Tag 1').click()
+  await expect(picker(page, 'Ann One').getByRole('alert')).toBeVisible()
+  await expectCut()
+})
+
 test('the list opens where it has room, and keeps that side', async ({
   page,
 }) => {
@@ -441,7 +589,7 @@ test('a message does not cover the open list', async ({ page }) => {
   const { y: from, height } = (await button(page, 'Ann One').boundingBox())!
   await page.setViewportSize({
     width: 375,
-    height: Math.round(from + height + 400),
+    height: Math.round(from + height + 404),
   })
   await button(page, 'Ann One').press('Enter')
   await expect(field(page)).toBeFocused()
@@ -668,6 +816,93 @@ test('long names and many tags fit a phone', async ({ page }) => {
     if (path) await page.goto(path)
     await expect(page.getByText(word).first()).toBeAttached()
     expect(await sideways(page), path).toBeLessThanOrEqual(0)
+  }
+})
+
+test('the filter shows which of two similar tags is chosen', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Alike')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await giveTags(board, 'Ann One', 'Speaks German', 'Speaks Dutch')
+  await queryDatabase(
+    'open',
+    `update candidate set pooled_at = now() from application
+     where candidate_id = candidate.id and job_id = $1`,
+    [board.split('/')[3]!],
+  )
+  /** Whether the menu has room for a text. */
+  const fits = (text: string) =>
+    filter(page).evaluate((menu, content) => {
+      const { font, paddingLeft, paddingRight } = getComputedStyle(menu)
+      const context = document.createElement('canvas').getContext('2d')!
+      context.font = font
+      return (
+        context.measureText(content).width <=
+        menu.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+      )
+    }, text)
+  for (const view of ['jobs', 'pool']) {
+    await page.goto(`/dashboard/candidates?view=${view}`)
+    await saved(page)
+    await expect(filter(page)).not.toHaveAttribute('title')
+    for (const [width, atLeast] of [
+      [360, 140],
+      [375, 140],
+      [768, 176],
+      [1024, 176],
+      [1279, 176],
+      [1280, 144],
+      [1365, 144],
+      [1366, 176],
+      [1920, 176],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 })
+      for (const name of ['Speaks German', 'Speaks Dutch']) {
+        await filter(page).selectOption(name)
+        await expect(filter(page)).toHaveAttribute('title', name)
+        const box = (await filter(page).boundingBox())!
+        expect(box.width).toBeGreaterThanOrEqual(atLeast)
+        // The first letter that differs is in view.
+        expect(
+          await fits(atLeast === 176 ? name : `${name.slice(0, 8)}…`),
+        ).toBe(true)
+      }
+      expect(await sideways(page)).toBeLessThanOrEqual(0)
+    }
+  }
+})
+
+test('"Rename" stays clear of the number of people', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Numbers')
+  const names = Array.from({ length: 12 }, (_, at) => `Person ${at + 1}`)
+  const board = await createBoard(page, 'Cook', { Applied: names })
+  for (const name of names) await giveTags(board, name, 'Dutch')
+  await page.goto('/settings/tags')
+  const rename = page.getByRole('button', { name: 'Rename Dutch' })
+  await expect(rename).toBeEnabled()
+  for (const width of [360, 375, 390, 639, 640, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    // With the keyboard, for its outline.
+    await rename.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(rename).toBeFocused()
+    await expect(rename).toHaveCSS('outline-style', 'solid')
+    const used = (await page.getByText('In use: 12').boundingBox())!
+    const { outline, ...box } = await rename.evaluate((element) => {
+      const { outlineOffset, outlineWidth } = getComputedStyle(element)
+      const { x, y } = element.getBoundingClientRect()
+      return {
+        x,
+        y,
+        outline: parseFloat(outlineOffset) + parseFloat(outlineWidth),
+      }
+    })
+    expect(outline).toBe(5)
+    if (box.y - outline < used.y + used.height) {
+      expect(box.x - outline).toBeGreaterThanOrEqual(used.x + used.width)
+    }
   }
 })
 

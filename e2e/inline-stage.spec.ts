@@ -615,7 +615,9 @@ test('the filters on Candidates keep their places', async ({ page }) => {
     }
     await page.goto('/dashboard/candidates')
     await page.waitForLoadState('networkidle')
-    for (const width of [375, 640, 768, 1024, 1180, 1279, 1280, 1440, 1920]) {
+    for (const width of [
+      360, 375, 640, 768, 1024, 1180, 1279, 1280, 1366, 1440, 1920,
+    ]) {
       await test.step(`${long ? 'long' : 'short'} names at ${width}`, async () => {
         await page.setViewportSize({ width, height: 800 })
         const before = await places()
@@ -633,6 +635,12 @@ test('the filters on Candidates keep their places', async ({ page }) => {
           const button = await boxOf(clear)
           const status = await boxOf(filter('Status'))
           expect(button.x).toBeGreaterThanOrEqual(status.x + status.width)
+          if (width >= 1280) {
+            const table = await boxOf(page.locator('[data-slot=table]'))
+            expect(button.x + button.width).toBeLessThanOrEqual(
+              table.x + table.width + 0.5,
+            )
+          }
           expect(button.y + button.height / 2).toBeCloseTo(
             status.y + status.height / 2,
             0,
@@ -650,9 +658,12 @@ test('the filters on Candidates keep their places', async ({ page }) => {
         }
         const lines = new Set(before.menus.map(([, y]) => y))
         // The search has the first of the four lines on a phone.
-        if (width === 375) expect(lines.size).toBeLessThanOrEqual(3)
+        if (width <= 375) expect(lines.size).toBeLessThanOrEqual(3)
         if (width >= 1280) {
           expect(lines.size).toBe(1)
+          expect((await boxOf(search.locator('..'))).width).toBeGreaterThan(
+            189.5,
+          )
           for (const [, , menuWidth] of before.menus) {
             expect(menuWidth).toBeGreaterThan(110)
           }
