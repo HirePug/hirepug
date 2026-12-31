@@ -136,9 +136,13 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
   ).toBeVisible()
   // The files have the same people.
   const id = new URL(page.url()).searchParams.get('tag')!
-  const csv = await page.request.get(`/api/export/candidates?tag=${id}`)
+  const csv = await page.request.get(`/api/export/candidates?tag=${id}`, {
+    headers: { 'sec-fetch-site': 'same-origin' },
+  })
   expect((await csv.text()).trim().split('\r\n')).toHaveLength(3)
-  const wrong = await page.request.get('/api/export/candidates?tag=x')
+  const wrong = await page.request.get('/api/export/candidates?tag=x', {
+    headers: { 'sec-fetch-site': 'same-origin' },
+  })
   expect(wrong.status()).toBe(400)
 
   await page.goBack()

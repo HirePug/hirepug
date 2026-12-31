@@ -41,9 +41,11 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   ).toBeVisible()
   await expect(teammate.getByText('Personal data')).toHaveCount(0)
   const id = candidate.split('/').at(-1)!
-  expect(
-    (await teammate.request.get(`/api/export/candidates/${id}`)).status(),
-  ).toBe(403)
+  const refused = await teammate.request.get(`/api/export/candidates/${id}`, {
+    headers: { 'sec-fetch-site': 'same-origin' },
+  })
+  expect(refused.status()).toBe(403)
+  expect(await refused.text()).toBe('Only owners and admins can do this.')
   for (const path of ['/settings/privacy', '/settings/audit']) {
     await teammate.goto(path)
     await expect(teammate.getByText('You can’t open this page')).toBeVisible()

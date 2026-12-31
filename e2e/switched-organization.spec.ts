@@ -528,6 +528,7 @@ test('an export is refused until its organization is the current one again', asy
     for (const organization of [one, crypto.randomUUID(), 'x', '']) {
       const refused = await page.request.get(
         `/api/export/${path}?organization=${organization}`,
+        { headers: { 'sec-fetch-site': 'same-origin' } },
       )
       expect(refused.status(), `${path} ${organization}`).toBe(409)
       expect(await refused.text()).toBe(message)
@@ -558,6 +559,7 @@ test('an export is refused until its organization is the current one again', asy
   for (const organization of ['', `?organization=${two}`]) {
     const current = await page.request.get(
       `/api/export/candidates${organization}`,
+      { headers: { 'sec-fetch-site': 'same-origin' } },
     )
     expect(await current.text()).toContain('Zoe Two')
   }
@@ -588,7 +590,11 @@ test('an export is refused until its organization is the current one again', asy
   )
   await expectNoFile(page, choose(page, /^Candidates/))
   const get = async (organization: string) =>
-    (await page.request.get(`/api/export/candidates${organization}`)).status()
+    (
+      await page.request.get(`/api/export/candidates${organization}`, {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      })
+    ).status()
   expect(await get(`?organization=${one}`)).toBe(409)
   expect(await get('')).toBe(403)
   await queryDatabase('open', 'delete from member where organization_id = $1', [

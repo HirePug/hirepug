@@ -166,12 +166,17 @@ test('reports and exports show what the filters choose', async ({
     0,
   )
   for (const kind of ['candidates', 'applications']) {
-    const refused = await member.request.get(`/api/export/${kind}`)
+    const refused = await member.request.get(`/api/export/${kind}`, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
     expect(refused.status()).toBe(403)
+    expect(await refused.text()).toBe('Only owners and admins can do this.')
   }
   // A wrong filter must not export everyone.
   for (const filter of ['job=all', 'status=Hired', `q=${'x'.repeat(201)}`]) {
-    const wrong = await page.request.get(`/api/export/applications?${filter}`)
+    const wrong = await page.request.get(`/api/export/applications?${filter}`, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
     expect(wrong.status(), filter).toBe(400)
   }
 })
@@ -739,7 +744,10 @@ test('the figures stand in even rows, also with long values', async ({
 })
 
 test('exports need a session', async ({ request }) => {
-  expect((await request.get('/api/export/candidates')).status()).toBe(401)
+  const refused = await request.get('/api/export/candidates', {
+    headers: { 'sec-fetch-site': 'same-origin' },
+  })
+  expect(refused.status()).toBe(401)
 })
 
 test('a long job title fits, and so do the names of the columns', async ({

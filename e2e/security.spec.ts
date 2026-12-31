@@ -1,14 +1,18 @@
 import {
+  addTeammate,
   closeJob,
+  createBoard,
   createDraft,
   fillJobTitle,
   expect,
   invite,
   publishJob,
+  queryDatabase,
   signUpWithCompany,
   test,
   uniqueEmail,
   violations,
+  website,
 } from './fixtures.ts'
 
 const MEGABYTE = 1024 * 1024
@@ -154,6 +158,111 @@ test('server functions refuse requests from other sites', async ({ page }) => {
     })
   expect((await send('cross-site')).status()).toBe(403)
   expect((await send('same-origin')).status()).toBe(200)
+})
+
+test('a download starts only from HirePug', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  const company = 'Own Downloads'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await addTeammate(page, browser, 'Mia Mate')
+  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  // A review that the owner may not read yet.
+  await queryDatabase(
+    'open',
+    `insert into review (organization_id, application_id, stage_id, stage_name,
+       author_id, verdict, takeaways, status, submitted_at)
+     select organization.id, application.id, stage.id, stage.name, "user".id,
+       4, 'Knows knives', 'submitted', now()
+     from organization
+     join application on application.organization_id = organization.id
+     join stage on stage.id = application.stage_id
+     join member on member.organization_id = organization.id
+     join "user" on "user".id = member.user_id
+     where organization.name = $1 and "user".name = 'Mia Mate'`,
+    [company],
+  )
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  const hidden = page.getByText('1 review is hidden until you submit yours.')
+  const line = page.getByText(
+    "Olga Owner downloaded the candidate's data, with the reviews for Screening",
+  )
+  await expect(hidden).toBeVisible()
+  const application = page.url()
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const data = page.getByRole('link', { name: 'Download data' })
+  await expect(data).toBeVisible()
+  const candidate = page.url()
+  const id = candidate.split('/').at(-1)!
+
+  /** What a download records, of any kind. */
+  const recorded = () =>
+    queryDatabase<{ type: string }>(
+      'open',
+      `select type from audit_log
+       join organization on organization.id = organization_id
+       where name = $1 and type like '%exported'`,
+      [company],
+    )
+  const files: string[] = []
+  page.on('download', (file) => files.push(file.suggestedFilename()))
+  const refusal =
+    'Nothing was downloaded. Start this download from its page in HirePug.'
+  const paths = [`candidates/${id}`, 'candidates', 'applications'].map(
+    (path) => `/api/export/${path}`,
+  )
+  using elsewhere = await website(
+    paths.map((path) => `<a href="${baseURL}${path}">${path}</a>`).join(' '),
+  )
+  for (const path of paths) {
+    await page.goto(elsewhere.url)
+    const answered = page.waitForResponse(`${baseURL}${path}`)
+    await page.getByRole('link', { name: path, exact: true }).click()
+    const answer = await answered
+    expect(answer.status(), path).toBe(403)
+    // The browser is signed in there, so that is not why.
+    expect(await answer.request().headerValue('cookie')).toContain('session')
+    await expect(page.getByText(refusal, { exact: true })).toBeVisible()
+
+    for (const site of ['cross-site', 'same-site', 'none']) {
+      const refused = await page.request.get(path, {
+        headers: { 'sec-fetch-site': site, referer: candidate },
+      })
+      expect(refused.status(), `${path} ${site}`).toBe(403)
+      expect(await refused.text()).toBe(refusal)
+    }
+    for (const referer of [undefined, 'x', elsewhere.url]) {
+      const refused = await page.request.get(path, {
+        headers: referer ? { referer } : {},
+      })
+      expect(refused.status(), `${path} ${referer}`).toBe(403)
+      expect(await refused.text()).toBe(refusal)
+    }
+  }
+  expect(files).toEqual([])
+  expect(await recorded()).toEqual([])
+  await page.goto(application)
+  await expect(hidden).toBeVisible()
+  await expect(line).toHaveCount(0)
+
+  const unknown = await page.request.get(
+    `/api/export/candidates/${crypto.randomUUID()}`,
+    { headers: { 'sec-fetch-site': 'same-origin' } },
+  )
+  expect(unknown.status()).toBe(404)
+
+  // From its own page it is saved, and recorded.
+  await page.goto(candidate)
+  const started = page.waitForEvent('download')
+  await data.click()
+  expect(await (await started).failure()).toBeNull()
+  expect(await recorded()).toEqual([{ type: 'candidate_exported' }])
+  await page.goto(application)
+  await expect(line).toBeVisible()
+  await expect(hidden).toHaveCount(0)
 })
 
 /** Posts this many bytes, with a stated size or as a stream without one. */

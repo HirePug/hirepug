@@ -374,7 +374,9 @@ test('another page, a search and an export are refused, but not "Sign out"', asy
     `/api/export/applications?person=${ada!.id}`,
     '/api/export/candidates?person=x',
   ]) {
-    const answer = await page.request.get(path)
+    const answer = await page.request.get(path, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
     expect(answer.status(), path).toBe(409)
     expect(await answer.text()).toBe(loadRefused)
   }
