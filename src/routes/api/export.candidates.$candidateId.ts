@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { sayStarted } from '#/lib/page-organization.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
@@ -19,13 +20,13 @@ export const Route = createFileRoute('/api/export/candidates/$candidateId')({
         if (!file) return new Response('Not found', { status: 404 })
         await addAuditEntry(getDb(), orgId, userId, 'candidate_exported')
         const today = new Date().toISOString().slice(0, 10)
-        return new Response(file, {
-          headers: {
-            'Content-Type': 'application/zip',
-            'Content-Disposition': `attachment; filename="candidate-${today}.zip"`,
-            'Cache-Control': 'private, no-store',
-          },
+        const headers = new Headers({
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="candidate-${today}.zip"`,
+          'Cache-Control': 'private, no-store',
         })
+        sayStarted(headers, request)
+        return new Response(file, { headers })
       },
     },
   },

@@ -14,9 +14,40 @@ const barSelector = 'main :is([data-save-bar], [data-table-note]:not(:empty))'
 const dialogSelector =
   '[data-slot=dialog-content], [data-slot=alert-dialog-content]'
 
-/** Keeps the bar of a page where it is while there is room for a message below
- * the page: what is before the bar then scrolls on, to above the message. */
-function holdBar(bar: HTMLElement, room: number) {
+/** How much room there is now below the page, so that its end can scroll to above
+ * a message. */
+let room = 0
+
+function setRoom(to: number) {
+  room = to
+  const root = document.documentElement
+  root.toggleAttribute('data-room-below', room > 0)
+  root.style.setProperty('--room-below', `${room}px`)
+  const holder = document.querySelector(
+    '[data-message-room]:not(:has([data-message-room]))',
+  )
+  // The gap is of the box that lays it out.
+  const box = holder?.closest(':not(.contents)')
+  const boxGap = (box && parseFloat(getComputedStyle(box).rowGap)) || 0
+  root.style.setProperty('--room-gap', `${boxGap}px`)
+  if (room > 0)
+    for (const bar of document.querySelectorAll<HTMLElement>(barSelector))
+      holdBar(bar)
+}
+
+/** Takes away the room that is no longer needed, as far as nothing on the screen
+ * moves for it. The rest goes once the person scrolls up. */
+function trimRoom(needed: number) {
+  // Never at the top, where the page has nowhere to go.
+  if (window.scrollY <= 0) return setRoom(needed)
+  const { scrollHeight } = document.documentElement
+  const below = scrollHeight - window.innerHeight - window.scrollY
+  setRoom(Math.max(needed, room - Math.max(0, Math.floor(below))))
+}
+
+/** Keeps the bar of a page where it is while there is room below the page: what is
+ * before the bar then scrolls on, to above the message. */
+function holdBar(bar: HTMLElement) {
   const holder = bar.closest<HTMLElement>('[data-message-room]')
   // Not a note in the middle of a page.
   if (!holder || bar.parentElement !== holder) return
@@ -24,11 +55,8 @@ function holdBar(bar: HTMLElement, room: number) {
   bar.style.position = 'static'
   const { top } = bar.getBoundingClientRect()
   bar.style.position = ''
-  // The gap is of the box that lays it out.
-  const box = holder.closest(':not(.contents)') ?? holder
-  const added = room + (parseFloat(getComputedStyle(box).rowGap) || 0)
   const { scrollHeight } = document.documentElement
-  const end = Math.max(0, scrollHeight - added - window.innerHeight)
+  const end = Math.max(0, scrollHeight - room - window.innerHeight)
   bar.style.setProperty('--bar-top', `${top + window.scrollY - end}px`)
 }
 
@@ -40,7 +68,13 @@ function fitDialog(dialog: HTMLElement, start: number) {
     .filter(({ scrollTop }) => scrollTop > 0)
     .map((box) => ({ box, scrollTop: box.scrollTop }))
   // As it is without a message.
-  for (const name of ['top', 'translate', 'max-height', 'overflow-y'])
+  for (const name of [
+    'top',
+    'translate',
+    'max-height',
+    'overflow-y',
+    'scroll-padding',
+  ])
     style.removeProperty(name)
   const box = dialog.getBoundingClientRect()
   // Not the height of the box, which is smaller while the dialog zooms in.
@@ -51,13 +85,52 @@ function fitDialog(dialog: HTMLElement, start: number) {
     style.translate = '-50% 0'
     style.maxHeight = `${start - gap - top}px`
     style.overflowY = 'auto'
+    style.scrollPadding = getComputedStyle(dialog).padding
   }
   for (const { box: part, scrollTop } of scrolled) part.scrollTop = scrollTop
 }
 
+/** Scrolls what was pressed to above the messages, which start at `start`: they can
+ * ask to press it again. */
+function uncover(pressed: HTMLElement, front: HTMLElement, start: number) {
+  const box = pressed.getBoundingClientRect()
+  const message = front.getBoundingClientRect()
+  if (
+    // It is gone, or the person has scrolled on.
+    box.height === 0 ||
+    box.bottom <= 0 ||
+    box.top >= window.innerHeight ||
+    // The messages are above these.
+    pressed.closest(barSelector) ||
+    box.right <= message.left ||
+    box.left >= message.right
+  )
+    return
+  const dialogs = [...document.querySelectorAll(dialogSelector)].filter(
+    // Not one that fades out.
+    (dialog) => dialog.getAttribute('data-state') === 'open',
+  )
+  // Nor for what was in a dialog that fades out: no scroll moves it.
+  if (dialogs.length > 0 || pressed.closest(dialogSelector)) {
+    // The dialog already ends above the messages.
+    if (dialogs.some((dialog) => dialog.contains(pressed)))
+      pressed.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  if (box.bottom <= start) return
+  // With room for one more message behind the front one, so that the page stays
+  // where it is when the next press brings one.
+  const distance = Math.min(box.bottom + peek + 2 - start, box.top)
+  const needed = room
+  // More than enough, also for a page that is lower than the window.
+  setRoom(room + window.innerHeight)
+  window.scrollBy({ top: distance, behavior: 'instant' })
+  trimRoom(needed)
+}
+
 /** Puts the messages above what sticks to the bottom of the window, and makes
  * room for them. The rest is in `src/styles.css`. */
-function place(messages: HTMLElement) {
+function place(messages: HTMLElement, pressed: HTMLElement | null) {
   const root = document.documentElement
   const front = messages.querySelector<HTMLElement>('[data-front=true]')
   const shown = messages.querySelectorAll('[data-removed=false]')
@@ -70,14 +143,12 @@ function place(messages: HTMLElement) {
     : 0
 
   root.toggleAttribute('data-message-stays', Boolean(stays))
-  const room = height + 2 * gap
-  root.style.setProperty('--message-room', `${room}px`)
+  trimRoom(stays ? height + 2 * gap : 0)
   let bottom = edge
   // Above a bar that sticks. At the top of a page it can hang partly below the
   // window, and the scroll to what gets the focus lifts it, with the message.
   let stuck = edge
   for (const bar of bars) {
-    if (stays) holdBar(bar, room)
     const box = bar.getBoundingClientRect()
     const reaches = box.bottom > window.innerHeight - edge - height - gap
     if (reaches && box.top < window.innerHeight)
@@ -94,6 +165,7 @@ function place(messages: HTMLElement) {
     shown.length > 0 ? window.innerHeight - bottom - height : Infinity
   for (const dialog of document.querySelectorAll<HTMLElement>(dialogSelector))
     fitDialog(dialog, start)
+  if (front && pressed) uncover(pressed, front, start)
 }
 
 /** The messages that float over the page. At the bottom, because the page
@@ -105,12 +177,69 @@ export function Messages() {
     const messages = section.current
     if (!messages) return
     const root = document.documentElement
+    const listener = new AbortController()
+    const { signal } = listener
+    const capture = { capture: true, signal }
+
+    /** The last button or link that was pressed. For a menu, what opened it. */
+    let pressed: HTMLElement | null = null
+    /** During a press the page stays where it is, or there is no click. */
+    let isDown = false
+    const remember = ({ target }: Event) => {
+      if (
+        target instanceof Element &&
+        !target.closest(
+          '[data-sonner-toaster], [data-radix-popper-content-wrapper]',
+        )
+      )
+        pressed = target.closest<HTMLElement>('a, button') ?? pressed
+    }
+
+    /** The close button that Tab reached from a dialog, and what has the focus
+     * before and after it there. */
+    let stop:
+      | {
+          button: HTMLElement
+          dialog: HTMLElement
+          from: HTMLElement
+          to: HTMLElement
+          back: boolean
+        }
+      | undefined
+    /** A dialog takes the focus back from everything outside, so it must not
+     * notice this one. */
+    let isQuiet = false
+    const focusInDialog = (control: HTMLElement) => {
+      control.focus()
+      // It can be gone or disabled by now.
+      if (document.activeElement !== control) stop?.dialog.focus()
+    }
+
     let used = false
+    /** The messages that were there before, and how high they were. */
+    let known = new Set<Element>()
+    let height = 0
+    let isNew = false
     const update = () => {
-      // Once more after the last message has gone.
-      const using = messages.childElementCount > 0
-      if (using || used) place(messages)
+      // Once more after the last message has gone, and while its room is left.
+      const using = messages.childElementCount > 0 || room > 0
+      if (using || used) {
+        const shown = [...messages.querySelectorAll('[data-removed=false]')]
+        const front = messages.querySelector<HTMLElement>('[data-front=true]')
+        const isHigher = (front?.offsetHeight ?? 0) > height
+        if (shown.some((one) => !known.has(one) || isHigher)) isNew = true
+        known = new Set(shown)
+        height = front?.offsetHeight ?? 0
+        place(messages, isNew && !isDown ? pressed : null)
+        if (!isDown) isNew = false
+      }
       used = using
+      // Closed, or gone by itself.
+      if (
+        stop?.button.closest('[data-removed=true]') &&
+        document.activeElement === stop.button
+      )
+        focusInDialog(stop.from)
     }
     const sizes = new ResizeObserver(update)
     sizes.observe(document.body)
@@ -121,26 +250,111 @@ export function Messages() {
       characterData: true,
       attributeFilter: ['data-front', 'data-removed', 'data-table-note'],
     })
-    const listener = new AbortController()
-    const { signal } = listener
     window.addEventListener('scroll', update, { passive: true, signal })
     window.addEventListener('resize', update, { signal })
-    // Only Tab scrolls the page away from a message. Not a menu that closes and
-    // gives the focus back.
     window.addEventListener(
       'keydown',
-      ({ key }) => root.toggleAttribute('data-tabbing', key === 'Tab'),
-      { capture: true, signal },
+      (event) => {
+        // Only Tab scrolls the page away from a message. Not a menu that closes
+        // and gives the focus back.
+        root.toggleAttribute('data-tabbing', event.key === 'Tab')
+        if (event.key !== 'Tab') remember(event)
+      },
+      capture,
     )
     window.addEventListener(
       'pointerdown',
-      () => root.removeAttribute('data-tabbing'),
-      { capture: true, signal },
+      (event) => {
+        root.removeAttribute('data-tabbing')
+        remember(event)
+        isDown = true
+      },
+      capture,
     )
+    for (const type of ['pointerup', 'pointercancel'])
+      window.addEventListener(
+        type,
+        () => {
+          isDown = false
+          // After the click.
+          if (isNew) setTimeout(update)
+        },
+        capture,
+      )
+
+    // After what the dialog does with it: Tab goes from its last control to its
+    // first one. The close button of a message comes between them.
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        const { key, target, shiftKey, defaultPrevented } = event
+        if (key !== 'Tab' || !(target instanceof HTMLElement)) return
+        if (target === stop?.button && stop.dialog.isConnected) {
+          event.preventDefault()
+          focusInDialog(shiftKey === stop.back ? stop.to : stop.from)
+          return
+        }
+        const button = messages.querySelector<HTMLElement>(
+          '[data-removed=false] [data-close-button]',
+        )
+        const dialog = target.closest<HTMLElement>(dialogSelector)
+        const to = document.activeElement
+        if (!defaultPrevented || !button || !dialog) return
+        if (!(to instanceof HTMLElement)) return
+        stop = { button, dialog, from: target, to, back: shiftKey }
+        isQuiet = true
+        button.focus()
+        isQuiet = false
+      },
+      { signal },
+    )
+    for (const type of ['focusin', 'focusout'])
+      window.addEventListener(
+        type,
+        (event) => {
+          if (isQuiet) event.stopPropagation()
+        },
+        capture,
+      )
+
+    // A message that comes under a mouse that lies still is not pointed at: it
+    // would keep the older ones, and spread them out over the page. Once the
+    // mouse moves, it is.
+    window.addEventListener(
+      'mouseout',
+      (event) => {
+        const { target, relatedTarget: to } = event
+        if (!(target instanceof Node) || !(to instanceof Node)) return
+        if (messages.contains(to) && !messages.contains(target))
+          event.stopPropagation()
+      },
+      capture,
+    )
+
+    // A message that moves lets a press through, see `src/styles.css`.
+    for (const type of ['transitionrun', 'transitionend', 'transitioncancel'])
+      messages.addEventListener(
+        type,
+        ({ target }) => {
+          if (target instanceof Element && target.matches('[data-front]'))
+            target.toggleAttribute(
+              'data-moving',
+              target
+                .getAnimations()
+                .some(
+                  (one) =>
+                    one instanceof CSSTransition &&
+                    one.transitionProperty === 'transform',
+                ),
+            )
+        },
+        { signal },
+      )
     return () => {
       sizes.disconnect()
       changes.disconnect()
       listener.abort()
+      setRoom(0)
       root.removeAttribute('data-message-stays')
       root.removeAttribute('data-tabbing')
     }

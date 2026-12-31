@@ -2,7 +2,7 @@ import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { goTo } from '#/components/auth-page.tsx'
-import { ExportLink } from '#/components/export-link.tsx'
+import { ExportLink, useIsDownloadWaiting } from '#/components/export-link.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import { UploadIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
@@ -301,6 +301,8 @@ function DeleteSection({
   const [typed, setTyped] = useState('')
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
+  // Deleting loads another page, and that would stop the file.
+  const waiting = useIsDownloadWaiting()
   const match = typed.trim().toLowerCase() === name.toLowerCase()
 
   async function remove() {
@@ -360,8 +362,11 @@ function DeleteSection({
               }}
             />
           </label>
-          <p role="status" className="empty:sr-only">
-            {pending && 'Deleting the organization… This can take a moment.'}
+          {/* Always with its room: the buttons below stay where they are. */}
+          <p role="status" className="min-h-6">
+            {pending
+              ? 'Deleting the organization… This can take a moment.'
+              : waiting && 'Waiting for your file…'}
           </p>
           {failure && (
             <p role="alert" className={noteClass(true)}>
@@ -383,7 +388,7 @@ function DeleteSection({
             <Button
               variant="destructive"
               className="px-[22px]"
-              disabled={!match || pending}
+              disabled={!match || pending || waiting}
               onClick={remove}
             >
               Delete for good

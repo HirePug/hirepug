@@ -200,6 +200,22 @@ const scrollFromBottom = (page: Page, distance: number) =>
 const topOfScale = (page: Page) =>
   planCard(page, 'Scale').evaluate((card) => card.getBoundingClientRect().top)
 
+/** The cards have not moved, or only as far up as the button that was pressed
+ * needs to be above the message that came. Returns the new place. */
+async function expectInPlace(page: Page, before: number) {
+  await expect(async () => {
+    const button = await page
+      .getByRole('button', { name: 'Choose Scale' })
+      .boundingBox()
+    const message = await toasts(page).first().boundingBox()
+    const lifted = before - (await topOfScale(page))
+    const covered = button!.y + button!.height + lifted > message!.y
+    const room = message!.y - button!.y - button!.height
+    expect(Math.abs(covered ? room - 16 : lifted)).toBeLessThanOrEqual(1)
+  }).toPass({ timeout: 3000 })
+  return topOfScale(page)
+}
+
 /** Opens the page once React is ready, without a press on "How to pay". */
 const openBilling = (page: Page) =>
   page.goto('/settings/billing', { waitUntil: 'networkidle' })
@@ -2024,7 +2040,7 @@ test.describe('with billing on', () => {
       )
       await expect(page.getByText('14 days left in your trial.')).toHaveCount(0)
       await expect(chooseAgain(page)).toHaveCount(0)
-      expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
+      await expectInPlace(page, before)
     })
   }
 
@@ -2057,10 +2073,10 @@ test.describe('with billing on', () => {
       await expect(page.getByText('Growth, paid monthly')).toBeAttached()
       const trial = page.getByText('14 days left in your trial.')
       await expect(trial).toBeAttached()
-      expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
+      const after = await expectInPlace(page, before)
       held.resolve()
       await expect(trial).toHaveCount(0)
-      expect(Math.abs((await topOfScale(page)) - before)).toBeLessThanOrEqual(1)
+      expect(Math.abs((await topOfScale(page)) - after)).toBeLessThanOrEqual(1)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
   }
