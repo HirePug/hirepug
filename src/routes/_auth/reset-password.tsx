@@ -3,13 +3,19 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { SubmitWithError } from '#/components/auth-page.tsx'
 import { Field, unwrap, useForm } from '#/components/form.tsx'
-import { AuthPage } from '#/components/problem-page.tsx'
+import { AuthFailed, AuthPage } from '#/components/problem-page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
-import { resetPasswordSchema } from '#/lib/schemas.ts'
+import { getAuthConfig } from '#/lib/functions/session.ts'
+import { localPathSchema, resetPasswordSchema } from '#/lib/schemas.ts'
 
 export const Route = createFileRoute('/_auth/reset-password')({
-  validateSearch: z.object({ token: z.string().optional().catch(undefined) }),
+  validateSearch: z.object({
+    token: z.string().optional().catch(undefined),
+    // Where people were going when they were asked to sign in.
+    redirect: localPathSchema.optional().catch(undefined),
+  }),
+  loader: () => getAuthConfig(),
   head: () => ({
     meta: [
       { title: 'Choose a new password · HirePug' },
@@ -18,18 +24,34 @@ export const Route = createFileRoute('/_auth/reset-password')({
       { name: 'referrer', content: 'same-origin' },
     ],
   }),
+  codeSplitGroupings: [['component']],
   component: ResetPassword,
+  errorComponent: AuthFailed,
 })
 
 function ResetPassword() {
-  const { token } = Route.useSearch()
-  const [done, setDone] = useState(false)
+  const { microsoft } = Route.useLoaderData()
+  const { token, redirect } = Route.useSearch()
+  const [done, setDone] = useState<'all' | 'password'>()
   const { form, errors, formError, pending } = useForm(
     resetPasswordSchema,
     async ({ password }) => {
-      await unwrap(authClient.resetPassword({ newPassword: password, token }))
-      setDone(true)
+      const answer = await authClient.resetPassword({
+        newPassword: password,
+        token,
+      })
+      if (answer.error?.code === 'PASSWORD_CHANGED') return setDone('password')
+      await unwrap(Promise.resolve(answer))
+      setDone('all')
     },
+  )
+
+  const newLink = (
+    <Button asChild>
+      <Link to="/forgot-password" search={{ redirect }}>
+        Get a new link
+      </Link>
+    </Button>
   )
 
   if (!token) {
@@ -38,9 +60,18 @@ function ResetPassword() {
         title="This link does not work"
         description="It may have expired or been used already."
       >
-        <Button asChild>
-          <Link to="/forgot-password">Get a new link</Link>
-        </Button>
+        {newLink}
+      </AuthPage>
+    )
+  }
+
+  if (done === 'password') {
+    return (
+      <AuthPage
+        title="Your password is changed"
+        description="But something went wrong after that. Someone could still be signed in, or sign in with Microsoft. Reset your password once more to be sure."
+      >
+        {newLink}
       </AuthPage>
     )
   }
@@ -49,10 +80,16 @@ function ResetPassword() {
     return (
       <AuthPage
         title="Your password is changed"
-        description="You have been signed out everywhere."
+        description={
+          microsoft
+            ? 'You have been signed out everywhere. If Microsoft was connected to your account, it no longer is. Sign in with your new password.'
+            : 'You have been signed out everywhere.'
+        }
       >
         <Button asChild>
-          <Link to="/sign-in">Sign in</Link>
+          <Link to="/sign-in" search={{ redirect }}>
+            Sign in
+          </Link>
         </Button>
       </AuthPage>
     )

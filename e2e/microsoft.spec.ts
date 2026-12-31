@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import {
   expect,
+  fillSignUp,
   invite,
   newVisitor,
   password,
@@ -158,6 +159,56 @@ test.describe('errors', () => {
     await expect(message(page)).toHaveText(couldNotOpen)
   })
 
+  test('sending the form clears what the page said before', async ({
+    page,
+  }) => {
+    await page.route(socialPath, (route) => route.abort())
+    for (const [path, name] of [
+      ['/sign-in', 'Sign in'],
+      ['/sign-up', 'Create account'],
+    ] as const) {
+      const invalid = async () => {
+        await page.getByLabel(/email/i).fill('nonsense')
+        await button(page, name).click()
+        await expect(page.getByText('Enter a valid email')).toBeVisible()
+        await expect(message(page)).toHaveCount(0)
+      }
+      await page.goto(path)
+      await button(page, 'Continue with Microsoft').click()
+      await expect(message(page)).toHaveText(couldNotOpen)
+      await invalid()
+      await page.goto(`${path}?error=email_not_verified`)
+      await expect(message(page)).toContainText('We sent a link')
+      await invalid()
+    }
+
+    await page.goto('/sign-in?error=email_not_verified')
+    await page.getByLabel('Email').fill(uniqueEmail('nobody'))
+    await page.getByLabel('Password').fill(password)
+    for (const again of [false, true]) {
+      if (again) {
+        await button(page, 'Continue with Microsoft').click()
+        await expect(message(page)).toHaveText(couldNotOpen)
+      }
+      await button(page, 'Sign in').click()
+      await expect(message(page)).toHaveText('Invalid email or password')
+    }
+  })
+
+  test('an email that could not be sent is an error', async ({ page }) => {
+    const color = () =>
+      message(page).evaluate((line) => getComputedStyle(line).color)
+    for (const path of ['/sign-in', '/sign-up']) {
+      await page.goto(`${path}?error=access_denied`)
+      const red = await color()
+      await page.goto(`${path}?error=email_not_sent`)
+      await expect(message(page)).toHaveText(
+        'We could not send an email to your address. Please try again.',
+      )
+      expect(await color()).toBe(red)
+    }
+  })
+
   test('both pages fit on a phone, also with the longest errors', async ({
     page,
   }) => {
@@ -167,6 +218,7 @@ test.describe('errors', () => {
         'account_not_linked',
         'INVITE_ONLY',
         'email_not_verified',
+        'email_not_sent',
         'email_not_found',
       ]) {
         await page.goto(`${path}?error=${error}`)
@@ -181,6 +233,122 @@ test.describe('errors', () => {
 
 test.describe('with the terms', () => {
   test.use({ baseURL: cloud })
+
+  test('what people came back with is in view on Sign in', async ({ page }) => {
+    for (const error of ['email_not_verified', 'signup_disabled']) {
+      await page.setViewportSize({ width: 375, height: 560 })
+      await page.goto(`/sign-in?error=${error}`)
+      await expect(message(page)).toBeInViewport({ ratio: 0.95 })
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+      expect((await message(page).boundingBox())!.y).toBeGreaterThan(
+        (await button(page, 'Sign in').boundingBox())!.y,
+      )
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(375)
+
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await page.goto(`/sign-in?error=${error}`)
+      await expect(button(page, 'Sign in')).toBeEnabled()
+      await expect(message(page)).toBeInViewport({ ratio: 1 })
+      expect(await page.evaluate(() => [scrollX, scrollY])).toEqual([0, 0])
+    }
+  })
+
+  test('an account that exists has links that keep the invitation', async ({
+    page,
+    browser,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    const email = uniqueEmail('linked')
+    const visitor = await newVisitor(browser, cloud)
+    await visitor.goto('/sign-up')
+    await fillSignUp(visitor, 'Linked', email)
+    await expect(visitor).toHaveURL('/create-organization')
+    await visitor.context().clearCookies()
+    await signUpWithCompany(page, 'Owner', 'Linked Invite')
+    const { pathname } = new URL(await invite(page, email))
+    const redirect = `?redirect=${encodeURIComponent(pathname)}`
+    const text =
+      'An account with this email already exists. Sign in with your password, or reset it.'
+
+    await visitor.setViewportSize({ width: 375, height: 812 })
+    const link = (name: string) => message(visitor).getByRole('link', { name })
+    for (const [invited, search] of [
+      ['', ''],
+      [`invite=${pathname.split('/').pop()}&`, redirect],
+    ]) {
+      await visitor.goto(`/sign-up?${invited}error=account_not_linked`)
+      await expect(message(visitor)).toHaveText(text)
+      await expect(link('Sign in')).toHaveAttribute('href', `/sign-in${search}`)
+      await expect(link('reset it')).toHaveAttribute(
+        'href',
+        `/forgot-password${search}`,
+      )
+      expect(
+        await visitor.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(375)
+    }
+    await link('Sign in').click()
+    await expect(
+      visitor.getByRole('heading', { name: 'Sign in' }),
+    ).toBeVisible()
+    await visitor.getByLabel('Email').fill(email)
+    await visitor.getByLabel('Password').fill(password)
+    await button(visitor, 'Sign in').click()
+    await expect(visitor).toHaveURL(pathname)
+  })
+
+  test('a press without them moves nothing', async ({ page }) => {
+    let requests = 0
+    await page.route(socialPath, (route) => {
+      requests++
+      return route.abort()
+    })
+    const terms = page.getByRole('checkbox')
+    const text = 'Agree to the Terms of Service to create an account.'
+    for (const size of [
+      { width: 375, height: 812 },
+      { width: 1280, height: 900 },
+    ]) {
+      await page.setViewportSize(size)
+      for (const name of providers) {
+        await page.goto('/sign-up')
+        const tops = () =>
+          Promise.all(
+            providers.map(
+              async (each) =>
+                (await button(page, `Continue with ${each}`).boundingBox())!.y,
+            ),
+          )
+        await expect(button(page, `Continue with ${name}`)).toBeEnabled()
+        const before = await tops()
+        await button(page, `Continue with ${name}`).click()
+        await expect(message(page)).toHaveText(text)
+        expect(await tops()).toEqual(before)
+        expect((await message(page).boundingBox())!.y).toBeGreaterThan(
+          before[1]!,
+        )
+        await expect(terms).toBeFocused()
+        await expect(terms).toHaveAttribute('aria-invalid', 'true')
+        await expect(terms).toHaveAccessibleDescription(text)
+        await terms.check()
+        await expect(message(page)).toHaveCount(0)
+        await expect(terms).not.toHaveAttribute('aria-invalid')
+
+        // Sending the form says it below the checkbox, and only there.
+        await terms.uncheck()
+        await button(page, `Continue with ${name}`).click()
+        await button(page, 'Create account').click()
+        await expect(message(page)).toHaveText(text)
+        expect((await message(page).boundingBox())!.y).toBeLessThan(
+          (await tops())[0]!,
+        )
+        await expect(terms).toHaveAccessibleDescription(text)
+      }
+    }
+    expect(requests).toBe(0)
+  })
 
   test('they have to be agreed to first', async ({ page }) => {
     const sent: unknown[] = []

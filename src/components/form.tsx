@@ -350,9 +350,11 @@ export function FormError({
   children,
   className,
   ref,
-}: Pick<ComponentProps<'p'>, 'children' | 'className' | 'ref'>) {
+  id,
+}: Pick<ComponentProps<'p'>, 'children' | 'className' | 'ref' | 'id'>) {
   return (
     <p
+      id={id}
       ref={ref}
       role="alert"
       className={cn(

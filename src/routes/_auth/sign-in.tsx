@@ -8,6 +8,7 @@ import {
   authLink,
   providerErrors,
   useGoOn,
+  useInView,
   useOnBack,
 } from '#/components/auth-page.tsx'
 import {
@@ -55,14 +56,19 @@ function SignIn() {
   const config = Route.useLoaderData()
   const search = Route.useSearch()
   const next = search.redirect ?? '/dashboard'
-  // Goes away when someone tries Google or Microsoft again, or is signed in.
+  // What people came back with, and why Google or Microsoft did not open. Both
+  // go away with the next attempt, or when someone is signed in.
   const [error, setError] = useState(search.error)
+  const [providerError, setProviderError] = useState<string>()
   // On HirePug Cloud, they only sign in here to accounts that exist.
   const noAccount = error === 'signup_disabled'
+  const noAccountLine = useInView(noAccount)
   const invite = /^\/invite\/([^/]+)$/.exec(next)?.[1]
-  const { password, goOn, leaving, stopped } = useGoOn(next, () =>
-    setError(undefined),
-  )
+  const clearEarlier = () => {
+    setError(undefined)
+    setProviderError(undefined)
+  }
+  const { password, goOn, leaving, stopped } = useGoOn(next, clearEarlier)
   const { form, errors, formError, clearErrors, pending } = useForm(
     signInSchema,
     async (data) => {
@@ -70,10 +76,11 @@ function SignIn() {
       goOn()
     },
   )
-  useOnBack(() => {
-    setError(undefined)
+  const clearAll = () => {
+    clearEarlier()
     clearErrors()
-  })
+  }
+  useOnBack(clearAll)
 
   return (
     <>
@@ -86,12 +93,18 @@ function SignIn() {
               ? `/sign-in?redirect=${encodeURIComponent(search.redirect)}`
               : '/sign-in'
           }
-          onAttempt={() => {
-            setError(undefined)
-            clearErrors()
-          }}
+          onAttempt={clearAll}
+          error={providerError}
+          onError={setProviderError}
         />
-        <form {...form} className="grid gap-5">
+        <form
+          {...form}
+          // Not the link to sign up: a wrong password does not take it away.
+          onSubmitCapture={() =>
+            noAccount ? setProviderError(undefined) : clearEarlier()
+          }
+          className="grid gap-5"
+        >
           <Field
             label="Email"
             name="email"
@@ -111,9 +124,8 @@ function SignIn() {
           <div className="grid gap-2">
             <SubmitButton pending={pending || leaving}>Sign in</SubmitButton>
             {stopped}
-            {/* On its own, so a wrong password does not take the link away. */}
             {noAccount && (
-              <FormError>
+              <FormError ref={noAccountLine}>
                 There is no account for this email address yet.{' '}
                 <Link to="/sign-up" search={{ invite }} className={authLink}>
                   Create an account
@@ -131,6 +143,7 @@ function SignIn() {
         </form>
         <Link
           to="/forgot-password"
+          search={{ redirect: search.redirect }}
           className={`justify-self-start ${authLink}`}
         >
           Forgot your password?

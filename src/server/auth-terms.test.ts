@@ -196,6 +196,21 @@ describe('on HirePug Cloud', () => {
 })
 
 describe('self-hosted', () => {
+  it.each([undefined, '  '])(
+    'a Google account without a name is called by its address: %j',
+    async (name) => {
+      const id_token = idToken({ sub: '1', name, email, email_verified: true })
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ access_token: 'token', id_token }),
+      )
+      const { google } = await startServer({})
+      expect((await google()).location).toBe('/dashboard')
+      expect(await getDb().select({ name: user.name }).from(user)).toEqual([
+        { name: 'ada' },
+      ])
+    },
+  )
+
   it('signs up with a password, without a record', async () => {
     const { request } = await startServer({})
     expect((await request('/sign-up/email', signUpBody)).status).toBe(200)

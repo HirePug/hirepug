@@ -763,3 +763,38 @@ test('after Stop, Sign up goes on to the invitation', async ({
     await expect(page).toHaveURL('/dashboard')
   }
 })
+
+test('after signing out, a page from memory asks again who is signed in', async ({
+  page,
+}) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Back Remembered')
+  await signOut(page)
+  for (const [path, submit, other, title] of [
+    ['/sign-in', 'Sign in', 'Create an account', 'Create your account'],
+    ['/sign-up', 'Create account', 'Sign in', 'Sign in'],
+  ] as const) {
+    await page.goto(path)
+    if (path === '/sign-up') await page.getByLabel('Your name').fill('Other')
+    await page
+      .getByLabel(/email/i)
+      .fill(path === '/sign-up' ? uniqueEmail('other') : email)
+    await page.getByLabel('Password').fill(password)
+    await stopAfter(page, '**/dashboard', submit)
+    const link = page.getByRole('link', { name: other, exact: true })
+    // The answer that someone is signed in.
+    const answered = page.waitForResponse('**/_serverFn/**')
+    await link.hover()
+    await (await answered).finished()
+
+    await page.context().clearCookies()
+    await page.mouse.move(0, 0)
+    await restore(page)
+    let loads = 0
+    page.on('request', (request) => {
+      if (request.isNavigationRequest()) loads++
+    })
+    await link.click()
+    await expect(page.getByRole('heading', { name: title })).toBeVisible()
+    expect(loads).toBe(0)
+  }
+})
