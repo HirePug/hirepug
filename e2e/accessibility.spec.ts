@@ -344,6 +344,59 @@ test('the main pages have no accessibility problems axe can find', async ({
   expect(found).toEqual([])
 })
 
+test('page sections have no accessibility problems axe can find', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Owner', 'Accessible Sections')
+  await createDraft(page, 'Gardener', 'Join us')
+  const jobPage = new URL(page.url()).pathname
+  const preview = await page
+    .getByRole('link', { name: 'Preview job post' })
+    .getAttribute('href')
+  // For the careers page, and the job's own.
+  await queryDatabase(
+    'open',
+    `insert into page_section
+       (organization_id, job_id, type, position, enabled, content)
+     select organization.id, job_id, type, position, true, content::jsonb
+     from organization join job on organization_id = organization.id,
+       unnest(array[null, job.id]) as job_id, (values
+         ('team', 0, '[{"name":"Ann One","role":"Head","photo":null}]'),
+         ('perks', 1, '[{"title":"Dogs","text":"Bring yours."}]')
+       ) as t (type, position, content)
+     where name = $1`,
+    ['Accessible Sections'],
+  )
+  const found: string[] = []
+  const checkEditor = async (label: string) => {
+    for (const name of ['Edit Team', 'Edit Perks'])
+      await page.getByRole('button', { name }).click()
+    await page.getByLabel('Name', { exact: true }).fill('')
+    await page.getByRole('button', { name: 'Save team' }).click()
+    await expect(page.getByText('Enter a name.')).toBeVisible()
+    found.push(...(await problems(page, label)))
+  }
+  await page.goto('/settings/careers', { waitUntil: 'networkidle' })
+  await checkEditor('the sections of the careers page')
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.goto(jobPage.replace(/[a-z]+$/, 'sections'), {
+    waitUntil: 'networkidle',
+  })
+  await expect(page.getByText('Team and Perks.')).toBeVisible()
+  found.push(...(await problems(page, 'a job without its own sections')))
+  await page.getByRole('button', { name: 'Its own' }).click()
+  await checkEditor('the sections of a job')
+  for (const path of ['/jobs/accessible-sections', preview!]) {
+    await page.goto(path)
+    await expect(
+      page.getByRole('heading', { name: 'Meet the team' }),
+    ).toBeVisible()
+    found.push(...(await problems(page, path)))
+  }
+  expect(found).toEqual([])
+})
+
 test('a table that is too wide is scrolled with the keyboard', async ({
   page,
 }) => {

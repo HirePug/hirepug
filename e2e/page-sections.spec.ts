@@ -1,0 +1,529 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  addTeammate,
+  createDraft,
+  expect,
+  newVisitor,
+  publishJob,
+  queryDatabase,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==',
+  'base64',
+)
+const photo = { name: 'ann.png', mimeType: 'image/png', buffer: png }
+
+const button = (at: Page | Locator, name: string) =>
+  at.getByRole('button', { name, exact: true })
+const entry = (page: Page, name: string) =>
+  page.getByRole('group', { name, exact: true })
+const show = (page: Page, name: string) =>
+  page.getByRole('switch', { name: `Show ${name}` })
+const saved = (page: Page, text: string) =>
+  expect(
+    page.getByRole('status').getByText(text, { exact: true }),
+  ).toBeVisible()
+
+/** Opens a page once React is ready. */
+const open = (page: Page, path: string) =>
+  page.goto(path, { waitUntil: 'networkidle' })
+
+/** Switches a section on, fills it and saves it. */
+async function fillTeam(page: Page, ...people: [string, string][]) {
+  await show(page, 'Team').click()
+  await saved(page, 'Team is on.')
+  await button(page, 'Add person').click()
+  for (const [index, [name, role]] of people.entries()) {
+    const form = page.getByRole('form', { name: 'Team' })
+    if (index > 0) await button(form, 'Add person').click()
+    const person = entry(page, `Person ${index + 1}`)
+    await expect(person.getByLabel('Name')).toBeFocused()
+    await person.getByLabel('Name').fill(name)
+    await person.getByLabel('Role (optional)').fill(role)
+  }
+}
+async function fillPerks(page: Page, ...perks: [string, string][]) {
+  await show(page, 'Perks').click()
+  await saved(page, 'Perks is on.')
+  await button(page, 'Add perk').click()
+  for (const [index, [title, text]] of perks.entries()) {
+    const form = page.getByRole('form', { name: 'Perks' })
+    if (index > 0) await button(form, 'Add perk').click()
+    const perk = entry(page, `Perk ${index + 1}`)
+    await perk.getByLabel('Title').fill(title)
+    await perk.getByLabel('Text (optional)').fill(text)
+  }
+}
+async function save(page: Page, section: 'Team' | 'Perks') {
+  await button(page, `Save ${section.toLowerCase()}`).click()
+  await expect(
+    page.getByRole('status').getByText(new RegExp(`^${section} saved\\.`)),
+  ).toBeVisible()
+  await expect(page.getByRole('form', { name: section })).toHaveCount(0)
+}
+
+const headings = (page: Page) => page.getByRole('heading', { level: 2 })
+
+test('a careers page and its jobs show the team and the perks', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Section Bakery')
+  const job = new URL(await publishJob(page, 'Baker', 'Bread')).pathname
+  const visitor = await newVisitor(browser, baseURL)
+  await open(page, '/settings/careers')
+  await expect(page.getByText('No people yet.')).toBeVisible()
+  await expect(page.getByText('No perks yet.')).toBeVisible()
+
+  // On, but empty: nothing in public.
+  await fillTeam(
+    page,
+    ['Ann Oven', 'Head baker'],
+    ['Bo <b>Bun</b>', '<script>alert(1)</script>'],
+  )
+  await expect(
+    page.getByText('This section does not show until it has a person.'),
+  ).toBeVisible()
+  await visitor.goto('/jobs/section-bakery')
+  await expect(headings(visitor)).toHaveCount(0)
+
+  await entry(page, 'Person 1').getByLabel('Choose photo').setInputFiles(photo)
+  await expect(
+    entry(page, 'Person 1').getByLabel('Replace photo'),
+  ).toBeAttached()
+  await save(page, 'Team')
+  await expect(button(page, 'Edit Team')).toBeFocused()
+  await expect(page.getByText('2 people')).toBeVisible()
+  await fillPerks(page, ['Free bread', 'Every day.'], ['Bikes', ''])
+  await save(page, 'Perks')
+
+  for (const path of ['/jobs/section-bakery', job]) {
+    await visitor.goto(path)
+    const team = visitor.locator('section', { hasText: 'Meet the team' })
+    await expect(team.getByRole('listitem')).toHaveText([
+      'Ann OvenHead baker',
+      'B<Bo <b>Bun</b><script>alert(1)</script>',
+    ])
+    const image = team.locator('img')
+    await expect(image).toHaveCount(1)
+    for (const [name, value] of [
+      ['alt', ''],
+      ['width', '80'],
+      ['height', '80'],
+      ['loading', 'lazy'],
+    ] as const)
+      await expect(image).toHaveAttribute(name, value)
+    await image.scrollIntoViewIfNeeded()
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (element: HTMLImageElement) =>
+            element.complete && element.naturalWidth,
+        ),
+      )
+      .toBe(1)
+    const perks = visitor.locator('section', { hasText: 'Perks and benefits' })
+    await expect(perks.getByRole('listitem')).toHaveText([
+      'Free breadEvery day.',
+      'Bikes',
+    ])
+  }
+  // In their place, also without scripts.
+  await expect(headings(visitor)).toHaveText([
+    'Meet the team',
+    'Perks and benefits',
+    'Apply',
+  ])
+  const html = (await (await visitor.request.get(job)).text()).replace(
+    /<script[\s\S]*?<\/script>/g,
+    '',
+  )
+  for (const text of ['Ann Oven', 'Head baker', 'Free bread', 'Every day.'])
+    expect(html).toContain(text)
+  expect(html.indexOf('Bread')).toBeLessThan(html.indexOf('Meet the team'))
+  await visitor.goto('/jobs/section-bakery')
+  const list = (await visitor.getByText('1 open job').boundingBox())!
+  const team = (await headings(visitor).first().boundingBox())!
+  expect(team.y).toBeGreaterThan(list.y)
+
+  // The widget and the page after applying have none of it.
+  for (const path of [
+    '/embed/section-bakery',
+    job.replace('/jobs/', '/embed/'),
+  ]) {
+    const response = await visitor.request.get(path)
+    expect(response.status()).toBe(200)
+    expect(await response.text()).not.toContain('Ann Oven')
+  }
+  await visitor.goto(`${job}?applied=true`)
+  await expect(
+    visitor.getByRole('heading', { name: 'Thank you for applying' }),
+  ).toBeVisible()
+  await expect(headings(visitor)).toHaveCount(0)
+
+  // Off and on again keeps what is in it.
+  await show(page, 'Team').click()
+  await saved(page, 'Team is off.')
+  await visitor.goto(job)
+  await expect(headings(visitor)).toHaveText(['Perks and benefits', 'Apply'])
+  await show(page, 'Team').click()
+  await saved(page, 'Team is on.')
+  await visitor.reload()
+  await expect(visitor.getByText('Ann Oven')).toBeVisible()
+})
+
+test('the order changes by dragging and with the keyboard', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Section Order')
+  await queryDatabase(
+    'open',
+    `insert into page_section
+       (organization_id, type, position, enabled, content)
+     select id, type, position, true, content::jsonb
+     from organization, (values
+       ('team', 0, '[{"name":"Ann","role":"","photo":null}]'),
+       ('perks', 1, '[{"title":"Dogs","text":""}]')
+     ) as t (type, position, content)
+     where name = $1`,
+    ['Section Order'],
+  )
+  const visitor = await page.context().newPage()
+  const expectOrder = async (...order: string[]) => {
+    await expect(
+      page.locator('#page-sections').getByRole('heading', { level: 3 }),
+    ).toHaveText(order)
+    await visitor.goto('/jobs/section-order')
+    await expect(headings(visitor)).toHaveText(
+      order.map((name) =>
+        name === 'Team' ? 'Meet the team' : 'Perks and benefits',
+      ),
+    )
+  }
+  await open(page, '/settings/careers')
+  await expectOrder('Team', 'Perks')
+
+  await button(page, 'Move Perks up').focus()
+  await page.keyboard.press('Enter')
+  await saved(page, 'Perks moved to place 1 of 2.')
+  // The other one is off, now that it is the first.
+  await expect(button(page, 'Move Perks down')).toBeFocused()
+  await expectOrder('Perks', 'Team')
+  await button(page, 'Undo').click()
+  await expectOrder('Team', 'Perks')
+
+  const rows = page.getByRole('main').locator('li[data-item]')
+  const handle = rows.first().getByTitle('Drag to reorder')
+  await handle.scrollIntoViewIfNeeded()
+  const from = (await handle.boundingBox())!
+  const to = (await rows.last().boundingBox())!
+  await page.mouse.move(from.x + 20, from.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 20, to.y + to.height, { steps: 10 })
+  await page.mouse.up()
+  await saved(page, 'Team moved to place 2 of 2.')
+  await page.reload()
+  await expectOrder('Perks', 'Team')
+})
+
+test('a job shows the sections of the careers page, or its own', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Section Jobs')
+  const cook = new URL(await publishJob(page, 'Cook', 'Food')).pathname
+  const tab = new URL(page.url()).pathname.replace(/[a-z]+$/, 'sections')
+  const waiter = new URL(await publishJob(page, 'Waiter', 'Food')).pathname
+  const visitor = await newVisitor(browser, baseURL)
+  const own = button(page, 'Its own')
+  const same = button(page, 'Same as the careers page')
+
+  await open(page, tab)
+  await expect(same).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText(/No section is on/)).toBeVisible()
+  await page.getByRole('link', { name: /Change them in Settings/ }).click()
+  await fillPerks(page, ['Company perk', ''])
+  await save(page, 'Perks')
+  await show(page, 'Team').click()
+  await saved(page, 'Team is on.')
+  await page.goto(tab)
+  await expect(
+    page.getByText('Team (still empty, so not shown) and Perks.'),
+  ).toBeVisible()
+  await visitor.goto(cook)
+  await expect(visitor.getByText('Company perk')).toBeVisible()
+
+  await page.waitForLoadState('networkidle')
+  await own.click()
+  await expect(
+    page.getByText('This job now has its own sections'),
+  ).toBeVisible()
+  await expect(show(page, 'Team')).not.toBeChecked()
+  await expect(show(page, 'Perks')).not.toBeChecked()
+  await visitor.reload()
+  await expect(headings(visitor)).toHaveText(['Apply'])
+  await fillPerks(page, ['Kitchen perk', ''])
+
+  // It would drop what is typed.
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await same.click()
+  await expect(own).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('Title')).toHaveValue('Kitchen perk')
+  await save(page, 'Perks')
+  await visitor.reload()
+  await expect(visitor.getByText('Kitchen perk')).toBeVisible()
+  await expect(visitor.getByText('Company perk')).toHaveCount(0)
+  for (const path of [waiter, '/jobs/section-jobs']) {
+    await visitor.goto(path)
+    await expect(visitor.getByText('Company perk')).toBeVisible()
+    await expect(visitor.getByText('Kitchen perk')).toHaveCount(0)
+  }
+
+  await same.click()
+  await expect(page.getByText(/now has the same sections/)).toBeVisible()
+  await visitor.goto(cook)
+  await expect(visitor.getByText('Company perk')).toBeVisible()
+  await own.click()
+  await expect(page.getByText('1 perk', { exact: true })).toBeVisible()
+  await expect
+    .poll(async () => (await visitor.request.get(cook)).text())
+    .toContain('Kitchen perk')
+
+  // The copy has them too, also in the preview of a draft.
+  await button(page, 'More').click()
+  await page.getByRole('menuitem', { name: 'Duplicate job' }).click()
+  await expect(page.getByRole('heading', { name: 'Cook (copy)' })).toBeVisible()
+  await page.goto(
+    (await page
+      .getByRole('link', { name: 'Preview job post' })
+      .getAttribute('href'))!,
+  )
+  await expect(page.getByText('Kitchen perk')).toBeVisible()
+})
+
+test('a form says what is wrong, and keeps what is typed when a save fails', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Section Slips')
+  await open(page, '/settings/careers')
+  await button(page, 'Add person').click()
+  const person = entry(page, 'Person 1')
+  const name = person.getByLabel('Name')
+  await expect(name).toBeFocused()
+  await person.getByLabel('Role (optional)').fill('x'.repeat(81))
+  await button(page, 'Save team').click()
+  await expect(name).toBeFocused()
+  await expect(name).toHaveAccessibleDescription('Enter a name.')
+  await expect(
+    person.getByLabel('Role (optional)'),
+  ).toHaveAccessibleDescription('Use at most 80 characters.')
+  await person.getByLabel('Role (optional)').fill('Chef')
+
+  const choose = person.getByLabel('Choose photo')
+  const wrong = 'Use a PNG or JPEG image.'
+  const large = 'The image must be 5 MB or smaller.'
+  const files = {
+    gif: [Buffer.from('GIF89a, and more'), wrong],
+    svg: [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), wrong],
+    text: [Buffer.from('Just text'), wrong],
+    large: [Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024)]), large],
+  } as const
+  for (const [buffer, message] of Object.values(files)) {
+    await choose.setInputFiles({ ...photo, buffer })
+    await expect(choose).toHaveAccessibleDescription(message)
+  }
+
+  const uploading = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      request.headers()['content-type']!.startsWith('multipart'),
+  )
+  await choose.setInputFiles(photo)
+  const request = await uploading
+  await expect(person.getByLabel('Replace photo')).toBeAttached()
+  // The same, straight to the server.
+  for (const [buffer, message] of Object.values(files)) {
+    const answer = await page.request.post(request.url(), {
+      headers: Object.fromEntries(
+        Object.entries(request.headers()).filter(
+          ([key]) => !/^content-/.test(key),
+        ),
+      ),
+      multipart: { photo: { ...photo, buffer } },
+    })
+    expect(await answer.text()).toContain(message)
+  }
+
+  await name.fill('Ann')
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 500 })
+      : route.fallback(),
+  )
+  await button(page, 'Save team').click()
+  await expect(page.getByRole('alert').getByText(/went wrong/)).toBeVisible()
+  await expect(button(page, 'Save team')).toBeFocused()
+  await expect(name).toHaveValue('Ann')
+  await expect(person.locator('img')).toHaveCount(1)
+  await page.unrouteAll()
+
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.getByRole('link', { name: 'Audit log' }).click()
+  await expect(name).toHaveValue('Ann')
+
+  // Someone else was faster: the second save replaces theirs.
+  await queryDatabase(
+    'open',
+    `insert into page_section
+       (organization_id, type, position, enabled, content)
+     select id, 'team', 0, false, '[{"name":"Bo","role":"","photo":null}]'
+     from organization where name = $1`,
+    ['Section Slips'],
+  )
+  await button(page, 'Save team').click()
+  await expect(
+    page.getByRole('alert').getByText(/yours replaces/),
+  ).toBeVisible()
+  await expect(name).toHaveValue('Ann')
+  // Not a click, which would count as the rest of a double click.
+  await expect(button(page, 'Save team')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Team saved. Switch it on')).toBeVisible()
+  await button(page, 'Edit Team').click()
+  await expect(entry(page, 'Person 2')).toHaveCount(0)
+  await expect(name).toHaveValue('Ann')
+  // Nothing to ask about now.
+  await page.getByRole('link', { name: 'Audit log' }).click()
+  await expect(page).toHaveURL('/settings/audit')
+})
+
+test('entries move and go away, and a slow photo changes nothing that is typed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Section Moves')
+  await open(page, '/settings/careers')
+  await fillTeam(page, ['Ann', ''], ['Bo', ''])
+  const names = page.getByRole('main').getByLabel('Name', { exact: true })
+  const expectNames = async (...expected: string[]) => {
+    await expect(names).toHaveCount(expected.length)
+    for (const [index, name] of expected.entries())
+      await expect(names.nth(index)).toHaveValue(name)
+  }
+  await button(page, 'Move person 2 up').click()
+  await expectNames('Bo', 'Ann')
+  await expect(button(page, 'Move person 1 down')).toBeFocused()
+
+  const answer = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await answer.promise
+    await route.fallback()
+  })
+  await entry(page, 'Person 1').getByLabel('Choose photo').setInputFiles(photo)
+  await expect(page.getByText('Uploading the photo…')).toBeVisible()
+  await expect(button(page, 'Save team')).toBeDisabled()
+  await names.first().fill('Bo Bun')
+  await button(page, 'Move person 1 down').click()
+  answer.resolve()
+  await expect(entry(page, 'Person 2').locator('img')).toHaveCount(1)
+  await expectNames('Ann', 'Bo Bun')
+  await button(page, 'Remove person 1').click()
+  await expect(button(page, 'Remove person 1')).toBeFocused()
+  await expectNames('Bo Bun')
+  await save(page, 'Team')
+
+  await button(page, 'Edit Team').click()
+  await button(page, 'Remove photo').click()
+  await expect(page.getByLabel('Choose photo')).toBeFocused()
+  await save(page, 'Team')
+  await expect(page.getByText('1 person', { exact: true })).toBeVisible()
+})
+
+test('long names fit a phone, in public and in the form', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Section Widths')
+  const job = new URL(await publishJob(page, 'Cook', 'Food')).pathname
+  const long = 'Wolfeschlegelsteinhausenbergerdorffwelchevoralternwarengewis'
+  await open(page, '/settings/careers')
+  await fillTeam(page, [long, long])
+  await save(page, 'Team')
+  await fillPerks(page, [long, long.repeat(3)])
+  await save(page, 'Perks')
+  await page.setViewportSize({ width: 375, height: 667 })
+  const expectToFit = async (what: string) =>
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      what,
+    ).toBe(375)
+  await button(page, 'Edit Team').click()
+  await expect(page.getByLabel('Name', { exact: true })).toBeVisible()
+  await expectToFit('the form')
+  for (const path of ['/jobs/section-widths', job]) {
+    await page.goto(path)
+    await expect(page.getByText(long).first()).toBeVisible()
+    await expectToFit(path)
+  }
+})
+
+test('only who may edit the post gets the tab', async ({ page, browser }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Section Rights')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await createDraft(page, 'Cook', 'Food')
+  const tab = new URL(page.url()).pathname.replace(/[a-z]+$/, 'sections')
+  const setRole = (role: string) =>
+    queryDatabase(
+      'open',
+      `insert into job_member (organization_id, job_id, user_id, role)
+       select job.organization_id, job.id, "user".id, $2
+       from job join organization on organization.id = job.organization_id
+       join member on member.organization_id = organization.id
+       join "user" on "user".id = member.user_id
+       where organization.name = $1 and "user".name = 'Mia Mate'
+       on conflict (job_id, user_id) do update set role = excluded.role`,
+      ['Section Rights', role],
+    )
+  await setRole('can_hire')
+  await mia.goto(tab)
+  await expect(mia).toHaveURL(/applicants$/)
+  await expect(mia.getByRole('link', { name: 'Page sections' })).toHaveCount(0)
+  await setRole('can_create')
+  await open(mia, tab)
+  await expect(mia.getByText(/No section is on/)).toBeVisible()
+  // The settings are for owners and admins.
+  await expect(mia.getByRole('link', { name: /in Settings/ })).toHaveCount(0)
+  await button(mia, 'Its own').click()
+  await expect(show(mia, 'Team')).toBeVisible()
+})
+
+test.describe('with careers pages on their own hostname', () => {
+  test.use({ baseURL: 'http://localhost:3104' })
+
+  test('photos load there too', async ({ page }) => {
+    await signUpWithCompany(page, 'Owner', 'Section Hosts')
+    const job = await publishJob(page, 'Cook', 'Food')
+    await open(page, '/settings/careers')
+    await fillTeam(page, ['Ann', ''])
+    await page.getByLabel('Choose photo').setInputFiles(photo)
+    await expect(page.getByLabel('Replace photo')).toBeAttached()
+    await save(page, 'Team')
+    expect(new URL(job).host).toBe('jobs.localhost:3104')
+    for (const url of [new URL(job).origin + '/section-hosts', job]) {
+      await page.goto(url)
+      const image = page
+        .locator('section', { hasText: 'Meet the team' })
+        .locator('img')
+      await image.scrollIntoViewIfNeeded()
+      await expect
+        .poll(() =>
+          image.evaluate((element: HTMLImageElement) => element.naturalWidth),
+        )
+        .toBe(1)
+    }
+  })
+})

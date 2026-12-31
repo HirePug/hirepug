@@ -728,7 +728,8 @@ test('the longest names fit a phone, and Close stays', async ({
     await fits(viewer)
     await current(viewer).click()
     await expect(drawer(viewer)).toBeVisible()
-    expect((await drawer(viewer).boundingBox())!.width).toBe(375)
+    // Not its box on the screen, which is off by a hair while it slides in.
+    await expect(drawer(viewer)).toHaveCSS('width', '375px')
     await star(viewer, long, 4).check()
     await menu(viewer).selectOption('Skills interview')
     await expect(viewer.getByText('Not on this scorecard')).toBeVisible()

@@ -1,0 +1,767 @@
+import { useHydrated } from '@tanstack/react-router'
+import { XIcon } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { ReactNode, SubmitEvent } from 'react'
+import { sayNotSaved } from '#/components/actions.tsx'
+import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
+import { takeSecondClick } from '#/components/click-beside.ts'
+import {
+  Field,
+  FormError,
+  SubmitButton,
+  TextareaField,
+  errorMessage,
+  useIsOpen,
+} from '#/components/form.tsx'
+import { PlusIcon, UploadIcon } from '#/components/icons.tsx'
+import { Photo } from '#/components/page-sections.tsx'
+import {
+  DragHandle,
+  ListNote,
+  MoveButtons,
+  dataShown,
+  keepNoteRoom,
+  moved,
+  movedButton,
+  rowOf,
+  stillAtUndo,
+  useListChanges,
+  useListFocus,
+  useRowDrag,
+} from '#/components/sortable-row.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { Switch } from '#/components/ui/switch.tsx'
+import {
+  reorderSections,
+  saveSection,
+  switchSection,
+  uploadPhoto,
+} from '#/lib/functions/page-sections.ts'
+import { detectImage } from '#/lib/image-type.ts'
+import {
+  MAX_ENTRIES,
+  MAX_PHOTO_BYTES,
+  pageSections,
+  photoTooLarge,
+  sectionChanged,
+  sectionSchema,
+  wrongPhotoType,
+} from '#/lib/page-sections.ts'
+import type {
+  PageSection,
+  Perk,
+  Person,
+  Section,
+  SectionType,
+} from '#/lib/page-sections.ts'
+
+const editButton = (type: SectionType) => `${rowOf(type)} [data-edit]`
+
+/** The sections of the careers page, or of a job that has its own. */
+export function PageSectionsEditor({
+  jobId,
+  sections,
+  queryKey,
+}: {
+  /** Null for the careers page. */
+  jobId: string | null
+  sections: PageSection[]
+  /** What to load again after a change. */
+  queryKey: string[]
+}) {
+  const hydrated = useHydrated()
+  const changes = useListChanges(queryKey)
+  const { root, focusOn } = useListFocus(changes.busy)
+  const isOpenPage = useIsOpen()
+  /** The sections with an open form, and whether it starts with a new entry. */
+  const [open, setOpen] = useState<
+    Partial<Record<SectionType, 'edit' | 'add'>>
+  >({})
+  /** Whether a form is being saved, also after it was closed. */
+  const saving = useRef(false)
+  useUnsavedQuestion(saving)
+  // A switch shows at once, before the server has it.
+  const [turned, setTurned] = useState<Partial<Record<SectionType, boolean>>>(
+    {},
+  )
+  // One after the other, so that the last press is what stays.
+  const switching = useRef<Promise<unknown>>(Promise.resolve())
+  const movedSection = useRef<SectionType>(undefined)
+
+  const types = sections.map(({ type }) => type)
+  const toTypes = (ids: string[]) =>
+    ids.flatMap((id) => types.filter((type) => type === id))
+  const drag = useRowDrag(types, saveOrder)
+  const floating = changes.note && !drag.dragging
+
+  async function turn(type: SectionType, enabled: boolean) {
+    setTurned((all) => ({ ...all, [type]: enabled }))
+    const turning = switching.current.then(() =>
+      changes.run(
+        () => switchSection({ data: { jobId, type, enabled } }),
+        `${pageSections[type].label} is ${enabled ? 'on' : 'off'}.`,
+      ),
+    )
+    switching.current = turning
+    await turning
+    if (switching.current === turning) setTurned({})
+  }
+
+  function saveOrder(next: string[], id: string) {
+    const [type] = toTypes([id])
+    if (!type) return Promise.resolve(false)
+    movedSection.current = type
+    return changes.run(
+      () => reorderSections({ data: { jobId, types: toTypes(next) } }),
+      `${pageSections[type].label} moved to place ${next.indexOf(id) + 1} of ${next.length}.`,
+      () => reorderSections({ data: { jobId, types } }),
+    )
+  }
+  const move = (type: SectionType, by: 1 | -1) => async () => {
+    await saveOrder(moved(types, types.indexOf(type), by), type)
+    // Unless the person went on to something else.
+    if (document.activeElement?.matches('body, :disabled'))
+      void focusOn(...movedButton(type, by))
+  }
+
+  const close = (type: SectionType) => {
+    setOpen((now) => ({ ...now, [type]: undefined }))
+    void focusOn(editButton(type))
+  }
+
+  /** Saves what was typed in the form of a section, then closes it. */
+  async function save(section: Section, original: Section) {
+    const { type } = section
+    const { label } = pageSections[type]
+    const isOn = sections.find((other) => other.type === type)?.enabled
+    const list = root.current
+    let refused = ''
+    saving.current = true
+    const done = await changes.run(
+      () => saveSection({ data: { jobId, section, original } }),
+      // Only the switch puts it on the page.
+      isOn ? `${label} saved.` : `${label} saved. Switch it on to show it.`,
+      undefined,
+      (message) => (refused = message),
+    )
+    await dataShown()
+    saving.current = false
+    const isOpen = list?.querySelector(`${rowOf(type)} form`)
+    if (done) {
+      if (isOpen) close(type)
+      return
+    }
+    if (!isOpenPage(list))
+      sayNotSaved(`The section ${label} was not saved.`, refused)
+    // Closed meanwhile.
+    else if (!isOpen) changes.say(refused)
+    throw new Error(refused)
+  }
+
+  const upload = (photo: File) => {
+    const form = new FormData()
+    form.set('photo', photo)
+    if (jobId) form.set('jobId', jobId)
+    return uploadPhoto({ data: form })
+  }
+
+  const formOf = (section: PageSection) => {
+    const { type } = section
+    const shared = {
+      startsWithNew: open[type] === 'add',
+      busy: changes.busy,
+      onSave: save,
+      onCancel: () => close(type),
+    }
+    return type === 'team' ? (
+      <SectionForm
+        {...shared}
+        type={type}
+        saved={section.content}
+        blank={blankPerson}
+        toSection={(content) => ({ type, content })}
+        fields={(props) => <PersonFields {...props} upload={upload} />}
+      />
+    ) : (
+      <SectionForm
+        {...shared}
+        type={type}
+        saved={section.content}
+        blank={blankPerk}
+        toSection={(content) => ({ type, content })}
+        fields={(props) => <PerkFields {...props} />}
+      />
+    )
+  }
+
+  return (
+    <div ref={root} className="flex flex-col">
+      <ol className="border-t-[1.5px] border-foreground">
+        {toTypes(drag.order).map((type, index) => {
+          const section = sections.find((other) => other.type === type)!
+          const { label, entry, entries } = pageSections[type]
+          const count = section.content.length
+          const enabled = turned[type] ?? section.enabled
+          const { className, ...rest } = drag.row(type)
+          return (
+            <li
+              key={type}
+              data-item={type}
+              className={`border-b border-border ${className}`}
+              {...rest}
+            >
+              <div className="flex min-h-[72px] flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+                <div data-move className="flex items-center">
+                  <DragHandle
+                    disabled={!hydrated || changes.busy}
+                    {...drag.handle(type)}
+                  />
+                  <MoveButtons
+                    upLabel={`Move ${label} up`}
+                    downLabel={`Move ${label} down`}
+                    onUp={
+                      index > 0 && hydrated && !changes.busy
+                        ? move(type, -1)
+                        : undefined
+                    }
+                    onDown={
+                      index < types.length - 1 && hydrated && !changes.busy
+                        ? move(type, 1)
+                        : undefined
+                    }
+                  />
+                </div>
+                <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-0.5">
+                  <h3 className="text-[17px] font-semibold">{label}</h3>
+                  <p className="text-[15px] leading-[1.45] text-muted-foreground">
+                    {count === 0
+                      ? `No ${entries} yet.${enabled ? ` This section does not show until it has a ${entry}.` : ''}`
+                      : `${count} ${count === 1 ? entry : entries}`}
+                  </p>
+                </div>
+                <div
+                  className={`flex items-center gap-2 ${open[type] ? 'max-sm:-ml-2' : 'max-sm:-ml-3.5'}`}
+                >
+                  {!open[type] && (
+                    <Button
+                      data-edit
+                      variant="ghost"
+                      size="sm"
+                      className="px-3.5 text-link"
+                      aria-label={count === 0 ? undefined : `Edit ${label}`}
+                      // A form opened during a save would start with the old values.
+                      disabled={!hydrated || changes.busy}
+                      onClick={() => {
+                        changes.say()
+                        setOpen({
+                          ...open,
+                          [type]: count === 0 ? 'add' : 'edit',
+                        })
+                      }}
+                    >
+                      {count === 0 ? (
+                        <>
+                          <PlusIcon />
+                          Add {entry}
+                        </>
+                      ) : (
+                        'Edit'
+                      )}
+                    </Button>
+                  )}
+                  {/* As large as a finger needs. The outline is around all of it. */}
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-full px-2 text-[15px] font-semibold has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ring">
+                    <span>
+                      Show<span className="sr-only"> {label}</span>
+                    </span>
+                    <Switch
+                      checked={enabled}
+                      disabled={!hydrated}
+                      onCheckedChange={(next) => void turn(type, next)}
+                      className="focus-visible:border-transparent focus-visible:ring-0"
+                    />
+                  </label>
+                </div>
+              </div>
+              {open[type] && (
+                <div className="mb-3.5 rounded-[14px] bg-tint px-3 py-4 sm:px-[18px]">
+                  {formOf(section)}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      <div
+        ref={keepNoteRoom}
+        data-table-note={floating ? '' : undefined}
+        // Clicks go through the empty part, next to the shorter message.
+        className={`pointer-events-none mt-4 flex flex-col self-start *:pointer-events-auto ${floating ? 'sticky bottom-4 z-10' : ''}`}
+      >
+        <ListNote
+          note={changes.note}
+          canUndo={changes.canUndo}
+          onUndo={async () => {
+            const type = movedSection.current
+            if ((await changes.undo()) && type && stillAtUndo())
+              void focusOn(...movedButton(type, -1))
+          }}
+          className={floating ? 'shadow-md' : ''}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** One entry of a form. The id keeps it apart from the others while it moves. */
+type Row<T> = { id: string; entry: T }
+
+type FieldsProps<T> = {
+  entry: T
+  /** By field. */
+  errors?: Partial<Record<string, string>>
+  readOnly: boolean
+  /** Can be called late: what was typed meanwhile stays. */
+  onChange: (changes: Partial<T>) => void
+  /** Nothing is saved until this is done. */
+  waitFor: <TResult>(work: Promise<TResult>) => Promise<TResult>
+}
+
+let made = 0
+
+/** What is in one section: add, remove, change and move entries, then save. */
+function SectionForm<T extends Person | Perk>({
+  type,
+  saved,
+  blank,
+  startsWithNew,
+  busy,
+  toSection,
+  fields,
+  onSave,
+  onCancel,
+}: {
+  type: SectionType
+  /** What the server has now. */
+  saved: T[]
+  blank: T
+  startsWithNew: boolean
+  /** While something else is saved. */
+  busy: boolean
+  toSection: (content: T[]) => Section
+  fields: (props: FieldsProps<T>) => ReactNode
+  /** Throws what went wrong. */
+  onSave: (section: Section, original: Section) => Promise<void>
+  onCancel: () => void
+}) {
+  const { label, entry: noun, entries } = pageSections[type]
+  const newRow = () => ({ id: `new-${type}-${++made}`, entry: blank })
+  // Empty until something is changed, so that the form follows what someone else
+  // saves. `original` is what the change was made to.
+  const [draft, setDraft] = useState<
+    { rows: Row<T>[]; original: T[] } | undefined
+  >(() => (startsWithNew ? { rows: [newRow()], original: saved } : undefined))
+  const { rows, original } = draft ?? {
+    rows: saved.map((entry, at) => ({ id: `${type}-${at}`, entry })),
+    original: saved,
+  }
+  const latest = useRef(saved)
+  useEffect(() => {
+    latest.current = saved
+  }, [saved])
+  /** By row, then by field. */
+  const [errors, setErrors] = useState<Record<string, Record<string, string>>>(
+    {},
+  )
+  const [formError, setFormError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+  /** How many photos are on their way. */
+  const [waiting, setWaiting] = useState(0)
+  const { root, setFocus } = useListFocus(false)
+  const firstField = (id?: string) =>
+    `${id ? rowOf(id) : ''} :is(input:not([type=file]), textarea)`
+
+  function change(edit: (now: Row<T>[]) => Row<T>[]) {
+    setDraft((now = { rows, original }) => ({ ...now, rows: edit(now.rows) }))
+    setErrors({})
+    setFormError('')
+  }
+  function add() {
+    const row = newRow()
+    change((now) => [...now, row])
+    setFocus([firstField(row.id)])
+  }
+  // The form opens at a press, which goes on in its first field.
+  useEffect(() => setFocus([firstField()]), [setFocus])
+
+  const isBlank = (entry: T) => JSON.stringify(entry) === JSON.stringify(blank)
+  const isChanged =
+    waiting > 0 ||
+    JSON.stringify(
+      rows.flatMap(({ entry }) => (isBlank(entry) ? [] : [entry])),
+    ) !== JSON.stringify(original)
+
+  const move = (index: number, by: 1 | -1) => () => {
+    const ids = rows.map(({ id }) => id)
+    change((now) =>
+      moved(ids, index, by).flatMap(
+        (id) => now.find((row) => row.id === id) ?? [],
+      ),
+    )
+    // At once: a moment later the person can have gone on to another button.
+    setFocus(movedButton(ids[index]!, by))
+  }
+  function remove(index: number) {
+    const near = rows[index + 1] ?? rows[index - 1]
+    const { id } = rows[index]!
+    change((now) => now.filter((row) => row.id !== id))
+    setFocus([near ? `${rowOf(near.id)} [data-remove]` : '[data-add-entry]'])
+    // The one of the next entry can be under the pointer now.
+    takeSecondClick()
+  }
+
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (isSaving || busy || waiting > 0) return
+    const form = event.currentTarget
+    const { data, error } = sectionSchema.safeParse(
+      toSection(rows.map(({ entry }) => entry)),
+    )
+    if (error) {
+      const found: typeof errors = {}
+      for (const { path, message } of error.issues) {
+        const [, at, field] = path
+        const row = rows[Number(at)]
+        if (row) (found[row.id] ??= {})[String(field)] ??= message
+        else setFormError(message)
+      }
+      setErrors(found)
+      const [first] = rows.flatMap(({ id }) =>
+        Object.keys(found[id] ?? {}).map(
+          (field) => `${rowOf(id)} [name=${field}]`,
+        ),
+      )
+      if (first) form.querySelector<HTMLElement>(first)?.focus()
+      return
+    }
+    takeSecondClick()
+    if (JSON.stringify(data.content) === JSON.stringify(original))
+      return onCancel()
+    setErrors({})
+    setFormError('')
+    setIsSaving(true)
+    try {
+      await onSave(data, toSection(original))
+    } catch (failed) {
+      const message = errorMessage(failed)
+      if (message === sectionChanged) {
+        setDraft({ rows, original: latest.current })
+        setFormError(`${message} If you save again, yours replaces theirs.`)
+      } else setFormError(message)
+    }
+    setIsSaving(false)
+  }
+
+  const isFull = rows.length >= MAX_ENTRIES
+  const title = `${noun[0]!.toUpperCase()}${noun.slice(1)}`
+  return (
+    <form
+      method="post"
+      noValidate
+      data-saving={isSaving ? '' : undefined}
+      aria-label={label}
+      onSubmit={submit}
+    >
+      <div
+        ref={root}
+        // The page asks before it drops them, see `useUnsavedQuestion`.
+        data-unsaved={isChanged ? '' : undefined}
+        className="flex flex-col gap-4"
+      >
+        {rows.length > 0 && (
+          <ol className="flex flex-col gap-3">
+            {rows.map(({ id, entry }, index) => (
+              <li
+                key={id}
+                data-item={id}
+                className="rounded-[14px] bg-background px-3.5 pt-1.5 pb-4"
+              >
+                <div role="group" aria-label={`${title} ${index + 1}`}>
+                  <div className="flex items-center justify-between gap-x-3">
+                    <span className="font-semibold">
+                      {title} {index + 1}
+                    </span>
+                    <div className="flex items-center">
+                      <div data-move>
+                        <MoveButtons
+                          upLabel={`Move ${noun} ${index + 1} up`}
+                          downLabel={`Move ${noun} ${index + 1} down`}
+                          onUp={
+                            index > 0 && !isSaving ? move(index, -1) : undefined
+                          }
+                          onDown={
+                            index < rows.length - 1 && !isSaving
+                              ? move(index, 1)
+                              : undefined
+                          }
+                        />
+                      </div>
+                      <Button
+                        data-remove
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground"
+                        aria-label={`Remove ${noun} ${index + 1}`}
+                        disabled={isSaving}
+                        onClick={() => remove(index)}
+                      >
+                        <XIcon />
+                      </Button>
+                    </div>
+                  </div>
+                  {fields({
+                    entry,
+                    errors: errors[id],
+                    readOnly: isSaving,
+                    onChange: (changes) =>
+                      change((now) =>
+                        now.map((row) =>
+                          row.id === id
+                            ? { id, entry: { ...row.entry, ...changes } }
+                            : row,
+                        ),
+                      ),
+                    waitFor: async (work) => {
+                      // From here on the form no longer follows what is saved.
+                      change((now) => now)
+                      setWaiting((count) => count + 1)
+                      try {
+                        return await work
+                      } finally {
+                        setWaiting((count) => count - 1)
+                      }
+                    },
+                  })}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Button
+            data-add-entry
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={isFull || isSaving}
+            onClick={add}
+          >
+            <PlusIcon />
+            Add {noun}
+          </Button>
+          <p role="status" className="text-[15px] text-muted-foreground">
+            {isFull && `A section has at most ${MAX_ENTRIES} ${entries}.`}
+          </p>
+        </div>
+        <FormError>{formError}</FormError>
+        <div className="flex flex-wrap items-center gap-2">
+          <SubmitButton pending={isSaving || busy || waiting > 0} size="sm">
+            Save {label.toLowerCase()}
+          </SubmitButton>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="px-3.5"
+            onClick={() => {
+              takeSecondClick()
+              onCancel()
+            }}
+          >
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </form>
+  )
+}
+
+const blankPerson: Person = { name: '', role: '', photo: null }
+
+function PersonFields({
+  entry: { name, role, photo },
+  errors,
+  readOnly,
+  onChange,
+  waitFor,
+  upload,
+}: FieldsProps<Person> & {
+  /** Stores a photo and returns its id. */
+  upload: (photo: File) => Promise<string>
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <PhotoField
+        name={name}
+        photo={photo}
+        disabled={readOnly}
+        upload={(file) => waitFor(upload(file))}
+        onChange={(next) => onChange({ photo: next })}
+      />
+      <div className="grid items-start gap-4 sm:grid-cols-2">
+        <Field
+          label="Name"
+          name="name"
+          autoComplete="off"
+          error={errors?.name}
+          readOnly={readOnly}
+          value={name}
+          onChange={(event) => onChange({ name: event.target.value })}
+        />
+        <Field
+          label="Role (optional)"
+          name="role"
+          autoComplete="off"
+          error={errors?.role}
+          readOnly={readOnly}
+          value={role}
+          onChange={(event) => onChange({ role: event.target.value })}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** Stores a photo as soon as it is chosen. It counts once the form is saved. */
+function PhotoField({
+  name,
+  photo,
+  disabled,
+  upload,
+  onChange,
+}: {
+  name: string
+  photo: string | null
+  disabled: boolean
+  upload: (photo: File) => Promise<string>
+  onChange: (photo: string | null) => void
+}) {
+  const errorId = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const [error, setError] = useState('')
+  const [isUploading, setIsUploading] = useState(false)
+  // Which choice is the last one: only that one counts.
+  const last = useRef(0)
+
+  async function choose(file: File) {
+    const mine = ++last.current
+    setError('')
+    setIsUploading(true)
+    let failed = ''
+    let id: string | undefined
+    try {
+      if (file.size > MAX_PHOTO_BYTES) throw new Error(photoTooLarge)
+      const start = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+      if (!detectImage(start)) throw new Error(wrongPhotoType)
+      id = await upload(file)
+    } catch (reason) {
+      failed = errorMessage(reason)
+    }
+    if (last.current !== mine) return
+    if (id) onChange(id)
+    setError(failed)
+    setIsUploading(false)
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <Photo name={name} photo={photo} size="size-16 text-xl" />
+      <div className="flex min-w-0 flex-[1_1_170px] flex-col items-start gap-1.5">
+        <div className="flex flex-wrap gap-2">
+          <label
+            aria-disabled={disabled}
+            className="relative flex h-11 cursor-pointer items-center gap-2 rounded-full bg-tint-strong px-[18px] pl-3.5 font-semibold text-link focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-ring hover:bg-[#c9e0f8] aria-disabled:cursor-default aria-disabled:opacity-60"
+          >
+            <UploadIcon />
+            {photo ? 'Replace photo' : 'Choose photo'}
+            <input
+              ref={input}
+              type="file"
+              accept="image/png,image/jpeg"
+              aria-describedby={errorId}
+              disabled={disabled}
+              className="sr-only"
+              onChange={({ currentTarget }) => {
+                const [file] = currentTarget.files ?? []
+                // Or choosing the same file again would do nothing.
+                currentTarget.value = ''
+                if (file) void choose(file)
+              }}
+            />
+          </label>
+          {photo && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="px-3.5 text-muted-foreground"
+              disabled={disabled}
+              onClick={() => {
+                last.current++
+                setError('')
+                setIsUploading(false)
+                onChange(null)
+                // This button goes away.
+                input.current?.focus({ preventScroll: true })
+              }}
+            >
+              Remove photo
+            </Button>
+          )}
+        </div>
+        <p
+          id={errorId}
+          role="status"
+          className={`text-[15px] leading-[1.45] ${error ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
+        >
+          {isUploading
+            ? 'Uploading the photo…'
+            : error || 'PNG or JPEG, up to 5\u00a0MB. Optional.'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+const blankPerk: Perk = { title: '', text: '' }
+
+function PerkFields({
+  entry: { title, text },
+  errors,
+  readOnly,
+  onChange,
+}: FieldsProps<Perk>) {
+  return (
+    <div className="flex flex-col gap-4">
+      <Field
+        label="Title"
+        name="title"
+        autoComplete="off"
+        error={errors?.title}
+        readOnly={readOnly}
+        value={title}
+        onChange={(event) => onChange({ title: event.target.value })}
+      />
+      <TextareaField
+        label="Text (optional)"
+        name="text"
+        rows={2}
+        error={errors?.text}
+        readOnly={readOnly}
+        value={text}
+        onChange={(event) => onChange({ text: event.target.value })}
+      />
+    </div>
+  )
+}

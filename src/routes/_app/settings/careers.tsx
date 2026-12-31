@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage, nativeSelectClass } from '#/components/form.tsx'
 import { CopyIcon } from '#/components/icons.tsx'
+import { PageSectionsEditor } from '#/components/page-sections-editor.tsx'
 import { Section } from '#/components/page.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -19,6 +20,7 @@ import {
   saveCareersSettings,
   saveEmbedOpen,
 } from '#/lib/functions/organization.ts'
+import { careersSectionsQuery } from '#/lib/functions/page-sections.ts'
 import { employmentTypes, workplaceTypes } from '#/lib/jobs.ts'
 import {
   hexOf,
@@ -35,7 +37,10 @@ export const Route = createFileRoute('/_app/settings/careers')({
   loader: {
     staleReloadMode: 'blocking',
     handler: async ({ context }) => {
-      await context.queryClient.fetchQuery(careersSettingsQuery)
+      await Promise.all([
+        context.queryClient.fetchQuery(careersSettingsQuery),
+        context.queryClient.fetchQuery(careersSectionsQuery),
+      ])
     },
   },
   head: () => ({ meta: [{ title: 'Careers page · HirePug' }] }),
@@ -105,10 +110,28 @@ function CareersSettings() {
         </div>
       </Section>
       <LookSection />
+      <PageSectionsPart />
       {data.branding && <BrandingSection {...data.branding} />}
       <EmbedSection copies={copies} />
       <DevelopersSection copies={copies} />
     </>
+  )
+}
+
+function PageSectionsPart() {
+  const { data: sections } = useSuspenseQuery(careersSectionsQuery)
+  return (
+    <Section
+      id="page-sections"
+      title="Page sections"
+      description="Shown below your jobs, and on the page of each job that does not have its own. Changes are public at once."
+    >
+      <PageSectionsEditor
+        jobId={null}
+        sections={sections}
+        queryKey={careersSectionsQuery.queryKey}
+      />
+    </Section>
   )
 }
 

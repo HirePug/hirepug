@@ -9,6 +9,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
@@ -50,6 +51,7 @@ import {
   workplaceTypes,
 } from '#/lib/jobs.ts'
 import type { DefaultStages } from '#/lib/jobs.ts'
+import { pageSections } from '#/lib/page-sections.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
 // drizzle.config.ts). Table and property names must match Better Auth's.
@@ -316,6 +318,8 @@ export const job = pgTable(
     // Sent to whoever applies. Empty: the standard "Application received". No
     // cascade: one in use cannot be deleted.
     confirmationTemplateId: uuid().references(() => emailTemplate.id),
+    // Whether its page shows sections of its own, not those of the careers page.
+    hasOwnSections: boolean().notNull().default(false),
     // The one that every new organization starts with, see db/sample-job.ts.
     isSample: boolean().notNull().default(false),
     ...timestamps,
@@ -428,6 +432,30 @@ export const jobQuestion = pgTable(
     ...timestamps,
   },
   (table) => [index().on(table.organizationId), index().on(table.jobId)],
+)
+
+/** The parts that a company adds to its careers page or to one job's page, see
+ * db/page-sections.ts. */
+export const pageSection = pgTable(
+  'page_section',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    // Empty for the careers page.
+    jobId: uuid().references(() => job.id, { onDelete: 'cascade' }),
+    type: text({ enum: keysOf(pageSections) }).notNull(),
+    position: integer().notNull(),
+    enabled: boolean().notNull(),
+    // Depends on the type, see `sectionSchema`. Photos are ids of files.
+    content: jsonb().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    unique()
+      .on(table.organizationId, table.jobId, table.type)
+      .nullsNotDistinct(),
+    index().on(table.jobId),
+  ],
 )
 
 export const candidate = pgTable(

@@ -67,6 +67,11 @@ const tabs = [
     label: 'Application form',
     right: 'editPost',
   },
+  {
+    to: '/dashboard/jobs/$jobId/sections',
+    label: 'Page sections',
+    right: 'editPost',
+  },
 ] as const
 
 type Rights = Record<JobRight, boolean>

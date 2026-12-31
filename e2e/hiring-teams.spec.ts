@@ -281,7 +281,13 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
   const jobId = page.url().split('/')[5]!
 
   // A new job shows only its creator, on every tab.
-  for (const tab of ['Applicants', 'Details', 'Stages', 'Application form']) {
+  for (const tab of [
+    'Applicants',
+    'Details',
+    'Stages',
+    'Application form',
+    'Page sections',
+  ]) {
     await page.getByRole('link', { name: tab, exact: true }).click()
     await expect(page.getByRole('link', { name: tab })).toHaveClass(/font-bold/)
     await expect(teamButton(page)).toHaveAccessibleName(

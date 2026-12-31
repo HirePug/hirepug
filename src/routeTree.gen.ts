@@ -48,6 +48,7 @@ import { Route as ApiCalendarFileRouteImport } from './routes/api/calendar/$file
 import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
 import { Route as ApiLogoOrgIdRouteImport } from './routes/api/logo.$orgId'
+import { Route as ApiSectionImageFileIdRouteImport } from './routes/api/section-image.$fileId'
 import { Route as ApiWebhooksCreemRouteImport } from './routes/api/webhooks/creem'
 import { Route as ApiWebhooksResendRouteImport } from './routes/api/webhooks/resend'
 import { Route as EmbedOrgSlugIndexRouteImport } from './routes/embed/$orgSlug/index'
@@ -70,6 +71,7 @@ import { Route as AppDashboardJobsJobIdIndexRouteImport } from './routes/_app/da
 import { Route as AppDashboardJobsJobIdApplicantsRouteImport } from './routes/_app/dashboard/jobs/$jobId/applicants'
 import { Route as AppDashboardJobsJobIdDetailsRouteImport } from './routes/_app/dashboard/jobs/$jobId/details'
 import { Route as AppDashboardJobsJobIdFormRouteImport } from './routes/_app/dashboard/jobs/$jobId/form'
+import { Route as AppDashboardJobsJobIdSectionsRouteImport } from './routes/_app/dashboard/jobs/$jobId/sections'
 import { Route as AppDashboardJobsJobIdStagesRouteImport } from './routes/_app/dashboard/jobs/$jobId/stages'
 
 const IndexRoute = IndexRouteImport.update({
@@ -267,6 +269,11 @@ const ApiLogoOrgIdRoute = ApiLogoOrgIdRouteImport.update({
   path: '/api/logo/$orgId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSectionImageFileIdRoute = ApiSectionImageFileIdRouteImport.update({
+  id: '/api/section-image/$fileId',
+  path: '/api/section-image/$fileId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWebhooksCreemRoute = ApiWebhooksCreemRouteImport.update({
   id: '/api/webhooks/creem',
   path: '/api/webhooks/creem',
@@ -390,6 +397,12 @@ const AppDashboardJobsJobIdFormRoute =
     path: '/form',
     getParentRoute: () => AppDashboardJobsJobIdRoute,
   } as any)
+const AppDashboardJobsJobIdSectionsRoute =
+  AppDashboardJobsJobIdSectionsRouteImport.update({
+    id: '/sections',
+    path: '/sections',
+    getParentRoute: () => AppDashboardJobsJobIdRoute,
+  } as any)
 const AppDashboardJobsJobIdStagesRoute =
   AppDashboardJobsJobIdStagesRouteImport.update({
     id: '/stages',
@@ -433,6 +446,7 @@ export interface FileRoutesByFullPath {
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
+  '/api/section-image/$fileId': typeof ApiSectionImageFileIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
   '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
@@ -456,6 +470,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/jobs/$jobId/applicants': typeof AppDashboardJobsJobIdApplicantsRoute
   '/dashboard/jobs/$jobId/details': typeof AppDashboardJobsJobIdDetailsRoute
   '/dashboard/jobs/$jobId/form': typeof AppDashboardJobsJobIdFormRoute
+  '/dashboard/jobs/$jobId/sections': typeof AppDashboardJobsJobIdSectionsRoute
   '/dashboard/jobs/$jobId/stages': typeof AppDashboardJobsJobIdStagesRoute
   '/dashboard/jobs/$jobId/': typeof AppDashboardJobsJobIdIndexRoute
 }
@@ -493,6 +508,7 @@ export interface FileRoutesByTo {
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
+  '/api/section-image/$fileId': typeof ApiSectionImageFileIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
   '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
@@ -515,6 +531,7 @@ export interface FileRoutesByTo {
   '/dashboard/jobs/$jobId/applicants': typeof AppDashboardJobsJobIdApplicantsRoute
   '/dashboard/jobs/$jobId/details': typeof AppDashboardJobsJobIdDetailsRoute
   '/dashboard/jobs/$jobId/form': typeof AppDashboardJobsJobIdFormRoute
+  '/dashboard/jobs/$jobId/sections': typeof AppDashboardJobsJobIdSectionsRoute
   '/dashboard/jobs/$jobId/stages': typeof AppDashboardJobsJobIdStagesRoute
   '/dashboard/jobs/$jobId': typeof AppDashboardJobsJobIdIndexRoute
 }
@@ -557,6 +574,7 @@ export interface FileRoutesById {
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
+  '/api/section-image/$fileId': typeof ApiSectionImageFileIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
   '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/embed/$orgSlug/$jobSlug': typeof EmbedOrgSlugJobSlugRoute
@@ -580,6 +598,7 @@ export interface FileRoutesById {
   '/_app/dashboard/jobs/$jobId/applicants': typeof AppDashboardJobsJobIdApplicantsRoute
   '/_app/dashboard/jobs/$jobId/details': typeof AppDashboardJobsJobIdDetailsRoute
   '/_app/dashboard/jobs/$jobId/form': typeof AppDashboardJobsJobIdFormRoute
+  '/_app/dashboard/jobs/$jobId/sections': typeof AppDashboardJobsJobIdSectionsRoute
   '/_app/dashboard/jobs/$jobId/stages': typeof AppDashboardJobsJobIdStagesRoute
   '/_app/dashboard/jobs/$jobId/': typeof AppDashboardJobsJobIdIndexRoute
 }
@@ -621,6 +640,7 @@ export interface FileRouteTypes {
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
+    | '/api/section-image/$fileId'
     | '/api/webhooks/creem'
     | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
@@ -644,6 +664,7 @@ export interface FileRouteTypes {
     | '/dashboard/jobs/$jobId/applicants'
     | '/dashboard/jobs/$jobId/details'
     | '/dashboard/jobs/$jobId/form'
+    | '/dashboard/jobs/$jobId/sections'
     | '/dashboard/jobs/$jobId/stages'
     | '/dashboard/jobs/$jobId/'
   fileRoutesByTo: FileRoutesByTo
@@ -681,6 +702,7 @@ export interface FileRouteTypes {
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
+    | '/api/section-image/$fileId'
     | '/api/webhooks/creem'
     | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
@@ -703,6 +725,7 @@ export interface FileRouteTypes {
     | '/dashboard/jobs/$jobId/applicants'
     | '/dashboard/jobs/$jobId/details'
     | '/dashboard/jobs/$jobId/form'
+    | '/dashboard/jobs/$jobId/sections'
     | '/dashboard/jobs/$jobId/stages'
     | '/dashboard/jobs/$jobId'
   id:
@@ -744,6 +767,7 @@ export interface FileRouteTypes {
     | '/api/export/$kind'
     | '/api/files/$fileId'
     | '/api/logo/$orgId'
+    | '/api/section-image/$fileId'
     | '/api/webhooks/creem'
     | '/api/webhooks/resend'
     | '/embed/$orgSlug/$jobSlug'
@@ -767,6 +791,7 @@ export interface FileRouteTypes {
     | '/_app/dashboard/jobs/$jobId/applicants'
     | '/_app/dashboard/jobs/$jobId/details'
     | '/_app/dashboard/jobs/$jobId/form'
+    | '/_app/dashboard/jobs/$jobId/sections'
     | '/_app/dashboard/jobs/$jobId/stages'
     | '/_app/dashboard/jobs/$jobId/'
   fileRoutesById: FileRoutesById
@@ -785,6 +810,7 @@ export interface RootRouteChildren {
   ApiExportKindRoute: typeof ApiExportKindRoute
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
   ApiLogoOrgIdRoute: typeof ApiLogoOrgIdRoute
+  ApiSectionImageFileIdRoute: typeof ApiSectionImageFileIdRoute
   ApiWebhooksCreemRoute: typeof ApiWebhooksCreemRoute
   ApiWebhooksResendRoute: typeof ApiWebhooksResendRoute
   JobsOrgSlugJobSlugRoute: typeof JobsOrgSlugJobSlugRoute
@@ -1069,6 +1095,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLogoOrgIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/section-image/$fileId': {
+      id: '/api/section-image/$fileId'
+      path: '/api/section-image/$fileId'
+      fullPath: '/api/section-image/$fileId'
+      preLoaderRoute: typeof ApiSectionImageFileIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/webhooks/creem': {
       id: '/api/webhooks/creem'
       path: '/api/webhooks/creem'
@@ -1223,6 +1256,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDashboardJobsJobIdFormRouteImport
       parentRoute: typeof AppDashboardJobsJobIdRoute
     }
+    '/_app/dashboard/jobs/$jobId/sections': {
+      id: '/_app/dashboard/jobs/$jobId/sections'
+      path: '/sections'
+      fullPath: '/dashboard/jobs/$jobId/sections'
+      preLoaderRoute: typeof AppDashboardJobsJobIdSectionsRouteImport
+      parentRoute: typeof AppDashboardJobsJobIdRoute
+    }
     '/_app/dashboard/jobs/$jobId/stages': {
       id: '/_app/dashboard/jobs/$jobId/stages'
       path: '/stages'
@@ -1279,6 +1319,7 @@ interface AppDashboardJobsJobIdRouteChildren {
   AppDashboardJobsJobIdApplicantsRoute: typeof AppDashboardJobsJobIdApplicantsRoute
   AppDashboardJobsJobIdDetailsRoute: typeof AppDashboardJobsJobIdDetailsRoute
   AppDashboardJobsJobIdFormRoute: typeof AppDashboardJobsJobIdFormRoute
+  AppDashboardJobsJobIdSectionsRoute: typeof AppDashboardJobsJobIdSectionsRoute
   AppDashboardJobsJobIdStagesRoute: typeof AppDashboardJobsJobIdStagesRoute
   AppDashboardJobsJobIdIndexRoute: typeof AppDashboardJobsJobIdIndexRoute
 }
@@ -1287,6 +1328,7 @@ const AppDashboardJobsJobIdRouteChildren: AppDashboardJobsJobIdRouteChildren = {
   AppDashboardJobsJobIdApplicantsRoute: AppDashboardJobsJobIdApplicantsRoute,
   AppDashboardJobsJobIdDetailsRoute: AppDashboardJobsJobIdDetailsRoute,
   AppDashboardJobsJobIdFormRoute: AppDashboardJobsJobIdFormRoute,
+  AppDashboardJobsJobIdSectionsRoute: AppDashboardJobsJobIdSectionsRoute,
   AppDashboardJobsJobIdStagesRoute: AppDashboardJobsJobIdStagesRoute,
   AppDashboardJobsJobIdIndexRoute: AppDashboardJobsJobIdIndexRoute,
 }
@@ -1381,6 +1423,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiExportKindRoute: ApiExportKindRoute,
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,
   ApiLogoOrgIdRoute: ApiLogoOrgIdRoute,
+  ApiSectionImageFileIdRoute: ApiSectionImageFileIdRoute,
   ApiWebhooksCreemRoute: ApiWebhooksCreemRoute,
   ApiWebhooksResendRoute: ApiWebhooksResendRoute,
   JobsOrgSlugJobSlugRoute: JobsOrgSlugJobSlugRoute,

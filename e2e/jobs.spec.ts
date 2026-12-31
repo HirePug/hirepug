@@ -929,7 +929,7 @@ test('the focus ring of a tab, and of what is in the table, is whole', async ({
   for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     for (const [path, name, count] of [
-      [job, 'Job sections', 4],
+      [job, 'Job sections', 5],
       ['/dashboard/jobs', 'Job status', 4],
     ] as const) {
       await page.goto(path, { waitUntil: 'networkidle' })
@@ -952,11 +952,11 @@ test('the focus ring of a tab, and of what is in the table, is whole', async ({
       }
       expect(await page.evaluate(() => window.scrollY)).toBe(before)
       // A press does not move what is under the finger. On a phone, only the
-      // first pixels of the last tab show.
-      const last = (await tabs.last().boundingBox())!
-      await page.mouse.move(last.x + 2, last.y + 10)
+      // first pixels of the fourth tab show.
+      const cut = (await tabs.nth(3).boundingBox())!
+      await page.mouse.move(cut.x + 2, cut.y + 10)
       await page.mouse.down()
-      await expect(tabs.last()).toBeFocused()
+      await expect(tabs.nth(3)).toBeFocused()
       expect(await row.evaluate((element) => element.scrollLeft)).toBe(0)
       await page.mouse.move(0, 0)
       await page.mouse.up()

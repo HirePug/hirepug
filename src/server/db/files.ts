@@ -18,13 +18,14 @@ import {
   emailAttachment,
   emailTemplateFile,
   file,
+  pageSection,
 } from '#/server/db/schema.ts'
 import type { EmailFile } from '#/server/drivers/email/index.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { deleteFiles } from '#/server/jobs/files.ts'
 
-// The files of emails and templates. Several of them can have the same file, so
-// it is deleted with the last one. As everywhere, `orgId` never comes from
+// The files of emails, templates and page sections. Several of them can have the
+// same file, so it is deleted with the last one. As everywhere, `orgId` never comes from
 // client input.
 
 const BATCH = 500
@@ -67,6 +68,17 @@ const isUnused = () =>
         .select({ id: application.id })
         .from(application)
         .where(eq(application.resumeFileId, file.id)),
+    ),
+    notExists(
+      getDb()
+        .select({ id: pageSection.id })
+        .from(pageSection)
+        .where(
+          and(
+            eq(pageSection.organizationId, file.organizationId),
+            sql`${pageSection.content} @> jsonb_build_array(jsonb_build_object('photo', ${file.id}))`,
+          ),
+        ),
     ),
   )
 
@@ -143,8 +155,8 @@ export async function deleteUnusedFiles(tx: Tx, ids: string[]) {
   )
 }
 
-/** Runs every night. Deletes what was taken out of a template, and files of
- * emails that were never sent. After a day, so that someone who is writing can
+/** Runs every night. Deletes what was taken out of a template, photos that were
+ * never saved, and files of emails that were never sent. After a day, so that someone who is writing can
  * still send them, and "Undo" can bring back a template with its files. */
 export async function deleteLeftoverFiles(): Promise<void> {
   const aDayAgo = sql`now() - interval '1 day'`
