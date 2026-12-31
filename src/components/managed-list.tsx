@@ -395,6 +395,9 @@ export function ManagedList({
     )
   }
 
+  // One more button, so all of them are on a line of their own, below the name.
+  const onOwnLine = Boolean(saveAddress || saveTraits)
+
   /** What every row shows, after the buttons to move it. */
   const content = (item: ManagedItem) => {
     const { id, name } = item
@@ -497,15 +500,20 @@ export function ManagedList({
             </span>
           )}
         </span>
-        <span className="text-muted-foreground whitespace-nowrap sm:min-w-20 sm:text-right">
+        <span
+          className={`whitespace-nowrap text-muted-foreground sm:min-w-20 sm:text-right ${
+            // Clear of the first button, which can come after it on a phone.
+            onOwnLine ? '' : 'max-sm:mr-2.5'
+          }`}
+        >
           In use: {item.inUse}
         </span>
         <div
-          className={`-ml-3.5 flex flex-wrap ${
-            saveAddress || saveTraits
-              ? // One more button, so on a line of their own, below the name.
-                `basis-full ${item.archived ? '' : 'sm:pl-[148px]'}`
-              : 'sm:ml-0 sm:flex-[0_0_256px]'
+          // The text of the buttons starts and ends where the row does.
+          className={`flex flex-wrap ${
+            onOwnLine
+              ? `-ml-3.5 basis-full ${item.archived ? '' : 'sm:pl-[148px]'}`
+              : '-mx-3.5 sm:mx-0 sm:flex-[0_0_256px]'
           }`}
         >
           {actions(item)}
