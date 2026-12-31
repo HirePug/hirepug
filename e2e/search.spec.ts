@@ -489,10 +489,13 @@ test('finds people, jobs of every status and settings, with the keyboard', async
   await expect(
     dialog(member).getByText('Nothing matches "team".'),
   ).toBeVisible()
-  await field(member).fill('email')
-  await expect(options(member)).toHaveText(['Email notifications'])
+  for (const text of ['notifications', 'notification settings', 'email']) {
+    await field(member).fill(text)
+    await expect(options(member)).toHaveText(['Notification settings'])
+  }
   await member.keyboard.press('Enter')
   await expect(member).toHaveURL(/\/dashboard\/notifications$/)
+  await expect(member).toHaveTitle('Notification settings · HirePug')
 })
 
 /** The text that a request searches for, if it does. */

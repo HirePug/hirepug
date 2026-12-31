@@ -298,12 +298,19 @@ test('settings that save at once, a logo, a job and deleting are refused', async
   await departments.keyboard.press('Enter')
   await expectRefusal(departments)
 
-  const unchosen = notifications.getByRole('radio', { checked: false }).first()
-  const chosen = notifications.getByRole('radio', { checked: true })
-  const before = await chosen.locator('..').textContent()
-  await unchosen.click()
+  const inApp = notifications.getByRole('switch').first()
+  await inApp.click()
   await expectRefusal(notifications)
-  await expect(chosen.locator('..')).toHaveText(before!)
+  await expect(inApp).toBeChecked()
+  expect(
+    await queryDatabase(
+      'open',
+      `select applications_in_app from member join organization
+         on organization.id = organization_id
+       where name in ('Every One', 'Every Two')`,
+      [],
+    ),
+  ).toEqual([{ applications_in_app: true }, { applications_in_app: true }])
 
   await organization.getByLabel('Logo file').setInputFiles({
     name: 'logo.png',
@@ -386,8 +393,7 @@ test('a new organization, or losing the old one, also makes a page outdated', as
 }) => {
   const other = await ownTwo(page, 'Lost One', 'Lost Two')
   await page.goto('/dashboard/notifications')
-  const choose = () =>
-    page.getByRole('radio', { checked: false }).first().click()
+  const choose = () => page.getByRole('switch').first().click()
 
   await createCompany(other, 'Lost Three')
   await choose()

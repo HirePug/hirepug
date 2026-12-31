@@ -151,21 +151,16 @@ test('mentions and interviews reach teammates, who choose their emails', async (
     'Olga Owner mentioned you in a note about Carl Case',
   ])
 
-  await mate.getByRole('menuitem', { name: 'Email notifications' }).click()
-  await mate.getByLabel('Once a day, in one email').click()
-  await expect(mate.getByText('Changes saved')).toBeVisible()
-  await mate.reload()
-  await expect(mate.getByLabel('Once a day, in one email')).toBeChecked()
-  const atOnce = mate.getByLabel(
-    'At once, for each new application to your jobs',
-  )
-  // Works once React is ready.
-  await expect(async () => {
-    await atOnce.click()
-    await expect(mate.getByText('Changes saved')).toBeVisible({ timeout: 1000 })
-  }).toPass()
-  await mate.reload()
-  await expect(atOnce).toBeChecked()
+  await mate.getByRole('menuitem', { name: 'Notification settings' }).click()
+  const choice = mate.getByRole('combobox', { name: 'New applications Email' })
+  await expect(choice).toHaveText('At once')
+  for (const name of ['Once a day', 'At once']) {
+    await choice.click()
+    await mate.getByRole('option', { name }).click()
+    await expect(mate.getByText('Changes saved')).toBeVisible()
+    await mate.reload()
+    await expect(choice).toHaveText(name)
+  }
 })
 
 test('a note mentions the hiring team or everyone', async ({ page }) => {

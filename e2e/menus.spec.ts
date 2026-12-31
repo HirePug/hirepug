@@ -339,7 +339,7 @@ test('a menu that fades out does nothing any more', async ({ page }) => {
   await slow()
   await open(page, page.getByRole('button', { name: /account menu$/ }))
   await page.keyboard.press('Escape')
-  await isDead(items.filter({ hasText: 'Email notifications' }))
+  await isDead(items.filter({ hasText: 'Notification settings' }))
   await page.reload()
   await slow()
   await open(page, button(page, 'Export CSV'))

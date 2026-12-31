@@ -22,7 +22,7 @@ import {
   templateSchema,
 } from '#/lib/email-templates.ts'
 import type {
-  NotificationSetting,
+  NotificationSettings,
   TemplateKind,
   TemplateValues,
 } from '#/lib/email-templates.ts'
@@ -331,32 +331,49 @@ export async function sendTemplateTest(
   })
 }
 
-export async function findNotificationSetting(orgId: string, userId: string) {
-  const [row] = await getDb()
-    .select({ setting: member.applicationEmails })
-    .from(member)
-    .where(isMember(orgId, userId))
-  return row?.setting ?? 'immediate'
-}
-
-export function saveNotificationSetting(
+export async function findNotificationSettings(
   orgId: string,
   userId: string,
-  setting: NotificationSetting,
+): Promise<NotificationSettings> {
+  const [row] = await getDb()
+    .select({
+      applicationsInApp: member.applicationsInApp,
+      applicationEmails: member.applicationEmails,
+      answersInApp: member.answersInApp,
+      answerEmails: member.answerEmails,
+      mentionsInApp: member.mentionsInApp,
+      mentionEmails: member.mentionEmails,
+    })
+    .from(member)
+    .where(isMember(orgId, userId))
+  if (!row) throw new Error('You are not in this organization any more.')
+  return row
+}
+
+export function saveNotificationSettings(
+  orgId: string,
+  userId: string,
+  change: Partial<NotificationSettings>,
 ) {
   return getDb().transaction(async (tx) => {
     const [current] = await tx
-      .select({ id: member.id, setting: member.applicationEmails })
+      .select({ id: member.id, emails: member.applicationEmails })
       .from(member)
       .where(isMember(orgId, userId))
       .for('no key update')
-    if (!current || current.setting === setting) return
+    if (!current) return
+    const { applicationEmails = current.emails } = change
+    const isOther = applicationEmails !== current.emails
     // The applications that wait for the next daily email would be lost.
-    if (setting === 'immediate') await sendDailyEmail(tx, current.id)
+    if (isOther && applicationEmails === 'immediate')
+      await sendDailyEmail(tx, current.id)
     await tx
       .update(member)
-      // The daily email starts with applications from now on.
-      .set({ applicationEmails: setting, digestedAt: sql`now()` })
+      .set({
+        ...change,
+        // The daily email starts with applications from now on.
+        ...(isOther && { digestedAt: sql`now()` }),
+      })
       .where(eq(member.id, current.id))
   })
 }
@@ -1111,7 +1128,7 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
           label: 'View candidates',
           url: `${getEnv().APP_URL}/dashboard/candidates`,
         },
-        footer: `You receive this once a day because you are on the ${person.company} team. You can change this in HirePug under "Email notifications".`,
+        footer: `You receive this once a day because you are on the ${person.company} team. You can change this in HirePug under "Notification settings".`,
       }),
     },
   )

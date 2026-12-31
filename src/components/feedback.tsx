@@ -286,11 +286,11 @@ function NoteForm({
         }}
         hint={
           isPrivate
-            ? 'Only you, the job lead, owners and admins see this. Nobody else gets an email when you mention them.'
+            ? 'Only you, the job lead, owners and admins see this. Nobody else is notified when you mention them.'
             : !note
-              ? 'Teammates you mention get an email.'
+              ? 'Teammates you mention are notified, unless they turned that off.'
               : note.isPrivate &&
-                'Everyone who can see this application will see this note. Teammates you mention get an email if they did not get one yet.'
+                'Everyone who can see this application will see this note. Teammates you mention are notified if they were not yet, unless they turned that off.'
         }
         error={errors.body}
         // Above the text, so that a longer hint does not move it.

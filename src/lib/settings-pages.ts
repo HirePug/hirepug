@@ -38,7 +38,12 @@ const allGroups = [
 /** What everyone can set for themselves, in the account menu. */
 const ownPages = linkOptions([
   { to: '/dashboard/profile', label: 'My profile' },
-  { to: '/dashboard/notifications', label: 'Email notifications' },
+  {
+    to: '/dashboard/notifications',
+    label: 'Notification settings',
+    /** Another text that finds it. */
+    alias: 'Email notifications',
+  },
 ])
 
 /** The pages in the Settings menu. */
@@ -55,10 +60,12 @@ export function settingsGroups(viewer: Viewer) {
 }
 
 /** The pages with a text in their name that the viewer can open. */
-export const findSettings = (viewer: Viewer, text: string) =>
-  [
+export function findSettings(viewer: Viewer, text: string) {
+  const has = (name: string) => name.toLowerCase().includes(text.toLowerCase())
+  return [
     ...(viewer?.organization?.canManage
       ? settingsGroups(viewer).flatMap(({ pages }) => pages)
       : []),
     ...ownPages,
-  ].filter(({ label }) => label.toLowerCase().includes(text.toLowerCase()))
+  ].filter((page) => has(page.label) || ('alias' in page && has(page.alias)))
+}

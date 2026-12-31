@@ -192,12 +192,16 @@ function StageMenu({
 }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  const changed = useRef(false)
   const busy = saving.includes(row.id)
   return (
     <DropdownMenu
       modal={false}
       open={open}
-      onOpenChange={(next) => setOpen(next && !busy)}
+      onOpenChange={(next) => {
+        if (next) changed.current = false
+        setOpen(next && !busy)
+      }}
     >
       <DropdownMenuTrigger asChild>
         <Button
@@ -229,7 +233,8 @@ function StageMenu({
           event.preventDefault()
           // Someone can be in another field before the menu has faded out.
           if (button.current && document.activeElement === document.body) {
-            focusMenu(button.current)
+            if (changed.current) focusMenu(button.current)
+            else button.current.focus({ preventScroll: true })
           }
         }}
       >
@@ -237,7 +242,9 @@ function StageMenu({
           <DropdownMenuItem
             key={stage.id}
             onSelect={() => {
-              if (stage.id !== row.stageId) change({ card: row, to: stage })
+              if (stage.id === row.stageId) return
+              changed.current = true
+              change({ card: row, to: stage })
             }}
           >
             <StageDot kind={stage.kind} position={position} />

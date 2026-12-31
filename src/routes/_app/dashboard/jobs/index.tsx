@@ -10,7 +10,12 @@ import { cn } from 'cn'
 import { z } from 'zod'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
-import { EmptyState, PageHeader, tabLink } from '#/components/page.tsx'
+import {
+  EmptyState,
+  PageHeader,
+  showFocusedTab,
+  tabLink,
+} from '#/components/page.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -147,6 +152,7 @@ function JobList() {
             <nav
               aria-label="Job status"
               className="-ml-4 flex max-w-[calc(100%+1rem)] gap-2 overflow-x-auto [scrollbar-width:none]"
+              onFocus={showFocusedTab}
             >
               {keysOf(jobStatuses).map((key) => (
                 <Link

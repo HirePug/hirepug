@@ -470,7 +470,7 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
         <DropdownMenuItem asChild>
           <Link to="/dashboard/notifications">
             <Bell aria-hidden />
-            Email notifications
+            Notification settings
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => signOutOrSay(router)}>

@@ -170,7 +170,7 @@ function JobLayout() {
   return (
     <UnsavedContext value={setUnsaved}>
       {/* The design gives pages with a back link less room above. */}
-      <div className="-mt-3 flex flex-col gap-1">
+      <div className="relative -mt-3 flex flex-col gap-1">
         <Link
           to="/dashboard/jobs"
           className="flex min-h-11 items-center gap-1.5 self-start font-semibold text-link hover:text-primary"
@@ -299,7 +299,8 @@ function JobLayout() {
           </div>
         </div>
         {unsaved && (
-          <p className="text-right text-[15px] text-muted-foreground">
+          // In the room below, so that nothing moves for it.
+          <p className="absolute top-full right-0 text-[15px] text-muted-foreground">
             Save your changes first.
           </p>
         )}
