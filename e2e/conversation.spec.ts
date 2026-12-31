@@ -1229,7 +1229,7 @@ test('a note by the reply box says that older emails are unread', async ({
 })
 
 // With 40, so many come above the form that it is off the screen for a moment.
-for (const [total, company, note] of [
+for (const [total, company, text] of [
   [
     21,
     'Calm Letters',
@@ -1247,7 +1247,7 @@ for (const [total, company, note] of [
     await page.setViewportSize({ width: 1280, height: 905 })
     const id = await openLong(page, company, total, false)
     await page.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
-    await expect(olderNote(page)).toHaveText(note)
+    await expect(olderNote(page)).toHaveText(text)
     const held = Promise.withResolvers<void>()
     await page.route('**/_serverFn/**', async (route) => {
       await held.promise
