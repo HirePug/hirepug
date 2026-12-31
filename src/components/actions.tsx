@@ -66,10 +66,16 @@ export function useReport(queryKey: QueryKey) {
           !isNotFound(state.error) &&
           !isRefusal(errorMessage(state.error)),
       )
-  return async (text: string, kind: 'success' | 'error' = 'success') => {
+  return async (
+    /** Called after the reload, so it can change what then starts with the new
+     * data, such as a form. */
+    message: string | (() => string),
+    kind: 'success' | 'error' = 'success',
+  ) => {
     const since = Date.now()
     // Reload first, so the message never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey })
+    const text = typeof message === 'string' ? message : message()
     toast.dismiss(outdatedMessage)
     if (isOutdated(since)) {
       // Always a new one: with the same id, it would go away with the old one.
@@ -106,7 +112,7 @@ export function useAction(queryKey: QueryKey) {
       return false
     }
     await report(
-      typeof message === 'string' ? message : message(result),
+      () => (typeof message === 'string' ? message : message(result)),
       isFailure?.(result) ? 'error' : 'success',
     )
     return true
