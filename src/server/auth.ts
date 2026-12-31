@@ -1,3 +1,4 @@
+import type { GenericEndpointContext } from '@better-auth/core'
 import {
   defineRequestState,
   getCurrentAuthEndpointContext,
@@ -10,11 +11,28 @@ import {
   APIError,
   createAuthMiddleware,
   getOAuthState,
+  getSessionFromCtx,
   isAPIError,
 } from 'better-auth/api'
-import { organization } from 'better-auth/plugins'
+import { parseCookies } from 'better-auth/cookies'
+import {
+  TWO_FACTOR_ERROR_CODES,
+  organization,
+  twoFactor,
+} from 'better-auth/plugins'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
-import { and, desc, eq, gt, ne, notExists } from 'drizzle-orm'
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  isNull,
+  lte,
+  ne,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { z } from 'zod'
 import { deviceName } from '#/lib/device.ts'
 import { invitedJobSchema } from '#/lib/jobs.ts'
@@ -324,6 +342,157 @@ async function hideRefusal(location: string, appUrl: string) {
   )
 }
 
+/** Whether this request has signed someone in, perhaps up to their code. */
+const signedIn = defineRequestState(() => false)
+
+/** Wrong codes that end one sign-in. Better Auth has no setting for it. */
+const triesPerSignIn = 5
+
+/** Two-factor sign-in. Better Auth itself asks for the code only after a
+ * password. This asks for it after every way of signing in. */
+function twoFactorEverywhere() {
+  const plugin = twoFactor({
+    // Better Auth then asks people without a password for nothing at all, so see
+    // `confirmWithCode`.
+    allowPasswordless: true,
+    // No device is ever remembered, also when a request asks for it.
+    trustDeviceMaxAge: 0,
+  })
+  const askForCode = plugin.hooks.after.map(({ handler }) => ({
+    matcher: ({ path }: { path?: string }) => !isTwoFactorPath(path),
+    handler: Object.assign(
+      async (ctx: Parameters<typeof handler>[0]) =>
+        (await signedIn.get()) ? handler(ctx) : {},
+      { options: handler.options },
+    ),
+  }))
+  return {
+    ...plugin,
+    hooks: {
+      after: [
+        ...askForCode,
+        {
+          matcher: () => true,
+          handler: createAuthMiddleware(async (ctx) => {
+            const { newSession, returned, responseHeaders } = ctx.context
+            if (await signedIn.get()) {
+              if (newSession) {
+                await auditSignIn(newSession.user.id)
+              } else if (ctx.request?.method === 'GET') {
+                // Google, Microsoft and a link in an email open a page.
+                const redirect = responseHeaders?.get('location')
+                throw ctx.redirect(
+                  appendQueryParams(
+                    '/two-factor',
+                    new URLSearchParams(redirect ? { redirect } : {}),
+                  ),
+                )
+              }
+            } else if (ctx.path === '/two-factor/verify-totp' && newSession) {
+              // It is on now. The codes that came with the key can be of an older
+              // key, when it was set up in two tabs at once.
+              return ctx.json({
+                backupCodes: await findBackupCodes(newSession.user.id),
+              })
+            } else if (
+              isAPIError(returned) &&
+              ['INVALID_CODE', 'INVALID_BACKUP_CODE'].includes(
+                returned.body?.code ?? '',
+              )
+            ) {
+              await countWrongCode(ctx)
+            }
+          }),
+        },
+      ],
+    },
+  }
+}
+
+async function findBackupCodes(userId: string): Promise<string[]> {
+  const found = await getAuth().api.viewBackupCodes({ body: { userId } })
+  return found.backupCodes
+}
+
+const isTwoFactorPath = (path = '') => path.startsWith('/two-factor/')
+
+/** The name of the cookie of a sign-in that waits for its code. */
+const waitingCookie = 'two_factor'
+
+/** A wrong code after a right password counts as a failed sign-in: it can mean
+ * that the password is known. */
+async function countWrongCode(ctx: GenericEndpointContext) {
+  // Not when turning it on or off.
+  if (await getSessionFromCtx(ctx)) return
+  const { createAuthCookie, internalAdapter, secret } = ctx.context
+  const { name } = createAuthCookie(waitingCookie)
+  const waiting = await ctx.getSignedCookie(name, secret)
+  if (!waiting) return
+  const signIn = await internalAdapter.findVerificationValue(waiting)
+  const person = signIn && (await internalAdapter.findUserById(signIn.value))
+  if (person) await auditFailedSignIn(person.email)
+  const tries = await internalAdapter.findVerificationValue(
+    `2fa-attempts-${waiting}`,
+  )
+  // Better Auth says so only at the next try, which it then refuses.
+  if (Number(tries?.value) >= triesPerSignIn) {
+    throw APIError.from(
+      'BAD_REQUEST',
+      TWO_FACTOR_ERROR_CODES.TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE,
+    )
+  }
+}
+
+/** Before turning two-factor off, or new backup codes. Better Auth asks for the
+ * password. Who has none sends a code from the app, or a backup code, in its
+ * place. */
+async function confirmWithCode(ctx: GenericEndpointContext) {
+  const session = await getSessionFromCtx(ctx)
+  // Better Auth refuses it.
+  if (!session) return
+  const { id, twoFactorEnabled } = session.user
+  // Such as turned off in another tab.
+  if (!twoFactorEnabled) {
+    throw APIError.from(
+      'BAD_REQUEST',
+      TWO_FACTOR_ERROR_CODES.TWO_FACTOR_NOT_ENABLED,
+    )
+  }
+  if (await hasPassword(id)) return
+  // Better Auth counts wrong codes only while signing in. First, so that many
+  // tries at once do not get past the limit.
+  const table = schema.twoFactor
+  const count = table.failedVerificationCount
+  const counted = await getDb()
+    .update(table)
+    .set({
+      failedVerificationCount: sql`case when ${table.lockedUntil} is null then ${count} + 1 else 1 end`,
+      lockedUntil: sql`case when ${table.lockedUntil} is null and ${count} >= 9 then now() + interval '15 minutes' end`,
+    })
+    .where(
+      and(
+        eq(table.userId, id),
+        or(isNull(table.lockedUntil), lte(table.lockedUntil, sql`now()`)),
+      ),
+    )
+  if (!counted.rowCount) {
+    throw APIError.from(
+      'TOO_MANY_REQUESTS',
+      TWO_FACTOR_ERROR_CODES.ACCOUNT_TEMPORARILY_LOCKED,
+    )
+  }
+  const code = String(ctx.body?.password ?? '').replace(/\s/g, '')
+  const { api } = getAuth()
+  const headers = new Headers(ctx.headers)
+  // With a session, these only check the code.
+  if (/^\d{6}$/.test(code)) await api.verifyTOTP({ body: { code }, headers })
+  else await api.verifyBackupCode({ body: { code }, headers })
+  await getDb()
+    .update(table)
+    .set({ failedVerificationCount: 0, lockedUntil: null })
+    .where(eq(table.userId, id))
+}
+
 /** Better Auth's own messages. It passes on failed queries, with values such as
  * the token of a session. */
 function logAuth(level: string, message: string, ...args: unknown[]) {
@@ -366,6 +535,11 @@ function createAuth() {
       '/organization/leave',
       // Files and queued emails have to go too, see db/deletion.ts.
       '/organization/delete',
+      // Tells the key again.
+      '/two-factor/get-totp-uri',
+      // Unused. Codes come from an app only.
+      '/two-factor/send-otp',
+      '/two-factor/verify-otp',
     ],
     // How often "Last used" on the profile page is written, in seconds.
     session: { updateAge: 60 * 60 },
@@ -534,6 +708,12 @@ function createAuth() {
         if (getEnv().BILLING_ENABLED && agreed !== true) {
           throw new APIError('BAD_REQUEST', { message: termsMessage })
         }
+        if (
+          ctx.path === '/two-factor/disable' ||
+          ctx.path === '/two-factor/generate-backup-codes'
+        ) {
+          await confirmWithCode(ctx)
+        }
         if (!signUp && ctx.path !== '/sign-in/email') return
         const { name, email, image, callbackURL } = ctx.body ?? {}
         // Postgres cannot save the first, and a link cannot have the second,
@@ -632,12 +812,17 @@ function createAuth() {
     databaseHooks: {
       session: {
         create: {
-          before: async ({ userId }) => ({
-            data: { activeOrganizationId: await findLastOrganization(userId) },
+          before: async ({ userId, activeOrganizationId }) => ({
+            data: {
+              activeOrganizationId:
+                activeOrganizationId ?? (await findLastOrganization(userId)),
+            },
           }),
-          after: async (session) => {
+          after: async (session, ctx) => {
             await endIfDisconnected(session)
-            await auditSignIn(session.userId)
+            // Turning two-factor on or off replaces the session.
+            const replaced = isTwoFactorPath(ctx?.path) && ctx?.context.session
+            if (!replaced) await signedIn.set(true)
           },
         },
         update: {
@@ -786,6 +971,7 @@ function createAuth() {
             }),
           }),
       }),
+      twoFactorEverywhere(),
       // Must be last: passes refreshed session cookies to server functions.
       tanstackStartCookies(),
     ],
@@ -796,6 +982,21 @@ let instance: ReturnType<typeof createAuth> | undefined
 
 export function getAuth() {
   return (instance ??= createAuth())
+}
+
+/** People who only use Google or Microsoft have none. */
+export async function hasPassword(userId: string) {
+  const { internalAdapter } = await getAuth().$context
+  const account = await internalAdapter.findCredentialAccount(userId)
+  return Boolean(account?.password)
+}
+
+/** Whether these are the cookies of a sign-in that waits for its code. It can have
+ * ended since: then the next code is refused. */
+export async function isWaitingForCode(headers: Headers) {
+  const { createAuthCookie } = await getAuth().$context
+  const { name } = createAuthCookie(waitingCookie)
+  return parseCookies(headers.get('cookie') ?? '').has(name)
 }
 
 // Better Auth's own endpoints for this name a session by its token, refuse the

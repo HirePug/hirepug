@@ -86,17 +86,22 @@ export function useForm<T extends z.ZodType>(
 export { errorMessage }
 
 /** Better Auth's client returns errors instead of throwing them. `messages` are
- * our own words for some of them, by code. A function finds them out first. */
+ * our own words for some of them, by code, or by status when an error has no
+ * code. A function finds them out first. */
 export async function unwrap<T>(
   request: Promise<{
     data: T
-    error: { code?: string | undefined; message?: string | undefined } | null
+    error: {
+      code?: string | undefined
+      message?: string | undefined
+      status?: number
+    } | null
   }>,
   messages: Record<string, string | (() => Promise<string>)> = {},
 ) {
   const { data, error } = await request
   if (error) {
-    const own = messages[error.code ?? '']
+    const own = messages[error.code ?? error.status ?? '']
     throw new Error(
       (typeof own === 'function' ? await own() : own) ??
         error.message ??

@@ -1,0 +1,654 @@
+import { createSign, generateKeyPairSync } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { inspect } from 'node:util'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { isWaitingForCode, listSessions } from '#/server/auth.ts'
+import { getDb, getPool } from '#/server/db/client.ts'
+import { switchOrganization } from '#/server/db/organizations.ts'
+import {
+  auditLog,
+  member,
+  organization,
+  session,
+  twoFactor,
+  user,
+  verification,
+} from '#/server/db/schema.ts'
+import type { sendEmail } from '#/server/jobs/email.ts'
+import {
+  beforeQuery,
+  cookiesOf,
+  idToken,
+  startServer,
+} from '../../test/auth-server.ts'
+import { totp } from '../../test/totp.ts'
+
+const send = vi.hoisted(() => vi.fn<typeof sendEmail>(async () => {}))
+vi.mock('#/server/jobs/email.ts', () => ({ sendEmail: send }))
+
+type Server = Awaited<ReturnType<typeof startServer>>
+
+const email = 'ada@example.com'
+const password = 'correct horse'
+const wrongCode = 'abcdef'
+const byGoogle = { sub: '1', name: 'Ada', email, email_verified: true }
+
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+/** As Google signs it, for a request without its page. */
+function signedByGoogle() {
+  const encode = (part: object) =>
+    Buffer.from(JSON.stringify(part)).toString('base64url')
+  const now = Math.floor(Date.now() / 1000)
+  const text = `${encode({ alg: 'RS256', kid: 'key' })}.${encode({
+    ...byGoogle,
+    iss: 'https://accounts.google.com',
+    aud: 'id',
+    iat: now,
+    exp: now + 600,
+  })}`
+  const signature = createSign('RSA-SHA256').update(text).sign(keys.privateKey)
+  return `${text}.${signature.toString('base64url')}`
+}
+
+beforeEach(async () => {
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  await getDb().delete(verification)
+  send.mockClear()
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.includes('/certs')) {
+      const key = { ...keys.publicKey.export({ format: 'jwk' }), kid: 'key' }
+      return Response.json({ keys: [{ ...key, alg: 'RS256', use: 'sig' }] })
+    }
+    const claims = url.includes('microsoft')
+      ? { oid: 'ada', name: 'Ada', email, verified_primary_email: [email] }
+      : byGoogle
+    return Response.json({ access_token: 'token', id_token: idToken(claims) })
+  })
+  return () => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+const json = async (response: Response) =>
+  (await response.json()) as Record<string, unknown>
+
+const sessions = () => getDb().select().from(session)
+const stored = async () => (await getDb().select().from(twoFactor))[0]
+const audited = async () =>
+  (
+    await getDb()
+      .select({ type: auditLog.type })
+      .from(auditLog)
+      .orderBy(auditLog.createdAt)
+  ).map(({ type }) => type)
+
+const signIn = ({ request }: Server, more: object = {}) =>
+  request('/sign-in/email', { email, password, ...more })
+
+/** Signs up, and joins a company, which has an audit log. */
+async function signUp(server: Server, passwordless = false) {
+  const cookie = passwordless
+    ? (await server.google()).cookie
+    : cookiesOf(
+        await server.request('/sign-up/email', {
+          name: 'Ada',
+          email,
+          password,
+        }),
+      )
+  const [ada] = await getDb()
+    .update(user)
+    .set({ emailVerified: true })
+    .returning()
+  const [org] = await getDb()
+    .insert(organization)
+    .values({ name: 'Team', slug: 'team' })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId: ada!.id, organizationId: org!.id, role: 'owner' })
+  return { cookie, id: ada!.id, orgId: org!.id }
+}
+
+async function startSetup({ request }: Server, cookie: string, body: object) {
+  const response = await request('/two-factor/enable', body, cookie)
+  expect(response.status).toBe(200)
+  const { totpURI } = await json(response)
+  const uri = new URL(String(totpURI))
+  return { uri, key: uri.searchParams.get('secret')! }
+}
+
+async function turnOn(server: Server, cookie: string, body: object) {
+  const { key } = await startSetup(server, cookie, body)
+  const response = await server.request(
+    '/two-factor/verify-totp',
+    { code: totp(key) },
+    cookie,
+  )
+  expect(response.status).toBe(200)
+  const { backupCodes } = await json(response)
+  return {
+    key,
+    backupCodes: backupCodes as string[],
+    cookie: cookiesOf(response),
+  }
+}
+
+/** Someone who has it on, and is signed in. */
+async function withTwoFactor(passwordless = false) {
+  const server = await startServer({ EMAIL_DRIVER: 'console' })
+  const person = await signUp(server, passwordless)
+  const body = passwordless ? {} : { password }
+  const on = await turnOn(server, person.cookie, body)
+  return { ...server, server, ...person, ...on }
+}
+
+const signedIn = async ({ request }: Server, cookie: string) =>
+  (await (await request('/get-session', undefined, cookie)).text()) !== 'null'
+
+describe('turning it on', () => {
+  it('needs the password and a code from the key, and gives ten codes', async () => {
+    const server = await startServer({})
+    const { cookie, id } = await signUp(server)
+    const { request } = server
+    for (const body of [{}, { password: 'wrong horse' }]) {
+      const refused = await request('/two-factor/enable', body, cookie)
+      expect(await json(refused)).toMatchObject({ code: 'INVALID_PASSWORD' })
+    }
+    expect(await stored()).toBeUndefined()
+
+    const { uri, key } = await startSetup(server, cookie, { password })
+    expect(uri.protocol).toBe('otpauth:')
+    expect(decodeURIComponent(uri.pathname)).toBe(`/HirePug:${email}`)
+    expect(uri.searchParams.get('issuer')).toBe('HirePug')
+    const wrong = await request(
+      '/two-factor/verify-totp',
+      { code: wrongCode },
+      cookie,
+    )
+    expect(await json(wrong)).toMatchObject({ code: 'INVALID_CODE' })
+    // Not on yet, so nothing is asked.
+    expect(await signedIn(server, cookiesOf(await signIn(server)))).toBe(true)
+
+    const on = await request(
+      '/two-factor/verify-totp',
+      { code: totp(key) },
+      cookie,
+    )
+    const { backupCodes } = await json(on)
+    expect(new Set(backupCodes as string[]).size).toBe(10)
+    // The new session takes the place of the old one.
+    const now = cookiesOf(on)
+    expect(await signedIn(server, now)).toBe(true)
+    expect(await signedIn(server, cookie)).toBe(false)
+    const { session: current } = (await json(
+      await request('/get-session', undefined, now),
+    )) as { session: { id: string } }
+    const list = await listSessions(id, current.id)
+    expect(list.map((row) => row.current)).toEqual([true, false])
+    expect(await audited()).toEqual(['signed_in'])
+  })
+
+  it('in two tabs at once gives the codes that work', async () => {
+    const server = await startServer({})
+    const { cookie } = await signUp(server)
+    const old = await startSetup(server, cookie, { password })
+    const { key, backupCodes } = await turnOn(server, cookie, { password })
+    expect(key).not.toBe(old.key)
+    const waiting = cookiesOf(await signIn(server))
+    const accepted = await server.request(
+      '/two-factor/verify-backup-code',
+      { code: backupCodes[9] },
+      waiting,
+    )
+    expect(accepted.status).toBe(200)
+  })
+
+  it('stays in the current company', async () => {
+    const server = await startServer({})
+    const { cookie, id, orgId } = await signUp(server)
+    const [other] = await getDb()
+      .insert(organization)
+      .values({ name: 'Other', slug: 'other' })
+      .returning()
+    await getDb()
+      .insert(member)
+      .values({ userId: id, organizationId: other!.id, role: 'member' })
+    const [here] = await sessions()
+    await switchOrganization(id, here!.id, orgId)
+    // Another browser switches after that.
+    const [there] = await getDb()
+      .insert(session)
+      .values({
+        userId: id,
+        token: 'x',
+        expiresAt: new Date(Date.now() + 60_000),
+      })
+      .returning()
+    await switchOrganization(id, there!.id, other!.id)
+    await turnOn(server, cookie, { password })
+    const now = (await sessions()).filter((row) => row.id !== there!.id)
+    expect(now).toMatchObject([{ activeOrganizationId: orgId }])
+    expect(now[0]!.createdAt).toEqual(here!.createdAt)
+  })
+
+  it('stores nothing that can be read, and never tells it again', async () => {
+    const logged = (['log', 'info', 'warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    )
+    const { request, cookie, key, backupCodes } = await withTwoFactor()
+    const working = beforeQuery('update "two_factor"', () =>
+      Promise.reject(new Error('no database')),
+    )
+    const body = { password }
+    const failed = await request(
+      '/two-factor/generate-backup-codes',
+      body,
+      cookie,
+    )
+    expect(failed.status).toBe(500)
+    working()
+    const log = inspect(
+      logged.flatMap((spy) => spy.mock.calls),
+      { depth: null },
+    )
+    for (const spy of logged) spy.mockRestore()
+    expect(log).toContain('no database')
+    const row = inspect(await stored())
+    expect(log).not.toContain((await stored())!.backupCodes)
+    for (const secret of [key, ...backupCodes]) {
+      expect(log).not.toContain(secret)
+      expect(row).not.toContain(secret)
+      expect(inspect(await getDb().select().from(auditLog))).not.toContain(
+        secret,
+      )
+    }
+    for (const path of [
+      'get-totp-uri',
+      'view-backup-codes',
+      'generate-totp',
+      'send-otp',
+      'verify-otp',
+    ]) {
+      const answer = await request(`/two-factor/${path}`, { password }, cookie)
+      expect(answer.status).toBe(404)
+    }
+    const again = await request('/two-factor/enable', { password }, cookie)
+    expect(await json(again)).toMatchObject({ code: 'TOTP_ALREADY_ENABLED' })
+    const once = await request(
+      '/two-factor/verify-totp',
+      { code: totp(key) },
+      cookie,
+    )
+    expect(await json(once)).not.toHaveProperty('backupCodes')
+  })
+})
+
+describe('signing in', () => {
+  /** Each ends with the cookies of a sign-in that waits for its code. */
+  const ways = {
+    password: async (server: Server) => {
+      const response = await signIn(server, { callbackURL: '/invite/1' })
+      const body = await json(response)
+      expect(body).toMatchObject({ twoFactorRedirect: true })
+      expect(body).not.toHaveProperty('token')
+      return cookiesOf(response)
+    },
+    Google: async (server: Server) => {
+      const { location, cookie } = await server.google({
+        callbackURL: '/invite/1',
+      })
+      expect(location).toBe('/two-factor?redirect=%2Finvite%2F1')
+      return cookie
+    },
+    Microsoft: async (server: Server) => {
+      const { location, cookie } = await server.microsoft({
+        callbackURL: '/invite/1',
+      })
+      expect(location).toBe('/two-factor?redirect=%2Finvite%2F1')
+      return cookie
+    },
+    'the link in an email': async () => {
+      // As for someone whose account is older than the mail server.
+      await getDb().update(user).set({ emailVerified: false })
+      const withMail = await startServer({ EMAIL_DRIVER: 'smtp' })
+      await signIn(withMail, { callbackURL: '/invite/1' })
+      const { text } = send.mock.lastCall![0]
+      const link = /\/api\/auth(\S+)/.exec(text)![1]!
+      const response = await withMail.request(link)
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe(
+        '/two-factor?redirect=%2Finvite%2F1',
+      )
+      return cookiesOf(response)
+    },
+    'an ID token of Google': async (server: Server) => {
+      const response = await server.request('/sign-in/social', {
+        provider: 'google',
+        idToken: { token: signedByGoogle() },
+      })
+      const body = await json(response)
+      expect(body).toMatchObject({ twoFactorRedirect: true })
+      expect(body).not.toHaveProperty('token')
+      return cookiesOf(response)
+    },
+  }
+
+  it.each(Object.entries(ways))(
+    'with %s gives a session only after the code',
+    async (_, start) => {
+      const { server, request, key } = await withTwoFactor()
+      await getDb().delete(session)
+      await getDb().delete(auditLog)
+
+      const waiting = await start(server)
+      expect(await sessions()).toEqual([])
+      expect(await audited()).toEqual([])
+      expect(await signedIn(server, waiting)).toBe(false)
+      expect(await isWaitingForCode(new Headers({ cookie: waiting }))).toBe(
+        true,
+      )
+
+      const wrong = await request(
+        '/two-factor/verify-totp',
+        { code: wrongCode },
+        waiting,
+      )
+      expect(await json(wrong)).toMatchObject({ code: 'INVALID_CODE' })
+      expect(await sessions()).toEqual([])
+      expect(await audited()).toEqual(['sign_in_failed'])
+
+      const right = await request(
+        '/two-factor/verify-totp',
+        { code: totp(key) },
+        waiting,
+      )
+      expect(right.status).toBe(200)
+      expect(await signedIn(server, cookiesOf(right))).toBe(true)
+      expect(await sessions()).toHaveLength(1)
+      expect(await audited()).toEqual(['sign_in_failed', 'signed_in'])
+
+      // The sign-in is over.
+      const again = await request(
+        '/two-factor/verify-totp',
+        { code: totp(key) },
+        waiting,
+      )
+      expect(await json(again)).toMatchObject({
+        code: 'INVALID_TWO_FACTOR_COOKIE',
+      })
+    },
+  )
+
+  it('sends no cookie of a session before the code', async () => {
+    const { google, server } = await withTwoFactor()
+    const answers = [
+      cookiesOf(await signIn(server)),
+      (await google()).cookie,
+      cookiesOf(
+        await server.request('/sign-in/social', {
+          provider: 'google',
+          idToken: { token: signedByGoogle() },
+        }),
+      ),
+    ]
+    for (const cookies of answers) {
+      expect(cookies).not.toMatch(/session_token=[^;]/)
+    }
+  })
+
+  it('without two-factor is as before', async () => {
+    const server = await startServer({})
+    const { cookie } = await signUp(server)
+    expect(await isWaitingForCode(new Headers({ cookie }))).toBe(false)
+    const byPassword = await signIn(server, { callbackURL: '/invite/1' })
+    expect(await json(byPassword)).toMatchObject({
+      redirect: true,
+      url: '/invite/1',
+      token: expect.any(String),
+    })
+    for (const way of [server.google, server.microsoft]) {
+      const answer = await way()
+      expect(answer.location).toBe('/dashboard')
+      expect(await signedIn(server, answer.cookie)).toBe(true)
+    }
+    expect(await audited()).toEqual(
+      Array.from({ length: 3 }, () => 'signed_in'),
+    )
+  })
+
+  it('still asks for the code once a session was extended', async () => {
+    const { server, cookie } = await withTwoFactor()
+    // Better Auth then sets the cookie of the session again.
+    await getDb()
+      .update(session)
+      .set({
+        updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() + 6 * 24 * 60 * 60 * 1000),
+      })
+    const response = await server.request('/get-session', undefined, cookie)
+    expect(cookiesOf(response)).toMatch(/session_token=[^;]/)
+    expect(await signedIn(server, cookie)).toBe(true)
+  })
+
+  it('accepts a backup code once, and no old one', async () => {
+    const { server, request, cookie, backupCodes } = await withTwoFactor()
+    const use = async (code: string) => {
+      const waiting = cookiesOf(await signIn(server))
+      return request('/two-factor/verify-backup-code', { code }, waiting)
+    }
+    expect((await use(backupCodes[0]!)).status).toBe(200)
+    expect(await json(await use(backupCodes[0]!))).toMatchObject({
+      code: 'INVALID_BACKUP_CODE',
+    })
+
+    const refused = await request(
+      '/two-factor/generate-backup-codes',
+      { password: 'wrong horse' },
+      cookie,
+    )
+    expect(await json(refused)).toMatchObject({ code: 'INVALID_PASSWORD' })
+    const fresh = await json(
+      await request('/two-factor/generate-backup-codes', { password }, cookie),
+    )
+    expect((await use(backupCodes[1]!)).status).toBe(401)
+    expect((await use((fresh.backupCodes as string[])[0]!)).status).toBe(200)
+  })
+
+  it('cannot remember a device', async () => {
+    const { server, request, key } = await withTwoFactor()
+    const right = await request(
+      '/two-factor/verify-totp',
+      { code: totp(key), trustDevice: true },
+      cookiesOf(await signIn(server)),
+    )
+    expect(right.status).toBe(200)
+    const again = await server.request(
+      '/sign-in/email',
+      { email, password },
+      cookiesOf(right),
+    )
+    expect(await json(again)).toMatchObject({ twoFactorRedirect: true })
+  })
+
+  it('asks for the code after a password reset too', async () => {
+    const { server, request } = await withTwoFactor()
+    await request('/request-password-reset', { email, redirectTo: '/reset' })
+    const { text } = send.mock.lastCall![0]
+    const token = /reset-password\/([^?]+)/.exec(text)![1]!
+    const newPassword = 'another horse'
+    const reset = await request('/reset-password', { token, newPassword })
+    expect(reset.status).toBe(200)
+    expect(await sessions()).toEqual([])
+    const response = await signIn(server, { password: newPassword })
+    expect(await json(response)).toMatchObject({ twoFactorRedirect: true })
+  })
+
+  it('ends after 5 wrong codes, and after 10 in a row waits 15 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { server, request, key, backupCodes } = await withTwoFactor()
+    const start = async () => cookiesOf(await signIn(server))
+    const attempt = async (cookie: string, code: string, path = 'totp') =>
+      (
+        await json(
+          await request(`/two-factor/verify-${path}`, { code }, cookie),
+        )
+      ).code
+    const tooMany = 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE'
+
+    const first = await start()
+    for (const path of ['totp', 'totp', 'totp']) {
+      expect(await attempt(first, wrongCode, path)).toBe('INVALID_CODE')
+    }
+    expect(await attempt(first, 'x', 'backup-code')).toBe('INVALID_BACKUP_CODE')
+    expect(await attempt(first, wrongCode)).toBe(tooMany)
+    // Also with a right code.
+    expect(await attempt(first, totp(key))).toBe(tooMany)
+    expect(await sessions()).toHaveLength(1)
+
+    const second = await start()
+    for (let wrong = 6; wrong < 10; wrong++) {
+      expect(await attempt(second, wrongCode)).toBe('INVALID_CODE')
+    }
+    expect(await attempt(second, wrongCode)).toBe(tooMany)
+    const locked = 'ACCOUNT_TEMPORARILY_LOCKED'
+    expect(await attempt(await start(), totp(key))).toBe(locked)
+    expect(await attempt(await start(), backupCodes[0]!, 'backup-code')).toBe(
+      locked,
+    )
+
+    vi.setSystemTime(Date.now() + 14 * 60 * 1000)
+    expect(await attempt(await start(), totp(key))).toBe(locked)
+    vi.setSystemTime(Date.now() + 61 * 1000)
+    expect(await attempt(await start(), totp(key))).toBeUndefined()
+    expect(await sessions()).toHaveLength(2)
+  })
+})
+
+describe('turning it off', () => {
+  it('needs the password, and then deletes the key', async () => {
+    const { server, request, cookie, key } = await withTwoFactor()
+    for (const body of [{}, { password: totp(key) }]) {
+      const refused = await request('/two-factor/disable', body, cookie)
+      expect(await json(refused)).toMatchObject({ code: 'INVALID_PASSWORD' })
+    }
+    expect(await stored()).toBeDefined()
+
+    const off = await request('/two-factor/disable', { password }, cookie)
+    expect(off.status).toBe(200)
+    expect(await stored()).toBeUndefined()
+    const now = cookiesOf(off)
+    expect(await signedIn(server, now)).toBe(true)
+    expect(await audited()).toEqual([])
+    const again = await request('/two-factor/disable', { password }, now)
+    expect(await json(again)).toMatchObject({ code: 'TWO_FACTOR_NOT_ENABLED' })
+    expect(await signedIn(server, cookiesOf(await signIn(server)))).toBe(true)
+
+    // On again, with a new key.
+    const next = await turnOn(server, now, { password })
+    expect(next.key).not.toBe(key)
+    const refused = await request(
+      '/two-factor/verify-totp',
+      { code: totp(key) },
+      cookiesOf(await signIn(server)),
+    )
+    expect(refused.status).toBe(401)
+  })
+
+  it('needs a code from someone without a password', async () => {
+    const { server, request, cookie, key, backupCodes } =
+      await withTwoFactor(true)
+    const ask = async (path: string, code?: string) =>
+      request(`/two-factor/${path}`, { password: code }, cookie)
+    for (const path of ['disable', 'generate-backup-codes']) {
+      for (const code of [undefined, '', wrongCode]) {
+        expect((await ask(path, code)).status).toBe(401)
+      }
+    }
+    expect((await stored())?.failedVerificationCount).toBe(6)
+
+    const fresh = await ask('generate-backup-codes', ` ${backupCodes[0]} `)
+    const codes = (await json(fresh)).backupCodes as string[]
+    expect(codes).toHaveLength(10)
+    expect((await stored())?.failedVerificationCount).toBe(0)
+    expect((await ask('disable', backupCodes[1])).status).toBe(401)
+    // As the app shows it.
+    const code = totp(key).replace(/^.../, '$& ')
+    const off = await ask('disable', code)
+    expect(off.status).toBe(200)
+    expect(await stored()).toBeUndefined()
+    expect(await signedIn(server, cookiesOf(off))).toBe(true)
+    expect((await server.google()).location).toBe('/dashboard')
+  })
+
+  it('without a password also waits after 10 wrong codes', async () => {
+    const { request, cookie, key } = await withTwoFactor(true)
+    const turnOff = async (code: string) =>
+      (
+        await json(
+          await request('/two-factor/disable', { password: code }, cookie),
+        )
+      ).code
+    const wrong = await Promise.all(
+      Array.from({ length: 12 }, () => turnOff(wrongCode)),
+    )
+    const locked = 'ACCOUNT_TEMPORARILY_LOCKED'
+    expect(wrong.filter((code) => code === locked)).toHaveLength(2)
+    expect(await turnOff(totp(key))).toBe(locked)
+
+    await getDb().update(twoFactor).set({ lockedUntil: new Date() })
+    expect(await turnOff(wrongCode)).toBe('INVALID_BACKUP_CODE')
+    expect(await stored()).toMatchObject({
+      failedVerificationCount: 1,
+      lockedUntil: null,
+    })
+    expect(await turnOff(totp(key))).toBeUndefined()
+  })
+})
+
+it('can be turned off in the database, as docs/configuration.md says', async () => {
+  const { server, id } = await withTwoFactor()
+  const docs = readFileSync('docs/configuration.md', 'utf8')
+  const commands = /<<'SQL'\n([\s\S]+?)\nSQL\n/.exec(docs)![1]!
+  // As psql does it.
+  await getPool().query(commands.replaceAll(":'email'", "'Ada@example.com'"))
+  expect(await stored()).toBeUndefined()
+  expect(await sessions()).toEqual([])
+  const cookie = cookiesOf(await signIn(server))
+  expect(await signedIn(server, cookie)).toBe(true)
+  expect(await sessions()).toMatchObject([{ userId: id }])
+})
+
+it('changes only the person who is signed in', async () => {
+  const { server, request, id } = await withTwoFactor()
+  const eve = await request('/sign-up/email', {
+    name: 'Eve',
+    email: 'eve@example.com',
+    password,
+  })
+  const cookie = cookiesOf(eve)
+  const about = { password, userId: id, email }
+  for (const [path, body] of [
+    ['disable', about],
+    ['generate-backup-codes', about],
+  ] as const) {
+    const refused = await request(`/two-factor/${path}`, body, cookie)
+    expect(await json(refused)).toMatchObject({
+      code: 'TWO_FACTOR_NOT_ENABLED',
+    })
+    expect((await request(`/two-factor/${path}`, body)).status).toBe(401)
+  }
+  await request('/two-factor/enable', about, cookie)
+  const rows = await getDb()
+    .select()
+    .from(twoFactor)
+    .where(eq(twoFactor.userId, id))
+  expect(rows).toMatchObject([{ verified: true }])
+  expect(await json(await signIn(server))).toMatchObject({
+    twoFactorRedirect: true,
+  })
+})

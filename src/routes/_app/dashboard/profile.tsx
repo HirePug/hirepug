@@ -29,6 +29,7 @@ import {
 } from '#/components/form.tsx'
 import { PageTitle, Section } from '#/components/page.tsx'
 import { LocalTime, formatLocal } from '#/components/time.tsx'
+import { TwoFactorSection } from '#/components/two-factor.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { signatureSchema } from '#/lib/email-templates.ts'
@@ -42,6 +43,7 @@ import {
   sessionsQuery,
   signOutOtherSessions,
   signOutSession,
+  twoFactorQuery,
 } from '#/lib/functions/session.ts'
 import { isOtherPersonError } from '#/lib/page-organization.ts'
 
@@ -51,6 +53,7 @@ export const Route = createFileRoute('/_app/dashboard/profile')({
       queryClient.ensureQueryData(sessionsQuery),
       queryClient.ensureQueryData(signatureQuery),
       queryClient.ensureQueryData(calendarLinkQuery),
+      queryClient.ensureQueryData(twoFactorQuery),
     ]),
   head: () => ({ meta: [{ title: 'My profile · HirePug' }] }),
   component: Profile,
@@ -63,6 +66,7 @@ function Profile() {
       <div>
         <SignatureSection />
         <CalendarSection />
+        <TwoFactorSection />
         <SessionsSection />
       </div>
     </>
