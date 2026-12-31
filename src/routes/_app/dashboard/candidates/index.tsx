@@ -41,6 +41,12 @@ import { tagsQuery } from '#/lib/functions/tags.ts'
 /** How many rows come first, and how many more each "Show more" adds. */
 const STEP = 20
 
+/**
+ * "Loading…" comes after 0.3 seconds when the page opens, and goes as soon as
+ * the page is ready.
+ */
+const opening = { pendingMs: 300, pendingMinMs: 0 }
+
 const defaults = {
   q: '',
   stage: '',
@@ -68,6 +74,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     shown: z.int().min(1).max(MAX_SHOWN).default(STEP).catch(STEP),
   }),
   search: { middlewares: [stripSearchParams(defaults)] },
+  ...opening,
   // Not in the loader: a page that was open before shows without waiting for it,
   // and whether there is a link is decided as the page opens.
   beforeLoad: async ({ context: { queryClient }, cause }) => {
@@ -199,6 +206,11 @@ function Candidates() {
   const filtered = Boolean(
     job || tag || filter.q || filter.stage || filter.status,
   )
+  useEffect(() => {
+    // On the open page, a filter keeps it in place as long as on other pages.
+    Route.update({ pendingMs: undefined, pendingMinMs: undefined })
+    return () => void Route.update(opening)
+  }, [])
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (!waiting) return
@@ -347,9 +359,12 @@ function Candidates() {
             <div
               className={cn(
                 // Room for two lines on a phone.
-                'flex min-w-0 items-start gap-x-4 max-sm:min-h-[62px] max-sm:flex-row-reverse max-sm:justify-end',
+                'flex min-w-0 items-start gap-x-4 max-sm:min-h-[62px]',
                 reviewLink
                   ? [
+                      // Under the title, the button comes first, so that it
+                      // stays at the left edge when the link goes.
+                      '@max-[43rem]:flex-row-reverse @max-[43rem]:justify-end',
                       // The link wraps before the button does.
                       'sm:*:last:shrink-0 @max-md:gap-x-2',
                       // Or the long text would take four lines. The link takes

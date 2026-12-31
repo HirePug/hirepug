@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import { MAX_UNREAD } from '#/lib/notifications.ts'
-import type { After } from '#/lib/notifications.ts'
+import type { Place, WhatToRead } from '#/lib/notifications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { seesApplication, seesNote } from '#/server/db/job-access.ts'
@@ -71,9 +72,17 @@ const isShown = (viewer: Viewer) =>
         ),
   )
 
-/** The latest ones, or those that come after one in the list. */
-export async function listNotifications(viewer: Viewer, after?: After) {
-  const rows = await getDb()
+/** Those that are newer (>) or older (<) than a place in the list. */
+const isAt = (side: '<' | '<=' | '>' | '>=', { createdAt, id }: Place) =>
+  sql`(${notification.createdAt}, ${notification.id}) ${sql.raw(side)} (${createdAt}::timestamptz, ${id}::uuid)`
+
+/** The latest ones, those that come after a place in the list, or all from the
+ * latest down to a place. */
+export async function listNotifications(
+  viewer: Viewer,
+  { after, downTo }: { after?: Place; downTo?: Place } = {},
+) {
+  const query = getDb()
     .select({
       id: notification.id,
       type: notification.type,
@@ -98,31 +107,54 @@ export async function listNotifications(viewer: Viewer, after?: After) {
     .where(
       and(
         isShown(viewer),
-        after &&
-          sql`(${notification.createdAt}, ${notification.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`,
+        after && isAt('<', after),
+        downTo && isAt('>=', downTo),
       ),
     )
     .orderBy(desc(notification.createdAt), desc(notification.id))
-    .limit(AT_ONCE + 1)
+  if (downTo) {
+    const items = await query
+    if (items.length > 0) {
+      const older = await count(viewer, 1, isAt('<', downTo))
+      return { items, hasMore: older > 0 }
+    }
+    // All of it is gone.
+    return listNotifications(viewer)
+  }
+  const rows = await query.limit(AT_ONCE + 1)
   return { items: rows.slice(0, AT_ONCE), hasMore: rows.length > AT_ONCE }
 }
 
-/** Counts no further than what is shown as a number. */
-export function countUnread(viewer: Viewer) {
+function count(viewer: Viewer, limit: number, which?: SQL) {
   const db = getDb()
   return db.$count(
     db
       .select({ id: notification.id })
       .from(notification)
-      .where(and(isShown(viewer), isNull(notification.readAt)))
-      .limit(MAX_UNREAD + 1)
-      .as('unread'),
+      .where(and(isShown(viewer), which))
+      .limit(limit)
+      .as('counted'),
   )
 }
 
-/** Marks what the viewer can see as read: all of it, or what is about one
- * application. Returns whether there was anything. */
-export async function markRead(viewer: Viewer, applicationId?: string) {
+/** Counts the unread ones up to the newest in the viewer's list, and those that
+ * came later. Null is for an empty list. Without a list, nothing is newer.
+ * Neither goes further than what is shown as a number. */
+export async function countUnread(viewer: Viewer, newest?: Place | null) {
+  const unread = (which?: SQL) =>
+    count(viewer, MAX_UNREAD + 1, and(isNull(notification.readAt), which))
+  if (newest === null) return { older: 0, newer: await unread() }
+  if (!newest) return { older: await unread(), newer: 0 }
+  const [older, newer] = await Promise.all([
+    unread(isAt('<=', newest)),
+    unread(isAt('>', newest)),
+  ])
+  return { older, newer }
+}
+
+/** Marks what the viewer can see as read: all of it up to a place in the list, or
+ * what is about one application. Returns whether there was anything. */
+export async function markRead(viewer: Viewer, which: WhatToRead) {
   const rows = await getDb()
     .update(notification)
     .set({ readAt: new Date() })
@@ -130,9 +162,9 @@ export async function markRead(viewer: Viewer, applicationId?: string) {
       and(
         isShown(viewer),
         isNull(notification.readAt),
-        applicationId
-          ? eq(notification.applicationId, applicationId)
-          : undefined,
+        'upTo' in which
+          ? isAt('<=', which.upTo)
+          : eq(notification.applicationId, which.applicationId),
       ),
     )
     .returning({ id: notification.id })

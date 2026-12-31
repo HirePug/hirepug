@@ -888,6 +888,7 @@ test('the link to the emails to review never moves the list', async ({
   )
   const link = page.getByRole('link', { name: /emails? needs? review$/ })
   const search = page.getByLabel('Search by name or email')
+  const list = page.locator('[data-slot=table-container]')
   const exportButton = page.getByRole('button', { name: /^Export/ })
   const status = page.getByLabel('Status', { exact: true })
   const sentence = page.getByRole('main').locator('p[aria-live]')
@@ -910,8 +911,24 @@ test('the link to the emails to review never moves the list', async ({
     await sidebar.getByRole('link', { name: 'Candidates' }).click()
     await expect(sentence).toHaveText(everyone)
   }
+  /** On one row, the button at the edge that the list has on that side. */
+  const expectOrder = async (wide: boolean) => {
+    const [button, review, table] = await Promise.all(
+      [exportButton, link, list].map(async (of) => (await of.boundingBox())!),
+    )
+    if (wide) {
+      expect(button!.x + button!.width).toBeCloseTo(table!.x + table!.width, 0)
+      expect(review!.x + review!.width).toBeLessThanOrEqual(button!.x)
+    } else {
+      expect(button!.x).toBeCloseTo((await place(search.locator('..')))[0]!, 0)
+      expect(review!.x).toBeGreaterThanOrEqual(button!.x + button!.width)
+    }
+    expect(review!.y).toBeLessThan(button!.y + button!.height)
+    expect(button!.y).toBeLessThan(review!.y + review!.height)
+  }
 
-  for (const width of [375, 768]) {
+  for (const width of [375, 640, 768, 1280]) {
+    const wide = width === 1280
     await page.setViewportSize({ width, height: 800 })
     await page.goto('/dashboard/candidates')
     await page.waitForLoadState('networkidle')
@@ -926,9 +943,16 @@ test('the link to the emails to review never moves the list', async ({
     await leave()
     await comeBack()
     await expect(link).toHaveText('1 email needs review')
+    await expectOrder(wide)
+    // With a longer text in the button.
+    await filterBy('active', '2 candidates match')
+    await expect(exportButton).toHaveText('Export 2 applications as CSV')
+    await expectOrder(wide)
+    await filterBy('', everyone)
 
     const before = await place(search)
     const button = await place(exportButton)
+    const rows = await place(list)
     await removeEmails(cook)
     await filterBy('active', '2 candidates match')
     await expect(link).toHaveCount(0)
@@ -936,11 +960,14 @@ test('the link to the emails to review never moves the list', async ({
     await filterBy('', everyone)
     expect(await place(search)).toEqual(before)
     expect(await place(exportButton)).toEqual(button)
+    expect(await place(list)).toEqual(rows)
     await addEmails(cook, 2)
     await filterBy('rejected', '0 candidates match')
     await expect(link).toHaveText('2 emails need review')
     expect(await place(search)).toEqual(before)
     await filterBy('', everyone)
+    expect(await place(exportButton)).toEqual(button)
+    expect(await place(list)).toEqual(rows)
 
     // The last one is dealt with while someone is on another page.
     await leave()
@@ -970,6 +997,138 @@ test('the link to the emails to review never moves the list', async ({
     await page.context().setOffline(false)
     await removeEmails(cook)
   }
+})
+
+test('Candidates soon shows that it loads, but only as it opens', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Way Back')
+  const cook = jobOf(
+    await createBoard(page, 'Cook', {
+      Applied: Array.from(
+        { length: 20 },
+        (_, index) => `Person ${101 + index}`,
+      ),
+    }),
+  )
+  await addEmails(cook, 1)
+  const link = page.getByRole('link', { name: '1 email needs review' })
+  const search = page.getByLabel('Search by name or email')
+  const status = page.getByLabel('Status', { exact: true })
+  const clear = page.getByRole('button', { name: 'Clear filters' })
+  const everyone = '20 candidates across 0 open jobs'
+  const loading = page.getByText('Loading…')
+  const sidebar = page.getByRole('complementary')
+  const heading = (name: string) =>
+    page.getByRole('heading', { name, exact: true, level: 1 })
+  const sentence = page.getByRole('main').locator('p[aria-live]')
+  /** Where the search is, also after scrolling. */
+  const top = () =>
+    search.evaluate(
+      (element) => element.getBoundingClientRect().top + window.scrollY,
+    )
+  /** Runs it and waits until the page asks for data, which does not come. */
+  const hold = async (action: () => Promise<unknown>) => {
+    await page.unroute('**/_serverFn/**')
+    const release = await holdReload(page)
+    const asked = page.waitForRequest(
+      (request) =>
+        request.url().includes('/_serverFn/') && request.method() === 'GET',
+    )
+    await action()
+    await asked
+    return release
+  }
+  /** Time stands still, except where the test moves it on. */
+  const opensSlowly = async (from: string, open: () => Promise<unknown>) => {
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+    const release = await hold(open)
+    await page.clock.runFor(250)
+    await expect(heading(from)).toBeVisible()
+    await expect(loading).toHaveCount(0)
+    await page.clock.runFor(100)
+    await expect(loading).toBeVisible()
+    await expect(heading(from)).toHaveCount(0)
+    await expect(sidebar).toBeVisible()
+    release()
+    // Without any more time.
+    await expect(search).toBeVisible()
+    expect(await link.count()).toBe(1)
+    await expect(loading).toHaveCount(0)
+    await page.clock.resume()
+    expect(await top()).toBe(before)
+  }
+  /** The page and the focus, until almost a second has passed. */
+  const staysInPlace = async (
+    control: Locator,
+    change: () => Promise<unknown>,
+    text: string,
+  ) => {
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+    await control.focus()
+    const release = await hold(async () => {
+      await change()
+      // The search starts a moment after the last letter.
+      await page.clock.runFor(250)
+    })
+    await page.clock.runFor(700)
+    await expect(loading).toHaveCount(0)
+    await expect(search).toBeVisible()
+    await expect(control).toBeFocused()
+    release()
+    await page.clock.resume()
+    await expect(sentence).toHaveText(text)
+  }
+  const filterBy = async (name: string) => {
+    await staysInPlace(search, () => search.fill(name), '1 candidate matches')
+    await staysInPlace(
+      status,
+      () => status.selectOption('rejected'),
+      '0 candidates match',
+    )
+  }
+  const goHome = async () => {
+    await sidebar.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(heading('Home')).toBeVisible()
+  }
+
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.clock.install()
+  await page.goto('/dashboard/candidates?q=person+103')
+  await page.waitForLoadState('networkidle')
+  await expect(link).toHaveCount(1)
+  const before = await top()
+  await staysInPlace(clear, () => clear.click(), everyone)
+  await filterBy('person 101')
+
+  await goHome()
+  await opensSlowly('Home', () =>
+    sidebar.getByRole('link', { name: 'Candidates' }).click(),
+  )
+  await filterBy('person 102')
+  await clear.click()
+  await expect(sentence).toHaveText(everyone)
+  await goHome()
+  await opensSlowly('Home', () => page.goBack())
+
+  // Back to the same place in the list.
+  const last = page.getByRole('link', { name: 'Person 101' })
+  await last.scrollIntoViewIfNeeded()
+  const scrolled = () => page.evaluate(() => window.scrollY)
+  const place = await scrolled()
+  expect(place).toBeGreaterThan(0)
+  await last.click()
+  await expect(heading('Person 101')).toBeVisible()
+  await opensSlowly('Person 101', () => page.goBack())
+  expect(await scrolled()).toBe(place)
+
+  // Also for someone who was not there before.
+  await page.goto('/dashboard')
+  await page.waitForLoadState('networkidle')
+  await opensSlowly('Home', () =>
+    sidebar.getByRole('link', { name: 'Candidates' }).click(),
+  )
 })
 
 test('the search gets the focus of a button that clears the filters', async ({

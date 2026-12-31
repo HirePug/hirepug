@@ -157,6 +157,28 @@ test('the main pages have no accessibility problems axe can find', async ({
     [applicationId],
   )
 
+  // One that waits.
+  const tellAgain = () =>
+    queryDatabase(
+      'open',
+      `insert into notification
+         (organization_id, user_id, application_id, type)
+       select a.organization_id, member.user_id, a.id, 'application'
+       from application a join member using (organization_id) where a.id = $1`,
+      [applicationId],
+    )
+  const comeBack = () =>
+    page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    )
+  await comeBack()
+  await page.getByRole('button', { name: 'Show 1 new' }).click()
+  await expect(page.getByRole('button', { name: /new$/ })).toHaveCount(0)
+  await tellAgain()
+  await comeBack()
+  await expect(page.getByRole('button', { name: 'Show 1 new' })).toBeVisible()
+  found.push(...(await problems(page, 'a new notification waits')))
+
   await invite(page, 'someone.with.a.long.name@subsidiary.example.com')
   await addAuditEntry('Accessible Co')
   // For the buttons on the profile.

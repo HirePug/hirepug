@@ -10,6 +10,7 @@ import {
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { JobRole } from '#/lib/jobs.ts'
+import { placeOf } from '#/lib/notifications.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import { getEmailsToReview } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -128,6 +129,15 @@ const answer = async (applicationId: string, from = 'Ann@example.com') => {
 const setRole = (person: Viewer, role: Exclude<JobRole, 'lead'>) =>
   changeTeamRole(ada, jobId, person.userId, role)
 const items = async (viewer: Viewer) => (await listNotifications(viewer)).items
+const unread = async (viewer: Viewer) => (await countUnread(viewer)).older
+/** Up to a place that everything is before. */
+const markAll = (viewer: Viewer) =>
+  markRead(viewer, {
+    upTo: {
+      createdAt: '2100-01-01T00:00:00.000Z',
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    },
+  })
 const types = async (viewer: Viewer) =>
   (await items(viewer)).map(({ type }) => type)
 
@@ -193,7 +203,7 @@ describe('a new application', () => {
     ])
     for (const viewer of [bea, dan, eve]) {
       expect(await items(viewer)).toEqual([])
-      expect(await countUnread(viewer)).toBe(0)
+      expect(await unread(viewer)).toBe(0)
     }
   })
 
@@ -309,7 +319,7 @@ it('shows only what the viewer can see now, with the current names', async () =>
   const all = ['mention', 'answer', 'application']
   const expectShown = async (shown: string[]) => {
     expect((await types(cem)).sort()).toEqual([...shown].sort())
-    expect(await countUnread(cem)).toBe(shown.length)
+    expect(await unread(cem)).toBe(shown.length)
   }
   await expectShown(all)
 
@@ -319,8 +329,8 @@ it('shows only what the viewer can see now, with the current names', async () =>
   await feedback.updateNote(ada, saved!.id, 'Hi @Cem', true)
   await expectShown(['application'])
   // What they cannot see stays unread.
-  await markRead(cem)
-  await expect(countUnread(cem)).resolves.toBe(0)
+  await markAll(cem)
+  await expect(unread(cem)).resolves.toBe(0)
   await setRole(cem, 'can_create')
   expect(await types(cem)).toEqual([])
   await removeFromTeam(ada, jobId, cem.userId)
@@ -350,22 +360,22 @@ it('is only of one person in one company', async () => {
   const spy = await join('Spy', 'owner', elsewhere)
   for (const viewer of [adaElsewhere, spy, bea, dan]) {
     expect(await items(viewer)).toEqual([])
-    expect(await countUnread(viewer)).toBe(0)
-    expect(await markRead(viewer, id)).toBe(false)
-    expect(await markRead(viewer)).toBe(false)
+    expect(await unread(viewer)).toBe(0)
+    expect(await markRead(viewer, { applicationId: id })).toBe(false)
+    expect(await markAll(viewer)).toBe(false)
   }
-  expect(await countUnread(ada)).toBe(2)
+  expect(await unread(ada)).toBe(2)
 
   // Only what is about one application, and not that of a teammate.
-  expect(await markRead(ada, id)).toBe(true)
-  expect(await markRead(ada, id)).toBe(false)
+  expect(await markRead(ada, { applicationId: id })).toBe(true)
+  expect(await markRead(ada, { applicationId: id })).toBe(false)
   expect(
     (await items(ada)).map((item) => [item.applicationId, item.isUnread]),
   ).toEqual([
     [other, true],
     [id, false],
   ])
-  expect(await countUnread(cem)).toBe(2)
+  expect(await unread(cem)).toBe(2)
 })
 
 it('comes in parts, without a double or a missing one', async () => {
@@ -382,20 +392,98 @@ it('comes in parts, without a double or a missing one', async () => {
   await getDb()
     .insert(notification)
     .values(Array.from({ length: 101 }, () => ({ ...row, createdAt })))
-  expect(await countUnread(ada)).toBe(100)
+  expect(await unread(ada)).toBe(100)
   const first = await listNotifications(ada)
   expect([first.items.length, first.hasMore]).toEqual([50, true])
   await getDb().insert(notification).values(row)
-  const second = await listNotifications(ada, first.items.at(-1))
+  const second = await listNotifications(ada, {
+    after: placeOf(first.items.at(-1)!),
+  })
   expect([second.items.length, second.hasMore]).toEqual([50, true])
-  const third = await listNotifications(ada, second.items.at(-1))
+  const third = await listNotifications(ada, {
+    after: placeOf(second.items.at(-1)!),
+  })
   expect([third.items.length, third.hasMore]).toEqual([1, false])
   const ids = [first, second, third].flatMap((part) =>
     part.items.map((item) => item.id),
   )
   expect(new Set(ids).size).toBe(101)
-  await markRead(ada)
-  expect(await countUnread(ada)).toBe(0)
+  await markAll(ada)
+  expect(await unread(ada)).toBe(0)
+})
+
+it('ends at a place in the list, also among those of one moment', async () => {
+  const id = await apply('Ann')
+  await getDb().delete(notification)
+  const row = {
+    organizationId: orgId,
+    userId: ada.userId,
+    applicationId: id,
+    type: 'application' as const,
+  }
+  const at = (second: number) => new Date(Date.UTC(2026, 3, 3, 10, 0, second))
+  await getDb()
+    .insert(notification)
+    .values([1, 2, 2, 2, 3].map((n) => ({ ...row, createdAt: at(n) })))
+  // Of a teammate, and of the same person in another company.
+  const elsewhere = await createOrg('other')
+  await getDb()
+    .insert(notification)
+    .values([
+      { ...row, userId: cem.userId, createdAt: at(3) },
+      { ...row, organizationId: elsewhere, createdAt: at(3) },
+    ])
+  const all = await items(ada)
+  const middle = placeOf(all[2]!)
+  expect(all.map(({ createdAt }) => createdAt.getUTCSeconds())).toEqual([
+    3, 2, 2, 2, 1,
+  ])
+  expect(await countUnread(ada, middle)).toEqual({ older: 3, newer: 2 })
+  expect(await countUnread(ada, null)).toEqual({ older: 0, newer: 5 })
+  expect(await countUnread(ada)).toEqual({ older: 5, newer: 0 })
+  const down = await listNotifications(ada, { downTo: middle })
+  expect(down).toEqual({ items: all.slice(0, 3), hasMore: true })
+  expect(await listNotifications(ada, { downTo: placeOf(all[4]!) })).toEqual({
+    items: all,
+    hasMore: false,
+  })
+
+  // The place of someone else shows and marks only the viewer's own.
+  expect(await countUnread(cem, middle)).toEqual({ older: 0, newer: 1 })
+  expect(await countUnread(dan, middle)).toEqual({ older: 0, newer: 0 })
+  expect(await markRead(cem, { upTo: middle })).toBe(false)
+  expect(await markRead(dan, { upTo: placeOf(all[0]!) })).toBe(false)
+  expect(await countUnread(ada, middle)).toEqual({ older: 3, newer: 2 })
+
+  expect(await markRead(ada, { upTo: middle })).toBe(true)
+  expect((await items(ada)).map(({ isUnread }) => isUnread)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+  ])
+  expect(await countUnread(ada, middle)).toEqual({ older: 0, newer: 2 })
+  expect(await countUnread(cem)).toEqual({ older: 1, newer: 0 })
+  const [other] = await getDb()
+    .select()
+    .from(notification)
+    .where(eq(notification.organizationId, elsewhere))
+  expect(other!.readAt).toBeNull()
+
+  // Only what they may see now.
+  await removeFromTeam(ada, jobId, cem.userId)
+  expect(await countUnread(cem, null)).toEqual({ older: 0, newer: 0 })
+
+  // The list goes on when all that was shown is gone.
+  await getDb().delete(notification).where(eq(notification.id, all[0]!.id))
+  expect(await listNotifications(ada, { downTo: placeOf(all[0]!) })).toEqual({
+    items: all.slice(1).map((item) => ({
+      ...item,
+      isUnread: item.id === all[1]!.id,
+    })),
+    hasMore: false,
+  })
 })
 
 it('goes with the person, and stays with who leaves only their job', async () => {

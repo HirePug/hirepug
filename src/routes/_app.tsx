@@ -46,7 +46,7 @@ import { billingPageQuery } from '#/lib/functions/billing.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { unreadQuery } from '#/lib/functions/notifications.ts'
 import { checkPage, viewerQuery } from '#/lib/functions/session.ts'
-import { MAX_UNREAD } from '#/lib/notifications.ts'
+import { shownNumber } from '#/lib/notifications.ts'
 import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
@@ -158,9 +158,9 @@ function useNumberInTitle(number: string) {
 
 function AppLayout() {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
-  const { data: unread = 0 } = useQuery(unreadQuery)
-  const number =
-    unread > MAX_UNREAD ? `${MAX_UNREAD}+` : unread > 0 ? String(unread) : ''
+  const { data: unread } = useQuery(unreadQuery)
+  const count = unread ? unread.older + unread.newer : 0
+  const number = count > 0 ? shownNumber(count) : ''
   useNumberInTitle(number)
   const checkout = useMatch({
     from: '/_app/settings/billing',
@@ -224,19 +224,19 @@ function AppLayout() {
                   {...link}
                   className={cn(
                     'flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 font-semibold hover:bg-tint-strong/60',
-                    // On a phone always as wide, so that a new number does not
-                    // move the entries after it.
+                    // On a phone always as wide, with room for a number beside
+                    // the bell, so that a new one moves nothing.
                     link.to === '/dashboard/feed' &&
-                      'max-md:relative max-md:w-16 max-md:justify-center max-md:px-0',
+                      'max-md:relative max-md:w-16 max-md:pr-0 max-md:pl-4',
                   )}
                   activeProps={{ className: 'bg-peach hover:bg-peach!' }}
                 >
                   <Icon className="size-5" />
                   {link.to === '/dashboard/feed' ? (
                     <>
-                      <span className="max-md:sr-only">{label}</span>
+                      <span className="grow max-md:sr-only">{label}</span>
                       {number && (
-                        <Badge className="ml-auto bg-primary px-2 text-primary-foreground tabular-nums max-md:absolute max-md:top-0.5 max-md:left-7 max-md:min-w-5 max-md:px-1 max-md:py-0 max-md:text-xs">
+                        <Badge className="bg-primary px-2 text-primary-foreground tabular-nums max-md:absolute max-md:top-0.5 max-md:left-8 max-md:min-w-5 max-md:px-0.5 max-md:py-0 max-md:text-xs md:-ml-1.5">
                           {number}
                           <span className="sr-only"> unread</span>
                         </Badge>

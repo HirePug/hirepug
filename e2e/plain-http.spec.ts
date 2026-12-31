@@ -85,6 +85,31 @@ test('downloads work without HTTPS', async ({ page }) => {
   expect(await csv.failure()).toBeNull()
 })
 
+test('a download without HTTPS and a Referer says why it is refused', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Office Privacy')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const data = page.getByRole('link', { name: 'Download data' })
+  await expect(data).toBeVisible()
+  let files = 0
+  page.on('download', () => files++)
+  // As a privacy setting or an extension does.
+  await page.evaluate(() => {
+    const referrer = document.createElement('meta')
+    referrer.name = 'referrer'
+    referrer.content = 'no-referrer'
+    document.head.append(referrer)
+  })
+  await data.click()
+  await expect(page.locator('[data-sonner-toast]')).toHaveText([
+    'Nothing was downloaded. Your browser did not tell HirePug that you started this here. A privacy setting or an extension can cause that. Turn it off for HirePug, then try again.',
+  ])
+  expect(files).toBe(0)
+})
+
 test('a published job is shared without HTTPS', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Office Jobs')
   await createDraft(page, 'Baker', 'Bread')
