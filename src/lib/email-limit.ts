@@ -1,3 +1,6 @@
+import { emailDelays } from '#/lib/email-templates.ts'
+import type { EmailDelay } from '#/lib/email-templates.ts'
+
 // The daily limit on emails to candidates, on HirePug Cloud only. The server and
 // the page say the same about it.
 
@@ -34,13 +37,41 @@ export const bulkLeftText = (
   return `${line} Only the ${first} of the ${people} people you selected ${get} this email, in the order of the table. For the ${others} it is marked "Not sent: daily limit".`
 }
 
+const othersNotSent = (count: number) =>
+  `The ${count === 1 ? 'other one was' : 'others were'} not sent: daily limit.`
+
 /** What happened to an email to several people. */
 export const bulkSentText = (queued: number, notSent: number) =>
   notSent === 0
     ? `${emails(queued)} queued`
     : queued === 0
       ? 'No email was sent: daily limit.'
-      : `${queued} of ${emails(queued + notSent)} queued. The ${notSent === 1 ? 'other one was' : 'others were'} not sent: daily limit.`
+      : `${queued} of ${emails(queued + notSent)} queued. ${othersNotSent(notSent)}`
+
+/** What a move did with the automatic email of the stage. */
+export type AutomaticEmails = {
+  queued: number
+  notSent: number
+  delayMinutes: EmailDelay
+}
+
+/** Adds that to what is said about the move. */
+export function withAutomaticEmails(
+  message: string,
+  automatic: AutomaticEmails | undefined,
+) {
+  if (!automatic) return message
+  const { queued, notSent, delayMinutes } = automatic
+  const time = emailDelays[delayMinutes]
+  const isOne = queued + notSent === 1
+  const text =
+    queued === 0
+      ? `No ${isOne ? 'email' : 'emails'}: daily limit.`
+      : isOne
+        ? `Email in ${time}.`
+        : `${emails(queued)} in ${time}.${notSent > 0 ? ` ${othersNotSent(notSent)}` : ''}`
+  return `${message.replace(/\.$/, '')}. ${text}`
+}
 
 const firstVersion = 'The first version was already'
 

@@ -7,12 +7,14 @@ import {
   inArray,
   isNotNull,
   lte,
+  max,
   ne,
   sql,
 } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Attachment } from '#/lib/application.ts'
 import { bulkSavedBeforeText, savedBeforeText } from '#/lib/email-limit.ts'
+import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import {
   defaultTemplates,
   fillTemplate,
@@ -45,6 +47,7 @@ import {
 import type { Viewer } from '#/server/db/job-access.ts'
 import { isMember } from '#/server/db/organizations.ts'
 import {
+  activity,
   application,
   candidate,
   emailAttachment,
@@ -56,6 +59,7 @@ import {
   job,
   member,
   organization,
+  stageAutomation,
   user,
 } from '#/server/db/schema.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
@@ -511,6 +515,7 @@ export async function emailCandidates(
     attach,
     dailyLimit,
     schedule,
+    automaticStageId,
   }: {
     /** The team member who sends it. Without one, a full name that could contain
      * a link is shortened. */
@@ -538,6 +543,9 @@ export async function emailCandidates(
     /** Sends it at a later time, and counts it on that day. Only for emails with
      * nothing more than a text and files. `id` is that of the email it replaces. */
     schedule?: { at: Date; id?: string }
+    /** The stage whose automatic email this is. Nobody reads it before it goes,
+     * so a full name that could contain a link is shortened here too. */
+    automaticStageId?: string
   },
 ) {
   // Not in the validator, whose errors are not for people to read.
@@ -588,7 +596,8 @@ export async function emailCandidates(
     const fill = (value: string) =>
       fillTemplate(value, {
         candidate_first_name: firstName(name),
-        candidate_full_name: senderId ? name : safeFullName(name),
+        candidate_full_name:
+          senderId && !automaticStageId ? name : safeFullName(name),
         job_title: jobTitle,
         company_name: company,
       })
@@ -603,7 +612,9 @@ export async function emailCandidates(
       applicationId,
       interviewId,
       sentBy: senderId,
-      sendAs: sendAs === senderId ? undefined : sendAs,
+      // The account behind an automatic email can be deleted.
+      sendAs: sendAs === senderId || !sender ? undefined : sendAs,
+      automaticStageId,
       toCandidate: true,
       body,
     }
@@ -829,6 +840,81 @@ export const sendBulkEmail = (
     )
   })
 
+/** Which of these people left a stage last by a move that canceled its automatic
+ * email. */
+async function canceledByLeaving(
+  tx: Tx,
+  stageId: string,
+  applicationIds: string[],
+) {
+  const leftAt = tx
+    .select({ at: max(activity.createdAt) })
+    .from(activity)
+    .where(
+      and(
+        eq(activity.applicationId, emailMessage.applicationId),
+        eq(activity.type, 'moved'),
+        sql`${activity.data}->'from'->>'id' = ${stageId}`,
+      ),
+    )
+  const rows = await tx
+    .select({ id: emailMessage.applicationId })
+    .from(emailMessage)
+    .where(
+      and(
+        inArray(emailMessage.applicationId, applicationIds),
+        eq(emailMessage.automaticStageId, stageId),
+        eq(emailMessage.unsentReason, 'moved'),
+        // Both have the time of the transaction of that move.
+        eq(emailMessage.createdAt, leftAt),
+      ),
+    )
+  return applicationIds.filter((id) => rows.some((row) => row.id === id))
+}
+
+/** Schedules the automatic email of a stage, if it has one that is turned on, for
+ * people whom the viewer has just moved there. With `isUndo` only for those whom
+ * the undone move took it away from. Returns nothing when nobody gets one. */
+export async function startAutomaticEmails(
+  tx: Tx,
+  { orgId, userId }: Viewer,
+  stageId: string,
+  /** The daily limit stops those at the end. */
+  applicationIds: string[],
+  isUndo: boolean,
+): Promise<AutomaticEmails | undefined> {
+  const [found] = await tx
+    .select()
+    .from(stageAutomation)
+    .where(
+      and(
+        eq(stageAutomation.stageId, stageId),
+        eq(stageAutomation.organizationId, orgId),
+        eq(stageAutomation.active, true),
+      ),
+    )
+  if (!found) return undefined
+  const { subject, body, sendAs, delayMinutes } = found
+  const { queued, notSent } = await emailCandidates(
+    tx,
+    orgId,
+    isUndo
+      ? await canceledByLeaving(tx, stageId, applicationIds)
+      : applicationIds,
+    { subject, body },
+    {
+      senderId: userId,
+      sendAs: sendAs ?? undefined,
+      dailyLimit: 'records the rest as not sent',
+      schedule: { at: new Date(Date.now() + delayMinutes * 60_000) },
+      automaticStageId: stageId,
+    },
+  )
+  return queued + notSent.length > 0
+    ? { queued, notSent: notSent.length, delayMinutes }
+    : undefined
+}
+
 const isScheduled = eq(emailMessage.status, 'scheduled')
 
 /** What is needed to send a scheduled email. Lock its application first. */
@@ -841,6 +927,11 @@ async function findScheduled(tx: Tx, condition: SQL | undefined) {
       jobId: application.jobId,
       sentBy: emailMessage.sentBy,
       sendAs: emailMessage.sendAs,
+      stageId: application.stageId,
+      applicationStatus: application.status,
+      automaticStageId: emailMessage.automaticStageId,
+      /** Whether that stage still sends its automatic email. */
+      isTurnedOn: stageAutomation.active,
       subject: emailMessage.subject,
       body: emailMessage.body,
       draft: emailMessage.draft,
@@ -862,6 +953,10 @@ async function findScheduled(tx: Tx, condition: SQL | undefined) {
     .innerJoin(application, eq(application.id, emailMessage.applicationId))
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(organization, eq(organization.id, application.organizationId))
+    .leftJoin(
+      stageAutomation,
+      eq(stageAutomation.stageId, emailMessage.automaticStageId),
+    )
     .where(condition)
   return row
 }
@@ -888,11 +983,22 @@ async function whoCannotSend(
   if (draft?.from && !canSend(draft.from)) return 'send_as'
 }
 
+/** Why an automatic email is canceled when its time comes, if it is. */
+function whyCanceled(email: Scheduled) {
+  const { automaticStageId, stageId, applicationStatus, isTurnedOn } = email
+  if (!automaticStageId) return undefined
+  if (stageId !== automaticStageId) return 'moved'
+  if (applicationStatus === 'rejected' || applicationStatus === 'withdrawn')
+    return applicationStatus
+  return isTurnedOn ? undefined : 'turned_off'
+}
+
 /** Turns a scheduled email into one that is being sent, to the address that the
  * candidate has now. */
 async function sendScheduled(tx: Tx, email: Scheduled) {
   const { id, organizationId, applicationId, sentBy, sendAs } = email
-  const { subject, body, scheduledFor, to, company, files } = email
+  const { automaticStageId, subject, body, scheduledFor, to, company, files } =
+    email
   await tx.delete(emailMessage).where(eq(emailMessage.id, id))
   await queueEmail(
     tx,
@@ -902,6 +1008,7 @@ async function sendScheduled(tx: Tx, email: Scheduled) {
       applicationId,
       sentBy,
       sendAs,
+      automaticStageId,
       toCandidate: true,
       body,
       scheduledFor,
@@ -924,7 +1031,7 @@ async function sendScheduled(tx: Tx, email: Scheduled) {
 async function stopScheduled(
   tx: Tx,
   orgId: string,
-  condition: SQL,
+  condition: SQL | undefined,
   values: Pick<typeof emailMessage.$inferInsert, 'status' | 'unsentReason'>,
 ) {
   const stopped = await tx
@@ -940,18 +1047,24 @@ async function stopScheduled(
   )
 }
 
-/** Cancels what waits for people who were rejected or withdrew. The caller has
+/** Cancels what waits for people who were rejected or withdrew. For people who
+ * were moved, only the automatic email of the stage that they left. The caller has
  * locked their applications. */
 export const cancelScheduledEmails = (
   tx: Tx,
   orgId: string,
   applicationIds: string[],
-  unsentReason: 'rejected' | 'withdrawn',
+  unsentReason: 'rejected' | 'withdrawn' | 'moved',
 ) =>
   stopScheduled(
     tx,
     orgId,
-    inArray(emailMessage.applicationId, applicationIds),
+    and(
+      inArray(emailMessage.applicationId, applicationIds),
+      unsentReason === 'moved'
+        ? isNotNull(emailMessage.automaticStageId)
+        : undefined,
+    ),
     {
       status: 'canceled',
       unsentReason,
@@ -973,12 +1086,14 @@ export const sendDueEmail = (emailId: string) =>
     await lockForEmails(tx, orgId, [applicationId])
     const email = await findScheduled(tx, isDue)
     if (!email) return
+    const canceledFor = whyCanceled(email)
     const unsentReason =
+      canceledFor ??
       (await whoCannotSend(tx, email)) ??
       ((await getBilling(orgId, tx))?.readOnly ? 'read_only' : undefined)
     if (unsentReason) {
       await stopScheduled(tx, orgId, eq(emailMessage.id, emailId), {
-        status: 'not_sent',
+        status: canceledFor ? 'canceled' : 'not_sent',
         unsentReason,
       })
     } else await sendScheduled(tx, email)
@@ -1027,6 +1142,11 @@ export const editScheduledEmail = (
 ) =>
   getDb().transaction(async (tx) => {
     const email = await lockScheduled(tx, viewer, applicationId, emailId)
+    if (email.automaticStageId) {
+      throw new Error(
+        "An automatic email can't be edited. Cancel it and write one yourself.",
+      )
+    }
     if (email.savedAt.getTime() !== savedAt.getTime()) {
       throw new Error(
         'Someone else changed this email in the meantime. Close this and edit it again.',
@@ -1075,7 +1195,11 @@ export const sendScheduledNow = (
         refused === 'sender' ? email.sentBy : email.sendAs,
       )
       throw new Error(
-        `${person?.name ?? 'This person'} can't send emails for this job any more. Edit the email to choose someone else.`,
+        `${person?.name ?? 'This person'} can't send emails for this job any more. ${
+          email.automaticStageId
+            ? 'Cancel this email and write one yourself.'
+            : 'Edit the email to choose someone else.'
+        }`,
       )
     }
     if (limitDay(email.scheduledFor) !== limitDay()) {

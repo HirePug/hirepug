@@ -1,9 +1,13 @@
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import type { JobInput } from '#/lib/jobs.ts'
+import { automaticEmailChanged, senderRefused } from '#/lib/email-templates.ts'
+import type { AutomaticEmail } from '#/lib/email-templates.ts'
+import type { JobInput, JobRole } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import { changeApplications } from '#/server/db/applications.ts'
+import { listTeamSenders } from '#/server/db/job-access.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
@@ -12,6 +16,8 @@ import {
   emailMessage,
   emailTemplate,
   job,
+  jobMember,
+  member,
   organization,
   stage as stageTable,
   user,
@@ -618,6 +624,136 @@ describe('stages', () => {
         data: { from: { name: 'Screening' }, to: { name: 'Interview' } },
       },
     ])
+  })
+})
+
+describe('the automatic email of a stage', () => {
+  const email: AutomaticEmail = {
+    subject: 'Hi [first name]',
+    body: 'About [job title]',
+    sendAs: null,
+    delayMinutes: 30,
+    active: true,
+  }
+  let jobId: string
+  let stageId: string
+  let viewer: Viewer
+
+  const join = async (name: string, role?: JobRole, orgId = orgA) => {
+    const [person] = await getDb()
+      .insert(user)
+      .values({ name, email: `${name}@x.com` })
+      .returning()
+    await getDb()
+      .insert(member)
+      .values({ userId: person!.id, organizationId: orgId, role: 'member' })
+    if (role) {
+      await getDb()
+        .insert(jobMember)
+        .values({ organizationId: orgId, jobId, userId: person!.id, role })
+    }
+    return { orgId, userId: person!.id, role: 'member' }
+  }
+  const save = (
+    next: AutomaticEmail | null,
+    original: AutomaticEmail | null = null,
+    by = viewer,
+    id = stageId,
+  ) => jobs.saveAutomaticEmail(by, id, next, original)
+  const saved = (id = jobId) => jobs.listAutomaticEmails(viewer, id)
+
+  beforeEach(async () => {
+    viewer = asOwner(orgA, userId)
+    jobId = await jobs.createJob(viewer, input)
+    stageId = (await jobs.listStages(viewer, jobId))[2]!.id
+  })
+
+  it('is added, changed and removed, but not over a change by someone else', async () => {
+    const paused = { ...email, active: false }
+    await save(email)
+    expect(await saved()).toEqual([{ stageId, ...email, sender: null }])
+    // The answer was lost, and they press Save again.
+    await save(email)
+    await save(paused, email)
+    for (const next of [{ ...email, subject: 'Mine' }, null])
+      await expect(save(next, email)).rejects.toThrow(automaticEmailChanged)
+    expect(await saved()).toEqual([{ stageId, ...paused, sender: null }])
+    await save(null, paused)
+    expect(await saved()).toEqual([])
+  })
+
+  it('can be sent by who can write to the candidates of the job', async () => {
+    let last: AutomaticEmail | null = null
+    for (const role of ['full_access', 'can_hire'] as const) {
+      const { userId: sendAs } = await join(role, role)
+      const next = { ...email, sendAs }
+      await save(next, last)
+      last = next
+      expect(await saved()).toEqual([{ stageId, ...next, sender: role }])
+    }
+    const before = await saved()
+    const others = [
+      await join('nobody'),
+      await join('reviewer', 'can_review'),
+      await join('writer', 'can_create'),
+      await join('spy', undefined, orgB),
+      { userId: crypto.randomUUID() },
+    ]
+    for (const { userId: sendAs } of others)
+      await expect(save({ ...email, sendAs })).rejects.toThrow(senderRefused)
+    expect(await saved()).toEqual(before)
+  })
+
+  it('is only for who may change the stages', async () => {
+    await save(email)
+    const before = await saved()
+    const refused = [
+      await join('hires', 'can_hire'),
+      await join('reviews', 'can_review'),
+      await join('creates', 'can_create'),
+      await join('nobody'),
+      asOwner(orgB, userId),
+    ]
+    for (const by of refused) {
+      for (const next of [{ ...email, active: false }, null])
+        await expect(save(next, email, by)).rejects.toThrow()
+      expect(await jobs.listAutomaticEmails(by, jobId)).toEqual([])
+      expect(await listTeamSenders(by, jobId)).toEqual([])
+    }
+    expect(await saved()).toEqual(before)
+    const lead = await join('full', 'full_access')
+    expect(await jobs.listAutomaticEmails(lead, jobId)).toEqual(before)
+    await save(null, email, lead)
+    expect(await saved()).toEqual([])
+  })
+
+  it('is refused for Applied, and when something is wrong with it', async () => {
+    const [applied] = await jobs.listStages(viewer, jobId)
+    await expect(save(email, null, viewer, applied!.id)).rejects.toThrow(
+      'The Applied stage cannot have an automatic email.',
+    )
+    for (const [changes, message] of [
+      [{ subject: ' ' }, 'Enter a subject.'],
+      [{ body: '' }, 'Write a message.'],
+      [{ body: 'Hi [nme]' }, "HirePug can't fill in [nme]."],
+      // The type says so too, but not to who calls the server directly.
+      [JSON.parse('{ "delayMinutes": 20 }'), 'Choose a time from the list.'],
+    ] as const)
+      await expect(save({ ...email, ...changes })).rejects.toThrow(message)
+    expect(await saved()).toEqual([])
+  })
+
+  it('is copied with the job, also paused, and goes with its stage', async () => {
+    await save({ ...email, active: false })
+    const copyId = await jobs.duplicateJob(viewer, jobId)
+    const stages = await jobs.listStages(viewer, copyId)
+    expect(await saved(copyId)).toEqual([
+      { stageId: stages[2]!.id, ...email, active: false, sender: null },
+    ])
+    expect(await names(copyId)).toEqual(await names(jobId))
+    await jobs.deleteStage(viewer, jobId, stageId)
+    expect(await saved()).toEqual([])
+    expect(await saved(copyId)).toHaveLength(1)
   })
 })
 

@@ -4,6 +4,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { embedSnippet } from '#/lib/careers.ts'
+import { automaticEmailSchema } from '#/lib/email-templates.ts'
 import {
   closingFields,
   formTabSchema,
@@ -65,12 +66,15 @@ export const getJob = createServerFn()
       ? await jobs.findJob(membership, id)
       : undefined
     if (!job) throw notFound()
-    const [rights, stages, questions, team] = await Promise.all([
-      access.getRights(membership, id),
-      jobs.listStages(membership, id),
-      jobs.listQuestions(membership, id),
-      access.listHiringTeam(membership, id),
-    ])
+    const [rights, stages, automaticEmails, senders, questions, team] =
+      await Promise.all([
+        access.getRights(membership, id),
+        jobs.listStages(membership, id),
+        jobs.listAutomaticEmails(membership, id),
+        access.listTeamSenders(membership, id),
+        jobs.listQuestions(membership, id),
+        access.listHiringTeam(membership, id),
+      ])
     const { organizationId, createdBy, ...details } = job
     return {
       ...details,
@@ -79,6 +83,11 @@ export const getJob = createServerFn()
       rights,
       canRemoveSample: job.isSample && canManage(membership.role),
       stages,
+      /** Of its stages, and whose name they can carry. Both are empty for who may
+       * not change the stages. */
+      automaticEmails,
+      senders,
+      viewerId: membership.userId,
       questions,
       team,
       // Previews use the id and stay on this host, where people are signed in.
@@ -237,6 +246,19 @@ export const saveStageScorecard = createServerFn({ method: 'POST' })
       data.traits,
       data.original,
     ),
+  )
+
+export const saveAutomaticEmail = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    z.object({
+      stageId: z.uuid(),
+      email: automaticEmailSchema.nullable(),
+      original: automaticEmailSchema.nullable(),
+    }),
+  )
+  .handler(({ data: { stageId, email, original }, context }) =>
+    jobs.saveAutomaticEmail(context.membership, stageId, email, original),
   )
 
 export const deleteStage = createServerFn({ method: 'POST' })

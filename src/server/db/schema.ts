@@ -28,7 +28,7 @@ import {
   unsentReasons,
   unsentStatuses,
 } from '#/lib/email-templates.ts'
-import type { EmailDraft } from '#/lib/email-templates.ts'
+import type { EmailDelay, EmailDraft } from '#/lib/email-templates.ts'
 import { interviewStatuses } from '#/lib/interviews.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
@@ -384,6 +384,26 @@ export const stage = pgTable(
     ...timestamps,
   },
   (table) => [index().on(table.organizationId), index().on(table.jobId)],
+)
+
+/** What a stage sends by itself to each candidate whom someone moves there. */
+export const stageAutomation = pgTable(
+  'stage_automation',
+  {
+    stageId: uuid()
+      .primaryKey()
+      .references(() => stage.id, { onDelete: 'cascade' }),
+    organizationId: organizationId(),
+    subject: text().notNull(),
+    body: text().notNull(),
+    // Whose name it carries, a user's id. Empty for whoever moves the candidate.
+    // Not a reference, which would become empty when that account is deleted.
+    sendAs: uuid(),
+    delayMinutes: integer().$type<EmailDelay>().notNull(),
+    active: boolean().notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId)],
 )
 
 export const jobQuestion = pgTable(
@@ -847,6 +867,9 @@ export const emailMessage = pgTable(
     sentBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     // Whose name it carries. Empty when that is the sender's own.
     sendAs: uuid().references(() => user.id, { onDelete: 'set null' }),
+    // Set for the automatic email of a stage. Not a reference: it stays when that
+    // stage is deleted.
+    automaticStageId: uuid(),
     /** `in` for an answer from a candidate, which has no status of its own. */
     direction: text({ enum: ['out', 'in'] })
       .notNull()

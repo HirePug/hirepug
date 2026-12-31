@@ -30,6 +30,7 @@ type Sent =
   | 'sender'
   | 'sendAs'
   | 'scheduledFor'
+  | 'isAutomatic'
   | 'draft'
   | 'unsentReason'
 /** One under "Needs review" was not sent by anyone on the team. */
@@ -61,6 +62,10 @@ function whyNotSent({ unsentReason, sender, sendAs }: Email) {
       return `${personName((unsentReason === 'sender' ? sender : sendAs) ?? null)} can't send emails for this job any more.`
     case 'read_only':
       return 'This account was read-only.'
+    case 'moved':
+      return 'because the candidate was moved to another stage'
+    case 'turned_off':
+      return 'because the automatic email of this stage was turned off'
   }
 }
 
@@ -91,6 +96,10 @@ export function EmailStatus({ email }: { email: Email }) {
     </>
   )
 }
+
+/** Says that the automatic email of a stage is one. */
+export const automaticEmailText = ({ sender }: Pick<Email, 'sender'>) =>
+  `Automatic email, after ${personName(sender ?? null)} moved them`
 
 /** When an email was sent or received, or is to go. */
 export const timeOf = ({ status, scheduledFor, createdAt }: Email) =>
@@ -241,7 +250,7 @@ export function Conversation({
   loadOlder: LoadOlder
   candidateEmail: string
   /** What can be done with an email that is scheduled. */
-  scheduledButtons?: (emailId: string) => ReactNode
+  scheduledButtons?: (email: ApplicationEmail) => ReactNode
 }) {
   const ordered = [...emails].reverse()
   // "New" stays until the person leaves the page, also once they are read.
@@ -308,7 +317,7 @@ export function Conversation({
             isNew={fresh.includes(email.id)}
             candidateEmail={candidateEmail}
           >
-            {email.status === 'scheduled' && scheduledButtons?.(email.id)}
+            {email.status === 'scheduled' && scheduledButtons?.(email)}
           </Message>
         ))}
       </ol>
@@ -376,7 +385,9 @@ export function Message({
             </>
           ) : (
             <span className="font-semibold">
-              {email.sendAs ?? email.sender ?? 'Automatic email'}
+              {email.sendAs ??
+                email.sender ??
+                (email.isAutomatic ? personName(null) : 'Automatic email')}
             </span>
           )}
           {isNew && (
@@ -386,10 +397,11 @@ export function Message({
             </>
           )}
         </p>
-        {email.sendAs && (
+        {(email.isAutomatic || email.sendAs) && (
           <p className="text-sm text-muted-foreground">
-            {isUnsent(email.status) ? 'Scheduled' : 'Sent'} by{' '}
-            {personName(email.sender ?? null)}
+            {email.isAutomatic
+              ? automaticEmailText(email)
+              : `${isUnsent(email.status) ? 'Scheduled' : 'Sent'} by ${personName(email.sender ?? null)}`}
           </p>
         )}
         <p className="font-medium">{email.subject || '(no subject)'}</p>

@@ -316,6 +316,13 @@
       "when": 1798705443228,
       "tag": "0044_talent_pool",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798712136127,
+      "tag": "0045_stage_automations",
+      "breakpoints": true
     }
   ]
 }

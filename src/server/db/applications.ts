@@ -22,6 +22,7 @@ import {
   MAX_RECEIVED,
   PAGE_SIZE,
 } from '#/lib/application.ts'
+import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import type {
   ApplicationFilter,
@@ -38,7 +39,11 @@ import type { z } from 'zod'
 import { canManage } from '#/lib/schemas.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { cancelScheduledEmails, emailCandidates } from '#/server/db/emails.ts'
+import {
+  cancelScheduledEmails,
+  emailCandidates,
+  startAutomaticEmails,
+} from '#/server/db/emails.ts'
 import {
   canEditDetails,
   checkApplication,
@@ -786,6 +791,9 @@ function selectEmails(
         string | null
       >`coalesce(${namedSender.name}, case when ${emailMessage.draft}->>'from' <> ${emailMessage.sentBy}::text then 'Deleted user' end)`,
       scheduledFor: emailMessage.scheduledFor,
+      /** Whether it is the automatic email of a stage. The sender is then who
+       * moved them there. */
+      isAutomatic: sql<boolean>`${isNotNull(emailMessage.automaticStageId)}`,
       /** Only while it is scheduled. */
       draft: emailMessage.draft,
       unsentReason: emailMessage.unsentReason,
@@ -1143,10 +1151,11 @@ export async function lockApplications(tx: Tx, condition: SQL | undefined) {
 
 type Locked = Awaited<ReturnType<typeof lockApplications>>
 
-/** Moves applications to a stage of their job and records it. */
+/** Moves applications to another stage of their job and records it. Cancels the
+ * automatic email of the stage they leave, if it still waits. */
 export async function moveApplications(
   tx: Tx,
-  actorId: string,
+  { orgId, userId: actorId }: Viewer,
   rows: Locked,
   { id, name, kind }: Stage,
 ) {
@@ -1168,17 +1177,23 @@ export async function moveApplications(
     )
   await tx.insert(activity).values(
     rows.map((row) => ({
-      organizationId: row.organizationId,
+      organizationId: orgId,
       applicationId: row.id,
       actorId,
       type: 'moved' as const,
       data: { from: row.stage, to: { id, name, kind } },
     })),
   )
+  await cancelScheduledEmails(tx, orgId, ids, 'moved')
 }
 
 export type ApplicationChange =
-  | { action: 'move'; stageId: string }
+  | {
+      action: 'move'
+      stageId: string
+      /** Whether it undoes a move, which starts no automatic email. */
+      isUndo?: boolean
+    }
   | {
       action: 'reject'
       reasonId?: string
@@ -1193,13 +1208,14 @@ export type ApplicationChange =
 
 /**
  * Changes one or more applications. Leaves out those that the change does not
- * apply to, such as ones a teammate rejected first. Returns how many changed.
+ * apply to, such as ones a teammate rejected first. Returns how many changed, and
+ * what a move did with the automatic email of the stage, if it has one.
  */
 export function changeApplications(
   viewer: Viewer,
   ids: string[],
   change: ApplicationChange,
-): Promise<number> {
+): Promise<{ changed: number; automatic?: AutomaticEmails }> {
   const actorId = viewer.userId
   return getDb().transaction(async (tx) => {
     const found = await lockApplications(
@@ -1240,8 +1256,16 @@ export function changeApplications(
       const rows = found.filter(
         (row) => isOpen(row) && row.stage.id !== target.id,
       )
-      await moveApplications(tx, actorId, rows, target)
-      return rows.length
+      await moveApplications(tx, viewer, rows, target)
+      const automatic = await startAutomaticEmails(
+        tx,
+        viewer,
+        target.id,
+        // In the order that was asked for, each of them once.
+        [...new Set(ids)].filter((id) => rows.some((row) => row.id === id)),
+        change.isUndo ?? false,
+      )
+      return { changed: rows.length, automatic }
     }
 
     if (change.action === 'change_reason') {
@@ -1262,7 +1286,7 @@ export function changeApplications(
           ),
         )
         .returning({ id: application.id })
-      if (rows.length === 0) return 0
+      if (rows.length === 0) return { changed: 0 }
       await tx.insert(activity).values(
         rows.map((row) => ({
           organizationId: viewer.orgId,
@@ -1272,12 +1296,12 @@ export function changeApplications(
           data: chosen ? { reason: chosen.name } : {},
         })),
       )
-      return rows.length
+      return { changed: rows.length }
     }
 
     const restoring = change.action === 'restore'
     const rows = found.filter((row) => isOpen(row) !== restoring)
-    if (rows.length === 0) return 0
+    if (rows.length === 0) return { changed: 0 }
     const { reasonId, details }: { reasonId?: string; details?: string } =
       change.action === 'reject' ? change : {}
     const chosen =
@@ -1341,7 +1365,7 @@ export function changeApplications(
         { senderId: actorId, signed: true },
       )
     }
-    return rows.length
+    return { changed: rows.length }
   })
 }
 

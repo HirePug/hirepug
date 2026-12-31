@@ -27,6 +27,7 @@ import {
   applicationFilterSchema,
   applicationTabSchema,
 } from '#/lib/application.ts'
+import { withAutomaticEmails } from '#/lib/email-limit.ts'
 import {
   applicationsQuery,
   pipelineQuery,
@@ -136,11 +137,9 @@ function Applicants() {
   const { last, undo } = moves
   const { manageJob, workWithCandidates } = job.rights
 
+  const to = typeof last?.to === 'object' ? last.to : undefined
   const hired =
-    workWithCandidates &&
-    view === 'board' &&
-    typeof last?.to === 'object' &&
-    last.to.kind === 'hired'
+    workWithCandidates && view === 'board' && to?.kind === 'hired'
       ? last
       : undefined
 
@@ -149,6 +148,10 @@ function Applicants() {
       {hired && (
         <HiredBanner
           name={hired.card.fullName}
+          moved={
+            hired.automatic &&
+            withAutomaticEmails(`Moved to ${to?.name}`, hired.automatic)
+          }
           canClose={job.status === 'open' && manageJob}
           closeButton={closeButton}
           undoButton={undoButton}
@@ -253,6 +256,7 @@ function Applicants() {
 
 function HiredBanner({
   name,
+  moved,
   canClose,
   closeButton,
   undoButton,
@@ -261,6 +265,8 @@ function HiredBanner({
   onClose,
 }: {
   name: string
+  /** Says what the stage sends by itself, if it does. */
+  moved?: string
   canClose: boolean
   closeButton: Ref<HTMLButtonElement>
   undoButton: Ref<HTMLButtonElement>
@@ -285,6 +291,7 @@ function HiredBanner({
         <h2 className="text-[26px] leading-tight font-bold tracking-[-0.02em]">
           {name} is hired!
         </h2>
+        {moved && <p className="leading-[1.45] wrap-anywhere">{moved}</p>}
         <p className="leading-[1.45]">
           You found your {job.title}. {left}{' '}
           {left === 1 ? 'person is' : 'people are'} still waiting to hear from

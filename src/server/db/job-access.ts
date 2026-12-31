@@ -398,6 +398,27 @@ export const listSenders = (
       asc(user.email),
     )
 
+/** Whose name the automatic emails of a job can carry, besides that of whoever
+ * moves the candidate: everyone on its hiring team who can work with candidates.
+ * Nobody for a viewer who cannot change its stages. */
+export const listTeamSenders = (
+  viewer: Viewer,
+  jobId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+) =>
+  db
+    .select({ id: user.id, name: user.name, email: user.email })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        eq(member.organizationId, viewer.orgId),
+        hasRight(viewer, 'manageJob', sql`${jobId}::uuid`),
+        memberIsOnJob(jobId, 'workWithCandidates'),
+      ),
+    )
+    .orderBy(asc(user.name), asc(user.email))
+
 /** Who hears about an answer from a candidate: the lead of the job, and who wrote
  * to them or gave their name to that, if they can read it now. Not who attached
  * it to the application. */

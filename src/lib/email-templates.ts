@@ -214,6 +214,34 @@ export const emailSchema = z.object({
   body: body.min(1, 'Write a message.'),
 })
 
+/** How long an automatic email waits, in minutes, with what the menu says. */
+export const emailDelays = {
+  10: '10 minutes',
+  30: '30 minutes',
+  60: '1 hour',
+  240: '4 hours',
+  1440: '1 day',
+  4320: '3 days',
+  10080: '1 week',
+}
+export type EmailDelay = keyof typeof emailDelays
+
+/** What a stage sends to each candidate whom someone moves there. */
+export const automaticEmailSchema = emailSchema.extend({
+  /** Whose name it carries. Null for whoever moves the candidate. */
+  sendAs: z.uuid().nullable(),
+  delayMinutes: z.custom<EmailDelay>(
+    (value) => typeof value === 'number' && value in emailDelays,
+    'Choose a time from the list.',
+  ),
+  active: z.boolean(),
+})
+export type AutomaticEmail = z.output<typeof automaticEmailSchema>
+
+/** Why an automatic email is not saved. */
+export const automaticEmailChanged =
+  'Someone else changed this automatic email.'
+
 /** A random text by which the server knows that a form sends the same email
  * again. */
 export const requestIdSchema = z.string().min(16).max(100)
@@ -236,6 +264,10 @@ export const unsentReasons = [
   'read_only',
   /** Of an email to several people, for those above the limit. */
   'daily_limit',
+  /** Of an automatic email: they are not in its stage any more. */
+  'moved',
+  /** It was paused or removed when its time came. */
+  'turned_off',
 ] as const
 
 /** A scheduled email as it was written, to edit it. */

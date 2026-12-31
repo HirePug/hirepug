@@ -3,6 +3,7 @@ import {
   bulkLeftText,
   bulkSavedBeforeText,
   bulkSentText,
+  withAutomaticEmails,
 } from '#/lib/email-limit.ts'
 
 describe('an email to several people and the daily limit', () => {
@@ -61,4 +62,28 @@ describe('an email to several people and the daily limit', () => {
       )
     },
   )
+})
+
+describe('what is said about a move', () => {
+  it.each([
+    [1, 0, 'Moved. Email in 1 hour.'],
+    [0, 1, 'Moved. No email: daily limit.'],
+    [3, 0, 'Moved. 3 emails in 1 hour.'],
+    [
+      2,
+      1,
+      'Moved. 2 emails in 1 hour. The other one was not sent: daily limit.',
+    ],
+    [1, 2, 'Moved. 1 email in 1 hour. The others were not sent: daily limit.'],
+    [0, 3, 'Moved. No emails: daily limit.'],
+  ])('with %i automatic emails, and %i not sent', (queued, notSent, text) => {
+    for (const message of ['Moved', 'Moved.'])
+      expect(
+        withAutomaticEmails(message, { queued, notSent, delayMinutes: 60 }),
+      ).toBe(text)
+  })
+
+  it('is as before without an automatic email', () => {
+    expect(withAutomaticEmails('Moved', undefined)).toBe('Moved')
+  })
 })

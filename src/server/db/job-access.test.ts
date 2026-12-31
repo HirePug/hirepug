@@ -64,6 +64,7 @@ import {
   review,
   reviewSkip,
   stage,
+  stageAutomation,
   user,
 } from '#/server/db/schema.ts'
 import { addPersonToPool, addToPool } from '#/server/db/talent-pool.ts'
@@ -252,8 +253,9 @@ const nothing = {
 
 /** Every row that a change could touch. */
 const snapshot = () =>
-  Promise.all(
-    [
+  Promise.all([
+    getDb().select().from(stageAutomation),
+    ...[
       job,
       stage,
       jobQuestion,
@@ -269,7 +271,7 @@ const snapshot = () =>
       interviewInterviewer,
       emailMessage,
     ].map((table) => getDb().select().from(table).orderBy(table.id)),
-  )
+  ])
 
 const changes: ((stageId: string) => ApplicationChange)[] = [
   (stageId) => ({ action: 'move', stageId }),
@@ -1542,6 +1544,12 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
   const status = (action: JobAction) => (by: Viewer) =>
     jobs.changeJobStatus(by, jobB, action)
   const text = { subject: 'Hi', body: 'Hi' }
+  const automatic = {
+    ...text,
+    sendAs: null,
+    delayMinutes: 30 as const,
+    active: true,
+  }
 
   const list: [JobRight, string, Action['run'], string?][] = [
     [
@@ -1605,6 +1613,31 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
       'manageJob',
       'change scorecard',
       (by) => jobs.saveStageScorecard(by, screening!, ['Motivation'], []),
+    ],
+    [
+      'manageJob',
+      'add automatic email',
+      (by) => jobs.saveAutomaticEmail(by, screening!, automatic, null),
+    ],
+    [
+      'manageJob',
+      'pause automatic email',
+      (by) =>
+        jobs.saveAutomaticEmail(
+          by,
+          screening!,
+          { ...automatic, active: false },
+          automatic,
+        ),
+    ],
+    [
+      'manageJob',
+      'remove automatic email',
+      (by) =>
+        jobs.saveAutomaticEmail(by, screening!, null, {
+          ...automatic,
+          active: false,
+        }),
     ],
     [
       'manageJob',
@@ -1893,7 +1926,7 @@ describe('what a role allows on a job', () => {
     expect(queueEmail).not.toHaveBeenCalled()
     expect(
       await applications.changeApplications(cem, [inA], { action: 'withdraw' }),
-    ).toBe(1)
+    ).toEqual({ changed: 1 })
     expect(await applications.listJobStages(cem)).toMatchObject([
       { title: 'A', canMove: true },
       { title: 'B', canMove: false },
@@ -2120,7 +2153,7 @@ describe('what a role allows on a job', () => {
       applications.changeApplications(cem, [inA], { action: 'withdraw' })
     await expect(withdraw()).rejects.toThrow(roleRefused)
     await setRole(jobA, cem, 'can_hire')
-    expect(await withdraw()).toBe(1)
+    expect(await withdraw()).toEqual({ changed: 1 })
     await setRole(jobA, cem, 'can_create')
     await expect(withdraw()).rejects.toThrow(noApplication)
     await jobs.addStage(ada, jobA, 'Extra')

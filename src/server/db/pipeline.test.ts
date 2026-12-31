@@ -115,7 +115,7 @@ describe('changeApplications', () => {
     // Moving there again changes nothing.
     expect(
       await change([id], { action: 'move', stageId: stage('Hired') }),
-    ).toBe(0)
+    ).toEqual({ changed: 0 })
     await change([id], { action: 'move', stageId: stage('Interview') })
     const { status, timeline } = await find(id)
     expect(status).toBe('active')
@@ -138,10 +138,12 @@ describe('changeApplications', () => {
       rejectedReason: 'changed her mind',
     })
     // Not twice, and not while rejected.
-    expect(await change([id], { action: 'withdraw' })).toBe(0)
+    expect(await change([id], { action: 'withdraw' })).toEqual({
+      changed: 0,
+    })
     expect(
       await change([id], { action: 'move', stageId: stage('Applied') }),
-    ).toBe(0)
+    ).toEqual({ changed: 0 })
     await change([id], { action: 'restore' })
     expect(await find(id)).toMatchObject({
       status: 'hired',
@@ -152,7 +154,7 @@ describe('changeApplications', () => {
   it('changes several at once and skips those it does not apply to', async () => {
     const ids = [await apply('A'), await apply('B'), await apply('C')]
     await change([ids[0]!], { action: 'withdraw' })
-    expect(await change(ids, { action: 'reject' })).toBe(2)
+    expect(await change(ids, { action: 'reject' })).toEqual({ changed: 2 })
     expect((await find(ids[0]!)).status).toBe('withdrawn')
     expect((await applications.listPipeline(asOwner(orgA), jobId)).length).toBe(
       0,

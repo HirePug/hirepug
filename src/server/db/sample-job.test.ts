@@ -363,7 +363,7 @@ it('never emails a sample candidate, but does email the interviewers', async () 
         action: 'reject',
         email: text,
       }),
-    ).toBe(1)
+    ).toEqual({ changed: 1 })
     expect(await recipients()).toEqual([owner, owner, owner])
     await applications.changeApplications(viewer, [id], { action: 'restore' })
     await getDb().delete(emailMessage)

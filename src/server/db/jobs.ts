@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
   and,
@@ -8,6 +9,7 @@ import {
   getTableColumns,
   gt,
   gte,
+  inArray,
   like,
   lte,
   or,
@@ -31,6 +33,12 @@ import type {
   QuestionInput,
   formTabSchema,
 } from '#/lib/jobs.ts'
+import {
+  automaticEmailChanged,
+  automaticEmailSchema,
+  senderRefused,
+} from '#/lib/email-templates.ts'
+import type { AutomaticEmail } from '#/lib/email-templates.ts'
 import { isUuid, slugify } from '#/lib/schemas.ts'
 import { lockApplications, moveApplications } from '#/server/db/applications.ts'
 import { countOpenJobs } from '#/server/db/billing.ts'
@@ -45,6 +53,7 @@ import {
   checkRight,
   hasRight,
   holdMember,
+  listTeamSenders,
   seesJob,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -65,6 +74,8 @@ import {
   review,
   scorecard,
   stage,
+  stageAutomation,
+  user,
 } from '#/server/db/schema.ts'
 
 // Data access for jobs, their stages and questions. The viewer always
@@ -331,9 +342,27 @@ export function duplicateJob(viewer: Viewer, jobId: string) {
     await addLead(tx, viewer, newId)
 
     const stages = await tx.select().from(stage).where(eq(stage.jobId, jobId))
-    await tx
-      .insert(stage)
-      .values(stages.map((row) => ({ ...row, ...fresh, jobId: newId })))
+    const copies = new Map(stages.map(({ id }) => [id, randomUUID()]))
+    await tx.insert(stage).values(
+      stages.map((row) => ({
+        ...row,
+        ...fresh,
+        id: copies.get(row.id),
+        jobId: newId,
+      })),
+    )
+    const automations = await tx
+      .select()
+      .from(stageAutomation)
+      .where(inArray(stageAutomation.stageId, [...copies.keys()]))
+    if (automations.length > 0) {
+      await tx.insert(stageAutomation).values(
+        automations.map(({ createdAt, updatedAt, ...row }) => ({
+          ...row,
+          stageId: copies.get(row.stageId)!,
+        })),
+      )
+    }
     const questions = await tx
       .select()
       .from(jobQuestion)
@@ -542,6 +571,73 @@ export async function saveStageScorecard(
   })
 }
 
+const automaticEmailColumns = {
+  subject: stageAutomation.subject,
+  body: stageAutomation.body,
+  sendAs: stageAutomation.sendAs,
+  delayMinutes: stageAutomation.delayMinutes,
+  active: stageAutomation.active,
+}
+
+/** The automatic emails of a job's stages, only for who may change them. */
+export const listAutomaticEmails = (viewer: Viewer, jobId: string) =>
+  getDb()
+    .select({
+      stageId: stageAutomation.stageId,
+      ...automaticEmailColumns,
+      /** The name of `sendAs`, unless that account was deleted. */
+      sender: user.name,
+    })
+    .from(stageAutomation)
+    .innerJoin(stage, eq(stage.id, stageAutomation.stageId))
+    .leftJoin(user, eq(user.id, stageAutomation.sendAs))
+    .where(
+      and(
+        eq(stageAutomation.organizationId, viewer.orgId),
+        eq(stage.jobId, jobId),
+        hasRight(viewer, 'manageJob', stage.jobId),
+      ),
+    )
+
+/** Gives a stage an automatic email, or takes it away with null. `original` is
+ * what the change was made to. */
+export async function saveAutomaticEmail(
+  viewer: Viewer,
+  stageId: string,
+  input: AutomaticEmail | null,
+  original: AutomaticEmail | null,
+) {
+  await getDb().transaction(async (tx) => {
+    const { kind, jobId } = await lockStage(tx, viewer, stageId)
+    if (kind === 'applied') {
+      throw new Error('The Applied stage cannot have an automatic email.')
+    }
+    const next = automaticEmailSchema.nullable().parse(input)
+    if (next?.sendAs) {
+      const senders = await listTeamSenders(viewer, jobId, tx)
+      if (!senders.some(({ id }) => id === next.sendAs)) {
+        throw new Error(senderRefused)
+      }
+    }
+    const isIt = eq(stageAutomation.stageId, stageId)
+    const [current = null] = await tx
+      .select(automaticEmailColumns)
+      .from(stageAutomation)
+      .where(isIt)
+    // Saved before, and the answer was lost.
+    if (isDeepStrictEqual(current, next)) return
+    if (!isDeepStrictEqual(current, original)) {
+      throw new Error(automaticEmailChanged)
+    }
+    await tx.delete(stageAutomation).where(isIt)
+    if (next) {
+      await tx
+        .insert(stageAutomation)
+        .values({ ...next, stageId, organizationId: viewer.orgId })
+    }
+  })
+}
+
 /** Deletes a stage. Its applications, if any, move to `moveTo` first. */
 export function deleteStage(
   viewer: Viewer,
@@ -572,7 +668,7 @@ export function deleteStage(
         throw new Error('Choose another stage of this job.')
       }
       const rows = await lockApplications(tx, eq(application.stageId, stageId))
-      await moveApplications(tx, viewer.userId, rows, next)
+      await moveApplications(tx, viewer, rows, next)
     }
     const [remaining] = await tx
       .select({ id: application.id })
