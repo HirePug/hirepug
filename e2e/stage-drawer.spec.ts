@@ -209,8 +209,28 @@ test('closing waits for a review that is being submitted', async ({ page }) => {
   expect(answers.asked).toEqual([])
 })
 
+test('closing stays when the review cannot be submitted', async ({ page }) => {
+  await openCandidate(page, 'Stubborn Closing')
+  await openStage(page, 'Screening')
+  await verdict(page, 'Yes').check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  const saving = await holdSending(page)
+  await button(page, 'Submit review').click()
+  await expect(takeaways(page)).toBeDisabled()
+  await page.keyboard.press('Escape')
+  saving.fail()
+  await expect(takeaways(page)).toBeEnabled()
+  await expect(drawer(page).getByRole('alert')).toContainText(
+    'HirePug could not be reached',
+  )
+  // Closed again, it keeps the draft.
+  await page.keyboard.press('Escape')
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(button(page, 'Continue review for Screening')).toBeVisible()
+})
+
 test('changes to a submitted review ask before they go', async ({ page }) => {
-  const address = await openCandidate(page, 'Second Thoughts')
+  const address = await openCandidate(page, 'Later Doubts')
   await open(page, address)
   const answers = watchQuestions(page)
   await openStage(page, 'Screening')
@@ -284,6 +304,19 @@ test('the drawer moves the candidate on, up to Hired', async ({ page }) => {
   await expect(button(hired, 'Reject…')).toBeVisible()
 })
 
+test('what is typed while the candidate moves is saved', async ({ page }) => {
+  await openCandidate(page, 'Last Words')
+  const screen = await openStage(page, 'Screening')
+  const moving = await holdSending(page)
+  await button(screen, 'Advance to next stage').click()
+  await takeaways(page).fill('One more thing')
+  moving.release()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(current(page)).toHaveText('Interview')
+  await button(page, 'Continue review for Screening').click()
+  await expect(takeaways(page)).toHaveValue('One more thing')
+})
+
 test('rejecting from the drawer closes it, cancelling does not', async ({
   page,
 }) => {
@@ -316,7 +349,7 @@ test('both teammates see the averages, once each has submitted', async ({
   page,
   browser,
 }) => {
-  const company = 'Two Opinions'
+  const company = 'Both Opinions'
   const address = await openCandidate(page, company)
   await setTraits(company, ['Speed', 'Care'])
   const mate = await addTeammate(page, browser, 'Mia Mate')
@@ -590,7 +623,7 @@ async function expectVisibleFocus(page: Page) {
 }
 
 test('all of it works with only the keyboard', async ({ page }) => {
-  const company = 'Only Keys'
+  const company = 'No Mouse'
   const address = await openCandidate(page, company)
   await setTraits(company, screening)
   // From a list, so that the arrow keys could go to someone else.

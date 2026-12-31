@@ -107,16 +107,17 @@ export function StageDrawer({
   // Of this page: another one can be open once the drawer has gone.
   const [heading] = useState(reviewsHeading)
   const [leaving, setLeaving] = useState(false)
-  /** Saves a draft that waits, and asks if something would still be lost. */
+  /** Saves a draft that waits, and asks if something would still be lost. Stays
+   * to show why, when what was being submitted or deleted was not. */
   async function mayLeave() {
     if (leaving) return false
     setLeaving(true)
-    await form.current?.settled()
-    const isSaved = (await form.current?.save()) ?? true
+    const worked = (await form.current?.settled()) ?? true
+    const isSaved = worked && ((await form.current?.save()) ?? true)
     // Gone by now, with the page.
     if (!title.current) return false
     setLeaving(false)
-    return isSaved || confirmLeaving()
+    return worked && (isSaved || confirmLeaving())
   }
 
   return (
@@ -205,8 +206,9 @@ export function StageDrawer({
                       takeSecondClick()
                       if (!(await mayLeave())) return
                       const worked = await onMove(next)
-                      // Or closed by hand meanwhile.
-                      if (!worked || !title.current) return
+                      // Saves what was typed meanwhile. Not when the drawer
+                      // was closed by hand.
+                      if (!worked || !(await mayLeave())) return
                       focusNext.current = document.querySelector<HTMLElement>(
                         `[data-stage="${next.id}"]`,
                       )

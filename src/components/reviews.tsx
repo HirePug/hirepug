@@ -225,8 +225,8 @@ function StagePart({
 
 /** What the drawer of a stage can ask the form in it. */
 export type ReviewFormHandle = {
-  /** Until what someone submits or deletes is done. */
-  settled: () => Promise<void>
+  /** Until what someone submits or deletes is done. Tells whether it worked. */
+  settled: () => Promise<boolean>
   /** Saves a draft that waits. Tells whether nothing in the form would be lost. */
   save: () => Promise<boolean>
 }
@@ -868,7 +868,12 @@ function ReviewForm({
       // Keeps the form when the stage turns out to be deleted.
       onChange()
       await sending.current
-      const reviews = await send(saveReview({ data: { ...to, ...input } }))
+      const reviews = await send(
+        saveReview({ data: { ...to, ...input } }),
+      ).catch((error: unknown) => {
+        refused.current = true
+        throw error
+      })
       const answered = reviews.find((row) => row.stageId === stage.id)?.own
       if (!isSubmitted && answered) onSubmitted(answered.scorecard)
       show(reviews)
@@ -923,6 +928,7 @@ function ReviewForm({
             sayNotSaved('Your draft was not deleted.', why)
           }
           setNotDeleted(`Your draft was not deleted. ${why}`)
+          refused.current = true
           setDeleting(false)
           return
         }
@@ -1039,8 +1045,18 @@ function ReviewForm({
 
   /** The submission or deletion that is on its way. */
   const working = useRef<Promise<void>>(undefined)
+  /** Whether the server did not do the last one. */
+  const refused = useRef(false)
+  function start(work: () => Promise<void>) {
+    refused.current = false
+    working.current = work().finally(() => (working.current = undefined))
+  }
   useImperativeHandle(handle, () => ({
-    settled: async () => working.current,
+    settled: async () => {
+      if (!working.current) return true
+      await working.current
+      return !refused.current
+    },
     save: async () => {
       const element = box.current
       if (!element) return true
@@ -1054,7 +1070,7 @@ function ReviewForm({
     },
   }))
 
-  const start = useEffectEvent(() => {
+  const focusFirst = useEffectEvent(() => {
     // The first group: the stars of a trait, or the verdict.
     const all = [
       ...box.current!.querySelectorAll<HTMLInputElement>('[type=radio]'),
@@ -1062,7 +1078,7 @@ function ReviewForm({
     const group = all.filter(({ name }) => name === all[0]?.name)
     if (autoFocus) (group.find((radio) => radio.checked) ?? group[0])?.focus()
   })
-  useEffect(() => start(), [])
+  useEffect(() => focusFirst(), [])
 
   // Changed in another tab meanwhile, or deleted. What someone changed here stays.
   // An answer from before the last save here is older, and says nothing.
@@ -1146,9 +1162,7 @@ function ReviewForm({
       ref={box}
       // Or Back fills in an older draft, and that looks like a change.
       autoComplete="off"
-      onSubmit={(event) => {
-        working.current = form.onSubmit(event)
-      }}
+      onSubmit={(event) => start(() => form.onSubmit(event))}
       onChange={changed}
       data-lost={isLost || undefined}
     >
@@ -1274,7 +1288,7 @@ function ReviewForm({
                     return setAsking(true)
                   }
                   if (!isSubmitted) {
-                    working.current = deleteDraft()
+                    start(deleteDraft)
                     return
                   }
                   takeSecondClick()
@@ -1309,7 +1323,7 @@ function ReviewForm({
               variant="destructive"
               onClick={() => {
                 // It can still be clicked while it fades out.
-                if (asking) working.current = deleteDraft()
+                if (asking) start(deleteDraft)
               }}
             >
               Delete draft
