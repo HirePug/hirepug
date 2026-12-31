@@ -1228,37 +1228,51 @@ test('a note by the reply box says that older emails are unread', async ({
   await expect(olderNote(page)).toHaveCount(0)
 })
 
-test('the note by the reply box goes without moving what someone writes', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 905 })
-  const id = await openLong(page, 'Calm Letters', 21, false)
-  await page.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
-  await expect(olderNote(page)).toHaveText(
+// With 40, so many come above the form that it is off the screen for a moment.
+for (const [total, company, note] of [
+  [
+    21,
+    'Calm Letters',
     '1 older email is still unread. "Show older emails" above loads it.',
-  )
-  const held = Promise.withResolvers<void>()
-  await page.route('**/_serverFn/**', async (route) => {
-    await held.promise
-    await route.continue()
+  ],
+  [
+    40,
+    'Tranquil Letters',
+    '20 older emails are still unread. "Show older emails" above loads them.',
+  ],
+] as const) {
+  test(`the note by the reply box goes without moving what someone writes, with ${total} unread`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 905 })
+    const id = await openLong(page, company, total, false)
+    await page.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
+    await expect(olderNote(page)).toHaveText(note)
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      await held.promise
+      await route.continue()
+    })
+    // As in Safari, which does not hold the page by itself.
+    await page.addStyleTag({ content: '* { overflow-anchor: none }' })
+    await olderButton(page).click()
+    await message(page).fill('Dear Ann')
+    await olderNote(page).evaluate((note) => note.scrollIntoView())
+    await expect(message(page)).toBeInViewport({ ratio: 1 })
+    const { y } = (await message(page).boundingBox())!
+    held.resolve()
+    await expect(messages(page)).toHaveText(mails(1, total))
+    await expect(olderNote(page)).toHaveCount(0)
+    // All of them are still new.
+    await expect(emailsTab(page)).toHaveText(/new$/)
+    await expect
+      .poll(async () => Math.abs((await message(page).boundingBox())!.y - y))
+      .toBeLessThan(2)
+    await expect(message(page)).toBeFocused()
+    await expect(message(page)).toHaveValue('Dear Ann')
+    await page.unrouteAll({ behavior: 'wait' })
   })
-  await olderButton(page).click()
-  await message(page).fill('Dear Ann')
-  await olderNote(page).evaluate((note) => note.scrollIntoView())
-  await expect(message(page)).toBeInViewport({ ratio: 1 })
-  const { y } = (await message(page).boundingBox())!
-  held.resolve()
-  await expect(messages(page)).toHaveText(mails(1, 21))
-  await expect(olderNote(page)).toHaveCount(0)
-  // All of them are still new.
-  await expect(emailsTab(page)).toHaveText(/new$/)
-  await expect
-    .poll(async () => Math.abs((await message(page).boundingBox())!.y - y))
-    .toBeLessThan(2)
-  await expect(message(page)).toBeFocused()
-  await expect(message(page)).toHaveValue('Dear Ann')
-  await page.unrouteAll({ behavior: 'wait' })
-})
+}
 
 test('warns about another address, on a phone too', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Odd Senders')

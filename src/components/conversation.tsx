@@ -132,13 +132,16 @@ function useInPlace<T extends number | undefined>(
   const [shown, setShown] = useState(value)
   useEffect(() => {
     if (shown === value) return
-    const change = () => setShown(value)
-    const element = find()
-    const { top = 0, bottom = 0 } = element?.getBoundingClientRect() ?? {}
-    // React cannot change the page at once during an effect.
-    if (element && bottom > 0 && top < window.innerHeight)
-      queueMicrotask(() => keepInPlace(element, change))
-    else change()
+    // Later, because React cannot change the page at once during an effect, and
+    // `showMore` has yet to put the page back where it was.
+    queueMicrotask(() => {
+      const change = () => setShown(value)
+      const element = find()
+      const { top = 0, bottom = 0 } = element?.getBoundingClientRect() ?? {}
+      if (element && bottom > 0 && top < window.innerHeight)
+        keepInPlace(element, change)
+      else change()
+    })
   }, [value, shown])
   return shown
 }
