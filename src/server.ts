@@ -67,8 +67,9 @@ export default createServerEntry({
     // Other websites may show the widget, but nothing else.
     if (url.pathname.startsWith('/embed/') && !isCareersHost(url)) {
       policy.push('frame-ancestors *')
-    } else if (url.pathname.startsWith('/api/files/')) {
-      // The application page shows resumes in a frame.
+    } else if (/^\/api\/(files|export)\//.test(url.pathname)) {
+      // The application page shows resumes in a frame, and `ExportLink`
+      // downloads in one.
       policy.push("frame-ancestors 'self'")
       headers.set('X-Frame-Options', 'SAMEORIGIN')
     } else {

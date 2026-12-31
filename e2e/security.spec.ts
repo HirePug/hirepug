@@ -1,4 +1,5 @@
 import {
+  addCandidate,
   addTeammate,
   closeJob,
   createBoard,
@@ -200,15 +201,6 @@ test('a download starts only from HirePug', async ({
   const candidate = page.url()
   const id = candidate.split('/').at(-1)!
 
-  /** What a download records, of any kind. */
-  const recorded = () =>
-    queryDatabase<{ type: string }>(
-      'open',
-      `select type from audit_log
-       join organization on organization.id = organization_id
-       where name = $1 and type like '%exported'`,
-      [company],
-    )
   const files: string[] = []
   page.on('download', (file) => files.push(file.suggestedFilename()))
   const refusal =
@@ -229,6 +221,11 @@ test('a download starts only from HirePug', async ({
     await page.getByRole('link', { name: path, exact: true }).click()
     const answer = await answered
     expect(answer.status(), path).toBe(403)
+    // Only HirePug itself may show it in a frame.
+    expect(answer.headers()['x-frame-options']).toBe('SAMEORIGIN')
+    expect(answer.headers()['content-security-policy']).toBe(
+      "frame-ancestors 'self'",
+    )
     // The browser is signed in there, so that is not why.
     expect(await answer.request().headerValue('cookie')).toContain('session')
     await expect(page.getByText(refusal, { exact: true })).toBeVisible()
@@ -269,7 +266,7 @@ test('a download starts only from HirePug', async ({
     await expect(page.getByText(refusal, { exact: true })).toBeVisible()
   }
   expect(files).toEqual([])
-  expect(await recorded()).toEqual([])
+  expect(await recorded(company)).toEqual([])
   await page.goto(application)
   await expect(hidden).toBeVisible()
   await expect(line).toHaveCount(0)
@@ -285,10 +282,164 @@ test('a download starts only from HirePug', async ({
   const started = page.waitForEvent('download')
   await data.click()
   expect(await (await started).failure()).toBeNull()
-  expect(await recorded()).toEqual([{ type: 'candidate_exported' }])
+  expect(await recorded(company)).toEqual([{ type: 'candidate_exported' }])
   await page.goto(application)
   await expect(line).toBeVisible()
   await expect(hidden).toHaveCount(0)
+})
+
+/** What downloads have recorded, of any kind. */
+const recorded = (company: string) =>
+  queryDatabase<{ type: string }>(
+    'open',
+    `select type from audit_log
+     join organization on organization.id = organization_id
+     where name = $1 and type like '%exported'`,
+    [company],
+  )
+
+test('a download that is refused says so on its page', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Told Why')
+  await createDraft(page, 'Archivist', 'Files')
+  await addCandidate(page, 'Rita Record')
+  await page.getByRole('button', { name: 'Reject…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Reject' }).click()
+  await expect(page.getByText('Olga Owner rejected Rita')).toBeVisible()
+  const files: string[] = []
+  page.on('download', (file) => files.push(file.suggestedFilename()))
+  const questions: string[] = []
+  page.on('dialog', (dialog) => {
+    questions.push(dialog.type())
+    void dialog.accept()
+  })
+  const toasts = page.locator('[data-sonner-toast]')
+  const notFromHere =
+    'Nothing was downloaded. Your browser did not tell HirePug that you started this here. A privacy setting or an extension can cause that. Turn it off for HirePug, then try again.'
+  const other = 'Nothing was downloaded. Reload this page and try again.'
+
+  const exports = '**/api/export/**'
+  /** The server gets the request as if another website had made it. Not with
+   * `continue`: the browser then puts its own header back. */
+  const asElsewhere = () =>
+    page.route(exports, async (route) => {
+      const headers = {
+        ...route.request().headers(),
+        'sec-fetch-site': 'cross-site',
+      }
+      await route.fulfill({ response: await route.fetch({ headers }) })
+    })
+  const refused = async (click: () => Promise<void>, message: string) => {
+    const address = page.url()
+    await toasts.evaluateAll((shown) => {
+      for (const toast of shown) toast.setAttribute('data-before', '')
+    })
+    await click()
+    await expect(
+      page.locator('[data-sonner-toast]:not([data-before])'),
+    ).toHaveText([message])
+    await expect(toasts).toHaveCount(1)
+    expect(page.url()).toBe(address)
+    expect(files).toEqual([])
+  }
+  const saved = async (click: () => Promise<void>, name: RegExp) => {
+    const address = page.url()
+    const started = page.waitForEvent('download')
+    await click()
+    expect(await (await started).failure()).toBeNull()
+    expect(files.splice(0)).toEqual([expect.stringMatching(name)])
+    // Give a wrong message time to appear.
+    await page.waitForTimeout(500)
+    await expect(toasts).toHaveCount(0)
+    expect(page.url()).toBe(address)
+  }
+
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const data = () => page.getByRole('link', { name: 'Download data' }).click()
+  await asElsewhere()
+  await refused(data, notFromHere)
+  // Again: the message of before does not take the new one with it.
+  await refused(data, notFromHere)
+  await page.unroute(exports)
+  // Someone else deleted the candidate just now.
+  await page.route(exports, (route) =>
+    route.continue({
+      url: route
+        .request()
+        .url()
+        .replace(/[\w-]{36}\?/, `${crypto.randomUUID()}?`),
+    }),
+  )
+  await refused(data, other)
+  await page.unroute(exports)
+  for (const body of ['', 'Internal Server Error']) {
+    await page.route(exports, (route) => route.fulfill({ status: 500, body }))
+    await refused(data, other)
+    await page.unroute(exports)
+  }
+  expect(await recorded('Told Why')).toEqual([])
+  await saved(data, /^candidate-[\d-]+\.zip$/)
+  expect(await recorded('Told Why')).toHaveLength(1)
+
+  await page.goto('/dashboard/candidates')
+  for (const [item, name] of [
+    [/^Applications/, /^applications-[\d-]+\.csv$/],
+    [/^Candidates/, /^candidates-[\d-]+\.csv$/],
+  ] as const) {
+    const click = async () => {
+      await page.getByRole('button', { name: /^Export .*CSV$/ }).click()
+      await page.getByRole('menuitem', { name: item }).click()
+    }
+    await asElsewhere()
+    await refused(click, notFromHere)
+    await page.unroute(exports)
+    await saved(click, name)
+  }
+
+  const all = () =>
+    page.getByRole('link', { name: 'Export them as CSV' }).click()
+  await page.goto('/settings/organization')
+  await page.getByRole('button', { name: 'Delete organization' }).click()
+  const typed = page.getByLabel('Type "Told Why" to confirm')
+  await typed.fill('Told')
+  await asElsewhere()
+  await refused(all, notFromHere)
+  await expect(typed).toHaveValue('Told')
+  await page.unroute(exports)
+  await saved(all, /^candidates-[\d-]+\.csv$/)
+  await expect(typed).toHaveValue('Told')
+
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.goto('/settings/privacy')
+  await page.getByLabel('Delete them automatically').check()
+  await page.getByRole('button', { name: 'Other' }).click()
+  await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+  await expect(
+    page.getByText(/1 candidate would be deleted tonight/),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toBeVisible()
+  await asElsewhere()
+  await refused(all, notFromHere)
+  await expect(question).toBeVisible()
+  // It stays, so there is time to read it, and all of it shows.
+  await expect(toasts).toBeInViewport({ ratio: 1 })
+  expect(
+    await toasts.evaluate(
+      (toast) =>
+        toast.scrollWidth <= toast.clientWidth &&
+        toast.scrollHeight <= toast.clientHeight &&
+        document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true)
+  await toasts.getByRole('button', { name: 'Close message' }).click()
+  await expect(toasts).toHaveCount(0)
+  await expect(question).toBeVisible()
+  await page.unroute(exports)
+  await saved(all, /^candidates-[\d-]+\.csv$/)
+  await expect(question).toBeVisible()
+  expect(questions).toEqual([])
 })
 
 /** Posts this many bytes, with a stated size or as a stream without one. */

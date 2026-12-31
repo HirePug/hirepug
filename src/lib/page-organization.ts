@@ -25,6 +25,10 @@ export const otherPersonMessageFor = (method: string) =>
 export const isOtherPersonError = (error: unknown): error is Error =>
   error instanceof Error && error.message === otherPersonMessage
 
+/** For a download that another website may have started. */
+export const notFromHirePugMessage =
+  'Nothing was downloaded. Start this download from its page in HirePug.'
+
 /** Of something that was loaded, not of a change. */
 export const isOutdatedError = (error: unknown): error is Error =>
   isOtherPersonError(error) ||
