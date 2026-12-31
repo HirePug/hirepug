@@ -358,6 +358,11 @@ test('the main pages have no accessibility problems axe can find', async ({
     await expect(
       visitor.getByRole('heading', { name: 'Garden', exact: true }),
     ).toBeVisible()
+    // The website behind it.
+    if (theme === 'dark')
+      await visitor.evaluate(() => {
+        document.documentElement.style.background = '#1e2329'
+      })
     found.push(...(await problems(visitor, `grouped jobs, ${theme}`)))
   }
 

@@ -190,11 +190,12 @@ function ColourField({
           className="w-[130px]"
           value={value}
           aria-invalid={note.loud}
+          aria-describedby={`${id}-note`}
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}
         />
       </div>
-      <span role="status" className={noteClass(note.loud)}>
+      <span id={`${id}-note`} role="status" className={noteClass(note.loud)}>
         {note.text}
       </span>
     </div>
@@ -334,24 +335,31 @@ function LookSection() {
   const urlField = (key: UrlKey, label: string, hint?: string) => {
     const { example } = urlFields.find((field) => field.key === key)!
     const problem = urlProblem(form[key], example)
+    const note = problem ?? hint
     return (
-      <label key={key} className="flex flex-col gap-1.5">
-        <span className="text-[15px] font-semibold">{label}</span>
+      <div key={key} className="flex flex-col gap-1.5">
+        <label htmlFor={key} className="text-[15px] font-semibold">
+          {label}
+        </label>
         <Input
           ref={(field) => {
             urlRefs.current[key] = field
           }}
+          id={key}
           inputMode="url"
           autoCapitalize="none"
           value={form[key]}
           aria-invalid={problem ? true : undefined}
+          aria-describedby={note && `${key}-note`}
           onChange={(event) => set({ [key]: event.target.value })}
           onBlur={tidy}
         />
-        {(problem ?? hint) && (
-          <span className={noteClass(Boolean(problem))}>{problem ?? hint}</span>
+        {note && (
+          <span id={`${key}-note`} className={noteClass(Boolean(problem))}>
+            {note}
+          </span>
         )}
-      </label>
+      </div>
     )
   }
 
@@ -777,7 +785,8 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
           <Segmented
             label="Group jobs"
             size="sm"
-            className="h-12"
+            // Three of the usual width do not fit on a phone.
+            className="h-12 *:min-w-fit"
             disabled={!hydrated}
             value={group}
             onChange={(value) => {

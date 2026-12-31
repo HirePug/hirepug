@@ -793,9 +793,9 @@ test.describe('with the options for colours, groups and layout', () => {
       'data-group-by="department" data-layout="compact"',
     )
     // The order of the filter's menu.
-    await expect(headings).toHaveText(['Kitchen', 'Service', 'Other'])
+    await expect(headings).toHaveText(['Service', 'Kitchen', 'Other'])
     const lists = frame.getByRole('list')
-    await expect(lists).toHaveText([/^Cook/, /^Waiter/, /^Porter/])
+    await expect(lists).toHaveText([/^Waiter/, /^Cook/, /^Porter/])
     await expect(row('Cook')).toContainText('Berlin, on-site')
     await expect(row('Cook')).not.toContainText('Kitchen')
     for (const [index, height] of (await heights()).entries()) {
@@ -806,7 +806,7 @@ test.describe('with the options for colours, groups and layout', () => {
     using _colours = await show(
       'data-group-by="location" data-accent="#2C715F" data-link-color="#800080"',
     )
-    await expect(headings).toHaveText(['Berlin', 'Paris', 'Other'])
+    await expect(headings).toHaveText(['Paris', 'Berlin', 'Other'])
     await expect(row('Cook')).not.toContainText('Berlin')
     await frame.getByLabel('Department').selectOption('Service')
     await expect(headings).toHaveText(['Paris'])
@@ -831,7 +831,7 @@ test.describe('with the options for colours, groups and layout', () => {
       frame.getByRole('link', { name: 'Powered by HirePug' }),
     ).not.toHaveCSS('color', purple)
     await back.click()
-    await expect(headings).toHaveText(['Berlin', 'Paris', 'Other'])
+    await expect(headings).toHaveText(['Paris', 'Berlin', 'Other'])
     await expect(row('Cook').getByText('Cook')).toHaveCSS('color', purple)
 
     // The careers page has the brand colour, whatever a website asks for.

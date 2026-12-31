@@ -132,7 +132,7 @@ test('a published job is shared without HTTPS', async ({ page }) => {
     ['link', `${baseURL}/jobs/office-jobs/baker`],
     [
       'code',
-      `<script src="${baseURL}/embed.js?v=1" data-org="office-jobs" async></script>`,
+      `<script src="${baseURL}/embed.js?v=2" data-org="office-jobs" async></script>`,
     ],
   ] as const) {
     const prompt = page.waitForEvent('dialog')

@@ -95,7 +95,7 @@ export function CareersLayout({
           {socialLinks.length > 0 && (
             <ul
               aria-label="Social links"
-              className="flex flex-wrap justify-center gap-x-6"
+              className="flex flex-wrap justify-center"
             >
               {socialLinks.map(({ name, url }) => (
                 <li key={name}>
@@ -103,7 +103,7 @@ export function CareersLayout({
                     href={url}
                     target="_blank"
                     rel="noopener"
-                    className="inline-flex min-h-11 min-w-11 items-center justify-center font-semibold text-muted-foreground hover:text-foreground hover:underline"
+                    className="inline-flex min-h-11 items-center px-3 font-semibold text-muted-foreground hover:text-foreground hover:underline"
                   >
                     {name}
                   </a>
