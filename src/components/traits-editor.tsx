@@ -290,13 +290,15 @@ function TraitField({
         name="trait"
         error={error}
         action={
-          <div data-move className="flex items-center">
-            <MoveButtons
-              upLabel={`Move trait ${number} up`}
-              downLabel={`Move trait ${number} down`}
-              onUp={isFirst || readOnly ? undefined : onMove(-1)}
-              onDown={isLast || readOnly ? undefined : onMove(1)}
-            />
+          <div className="flex items-center">
+            <div data-move>
+              <MoveButtons
+                upLabel={`Move trait ${number} up`}
+                downLabel={`Move trait ${number} down`}
+                onUp={isFirst || readOnly ? undefined : onMove(-1)}
+                onDown={isLast || readOnly ? undefined : onMove(1)}
+              />
+            </div>
             <Button
               type="button"
               variant="ghost"

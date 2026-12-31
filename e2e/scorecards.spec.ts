@@ -130,6 +130,13 @@ test('the traits editor moves the focus along, and stops at ten', async ({
   await button(editor, 'Move trait 1 down').click()
   await expect(trait(editor, 2)).toHaveValue('Job knowledge')
   await expect(button(editor, 'Move trait 2 down')).toBeFocused()
+  // At the top there is only the way down, and never "Remove".
+  await button(editor, 'Move trait 2 up').press('Enter')
+  await expect(trait(editor, 1)).toHaveValue('Job knowledge')
+  await expect(button(editor, 'Move trait 1 down')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(trait(editor, 2)).toHaveValue('Job knowledge')
+  await expect(button(editor, 'Move trait 2 down')).toBeFocused()
   await button(editor, 'Remove trait 1').click()
   await expect(trait(editor, 1)).toHaveValue('Job knowledge')
   await expect(trait(editor, 1)).toBeFocused()
@@ -292,6 +299,7 @@ test('a stage of a job starts from a scorecard, and goes its own way', async ({
   // Other changes to the list leave it open.
   await button(page, 'Move Interview up').click()
   await expect(page.getByText('Interview moved up.')).toBeVisible()
+  await expect(button(page, 'Move Interview down')).toBeFocused()
   await button(page, 'Rename Offer').click()
   await page.getByLabel('Stage name').fill('Deal')
   await page.keyboard.press('Enter')
@@ -378,6 +386,7 @@ test('stars and a note are part of the draft and of the review', async ({
   await expect(page.getByText('Olga Owner: Yes')).toBeVisible()
   await expect(page.getByText('4 of 5')).toBeVisible()
   await expect(page.getByText('Very tidy')).toBeVisible()
+  await expect(page.getByText('Takeaways', { exact: true })).toHaveCount(0)
   // One without stars and a note is left out.
   await expect(page.getByText('Speed', { exact: true })).toHaveCount(0)
 
@@ -388,9 +397,12 @@ test('stars and a note are part of the draft and of the review', async ({
   await expect(page.getByText('Edited', { exact: true })).toHaveCount(0)
   await button(page, 'Edit').click()
   await star(care, '2 stars').check()
+  await page.getByLabel('Takeaways (optional)').fill('Would hire')
   await button(page, 'Save changes').click()
   await expect(page.getByText('2 of 5')).toBeVisible()
   await expect(page.getByText('Edited', { exact: true })).toBeVisible()
+  await expect(page.getByText('Would hire')).toBeVisible()
+  await expect(page.getByText('Takeaways', { exact: true })).toBeVisible()
 })
 
 test('stars that are chosen before the scripts have run stay', async ({

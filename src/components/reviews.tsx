@@ -437,6 +437,10 @@ function ReviewItem({
             ))}
           </ul>
         )}
+        {takeaways && ratings.length > 0 && (
+          // Or it looks like the note of the last trait.
+          <p className="pt-1.5 text-[15px] font-semibold">Takeaways</p>
+        )}
         {takeaways && (
           <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
             {takeaways}

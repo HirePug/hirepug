@@ -71,11 +71,13 @@ export const rowOf = (id: string) => `[data-item="${CSS.escape(id)}"]`
 
 /**
  * Where the focus goes after `MoveButtons` in a `data-move` moved a row: the
- * button for the same direction, unless the row is now the first or last.
+ * button for the same direction, unless the row is now the first or last. Not one
+ * of a list inside the row.
  */
 export const movedButton = (id: string, by: 1 | -1) =>
   (by < 0 ? [1, 2] : [2, 1]).map(
-    (at) => `${rowOf(id)} [data-move] button:nth-of-type(${at}):enabled`,
+    (at) =>
+      `${rowOf(id)} [data-move] button:nth-of-type(${at}):enabled:not(${rowOf(id)} [data-item] *)`,
   )
 
 /** After Undo: whether the person did not go on to something else than its
