@@ -4,6 +4,7 @@ import {
   composer,
   createDraft,
   expect,
+  holdSending,
   loseAnswer,
   openTab,
   queryDatabase,
@@ -334,7 +335,12 @@ test.describe('with billing on', () => {
     // It can have been saved, so the page does not say that nobody gets it.
     await expect(dialog).toContainText(usedUp)
     await expect(dialog).not.toContainText('Nobody gets this email now')
+    const { release } = await holdSending(page)
     await button.click()
+    await expect(button).toHaveText('Sending…')
+    await expect(dialog).toContainText(usedUp)
+    await expect(dialog).not.toContainText('Nobody gets this email now')
+    release()
     await expect(
       page.getByText(
         '1 of 2 emails queued. The other one was not sent: daily limit.',

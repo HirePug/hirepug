@@ -16,7 +16,6 @@ import {
   EmailFields,
   EmailNotSetUp,
   TemplateField,
-  mayBeSaved,
   sayNotSent,
   useSendOnce,
 } from '#/components/email-composer.tsx'
@@ -88,7 +87,7 @@ export function BulkEmailDialog({
   const { data: left } = useQuery(emailsLeftQuery)
   const [files, setFiles] = useState<Attachment[]>([])
   const attachments = useAttachments(files)
-  const sendOnce = useSendOnce()
+  const { sendOnce, mayBeSaved } = useSendOnce()
   const { form, errors, clearErrors, formError, pending } = useForm(
     emailSchema,
     async (email, _, isOpen) => {
@@ -189,9 +188,7 @@ export function BulkEmailDialog({
               )}
             >
               {/* After a lost answer, the number can be from after the emails. */}
-              {mayBeSaved(formError)
-                ? emailsLeftText(left)
-                : bulkLeftText(left, count)}
+              {mayBeSaved ? emailsLeftText(left) : bulkLeftText(left, count)}
             </p>
           )}
           <FormError>{formError}</FormError>

@@ -219,16 +219,13 @@ export function ScheduleFields({
   )
 }
 
-const notTwice = 'Trying again does not send it twice.'
-
-/** Whether an error of a form leaves open whether its email was saved. */
-export const mayBeSaved = (formError = '') => formError.endsWith(notTwice)
-
 /** Lets a form send its email again after a failure, and nobody gets it twice,
  * for as long as the form is open. */
 export function useSendOnce() {
   const requestId = useRef('')
-  return async <T,>(
+  // Not from the error, which goes away with the next press or change.
+  const [mayBeSaved, setMayBeSaved] = useState(false)
+  const sendOnce = async <T,>(
     isOpen: () => boolean,
     send: (requestId: string) => Promise<T>,
   ) => {
@@ -239,12 +236,19 @@ export function useSendOnce() {
     } catch (error) {
       const message = errorMessage(error)
       // The next press is for a new email.
-      if (isSavedBefore(message)) requestId.current = ''
-      if (isUnreachable(error) && isOpen())
-        throw new Error(`${message} ${notTwice}`)
+      if (isSavedBefore(message)) {
+        requestId.current = ''
+        setMayBeSaved(false)
+      }
+      if (isUnreachable(error)) {
+        setMayBeSaved(true)
+        if (isOpen())
+          throw new Error(`${message} Trying again does not send it twice.`)
+      }
       throw error
     }
   }
+  return { sendOnce, mayBeSaved }
 }
 
 /** Says that an email failed when nobody sees its form. */
@@ -375,12 +379,11 @@ export function EmailComposer({
   // What was left when the limit refused an email.
   const [refusedAt, setRefusedAt] = useState('')
   const notSaved = `The email was not ${scheduling ? 'scheduled' : 'sent'}.`
-  const sendOnce = useSendOnce()
-  // Its time can pass before someone tries again.
-  const [serverChecks, setServerChecks] = useState(false)
+  const { sendOnce, mayBeSaved } = useSendOnce()
   const { form, errors, clearErrors, formError, pending } = useForm(
     scheduling
-      ? scheduledEmailSchema(viewerTimeZone(), serverChecks)
+      ? // Its time can pass before someone tries again.
+        scheduledEmailSchema(viewerTimeZone(), mayBeSaved)
       : emailSchema,
     async (email, _, isOpen) => {
       try {
@@ -399,7 +402,6 @@ export function EmailComposer({
         )
       } catch (error) {
         const message = errorMessage(error)
-        setServerChecks(mayBeSaved(message))
         // First, so that the first version is on the page when the form says so.
         if (isSavedBefore(message))
           await queryClient.invalidateQueries({ queryKey: jobsKey })
