@@ -105,7 +105,12 @@ export function BulkEmailDialog({
       }
       onClose()
     },
-    (message) => sayNotSent('No email was sent.', message),
+    (message) =>
+      sayNotSent(
+        'No email was sent.',
+        'The emails may not have been sent.',
+        message,
+      ),
   )
   const changeFiles = (next: Attachment[]) => {
     setFiles(next)
@@ -133,10 +138,11 @@ export function BulkEmailDialog({
   })
 
   const content = useRef<HTMLDivElement>(null)
-  // The error makes the dialog longer, and would push the buttons out of view.
+  // The error makes the dialog longer, and would push the buttons out of view. So
+  // does the line about the limit, whose number comes after the error.
   useEffect(() => {
     if (formError) content.current?.scrollTo(0, content.current.scrollHeight)
-  }, [formError])
+  }, [formError, left])
   return (
     <Dialog open onOpenChange={close}>
       <DialogContent

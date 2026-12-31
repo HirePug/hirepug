@@ -66,6 +66,8 @@ function whyNotSent({ unsentReason, sender, sendAs }: Email) {
       return 'because the candidate was moved to another stage'
     case 'turned_off':
       return 'because the automatic email of this stage was turned off'
+    case 'error':
+      return 'because of an error in HirePug.'
   }
 }
 
@@ -105,6 +107,11 @@ export const automaticEmailText = ({ sender }: Pick<Email, 'sender'>) =>
 export const timeOf = ({ status, scheduledFor, createdAt }: Email) =>
   (status === 'scheduled' && scheduledFor) || createdAt
 
+export function isOnScreen(element: HTMLElement) {
+  const { top, bottom } = element.getBoundingClientRect()
+  return top >= 0 && bottom <= window.innerHeight
+}
+
 /** Changes the page without moving an element that someone is looking at. */
 export function keepInPlace(element: HTMLElement, change: () => void) {
   const { top } = element.getBoundingClientRect()
@@ -116,28 +123,37 @@ export function keepInPlace(element: HTMLElement, change: () => void) {
   requestAnimationFrame(restore)
 }
 
+const itemsOf = (list: HTMLElement) => [
+  ...list.querySelectorAll<HTMLElement>(':scope > li'),
+]
+/** The first one that does not end above the screen. */
+const firstBelowTop = (items: HTMLElement[]) =>
+  items.find((item) => item.getBoundingClientRect().bottom > 0)
+
 /** Adds items to a list without moving what is on the screen, and gives the
- * first of them the focus, unless someone has gone on to another control. */
+ * first of them the focus, unless someone has gone on to another control. With
+ * `goThere`, the page then moves to that one if it is not on the screen. */
 function showMore(
   list: HTMLElement | null,
   button: HTMLElement,
+  goThere: boolean,
   change: () => void,
 ) {
   // They went to another page or tab. It starts again when they come back.
   if (!list) return
-  const items = () => [...list.querySelectorAll<HTMLElement>(':scope > li')]
   const { activeElement } = document
   const wasHere = activeElement === button || activeElement === document.body
-  const before = items()
-  const visible =
-    before.find((item) => item.getBoundingClientRect().bottom > 0) ??
-    before.at(-1)
-  keepInPlace(visible ?? list, change)
+  const before = itemsOf(list)
+  keepInPlace(firstBelowTop(before) ?? before.at(-1) ?? list, change)
   // The button can be gone, and the focus with it.
-  if (wasHere)
-    items()
-      .find((item) => !before.includes(item))
-      ?.focus({ preventScroll: true })
+  const added = wasHere && itemsOf(list).find((item) => !before.includes(item))
+  if (!added) return
+  added.focus({ preventScroll: true })
+  // After `keepInPlace`, which moves the page once more.
+  if (goThere)
+    requestAnimationFrame(() => {
+      if (!isOnScreen(added)) added.scrollIntoView({ block: 'nearest' })
+    })
 }
 
 /** Gets the emails before the oldest one, and returns what adds them to the
@@ -181,35 +197,45 @@ export const notLoaded = (
 
 export function OlderEmailsButton({
   list,
+  goThere = false,
+  count,
   unread,
   onPress,
 }: {
   /** The list that gets them. */
   list: RefObject<HTMLElement | null>
+  /** Whether they can land above the screen, where nobody would see them. */
+  goThere?: boolean
+  /** How many are not loaded. */
+  count: number
   /** How many new ones are not loaded. */
   unread: number
   /** Returns what adds them. */
   onPress: () => Promise<() => void>
 }) {
   const hydrated = useHydrated()
-  const [state, setState] = useState<'loading' | 'slow' | 'failed'>()
-  const loading = state === 'loading' || state === 'slow'
+  const [state, setState] = useState<'loading' | 'slow'>()
+  const loading = state !== undefined
+  /** How many were not loaded then. Fewer since: the error is not true any
+   * more. */
+  const [failedAt, setFailedAt] = useState<number>()
   async function press(button: HTMLElement) {
     if (loading) return
     setState('loading')
+    setFailedAt(undefined)
     const timer = setTimeout(() => setState('slow'), 300)
     try {
       const add = await onPress()
-      showMore(list.current, button, () => {
+      showMore(list.current, button, goThere, () => {
         // At the same time, because on a phone it can have a line of its own.
         setState(undefined)
         add()
       })
-      setState(undefined)
     } catch {
-      setState('failed')
+      setFailedAt(count)
     } finally {
       clearTimeout(timer)
+      setState(undefined)
     }
   }
   return (
@@ -229,7 +255,7 @@ export function OlderEmailsButton({
         {state === 'slow' && 'Loading…'}
       </span>
       <FormError>
-        {state === 'failed' && 'Could not load older emails. Try again.'}
+        {failedAt === count && 'Could not load older emails. Try again.'}
       </FormError>
     </div>
   )
@@ -276,6 +302,19 @@ export function Conversation({
 
   const older = notLoaded(mailbox, emails)
 
+  // The line about the limit appears a moment later, without moving the email
+  // that someone is reading.
+  const [limitReachedAt, setLimitReachedAt] = useState(mailbox.limitReachedAt)
+  useEffect(() => {
+    if (limitReachedAt?.getTime() === mailbox.limitReachedAt?.getTime()) return
+    const change = () => setLimitReachedAt(mailbox.limitReachedAt)
+    const item = list.current && firstBelowTop(itemsOf(list.current))
+    // React cannot change the page at once during an effect.
+    if (item && item.getBoundingClientRect().top < window.innerHeight)
+      queueMicrotask(() => keepInPlace(item, change))
+    else change()
+  }, [mailbox.limitReachedAt, limitReachedAt])
+
   const showAll = () => setAll(true)
 
   async function showOlder() {
@@ -291,20 +330,20 @@ export function Conversation({
 
   return (
     <div className="grid grid-cols-1 gap-3">
-      {mailbox.limitReachedAt && (
+      {limitReachedAt && (
         <p className="flex gap-2 rounded-2xl bg-cream px-4 py-3 leading-normal">
           <WarningIcon className="mt-0.5 size-[18px]" />
           <span className="min-w-0">
             This application reached the limit of {MAX_RECEIVED} received emails
-            in 24 hours on <LocalTime at={mailbox.limitReachedAt} after="." />{' '}
-            HirePug does not store emails above the limit, so an answer may be
-            missing.
+            in 24 hours on <LocalTime at={limitReachedAt} after="." /> HirePug
+            does not store emails above the limit, so an answer may be missing.
           </span>
         </p>
       )}
       {(hidden > 0 || older.count > 0) && (
         <OlderEmailsButton
           list={list}
+          count={older.count}
           unread={older.unread}
           onPress={showOlder}
         />

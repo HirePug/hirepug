@@ -3,7 +3,7 @@ import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { PAGE_SIZE, attachmentSchema } from '#/lib/application.ts'
-import { readForm, toForm } from '#/lib/form-data.ts'
+import { fetchWholeAnswer, readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   emailSchema,
@@ -70,11 +70,11 @@ const saveWithForm = createServerFn({ method: 'POST' })
   )
 
 /** Adds a template, or changes the one with `templateId`. */
-export const saveTemplate = ({
+export const saveTemplate = async ({
   data,
 }: {
   data: z.input<typeof savedTemplateSchema>
-}) => saveWithForm({ data: toForm(data) })
+}) => saveWithForm({ data: await toForm(data) })
 
 export const getTemplateSample = createServerFn()
   .middleware([requireAdmin])
@@ -97,11 +97,11 @@ const testWithForm = createServerFn({ method: 'POST' })
   )
 
 /** Sends what is in the editor, saved or not, to the person editing it. */
-export const sendTemplateTest = ({
+export const sendTemplateTest = async ({
   data,
 }: {
   data: z.input<typeof testSchema>
-}) => testWithForm({ data: toForm(data) })
+}) => testWithForm({ data: await toForm(data) })
 
 const bulkSchema = emailSchema.extend({
   applicationIds: z.array(z.uuid()).min(1).max(PAGE_SIZE),
@@ -129,8 +129,11 @@ const sendBulkWithForm = createServerFn({ method: 'POST' })
 
 /** Writes to several candidates. The first of them get it when the daily limit
  * has too few places left. */
-export const sendBulkEmail = ({ data }: { data: z.input<typeof bulkSchema> }) =>
-  sendBulkWithForm({ data: toForm(data) })
+export const sendBulkEmail = async ({
+  data,
+}: {
+  data: z.input<typeof bulkSchema>
+}) => sendBulkWithForm({ data: await toForm(data), fetch: fetchWholeAnswer })
 
 export const getEmailsLeft = createServerFn()
   .middleware([requireMember])

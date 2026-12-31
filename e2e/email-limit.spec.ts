@@ -329,12 +329,18 @@ test.describe('with billing on', () => {
     const company = 'Capped Echo'
     const { dialog, send: button } = await writeToTwo(page, company, 1)
     const alert = dialog.getByRole('alert').last()
+    await page.setViewportSize({ width: 375, height: 800 })
     await loseAnswer(page, 'Hi [full name]')
     await button.click()
     await expect(alert).toContainText('Trying again does not send it twice.')
     // It can have been saved, so the page does not say that nobody gets it.
     await expect(dialog).toContainText(usedUp)
     await expect(dialog).not.toContainText('Nobody gets this email now')
+    await expectInView(dialog, [
+      button,
+      dialog.getByRole('button', { name: 'Cancel' }),
+    ])
+    await page.setViewportSize({ width: 1280, height: 720 })
     const { release } = await holdSending(page)
     await button.click()
     await expect(button).toHaveText('Sending…')

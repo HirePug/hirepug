@@ -309,6 +309,11 @@ test('after a failure everything is still there, and trying again works', async 
 
   // Without a connection. Nothing can be changed meanwhile.
   const { fail } = await holdSending(page)
+  // Enter on the menu, which looks closed, sends nothing.
+  await template(page).focus()
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  await expect(button(dialog(page), 'Send')).toBeEnabled()
   await button(dialog(page), 'Send').click()
   await expect(button(dialog(page), 'Sending…')).toBeDisabled()
   await expect(template(page)).toBeDisabled()
@@ -519,7 +524,11 @@ test('a second press after a lost answer writes to nobody twice', async ({
   await open(page).click()
   await subject(page).fill('Later')
   await message(page).fill('See you')
-  await loseAnswer(page, 'See you')
+  // The answer is cut off halfway.
+  await loseAnswer(page, 'See you', (real) => ({
+    status: 200,
+    body: real.slice(0, real.length / 2),
+  }))
   await button(dialog(page), 'Send').click()
   await expect(problem(page)).toHaveText(`${unreachable} ${notTwice}`)
   await message(page).fill('See you soon')

@@ -4,11 +4,13 @@ import type { APIRequestContext, Page, Request } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   composer,
   createBoard,
   createDraft,
   emailedLink,
   expect,
+  holdScripts,
   loseAnswer,
   newVisitor,
   openTab,
@@ -1132,7 +1134,8 @@ test('the Emails tab opens at the first new email', async ({ page }) => {
     await expect(sender).toBeInViewport()
     expect(await isRead(id)).toEqual(Array(5).fill(true))
 
-    // With the keyboard, which leaves the focus on the tab.
+    // With the keyboard. The tab is above the screen then, so the focus goes
+    // along.
     await queryDatabase(
       'open',
       `update email_message set read_at = null
@@ -1142,11 +1145,19 @@ test('the Emails tab opens at the first new email', async ({ page }) => {
     await page.reload()
     await page.getByRole('tab', { name: 'Notes' }).click()
     await page.keyboard.press('ArrowRight')
-    await expect(emailsTab(page)).toBeFocused()
+    await expect(messages(page).last()).toBeFocused()
     await expect(sender).toBeInViewport()
+    await expect(emailsTab(page)).not.toBeInViewport()
     await expect(emailsTab(page)).toHaveText('Emails')
 
     // Nothing new, so nothing moves.
+    await page.reload()
+    await page.getByRole('tab', { name: 'Notes' }).click()
+    await page.keyboard.press('ArrowRight')
+    await expect(messages(page)).toHaveCount(5)
+    await expect(emailsTab(page)).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByRole('tab', { name: 'Notes' })).toBeFocused()
     await page.reload()
     await emailsTab(page).scrollIntoViewIfNeeded()
     const before = await scrollY(page)
@@ -1286,6 +1297,193 @@ test('only emails that were on the screen count as read', async ({ page }) => {
   await expectMarks(0)
 })
 
+test('"Answer" and "Send email" show the message and its button below long emails', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 905 })
+  await signUpWithCompany(page, 'Olga Owner', 'Tall Letters')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const application = page.url()
+  await addEmails(
+    applicationId(page),
+    Array.from({ length: 3 }, () => ({
+      from: 'ann.one@example.com',
+      body: lines(30),
+    })),
+  )
+  const expectForm = async (ratio: number) => {
+    await expect(message(page)).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Show all' })).toHaveCount(3)
+    await lookAtIt(page)
+    await expect(message(page)).toBeInViewport({ ratio })
+    if (ratio === 1) await expect(send(page)).toBeInViewport({ ratio })
+  }
+  // The second one is lower than the form from the message on.
+  for (const height of [905, 500]) {
+    await page.setViewportSize({ width: 1280, height })
+    const ratio = height > 800 ? 1 : 0.9
+    await page.goto(application)
+    await page.getByRole('link', { name: /see all applications/ }).click()
+    await page.getByRole('group').filter({ hasText: '3 emails' }).click()
+    await page.getByRole('link', { name: 'Answer' }).click()
+    await expectForm(ratio)
+    await page.goto(application)
+    await page.getByRole('button', { name: 'Send email' }).click()
+    await expectForm(ratio)
+  }
+})
+
+test('whoever writes before the page has arrived stays there', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 905 })
+  await signUpWithCompany(page, 'Olga Owner', 'Eager Letters')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const id = applicationId(page)
+  await addEmails(
+    id,
+    Array.from({ length: 4 }, () => ({
+      from: 'ann.one@example.com',
+      body: lines(30),
+    })),
+  )
+  // Scripts that come later than the first press.
+  const release = await holdScripts(page)
+  await page.goto(`/dashboard/applications/${id}?tab=emails`, {
+    waitUntil: 'commit',
+  })
+  await message(page).fill('Dear Ann')
+  await release()
+  await expect(page).toHaveURL(/#timeline$/)
+  await lookAtIt(page)
+  await expect(message(page)).toBeFocused()
+  await expect(message(page)).toHaveValue('Dear Ann')
+  await expect(send(page)).toBeInViewport({ ratio: 1 })
+
+  // Data that comes later than "Send email".
+  await slowDown(page)
+  await page.goto(`/dashboard/applications/${id}?tab=emails`)
+  await page.getByRole('button', { name: 'Send email' }).click()
+  await expect(message(page)).toBeFocused()
+  await expect(page).toHaveURL(/#timeline$/)
+  await page.waitForTimeout(2000)
+  await expect(message(page)).toBeFocused()
+  await expect(send(page)).toBeInViewport({ ratio: 1 })
+  expect(await isRead(id)).toContain(false)
+  await page.unrouteAll({ behavior: 'wait' })
+})
+
+test('an email that could not be marked as read is tried again', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Stubborn Letters')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const id = applicationId(page)
+  await addEmails(id, [{ from: 'ann.one@example.com' }])
+  await page.reload()
+  let failed = 0
+  await page.route('**/_serverFn/**', (route) => {
+    if (!route.request().postData()?.includes('emailIds'))
+      return route.fallback()
+    failed++
+    return route.abort()
+  })
+  await openTab(page, 'Emails')
+  await expect.poll(() => failed).toBe(1)
+  await lookAtIt(page)
+  await expect(emailsTab(page)).toHaveText('Emails 1 new')
+  await page.unroute('**/_serverFn/**')
+  await comeBack(page)
+  await expect(emailsTab(page)).toHaveText('Emails')
+  expect(await isRead(id)).toEqual([true])
+})
+
+test('the line about the limit leaves the email on the screen in its place', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Level Letters', 49, true)
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = created_at + interval '2 hours'
+     where application_id = $1`,
+    [id],
+  )
+  // The left column goes on, so that the browser keeps that one in place.
+  await queryDatabase(
+    'open',
+    `update application set cover_letter = $2 where id = $1`,
+    [id, lines(200)],
+  )
+  await page.reload()
+  await openTab(page, 'Emails')
+  const email = messages(page).filter({ hasText: 'Mail 48.' })
+  await email.scrollIntoViewIfNeeded()
+  const y = async () => (await email.boundingBox())!.y
+  const before = await y()
+  await addEmails(id, [{ from: 'ann.one@example.com', subject: 'Mail 50.' }])
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = now()
+     where application_id = $1 and subject = 'Mail 50.'`,
+    [id],
+  )
+  await expect(async () => {
+    await comeBack(page)
+    await expect(messages(page)).toHaveCount(6, { timeout: 500 })
+  }).toPass()
+  await expect(
+    page.getByText('This application reached the limit of 50'),
+  ).toBeAttached()
+  await lookAtIt(page)
+  expect(Math.abs((await y()) - before)).toBeLessThan(2)
+})
+
+test('older emails that come on Activity are found, and end an old error', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Buried Letters', 45, true)
+  await queryDatabase(
+    'open',
+    `insert into activity (organization_id, application_id, type, created_at)
+     select organization_id, application_id, 'withdrawn',
+       created_at - interval '1 hour' * n
+     from email_message, generate_series(1, 20) n
+     where application_id = $1 and subject = 'Mail 1.'`,
+    [id],
+  )
+  await page.reload()
+  await page.setViewportSize({ width: 375, height: 700 })
+  await openTab(page, 'Emails')
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(26, 45))
+  await page.context().setOffline(true)
+  await olderButton(page).click()
+  const error = page.getByText('Could not load older emails. Try again.')
+  await expect(error).toBeVisible()
+  await page.context().setOffline(false)
+
+  await openTab(page, 'Activity')
+  await olderButton(page).click()
+  const first = page
+    .getByRole('tabpanel', { name: 'Activity' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Mail 25.' })
+  await expect(first).toBeFocused()
+  await expect(first).toBeInViewport({ ratio: 1 })
+  await lookAtIt(page)
+  await expect(first).toBeInViewport({ ratio: 1 })
+
+  await openTab(page, 'Emails')
+  await expect(messages(page)).toHaveText(mails(6, 45))
+  await expect(error).toHaveCount(0)
+})
+
 test('the link to new emails works after signing in, and after Back', async ({
   page,
   browser,
@@ -1376,7 +1574,11 @@ test('a second press after a lost answer sends one email', async ({ page }) => {
 
   await subject(page).fill('Again')
   await message(page).fill('Second text')
-  await loseAnswer(page, 'Second text')
+  // A proxy answers instead.
+  await loseAnswer(page, 'Second text', () => ({
+    status: 502,
+    body: '<h1>Bad gateway</h1>',
+  }))
   await press()
   await expect(alert.last()).toHaveText(lost)
   await message(page).fill('Changed text')

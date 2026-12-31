@@ -2,9 +2,11 @@ import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   composer,
   createDraft,
   expect,
+  holdSending,
   openTab,
   queryDatabase,
   shareJobs,
@@ -190,7 +192,7 @@ test('a time that cannot be is refused, and the clock can be closed again', asyn
   await clock(page).click()
   await expect(clock(page)).toHaveAttribute('aria-expanded', 'true')
   for (const [day, text] of [
-    ['2020-01-01', 'Choose a time in the future.'],
+    ['2020-01-01', 'Choose a date and time in the future.'],
     [inDays(370), 'Choose a date at most a year from now.'],
     ['', 'Choose a date.'],
   ] as const) {
@@ -308,7 +310,9 @@ test('its time passes while someone edits it', async ({ page }) => {
   // A time that cannot be is said at the field, as in the composer.
   await date(dialog(page)).fill('2020-01-01')
   await button(dialog(page), 'Save').click()
-  await expect(dialog(page)).toContainText('Choose a time in the future.')
+  await expect(dialog(page)).toContainText(
+    'Choose a date and time in the future.',
+  )
   await expect(date(dialog(page))).toBeFocused()
   const tops = await Promise.all(
     [date(dialog(page)), time(dialog(page))].map(
@@ -325,9 +329,143 @@ test('its time passes while someone edits it', async ({ page }) => {
   await expect(dialog(page).getByRole('alert')).toHaveText(
     'This email has already been sent.',
   )
-  await expect(dialog(page)).not.toContainText('Choose a time')
+  await expect(dialog(page)).not.toContainText('in the future')
   await expect(message(dialog(page))).toHaveValue('A better text')
   expect(await queued(to)).toBe(1)
+})
+
+test('Enter on a closed menu sends and saves nothing', async ({ page }) => {
+  const to = await openCandidate(page, 'Unhurried Letters')
+  await write(page, 'Draft')
+  let saves = 0
+  page.on('request', (request) => {
+    if (request.postData()?.includes('Draft')) saves++
+  })
+  const pressEnter = async (within: Locator, menu: string) => {
+    await within.getByLabel(menu).focus()
+    await page.keyboard.press('Enter')
+    // On some computers it opens the menu.
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+    await expect(message(within)).toHaveValue('Hi [first name]')
+    expect(saves).toBe(0)
+  }
+  await pressEnter(composer(page), 'From')
+  await pressEnter(composer(page), 'Template')
+  expect(await stored(to)).toEqual([])
+  // Typing still chooses from the menu.
+  await page.keyboard.type('Interview')
+  await expect(subject(composer(page))).toHaveValue('Your interview for Baker')
+
+  await schedule(page, 'Draft')
+  saves = 0
+  await button(messages(page).first(), 'Edit').click()
+  // The focus stays on the menu.
+  await dialog(page).getByLabel('From').focus()
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  await expect(message(dialog(page))).toHaveValue('Hi [first name]')
+  await expect(button(dialog(page), 'Save')).toBeEnabled()
+  expect(saves).toBe(0)
+})
+
+test('the focus stays with an email that goes, or that a colleague cancels', async ({
+  page,
+  context,
+}) => {
+  const to = await openCandidate(page, 'Followed Letters')
+  await schedule(page, 'One', inDays(3))
+  await schedule(page, 'Two', inDays(4))
+  const [one, two] = ['One', 'Two'].map((text) =>
+    messages(page).filter({ hasText: text }),
+  )
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await openTab(other, 'Emails')
+
+  await button(one!, 'Cancel email').press('Enter')
+  const question = page.getByRole('alertdialog')
+  await expect(question).toBeVisible()
+  await button(messages(other).filter({ hasText: 'One' }), 'Send now').click()
+  await expect(toast(other, 'Email queued')).toBeVisible()
+  await expect(async () => {
+    await comeBack(page)
+    await expect(question).toHaveCount(0, { timeout: 500 })
+  }).toPass()
+  await expect(one!).toBeFocused()
+
+  await button(two!, 'Edit').focus()
+  const other2 = messages(other).filter({ hasText: 'Two' })
+  await button(other2, 'Cancel email').click()
+  await button(other.getByRole('alertdialog'), 'Cancel email').click()
+  await expect(toast(other, 'Email canceled')).toBeVisible()
+  await other.close()
+  await expect(async () => {
+    await comeBack(page)
+    await expect(two!).toContainText('Canceled', { timeout: 500 })
+  }).toPass()
+  await expect(two!).toBeFocused()
+
+  // By itself.
+  await schedule(page, 'Three', inDays(5))
+  const three = messages(page).filter({ hasText: 'Three' })
+  await comesSoon(to)
+  await page.reload()
+  await openTab(page, 'Emails')
+  await button(three, 'Send now').focus()
+  await expect(button(three, 'Send now')).toHaveCount(0, { timeout: 15_000 })
+  await expect(three).toBeFocused()
+})
+
+test('an email in the name of a colleague keeps it, and says why it did not go', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Loaned Names'
+  const to = await openCandidate(page, company)
+  const url = page.url()
+  const teammate = await addTeammate(page, browser, 'Tia Teammate')
+  await teammate.context().close()
+  await shareJobs(company)
+  await page.goto(url)
+  await openTab(page, 'Emails')
+  await composer(page).getByLabel('From').selectOption('Tia Teammate')
+  await schedule(page, 'Later')
+  const email = messages(page).first()
+  await expect(email).toContainText('Tia Teammate')
+  await expect(email).toContainText('Scheduled by Olga Owner')
+  await queryDatabase(
+    'open',
+    `delete from "user" using member, organization
+     where "user".id = user_id and "user".name = 'Tia Teammate'
+       and organization.id = organization_id and organization.name = $1`,
+    [company],
+  )
+  await comesSoon(to)
+  await page.reload()
+  await openTab(page, 'Emails')
+  await expect(email).toContainText('Not sent', { timeout: 15_000 })
+  await expect(email.getByText('Deleted user', { exact: true })).toBeVisible()
+  await expect(email).toContainText('Scheduled by Olga Owner')
+  await expect(email).toContainText(
+    "Deleted user can't send emails for this job any more.",
+  )
+
+  // As the worker leaves it after the last attempt.
+  await queryDatabase(
+    'open',
+    `update email_message set unsent_reason = 'error' where "to" = $1`,
+    [to],
+  )
+  await page.reload()
+  const why = 'Not sent because of an error in HirePug.'
+  await expect(
+    page.getByText('Olga Owner scheduled an email: Later'),
+  ).toContainText(why)
+  await openTab(page, 'Emails')
+  await expect(email).toContainText(why)
+  await expect(email.getByRole('button')).toHaveCount(0)
+  await expectNoSidewaysScroll(page)
 })
 
 test('a colleague edits the email of an owner who is not on the job', async ({
@@ -389,7 +527,7 @@ test('a failure is seen by who went on', async ({ page }) => {
   })
   const save = button(composer(page), 'Schedule email')
   await save.click()
-  await expect(save).toBeDisabled()
+  await expect(button(composer(page), 'Scheduling…')).toBeDisabled()
   await openTab(page, 'Activity')
   fail()
   await expect(toast(page, 'The email was not scheduled.')).toBeVisible()
@@ -397,6 +535,29 @@ test('a failure is seen by who went on', async ({ page }) => {
   await expect(composer(page).getByRole('alert')).toBeVisible()
   await expect(message(composer(page))).toHaveValue('Hi [first name]')
   await expect(time(composer(page))).toHaveValue('09:00')
+  await page.unroute('**/_serverFn/**')
+
+  // When the answer is lost, nobody knows.
+  const lost =
+    'HirePug could not be reached. Check your connection and try again. Trying again does not send it twice.'
+  for (const [name, what] of [
+    ['Schedule email', 'scheduled'],
+    ['Send', 'sent'],
+  ] as const) {
+    if (what === 'sent') await clock(page).click()
+    const held = await holdSending(page)
+    await button(composer(page), name).click()
+    await expect(
+      button(composer(page), what === 'sent' ? 'Sending…' : 'Scheduling…'),
+    ).toBeDisabled()
+    await openTab(page, 'Activity')
+    held.fail()
+    await expect(
+      toast(page, `The email may not have been ${what}. ${lost}`),
+    ).toBeVisible()
+    await openTab(page, 'Emails')
+    await page.unroute('**/_serverFn/**')
+  }
 })
 
 test.describe('with billing on', () => {

@@ -6,6 +6,7 @@ import {
   attachmentProblem,
   attachmentSchema,
   isAboutAttachments,
+  isChanged,
   isGone,
   isWrongContent,
   traitAverages,
@@ -60,13 +61,14 @@ describe('attachmentProblem', () => {
   it('knows what the server says about files', () => {
     expect(isAboutAttachments(isWrongContent('a.pdf'))).toBe(true)
     expect(isAboutAttachments(isGone('a.pdf'))).toBe(true)
+    expect(isAboutAttachments(isChanged('a.pdf'))).toBe(true)
     expect(isAboutAttachments('Sample candidates never get emails.')).toBe(
       false,
     )
   })
 })
 
-it('files travel in their places in a form', () => {
+it('files travel in their places in a form', async () => {
   const own = new File(['x'], 'b.pdf')
   const id = crypto.randomUUID()
   const list = [
@@ -74,7 +76,7 @@ it('files travel in their places in a form', () => {
     { id: 'new-1', name: 'b.pdf', size: 1, file: own },
     { id, name: 'c.pdf', size: 1 },
   ]
-  const read = readForm(toForm({ list })) as { list: unknown[] }
+  const read = readForm(await toForm({ list })) as { list: unknown[] }
   expect(read.list.map((item) => attachmentSchema.parse(item))).toEqual([
     { id, name: 'a.pdf' },
     { name: 'b.pdf', file: own },

@@ -255,7 +255,9 @@ export function RejectDialog({
               variant={sending && !writing ? 'default' : 'destructive'}
             >
               {writing
-                ? 'Reject and send'
+                ? pending
+                  ? 'Sending…'
+                  : 'Reject and send'
                 : sending
                   ? 'Next: write email'
                   : 'Reject'}

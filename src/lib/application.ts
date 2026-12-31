@@ -206,6 +206,8 @@ export const isWrongContent = (name: string) =>
   `${name} is not a valid PDF, DOC or DOCX file.`
 export const isGone = (name: string) =>
   `${name} is no longer there. Remove it from the list.`
+export const isChanged = (name: string) =>
+  `${name} was changed or moved on your computer. Remove it and choose it again.`
 export const tooManyAttachments = `Attach at most ${MAX_ATTACHMENTS} files.`
 const tooLarge = 'The files are larger than 10 MB together. Remove one or more.'
 
@@ -223,10 +225,10 @@ export function attachmentProblem(
     return tooLarge
 }
 
-/** Whether the server refused something because of its files. */
+/** Whether something was refused because of its files. */
 export const isAboutAttachments = (message: string) =>
   [tooManyAttachments, tooLarge].includes(message) ||
-  [isWrongType, isEmpty, isWrongContent, isGone].some((say) =>
+  [isWrongType, isEmpty, isWrongContent, isGone, isChanged].some((say) =>
     message.endsWith(say('')),
   )
 

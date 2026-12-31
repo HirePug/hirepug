@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, sayNotSaved, useAction } from '#/components/actions.tsx'
 import {
@@ -58,11 +58,23 @@ export function ScheduledButtons({
 }) {
   const run = useAction(jobsKey)
   const [sending, setSending] = useState(false)
-  const pressed = useRef(false)
+  const buttons = useRef<HTMLDivElement>(null)
+  /** Whether someone is at the buttons, or at the question of one. */
+  const isHere = useRef(false)
+  // The buttons go away once it is sent or canceled, by anyone, and the focus
+  // with them. This comes just before that.
+  useLayoutEffect(
+    () => () => {
+      const { activeElement } = document
+      isHere.current ||=
+        activeElement?.closest('[role=alertdialog]') != null ||
+        buttons.current?.contains(activeElement) === true
+    },
+    [],
+  )
   useEffect(
     () => () => {
-      // The buttons go away once it is sent, and the focus with them.
-      if (pressed.current && document.activeElement === document.body)
+      if (isHere.current && document.activeElement === document.body)
         document.getElementById(emailId)?.focus({ preventScroll: true })
     },
     [emailId],
@@ -71,14 +83,15 @@ export function ScheduledButtons({
 
   async function sendNow() {
     if (sending) return
-    pressed.current = true
+    // Safari gives a button that is clicked no focus.
+    isHere.current = true
     setSending(true)
     await run(() => sendScheduledNow({ data }), 'Email queued')
     setSending(false)
   }
 
   return (
-    <div className="-mx-3.5 -mb-1 flex flex-wrap">
+    <div ref={buttons} className="-mx-3.5 -mb-1 flex flex-wrap">
       {onEdit && (
         <Button
           variant="ghost"
