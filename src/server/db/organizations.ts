@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import type { DefaultStages } from '#/lib/jobs.ts'
 import type { careersSettingsSchema } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
 import {
   candidate,
   invitation,
@@ -11,6 +12,7 @@ import {
   member,
   organization,
   scorecard,
+  session,
   user,
 } from '#/server/db/schema.ts'
 
@@ -43,6 +45,43 @@ export async function findMembership(userId: string, preferredId?: string) {
     .limit(1)
   return row
 }
+
+/** Where a new session of theirs starts. Undefined for the one they joined first. */
+export async function findLastOrganization(userId: string) {
+  const [row] = await getDb()
+    .select({ orgId: member.organizationId })
+    .from(user)
+    .innerJoin(
+      member,
+      and(
+        eq(member.userId, user.id),
+        eq(member.organizationId, user.lastOrganizationId),
+      ),
+    )
+    .where(eq(user.id, userId))
+  return row?.orgId
+}
+
+export const setLastOrganization = (
+  userId: string,
+  orgId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+) =>
+  db.update(user).set({ lastOrganizationId: orgId }).where(eq(user.id, userId))
+
+/** Makes one of their organizations the current one of a session. */
+export const switchOrganization = (
+  userId: string,
+  sessionId: string,
+  orgId: string,
+) =>
+  getDb().transaction(async (tx) => {
+    await tx
+      .update(session)
+      .set({ activeOrganizationId: orgId })
+      .where(eq(session.id, sessionId))
+    await setLastOrganization(userId, orgId, tx)
+  })
 
 export function listUserOrganizations(userId: string) {
   return getDb()

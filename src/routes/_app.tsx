@@ -45,7 +45,11 @@ import { authClient } from '#/lib/auth-client.ts'
 import { billingPageQuery } from '#/lib/functions/billing.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { unreadQuery } from '#/lib/functions/notifications.ts'
-import { checkPage, viewerQuery } from '#/lib/functions/session.ts'
+import {
+  checkPage,
+  switchForAddress,
+  viewerQuery,
+} from '#/lib/functions/session.ts'
 import { shownNumber } from '#/lib/notifications.ts'
 import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
@@ -68,7 +72,8 @@ export const Route = createFileRoute('/_app')({
       },
     })
   },
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context, location, matches }) => {
+    await switchForAddress(matches.at(-1)!.params)
     const viewer = await context.queryClient.ensureQueryData(viewerQuery)
     if (!viewer) {
       throw redirect({ to: '/sign-in', search: { redirect: location.href } })

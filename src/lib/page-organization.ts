@@ -55,6 +55,20 @@ export const setPageOwner = createIsomorphicFn().client(
 
 export const pageOwnerHeaders = () => headers ?? {}
 
+const chosen = new WeakMap<Request, string | undefined>()
+
+/** The session's organization, the same one until the request has its answer. The
+ * server loads a page in many parts, and another tab can switch meanwhile. */
+export const sessionOrganization = createServerOnlyFn(
+  (session: { activeOrganizationId?: string | null }) => {
+    const request = getRequest()
+    if (!chosen.has(request)) {
+      chosen.set(request, session.activeOrganizationId ?? undefined)
+    }
+    return chosen.get(request)
+  },
+)
+
 const isForOther = (name: string) => (sent: Headers, id: string) => {
   const page = sent.get(name)
   return page !== null && page !== id

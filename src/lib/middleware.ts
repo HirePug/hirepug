@@ -9,6 +9,7 @@ import {
   pageOwnerHeaders,
   refuseOtherOrganization,
   refuseOtherPerson,
+  sessionOrganization,
 } from '#/lib/page-organization.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getAuth } from '#/server/auth.ts'
@@ -50,7 +51,7 @@ const user = (session: 'extend' | 'only read') =>
         context: {
           user: found.user,
           sessionId: found.session.id,
-          preferredOrgId: found.session.activeOrganizationId ?? undefined,
+          preferredOrgId: sessionOrganization(found.session),
         },
       })
     })

@@ -1126,7 +1126,7 @@ async function sendDailyEmail(tx: Tx, memberId: string) {
         body: rows.map(({ name, title }) => `${name}, ${title}`).join('\n'),
         action: {
           label: 'View candidates',
-          url: `${getEnv().APP_URL}/dashboard/candidates`,
+          url: `${getEnv().APP_URL}/dashboard/candidates?organization=${person.orgId}`,
         },
         footer: `You receive this once a day because you are on the ${person.company} team. You can change this in HirePug under "Notification settings".`,
       }),

@@ -181,6 +181,20 @@ export async function signUpVerified(page: Page, company: string) {
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
 }
 
+/** Creates one more company of who is signed in, which becomes the current one. */
+export async function createCompany(page: Page, name: string) {
+  await page.goto('/create-organization')
+  const next = page.getByRole('button', { name: 'Continue', exact: true })
+  await expect(next).toBeEnabled()
+  await page.getByLabel('Company name').fill(name)
+  await expect(page.getByText(/is available\./)).toBeVisible()
+  await withoutSample(page, name)
+  await next.click()
+  await expect(
+    page.getByRole('button', { name: /Switch organization/ }),
+  ).toContainText(name)
+}
+
 export async function signIn(page: Page, email: string, secret = password) {
   await page.goto('/sign-in')
   await page.getByLabel('Email').fill(email)
