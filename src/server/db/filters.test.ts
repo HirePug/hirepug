@@ -328,11 +328,16 @@ describe('reviews', () => {
 
 it('never finds people on jobs that the viewer is not on', async () => {
   const dutch = await tagCandidates(ada, [people.Cas!], { name: 'Dutch' })
+  const embed = (await listSources(orgId)).find(
+    ({ name }) => name === 'Widget',
+  )!.id
+  expect(await find(ada, { source: [embed] })).toEqual(['Cas'])
   for (const conditions of [
     { job: [baker] },
     { jobId: baker },
     { tag: [dutch.id] },
-    { source: [(await list(ada, { q: 'cas' })).rows[0]!.id] },
+    // Only Cas applied through the widget.
+    { source: [embed] },
     { interview: ['none' as const], q: 'cas' },
     { review: ['waiting' as const], q: 'cas' },
   ])
