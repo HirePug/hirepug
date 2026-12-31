@@ -236,10 +236,12 @@ export function useStageChanges(
     })
     moves.observe(root, { attributeFilter: ['style'] })
     // Until the person goes on.
+    const next = new AbortController()
+    next.signal.addEventListener('abort', () => moves.disconnect())
     for (const type of ['keydown', 'pointerdown', 'wheel'])
-      window.addEventListener(type, () => moves.disconnect(), {
+      window.addEventListener(type, () => next.abort(), {
         capture: true,
-        once: true,
+        signal: next.signal,
       })
   }
 
