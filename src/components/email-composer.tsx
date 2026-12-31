@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, RefObject } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
-import { keepInPlace } from '#/components/conversation.tsx'
+import { keepInPlace, olderUnreadId } from '#/components/conversation.tsx'
 import {
   EmailAttachments,
   unlessStopped,
@@ -556,6 +556,13 @@ export function showField(field: Element) {
   const form = field.closest('form')
   for (const part of [form, form?.querySelector('[type=submit]'), field])
     part?.scrollIntoView({ block: 'nearest' })
+  // The note above the form matters more than that button, but not more than the
+  // first line of the field.
+  const note = form?.parentElement?.querySelector(`#${olderUnreadId}`)
+  if (!note) return
+  const { top } = field.getBoundingClientRect()
+  if (top + 48 - note.getBoundingClientRect().top <= window.innerHeight)
+    note.scrollIntoView({ block: 'nearest' })
 }
 
 /** Shows the form of an email that is on the page, and starts its message. */
