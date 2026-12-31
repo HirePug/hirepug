@@ -431,10 +431,15 @@ function Chip({
 const chipButtonClass =
   'flex h-full min-w-0 items-center gap-1 rounded-full pr-1 pl-4 disabled:opacity-50'
 
-/** A name that is too long is cut, but not how many more there are. */
+/** A name that is too long is cut, but not how many more there are. Two days with
+ * their years take two lines on a phone. */
 const ChipText = ({ name, names }: { name: Key; names: string[] }) => (
   <>
-    <span className="truncate">
+    <span
+      className={
+        name === 'applied' ? 'line-clamp-2 text-left leading-tight' : 'truncate'
+      }
+    >
       {labels[name]}
       {names.length > 0 &&
         `: ${names.length < 3 ? names.join(', ') : names[0]}`}
