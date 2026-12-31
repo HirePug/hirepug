@@ -2,12 +2,22 @@
 // <script src="https://…/embed.js" data-org="company" async></script>
 ;(() => {
   const script = document.currentScript
-  const { org, target, ...options } = script.dataset
+  const { org, target } = script.dataset
   const { origin } = new URL(script.src)
 
   const url = new URL(`/embed/${encodeURIComponent(org)}`, origin)
-  for (const name of ['department', 'location', 'open', 'theme']) {
-    if (options[name]) url.searchParams.set(name, options[name])
+  for (const name of [
+    'department',
+    'location',
+    'open',
+    'theme',
+    'accent',
+    'link-color',
+    'group-by',
+    'layout',
+  ]) {
+    const value = script.getAttribute(`data-${name}`)
+    if (value) url.searchParams.set(name, value)
   }
 
   const iframe = document.createElement('iframe')

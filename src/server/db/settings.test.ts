@@ -14,6 +14,7 @@ import {
   countOrganizationData,
   findOrganization,
   setEmbedOpen,
+  updateCareersSettings,
   updateDefaultStages,
 } from '#/server/db/organizations.ts'
 import { getReport } from '#/server/db/reports.ts'
@@ -169,6 +170,17 @@ describe('organization settings', () => {
     await setEmbedOpen(orgA, 'page')
     expect((await findOrganization(orgA))!.embedOpen).toBe('page')
     expect((await findOrganization(orgB))!.embedOpen).toBe('widget')
+  })
+
+  it('saves only the careers settings it is given, per organization', async () => {
+    const [linkedinUrl, xUrl] = ['https://linkedin.com/a', 'https://x.com/a']
+    await updateCareersSettings(orgA, { linkedinUrl })
+    await updateCareersSettings(orgA, { xUrl })
+    expect(await findOrganization(orgA)).toMatchObject({ linkedinUrl, xUrl })
+    expect(await findOrganization(orgB)).toMatchObject({
+      linkedinUrl: null,
+      xUrl: null,
+    })
   })
 
   it('counts what deleting would remove', async () => {

@@ -90,7 +90,7 @@ export function ApplyLater({
                   href={pageUrl}
                   target="_blank"
                   rel="noopener"
-                  className="underline underline-offset-2"
+                  className="text-(--link-text) underline underline-offset-2"
                 >
                   open this job's page
                 </a>{' '}

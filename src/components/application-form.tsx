@@ -348,7 +348,7 @@ export function ApplicationForm({
                     href={organization.privacyPolicyUrl}
                     target="_blank"
                     rel="noopener"
-                    className="font-semibold underline underline-offset-2"
+                    className="font-semibold text-(--link-text) underline underline-offset-2"
                   >
                     privacy policy
                   </a>

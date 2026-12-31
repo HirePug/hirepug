@@ -1036,6 +1036,111 @@ test('a member who may not see a closed job gets both ways on', async ({
   await expect(member).toHaveURL(/\/dashboard\/jobs(\?|$)/)
 })
 
+test('the social links of a company are at the bottom of its pages', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Linked Up')
+  const job = await publishJob(page, 'Networker')
+  await page.goto('/settings/careers')
+  const field = (name: string) => page.getByLabel(name, { exact: true })
+  const save = page.getByRole('button', { name: 'Save changes' })
+  const saved = page.getByText('Saved. Your careers page is up to date.')
+
+  for (const wrong of ['javascript:alert(1)', '@acme']) {
+    await field('X').fill(wrong)
+    await expect(
+      page.getByText('Enter a web address, such as x.com/acme.'),
+    ).toBeVisible()
+    await expect(save).toBeDisabled()
+  }
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await field('Facebook').fill(`facebook.com/${'a'.repeat(200)}`)
+  await expect(page.getByText('Use at most 200 characters.')).toBeVisible()
+  await expect(save).toBeDisabled()
+
+  for (const [name, address] of [
+    ['Facebook', 'facebook.com/acme'],
+    ['Instagram', 'https://instagram.com/acme'],
+    ['X', 'x.com/acme'],
+    ['LinkedIn', 'linkedin.com/company/acme'],
+  ] as const)
+    await field(name).fill(address)
+  await save.click()
+  await expect(saved).toBeVisible()
+  await expect(field('LinkedIn')).toHaveValue(
+    'https://linkedin.com/company/acme',
+  )
+
+  const visitor = await newVisitor(browser, baseURL)
+  const links = visitor
+    .getByRole('list', { name: 'Social links' })
+    .getByRole('link')
+  for (const path of ['/jobs/linked-up', job, `${job}?applied=true`]) {
+    await visitor.goto(path)
+    await expect(links).toHaveText(['LinkedIn', 'X', 'Instagram', 'Facebook'])
+    for (const [index, address] of [
+      'https://linkedin.com/company/acme',
+      'https://x.com/acme',
+      'https://instagram.com/acme',
+      'https://facebook.com/acme',
+    ].entries()) {
+      await expect(links.nth(index)).toHaveAttribute('href', address)
+      await expect(links.nth(index)).toHaveAttribute('target', '_blank')
+    }
+  }
+
+  // Only what is typed here is saved, over what was saved elsewhere.
+  await page.getByLabel('Intro text').fill('We link things.')
+  await queryDatabase(
+    'open',
+    `update organization set linkedin_url = null, x_url = 'https://x.com/new'
+     where slug = 'linked-up'`,
+    [],
+  )
+  await field('Instagram').fill('')
+  await field('Facebook').fill('')
+  await save.click()
+  await expect(saved).toBeVisible()
+  await expect(field('LinkedIn')).toHaveValue('')
+  await expect(field('X')).toHaveValue('https://x.com/new')
+  await visitor.goto('/jobs/linked-up')
+  await expect(visitor.getByText('We link things.')).toBeVisible()
+  await expect(links).toHaveText(['X'])
+  await expect(links).toHaveAttribute('href', 'https://x.com/new')
+
+  await field('X').fill('')
+  await save.click()
+  await expect(saved).toBeVisible()
+  await visitor.reload()
+  await expect(visitor.getByText('We link things.')).toBeVisible()
+  await expect(links).toHaveCount(0)
+})
+
+test('what is typed while the careers settings are saved stays', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Slow Savers')
+  await page.goto('/settings/careers')
+  const linkedin = page.getByLabel('LinkedIn', { exact: true })
+  const x = page.getByLabel('X', { exact: true })
+  await linkedin.fill('linkedin.com/company/acme')
+  const sending = await holdSending(page)
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await x.fill('x.com/acme')
+  sending.release()
+  await expect(linkedin).toHaveValue('https://linkedin.com/company/acme')
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible()
+  await expect(x).toHaveValue('x.com/acme')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  await page.reload()
+  await expect(x).toHaveValue('https://x.com/acme')
+})
+
 test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
   await signUpWithCompany(page, 'Owner', 'Two Teams')
   for (const [title, department] of [

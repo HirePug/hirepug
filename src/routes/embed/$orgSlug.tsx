@@ -4,6 +4,7 @@ import { brandStyle } from '#/components/careers.tsx'
 import { FailedCard } from '#/components/problem-page.tsx'
 import { embedSearch, onlyOnEnter, tellWebsite } from '#/lib/careers.ts'
 import { getCareersPage } from '#/lib/functions/careers.ts'
+import { hexOf } from '#/lib/settings.ts'
 
 // The widget: careers pages without a header, footer or background, for an
 // iframe that public/embed.js adds to a company's website.
@@ -31,7 +32,7 @@ function FailedWidget({ error }: { error: unknown }) {
 
 function Widget() {
   const organization = Route.useLoaderData()
-  const { theme } = Route.useSearch()
+  const { theme, accent = '', 'link-color': link = '' } = Route.useSearch()
   const router = useRouter()
   const root = useRef<HTMLDivElement>(null)
 
@@ -78,7 +79,11 @@ function Widget() {
       ref={root}
       data-embed
       className={`flow-root p-1 text-foreground [&_[type=submit]:enabled]:shadow-[inset_0_0_0_1px_var(--button-line,transparent)] ${theme ?? ''}`}
-      style={brandStyle(organization.brandColor, theme === 'dark')}
+      style={brandStyle(
+        hexOf(accent) ?? organization.brandColor,
+        theme === 'dark',
+        hexOf(link),
+      )}
       onSubmit={showProblem}
     >
       {/* The pages inside show "Powered by HirePug" themselves. */}

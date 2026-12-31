@@ -338,8 +338,28 @@ test('the main pages have no accessibility problems axe can find', async ({
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()
   found.push(...(await problems(visitor, 'job page')))
+  await queryDatabase(
+    'open',
+    `with company as (
+       update organization set linkedin_url = 'https://linkedin.com/company/acme'
+       where name = $1 returning id
+     )
+     update job set department_id = department.id
+     from department join company on organization_id = company.id
+     where job.organization_id = company.id and department.name = 'Garden'`,
+    ['Accessible Co'],
+  )
   await visitor.goto('/jobs/accessible-co')
   found.push(...(await problems(visitor, 'careers page')))
+  for (const theme of ['light', 'dark']) {
+    await visitor.goto(
+      `/embed/accessible-co?group-by=department&layout=compact&theme=${theme}`,
+    )
+    await expect(
+      visitor.getByRole('heading', { name: 'Garden', exact: true }),
+    ).toBeVisible()
+    found.push(...(await problems(visitor, `grouped jobs, ${theme}`)))
+  }
 
   expect(found).toEqual([])
 })

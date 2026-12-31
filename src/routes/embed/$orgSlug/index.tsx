@@ -33,6 +33,8 @@ function EmbeddedList() {
         departments={departments}
         locations={locations}
         filters={search}
+        groupBy={search['group-by']}
+        compact={search.layout === 'compact'}
         footer={organization.showPoweredBy && <PoweredBy />}
         onFilter={(changes) =>
           navigate({

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  careersSettingsSchema,
   localPathSchema,
   retentionSchema,
   slugSchema,
@@ -44,6 +45,20 @@ it('only allows http and https websites', () => {
   expect(website.safeParse('https://example.com').success).toBe(true)
   expect(website.safeParse('javascript:alert(1)').success).toBe(false)
 })
+
+it.each(['linkedinUrl', 'xUrl', 'instagramUrl', 'facebookUrl'] as const)(
+  'only takes a web address for %s',
+  (key) => {
+    const takes = (url: string) =>
+      careersSettingsSchema.partial().safeParse({ [key]: url }).success
+    const address = 'https://linkedin.com/company/'
+    expect(takes('')).toBe(true)
+    expect(takes(address.padEnd(200, 'a'))).toBe(true)
+    expect(takes(address.padEnd(201, 'a'))).toBe(false)
+    expect(takes('javascript:alert(1)')).toBe(false)
+    expect(takes('@acme')).toBe(false)
+  },
+)
 
 it.each([
   ['', null],

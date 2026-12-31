@@ -2243,7 +2243,8 @@ test.describe('with billing on', () => {
     // Even set behind HirePug's back, the trial cannot hide it.
     await queryDatabase(
       'billing',
-      `update organization set hide_branding = true where slug = $1`,
+      `update organization set hide_branding = true,
+         x_url = 'https://x.com/acme' where slug = $1`,
       ['brand-co'],
     )
     await visitor.goto('/jobs/brand-co')
@@ -2268,6 +2269,9 @@ test.describe('with billing on', () => {
     await visitor.reload()
     await expect(visitor.getByText('Painter')).toBeVisible()
     await expect(poweredBy).toHaveCount(0)
+    await expect(
+      visitor.getByRole('link', { name: 'X', exact: true }),
+    ).toBeVisible()
 
     await page.goto('/settings/billing', { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: 'Choose Starter' }).click()

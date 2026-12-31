@@ -13,7 +13,7 @@ export function careersUrl(...path: string[]): string {
  * The widget's script. The version makes browsers fetch a new file for new
  * snippets.
  */
-export const embedScriptUrl = () => `${getEnv().APP_URL}/embed.js?v=1`
+export const embedScriptUrl = () => `${getEnv().APP_URL}/embed.js?v=2`
 
 /** Whether a request came in on the separate careers hostname. */
 export function isCareersHost(url: URL): boolean {
