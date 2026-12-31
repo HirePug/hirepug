@@ -110,7 +110,8 @@ function uncover(pressed: HTMLElement, front: HTMLElement, start: number) {
     // Not one that fades out.
     (dialog) => dialog.getAttribute('data-state') === 'open',
   )
-  if (dialogs.length > 0) {
+  // Nor for what was in a dialog that fades out: no scroll moves it.
+  if (dialogs.length > 0 || pressed.closest(dialogSelector)) {
     // The dialog already ends above the messages.
     if (dialogs.some((dialog) => dialog.contains(pressed)))
       pressed.scrollIntoView({ block: 'nearest' })
