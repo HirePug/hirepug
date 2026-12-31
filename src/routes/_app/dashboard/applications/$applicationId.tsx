@@ -127,6 +127,12 @@ import {
 } from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 
+/** Ends after 2 seconds, but never on the server, whose pages are complete. */
+const longEnough = () =>
+  new Promise<void>((resolve) => {
+    if (typeof document !== 'undefined') setTimeout(resolve, 2000)
+  })
+
 export const Route = createFileRoute(
   '/_app/dashboard/applications/$applicationId',
 )({
@@ -139,9 +145,9 @@ export const Route = createFileRoute(
       queryClient.ensureQueryData(applicationQuery(params.applicationId)),
       // Says whether email is set up. Never fails: without it, the page still
       // works. Only the first time, or the next page would wait while this one
-      // tries again.
+      // tries again. An answer that takes too long still shows when it comes.
       queryClient.getQueryState(templatesQuery.queryKey) ??
-        queryClient.prefetchQuery(templatesQuery),
+        Promise.race([queryClient.prefetchQuery(templatesQuery), longEnough()]),
     ])
     return application
   },
