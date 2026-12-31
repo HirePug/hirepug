@@ -382,3 +382,47 @@ test('a member cannot discard an email that needs review', async ({
   expect(refused).toBe(403)
   await expect(page.getByText('No emails to review')).toBeVisible()
 })
+
+test('the focus stays on Candidates when a teammate deals with the last email', async ({
+  page,
+}) => {
+  const company = 'Last Letter'
+  await openList(page, company, ['Baker'], ['Only'])
+  const link = page.getByRole('link', { name: '1 email needs review' })
+  const search = page.getByLabel('Search by name or email')
+  const title = page.getByRole('heading', { name: 'Candidates', level: 1 })
+  for (const place of [link, search]) {
+    await page.goto('/dashboard/candidates')
+    await page.waitForLoadState('networkidle')
+    await place.focus()
+    await queryDatabase(
+      'open',
+      `delete from email_message using organization
+       where organization.id = organization_id and name = $1`,
+      [company],
+    )
+    // Back in this window, the page asks again.
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange')),
+    )
+    await expect(link).toHaveCount(0)
+    if (place === search) {
+      await expect(search).toBeFocused()
+      continue
+    }
+    await expect(title).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Export CSV' })).toBeFocused()
+    await queryDatabase(
+      'open',
+      `insert into email_message
+         (organization_id, candidate_id, direction, "to", status, from_address,
+          subject, body)
+       select organization_id, candidate.id, 'in', '', 'sent', 'a@example.com',
+         'Again', 'Hi'
+       from candidate join organization on organization.id = organization_id
+       where organization.name = $1 and full_name = 'Ann One'`,
+      [company],
+    )
+  }
+})

@@ -73,18 +73,22 @@ export function FilterSelect({
   label,
   value,
   onChange,
+  title,
   className,
   children,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
+  /** Of what is chosen, when it can be cut. */
+  title?: string
   className?: string
   children: ReactNode
 }) {
   return (
     <select
       aria-label={label}
+      title={title}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       className={cn(
@@ -125,14 +129,17 @@ export function ApplicationFilters({
       <SearchBox
         id={searchId}
         label="Search by name or email"
+        // On that line, it gets what the menus leave.
+        className="xl:min-w-0"
         value={filter.q}
         onSearch={(q) => onFilter({ q, page: 1 })}
       />
       {children}
       <FilterSelect
         label="Stage"
-        // Its own width, because the names change with the job.
-        className="w-44 xl:max-w-44 xl:flex-none"
+        // Its own width, because the names change with the job. On a phone, half
+        // a line.
+        className="w-[min(11rem,50%-0.375rem)] xl:max-w-44 xl:flex-none"
         value={filter.stage}
         onChange={(stage) => onFilter({ stage, page: 1 })}
       >
