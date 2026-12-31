@@ -267,7 +267,8 @@ export function StageList({
     isOpenBelow(stage, panel) && (
       <div
         data-panel={panel}
-        className="mb-3.5 rounded-[14px] bg-tint px-[18px] py-4 sm:ml-[148px]"
+        // Narrow on a phone, so that all of a choice in a menu shows.
+        className="mb-3.5 rounded-[14px] bg-tint px-3 py-4 sm:ml-[148px] sm:px-[18px]"
       >
         {content(stage.id, panelOf(stage, panel))}
       </div>

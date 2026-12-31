@@ -343,6 +343,32 @@ test('long names and subjects fit on a phone', async ({ page }) => {
   await opener(page, stage).press('Enter')
   await expect(panel(page, stage).getByLabel('From')).toBeFocused()
   expect(await scrollsSideways(page)).toBe(false)
+  // The whole choice shows. A menu does not say that its text is cut off.
+  const room = await panel(page, stage)
+    .getByLabel('From')
+    .evaluate((menu: HTMLSelectElement) => {
+      const style = getComputedStyle(menu)
+      const text = document.createElement('span')
+      text.textContent = menu.selectedOptions[0]!.text
+      Object.assign(text.style, {
+        position: 'absolute',
+        whiteSpace: 'nowrap',
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        letterSpacing: style.letterSpacing,
+      })
+      document.body.append(text)
+      const { width } = text.getBoundingClientRect()
+      text.remove()
+      return (
+        menu.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
+        width
+      )
+    })
+  expect(room).toBeGreaterThanOrEqual(0)
   const active = panel(page, stage).getByRole('switch', { name: 'Active' })
   await active.press('Space')
   await button(panel(page, stage), 'Save').press('Enter')
