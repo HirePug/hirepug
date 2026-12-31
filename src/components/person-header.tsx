@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { PageTitle } from '#/components/page.tsx'
 
@@ -11,6 +11,7 @@ export function PersonHeader({
   back,
   candidateId,
   name,
+  nameRef,
   meta,
   tags,
   actions,
@@ -19,6 +20,8 @@ export function PersonHeader({
   back: ReactNode
   candidateId: string
   name: ReactNode
+  /** To give the name the focus. */
+  nameRef?: Ref<HTMLHeadingElement>
   meta?: ReactNode
   /** Below `meta`. */
   tags?: ReactNode
@@ -31,7 +34,7 @@ export function PersonHeader({
         <div className="flex min-w-0 items-center gap-4">
           <CandidateAvatar id={candidateId} className="size-16 max-sm:hidden" />
           <div className="flex min-w-0 flex-col gap-2.5">
-            <PageTitle>
+            <PageTitle ref={nameRef}>
               <span className="break-words">{name}</span>
             </PageTitle>
             {meta && (
