@@ -1080,6 +1080,33 @@ test('an error stays until another tab turns out to have submitted', async ({
   await expect(takeaways(here)).toHaveValue('From here')
 })
 
+test('"not deleted" goes once another tab has deleted the draft', async ({
+  page,
+}) => {
+  const { here } = await openEarlierDraft(page, 'Late Endings')
+  const reconnect = await cutLine(page)
+  await takeaways(here).fill('Half a thought')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  // The draft tries once more by itself after the deletion has failed.
+  const retried = page.waitForEvent('requestfailed', (sent) =>
+    sends(sent, 'Half a thought'),
+  )
+  await deleteDraft(page, 'Screening')
+  const error = here.getByRole('alert')
+  await expect(error).toHaveText(/^Your draft was not deleted\./)
+  await retried
+  await expect(error).toHaveText(/^Your draft was not deleted\./)
+
+  const other = await openOther(page)
+  await deleteDraft(other, 'Screening')
+  await expect(stage(other, 'Screening')).toHaveCount(0)
+  await reconnect()
+  await comeBack(page)
+  await expect(error).toHaveCount(0)
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  await expect(takeaways(here)).toHaveValue('Half a thought')
+})
+
 test('the question about a draft closes when another tab submits it', async ({
   page,
 }) => {
