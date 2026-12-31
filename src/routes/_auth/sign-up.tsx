@@ -1,11 +1,13 @@
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { z } from 'zod'
 import {
   AuthNote,
   ButtonError,
   ProviderButtons,
   authLink,
+  providerErrorId,
   providerErrors,
   useGoOn,
   useOnBack,
@@ -49,17 +51,41 @@ export const Route = createFileRoute('/_auth/sign-up')({
   errorComponent: AuthFailed,
 })
 
+/** What to say about an error that Google or Microsoft came back with. */
+function errorText(error: string, onward: { redirect?: string }) {
+  if (error === 'account_not_linked') {
+    return (
+      <>
+        An account with this email already exists.{' '}
+        <Link to="/sign-in" search={onward} className={authLink}>
+          Sign in
+        </Link>{' '}
+        with your password, or{' '}
+        <Link to="/forgot-password" search={onward} className={authLink}>
+          reset it
+        </Link>
+        .
+      </>
+    )
+  }
+  return providerErrors.get(error) ?? 'That did not work. Please try again.'
+}
+
 function SignUp() {
   const { config, invitation } = Route.useLoaderData()
   const search = Route.useSearch()
   const [verifying, setVerifying] = useState<string>()
   const next = invitation ? `/invite/${invitation.id}` : '/dashboard'
+  // For the pages that lead to `next` after signing in.
+  const onward = invitation ? { redirect: next } : {}
   const terms = useRef<HTMLInputElement>(null)
-  // Goes away when someone tries Google or Microsoft again, or is signed in.
-  const [error, setError] = useState(search.error)
-  const { password, goOn, leaving, stopped } = useGoOn(next, () =>
-    setError(undefined),
+  // Stands below Google and Microsoft. Goes away with the next attempt, or when
+  // someone is signed in.
+  const [error, setError] = useState<ReactNode>(
+    () => search.error && errorText(search.error.toLowerCase(), onward),
   )
+  const clearError = () => setError(undefined)
+  const { password, goOn, leaving, stopped } = useGoOn(next, clearError)
   const { form, errors, setErrors, formError, clearErrors, pending } = useForm(
     config.mustAgreeToTerms ? cloudSignUpSchema : signUpSchema,
     async (data) => {
@@ -70,14 +96,17 @@ function SignUp() {
       else setVerifying(data.email)
     },
   )
-  useOnBack(() => {
-    setError(undefined)
+  const clearAll = () => {
+    clearError()
     clearErrors()
-  })
+  }
+  useOnBack(clearAll)
 
+  // Not below the checkbox, where it would move the button that was pressed.
+  const refusedProvider = error === termsMessage
   function checkAgreed() {
     if (terms.current?.checked) return true
-    setErrors({ agreeToTerms: termsMessage })
+    setError(termsMessage)
     terms.current?.focus()
     return false
   }
@@ -94,11 +123,7 @@ function SignUp() {
   const signInLink = (
     <AuthNote>
       Already have an account?{' '}
-      <Link
-        to="/sign-in"
-        search={invitation ? { redirect: next } : {}}
-        className={authLink}
-      >
+      <Link to="/sign-in" search={onward} className={authLink}>
         Sign in
       </Link>
     </AuthNote>
@@ -135,12 +160,19 @@ function SignUp() {
                 name="agreeToTerms"
                 form="sign-up"
                 required
-                onChange={() =>
+                onChange={() => {
                   setErrors((now) => ({ ...now, agreeToTerms: undefined }))
+                  if (refusedProvider) clearError()
+                }}
+                aria-invalid={
+                  errors.agreeToTerms || refusedProvider ? true : undefined
                 }
-                aria-invalid={errors.agreeToTerms ? true : undefined}
                 aria-describedby={
-                  errors.agreeToTerms ? 'agree-to-terms-message' : undefined
+                  errors.agreeToTerms
+                    ? 'agree-to-terms-message'
+                    : refusedProvider
+                      ? providerErrorId
+                      : undefined
                 }
                 className="mt-px size-5 shrink-0 accent-primary"
               />
@@ -186,18 +218,17 @@ function SignUp() {
           errorCallbackURL={
             search.invite ? `/sign-up?invite=${search.invite}` : '/sign-up'
           }
-          error={
-            error &&
-            (providerErrors.get(error.toLowerCase()) ??
-              'That did not work. Please try again.')
-          }
-          onAttempt={() => {
-            setError(undefined)
-            clearErrors()
-          }}
+          error={error}
+          onError={setError}
+          onAttempt={clearAll}
           checkAgreed={config.mustAgreeToTerms ? checkAgreed : undefined}
         />
-        <form {...form} id="sign-up" className="grid gap-5">
+        <form
+          {...form}
+          id="sign-up"
+          onSubmitCapture={clearError}
+          className="grid gap-5"
+        >
           <Field
             label="Your name"
             name="name"

@@ -39,20 +39,28 @@ export const authLink =
 // Also when there is an account already, or none: only the email says so.
 const linkSent = 'We sent a link to your email address. Open it to go on.'
 
-/** Why a button failed. Stands below it, so that the button stays in place, and
- * scrolls into view when it is not. */
-export function ButtonError({ children }: { children?: string }) {
+/** For the line of a message, which scrolls into view when it is not. */
+export function useInView(message: ReactNode) {
   const line = useRef<HTMLParagraphElement>(null)
-  // What came with the address is not the answer to a press.
-  const first = useRef(children)
   useEffect(() => {
-    if (children && children !== first.current) {
-      line.current?.scrollIntoView({ block: 'nearest' })
-    }
-  }, [children])
+    if (message) line.current?.scrollIntoView({ block: 'nearest' })
+  }, [message])
+  return line
+}
+
+/** Why a button failed. Stands below it, so that the button stays in place. Text
+ * with a link must stay the same element, or each render scrolls to it. */
+export function ButtonError({
+  id,
+  children,
+}: {
+  id?: string
+  children?: ReactNode
+}) {
   return (
     <FormError
-      ref={line}
+      id={id}
+      ref={useInView(children)}
       // Nothing went wrong, so not in red.
       className={children === linkSent ? 'text-foreground' : undefined}
     >
@@ -85,6 +93,11 @@ export const providerErrors = new Map([
     'This instance is invite-only, and that email address was not invited.',
   ],
   ['email_not_verified', linkSent],
+  // The same for everyone too.
+  [
+    'email_not_sent',
+    'We could not send an email to your address. Please try again.',
+  ],
   [
     'email_not_found',
     'That account has no email address. Use your email and a password instead.',
@@ -108,6 +121,8 @@ const providers = [
 ] as const
 type Provider = (typeof providers)[number]
 
+export const providerErrorId = 'provider-error'
+
 /** Google and Microsoft, when they are set up, and the line below them. */
 export function ProviderButtons({
   config,
@@ -116,6 +131,7 @@ export function ProviderButtons({
   onAttempt,
   checkAgreed,
   error,
+  onError,
 }: {
   config: Record<Provider['id'], boolean>
   callbackURL: string
@@ -126,19 +142,15 @@ export function ProviderButtons({
   /** Set where people must agree to the terms first. False stops the button. */
   checkAgreed?: () => boolean
   /** Why an earlier attempt failed. `onAttempt` clears it. */
-  error?: string
+  error?: ReactNode
+  onError: (message: string) => void
 }) {
-  const [message, setMessage] = useState<string>()
   const [opening, setOpening] = useState<Provider['id']>()
-  useOnBack(() => {
-    setMessage(undefined)
-    setOpening(undefined)
-  })
+  useOnBack(() => setOpening(undefined))
   const shown = providers.filter(({ id }) => config[id])
   if (shown.length === 0) return null
 
   async function open({ id, name }: Provider) {
-    setMessage(undefined)
     onAttempt()
     if (checkAgreed && !checkAgreed()) return
     setOpening(id)
@@ -156,7 +168,7 @@ export function ProviderButtons({
         }),
       )
     } catch {
-      setMessage(`Could not open ${name}. Please try again.`)
+      onError(`Could not open ${name}. Please try again.`)
       setOpening(undefined)
     }
   }
@@ -177,7 +189,7 @@ export function ProviderButtons({
               : `Continue with ${provider.name}`}
           </SubmitButton>
         ))}
-        <ButtonError>{message ?? error}</ButtonError>
+        <ButtonError id={providerErrorId}>{error}</ButtonError>
       </div>
       <div className="flex items-center gap-3 text-[15px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
         or
@@ -201,13 +213,14 @@ export function useGoOn(next: string, onStop: () => void) {
   const [leaving, setLeaving] = useState(false)
   const [stopped, setStopped] = useState(false)
   const password = useRef<HTMLInputElement>(null)
-  const line = useRef<HTMLParagraphElement>(null)
+  const line = useInView(stopped)
   const signedIn = useRef(false)
   const loading = useRef(false)
-  useEffect(() => {
-    if (stopped) line.current?.scrollIntoView({ block: 'nearest' })
-  }, [stopped])
+  // Who is signed in. The links to the other pages ask again.
+  const forgetViewer = () =>
+    queryClient.removeQueries({ queryKey: viewerQuery.queryKey })
   useOnBack(() => {
+    forgetViewer()
     signedIn.current = false
     loading.current = false
     setLeaving(false)
@@ -252,8 +265,7 @@ export function useGoOn(next: string, onStop: () => void) {
 
   function goOn() {
     signedIn.current = true
-    // That nobody was signed in. The links to the other pages ask again.
-    queryClient.removeQueries({ queryKey: viewerQuery.queryKey })
+    forgetViewer()
     leave()
     goTo(next)
   }
