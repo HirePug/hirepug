@@ -1168,8 +1168,12 @@ test("a stage's dot has the same colour on every screen", async ({
       await expect(viewer.getByRole('heading', { name })).toBeVisible()
       await check(main, [stage])
       await main.getByRole('link', { name: 'Baker', exact: true }).click()
-      await expect(viewer).toHaveURL(/\/applications\//)
-      await check(main, [stage])
+      // The address is there first, while the candidate's page is still shown.
+      await expect(
+        main.getByRole('group', { name: 'Stages', exact: true }),
+      ).toBeVisible()
+      // Each in the row, and where they are once more in the header.
+      await check(main, [...Object.keys(colors), stage])
       if (viewer === page && name === 'Ann One') {
         await viewer.waitForLoadState('networkidle')
         await viewer.getByLabel('Stage', { exact: true }).click()
