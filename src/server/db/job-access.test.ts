@@ -156,7 +156,11 @@ const apply = (
 /** The stage that an application is in. */
 const stageOf = async (id: string) =>
   (await applications.findApplication(ada, id))!.stageId
-const opinion = { verdict: 4, takeaways: 'Secret' } as const
+const opinion = {
+  verdict: 4 as const,
+  takeaways: 'Secret',
+  ratings: [{ trait: 'Secret', stars: 2, note: 'Secret' }],
+}
 const everything = { q: '', stage: '', status: '', page: 1 } as const
 const meeting = {
   date: '2099-01-02',
@@ -810,6 +814,7 @@ describe('a member who is not on a job', () => {
       () => jobs.duplicateJob(cem, jobB),
       () => jobs.addStage(cem, jobB, 'x'),
       () => jobs.renameStage(cem, screening, 'x'),
+      () => jobs.saveStageScorecard(cem, screening, ['x'], []),
       () => jobs.deleteStage(cem, jobB, screening),
       () => jobs.reorder(cem, jobB, 'stages', stageIds),
       () => jobs.saveQuestion(cem, jobB, undefined, question),
@@ -1492,6 +1497,11 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
       'manageJob',
       'rename stage',
       (by) => jobs.renameStage(by, screening!, 'Call'),
+    ],
+    [
+      'manageJob',
+      'change scorecard',
+      (by) => jobs.saveStageScorecard(by, screening!, ['Motivation'], []),
     ],
     [
       'manageJob',

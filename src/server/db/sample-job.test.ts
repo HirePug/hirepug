@@ -426,7 +426,7 @@ it('removing it leaves nothing of it, and all of the rest', async () => {
   })
   await feedback.addNote(viewer, sofia!.id, 'Look at this, @Bob Mate')
   const theirs = { orgId, userId: mate!.id, role: 'admin' }
-  const review = { verdict: 3, takeaways: '' } as const
+  const review = { verdict: 3 as const, takeaways: '', ratings: [] }
   await saveReview(theirs, sofia!.id, stages[2]!.id, review)
   await skipReview(viewer, sofia!.id, stages[2]!.id)
   await saveDraft(viewer, sofia!.id, stages[1]!.id, review)

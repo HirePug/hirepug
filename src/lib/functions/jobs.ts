@@ -220,6 +220,25 @@ export const saveStage = createServerFn({ method: 'POST' })
     return data.stageId
   })
 
+export const saveStageScorecard = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  // The data layer checks the traits, for a message people can read.
+  .validator(
+    z.object({
+      stageId: z.uuid(),
+      traits: z.array(z.string()),
+      original: z.array(z.string()),
+    }),
+  )
+  .handler(({ data, context }) =>
+    jobs.saveStageScorecard(
+      context.membership,
+      data.stageId,
+      data.traits,
+      data.original,
+    ),
+  )
+
 export const deleteStage = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(

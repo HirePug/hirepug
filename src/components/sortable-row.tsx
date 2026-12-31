@@ -308,7 +308,7 @@ type Note = {
 /** What the server says when an Undo can never work, because the list is not the
  * one that it was for. */
 const listChanged =
-  /^(The list has changed meanwhile|Someone else changed (this list|these stages))/
+  /^(The list has changed meanwhile|Someone else changed (this list|these stages|this scorecard)|This scorecard is no longer)/
 
 /**
  * Runs changes to a list that save at once. What happened shows in a

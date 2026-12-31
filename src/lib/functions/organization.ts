@@ -130,6 +130,7 @@ export const defaultStagesQuery = queryOptions({
 const defaultStagesChange = z.object({
   stages: defaultStagesSchema,
   original: defaultStagesSchema,
+  isUndo: z.boolean().optional(),
 })
 
 export const saveDefaultStages = createServerFn({ method: 'POST' })
@@ -141,7 +142,7 @@ export const saveDefaultStages = createServerFn({ method: 'POST' })
     return change
   })
   .handler(({ data, context }) =>
-    updateDefaultStages(context.orgId, data.stages, data.original),
+    updateDefaultStages(context.orgId, data.stages, data.original, data.isUndo),
   )
 
 export const getTeam = createServerFn()

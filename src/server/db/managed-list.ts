@@ -7,6 +7,7 @@ import { canManage } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { organization } from '#/server/db/schema.ts'
+import type { defaultScorecard } from '#/server/db/scorecards.ts'
 import type {
   application,
   candidateTag,
@@ -14,6 +15,7 @@ import type {
   job,
   location,
   rejectionReason,
+  scorecard,
   source,
   tag,
 } from '#/server/db/schema.ts'
@@ -61,8 +63,13 @@ export function managedList({
     | typeof department
     | typeof location
     | typeof tag
+    | typeof scorecard
   /** What has the items. */
-  usedIn: typeof application | typeof job | typeof candidateTag
+  usedIn:
+    | typeof application
+    | typeof job
+    | typeof candidateTag
+    | typeof defaultScorecard
   /** Its column that points to an item. */
   usedBy:
     | typeof application.rejectedReasonId
@@ -70,6 +77,7 @@ export function managedList({
     | typeof job.departmentId
     | typeof job.locationId
     | typeof candidateTag.tagId
+    | typeof defaultScorecard.scorecardId
   /** Such as "reason". */
   noun: string
   nameSchema: z.ZodType<string>
@@ -107,7 +115,7 @@ export function managedList({
       .from(table)
       .leftJoin(
         usedIn,
-        and(eq(usedBy, table.id), eq(usedIn.organizationId, orgId)),
+        sql`${usedBy} = ${table.id} and ${usedIn.organizationId} = ${orgId}`,
       )
       .where(eq(table.organizationId, orgId))
       .groupBy(table.id)
@@ -190,6 +198,8 @@ export function managedList({
     archived?: boolean
     /** Only for a location. */
     address?: Address
+    /** Only for a scorecard. */
+    traits?: string[]
   }
 
   /** Adds an item at the end. Undoing a deletion says where it was instead. */
@@ -209,6 +219,7 @@ export function managedList({
         position: 0,
         archived: input.archived,
         ...input.address,
+        ...(input.traits && { traits: input.traits }),
       })
       .returning({ id: table.id, name: table.name })
     if (!input.archived) await place(tx, orgId, row!.id, input.index)
@@ -274,7 +285,7 @@ export function managedList({
         // Waits for anything with this item that is being saved.
         .for('update')
       if (!item) throw gone()
-      if (await tx.$count(usedIn, eq(usedBy, id))) {
+      if (await tx.$count(usedIn, sql`${usedBy} = ${id}`)) {
         throw new Error(
           `"${item.name}" is in use now, so it cannot be deleted.${item.archived ? '' : ' You can archive it instead.'}`,
         )

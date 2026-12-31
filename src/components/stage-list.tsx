@@ -1,5 +1,7 @@
 import { useRouter } from '@tanstack/react-router'
 import { useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { sayNotSaved } from '#/components/actions.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
@@ -7,6 +9,7 @@ import {
   DragHandle,
   ListNote,
   MoveButtons,
+  dataShown,
   keepNoteRoom,
   moved,
   movedButton,
@@ -30,10 +33,21 @@ type Stage = {
   kind: StageKind
   /** Leave out for stages that nobody can be in. */
   applicants?: number | null
+  /** What to say of its scorecard, below the name. */
+  scorecard?: string
 }
 
 /** A change to save, and how to take it back when that is possible. */
 type Change = { save: () => Promise<unknown>; undo?: () => Promise<unknown> }
+
+/** What the form for the scorecard of a stage gets. */
+export type ScorecardPanel = {
+  /** While something is saved. */
+  busy: boolean
+  /** Closes the form, unless it throws what went wrong. */
+  onSave: (change: Change, isRemoved: boolean) => Promise<void>
+  onCancel: () => void
+}
 
 const people = (count: number) =>
   `${count} ${count === 1 ? 'applicant' : 'applicants'}`
@@ -53,6 +67,7 @@ export function StageList({
   onRename,
   onReorder,
   onDelete,
+  scorecardPanel,
 }: {
   title: string
   description: string
@@ -65,6 +80,7 @@ export function StageList({
   onRename: (stage: Stage, name: string) => Change
   onReorder: (ids: string[]) => Change
   onDelete: (stage: Stage, moveTo?: string) => Change
+  scorecardPanel: (stageId: string, panel: ScorecardPanel) => ReactNode
 }) {
   const router = useRouter()
   const { root, focusOn } = useListFocus(changes.busy, '[data-add]')
@@ -110,6 +126,9 @@ export function StageList({
   const [draft, setDraft] = useState('')
   const [target, setTarget] = useState('')
   const last = stages.length - 1
+  /** The stages whose scorecard is open. Apart from `mode`, so that what is typed
+   * there stays while the list changes. */
+  const [open, setOpen] = useState<string[]>([])
 
   const start = (next: Mode | undefined, text = '') => {
     setMode(next)
@@ -145,6 +164,40 @@ export function StageList({
     movedStage.current = movedId
     setHighlighted(undefined)
     return changes.run(save, text, undo)
+  }
+
+  const panelOf = ({ id, name }: Stage): ScorecardPanel => {
+    const onCancel = () => {
+      setOpen((now) => now.filter((other) => other !== id))
+      void focusOn(`${rowOf(id)} [data-scorecard]`)
+    }
+    return {
+      busy: changes.busy,
+      onCancel,
+      onSave: async ({ save, undo }, isRemoved) => {
+        const list = root.current
+        let refused = ''
+        movedStage.current = undefined
+        const done = await changes.run(
+          save,
+          `Scorecard of ${name} ${isRemoved ? 'removed' : 'saved'}.`,
+          undo,
+          (message) => (refused = message),
+        )
+        await dataShown()
+        const isOpen = list?.querySelector(`${rowOf(id)} form`)
+        if (done) {
+          if (isOpen) onCancel()
+          return
+        }
+        if (!list?.isConnected) {
+          sayNotSaved(`The scorecard of ${name} was not saved.`, refused)
+        }
+        // Closed meanwhile, or someone else deleted the stage.
+        else if (!isOpen) changes.say(refused)
+        throw new Error(refused)
+      },
+    }
   }
 
   function saveOrder(next: string[], id: string) {
@@ -347,6 +400,11 @@ export function StageList({
                                   : 'Always the last stage'}
                               </span>
                             )}
+                            {stage.scorecard && (
+                              <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
+                                {stage.scorecard}
+                              </span>
+                            )}
                           </div>
                         </div>
                         {typeof stage.applicants === 'number' && (
@@ -354,7 +412,7 @@ export function StageList({
                             {people(applicants)}
                           </span>
                         )}
-                        <div className="flex gap-2 sm:flex-[0_0_176px]">
+                        <div className="-ml-3.5 flex flex-wrap sm:ml-0 sm:flex-[0_0_278px]">
                           <Button
                             data-rename
                             variant="ghost"
@@ -369,6 +427,25 @@ export function StageList({
                             }
                           >
                             Rename
+                          </Button>
+                          <Button
+                            data-scorecard
+                            variant="ghost"
+                            size="sm"
+                            className="px-3.5 text-link"
+                            aria-label={`Scorecard of ${stage.name}`}
+                            aria-expanded={open.includes(stage.id)}
+                            onClick={() => {
+                              if (open.includes(stage.id)) {
+                                return void focusOn(
+                                  `${rowOf(stage.id)} form :is(input, select)`,
+                                )
+                              }
+                              changes.say()
+                              setOpen([...open, stage.id])
+                            }}
+                          >
+                            Scorecard
                           </Button>
                           {!fixed && (
                             <Button
@@ -394,6 +471,11 @@ export function StageList({
                       </>
                     )}
                   </div>
+                  {open.includes(stage.id) && (
+                    <div className="mb-3.5 rounded-[14px] bg-tint px-[18px] py-4 sm:ml-[148px]">
+                      {scorecardPanel(stage.id, panelOf(stage))}
+                    </div>
+                  )}
                   {removing && (
                     <div className="mb-3.5 flex flex-wrap items-center gap-3 rounded-[14px] bg-cream px-[18px] py-4 sm:ml-[148px]">
                       <label className="flex flex-[1_1_260px] flex-wrap items-center gap-x-3 gap-y-2">

@@ -52,8 +52,33 @@ export const defaultRejectionReasons = [
 /** Why an email under "Needs review" cannot be attached or discarded. */
 export const noLongerListed = 'This email is no longer on the list.'
 
+/** What a company starts with. It can change them in the settings. */
+export const defaultScorecards = [
+  {
+    name: 'Screening interview',
+    traits: ['Motivation', 'Communication', 'Relevant experience'],
+  },
+  {
+    name: 'Skills interview',
+    traits: ['Job knowledge', 'Problem solving', 'Quality of work'],
+  },
+  {
+    name: 'Values interview',
+    traits: ['Works well with others', 'Takes ownership', 'Open to feedback'],
+  },
+]
+
 export const verdicts = { 1: 'Strong no', 2: 'No', 3: 'Yes', 4: 'Strong yes' }
 export type Verdict = keyof typeof verdicts
+
+/** What someone thinks of one trait on the scorecard of a stage. Keeps the name,
+ * because the scorecard can change. */
+export type Rating = {
+  trait: string
+  /** From 1 to 5. */
+  stars: number | null
+  note: string
+}
 
 /** Why a review cannot be saved: a teammate deleted its stage meanwhile. */
 export const stageGone =
@@ -319,6 +344,7 @@ export const departmentNameSchema = itemName('department')
 export const locationNameSchema = itemName('location')
 export const reasonNameSchema = itemName('reason')
 export const tagNameSchema = itemName('tag')
+export const scorecardNameSchema = itemName('scorecard')
 export const sourceNameSchema = itemName('source').refine(
   (name) => name.toLowerCase() !== ADDED_BY_TEAM.toLowerCase(),
   `"${ADDED_BY_TEAM}" is shown for candidates without a source. Choose another name.`,
@@ -352,6 +378,31 @@ export const saveNoteSchema = z.strictObject({
 export const noteChanged =
   'This note has changed in the meantime. Check the text and "Private note". If you save again, this version replaces the newer one.'
 
+export const ratingNoteSchema = z
+  .string()
+  .trim()
+  .max(500, 'Use at most 500 characters.')
+
+/** Without those that say nothing. */
+const ratingsSchema = z
+  .array(
+    z.object({
+      trait: z.string().trim().min(1).max(60),
+      stars: z.int().min(1).max(5).nullable(),
+      note: ratingNoteSchema,
+    }),
+  )
+  // More than a scorecard has: also those that are no longer on it.
+  .max(100)
+  .refine(
+    (ratings) =>
+      new Set(ratings.map(({ trait }) => trait)).size === ratings.length,
+    'Each trait can only be there once.',
+  )
+  .transform((ratings): Rating[] =>
+    ratings.filter(({ stars, note }) => stars !== null || note !== ''),
+  )
+
 export const reviewSchema = z.object({
   verdict: z.coerce
     .number('Choose a verdict.')
@@ -360,6 +411,7 @@ export const reviewSchema = z.object({
     .max(4)
     .transform((value) => value as Verdict),
   takeaways: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
+  ratings: ratingsSchema,
 })
 
 /** A draft can be without a verdict. */

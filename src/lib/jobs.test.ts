@@ -3,6 +3,7 @@ import {
   closingFields,
   closingMoment,
   defaultStagesSchema,
+  traitsSchema,
   formatSalary,
   initialStages,
   jobSchema,
@@ -127,6 +128,26 @@ it('formatSalary covers every combination', () => {
   expect(format(50000, 50000)).toBe('€50,000 per year')
   expect(format(50000, null)).toBe('From €50,000 per year')
   expect(format(null, 60000)).toBe('Up to €60,000 per year')
+})
+
+it('traits are at most ten different names', () => {
+  const problems = (traits: string[]) =>
+    traitsSchema
+      .safeParse(traits)
+      .error?.issues.map(({ path, message }) => [path[0], message])
+  const ten = Array.from({ length: 10 }, (_, n) => `Trait ${n}`)
+  expect(traitsSchema.parse(ten)).toEqual(ten)
+  expect(traitsSchema.parse([` ${'x'.repeat(60)} `])).toEqual(['x'.repeat(60)])
+  expect(traitsSchema.parse([])).toEqual([])
+  expect(problems([...ten, 'One more'])).toEqual([
+    [undefined, 'A scorecard has at most 10 traits.'],
+  ])
+  expect(problems(['Speed', '  '])).toEqual([[1, 'Enter a trait.']])
+  // All at once, each at its own field.
+  expect(problems(['Speed', 'x'.repeat(61), ' sPEED '])).toEqual([
+    [1, 'Use at most 60 characters.'],
+    [2, 'This trait is already on the scorecard.'],
+  ])
 })
 
 describe('default stages', () => {
