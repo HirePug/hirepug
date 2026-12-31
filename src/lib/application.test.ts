@@ -6,6 +6,7 @@ import {
   applicationSchema,
   attachmentProblem,
   attachmentSchema,
+  candidateSchema,
   exportFilterSchema,
   isAboutAttachments,
   isChanged,
@@ -13,22 +14,30 @@ import {
   isGone,
   isWrongContent,
   noFilter,
+  today,
   traitAverages,
 } from './application.ts'
-import type { FormSettings, Question } from './application.ts'
+import type { Question } from './application.ts'
 import { readForm, toForm } from './form-data.ts'
+import { defaultFormSettings, formFields, keysOf } from './jobs.ts'
+import type { FormSettings } from './jobs.ts'
 
-const settings: FormSettings = {
-  resumeField: 'optional',
-  phoneField: 'optional',
-  linkedinField: 'optional',
-  coverLetterField: 'optional',
-}
+const all = (setting: FormSettings['phone']): FormSettings => ({
+  ...defaultFormSettings,
+  ...Object.fromEntries(keysOf(formFields).map((field) => [field, setting])),
+})
+const settings = all('optional')
 const empty = {
   fullName: 'Ada',
   email: 'ada@example.com',
   phone: '',
+  pronouns: '',
+  birthDate: '',
+  address: '',
   linkedinUrl: '',
+  githubUrl: '',
+  xUrl: '',
+  websiteUrl: '',
   // What a browser sends when no file was chosen.
   resume: new File([], ''),
   coverLetter: '',
@@ -94,7 +103,13 @@ describe('applicationSchema', () => {
   it('turns empty optional fields into null', () => {
     expect(applicationSchema(settings).parse(empty)).toMatchObject({
       phone: null,
+      pronouns: null,
+      birthDate: null,
+      address: null,
       linkedinUrl: null,
+      githubUrl: null,
+      xUrl: null,
+      websiteUrl: null,
       resume: null,
       coverLetter: null,
     })
@@ -102,46 +117,35 @@ describe('applicationSchema', () => {
 
   it('insists on required fields', () => {
     expect(
-      problems(
-        {
-          resumeField: 'required',
-          phoneField: 'required',
-          linkedinField: 'required',
-          coverLetterField: 'required',
-        },
-        { fullName: ' ', email: 'x', consent: undefined, resume: undefined },
-      ),
-    ).toEqual([
-      'fullName',
-      'email',
-      'phone',
-      'linkedinUrl',
-      'resume',
-      'coverLetter',
-      'consent',
-    ])
+      problems(all('required'), {
+        fullName: ' ',
+        email: 'x',
+        consent: undefined,
+        resume: undefined,
+      }),
+    ).toEqual(['fullName', 'email', ...keysOf(formFields), 'consent'])
   })
 
   it('needs nothing for hidden fields, and ignores what is sent', () => {
-    const schema = applicationSchema({
-      resumeField: 'hidden',
-      phoneField: 'hidden',
-      linkedinField: 'hidden',
-      coverLetterField: 'hidden',
-    })
+    const schema = applicationSchema(all('hidden'))
     const visible = { fullName: 'Ada', email: 'ada@example.com', consent: 'on' }
     const result = {
       ...visible,
-      phone: null,
-      linkedinUrl: null,
-      resume: null,
-      coverLetter: null,
+      ...Object.fromEntries(
+        keysOf(formFields).map((field) => [field, null] as const),
+      ),
     }
     expect(schema.parse(visible)).toEqual(result)
     expect(
       schema.parse({
         ...visible,
         phone: '1',
+        pronouns: 'she/her',
+        birthDate: '3000-01-01',
+        address: 'Main Street 1',
+        githubUrl: 'github.com/ada',
+        xUrl: 'nonsense',
+        websiteUrl: 'example.com',
         resume: new File(['x'], 'x.exe'),
       }),
     ).toEqual(result)
@@ -156,6 +160,48 @@ describe('applicationSchema', () => {
     for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'ada']) {
       expect(parse(bad), bad).toBeUndefined()
     }
+  })
+
+  it.each(['required', 'optional'] as const)(
+    'says what a web address looks like when it is %s',
+    (setting) => {
+      const { error } = applicationSchema({
+        ...settings,
+        xUrl: setting,
+      }).safeParse({ ...empty, xUrl: 'ada' })
+      expect(error?.issues.map(({ message }) => message)).toEqual([
+        'Enter a web address, such as https://example.com.',
+      ])
+    },
+  )
+
+  it('accepts only days between 1900 and today', () => {
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    for (const day of ['1900-01-01', '1990-03-04', today()])
+      expect(problems({}, { birthDate: day }), day).toBeUndefined()
+    for (const day of [
+      '1899-12-31',
+      tomorrow.toLocaleDateString('sv'),
+      '12026-01-01',
+      '1990-02-30',
+      '4 March 1990',
+      'incomplete',
+    ]) {
+      expect(problems({}, { birthDate: day }), day).toEqual(['birthDate'])
+      const person = { ...empty, location: '', birthDate: day }
+      expect(candidateSchema.safeParse(person).success, day).toBe(false)
+    }
+  })
+
+  it('limits the pronouns and the address, with a line break as one', () => {
+    const address = `${'a'.repeat(149)}\r\n${'b'.repeat(150)}`
+    expect(
+      applicationSchema(settings).parse({ ...empty, address }).address,
+    ).toBe(address.replace('\r', ''))
+    expect(problems({}, { address: `${address}b` })).toEqual(['address'])
+    expect(problems({}, { pronouns: 'a'.repeat(40) })).toBeUndefined()
+    expect(problems({}, { pronouns: 'a'.repeat(41) })).toEqual(['pronouns'])
   })
 
   it('accepts only documents of up to 10 MB', () => {

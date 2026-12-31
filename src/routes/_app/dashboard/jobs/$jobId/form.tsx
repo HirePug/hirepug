@@ -38,7 +38,7 @@ import {
   questionSchema,
   questionTypes,
 } from '#/lib/jobs.ts'
-import type { QuestionInput } from '#/lib/jobs.ts'
+import type { FormField, QuestionInput } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/form')({
   component: ApplicationForm,
@@ -47,10 +47,6 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/form')({
 type Question = QuestionInput & { id: string }
 type Setting = 'required' | 'optional' | 'hidden'
 
-const fieldNames: Record<keyof typeof formFields, string> = {
-  ...formFields,
-  linkedinField: 'LinkedIn profile',
-}
 const settings = [
   { value: 'required', label: 'Required' },
   { value: 'optional', label: 'Optional' },
@@ -66,8 +62,7 @@ function ApplicationForm() {
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   // A setting shows at once, before the server has it.
   const [chosen, setChosen] = useState<Partial<Record<string, Setting>>>({})
-  const setting = (field: keyof typeof formFields) =>
-    chosen[field] ?? job[field]
+  const setting = (field: FormField) => chosen[field] ?? job.formFields[field]
 
   const count = (value: 'required' | 'optional') =>
     keysOf(formFields).filter((field) => setting(field) === value).length +
@@ -101,7 +96,7 @@ function StandardFields({
   setting,
   onChoose,
 }: {
-  setting: (field: keyof typeof formFields) => Setting
+  setting: (field: FormField) => Setting
   onChoose: React.Dispatch<
     React.SetStateAction<Partial<Record<string, Setting>>>
   >
@@ -131,10 +126,10 @@ function StandardFields({
               <span
                 className={`text-[17px] font-semibold ${value === 'hidden' ? 'text-muted-foreground' : ''}`}
               >
-                {fieldNames[field]}
+                {formFields[field]}
               </span>
               <Segmented
-                label={fieldNames[field]}
+                label={formFields[field]}
                 size="sm"
                 options={settings}
                 value={value}
@@ -143,11 +138,17 @@ function StandardFields({
                   await run(
                     () =>
                       updateFormSettings({
-                        data: { jobId, settings: { [field]: next } },
+                        data: {
+                          jobId,
+                          settings: { formFields: { [field]: next } },
+                        },
                       }),
-                    `${fieldNames[field]} is now ${next === 'hidden' ? 'off' : next}`,
+                    `${formFields[field]} is now ${next === 'hidden' ? 'off' : next}`,
                   )
-                  onChoose(({ [field]: _, ...rest }) => rest)
+                  onChoose(({ [field]: last, ...rest }) =>
+                    // A newer choice stays until it is saved.
+                    last === next ? rest : { ...rest, [field]: last },
+                  )
                 }}
               />
             </div>

@@ -180,18 +180,32 @@ describe('createApplication', () => {
     await applications.createApplication(orgA.id, jobId, {
       ...input,
       phone: '111',
+      birthDate: '1990-03-04',
+      address: 'Main Street 1',
     })
     await applications.createApplication(orgA.id, await createJob(orgA.id), {
       ...input,
       fullName: 'Someone else',
       phone: '222',
+      pronouns: 'she/her',
+      birthDate: '1991-01-01',
+      address: 'Elsewhere 2',
+      githubUrl: 'https://github.com/ada',
+      xUrl: 'https://x.com/ada',
+      websiteUrl: 'https://ada.example.com',
       linkedinUrl: 'https://linkedin.com/in/ada',
     })
     expect(await getDb().select().from(candidate)).toMatchObject([
       {
         fullName: 'Ada',
         phone: '111',
+        pronouns: 'she/her',
+        birthDate: '1990-03-04',
+        address: 'Main Street 1',
         linkedinUrl: 'https://linkedin.com/in/ada',
+        githubUrl: 'https://github.com/ada',
+        xUrl: 'https://x.com/ada',
+        websiteUrl: 'https://ada.example.com',
       },
     ])
   })

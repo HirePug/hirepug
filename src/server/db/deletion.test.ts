@@ -334,6 +334,18 @@ describe('deleteCandidate', () => {
 it('someone in two jobs with one resume can be downloaded and deleted', async () => {
   const { id, candidateId, key } = await apply('Grace')
   const viewer = asOwner(orgA, ada)
+  const details = {
+    pronouns: 'she/her',
+    birthDate: '1990-03-04',
+    address: 'Main Street 1\nBerlin',
+    githubUrl: 'https://github.com/hopper',
+    xUrl: 'https://x.com/hopper',
+    websiteUrl: 'https://hopper.example.com',
+  }
+  await getDb()
+    .update(candidate)
+    .set(details)
+    .where(eq(candidate.id, candidateId))
   await applications.addToJob(viewer, {
     candidateId,
     applicationId: id,
@@ -344,6 +356,7 @@ it('someone in two jobs with one resume can be downloaded and deleted', async ()
   writeFileSync(path, (await exportCandidate(viewer, candidateId))!)
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
+  expect(data.candidate).toMatchObject(details)
   expect(data.applications).toMatchObject([{ job: 'Waiter' }, { job: 'Cook' }])
   for (const { resume } of data.applications) {
     expect(readFileSync(join(folder, resume.file), 'utf8')).toBe('%PDF Grace')
@@ -351,6 +364,7 @@ it('someone in two jobs with one resume can be downloaded and deleted', async ()
 
   await deletion.deleteCandidate(orgA, ada, candidateId)
   expect(await rowsWith('grace')).toEqual([])
+  expect(await rowsWith('hopper')).toEqual([])
   expect(await rowsWith(candidateId)).toEqual([])
   await expect
     .poll(() => getStorageDriver().get(key), { timeout: 10_000 })

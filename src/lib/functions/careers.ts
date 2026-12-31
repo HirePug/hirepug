@@ -300,7 +300,7 @@ export const submitApplication = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const { job, organization } = await findJobOfForm(data, 'application')
 
-    const form = applicationSchema(job).safeParse(data)
+    const form = applicationSchema(job.formFields).safeParse(data)
     const answers = answersSchema(await listPublicQuestions(job.id)).safeParse(
       data,
     )

@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { keysOf } from '#/lib/jobs.ts'
 import type {
+  FormField,
+  FormSettings,
   QuestionInput,
-  formSettingsSchema,
   stageKinds,
 } from '#/lib/jobs.ts'
 
@@ -232,7 +233,6 @@ export const isAboutAttachments = (message: string) =>
     message.endsWith(say('')),
   )
 
-export type FormSettings = Required<z.output<typeof formSettingsSchema>>
 export type Question = QuestionInput & { id: string }
 
 const emptyToNull = (value: string) => value || null
@@ -241,6 +241,8 @@ const emptyToNull = (value: string) => value || null
 const text = (required: boolean, max: number, message: string) =>
   z
     .string()
+    // Forms send line breaks as two characters, which the browser counted as one.
+    .overwrite((value) => value.replace(/\r\n?/g, '\n'))
     .trim()
     .min(required ? 1 : 0, message)
     .max(max, `Use at most ${max.toLocaleString('en-US')} characters.`)
@@ -256,10 +258,30 @@ const link = (required: boolean) =>
       value && !/^https?:\/\//i.test(value) ? `https://${value}` : value,
     )
     .pipe(
-      z.union(
-        [...(required ? [] : [z.literal('')]), z.httpUrl()],
-        'Enter a web address, such as https://example.com.',
-      ),
+      z.union([
+        ...(required ? [] : [z.literal('')]),
+        // Not on the union, which shows this one's own message.
+        z.httpUrl('Enter a web address, such as https://example.com.'),
+      ]),
+    )
+    .transform(emptyToNull)
+
+export const FIRST_BIRTH_DATE = '1900-01-01'
+
+/** The day where this runs, such as "2026-12-22". Swedes write it like that. */
+export const today = () => new Date().toLocaleDateString('sv')
+
+const birthDate = (required: boolean) =>
+  z
+    .string()
+    .refine((day) => day || !required, 'Enter your date of birth.')
+    .refine(
+      (day) =>
+        !day ||
+        (z.iso.date().safeParse(day).success &&
+          day >= FIRST_BIRTH_DATE &&
+          day <= today()),
+      'Enter a date between 1900 and today.',
     )
     .transform(emptyToNull)
 
@@ -296,20 +318,33 @@ const resume = (required: boolean) =>
       .refine((file) => file || !required, 'Add your resume.'),
   )
 
-export const applicationSchema = (job: FormSettings) => {
+export const applicationSchema = (settings: FormSettings) => {
   const unlessHidden = <T extends z.ZodType>(
-    setting: FormSettings[keyof FormSettings],
+    field: FormField,
     build: (required: boolean) => T,
-  ) => (setting === 'hidden' ? hidden : build(setting === 'required'))
+  ) =>
+    settings[field] === 'hidden'
+      ? hidden
+      : build(settings[field] === 'required')
   return z.object({
     fullName: fullName('Enter your name.'),
     email,
-    phone: unlessHidden(job.phoneField, (required) =>
+    phone: unlessHidden('phone', (required) =>
       text(required, 40, 'Enter your phone number.'),
     ),
-    linkedinUrl: unlessHidden(job.linkedinField, link),
-    resume: unlessHidden(job.resumeField, resume),
-    coverLetter: unlessHidden(job.coverLetterField, (required) =>
+    pronouns: unlessHidden('pronouns', (required) =>
+      text(required, 40, 'Enter your pronouns.'),
+    ),
+    birthDate: unlessHidden('birthDate', birthDate),
+    address: unlessHidden('address', (required) =>
+      text(required, 300, 'Enter your address.'),
+    ),
+    linkedinUrl: unlessHidden('linkedinUrl', link),
+    githubUrl: unlessHidden('githubUrl', link),
+    xUrl: unlessHidden('xUrl', link),
+    websiteUrl: unlessHidden('websiteUrl', link),
+    resume: unlessHidden('resume', resume),
+    coverLetter: unlessHidden('coverLetter', (required) =>
       text(required, 10_000, 'Write a cover letter.'),
     ),
     consent: z.literal('on', 'Agree to this to apply.'),
@@ -348,8 +383,13 @@ export const candidateSchema = z.object({
   fullName: fullName('Enter a name.'),
   email,
   phone: text(false, 40, ''),
+  pronouns: text(false, 40, ''),
+  birthDate: birthDate(false),
   location: text(false, 120, ''),
+  address: text(false, 300, ''),
   linkedinUrl: link(false),
+  githubUrl: link(false),
+  xUrl: link(false),
   websiteUrl: link(false),
 })
 

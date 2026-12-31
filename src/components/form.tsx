@@ -50,6 +50,9 @@ export function useForm<T extends z.ZodType>(
     event.preventDefault()
     const form = event.currentTarget
     const raw = new FormData(form)
+    // Browsers report a half-typed or impossible date as empty.
+    for (const field of form.querySelectorAll<HTMLInputElement>('[type=date]'))
+      if (field.validity.badInput) raw.set(field.name, 'incomplete')
     const result = schema.safeParse(Object.fromEntries(raw))
     setFormError(undefined)
     if (!result.success) {

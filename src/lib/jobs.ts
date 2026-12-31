@@ -59,7 +59,7 @@ export const stageKinds = ['applied', 'in_progress', 'offer', 'hired'] as const
 export type StageKind = (typeof stageKinds)[number]
 
 /** The keys of one of the lists above, in the form Zod and Drizzle expect. */
-export const keysOf = <T extends string>(choices: Record<T, unknown>) =>
+export const keysOf = <T extends string>(choices: { [K in T]?: unknown }) =>
   Object.keys(choices) as [T, ...T[]]
 
 /** What someone can be on a job. Every job has exactly one lead. */
@@ -284,25 +284,42 @@ export const closingDateInPast = 'Choose a time in the future.'
 export const canCloseAt = (at: Date | null, saved: Date | null) =>
   !at || at.getTime() === saved?.getTime() || at > new Date()
 
+/** What the application form can ask for besides a name and an email, in order. */
 export const formFields = {
-  resumeField: 'Resume',
-  phoneField: 'Phone',
-  linkedinField: 'LinkedIn URL',
-  coverLetterField: 'Cover letter',
+  phone: 'Phone',
+  pronouns: 'Pronouns',
+  birthDate: 'Date of birth',
+  address: 'Address',
+  linkedinUrl: 'LinkedIn profile',
+  githubUrl: 'GitHub profile',
+  xUrl: 'X profile',
+  websiteUrl: 'Website',
+  resume: 'Resume',
+  coverLetter: 'Cover letter',
+}
+export type FormField = keyof typeof formFields
+export type FormSettings = Record<FormField, keyof typeof fieldSettings>
+
+/** What a new job starts with. */
+export const defaultFormSettings: FormSettings = {
+  phone: 'optional',
+  pronouns: 'hidden',
+  birthDate: 'hidden',
+  address: 'hidden',
+  linkedinUrl: 'optional',
+  githubUrl: 'hidden',
+  xUrl: 'hidden',
+  websiteUrl: 'hidden',
+  resume: 'required',
+  coverLetter: 'optional',
 }
 
-const fieldSetting = z.enum(keysOf(fieldSettings))
-export const formSettingsSchema = z
-  .object({
-    resumeField: fieldSetting,
-    phoneField: fieldSetting,
-    linkedinField: fieldSetting,
-    coverLetterField: fieldSetting,
-  })
-  .partial()
-
 /** Everything on the "Application form" tab that is saved at once. */
-export const formTabSchema = formSettingsSchema.extend({
+export const formTabSchema = z.object({
+  /** Only those that change. */
+  formFields: z
+    .partialRecord(z.enum(keysOf(formFields)), z.enum(keysOf(fieldSettings)))
+    .optional(),
   /** Null for the standard one. */
   confirmationTemplateId: z.uuid().nullable().optional(),
 })

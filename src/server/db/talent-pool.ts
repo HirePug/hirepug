@@ -1,7 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
-import type { z } from 'zod'
 import { PAGE_SIZE } from '#/lib/application.ts'
-import type { candidateSchema } from '#/lib/application.ts'
 import { roleRefused } from '#/lib/jobs.ts'
 import {
   hasApplication,
@@ -9,6 +7,7 @@ import {
   matchesText,
   savePerson,
 } from '#/server/db/applications.ts'
+import type { Person } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
   hasRightOnCandidate,
@@ -92,10 +91,7 @@ export const addToPool = (viewer: Viewer, candidateIds: string[]) =>
 
 /** Adds someone by hand, who may be a candidate already. For `keptDetails`, see
  * `savePerson`. */
-export async function addPersonToPool(
-  viewer: Viewer,
-  input: z.output<typeof candidateSchema>,
-) {
+export async function addPersonToPool(viewer: Viewer, input: Person) {
   if (!(await canSeePool(viewer))) throw new Error(roleRefused)
   return getDb().transaction(async (tx) => {
     const person = await savePerson(tx, viewer.orgId, input, viewer)
