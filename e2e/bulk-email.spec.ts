@@ -6,6 +6,7 @@ import {
   expect,
   holdReload,
   holdSending,
+  loseAnswer,
   openTab,
   queryDatabase,
   setStatus,
@@ -15,6 +16,9 @@ import {
 } from './fixtures.ts'
 
 const question = 'You have unsaved changes. Leave without saving?'
+const unreachable =
+  'HirePug could not be reached. Check your connection and try again.'
+const notTwice = 'Trying again does not send it twice.'
 const long = `${'x'.repeat(116)}.pdf`
 const dialog = (page: Page) => page.getByRole('dialog')
 const bar = (page: Page) =>
@@ -306,7 +310,7 @@ test('after a failure everything is still there, and trying again works', async 
   // Without a connection. Nothing can be changed meanwhile.
   const { fail } = await holdSending(page)
   await button(dialog(page), 'Send').click()
-  await expect(button(dialog(page), 'Send')).toBeDisabled()
+  await expect(button(dialog(page), 'Sending…')).toBeDisabled()
   await expect(template(page)).toBeDisabled()
   await expect(message(page)).not.toBeEditable()
   await expect(button(dialog(page), 'Remove good.pdf')).toBeDisabled()
@@ -425,6 +429,166 @@ test('closing asks first when something would be lost', async ({ page }) => {
   // Nothing is left of it.
   await open(page).click()
   await expect(message(page)).toHaveValue('')
+})
+
+test('nothing closes the dialog while it sends', async ({ page }) => {
+  const company = 'Patient Post'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  // Not a new load, so that Back stays within the app.
+  await button(page, 'Table').click()
+  await page.getByLabel('Select all on this page').check()
+  const asked = answering(page)
+  await open(page).click()
+  await subject(page).fill('Hello')
+  await message(page).fill('Hi [first name]')
+  await attach(page, pdf('own.pdf'))
+  const cancel = button(dialog(page), 'Cancel')
+  const title = dialog(page).getByRole('heading')
+  // Its size changes gradually, and the click below would scroll it.
+  await page.waitForTimeout(500)
+  await button(dialog(page), 'Send').scrollIntoViewIfNeeded()
+  const places = [await title.boundingBox(), await cancel.boundingBox()]
+
+  const { fail } = await holdSending(page)
+  await button(dialog(page), 'Send').click()
+  await expect(button(dialog(page), 'Sending…')).toBeDisabled()
+  await expect(cancel).toBeDisabled()
+  await expect(button(dialog(page), 'Close')).toHaveCount(0)
+  expect([await title.boundingBox(), await cancel.boundingBox()]).toEqual(
+    places,
+  )
+  for (const close of [
+    () => page.keyboard.press('Escape'),
+    () => page.mouse.click(5, 300),
+    () => page.evaluate(() => history.back()),
+  ]) {
+    await close()
+    await page.waitForTimeout(300)
+    await expect(message(page)).toHaveValue('Hi [first name]')
+    await expect(page).toHaveURL(/view=table/)
+  }
+  expect(asked.times).toBe(0)
+
+  fail()
+  await expect(problem(page)).toHaveText(`${unreachable} ${notTwice}`)
+  await expect(cancel).toBeEnabled()
+  await expect(button(dialog(page), 'Close')).toBeVisible()
+  await expect(button(dialog(page), 'Send')).toBeFocused()
+  await expect(message(page)).toHaveValue('Hi [first name]')
+  await expect(files(page)).toHaveText(['own.pdf'])
+  await page.keyboard.press('Escape')
+  await expect.poll(() => asked.times).toBe(1)
+  await expect(message(page)).toHaveValue('Hi [first name]')
+  await page.unroute('**/_serverFn/**')
+
+  const { release } = await holdSending(page)
+  await button(dialog(page), 'Send').click()
+  await expect(button(dialog(page), 'Sending…')).toBeDisabled()
+  release()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(page.getByText('2 emails queued', { exact: true })).toBeVisible()
+  await expect(open(page)).toBeFocused()
+  expect(asked.times).toBe(1)
+  expect(await recorded(company)).toHaveLength(2)
+})
+
+test('a second press after a lost answer writes to nobody twice', async ({
+  page,
+}) => {
+  const company = 'Echoless Post'
+  await openTable(page, company, { Applied: ['Ann One', 'Ben Two'] })
+  await page.getByLabel('Select all on this page').check()
+  await open(page).click()
+  await subject(page).fill('Hello')
+  await message(page).fill('Hi [first name]')
+  await attach(page, pdf('own.pdf'))
+  await loseAnswer(page, 'Hi [first name]')
+  await button(dialog(page), 'Send').click()
+  await expect(problem(page)).toHaveText(`${unreachable} ${notTwice}`)
+  expect(await recorded(company)).toHaveLength(2)
+  await button(dialog(page), 'Send').click()
+  await expect(page.getByText('2 emails queued', { exact: true })).toBeVisible()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(bar(page)).toContainText('Nobody selected')
+  expect(await recorded(company)).toHaveLength(2)
+  await page.unroute('**/_serverFn/**')
+
+  // With another text, someone decides whether it goes too.
+  await page.getByLabel('Select all on this page').check()
+  await open(page).click()
+  await subject(page).fill('Later')
+  await message(page).fill('See you')
+  await loseAnswer(page, 'See you')
+  await button(dialog(page), 'Send').click()
+  await expect(problem(page)).toHaveText(`${unreachable} ${notTwice}`)
+  await message(page).fill('See you soon')
+  await button(dialog(page), 'Send').click()
+  await expect(problem(page)).toHaveText(
+    'The first version was already saved: 2 emails queued. Your changes were not sent. To send them as a new email, press Send again.',
+  )
+  await expect(message(page)).toHaveValue('See you soon')
+  expect(await recorded(company)).toHaveLength(4)
+  await button(dialog(page), 'Send').click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect((await recorded(company)).map(({ body }) => body).sort()).toEqual([
+    'Hi Ann',
+    'Hi Ben',
+    'See you',
+    'See you',
+    'See you soon',
+    'See you soon',
+  ])
+})
+
+test('a search that takes effect leaves the dialog open', async ({ page }) => {
+  const company = 'Searched Letters'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One', 'Ben Two'] })
+  await button(page, 'Table').click()
+  await expect(box(page, 'Ann One')).toBeVisible()
+  // The search waits longer, so that the dialog is always open by then.
+  await page.evaluate(() => {
+    const wait = window.setTimeout
+    window.setTimeout = ((run: () => void, time?: number) =>
+      wait(run, time === 250 ? 2000 : time)) as typeof window.setTimeout
+  })
+  const asked = answering(page)
+  const search = page.getByLabel('Search by name or email')
+  const hidden = page.getByRole('link', {
+    name: 'Ann One',
+    includeHidden: true,
+  })
+  await box(page, 'Ann One').check()
+  await search.fill('Ben')
+  await open(page).click()
+  await expect(dialog(page)).toBeVisible()
+  await expect(hidden).toHaveCount(0)
+  await expect(page).toHaveURL(/q=Ben/)
+  await expect(
+    page.getByRole('dialog', { name: 'Write to 1 candidate' }),
+  ).toBeVisible()
+  await subject(page).fill('Hello')
+  await message(page).fill('Hi [first name]')
+  await button(dialog(page), 'Send').click()
+  await expect(page.getByText('1 email queued', { exact: true })).toBeVisible()
+  expect(await recorded(company)).toMatchObject([
+    { name: 'Ann One', body: 'Hi Ann' },
+  ])
+
+  await box(page, 'Ben Two').check()
+  await search.fill('Nobody')
+  await open(page).click()
+  await message(page).fill('Typed')
+  await expect(page).toHaveURL(/q=Nobody/)
+  await expect(page.getByText('No matches')).toBeVisible()
+  await expect(message(page)).toHaveValue('Typed')
+  expect(asked.times).toBe(0)
+  // Back closes it, as before.
+  await message(page).fill('')
+  await page.evaluate(() => history.back())
+  await expect(dialog(page)).toHaveCount(0)
+  expect(asked.times).toBe(0)
 })
 
 test('the text stays when everyone leaves the tab meanwhile', async ({

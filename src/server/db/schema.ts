@@ -1011,6 +1011,29 @@ export const emailCount = pgTable(
   (table) => [primaryKey({ columns: [table.organizationId, table.day] })],
 )
 
+/** What a form for emails to candidates has sent, so that pressing "Send" again
+ * after a lost answer does not send it twice. See `sendOnce` in db/emails.ts. */
+export const emailRequest = pgTable(
+  'email_request',
+  {
+    /** A hash of who asked, for whom, and the random id of the form. */
+    id: text().primaryKey(),
+    organizationId: organizationId(),
+    userId: uuid()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** A hash of the email and that random id, which is not kept. */
+    version: text().notNull(),
+    // What came of it, to say it again.
+    queued: integer().notNull(),
+    /** Of the applications that the daily limit left out. */
+    notSent: uuid().array().notNull(),
+    isScheduled: boolean().notNull(),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId), index().on(table.userId)],
+)
+
 /**
  * Subscriptions that are not an organization's plan, because another one was
  * paid for. Kept to end them with the provider, to recognise later events

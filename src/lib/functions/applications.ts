@@ -19,7 +19,7 @@ import {
 import type { ApplicationFilter } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import { emailSchema } from '#/lib/email-templates.ts'
+import { emailSchema, requestIdSchema } from '#/lib/email-templates.ts'
 import { readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
@@ -394,6 +394,7 @@ const newEmailSchema = emailWithFiles.extend({
   sendAs: id.optional(),
   // Text in a form.
   sendAt: z.coerce.date<Date>().optional(),
+  requestId: requestIdSchema,
 })
 
 const sendWithForm = createServerFn({ method: 'POST' })
@@ -401,7 +402,14 @@ const sendWithForm = createServerFn({ method: 'POST' })
   .validator((form: unknown) => newEmailSchema.parse(readForm(form)))
   .handler(
     ({
-      data: { applicationId, sendAs, sendAt, files: attached, ...text },
+      data: {
+        applicationId,
+        sendAs,
+        sendAt,
+        requestId,
+        files: attached,
+        ...text
+      },
       context: { membership },
     }) =>
       withUploads(membership, attached, (files) =>
@@ -411,6 +419,7 @@ const sendWithForm = createServerFn({ method: 'POST' })
           { ...text, files },
           sendAs,
           sendAt,
+          requestId,
         ),
       ),
   )

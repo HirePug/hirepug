@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   and,
   asc,
@@ -12,6 +12,7 @@ import {
 } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Attachment } from '#/lib/application.ts'
+import { bulkSavedBeforeText, savedBeforeText } from '#/lib/email-limit.ts'
 import {
   defaultTemplates,
   fillTemplate,
@@ -48,6 +49,7 @@ import {
   candidate,
   emailAttachment,
   emailMessage,
+  emailRequest,
   emailTemplate,
   emailTemplateFile,
   file,
@@ -664,76 +666,167 @@ async function checkSender(
 
 const sampleGetsNone = 'Sample candidates never get emails.'
 
-/** Sends an email to a candidate now, or at `sendAt`. */
+const digest = (...parts: unknown[]) =>
+  createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+
+type Sent = { queued: number; notSent: string[] }
+
+/**
+ * Sends an email, unless the same form has sent one before and its answer was
+ * lost. Then nothing is sent: this returns what came of the first one, or fails
+ * when the email was changed since. Lock the applications first, so that two
+ * requests at once wait for each other.
+ */
+async function sendOnce(
+  tx: Tx,
+  { orgId, userId }: Viewer,
+  /** A random text of the form. */
+  requestId: string,
+  applicationIds: string[],
+  email: {
+    subject: string
+    body: string
+    files?: Attached[]
+    sendAs?: string
+    sendAt?: Date
+  },
+  changedText: (first: Sent & { isScheduled: boolean }) => string,
+  send: () => Promise<Sent>,
+): Promise<Sent> {
+  const { subject, body, files = [], sendAs, sendAt } = email
+  // With who asks, so that nobody finds what someone else sent.
+  const id = digest(requestId, orgId, userId, [...applicationIds].sort())
+  const version = digest(
+    requestId,
+    subject,
+    body,
+    sendAs,
+    sendAt,
+    files.map((item) => [item.name, item.hash ?? item.id]),
+  )
+  const [first] = await tx
+    .select()
+    .from(emailRequest)
+    .where(eq(emailRequest.id, id))
+  if (!first) {
+    const { queued, notSent } = await send()
+    await tx.insert(emailRequest).values({
+      id,
+      organizationId: orgId,
+      userId,
+      version,
+      queued,
+      notSent,
+      isScheduled: sendAt !== undefined,
+    })
+    return { queued, notSent }
+  }
+  if (first.version !== version) throw new Error(changedText(first))
+  // Uploaded a second time.
+  await deleteUnusedFiles(
+    tx,
+    files.flatMap((item) => (item.isNew ? item.id : [])),
+  )
+  return { queued: first.queued, notSent: first.notSent }
+}
+
+/** Sends an email to a candidate now, or at `sendAt`. For `requestId`, see
+ * `sendOnce`. */
 export const sendCandidateEmail = (
   viewer: Viewer,
   applicationId: string,
   text: { subject: string; body: string; files?: Attached[] },
   sendAs = viewer.userId,
   sendAt?: Date,
+  requestId: string = randomUUID(),
 ) =>
   getDb().transaction(async (tx) => {
-    const jobId = await checkApplication(
+    await lockExisting(tx, viewer.orgId, [applicationId])
+    await sendOnce(
       tx,
       viewer,
-      applicationId,
-      'workWithCandidates',
-    )
-    await checkSender(tx, viewer, jobId, sendAs)
-    await lockForEmails(tx, viewer.orgId, [applicationId])
-    const files = await findAttached(tx, viewer.orgId, text.files ?? [])
-    const { queued } = await emailCandidates(
-      tx,
-      viewer.orgId,
+      requestId,
       [applicationId],
-      { ...text, files },
-      {
-        senderId: viewer.userId,
-        sendAs,
-        signed: true,
-        schedule: sendAt && { at: sendAt },
+      { ...text, sendAs, sendAt },
+      ({ isScheduled }) => savedBeforeText(isScheduled),
+      async () => {
+        const jobId = await checkApplication(
+          tx,
+          viewer,
+          applicationId,
+          'workWithCandidates',
+        )
+        await checkSender(tx, viewer, jobId, sendAs)
+        const files = await findAttached(tx, viewer.orgId, text.files ?? [])
+        const result = await emailCandidates(
+          tx,
+          viewer.orgId,
+          [applicationId],
+          { ...text, files },
+          {
+            senderId: viewer.userId,
+            sendAs,
+            signed: true,
+            schedule: sendAt && { at: sendAt },
+          },
+        )
+        if (result.queued === 0) throw new Error(sampleGetsNone)
+        return result
       },
     )
-    if (queued === 0) throw new Error(sampleGetsNone)
   })
 
 /**
  * Sends one email to each of several candidates, and leaves out those who were
  * deleted. When the daily limit has too few places left, it goes to the first of
- * them, and is recorded as not sent for the others.
+ * them, and is recorded as not sent for the others. For `requestId`, see
+ * `sendOnce`.
  */
 export const sendBulkEmail = (
   viewer: Viewer,
   applicationIds: string[],
   text: { subject: string; body: string; files?: Attached[] },
+  requestId: string = randomUUID(),
 ) =>
   getDb().transaction(async (tx) => {
     const locked = await lockExisting(tx, viewer.orgId, applicationIds)
-    // Not deleted, but of another company.
-    const all = await tx.$count(
-      application,
-      inArray(application.id, applicationIds),
-    )
-    if (all > locked.length) throw new Error('This application does not exist.')
-    if (all === 0) throw new Error('These candidates do not exist any more.')
-    for (const id of locked)
-      await checkApplication(tx, viewer, id, 'workWithCandidates')
-    const files = await findAttached(tx, viewer.orgId, text.files ?? [])
-    const result = await emailCandidates(
+    return sendOnce(
       tx,
-      viewer.orgId,
-      // In the order that was asked for, each of them once.
-      [...new Set(applicationIds)].filter((id) => locked.includes(id)),
-      { ...text, files },
-      {
-        senderId: viewer.userId,
-        signed: true,
-        dailyLimit: 'records the rest as not sent',
+      viewer,
+      requestId,
+      applicationIds,
+      text,
+      ({ queued, notSent }) => bulkSavedBeforeText(queued, notSent.length),
+      async () => {
+        // Not deleted, but of another company.
+        const all = await tx.$count(
+          application,
+          inArray(application.id, applicationIds),
+        )
+        if (all > locked.length)
+          throw new Error('This application does not exist.')
+        if (all === 0)
+          throw new Error('These candidates do not exist any more.')
+        for (const id of locked)
+          await checkApplication(tx, viewer, id, 'workWithCandidates')
+        const files = await findAttached(tx, viewer.orgId, text.files ?? [])
+        const result = await emailCandidates(
+          tx,
+          viewer.orgId,
+          // In the order that was asked for, each of them once.
+          [...new Set(applicationIds)].filter((id) => locked.includes(id)),
+          { ...text, files },
+          {
+            senderId: viewer.userId,
+            signed: true,
+            dailyLimit: 'records the rest as not sent',
+          },
+        )
+        if (result.queued + result.notSent.length === 0)
+          throw new Error(sampleGetsNone)
+        return result
       },
     )
-    if (result.queued + result.notSent.length === 0)
-      throw new Error(sampleGetsNone)
-    return result
   })
 
 const isScheduled = eq(emailMessage.status, 'scheduled')

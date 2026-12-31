@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   MAX_ATTACHMENTS,
   attachmentProblem,
@@ -44,7 +45,8 @@ export async function withUploads<T>(
     const type = checkResume({ name, type: item.file.type }, content)
     if (!type) throw new Error(isWrongContent(name))
     const id = crypto.randomUUID()
-    files.push({ id, name, isNew: true })
+    const hash = createHash('sha256').update(content).digest('hex')
+    files.push({ id, name, isNew: true, hash })
     uploads.push({
       row: {
         id,

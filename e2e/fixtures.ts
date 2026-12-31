@@ -503,6 +503,19 @@ export async function holdSending(page: Page) {
   }
 }
 
+/** Lets the server save the next request with this text in it, but loses its
+ * answer, as when the connection breaks. */
+export async function loseAnswer(page: Page, text: string) {
+  let lost = false
+  await page.route('**/_serverFn/**', async (route) => {
+    const body = route.request().postDataBuffer()?.toString('latin1')
+    if (lost || !body?.includes(text)) return route.fallback()
+    lost = true
+    await route.fetch()
+    await route.abort()
+  })
+}
+
 /** Lets no script load until the function that it returns is called. */
 export async function holdScripts(page: Page) {
   const held = Promise.withResolvers<void>()

@@ -214,6 +214,10 @@ export const emailSchema = z.object({
   body: body.min(1, 'Write a message.'),
 })
 
+/** A random text by which the server knows that a form sends the same email
+ * again. */
+export const requestIdSchema = z.string().min(16).max(100)
+
 /** Of an email that waits for its time, or never went. The candidate knows
  * nothing of it. */
 export const unsentStatuses = ['scheduled', 'canceled', 'not_sent'] as const

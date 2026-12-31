@@ -35,6 +35,8 @@ export type Attached = {
   name: string
   /** The person who sends it has just uploaded it: see `withUploads`. */
   isNew?: true
+  /** Of the content, only when it is new. */
+  hash?: string
 }
 
 /** Without a limit on how many there are, unlike `inArray`. */

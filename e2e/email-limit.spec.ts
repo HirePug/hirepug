@@ -4,6 +4,8 @@ import {
   composer,
   createDraft,
   expect,
+  holdSending,
+  loseAnswer,
   openTab,
   queryDatabase,
   signUpWithCompany,
@@ -294,7 +296,7 @@ test.describe('with billing on', () => {
   }) => {
     const { dialog, send: button } = await writeToTwo(page, 'Capped Mailing', 1)
     await expect(dialog).toContainText(
-      '1 of 2 emails to candidates left today, for your whole company. Only the first person in the table gets this email. For the others it is marked "Not sent: daily limit".',
+      '1 of 2 emails to candidates left today, for your whole company. Only the first of the 2 people you selected gets this email, in the order of the table. For the other one it is marked "Not sent: daily limit".',
     )
     await expectNoSidewaysScroll(page)
     expect(
@@ -303,7 +305,7 @@ test.describe('with billing on', () => {
     await button.click()
     await expect(
       page.getByText(
-        '1 of 2 emails queued. The others were not sent: daily limit.',
+        '1 of 2 emails queued. The other one was not sent: daily limit.',
       ),
     ).toBeVisible()
     await expect(box(page, 'Wanda Wheat')).not.toBeChecked()
@@ -319,6 +321,86 @@ test.describe('with billing on', () => {
       page.getByRole('tabpanel', { name: 'Emails' }).getByRole('listitem'),
     ).toContainText(/Hi Rosa Rye.*Not sent: daily limit/)
     await expectNoSidewaysScroll(page)
+  })
+
+  test('a second press after a lost answer counts nothing twice', async ({
+    page,
+  }) => {
+    const company = 'Capped Echo'
+    const { dialog, send: button } = await writeToTwo(page, company, 1)
+    const alert = dialog.getByRole('alert').last()
+    await loseAnswer(page, 'Hi [full name]')
+    await button.click()
+    await expect(alert).toContainText('Trying again does not send it twice.')
+    // It can have been saved, so the page does not say that nobody gets it.
+    await expect(dialog).toContainText(usedUp)
+    await expect(dialog).not.toContainText('Nobody gets this email now')
+    const { release } = await holdSending(page)
+    await button.click()
+    await expect(button).toHaveText('Sending…')
+    await expect(dialog).toContainText(usedUp)
+    await expect(dialog).not.toContainText('Nobody gets this email now')
+    release()
+    await expect(
+      page.getByText(
+        '1 of 2 emails queued. The other one was not sent: daily limit.',
+      ),
+    ).toBeVisible()
+    await expect(box(page, 'Wanda Wheat')).not.toBeChecked()
+    await expect(box(page, 'Rosa Rye')).toBeChecked()
+    expect(await countOf(company)).toEqual([{ count: 2 }])
+    await page.unroute('**/_serverFn/**')
+
+    // The longest error, on a phone.
+    await setCount(company, 1)
+    await page.reload()
+    await page.setViewportSize({ width: 375, height: 800 })
+    await page.getByLabel('Select all on this page').check()
+    await page.getByRole('button', { name: 'Send email…' }).click()
+    await dialog.getByLabel('Subject').fill('Delay')
+    const text = dialog.getByRole('textbox', { name: 'Message' })
+    await text.fill('One more')
+    await loseAnswer(page, 'One more')
+    await button.click()
+    await expect(alert).toContainText('Trying again does not send it twice.')
+    await text.fill('One more day')
+    await button.click()
+    await expect(alert).toHaveText(
+      'The first version was already saved: 1 of 2 emails queued. The other one was not sent: daily limit. Your changes were not sent. To send them as a new email, press Send again.',
+    )
+    await expect(button).toBeEnabled()
+    await expectInView(dialog, [alert, button])
+    await expectNoSidewaysScroll(page)
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBe(0)
+  })
+
+  test('the first of the selected people gets the last email', async ({
+    page,
+  }) => {
+    const company = 'Capped Choice'
+    await openCandidate(page, company)
+    for (const name of ['Wanda Wheat', 'Theo Toast']) {
+      await page.getByRole('link', { name: 'Baker' }).click()
+      await addCandidate(page, name)
+    }
+    await setCount(company, 1)
+    await page.getByRole('link', { name: 'Baker' }).click()
+    await page.getByRole('button', { name: 'Table' }).click()
+    // Theo is in the top row.
+    await box(page, 'Rosa Rye').check()
+    await box(page, 'Wanda Wheat').check()
+    await page.getByRole('button', { name: 'Send email…' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText(
+      'Only the first of the 2 people you selected gets this email, in the order of the table. For the other one it is marked "Not sent: daily limit".',
+    )
+    await dialog.getByLabel('Subject').fill('Delay')
+    await dialog.getByRole('textbox', { name: 'Message' }).fill('Hi')
+    await dialog.getByRole('button', { name: 'Send' }).click()
+    await expect(box(page, 'Wanda Wheat')).not.toBeChecked()
+    await expect(box(page, 'Rosa Rye')).toBeChecked()
   })
 
   test('with none left, an email to several people is only recorded', async ({
@@ -349,7 +431,7 @@ test.describe('with billing on', () => {
     await button.click()
     await expect(
       page.getByText(
-        '1 of 2 emails queued. The others were not sent: daily limit.',
+        '1 of 2 emails queued. The other one was not sent: daily limit.',
       ),
     ).toBeVisible()
   })

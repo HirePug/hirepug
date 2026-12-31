@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHydrated } from '@tanstack/react-router'
 import { Clock } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
@@ -24,10 +24,15 @@ import {
   PlaceholderInput,
   PlaceholderTextarea,
 } from '#/components/placeholder-picker.tsx'
+import { isUnreachable } from '#/components/problem-page.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import type { Attachment } from '#/lib/application.ts'
-import { emailsLeftText, isOverLimit } from '#/lib/email-limit.ts'
+import {
+  emailsLeftText,
+  isOverLimit,
+  isSavedBefore,
+} from '#/lib/email-limit.ts'
 import {
   emailSchema,
   fillTemplate,
@@ -214,6 +219,42 @@ export function ScheduleFields({
   )
 }
 
+/** Lets a form send its email again after a failure, and nobody gets it twice,
+ * for as long as the form is open. */
+export function useSendOnce() {
+  const requestId = useRef('')
+  // Not from the error, which goes away with the next press or change.
+  const [mayBeSaved, setMayBeSaved] = useState(false)
+  const sendOnce = async <T,>(
+    isOpen: () => boolean,
+    send: (requestId: string) => Promise<T>,
+  ) => {
+    // Browsers offer `crypto.randomUUID` only over HTTPS.
+    requestId.current ||= crypto.getRandomValues(new Uint32Array(4)).join('-')
+    try {
+      return await send(requestId.current)
+    } catch (error) {
+      const message = errorMessage(error)
+      // The next press is for a new email.
+      if (isSavedBefore(message)) {
+        requestId.current = ''
+        setMayBeSaved(false)
+      }
+      if (isUnreachable(error)) {
+        setMayBeSaved(true)
+        if (isOpen())
+          throw new Error(`${message} Trying again does not send it twice.`)
+      }
+      throw error
+    }
+  }
+  return { sendOnce, mayBeSaved }
+}
+
+/** Says that an email failed when nobody sees its form. */
+export const sayNotSent = (what: string, message: string) =>
+  isSavedBefore(message) ? toast.error(message) : sayNotSaved(what, message)
+
 type Sender = { id: string; name: string; signature?: string }
 
 /** Whose name an email carries: a choice from who can write to the candidates. */
@@ -338,30 +379,46 @@ export function EmailComposer({
   // What was left when the limit refused an email.
   const [refusedAt, setRefusedAt] = useState('')
   const notSaved = `The email was not ${scheduling ? 'scheduled' : 'sent'}.`
+  const { sendOnce, mayBeSaved } = useSendOnce()
   const { form, errors, clearErrors, formError, pending } = useForm(
-    scheduling ? scheduledEmailSchema(viewerTimeZone()) : emailSchema,
+    scheduling
+      ? // Its time can pass before someone tries again.
+        scheduledEmailSchema(viewerTimeZone(), mayBeSaved)
+      : emailSchema,
     async (email, _, isOpen) => {
       try {
         await sender.orRefused(
-          sendCandidateEmail({
-            data: { applicationId: id, sendAs: from.id, files, ...email },
-          }),
+          sendOnce(isOpen, (requestId) =>
+            sendCandidateEmail({
+              data: {
+                applicationId: id,
+                sendAs: from.id,
+                files,
+                requestId,
+                ...email,
+              },
+            }),
+          ),
         )
       } catch (error) {
+        const message = errorMessage(error)
+        // First, so that the first version is on the page when the form says so.
+        if (isSavedBefore(message))
+          await queryClient.invalidateQueries({ queryKey: jobsKey })
         // The page has loaded this by now, but may not show it yet.
         const { queryKey } = applicationQuery(id)
         setRefusedAt(leftText(queryClient.getQueryData(queryKey)?.emailsLeft))
         // In another tab of the timeline, nobody sees the form.
         if (isOpen() && !element.current?.checkVisibility())
-          sayNotSaved(notSaved, errorMessage(error))
-        if (isOpen() && attachments.refuse(errorMessage(error))) return
+          sayNotSent(notSaved, message)
+        if (isOpen() && attachments.refuse(message)) return
         throw error
       }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('sendAt' in email ? 'Email scheduled' : 'Email queued')
       onSent()
     },
-    (message) => sayNotSaved(notSaved, message),
+    (message) => sayNotSent(notSaved, message),
   )
   const overLimit = isOverLimit(formError ?? '')
   // The refusal is about a number that has changed since, unless it is about

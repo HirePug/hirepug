@@ -161,9 +161,13 @@ const reject = (ids: string[], attached: AttachmentInput[]) =>
       email: { ...text, files },
     }),
   )
-const writeTo = (ids: string[], attached: AttachmentInput[]) =>
+const writeTo = (
+  ids: string[],
+  attached: AttachmentInput[],
+  requestId?: string,
+) =>
   withUploads(viewer(), attached, (files) =>
-    emails.sendBulkEmail(viewer(), ids, { ...text, files }),
+    emails.sendBulkEmail(viewer(), ids, { ...text, files }, requestId),
   )
 const save = (
   templateId: string | undefined,
@@ -319,6 +323,26 @@ describe('an email to a candidate', () => {
       await deleteCandidate(orgA, ada, person)
       expect(await stored()).toBe(left)
     }
+  })
+
+  it('has its files once when it is requested again', async () => {
+    const ids = [await apply('A'), await apply('B')]
+    const request = (...attached: AttachmentInput[]) =>
+      writeTo(ids, attached, 'form 1')
+    await Promise.all([request(pdf('a.pdf')), request(pdf('a.pdf'))])
+    await request(pdf('a.pdf'))
+    // Another file with the same name, another name, and none.
+    for (const other of [[pdf('a.pdf', 'new')], [pdf('b.pdf', 'a.pdf')], []])
+      await expect(request(...other)).rejects.toThrow(
+        'The first version was already saved: 2 emails queued.',
+      )
+    expect(await count.emails()).toBe(2)
+    expect(await count.files()).toBe(1)
+    expect(await stored()).toBe(1)
+    expect(await delivered()).toEqual([
+      ['a@example.com', 'a.pdf'],
+      ['b@example.com', 'a.pdf'],
+    ])
   })
 
   it('is in the download of the data, with its files', async () => {

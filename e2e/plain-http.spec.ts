@@ -1,10 +1,12 @@
 import {
   addCandidate,
+  composer,
   createDraft,
   emailedLink,
   expect,
   fillSignUp,
   newVisitor,
+  openTab,
   shareDialog,
   signUpWithCompany,
   test,
@@ -40,6 +42,17 @@ test('inviting someone works without HTTPS', async ({ page, browser }) => {
   await fillSignUp(visitor, 'Colleague')
   await visitor.getByRole('button', { name: 'Accept invitation' }).click()
   await expect(visitor.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
+
+test('an email is sent without HTTPS', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Office Letters')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await openTab(page, 'Emails')
+  await composer(page).getByLabel('Subject').fill('Hello')
+  await composer(page).getByRole('textbox', { name: 'Message' }).fill('Hi')
+  await composer(page).getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Email queued')).toBeVisible()
 })
 
 test('a candidate’s address is shown for copying without HTTPS', async ({

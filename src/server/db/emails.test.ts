@@ -1737,6 +1737,75 @@ describe('one email to several candidates', () => {
     expect(queued().map(({ to }) => to)).toEqual(['a@example.com'])
   })
 
+  describe('that is requested again', () => {
+    const again = (
+      ids: string[],
+      changes = {},
+      by = viewer(),
+      key = 'form 1',
+    ) => emails.sendBulkEmail(by, ids, { ...text, ...changes }, key)
+
+    it('is saved once, also when both come at once', async () => {
+      limitTo(3)
+      const ids = await applyAll('A', 'B', 'C', 'D')
+      const first = { queued: 3, notSent: [ids[3]] }
+      expect(await Promise.all([again(ids), again(ids)])).toEqual([
+        first,
+        first,
+      ])
+      // The limit is used up by now.
+      expect(await again(ids)).toEqual(first)
+      expect(await again([...ids].reverse())).toEqual(first)
+      expect(queue).toHaveBeenCalledTimes(3)
+      expect(await counted()).toEqual([3])
+      expect(await getDb().$count(emailMessage)).toBe(4)
+    })
+
+    it('says what came of the first one when it was changed', async () => {
+      const ids = await applyAll('A', 'B')
+      await again(ids)
+      for (const change of [{ subject: 'New' }, { body: 'New' }])
+        await expect(again(ids, change)).rejects.toThrow(
+          'The first version was already saved: 2 emails queued. Your changes were not sent.',
+        )
+      expect(queue).toHaveBeenCalledTimes(2)
+    })
+
+    it('goes from another form', async () => {
+      const ids = await applyAll('A')
+      await again(ids)
+      await again(ids, {}, viewer(), 'form 2')
+      expect(queue).toHaveBeenCalledTimes(2)
+    })
+
+    it('goes when the first one was refused', async () => {
+      const ids = await applyAll('A')
+      const files = [{ id: crypto.randomUUID(), name: 'gone.pdf' }]
+      await expect(again(ids, { files })).rejects.toThrow('no longer there')
+      expect(await again(ids)).toEqual({ queued: 1, notSent: [] })
+      expect(queue).toHaveBeenCalledTimes(1)
+    })
+
+    it('is another one for other people, or from someone else', async () => {
+      const [a, b] = await applyAll('A', 'B')
+      await again([a!])
+      await again([a!, b!])
+      expect(queue).toHaveBeenCalledTimes(3)
+      await getDb()
+        .insert(member)
+        .values({ organizationId: orgA, userId: bob, role: 'admin' })
+        .onConflictDoNothing()
+      await again([a!], {}, { ...asOwner(orgA, bob), role: 'admin' })
+      expect(queue).toHaveBeenCalledTimes(4)
+      // Of another company, also the same person.
+      for (const by of [asOwner(orgB, bob), asOwner(orgB, ada)])
+        await expect(again([a!], {}, by)).rejects.toThrow(
+          'This application does not exist.',
+        )
+      expect(queue).toHaveBeenCalledTimes(4)
+    })
+  })
+
   it('never goes to sample candidates', async () => {
     limitTo(1)
     const ids = await applyAll('A', 'B')
@@ -1918,6 +1987,57 @@ describe('scheduled emails', () => {
       fromName: 'Bob Ray',
       subject: 'Hi Grete',
     })
+  })
+
+  it.each(['edited', 'canceled', 'sent'])(
+    'are saved once when they are requested again, also once %s',
+    async (what) => {
+      const id = await apply('Grace')
+      const at = tomorrow()
+      const request = (changed = {}, sendAt: Date | undefined = at) =>
+        emails.sendCandidateEmail(
+          viewer(),
+          id,
+          { ...text, ...changed },
+          undefined,
+          sendAt,
+          'form 1',
+        )
+      await Promise.all([request(), request()])
+      const [email, ...others] = (await find(id)).emails
+      expect(others).toEqual([])
+      if (what === 'edited')
+        await edit(id, email!.id, { text: { subject: 'Other', body: 'Text' } })
+      else if (what === 'canceled') await cancel(id, email!.id)
+      else await now(id, email!.id)
+      const before = await row(email!.id)
+      queue.mockClear()
+
+      await request()
+      const changed =
+        'The first version was already scheduled. Your changes were not.'
+      await expect(request({ body: 'New' })).rejects.toThrow(changed)
+      await expect(request({}, new Date(+at + HOUR))).rejects.toThrow(changed)
+      // Its time has passed.
+      vi.useFakeTimers({ now: +at + HOUR, toFake: ['Date'] })
+      await request()
+      vi.useRealTimers()
+      expect(await getDb().$count(emailMessage)).toBe(1)
+      expect(await row(email!.id)).toEqual(before)
+      expect(queue).not.toHaveBeenCalled()
+    },
+  )
+
+  it('are not sent in another name after a lost answer', async () => {
+    const id = await apply('Grace')
+    const request = (sendAs: string) =>
+      emails.sendCandidateEmail(viewer(), id, text, sendAs, undefined, 'form 1')
+    await request(ada)
+    await request(ada)
+    await expect(request(bob)).rejects.toThrow(
+      'The first version was already sent. Your changes were not.',
+    )
+    expect(sent()).toHaveLength(1)
   })
 
   it('are refused, in words, for a time that cannot be', async () => {
