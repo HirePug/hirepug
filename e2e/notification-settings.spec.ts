@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -27,6 +27,9 @@ const choice = (page: Page) =>
 const toasts = (page: Page) =>
   page.locator('[data-sonner-toast][data-removed=false]')
 const saved = (page: Page) => toasts(page).filter({ hasText: 'Changes saved' })
+/** Not another change that the page may send. */
+const isSave = (request: Request) =>
+  /InApp|Emails/.test(request.postData() ?? '')
 
 /** Turns something on or off, and waits until it is saved. */
 async function change(page: Page, name: string) {
@@ -191,7 +194,7 @@ test('quick changes, and those of another tab, do not undo each other', async ({
   const held = Promise.withResolvers<void>()
   let sent = 0
   await page.route('**/_serverFn/**', async (route) => {
-    if (route.request().method() === 'GET') return route.fallback()
+    if (!isSave(route.request())) return route.fallback()
     sent++
     const response = await route.fetch()
     await held.promise
@@ -235,7 +238,7 @@ test('an answer from before a save does not bring the old choice back', async ({
   let saves = 0
   let found = false
   await page.route('**/_serverFn/**', async (route) => {
-    if (route.request().method() === 'POST') saves++
+    if (isSave(route.request())) saves++
     if (saves !== 1 || found || route.request().method() === 'POST')
       return route.fallback()
     const response = await route.fetch()
