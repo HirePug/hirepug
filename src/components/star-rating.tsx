@@ -53,7 +53,7 @@ export const traitsIn = (form: HTMLFormElement) =>
  * that this works before the page's scripts have run. Only drawn again when they
  * change: React then sets the names again, and Tab in Chrome would stop at a second
  * star. */
-const Choices = memo(function Choices({
+const Choices = memo(function StarChoices({
   trait,
   saved,
 }: {
@@ -65,7 +65,7 @@ const Choices = memo(function Choices({
       {five.map((value) => (
         <label
           key={value}
-          className="relative flex h-11 w-9 cursor-pointer items-center justify-center rounded-lg text-input hover:bg-tint has-checked:text-primary has-focus-visible:outline-3 has-focus-visible:outline-ring has-disabled:cursor-default [&:has(~label_:checked)]:text-primary"
+          className="relative flex h-11 w-9 items-center justify-center rounded-lg text-input hover:bg-tint has-checked:text-primary has-focus-visible:outline-3 has-focus-visible:outline-ring [&:has(~label_:checked)]:text-primary"
         >
           <input
             type="radio"
@@ -74,7 +74,7 @@ const Choices = memo(function Choices({
             aria-label={value === 1 ? '1 star' : `${value} stars`}
             defaultChecked={saved === value}
             // All of the star, so that a click anywhere on it counts.
-            className="peer absolute inset-0 size-full cursor-pointer opacity-0"
+            className="peer absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
           />
           <Star
             aria-hidden

@@ -226,17 +226,6 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(page, 'the scorecard of a stage')))
   await page.getByRole('button', { name: 'Save scorecard' }).click()
   await expect(page.getByText('Scorecard of Applied saved.')).toBeVisible()
-  await page.goto(`/dashboard/applications/${applicationId}`)
-  await page.getByRole('radio', { name: '4 stars' }).first().check()
-  await page
-    .getByRole('button', { name: /^Add note about/ })
-    .first()
-    .click()
-  found.push(...(await problems(page, 'a review with stars')))
-  await page.getByRole('radio', { name: 'Yes', exact: true }).check()
-  await page.getByRole('button', { name: 'Submit review' }).click()
-  await expect(page.getByText('4 of 5')).toBeVisible()
-  found.push(...(await problems(page, 'stars in a review')))
 
   await page.goto('/settings/locations')
   await page.getByRole('button', { name: 'Edit address of Greenhouse' }).click()
@@ -277,6 +266,19 @@ test('the main pages have no accessibility problems axe can find', async ({
     ).toBeVisible()
     found.push(...(await problems(page, `${path} at ${width}`)))
   }
+
+  // Late: it reads the notification that the page above is about.
+  await page.goto(`/dashboard/applications/${applicationId}`)
+  await page.getByRole('radio', { name: '4 stars' }).first().check()
+  await page
+    .getByRole('button', { name: /^Add note about/ })
+    .first()
+    .click()
+  found.push(...(await problems(page, 'a review with stars')))
+  await page.getByRole('radio', { name: 'Yes', exact: true }).check()
+  await page.getByRole('button', { name: 'Submit review' }).click()
+  await expect(page.getByText('4 of 5')).toBeVisible()
+  found.push(...(await problems(page, 'stars in a review')))
 
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()

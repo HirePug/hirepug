@@ -794,7 +794,8 @@ test('Edit on a column opens the stage in the list', async ({ page }) => {
 })
 
 test.describe('on a phone', () => {
-  test.use({ viewport: { width: 375, height: 700 }, hasTouch: true })
+  // High enough for the row that Screening goes past.
+  test.use({ viewport: { width: 375, height: 900 }, hasTouch: true })
 
   test('the list fits, and a finger drags only by the handle', async ({
     page,
