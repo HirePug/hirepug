@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import type { NotificationSettings } from '#/lib/email-templates.ts'
 import { MAX_UNREAD } from '#/lib/notifications.ts'
 import type { Place, WhatToRead } from '#/lib/notifications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -29,12 +30,7 @@ export async function whoWants<T extends { id: string }>(
   tx: Tx,
   orgId: string,
   people: T[],
-  setting:
-    | 'applicationsInApp'
-    | 'answersInApp'
-    | 'answerEmails'
-    | 'mentionsInApp'
-    | 'mentionEmails',
+  setting: Exclude<keyof NotificationSettings, 'applicationEmails'>,
 ) {
   const rows = await tx
     .select({ id: member.userId })
