@@ -30,7 +30,7 @@ import { seedLarge } from '#/server/db/seed.ts'
 import { addPersonToPool } from '#/server/db/talent-pool.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
-const everything = { q: '', stage: '', status: '' } as const
+const everything = { q: '' } as const
 const collect = async (parts: AsyncGenerator<string>) => {
   let text = ''
   for await (const part of parts) text += part
@@ -166,7 +166,7 @@ describe('with the demo data', () => {
     expect(names).toHaveLength(5000)
     expect(new Set(names.map((line) => line.split(',')[1])).size).toBe(5000)
     const people = await collect(
-      exportCandidates(asOwner(orgId), { ...everything, status: 'hired' }),
+      exportCandidates(asOwner(orgId), { ...everything, status: ['hired'] }),
     )
     expect(people.trim().split('\r\n')).toHaveLength(1001)
   })
@@ -655,7 +655,7 @@ describe('with known dates', () => {
     )
     for (const filter of [
       { ...everything, jobId },
-      { ...everything, status: 'active' as const },
+      { ...everything, status: ['active' as const] },
     ]) {
       expect(await rowsFor(filter)).toEqual([
         expect.stringMatching(/^Applied Ada/),

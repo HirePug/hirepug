@@ -1,7 +1,10 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { z } from 'zod'
-import { applicationStatuses, applicationTabSchema } from '#/lib/application.ts'
-import { keysOf } from '#/lib/jobs.ts'
+import { createFileRoute, defaultParseSearch } from '@tanstack/react-router'
+import {
+  applicationTabSchema,
+  exportFilterSchema,
+  isFiltered,
+} from '#/lib/application.ts'
+import { interviewSchema } from '#/lib/interviews.ts'
 import { sayStarted } from '#/lib/page-organization.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -20,15 +23,9 @@ const kinds = {
   applications: exportApplications,
 }
 
-// Unlike on the page, a wrong filter is an error. Ignoring it would export
-// more people than asked for.
-const filterSchema = z.object({
-  q: z.string().max(200).default(''),
-  stage: z.string().max(60).default(''),
-  status: z.enum(['', ...keysOf(applicationStatuses)]).default(''),
-  job: z.uuid().optional(),
+const filterSchema = exportFilterSchema.extend({
   tab: applicationTabSchema.optional(),
-  tag: z.uuid().optional(),
+  timeZone: interviewSchema.shape.timeZone.optional(),
 })
 
 /** CSV files for owners and admins, with the filters of the candidates page or
@@ -44,13 +41,16 @@ export const Route = createFileRoute('/api/export/$kind')({
           return new Response('Not found', { status: 404 })
         }
         const filter = filterSchema.safeParse(
-          Object.fromEntries(new URL(request.url).searchParams),
+          defaultParseSearch(new URL(request.url).search),
         )
         if (!filter.success) {
           return new Response('These filters are not valid.', { status: 400 })
         }
 
-        const { job, ...others } = filter.data
+        // One job is what the file is about, also from the candidates page.
+        const { job: jobs, ...rest } = filter.data
+        const job = jobs.length === 1 ? jobs[0] : undefined
+        const others = job ? rest : filter.data
         const conditions = { ...others, jobId: job }
         // The same rows the file gets, counted for the audit log.
         const count =
@@ -68,7 +68,7 @@ export const Route = createFileRoute('/api/export/$kind')({
           count,
           job: job && (await findJob(manager, job))?.title,
           // Not the filters themselves: a search is often someone's name.
-          filtered: Object.values(others).some(Boolean),
+          filtered: isFiltered(others),
         })
         // Without it, Excel shows "é" as "Ã©".
         const parts = ['\uFEFF']

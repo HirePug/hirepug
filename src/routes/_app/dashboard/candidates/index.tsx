@@ -16,13 +16,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { z } from 'zod'
 import {
-  ApplicationFilters,
   ApplicationRows,
-  ClearFilters,
   FilterSelect,
-  searchId,
+  useRowLeft,
 } from '#/components/application-table.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
+import {
+  FilterBar,
+  ResetButton,
+  canLoadHere,
+  focusAddFilter,
+  loadChosen,
+  searchId,
+  useAddress,
+  useCanLoad,
+  zoneOf,
+} from '#/components/filter-bar.tsx'
 import { EmptyState, LoadingPart, PageHeader } from '#/components/page.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
 import { Segmented } from '#/components/segmented.tsx'
@@ -35,7 +44,12 @@ import {
 } from '#/components/stage-change.tsx'
 import { AddToPoolDialog, PoolRows } from '#/components/talent-pool.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { applicationFilterSchema } from '#/lib/application.ts'
+import {
+  applicationFilterSchema,
+  isFiltered,
+  noFilter,
+} from '#/lib/application.ts'
+import type { ApplicationConditions } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import {
   applicationsQuery,
@@ -64,13 +78,8 @@ const views = [
 ] as const
 
 const defaults = {
+  ...noFilter,
   view: 'jobs',
-  q: '',
-  stage: '',
-  status: '',
-  page: 1,
-  job: '',
-  tag: '',
   sort: 'applied',
   dir: 'desc',
   shown: STEP,
@@ -79,14 +88,6 @@ const defaults = {
 export const Route = createFileRoute('/_app/dashboard/candidates/')({
   validateSearch: applicationFilterSchema.extend({
     view: z.enum(['jobs', 'pool']).default('jobs').catch('jobs'),
-    job: z
-      .union([z.literal(''), z.uuid()])
-      .default('')
-      .catch(''),
-    tag: z
-      .union([z.literal(''), z.uuid()])
-      .default('')
-      .catch(''),
     sort: z.enum(applicationSorts).default('applied').catch('applied'),
     dir: z.enum(['asc', 'desc']).default('desc').catch('desc'),
     // From the daily email. Gone once the page is open.
@@ -146,7 +147,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
         inPool &&
         (await queryClient.ensureQueryData(talentPoolQuery(poolListOf(deps))))
       // Null: they have just lost the right to see it.
-      if (!pool) {
+      if (!pool && canLoadHere(deps)) {
         await queryClient.ensureQueryData(applicationsQuery(listOf(deps)))
       }
     }
@@ -154,6 +155,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
       list(),
       queryClient.ensureQueryData(jobStagesQuery),
       queryClient.ensureQueryData(tagsQuery),
+      loadChosen(queryClient, deps),
       // Never fails: the number then stays as it was.
       cause === 'stay' &&
         viewer?.organization?.canManage &&
@@ -166,22 +168,24 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
 
 type Search = ReturnType<typeof Route.useSearch>
 
-const poolListOf = ({ q, tag, shown }: Search) => ({
+// The menu of the pool chooses one tag.
+const poolListOf = ({ q, tag: [tag], shown }: Search) => ({
   q,
-  tag: tag || undefined,
+  tag,
   size: shown,
 })
 
+const conditionsOf = (search: Search): ApplicationConditions => ({
+  ...applicationFilterSchema.parse(search),
+  timeZone: zoneOf(search),
+})
+
 /** The first rows, as many as are shown, in the chosen order. */
-const listOf = ({ q, stage, status, job, tag, sort, dir, shown }: Search) => ({
-  q,
-  stage,
-  status,
+const listOf = (search: Search) => ({
+  ...conditionsOf(search),
   page: 1,
-  jobId: job || undefined,
-  tag: tag || undefined,
-  size: shown,
-  sort: { by: sort, dir },
+  size: search.shown,
+  sort: { by: search.sort, dir: search.dir },
 })
 
 /** Before the last "Show more". */
@@ -208,8 +212,8 @@ const people = (count: number) =>
 
 function Candidates() {
   const search = Route.useSearch()
-  const { q, stage, status, page, job, tag } = search
-  const filter = { q, stage, status, page }
+  const { q } = search
+  const filter = useAddress(applicationFilterSchema, search)
   const navigate = Route.useNavigate()
   // The address has the next filter then, but `search` is still the one before.
   const loading = useRouterState({ select: (state) => state.isLoading })
@@ -237,10 +241,11 @@ function Candidates() {
     })
     void queryClient.invalidateQueries({ queryKey: jobStagesQuery.queryKey })
   }, [latestPool, queryClient])
+  const canLoad = useCanLoad(search)
   const { data: latestList, isFetching } = useQuery({
     ...applicationsQuery(listOf(search)),
     ...listOptions,
-    enabled: !inPool,
+    enabled: !inPool && canLoad,
   })
   const latest = inPool ? latestPool : latestList
   const { data: poolBefore } = useQuery({
@@ -250,7 +255,7 @@ function Candidates() {
   })
   const { data: listBefore } = useQuery({
     ...applicationsQuery(listOf(beforeMore(search))),
-    enabled: !inPool && !latest && search.shown > STEP,
+    enabled: !inPool && canLoad && !latest && search.shown > STEP,
     placeholderData: undefined,
     staleTime: Infinity,
   })
@@ -261,6 +266,7 @@ function Candidates() {
   /** For the rows after "Show more". */
   const waiting = !latest && before !== undefined
   const { data: allTags } = useSuspenseQuery(tagsQuery)
+  const tag = search.tag[0] ?? ''
   const tags = allTags.filter(
     ({ id, archived, isShown }) => !archived || isShown || id === tag,
   )
@@ -305,13 +311,10 @@ function Candidates() {
   const stagesOf = new Map(
     jobs.filter((row) => row.canMove).map(({ id, stages }) => [id, stages]),
   )
-  const stageNames = new Set(
-    jobs
-      .filter(({ id }) => !job || id === job)
-      .flatMap(({ stages }) => stages.map(({ name }) => name)),
-  )
   const open = jobs.filter((row) => row.status === 'open').length
-  const filtered = Boolean(q || tag || (!inPool && (job || stage || status)))
+  const filtered = inPool
+    ? Boolean(q || tag)
+    : isFiltered(applicationFilterSchema.parse(search))
   useEffect(() => {
     // On the open page, a filter keeps it in place as long as on other pages.
     Route.update({ pendingMs: undefined, pendingMinMs: undefined })
@@ -364,12 +367,22 @@ function Candidates() {
     }
   }, [search, waiting])
   // A new filter or order starts again with the first rows.
-  const change = (changes: Partial<Search>) => {
-    if (!('shown' in changes)) asked.current = undefined
+  const change = (
+    changes: Partial<Search> | ((previous: Search) => Partial<Search>),
+    {
+      replace = false,
+      resetScroll = !replace,
+    }: { replace?: boolean; resetScroll?: boolean } = {},
+  ) => {
+    asked.current = undefined
     return navigate({
-      search: (previous) => ({ ...previous, shown: STEP, ...changes }),
-      replace: 'q' in changes || 'shown' in changes,
-      resetScroll: !('q' in changes || 'shown' in changes),
+      search: (previous) => ({
+        ...previous,
+        shown: STEP,
+        ...(typeof changes === 'function' ? changes(previous) : changes),
+      }),
+      replace,
+      resetScroll,
     })
   }
   const showMore = (click: MouseEvent) => {
@@ -378,11 +391,16 @@ function Candidates() {
       if (asked.current) asked.current.click = click
       return
     }
+    void change({ shown: search.shown + STEP }, { replace: true })
     asked.current = { shown: search.shown, click, left: false }
-    void change({ shown: search.shown + STEP })
   }
   const router = useRouter()
   const clear = ({ detail, currentTarget: button }: MouseEvent) => {
+    if (!inPool) {
+      void change(noFilter)
+      focusAddFilter()
+      return
+    }
     // The button goes away. After a press with the keyboard, the search gets its
     // focus. A tap would open the keyboard of a phone.
     if (detail === 0) {
@@ -396,33 +414,16 @@ function Candidates() {
         }
       })
     }
-    void change({ q: '', job: '', tag: '', stage: '', status: '', page: 1 })
+    void change(noFilter)
   }
 
-  // Someone lost the tag of the filter, so their row leaves. The focus with it.
-  const left = useRef<{ id: string; at: number }>(undefined)
-  const onTagsClose =
-    (rows: { id: string }[]) =>
-    (row: { id: string; tags: { id: string }[] }) => {
-      left.current =
-        tag && !row.tags.some(({ id }) => id === tag)
-          ? { id: row.id, at: rows.findIndex(({ id }) => id === row.id) }
-          : undefined
-    }
   const allButton = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    const shown = result?.rows
-    const from = left.current
-    if (!shown || !from || shown.some(({ id }) => id === from.id)) return
-    left.current = undefined
-    // Someone can have gone on to another control.
-    if (document.activeElement !== document.body) return
-    const next = shown.at(from.at) ?? shown.at(-1)
-    const place = next
-      ? document.getElementById(nameId(next.id))
-      : allButton.current
-    if (place) moves.focusName(place)
-  }, [result?.rows])
+  const onTagsClose = useRowLeft(
+    result?.rows,
+    inPool ? search.tag.slice(0, 1) : search.tag,
+    moves.focusName,
+    allButton,
+  )
 
   const tagFilter = (tags.length > 0 || tag) && (
     <FilterSelect
@@ -432,7 +433,7 @@ function Candidates() {
       className="w-[min(11rem,50%-0.375rem)] xl:w-36 xl:max-w-44 xl:flex-none min-[85.375rem]:w-44"
       title={tags.find(({ id }) => id === tag)?.name}
       value={tag}
-      onChange={(value) => change({ tag: value })}
+      onChange={(value) => change({ tag: value ? [value] : [] })}
     >
       <option value="">All tags</option>
       {tags.map(({ id, name, archived }) => (
@@ -468,7 +469,6 @@ function Candidates() {
         onChange={(next) => {
           if (next === view) return
           asked.current = undefined
-          left.current = undefined
           moves.clear()
           void navigate({ search: { view: next } })
         }}
@@ -566,9 +566,7 @@ function Candidates() {
               {pool && !isEmpty && addPerson}
               {list && !isEmpty && (
                 <ExportMenu
-                  filter={filter}
-                  jobId={job || undefined}
-                  tag={tag || undefined}
+                  filter={conditionsOf(search)}
                   loading={loading}
                   label={
                     filtered && list.exported > 0
@@ -591,10 +589,10 @@ function Candidates() {
               id={searchId}
               label="Search by name or email"
               value={q}
-              onSearch={(text) => change({ q: text })}
+              onSearch={(text) => change({ q: text }, { replace: true })}
             />
             {tagFilter}
-            <ClearFilters onClear={filtered ? clear : undefined} />
+            <ResetButton onReset={filtered ? clear : undefined} />
           </div>
           <p className="text-muted-foreground">
             Owners, admins and everyone who can hire on a job see these people.
@@ -602,30 +600,20 @@ function Candidates() {
         </>
       )}
       {list && !isEmpty && (
-        <ApplicationFilters
+        <FilterBar
           filter={filter}
-          onFilter={change}
-          stageNames={[...stageNames]}
-          onClear={filtered ? clear : undefined}
-        >
-          <FilterSelect
-            label="Job"
-            value={job}
-            // Another job has other stages.
-            onChange={(value) => change({ job: value, stage: '' })}
-          >
-            <option value="">All jobs</option>
-            {jobs.map(({ id, title }) => (
-              <option key={id} value={id}>
-                {title}
-              </option>
-            ))}
-          </FilterSelect>
-          {tagFilter}
-        </ApplicationFilters>
+          jobs={jobs}
+          onChange={(next, isSameStep) =>
+            change(
+              (previous) => applicationFilterSchema.parse(next(previous)),
+              { replace: isSameStep, resetScroll: false },
+            )
+          }
+          onReset={() => change(noFilter)}
+        />
       )}
       {pool && pool.rows.length > 0 && (
-        <PoolRows rows={pool.rows} onTagsClose={onTagsClose(pool.rows)} />
+        <PoolRows rows={pool.rows} onTagsClose={onTagsClose} />
       )}
       {list && list.rows.length > 0 && (
         <ApplicationRows
@@ -633,7 +621,7 @@ function Candidates() {
           allJobs
           stagesOf={(row) => stagesOf.get(row.jobId)}
           changes={moves}
-          onTagsClose={onTagsClose(list.rows)}
+          onTagsClose={onTagsClose}
           sort={{ by: search.sort, dir: search.dir }}
           onSort={({ by, dir }) => change({ sort: by, dir })}
         />

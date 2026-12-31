@@ -4,6 +4,7 @@ import { newJob } from '#/components/job-form.tsx'
 import { roleRefused } from '#/lib/jobs.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
+import type { ApplicationConditions } from '#/lib/application.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
@@ -81,7 +82,7 @@ async function apply(name: string, jobId = cook, viewer = ada) {
   return { id, candidateId: found!.candidate.id }
 }
 
-const filter = { q: '', stage: '', status: '' } as const
+const filter = { q: '' } as const
 const listed = async (viewer: Viewer, conditions = {}) =>
   (
     await applications.listApplications(viewer, {
@@ -332,7 +333,7 @@ it('another company cannot read, use or change the tags', async () => {
   ]) {
     await expect(attempt(), attempt.toString()).rejects.toThrow()
   }
-  expect(await listed(spy, { tag: id })).toEqual([])
+  expect(await listed(spy, { tag: [id] })).toEqual([])
   expect([await listTags(ada), await listTags(spy)]).toEqual(before)
   expect(await getDb().$count(candidateTag)).toBe(2)
 })
@@ -415,13 +416,13 @@ it('filters the list and both files, with the other filters', async () => {
   for (const [conditions, expected] of [
     [{}, ['alan', 'grace', 'grace']],
     [{ jobId: waiter }, ['grace']],
-    [{ status: 'withdrawn' }, ['alan']],
-    [{ stage: 'Applied', jobId: cook }, ['alan', 'grace']],
-    [{ stage: 'Offer' }, []],
+    [{ status: ['withdrawn'] }, ['alan']],
+    [{ stage: ['Applied'], jobId: cook }, ['alan', 'grace']],
+    [{ stage: ['Offer'] }, []],
     [{ q: 'gra' }, ['grace', 'grace']],
     [{ q: 'bob' }, []],
-  ] as const) {
-    const all = { ...filter, ...conditions, tag: id }
+  ] satisfies [ApplicationConditions, string[]][]) {
+    const all = { ...filter, ...conditions, tag: [id] }
     expect((await listed(ada, all)).map((row) => row.fullName).sort()).toEqual(
       expected,
     )
@@ -430,7 +431,7 @@ it('filters the list and both files, with the other filters', async () => {
       ...new Set(expected),
     ])
   }
-  expect(await listed(ada, { tag: crypto.randomUUID() })).toEqual([])
+  expect(await listed(ada, { tag: [crypto.randomUUID()] })).toEqual([])
 })
 
 it('puts the names in the download of a candidate', async () => {

@@ -1,19 +1,23 @@
 import { Link, useHydrated } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Check, ChevronDown } from 'lucide-react'
-import { useRef, useState } from 'react'
-import type { MouseEvent, ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import {
   BulkEmailDialog,
   usePreparedEmail,
 } from '#/components/bulk-email-dialog.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
+import {
+  FilterBar,
+  focusAddFilter,
+  searchId,
+} from '#/components/filter-bar.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { EmptyState, LoadingPart, Pages } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
-import { SearchBox } from '#/components/search-box.tsx'
 import { nameId, stageMenuId } from '#/components/stage-change.tsx'
 import type { Stage, StageChanges } from '#/components/stage-change.tsx'
 import { TagList, TagPicker, TagPopover, choiceOf } from '#/components/tags.tsx'
@@ -35,8 +39,16 @@ import {
   TableHeader,
   TableRow,
 } from '#/components/ui/table.tsx'
-import { PAGE_SIZE, applicationStatuses } from '#/lib/application.ts'
-import type { ApplicationFilter, ApplicationStatus } from '#/lib/application.ts'
+import {
+  PAGE_SIZE,
+  applicationStatuses,
+  isFiltered,
+} from '#/lib/application.ts'
+import type {
+  ApplicationConditions,
+  ApplicationFilter,
+  ApplicationStatus,
+} from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { bulkSentText, withAutomaticEmails } from '#/lib/email-limit.ts'
 import { changeApplications } from '#/lib/functions/applications.ts'
@@ -103,90 +115,6 @@ export function FilterSelect({
     </select>
   )
 }
-
-/** Of the search above a table, to give it the focus. */
-export const searchId = 'application-search'
-
-/** The search, the stage and the status, with more filters in between. */
-export function ApplicationFilters({
-  filter,
-  onFilter,
-  stageNames,
-  onClear,
-  children,
-}: {
-  filter: ApplicationFilter
-  onFilter: (changes: Partial<ApplicationFilter>) => void
-  stageNames: string[]
-  /** Shows "Clear filters", which always keeps its room. */
-  onClear?: (click: MouseEvent) => void
-  children?: ReactNode
-}) {
-  return (
-    // Everything keeps its place when a filter is chosen. On a wide screen it is
-    // always one line.
-    <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap">
-      <SearchBox
-        id={searchId}
-        label="Search by name or email"
-        // On that line, it gets what the menus leave.
-        className="xl:min-w-0"
-        value={filter.q}
-        onSearch={(q) => onFilter({ q, page: 1 })}
-      />
-      {children}
-      <FilterSelect
-        label="Stage"
-        // Its own width, because the names change with the job. On a phone, half
-        // a line.
-        className="w-[min(11rem,50%-0.375rem)] xl:max-w-44 xl:flex-none"
-        value={filter.stage}
-        onChange={(stage) => onFilter({ stage, page: 1 })}
-      >
-        <option value="">All stages</option>
-        {stageNames.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </FilterSelect>
-      {/* Together, so that the room for the button is never an empty line. */}
-      <div className="flex shrink-0 items-center gap-3">
-        <FilterSelect
-          label="Status"
-          value={filter.status}
-          onChange={(status) =>
-            onFilter({ status: status as ApplicationFilter['status'], page: 1 })
-          }
-        >
-          <option value="">All statuses</option>
-          {Object.entries(applicationStatuses).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </FilterSelect>
-        <ClearFilters onClear={onClear} />
-      </div>
-    </div>
-  )
-}
-
-/** Always keeps its room. */
-export const ClearFilters = ({
-  onClear,
-}: {
-  /** Undefined: there is no filter. */
-  onClear?: (click: MouseEvent) => void
-}) => (
-  <Button
-    variant="link"
-    className={cn('px-2', !onClear && 'invisible')}
-    onClick={onClear}
-  >
-    Clear filters
-  </Button>
-)
 
 const columns = {
   name: 'Name',
@@ -545,6 +473,36 @@ export function ApplicationRows({
   )
 }
 
+/** Someone can lose the tag that the list is filtered by, so that their row
+ * leaves. The next one then gets the focus, or `other` after the last. Returns
+ * what to do when the tags of a row close. */
+export function useRowLeft(
+  rows: { id: string }[] | undefined,
+  tagIds: string[],
+  focusName: StageChanges['focusName'],
+  other: RefObject<HTMLElement | null>,
+) {
+  const left = useRef<{ id: string; at: number }>(undefined)
+  useEffect(() => {
+    const from = left.current
+    if (!rows || !from || rows.some(({ id }) => id === from.id)) return
+    left.current = undefined
+    // Someone can have gone on to another control.
+    if (document.activeElement !== document.body) return
+    const next = rows.at(from.at) ?? rows.at(-1)
+    const place = next
+      ? document.getElementById(nameId(next.id))
+      : other.current
+    if (place) focusName(place)
+  }, [rows])
+  return (row: { id: string; tags: { id: string }[] }) => {
+    left.current =
+      tagIds.length > 0 && !row.tags.some(({ id }) => tagIds.includes(id))
+        ? { id: row.id, at: rows?.findIndex(({ id }) => id === row.id) ?? 0 }
+        : undefined
+  }
+}
+
 /** What a tab without people says. */
 function emptyTab(
   tab: string,
@@ -564,36 +522,43 @@ function emptyTab(
   ]
 }
 
-/** The people in a tab of a job's table, with a search, pages and bulk
- * actions. */
+/** The people in a tab of a job's table, with filters, pages and bulk actions. */
 export function ApplicationTable({
   filter,
+  conditions,
   tab,
-  onFilter,
+  picked: pickedIds,
+  onPick,
+  onChange,
+  onReset,
+  onPage,
   result: { rows, ids: steps, total, page, pages },
   loading,
   stages,
   canWork,
-  jobId,
   isSample,
   changes,
 }: {
   filter: ApplicationFilter
+  /** What the rows were asked for with. */
+  conditions: ApplicationConditions
   tab: string
-  onFilter: (changes: { q?: string; page: number }) => void
+  /** The ticked rows. */
+  picked: string[]
+  onPick: (ids: string[], on: boolean) => void
+  onPage: (page: number) => void
   result: Result
-  /** The result is still that of the tab, search or page before. */
+  /** The result is still that of the tab, filter or page before. */
   loading: boolean
   /** The stages of the job. */
   stages: Stage[]
   /** Whether the viewer may move and reject people. */
   canWork: boolean
-  jobId: string
   /** The sample job is not exported, and nobody in it gets an email. */
   isSample: boolean
   changes: StageChanges
-}) {
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+} & Pick<ComponentProps<typeof FilterBar>, 'onChange' | 'onReset'>) {
+  const picked = new Set(pickedIds)
   const bulk = canWork && rows.length > 0
   // Who the open dialog for an email is for. It stays when they all leave the
   // tab in the meantime, or its text would be lost.
@@ -607,35 +572,28 @@ export function ApplicationTable({
   // Only rows that are still on the page.
   const selected = bulk ? rows.filter((row) => picked.has(row.id)) : []
   const first = (page - 1) * PAGE_SIZE
-  const [emptyTitle, emptyText] = filter.q
-    ? ['No matches', 'Nobody in this tab matches your search.']
+  const { jobId: _, tab: __, ...narrowing } = conditions
+  const filtered = isFiltered(narrowing)
+  const [emptyTitle, emptyText] = filtered
+    ? ['No matches', 'Nobody in this tab matches your search and filters.']
     : emptyTab(
         tab,
         canWork,
         stages.find((stage) => stage.id === tab),
       )
-
-  function pick(ids: string[], on: boolean) {
-    setPicked((before) => {
-      const next = new Set(before)
-      for (const id of ids) {
-        if (on) next.add(id)
-        else next.delete(id)
-      }
-      return next
-    })
-  }
+  const resetButton = useRef<HTMLButtonElement>(null)
+  const onTagsClose = useRowLeft(
+    rows,
+    filter.tag,
+    changes.focusName,
+    resetButton,
+  )
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SearchBox
-          id={searchId}
-          label="Search by name or email"
-          value={filter.q}
-          onSearch={(q) => onFilter({ q, page: 1 })}
-        />
-        {!isSample && <ExportMenu filter={filter} jobId={jobId} tab={tab} />}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <FilterBar filter={filter} onChange={onChange} onReset={onReset} />
+        {!isSample && <ExportMenu filter={conditions} loading={loading} />}
       </div>
       <p aria-live="polite" className="sr-only">
         {loading && 'Loading…'}
@@ -661,19 +619,39 @@ export function ApplicationTable({
             // A move still being saved would bring its note back.
             disabled={changes.saving.length > 0}
             onChange={changes.clear}
-            onDone={(ids) => pick(ids, false)}
+            onDone={(ids) => onPick(ids, false)}
           />
         )}
         {rows.length === 0 && loading ? (
           <LoadingPart />
         ) : rows.length === 0 ? (
-          <EmptyState title={emptyTitle}>{emptyText}</EmptyState>
+          <EmptyState
+            title={emptyTitle}
+            action={
+              filtered && (
+                <Button
+                  ref={resetButton}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    onReset()
+                    focusAddFilter()
+                  }}
+                >
+                  Reset
+                </Button>
+              )
+            }
+          >
+            {emptyText}
+          </EmptyState>
         ) : (
           <ApplicationRows
             rows={rows}
             steps={steps}
             picked={bulk ? picked : undefined}
-            onPick={pick}
+            onPick={onPick}
+            onTagsClose={onTagsClose}
             stagesOf={() => (canWork ? stages : undefined)}
             changes={changes}
           />
@@ -683,7 +661,7 @@ export function ApplicationTable({
         {...{ first, total, page, pages }}
         shown={rows.length}
         loading={loading}
-        onPage={(next) => onFilter({ page: next })}
+        onPage={onPage}
       />
     </>
   )

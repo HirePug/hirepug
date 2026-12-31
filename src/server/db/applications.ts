@@ -7,10 +7,13 @@ import {
   eq,
   exists,
   getTableColumns,
+  gte,
   inArray,
   isNotNull,
   isNull,
+  lt,
   ne,
+  not,
   notInArray,
   or,
   sql,
@@ -21,12 +24,13 @@ import {
   ADDED_BY_TEAM,
   EMAILS_AT_ONCE,
   MAX_RECEIVED,
+  NO_SOURCE,
   PAGE_SIZE,
 } from '#/lib/application.ts'
 import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import type {
-  ApplicationFilter,
+  ApplicationConditions,
   SystemSource,
   candidateSchema,
 } from '#/lib/application.ts'
@@ -37,6 +41,7 @@ import {
   sampleRefused,
 } from '#/lib/jobs.ts'
 import type { z } from 'zod'
+import { nextDay, startOfDay } from '#/lib/schedule.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { contains, getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -51,6 +56,7 @@ import {
   checkRight,
   hasRight,
   hasRightOnCandidate,
+  hasReviewed,
   hasRightOnPerson,
   isInPool,
   memberManages,
@@ -59,6 +65,7 @@ import {
   seesJob,
   seesNote,
   seesPool,
+  seesReview,
 } from '#/server/db/job-access.ts'
 import { findAttached, isTemplateFile } from '#/server/db/files.ts'
 import type { Attached } from '#/server/db/files.ts'
@@ -84,6 +91,7 @@ import {
   member,
   note,
   rejectionReason,
+  review,
   source,
   stage,
   user,
@@ -389,16 +397,9 @@ export function listPipeline(viewer: Viewer, jobId: string) {
     .orderBy(desc(application.appliedAt), asc(application.id))
 }
 
-export type ApplicationConditions = Omit<ApplicationFilter, 'page'> & {
-  jobId?: string
-  /** A tab of the job's table, see `applicationTabSchema`. */
-  tab?: string
-  /** The id of a tag that the person has. */
-  tag?: string
-}
-
-/** Whether the person with this id has the tag, for a column with that id. */
-export const hasTag = (orgId: string, candidateId: Column, tagId: string) =>
+/** Whether the person with this id has one of the tags, for a column with that
+ * id. */
+export const hasTag = (orgId: string, candidateId: Column, tagIds: string[]) =>
   inArray(
     candidateId,
     getDb()
@@ -407,7 +408,7 @@ export const hasTag = (orgId: string, candidateId: Column, tagId: string) =>
       .where(
         and(
           eq(candidateTag.organizationId, orgId),
-          eq(candidateTag.tagId, tagId),
+          inArray(candidateTag.tagId, tagIds),
         ),
       ),
   )
@@ -416,25 +417,116 @@ export const hasTag = (orgId: string, candidateId: Column, tagId: string) =>
 export const matchesText = (q: string) =>
   or(contains(candidate.fullName, q), contains(candidate.email, q))
 
+/** Without values, there is no condition. */
+const isOneOf = (column: Column, values: string[] = []) =>
+  values.length > 0 ? inArray(column, values) : undefined
+
+/** For queries with `application`: whether the viewer still has to review it. */
+const waitsForReview = (viewer: Viewer) =>
+  and(
+    eq(application.status, 'active'),
+    not(hasReviewed(viewer, application.id, application.stageId)),
+  )
+
+/** The same for whether a review that the viewer may read has such a verdict. */
+const hasVerdict = (viewer: Viewer, verdicts: number[]) =>
+  inArray(
+    application.id,
+    getDb()
+      .select({ id: review.applicationId })
+      .from(review)
+      .where(
+        and(
+          eq(review.organizationId, viewer.orgId),
+          eq(review.status, 'submitted'),
+          inArray(sql`${review.verdict}`, verdicts),
+          seesReview(viewer),
+        ),
+      ),
+  )
+
+const isOver = or(eq(interview.status, 'completed'), not(isNotOver))!
+
+/** The same for whether it has an interview that was not canceled. */
+const hasInterview = (viewer: Viewer, condition?: SQL) =>
+  exists(
+    getDb()
+      .select({ id: interview.id })
+      .from(interview)
+      .where(
+        and(
+          eq(interview.organizationId, viewer.orgId),
+          eq(interview.applicationId, application.id),
+          ne(interview.status, 'canceled'),
+          condition,
+        ),
+      ),
+  )
+
 /** For queries that join the candidate and the stage of an application. */
 export const matchingApplications = (
   viewer: Viewer,
-  { q, stage: stageName, status, jobId, tab, tag }: ApplicationConditions,
-) =>
-  and(
+  {
+    q,
+    jobId,
+    tab,
+    job: jobIds,
+    stage: stageNames,
+    status,
+    tag: tagIds,
+    source: sources = [],
+    origin,
+    from,
+    to,
+    timeZone = 'UTC',
+    reason,
+    review: reviews = [],
+    interview: interviews = [],
+  }: ApplicationConditions,
+) => {
+  const verdicts = reviews.filter((value) => value !== 'waiting').map(Number)
+  return and(
     eq(application.organizationId, viewer.orgId),
     hasRight(viewer, 'seeCandidates', application.jobId),
     jobId ? eq(application.jobId, jobId) : undefined,
-    status ? eq(application.status, status) : undefined,
-    stageName ? eq(stage.name, stageName) : undefined,
     tab === 'active' || tab === 'rejected' || tab === 'withdrawn'
       ? eq(application.status, tab)
       : tab
         ? and(eq(application.stageId, tab), inPipeline)
         : undefined,
-    tag ? hasTag(viewer.orgId, application.candidateId, tag) : undefined,
     q ? matchesText(q) : undefined,
+    isOneOf(application.jobId, jobIds),
+    isOneOf(stage.name, stageNames),
+    isOneOf(application.status, status),
+    tagIds?.length
+      ? hasTag(viewer.orgId, application.candidateId, tagIds)
+      : undefined,
+    or(
+      isOneOf(
+        application.sourceId,
+        sources.filter((id) => id !== NO_SOURCE),
+      ),
+      sources.includes(NO_SOURCE) ? isNull(application.sourceId) : undefined,
+    ),
+    isOneOf(application.origin, origin),
+    from ? gte(application.appliedAt, startOfDay(from, timeZone)) : undefined,
+    to
+      ? lt(application.appliedAt, startOfDay(nextDay(to), timeZone))
+      : undefined,
+    isOneOf(application.rejectedReasonId, reason),
+    or(
+      reviews.includes('waiting') ? waitsForReview(viewer) : undefined,
+      verdicts.length > 0 ? hasVerdict(viewer, verdicts) : undefined,
+    ),
+    or(
+      ...interviews.map((value) =>
+        value === 'none'
+          ? not(hasInterview(viewer))
+          : hasInterview(viewer, value === 'past' ? isOver : not(isOver)),
+      ),
+    ),
   )
+}
 
 /** Whether a job is not the sample, for a column with its id. */
 export const isRealJob = (orgId: string, jobId: SQLWrapper) =>

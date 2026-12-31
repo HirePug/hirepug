@@ -45,7 +45,7 @@ export async function search(viewer: Viewer, q: string) {
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(job, eq(job.id, application.jobId))
-    .where(matchingApplications(viewer, { q, stage: '', status: '' }))
+    .where(matchingApplications(viewer, { q }))
     .orderBy(candidate.id, desc(application.appliedAt), asc(application.id))
   const pooled = getDb()
     .select({

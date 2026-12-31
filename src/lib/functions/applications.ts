@@ -11,12 +11,13 @@ import {
   applicationTabSchema,
   attachmentSchema,
   candidateSchema,
+  pageNumberSchema,
   rejectSchema,
   reviewDraftSchema,
   reviewSchema,
   saveNoteSchema,
 } from '#/lib/application.ts'
-import type { ApplicationFilter } from '#/lib/application.ts'
+import type { ApplicationConditions } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { emailSchema, requestIdSchema } from '#/lib/email-templates.ts'
@@ -62,9 +63,10 @@ export const listApplications = createServerFn()
   .middleware([requireMember])
   .validator(
     applicationFilterSchema.extend({
+      page: pageNumberSchema,
       jobId: id.optional(),
       tab: applicationTabSchema.optional(),
-      tag: id.optional(),
+      timeZone: interviewSchema.shape.timeZone.optional(),
       size: z.int().min(1).max(MAX_SHOWN).optional(),
       sort: z
         .object({ by: z.enum(applicationSorts), dir: z.enum(['asc', 'desc']) })
@@ -76,43 +78,19 @@ export const listApplications = createServerFn()
     applications.listApplications(context.membership, data),
   )
 
-export const applicationsQuery = ({
-  q,
-  stage,
-  status,
-  page,
-  jobId,
-  tab,
-  tag,
-  size,
-  sort,
-  withIds,
-}: ApplicationFilter & {
-  jobId?: string
-  tab?: string
-  tag?: string
-  size?: number
-  sort?: ApplicationSort
-  withIds?: boolean
-}) => {
-  const filter = {
-    q,
-    stage,
-    status,
-    page,
-    jobId,
-    tab,
-    tag,
-    size,
-    sort,
-    withIds,
-  }
-  return queryOptions({
+export const applicationsQuery = (
+  filter: ApplicationConditions & {
+    page: number
+    size?: number
+    sort?: ApplicationSort
+    withIds?: boolean
+  },
+) =>
+  queryOptions({
     queryKey: [...jobsKey, 'applications', filter],
     queryFn: () => listApplications({ data: filter }),
     placeholderData: keepPreviousData,
   })
-}
 
 export const listJobStages = createServerFn()
   .middleware([requireMember])

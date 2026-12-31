@@ -1,6 +1,8 @@
 // How Home lays out a person's interviews: by day in their time zone, with
 // the ones that overlap marked.
 
+import { fromZonedTime } from '#/lib/interviews.ts'
+
 const DAY = 86_400_000
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
 const WEEKDAYS =
@@ -24,6 +26,16 @@ export const dayIn = (at: Date, timeZone: string) =>
     month: '2-digit',
     day: '2-digit',
   }).format(at)
+
+/** The moment a day begins in a zone. Some clocks go forward at midnight. */
+export function startOfDay(day: string, timeZone: string) {
+  const at = fromZonedTime(day, '00:00', timeZone)
+  return dayIn(at, timeZone) < day ? new Date(at.getTime() + DAY / 24) : at
+}
+
+/** The day after this one. */
+export const nextDay = (day: string) =>
+  new Date(Date.parse(day) + DAY).toISOString().slice(0, 10)
 
 /** The time, such as "13:30", in a zone. */
 export const timeIn = (at: Date, timeZone: string) =>

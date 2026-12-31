@@ -187,7 +187,7 @@ it('keeps where someone came from, also in the timeline and exports', async () =
 
   // The timeline keeps the name of the day.
   await sources.renameSource(orgA, linkedIn.id, 'Social')
-  const filter = { q: '', stage: '', status: '' } as const
+  const filter = { q: '' } as const
   const { rows } = await applications.listApplications(asOwner(orgA), {
     ...filter,
     page: 1,

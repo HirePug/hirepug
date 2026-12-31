@@ -9,7 +9,7 @@ import { candidate, organization, user } from '#/server/db/schema.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
-const everything = { q: '', stage: '', status: '' } as const
+const everything = { q: '' } as const
 const exports = { exportCandidates, exportApplications }
 
 let orgId: string

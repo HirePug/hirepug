@@ -34,7 +34,7 @@ let orgB: string
 let jobId: string
 let stages: Awaited<ReturnType<typeof jobs.listStages>>
 
-const everything = { q: '', stage: '', status: '', page: 1 } as const
+const everything = { q: '', page: 1 } as const
 
 async function createUser(name: string, orgId: string) {
   const [row] = await getDb()
@@ -218,10 +218,10 @@ it('filters applications by name, email, stage, status and job', async () => {
   ])
   // Not a placeholder for any character.
   expect(await names({ q: 'e_H' })).toEqual([])
-  expect(await names({ status: 'rejected' })).toEqual([
+  expect(await names({ status: ['rejected'] })).toEqual([
     'Grace Hopper, Engineer',
   ])
-  expect(await names({ stage: 'Offer' })).toEqual(['Grace Hopper, Engineer'])
+  expect(await names({ stage: ['Offer'] })).toEqual(['Grace Hopper, Engineer'])
   expect(await names({ jobId: other })).toEqual(['Grace Hopper, Cook'])
 })
 

@@ -98,7 +98,7 @@ async function createTeam(name: string) {
   return [person!.id, org!] as const
 }
 
-const everything = { q: '', stage: '', status: '', page: 1 } as const
+const everything = { q: '', page: 1 } as const
 const list = (
   orgId: string,
   filter: Partial<Parameters<typeof applications.listApplications>[1]> = {},

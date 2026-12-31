@@ -46,7 +46,7 @@ export async function listTalentPool(
     eq(candidate.organizationId, viewer.orgId),
     isInPool(viewer),
     q ? matchesText(q) : undefined,
-    tag ? hasTag(viewer.orgId, candidate.id, tag) : undefined,
+    tag ? hasTag(viewer.orgId, candidate.id, [tag]) : undefined,
   )
   const [total, rows] = await Promise.all([
     db.$count(candidate, matches),

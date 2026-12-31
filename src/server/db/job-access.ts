@@ -8,6 +8,7 @@ import {
   gt,
   inArray,
   isNotNull,
+  isNull,
   ne,
   not,
   notExists,
@@ -15,6 +16,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { Column, SQLWrapper } from 'drizzle-orm'
 import { keysOf, roleRefused, rolesWith } from '#/lib/jobs.ts'
 import type { JobRight, JobRole } from '#/lib/jobs.ts'
@@ -33,6 +35,8 @@ import {
   member,
   note,
   organization,
+  review,
+  reviewSkip,
   user,
 } from '#/server/db/schema.ts'
 
@@ -100,6 +104,53 @@ export const seesNote = (viewer: Viewer, jobId: string | Column) =>
         eq(note.authorId, viewer.userId),
         hasRight(viewer, 'seePrivateNotes', sql`${jobId}::uuid`),
       )
+
+/** Whether the viewer has submitted their own review for a stage, or chose to read
+ * those of others without one. For columns with the application and the stage. */
+export const hasReviewed = (
+  viewer: Viewer,
+  applicationId: Column,
+  stageId: Column,
+) => {
+  const own = alias(review, 'own_review')
+  return or(
+    exists(
+      getDb()
+        .select({ id: own.id })
+        .from(own)
+        .where(
+          and(
+            eq(own.applicationId, applicationId),
+            eq(own.stageId, stageId),
+            eq(own.authorId, viewer.userId),
+            eq(own.status, 'submitted'),
+          ),
+        ),
+    ),
+    exists(
+      getDb()
+        .select({ id: reviewSkip.id })
+        .from(reviewSkip)
+        .where(
+          and(
+            eq(reviewSkip.applicationId, applicationId),
+            eq(reviewSkip.stageId, stageId),
+            eq(reviewSkip.userId, viewer.userId),
+          ),
+        ),
+    ),
+  )!
+}
+
+/** For queries with `review`: whether someone who can see its application may
+ * read it already. Never null, also when the author is gone. */
+export const seesReview = (viewer: Viewer) =>
+  sql<boolean>`coalesce(${or(
+    eq(review.authorId, viewer.userId),
+    // Nobody can review a deleted stage any more, so everyone reads those.
+    isNull(review.stageId),
+    hasReviewed(viewer, review.applicationId, review.stageId),
+  )}, false)`
 
 /** Whether they have a right on at least one job that a candidate applied for,
  * for a column with the candidate's id. */

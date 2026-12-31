@@ -458,18 +458,109 @@ export const MAX_RECEIVED = 50
 /** How many emails of an application a page loads at a time. */
 export const EMAILS_AT_ONCE = 20
 
+/** In place of the id of a source, for applications without one. */
+export const NO_SOURCE = 'team'
+
+export const reviewFilters = {
+  waiting: 'Waiting for your review',
+  1: 'Verdict: Strong no',
+  2: 'Verdict: No',
+  3: 'Verdict: Yes',
+  4: 'Verdict: Strong yes',
+}
+export const interviewFilters = {
+  upcoming: 'Upcoming',
+  past: 'Had one',
+  none: 'None',
+}
+
+/** A day in years that every computer can count with. */
+export const daySchema = z.iso
+  .date()
+  .refine((day) => day >= '1900' && day < '2200')
+
+/** Several values in an address. Leaves out those that mean nothing, or refuses
+ * them. */
+const listOf = <T extends z.ZodType>(item: T, refuses = false) =>
+  z
+    .unknown()
+    .transform((given, context) => {
+      const values = [given].flat()
+      const valid = values.flatMap((value) => item.safeParse(value).data ?? [])
+      if (refuses && valid.length < values.length)
+        context.addIssue('This is not a choice.')
+      return [...new Set(valid)]
+    })
+    .default([])
+
+/** Any of the values of one filter may match, and all filters must. */
+function filterShape(refuses: boolean) {
+  const ids = listOf(z.uuid(), refuses)
+  const day = listOf(z.union([z.literal(''), daySchema]), refuses).transform(
+    ([first = '']) => first,
+  )
+  return {
+    job: ids,
+    /** By name, because each job has its own stages. */
+    stage: listOf(z.string().min(1).max(60), refuses),
+    status: listOf(z.enum(keysOf(applicationStatuses)), refuses),
+    tag: ids,
+    source: listOf(z.union([z.literal(NO_SOURCE), z.uuid()]), refuses),
+    origin: listOf(z.enum(keysOf(applicationOrigins)), refuses),
+    /** The first and the last day someone applied on, for who looks at it. */
+    from: day,
+    to: day,
+    reason: ids,
+    review: listOf(z.enum(['waiting', '1', '2', '3', '4']), refuses),
+    interview: listOf(z.enum(keysOf(interviewFilters)), refuses),
+  }
+}
+
 /** How the list of applications can be narrowed down. Empty means all. */
 export const applicationFilterSchema = z.object({
   // A search such as "42" arrives as a number.
   q: z.coerce.string().max(200).default('').catch(''),
-  stage: z.coerce.string().max(60).default('').catch(''),
-  status: z
-    .enum(['', ...keysOf(applicationStatuses)])
-    .default('')
-    .catch(''),
-  page: z.int().min(1).max(1_000_000).default(1).catch(1),
+  ...filterShape(false),
 })
 export type ApplicationFilter = z.output<typeof applicationFilterSchema>
+export const noFilter = applicationFilterSchema.parse({})
+
+/** For a download: ignoring a wrong filter would give more people than asked
+ * for. */
+export const exportFilterSchema = z.object({
+  q: z.coerce.string().max(200).default(''),
+  ...filterShape(true),
+})
+
+export const pageNumberSchema = z
+  .int()
+  .min(1)
+  .max(1_000_000)
+  .default(1)
+  .catch(1)
+
+/** The same for a job's table, whose tabs are the stages and the statuses. With
+ * its page and its ticked rows. */
+export const tableFilterSchema = applicationFilterSchema
+  .omit({ job: true, stage: true, status: true })
+  .extend({ page: pageNumberSchema, rows: listOf(z.uuid()) })
+
+/** Which applications to get. */
+export type ApplicationConditions = Partial<ApplicationFilter> & {
+  /** Of a job's table. */
+  jobId?: string
+  /** A tab of that table, see `applicationTabSchema`. */
+  tab?: string
+  /** Whose days `from` and `to` are. */
+  timeZone?: string
+}
+
+/** Whether something narrows the list down. */
+export const isFiltered = ({
+  timeZone: _,
+  ...conditions
+}: ApplicationConditions) =>
+  Object.values(conditions).some((value) => value.length > 0)
 
 /** Whom a tab of a job's table shows: active people, those in the stage with
  * this id, or those who left the pipeline. */

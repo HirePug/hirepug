@@ -11,7 +11,11 @@ import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { record } from '#/server/db/feedback.ts'
 import { holdApplication } from '#/server/db/inbound.ts'
-import { checkApplication, seesApplication } from '#/server/db/job-access.ts'
+import {
+  checkApplication,
+  seesApplication,
+  seesReview,
+} from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import {
   application,
@@ -51,19 +55,11 @@ export async function findReviews(
       submittedAt: review.submittedAt,
       isEdited: review.isEdited,
       updatedAt: review.updatedAt,
-      skipId: reviewSkip.id,
+      isHidden: sql<boolean>`not ${seesReview(viewer)}`,
     })
     .from(review)
     .leftJoin(stage, eq(stage.id, review.stageId))
     .leftJoin(user, eq(user.id, review.authorId))
-    .leftJoin(
-      reviewSkip,
-      and(
-        eq(reviewSkip.applicationId, review.applicationId),
-        eq(reviewSkip.stageId, review.stageId),
-        eq(reviewSkip.userId, viewer.userId),
-      ),
-    )
     .where(
       and(
         eq(review.organizationId, viewer.orgId),
@@ -73,21 +69,10 @@ export async function findReviews(
       ),
     )
     .orderBy(asc(review.submittedAt), asc(review.id))
-  const isOwn = ({ authorId }: { authorId: string | null }) =>
-    authorId === viewer.userId
-  const submittedFor = rows
-    .filter((row) => isOwn(row) && row.status === 'submitted')
-    .map((row) => row.stageId)
-  return rows.map(({ currentName, skipId, ...row }) => ({
+  return rows.map(({ currentName, ...row }) => ({
     ...row,
     stageName: currentName ?? row.stageName,
-    isOwn: isOwn(row),
-    isHidden:
-      !isOwn(row) &&
-      // Nobody can review a deleted stage any more, so everyone reads those.
-      row.stageId !== null &&
-      skipId === null &&
-      !submittedFor.includes(row.stageId),
+    isOwn: row.authorId === viewer.userId,
   }))
 }
 

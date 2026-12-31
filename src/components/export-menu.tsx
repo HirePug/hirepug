@@ -1,4 +1,5 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
+import { defaultStringifySearch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { ExportLink } from '#/components/export-link.tsx'
 import { DownloadIcon } from '#/components/icons.tsx'
@@ -9,24 +10,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import type { ApplicationFilter } from '#/lib/application.ts'
+import type { ApplicationConditions } from '#/lib/application.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 
 /** Downloads what the filters show, on all pages. For owners and admins. */
 export function ExportMenu({
-  filter: { q, stage, status },
-  jobId,
-  tab,
-  tag,
+  filter: { jobId, ...filter },
   label = 'Export CSV',
   loading = false,
 }: {
-  filter: ApplicationFilter
-  jobId?: string
-  /** Of the job's table. */
-  tab?: string
-  /** Of the candidates page. */
-  tag?: string
+  filter: ApplicationConditions
   label?: string
   /** The filter and the label are still those of the list before. */
   loading?: boolean
@@ -38,10 +31,9 @@ export function ExportMenu({
   if (loading && open) setOpen(false)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   if (!viewer?.organization?.canManage) return null
-  const filters = new URLSearchParams({ q, stage, status })
-  if (jobId) filters.set('job', jobId)
-  if (tab) filters.set('tab', tab)
-  if (tag) filters.set('tag', tag)
+  const filters = new URLSearchParams(
+    defaultStringifySearch(jobId ? { ...filter, job: [jobId] } : filter),
+  )
   /** The button is at the left or at the right of the page. */
   const place = () => {
     const box = button.current?.getBoundingClientRect()
