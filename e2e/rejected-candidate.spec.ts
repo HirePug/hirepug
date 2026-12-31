@@ -258,6 +258,42 @@ test('someone hired is hired again, and withdrawing has no banner', async ({
   await expect(requalify(page)).toHaveCount(0)
 })
 
+test('the focus stays in the header after withdrawing, and after undoing it', async ({
+  page,
+}) => {
+  await openPerson(page, 'Withdrawn Focus')
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  const undo = page.getByRole('button', { name: 'Undo withdrawal' })
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 600 })
+    await page.reload({ waitUntil: 'networkidle' })
+    const withdraw = page.getByRole('button', { name: 'Mark withdrawn' })
+    await withdraw.focus()
+    const scrolled = await page.evaluate(() => window.scrollY)
+    const expectNotScrolled = async () =>
+      expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+    await page.keyboard.press('Enter')
+    await expect(undo).toBeVisible()
+    await expect(heading(page)).toBeFocused()
+    await expectNotScrolled()
+
+    await undo.press('Enter')
+    await expect(stage).toBeFocused()
+    await expect(stage).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('option')).toHaveCount(0)
+    await expectNotScrolled()
+  }
+
+  // Someone who is somewhere else by then stays there.
+  const release = await holdReload(page)
+  await page.getByRole('button', { name: 'Mark withdrawn' }).click()
+  const details = page.getByRole('link', { name: /^Edit details/ })
+  await details.focus()
+  release()
+  await expect(undo).toBeVisible()
+  await expect(details).toBeFocused()
+})
+
 test('says what went wrong, and shows what is saved', async ({
   page,
   context,
