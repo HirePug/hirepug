@@ -99,6 +99,10 @@ export const organization = pgTable('organization', {
   careersIntro: text().notNull().default(''),
   brandColor: text(),
   privacyPolicyUrl: text(),
+  linkedinUrl: text(),
+  xUrl: text(),
+  instagramUrl: text(),
+  facebookUrl: text(),
   // Where the widget opens a job: inside itself, or on the careers page.
   embedOpen: text({ enum: ['widget', 'page'] })
     .notNull()

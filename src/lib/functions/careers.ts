@@ -15,7 +15,7 @@ import {
   applicationSchema,
   jobLinkSchema,
 } from '#/lib/application.ts'
-import { linkNotSent } from '#/lib/careers.ts'
+import { linkNotSent, socialNetworks } from '#/lib/careers.ts'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { isShown } from '#/lib/page-sections.ts'
 import { isUuid } from '#/lib/schemas.ts'
@@ -63,6 +63,10 @@ async function publicOrganization(row: typeof organizationTable.$inferSelect) {
     logoUrl: logo && APP_URL + logo,
     brandColor: row.brandColor,
     privacyPolicyUrl: row.privacyPolicyUrl,
+    socialLinks: socialNetworks.flatMap(({ key, name }) => {
+      const url = row[key]
+      return url ? [{ name, url }] : []
+    }),
     // The widget opens jobs on the careers page when this is 'page'.
     embedOpen: row.embedOpen,
     // With billing off, the setting alone decides. With HirePug Cloud, some

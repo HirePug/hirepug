@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Address } from '#/lib/address.ts'
 import { countries } from '#/lib/countries.ts'
 import type { JobInput } from '#/lib/jobs.ts'
+import { hexOf } from '#/lib/settings.ts'
 
 // What visitors and search engines see of a company and its jobs.
 
@@ -17,11 +18,54 @@ export const appliedSearch = z.object({
   applied: z.literal(true).optional().catch(undefined),
 })
 
+/** As the company wrote it: `hexOf` reads it. */
+const colour = z
+  .string()
+  .refine((value) => value.startsWith('#') && hexOf(value) !== null)
+  .optional()
+  .catch(undefined)
+
 /** The options of the widget. public/embed.js passes them on. */
 export const embedSearch = filterSearch.extend({
   open: z.literal('new-tab').optional().catch(undefined),
   theme: z.literal('dark').optional().catch(undefined),
+  accent: colour,
+  'link-color': colour,
+  'group-by': z.enum(['department', 'location']).optional().catch(undefined),
+  layout: z.literal('compact').optional().catch(undefined),
 })
+export type EmbedOptions = z.output<typeof embedSearch>
+
+/** The jobs per department or location, in the order of `names`. Those without
+ * one come last. All in one group without a name when no job has one. */
+export function groupJobs<T extends { department: string; location: string }>(
+  jobs: T[],
+  names: string[],
+  by: EmbedOptions['group-by'],
+): { name: string; jobs: T[] }[] {
+  if (!by || names.length === 0) return [{ name: '', jobs }]
+  const other = 'Other'
+  // One that has this name itself is not shown twice.
+  const ordered = [...new Set(names)].filter((name) => name !== other)
+  return [...ordered, other]
+    .map((name) => ({
+      name,
+      jobs: jobs.filter((job) => (job[by] || other) === name),
+    }))
+    .filter((group) => group.jobs.length > 0)
+}
+
+/** Where a company can link to, in the order of the footer. */
+export const socialNetworks = [
+  {
+    key: 'linkedinUrl',
+    name: 'LinkedIn',
+    example: 'linkedin.com/company/acme',
+  },
+  { key: 'xUrl', name: 'X', example: 'x.com/acme' },
+  { key: 'instagramUrl', name: 'Instagram', example: 'instagram.com/acme' },
+  { key: 'facebookUrl', name: 'Facebook', example: 'facebook.com/acme' },
+] as const
 
 /** In the widget: tells embed.js how tall the page is, or which part must be
  * visible. */
@@ -35,7 +79,7 @@ export const onlyOnEnter = ({ cause }: { cause: string }) => cause !== 'stay'
 /** The HTML that a company pastes into its website. */
 export function embedSnippet(
   scriptUrl: string,
-  options: { org: string } & z.output<typeof embedSearch>,
+  options: { org: string } & EmbedOptions,
 ): string {
   const escape = (value: string) =>
     value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')

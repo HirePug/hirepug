@@ -1,6 +1,7 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import type { ComponentProps, Ref } from 'react'
 import { toast } from 'sonner'
 import { errorMessage, nativeSelectClass } from '#/components/form.tsx'
 import { CopyIcon } from '#/components/icons.tsx'
@@ -13,7 +14,13 @@ import type { FieldNote } from '#/components/slug-field.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Textarea } from '#/components/ui/textarea.tsx'
-import { embedSnippet } from '#/lib/careers.ts'
+import {
+  embedSnippet,
+  groupJobs,
+  ringOn,
+  socialNetworks,
+  textOn,
+} from '#/lib/careers.ts'
 import { saveBranding } from '#/lib/functions/billing.ts'
 import {
   careersSettingsQuery,
@@ -21,7 +28,8 @@ import {
   saveEmbedOpen,
 } from '#/lib/functions/organization.ts'
 import { careersSectionsQuery } from '#/lib/functions/page-sections.ts'
-import { employmentTypes, workplaceTypes } from '#/lib/jobs.ts'
+import { jobFacts } from '#/lib/job-facts.ts'
+import { careersSettingsSchema } from '#/lib/schemas.ts'
 import {
   hexOf,
   isWebAddress,
@@ -135,15 +143,116 @@ function PageSectionsPart() {
   )
 }
 
+/** A colour picker beside a field with the colour's code. */
+function ColourField({
+  id,
+  label,
+  pickLabel,
+  value,
+  picked,
+  note,
+  pickerRef,
+  codeRef,
+  onChange,
+  onBlur,
+}: {
+  id: string
+  label: string
+  pickLabel: string
+  value: string
+  /** What the picker shows, which cannot be empty. */
+  picked: string
+  note: FieldNote
+  pickerRef: Ref<HTMLInputElement>
+  codeRef: Ref<HTMLInputElement>
+  onChange: (value: string) => void
+  onBlur: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-[15px] font-semibold">
+        {label}
+      </label>
+      <div className="flex items-center gap-2.5">
+        <input
+          ref={pickerRef}
+          type="color"
+          aria-label={pickLabel}
+          value={picked.toLowerCase()}
+          onChange={(event) => onChange(event.target.value)}
+          className="h-12 w-16 flex-none cursor-pointer rounded-[14px] border border-input bg-background p-1"
+        />
+        <Input
+          ref={codeRef}
+          id={id}
+          autoCapitalize="none"
+          spellCheck={false}
+          className="w-[130px]"
+          value={value}
+          aria-invalid={note.loud}
+          aria-describedby={`${id}-note`}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={onBlur}
+        />
+      </div>
+      <span id={`${id}-note`} role="status" className={noteClass(note.loud)}>
+        {note.text}
+      </span>
+    </div>
+  )
+}
+
+const wrongColour = {
+  text: 'Enter a colour code, such as #2C715F.',
+  loud: true,
+}
+
+/** What a picker or its field had before the page was ready. */
+function earlyColour(
+  picker: HTMLInputElement,
+  { value: code }: HTMLInputElement,
+  saved: string,
+) {
+  const picked = code === saved && picker.value !== picker.defaultValue
+  return picked ? picker.value : code
+}
+
+/** What is wrong with a web address that someone typed. */
+const urlProblem = (text: string, example: string) =>
+  !isWebAddress(text)
+    ? `Enter a web address, such as ${example}.`
+    : withProtocol(text).length > 200
+      ? 'Use at most 200 characters.'
+      : undefined
+
+const urlFields = [
+  { key: 'privacyPolicyUrl', example: 'example.com/privacy' },
+  ...socialNetworks,
+] as const
+type UrlKey = (typeof urlFields)[number]['key']
+
+const lookKeys = careersSettingsSchema.keyof().options
+type Look = Record<(typeof lookKeys)[number], string>
+
+/** The fields of `now` that are not as in `before`. */
+function differences(now: Partial<Look>, before: Look) {
+  const found: Partial<Look> = {}
+  for (const key of lookKeys)
+    if (now[key] !== undefined && now[key] !== before[key])
+      found[key] = now[key]
+  return found
+}
+
 function LookSection() {
   const { data } = useSuspenseQuery(careersSettingsQuery)
   const queryClient = useQueryClient()
-  const saved = {
-    intro: data.careersIntro,
-    colour: hexOf(data.brandColor ?? '') ?? DEFAULT_BRAND_COLOR,
-    policy: data.privacyPolicyUrl,
+  const saved: Look = {
+    ...data,
+    brandColor: hexOf(data.brandColor ?? '') ?? DEFAULT_BRAND_COLOR,
   }
-  const [form, setForm] = useState(saved)
+  // Only what someone changed, so that the other fields follow newer data.
+  const [changes, setChanges] = useState<Partial<Look>>({})
+  const form: Look = { ...saved, ...changes }
   const [done, setDone] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
@@ -151,42 +260,52 @@ function LookSection() {
   const introRef = useRef<HTMLTextAreaElement>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
-  const policyRef = useRef<HTMLInputElement>(null)
+  const urlRefs = useRef<Partial<Record<UrlKey, HTMLInputElement | null>>>({})
   // What someone changed before the page was ready, which is still in the fields.
   useLayoutEffect(() => {
-    const picker = pickerRef.current!
-    const code = codeRef.current!.value
-    const picked = code === saved.colour && picker.value !== picker.defaultValue
-    setForm({
-      intro: introRef.current!.value,
-      colour: picked ? picker.value : code,
-      policy: policyRef.current!.value,
-    })
+    const now: Partial<Look> = {
+      careersIntro: introRef.current!.value,
+      brandColor: earlyColour(
+        pickerRef.current!,
+        codeRef.current!,
+        saved.brandColor,
+      ),
+    }
+    for (const { key } of urlFields) now[key] = urlRefs.current[key]!.value
+    setChanges(differences(now, saved))
   }, [])
 
-  const hex = hexOf(form.colour)
-  const brand = hex ?? saved.colour
+  const hex = hexOf(form.brandColor)
+  const brand = hex ?? saved.brandColor
   const white = takesWhiteText(brand)
   const onBrand = white ? '#FFFFFF' : '#1A1A1A'
-  const policyOk = isWebAddress(form.policy)
-  const tidied = {
-    intro: form.intro.trim(),
-    colour: hex ?? form.colour,
-    policy: policyOk ? withProtocol(form.policy) : form.policy,
+  const tidied: Look = {
+    ...form,
+    careersIntro: form.careersIntro.trim(),
+    brandColor: hex ?? form.brandColor,
   }
-  const dirty =
-    tidied.intro !== saved.intro ||
-    tidied.colour !== saved.colour ||
-    tidied.policy !== saved.policy
-  const ready = dirty && Boolean(hex) && policyOk
+  for (const { key } of urlFields)
+    if (isWebAddress(form[key])) tidied[key] = withProtocol(form[key])
+  const unsaved = differences(tidied, saved)
+  const dirty = Object.keys(unsaved).length > 0
+  const ready =
+    dirty &&
+    Boolean(hex) &&
+    urlFields.every(({ key, example }) => !urlProblem(form[key], example))
 
-  const set = (changes: Partial<typeof form>) => {
-    setForm({ ...form, ...changes })
+  const set = (change: Partial<Look>) => {
+    setChanges({ ...changes, ...change })
     setDone(false)
     setFailure(undefined)
   }
   const tidy = () =>
-    setForm({ ...form, colour: tidied.colour, policy: tidied.policy })
+    setChanges({
+      ...differences(tidied, saved),
+      // Its spaces stay until it is saved.
+      ...(changes.careersIntro !== undefined && {
+        careersIntro: changes.careersIntro,
+      }),
+    })
 
   async function save() {
     setPending(true)
@@ -194,13 +313,18 @@ function LookSection() {
     try {
       await saveCareersSettings({
         data: {
-          careersIntro: tidied.intro,
-          brandColor: tidied.colour,
-          privacyPolicyUrl: tidied.policy,
+          ...unsaved,
+          // The page only has the colour shown here once it is saved.
+          ...(!data.brandColor && { brandColor: tidied.brandColor }),
         },
       })
+      queryClient.setQueryData(
+        careersSettingsQuery.queryKey,
+        (before) => before && { ...before, ...unsaved },
+      )
+      // What was typed in the meantime stays.
+      setChanges((now) => differences(now, form))
       await queryClient.invalidateQueries(careersSettingsQuery)
-      setForm(tidied)
       setDone(true)
     } catch (error) {
       setFailure(errorMessage(error))
@@ -208,8 +332,39 @@ function LookSection() {
     setPending(false)
   }
 
+  const urlField = (key: UrlKey, label: string, hint?: string) => {
+    const { example } = urlFields.find((field) => field.key === key)!
+    const problem = urlProblem(form[key], example)
+    const note = problem ?? hint
+    return (
+      <div key={key} className="flex flex-col gap-1.5">
+        <label htmlFor={key} className="text-[15px] font-semibold">
+          {label}
+        </label>
+        <Input
+          ref={(field) => {
+            urlRefs.current[key] = field
+          }}
+          id={key}
+          inputMode="url"
+          autoCapitalize="none"
+          value={form[key]}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={note && `${key}-note`}
+          onChange={(event) => set({ [key]: event.target.value })}
+          onBlur={tidy}
+        />
+        {note && (
+          <span id={`${key}-note`} className={noteClass(Boolean(problem))}>
+            {note}
+          </span>
+        )}
+      </div>
+    )
+  }
+
   const tone: FieldNote = !hex
-    ? { text: 'Enter a colour code, such as #2C715F.', loud: true }
+    ? wrongColour
     : {
         text: white
           ? 'Used for buttons and accents.'
@@ -234,57 +389,43 @@ function LookSection() {
                 id="intro"
                 rows={5}
                 className="field-sizing-fixed leading-normal"
-                value={form.intro}
-                onChange={(event) => set({ intro: event.target.value })}
+                value={form.careersIntro}
+                onChange={(event) => set({ careersIntro: event.target.value })}
               />
             </label>
           </form>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="hex" className="text-[15px] font-semibold">
-              Brand colour
-            </label>
-            <div className="flex items-center gap-2.5">
-              <input
-                ref={pickerRef}
-                type="color"
-                aria-label="Pick a brand colour"
-                value={brand.toLowerCase()}
-                onChange={(event) => set({ colour: event.target.value })}
-                className="h-12 w-16 flex-none cursor-pointer rounded-[14px] border border-input bg-background p-1"
-              />
-              <Input
-                ref={codeRef}
-                id="hex"
-                autoCapitalize="none"
-                spellCheck={false}
-                className="w-[130px]"
-                value={form.colour}
-                aria-invalid={hex ? undefined : true}
-                onChange={(event) => set({ colour: event.target.value })}
-                onBlur={tidy}
-              />
+          <ColourField
+            id="hex"
+            label="Brand colour"
+            pickLabel="Pick a brand colour"
+            value={form.brandColor}
+            picked={brand}
+            note={tone}
+            pickerRef={pickerRef}
+            codeRef={codeRef}
+            onChange={(brandColor) => set({ brandColor })}
+            onBlur={tidy}
+          />
+          {urlField(
+            'privacyPolicyUrl',
+            'Privacy policy',
+            'Linked where candidates agree to the use of their details.',
+          )}
+          <div
+            role="group"
+            aria-labelledby="social-links"
+            className="flex flex-col gap-4"
+          >
+            <div>
+              <h3 id="social-links" className="text-[17px] font-bold">
+                Social links
+              </h3>
+              <p className="text-[15px] leading-[1.45] text-muted-foreground">
+                Shown at the bottom of your careers page and job pages.
+              </p>
             </div>
-            <span role="status" className={noteClass(tone.loud)}>
-              {tone.text}
-            </span>
+            {socialNetworks.map(({ key, name }) => urlField(key, name))}
           </div>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[15px] font-semibold">Privacy policy</span>
-            <Input
-              ref={policyRef}
-              inputMode="url"
-              autoCapitalize="none"
-              value={form.policy}
-              aria-invalid={policyOk ? undefined : true}
-              onChange={(event) => set({ policy: event.target.value })}
-              onBlur={tidy}
-            />
-            <span className={noteClass(!policyOk)}>
-              {policyOk
-                ? 'Linked where candidates agree to the use of their details.'
-                : 'Enter a web address, such as example.com/privacy.'}
-            </span>
-          </label>
         </div>
         <div
           role="img"
@@ -317,7 +458,7 @@ function LookSection() {
                 </span>
               </div>
               <p className="leading-normal [overflow-wrap:anywhere] whitespace-pre-line text-[#333333]">
-                {form.intro}
+                {form.careersIntro}
               </p>
               <div className="flex items-center justify-between gap-3 border-t border-[#dddddd] pt-3.5 text-[#222222]">
                 <span className="flex flex-col gap-px">
@@ -325,7 +466,7 @@ function LookSection() {
                     {first?.title ?? 'Your first job'}
                   </span>
                   <span className="text-sm text-[#5a5a5a]">
-                    {first ? jobMeta(first) : 'Where and how people work'}
+                    {first ? jobFacts(first) : 'Where and how people work'}
                   </span>
                 </span>
                 <span
@@ -345,14 +486,14 @@ function LookSection() {
         pending={pending}
         onSave={save}
         onDiscard={() => {
-          setForm(saved)
+          setChanges({})
           setDone(false)
           setFailure(undefined)
         }}
         note={
           failure
             ? { text: failure, loud: true }
-            : done
+            : done && !dirty
               ? { text: 'Saved. Your careers page is up to date.' }
               : dirty
                 ? { text: 'You have unsaved changes.' }
@@ -363,30 +504,21 @@ function LookSection() {
   )
 }
 
-type PreviewJob = {
-  title: string
-  department: string
-  location: string | null
-  workplaceType: keyof typeof workplaceTypes
-  employmentType: keyof typeof employmentTypes
-}
-
-/** "Design, Lisbon, on-site, internship". Remote places say so already. */
-function jobMeta(job: PreviewJob) {
-  const remote = job.location?.startsWith('Remote')
-  return [
-    job.department,
-    job.location,
-    !remote && workplaceTypes[job.workplaceType].toLowerCase(),
-    employmentTypes[job.employmentType].toLowerCase(),
-  ]
-    .filter(Boolean)
-    .join(', ')
-}
-
 const THEMES = {
-  light: { bg: '#FFFFFF', fg: '#222222', dim: '#5A5A5A', line: '#D5D9DE' },
-  dark: { bg: '#1E2329', fg: '#F2F4F6', dim: '#B4BDC7', line: '#46505B' },
+  light: {
+    bg: '#FFFFFF',
+    fg: '#222222',
+    dim: '#5A5A5A',
+    line: '#D5D9DE',
+    band: '#F3F5F7',
+  },
+  dark: {
+    bg: '#1E2329',
+    fg: '#F2F4F6',
+    dim: '#B4BDC7',
+    line: '#46505B',
+    band: '#2A3038',
+  },
 }
 
 /** HirePug Cloud only. Self-hosters decide with SHOW_POWERED_BY. */
@@ -448,6 +580,9 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
   const { data } = useSuspenseQuery(careersSettingsQuery)
   const queryClient = useQueryClient()
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
+  const [group, setGroup] = useState<'none' | 'department' | 'location'>('none')
+  const [layout, setLayout] = useState<'standard' | 'compact'>('standard')
+  const [colours, setColours] = useState({ accent: '', link: '' })
   const [open, setOpen] = useState(data.embedOpen)
   const [first, setFirst] = useState({ department: '', location: '' })
   const [shown, setShown] = useState(first)
@@ -455,6 +590,10 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
   const hydrated = useHydrated()
   /** The menus by their label. */
   const menus = useRef<Record<string, HTMLSelectElement | null>>({})
+  const accentPicker = useRef<HTMLInputElement>(null)
+  const accentCode = useRef<HTMLInputElement>(null)
+  const linkPicker = useRef<HTMLInputElement>(null)
+  const linkCode = useRef<HTMLInputElement>(null)
   // What someone chose before the page was ready, which is still in the menus.
   useLayoutEffect(() => {
     const early = (label: string) => menus.current[label]?.value ?? ''
@@ -465,18 +604,35 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
       department: early('Preview department') || department,
       location: early('Preview location') || location,
     })
+    setColours({
+      accent: earlyColour(accentPicker.current!, accentCode.current!, ''),
+      link: earlyColour(linkPicker.current!, linkCode.current!, ''),
+    })
   }, [])
 
+  const accent = hexOf(colours.accent)
+  const link = hexOf(colours.link)
+  const groupBy = group === 'none' ? undefined : group
+  const compact = layout === 'compact'
   const code = embedSnippet(data.embedScript, {
     org: data.slug,
     theme: theme === 'dark' ? theme : undefined,
     department: first.department,
     location: first.location,
+    accent: accent ?? undefined,
+    'link-color': link ?? undefined,
+    'group-by': groupBy,
+    layout: compact ? layout : undefined,
   })
   const jobs = data.jobs.filter(
     (job) =>
       (!shown.department || job.department === shown.department) &&
       (!shown.location || job.location === shown.location),
+  )
+  const groups = groupJobs(
+    jobs,
+    groupBy === 'location' ? locations : departments,
+    groupBy,
   )
   const t = THEMES[theme]
 
@@ -501,6 +657,33 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
     setFirst({ ...first, ...changes })
     setShown({ ...shown, ...changes })
     copies.reset()
+  }
+
+  const colourField = (
+    key: keyof typeof colours,
+    props: Pick<
+      ComponentProps<typeof ColourField>,
+      'id' | 'label' | 'pickLabel' | 'picked' | 'pickerRef' | 'codeRef'
+    >,
+    hint: string,
+  ) => {
+    const value = colours[key]
+    const hex = hexOf(value)
+    return (
+      <div className="min-w-0 flex-[1_1_240px]">
+        <ColourField
+          {...props}
+          value={value}
+          picked={hex ?? props.picked}
+          note={value.trim() && !hex ? wrongColour : { text: hint }}
+          onChange={(colour) => {
+            setColours({ ...colours, [key]: colour })
+            copies.reset()
+          }}
+          onBlur={() => setColours({ ...colours, [key]: hex ?? value.trim() })}
+        />
+      </div>
+    )
   }
 
   const select = (
@@ -597,6 +780,72 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
         </div>
       </div>
       <div className="flex flex-wrap gap-5">
+        <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
+          <span className="text-[15px] font-semibold">Group jobs</span>
+          <Segmented
+            label="Group jobs"
+            size="sm"
+            // Three of the usual width do not fit on a phone.
+            className="h-12 *:min-w-fit"
+            disabled={!hydrated}
+            value={group}
+            onChange={(value) => {
+              setGroup(value)
+              copies.reset()
+            }}
+            options={[
+              { value: 'none', label: 'None' },
+              { value: 'department', label: 'Department' },
+              { value: 'location', label: 'Location' },
+            ]}
+          />
+        </div>
+        <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
+          <span className="text-[15px] font-semibold">Layout</span>
+          <Segmented
+            label="Layout"
+            size="sm"
+            className="h-12"
+            disabled={!hydrated}
+            value={layout}
+            onChange={(value) => {
+              setLayout(value)
+              copies.reset()
+            }}
+            options={[
+              { value: 'standard', label: 'Standard' },
+              { value: 'compact', label: 'Compact' },
+            ]}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-5">
+        {colourField(
+          'accent',
+          {
+            id: 'embed-accent',
+            label: 'Accent colour',
+            pickLabel: 'Pick an accent colour',
+            picked: hexOf(data.brandColor ?? '') ?? DEFAULT_BRAND_COLOR,
+            pickerRef: accentPicker,
+            codeRef: accentCode,
+          },
+          'For buttons. Leave it empty to use your brand colour.',
+        )}
+        {colourField(
+          'link',
+          {
+            id: 'embed-link',
+            label: 'Link colour',
+            pickLabel: 'Pick a link colour',
+            picked: t.fg,
+            pickerRef: linkPicker,
+            codeRef: linkCode,
+          },
+          'For job titles and links. Leave it empty to use the text colour.',
+        )}
+      </div>
+      <div className="flex flex-wrap gap-5">
         {select(
           'Show this department first',
           first.department,
@@ -661,20 +910,37 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
             aria-label="Jobs in the preview"
             className="h-[330px] overflow-y-auto"
           >
-            {jobs.map((job, index) => (
-              <div
-                key={index}
-                className="flex flex-col gap-0.5 border-b px-5 py-[13px]"
-                style={{ borderColor: t.line }}
-              >
-                <span className="text-[17px] font-semibold">{job.title}</span>
-                <span
-                  className="text-sm wrap-anywhere"
-                  style={{ color: t.dim }}
-                >
-                  {jobMeta(job)}
-                </span>
-              </div>
+            {groups.map(({ name, jobs: rows }) => (
+              <Fragment key={name}>
+                {name && (
+                  <h4
+                    className="border-b px-5 py-2 font-heading font-semibold wrap-anywhere"
+                    style={{ borderColor: t.line, background: t.band }}
+                  >
+                    {name}
+                  </h4>
+                )}
+                {rows.map((job, index) => (
+                  <div
+                    key={index}
+                    className={`flex border-b px-5 ${compact ? 'min-h-11 flex-wrap content-center items-baseline gap-x-3 py-1.5' : 'flex-col gap-0.5 py-[13px]'}`}
+                    style={{ borderColor: t.line }}
+                  >
+                    <span
+                      className="text-[17px] font-semibold wrap-anywhere"
+                      style={{ color: link ?? undefined }}
+                    >
+                      {job.title}
+                    </span>
+                    <span
+                      className="text-sm wrap-anywhere"
+                      style={{ color: t.dim }}
+                    >
+                      {jobFacts(job, groupBy)}
+                    </span>
+                  </div>
+                ))}
+              </Fragment>
             ))}
             {jobs.length === 0 && (
               <p className="p-5">No open jobs here right now.</p>
@@ -689,6 +955,30 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
             </span>
             <span>Powered by HirePug</span>
           </div>
+          {accent && (
+            <div
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-5 py-4"
+              style={{ borderColor: t.line }}
+            >
+              <span
+                className="inline-flex h-12 items-center rounded-full px-5 font-semibold"
+                style={{
+                  background: accent,
+                  color: textOn(accent),
+                  // As in the widget, see brandStyle.
+                  boxShadow:
+                    theme === 'dark' && ringOn(t.bg, accent) !== accent
+                      ? `inset 0 0 0 1px ${t.fg}`
+                      : undefined,
+                }}
+              >
+                Send application
+              </span>
+              <span className="text-sm" style={{ color: t.dim }}>
+                Buttons in the application form
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </Section>

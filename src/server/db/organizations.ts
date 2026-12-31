@@ -151,7 +151,7 @@ export async function setLogoKey(orgId: string, logoKey: string | null) {
 
 export async function updateCareersSettings(
   orgId: string,
-  settings: z.output<typeof careersSettingsSchema>,
+  settings: Partial<z.output<typeof careersSettingsSchema>>,
 ) {
   await getDb()
     .update(organization)

@@ -23,6 +23,17 @@ test('does not say remote twice', () => {
   ).toBe('Support, Remote, Europe, part-time')
 })
 
+test('leaves out what the heading above says', () => {
+  const job = {
+    department: 'Support',
+    location: 'Remote, Europe',
+    workplaceType: 'remote',
+    employmentType: 'part_time',
+  } as const
+  expect(jobFacts(job, 'department')).toBe('Remote, Europe, part-time')
+  expect(jobFacts(job, 'location')).toBe('Support, part-time')
+})
+
 test('starts with a capital when only the type is known', () => {
   expect(
     jobFacts({

@@ -1,12 +1,12 @@
 import { Link, ScriptOnce, useHydrated } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ApplicationForm } from '#/components/application-form.tsx'
 import { ApplyLater } from '#/components/apply-later.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { ringOn, textOn } from '#/lib/careers.ts'
-import type { Filters } from '#/lib/careers.ts'
+import { groupJobs, ringOn, textOn } from '#/lib/careers.ts'
+import type { EmbedOptions, Filters } from '#/lib/careers.ts'
 import type { PublicJob } from '#/lib/functions/careers.ts'
 import { jobFacts } from '#/lib/job-facts.ts'
 import { formatSalary } from '#/lib/jobs.ts'
@@ -25,8 +25,13 @@ const lightTheme = {
   '--input': '#858c95',
 }
 
-/** Applies a company's colour, and the light greys unless the widget is dark. */
-export function brandStyle(color: string | null, dark = false) {
+/** Applies a company's colour, and the light greys unless the widget is dark.
+ * Without a colour of their own, links have that of the text around them. */
+export function brandStyle(
+  color: string | null,
+  dark = false,
+  linkColor: string | null = null,
+) {
   // The widget cannot know the website's own background: see .dark.
   const ring = color && ringOn(dark ? '#1e2329' : '#ffffff', color)
   return {
@@ -40,6 +45,7 @@ export function brandStyle(color: string | null, dark = false) {
     }),
     // Around the filled buttons of the widget that are hard to see there.
     ...(dark && ring !== color && { '--button-line': ring }),
+    ...(linkColor && { '--link-text': linkColor }),
   } as CSSProperties
 }
 
@@ -51,6 +57,7 @@ export function CareersLayout({
   organization: PublicJob['organization']
   children: ReactNode
 }) {
+  const { socialLinks, showPoweredBy } = organization
   return (
     <div
       className="flex min-h-svh flex-col text-foreground"
@@ -83,9 +90,28 @@ export function CareersLayout({
       <main className="mx-auto w-full max-w-3xl flex-1 px-5 pt-8 pb-12">
         {children}
       </main>
-      {organization.showPoweredBy && (
-        <footer className="px-5 pb-8 text-center">
-          <PoweredBy />
+      {(socialLinks.length > 0 || showPoweredBy) && (
+        <footer className="grid justify-items-center gap-2 px-5 pb-8 text-center">
+          {socialLinks.length > 0 && (
+            <ul
+              aria-label="Social links"
+              className="flex flex-wrap justify-center"
+            >
+              {socialLinks.map(({ name, url }) => (
+                <li key={name}>
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener"
+                    className="inline-flex min-h-11 items-center px-3 font-semibold text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    {name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          {showPoweredBy && <PoweredBy />}
         </footer>
       )}
     </div>
@@ -130,6 +156,8 @@ export function JobList({
   onFilter,
   renderLink,
   apply = false,
+  groupBy,
+  compact = false,
   footer,
 }: {
   jobs: ListedJob[]
@@ -145,6 +173,10 @@ export function JobList({
   ) => ReactNode
   /** Shows an "Apply" button on each row. */
   apply?: boolean
+  /** Puts the jobs under headings. */
+  groupBy?: EmbedOptions['group-by']
+  /** Lower rows, with the facts beside the title. */
+  compact?: boolean
   /** Shown at the end of the last line. */
   footer?: ReactNode
 }) {
@@ -163,6 +195,11 @@ export function JobList({
     (job) =>
       (!filters.department || job.department === filters.department) &&
       (!filters.location || job.location === filters.location),
+  )
+  const groups = groupJobs(
+    shown,
+    groupBy === 'location' ? locations : departments,
+    groupBy,
   )
 
   const menu = (
@@ -206,36 +243,52 @@ export function JobList({
         {menu('location', 'Location', 'All locations', locations)}
       </div>
       {shown.length > 0 ? (
-        <ul className="divide-y divide-border">
-          {shown.map((job) => (
-            <li key={job.slug}>
-              {renderLink(job, {
-                className:
-                  'flex items-center justify-between gap-4 px-4 py-3.5 outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset sm:px-5',
-                children: (
-                  <>
-                    <span className="grid min-w-0 gap-0.5">
-                      <span className="text-[17px] font-semibold wrap-anywhere">
-                        {job.title}
-                      </span>
-                      <span className="text-sm wrap-anywhere text-muted-foreground">
-                        {jobFacts(job)}
-                      </span>
-                    </span>
-                    {apply && (
-                      <span
-                        aria-hidden
-                        className="shrink-0 rounded-full bg-primary px-[18px] py-2.5 font-semibold text-primary-foreground"
-                      >
-                        Apply
-                      </span>
-                    )}
-                  </>
-                ),
-              })}
-            </li>
+        <div className="divide-y divide-border">
+          {groups.map(({ name, jobs: group }) => (
+            <Fragment key={name}>
+              {name && (
+                <h2 className="bg-muted px-4 py-2 font-semibold wrap-anywhere sm:px-5">
+                  {name}
+                </h2>
+              )}
+              <ul className="divide-y divide-border">
+                {group.map((job) => (
+                  <li key={job.slug}>
+                    {renderLink(job, {
+                      className: `${compact ? 'min-h-11 py-1.5' : 'py-3.5'} flex items-center justify-between gap-4 px-4 outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset sm:px-5`,
+                      children: (
+                        <>
+                          <span
+                            className={
+                              compact
+                                ? 'flex min-w-0 flex-wrap items-baseline gap-x-3'
+                                : 'grid min-w-0 gap-0.5'
+                            }
+                          >
+                            <span className="text-[17px] font-semibold wrap-anywhere text-(--link-text)">
+                              {job.title}
+                            </span>
+                            <span className="text-sm wrap-anywhere text-muted-foreground">
+                              {jobFacts(job, groupBy)}
+                            </span>
+                          </span>
+                          {apply && (
+                            <span
+                              aria-hidden
+                              className="shrink-0 rounded-full bg-primary px-[18px] py-2.5 font-semibold text-primary-foreground"
+                            >
+                              Apply
+                            </span>
+                          )}
+                        </>
+                      ),
+                    })}
+                  </li>
+                ))}
+              </ul>
+            </Fragment>
           ))}
-        </ul>
+        </div>
       ) : (
         <div className="grid justify-items-start gap-1 px-4 py-5 sm:px-5">
           {jobs.length > 0 ? (
@@ -387,7 +440,7 @@ export function JobPage({
               href={url}
               target="_blank"
               rel="noopener"
-              className="font-semibold underline underline-offset-2"
+              className="font-semibold text-(--link-text) underline underline-offset-2"
             >
               open this job's page
             </a>

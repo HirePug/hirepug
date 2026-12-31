@@ -3,7 +3,9 @@ import { newJob } from '#/components/job-form.tsx'
 import { noAddress } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
 import {
+  embedSearch,
   embedSnippet,
+  groupJobs,
   jobPosting,
   ringOn,
   shareLinks,
@@ -152,6 +154,63 @@ it('embedSnippet lists only the chosen options, escaped', () => {
   ).toBe(
     '<script src="https://x.com/embed.js?v=1" data-org="acme" data-department="R&amp;D &quot;X&quot;" data-theme="dark" async></script>',
   )
+})
+
+it('embedSnippet names the options as the widget reads them', () => {
+  const options = {
+    accent: '#2C715F',
+    'link-color': '#AABBCC',
+    'group-by': 'department',
+    layout: 'compact',
+  } as const
+  expect(
+    embedSnippet('https://x.com/embed.js', { org: 'acme', ...options }),
+  ).toBe(
+    '<script src="https://x.com/embed.js" data-org="acme" data-accent="#2C715F" data-link-color="#AABBCC" data-group-by="department" data-layout="compact" async></script>',
+  )
+  expect(embedSearch.parse(options)).toEqual(options)
+})
+
+it('embedSearch ignores options that it does not know', () => {
+  expect(embedSearch.parse({ accent: '#abc' })).toEqual({ accent: '#abc' })
+  for (const accent of ['red;x', '#12', '2c715f', 123456, '', null])
+    expect(embedSearch.parse({ accent, 'link-color': accent })).toEqual({})
+  expect(embedSearch.parse({ 'group-by': 'salary', layout: 'wide' })).toEqual(
+    {},
+  )
+})
+
+it('groupJobs keeps the order of the names and of the jobs', () => {
+  const job = (title: string, department: string, location = '') => ({
+    title,
+    department,
+    location,
+  })
+  const jobs = [
+    job('Porter', ''),
+    job('Cook', 'Kitchen', 'Berlin'),
+    job('Host', 'Other'),
+    job('Waiter', 'Service'),
+    job('Baker', 'Kitchen'),
+  ]
+  const titles = (...args: Parameters<typeof groupJobs<(typeof jobs)[0]>>) =>
+    groupJobs(...args).map(({ name, jobs: group }) => [
+      name,
+      ...group.map(({ title }) => title),
+    ])
+  const names = ['Other', 'Service', 'Empty', 'Kitchen']
+  expect(titles(jobs, names, 'department')).toEqual([
+    ['Service', 'Waiter'],
+    ['Kitchen', 'Cook', 'Baker'],
+    ['Other', 'Porter', 'Host'],
+  ])
+  expect(titles(jobs, ['Berlin'], 'location')).toEqual([
+    ['Berlin', 'Cook'],
+    ['Other', 'Porter', 'Host', 'Waiter', 'Baker'],
+  ])
+  const all = [['', 'Porter', 'Cook', 'Host', 'Waiter', 'Baker']]
+  expect(titles(jobs, names, undefined)).toEqual(all)
+  expect(titles(jobs, [], 'department')).toEqual(all)
 })
 
 it('shareLinks passes any title and address on unchanged', () => {

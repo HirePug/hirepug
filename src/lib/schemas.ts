@@ -88,6 +88,10 @@ export const careersSettingsSchema = z.object({
     .regex(/^#[0-9a-f]{6}$/i, 'Choose a colour.')
     .toLowerCase(),
   privacyPolicyUrl: optionalUrl,
+  linkedinUrl: optionalUrl,
+  xUrl: optionalUrl,
+  instagramUrl: optionalUrl,
+  facebookUrl: optionalUrl,
 })
 
 /** For how many days closed candidates are kept. Null: for good. */

@@ -72,6 +72,10 @@ export const getCareersSettings = createServerFn()
       careersIntro: organization.careersIntro,
       brandColor: organization.brandColor,
       privacyPolicyUrl: organization.privacyPolicyUrl ?? '',
+      linkedinUrl: organization.linkedinUrl ?? '',
+      xUrl: organization.xUrl ?? '',
+      instagramUrl: organization.instagramUrl ?? '',
+      facebookUrl: organization.facebookUrl ?? '',
       embedOpen: organization.embedOpen,
       // Null when billing is off: SHOW_POWERED_BY decides for the instance.
       branding: await brandingOf(organization),
@@ -104,9 +108,10 @@ export const careersSettingsQuery = queryOptions({
   queryFn: () => getCareersSettings(),
 })
 
+/** Takes only what changed, so that it leaves alone what someone else saved. */
 export const saveCareersSettings = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
-  .validator(careersSettingsSchema)
+  .validator(careersSettingsSchema.partial())
   .handler(({ data, context }) => updateCareersSettings(context.orgId, data))
 
 /** Where the widget opens a job. Changes widgets that are already on websites. */

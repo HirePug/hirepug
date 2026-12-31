@@ -1,6 +1,7 @@
 import {
   addTeammate,
   chooseDepartment,
+  chooseLocation,
   closeJob,
   createDraft,
   expect,
@@ -707,4 +708,278 @@ test('the script and the job feed are public and cached', async ({
   expect(
     await (await request.get('/api/public/feed-me/jobs.json')).json(),
   ).toEqual({ jobs: [] })
+})
+
+test.describe('with the options for colours, groups and layout', () => {
+  const brown = 'rgb(47, 23, 14)'
+  const green = 'rgb(44, 113, 95)'
+  const purple = 'rgb(128, 0, 128)'
+
+  test('the widget groups its jobs, makes rows lower and takes the colours', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Owner', 'Grouped Frames')
+    for (const [title, department, location] of [
+      ['Waiter', 'Service', 'Paris'],
+      ['Cook', 'Kitchen', 'Berlin'],
+    ] as const) {
+      await createDraft(page, title, 'Text')
+      await chooseDepartment(page, department)
+      await chooseLocation(page, location)
+      await page.getByRole('button', { name: 'Save changes' }).click()
+      await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+      await publishDraft(page)
+    }
+    await publishJob(page, 'Porter')
+    await queryDatabase(
+      'open',
+      `with company as (
+         update organization set brand_color = '#2f170e',
+           privacy_policy_url = 'https://example.com/privacy',
+           linkedin_url = 'https://linkedin.com/company/acme'
+         where slug = 'grouped-frames' returning id
+       )
+       update job set description = '<p><a href="https://example.com">Our menu</a></p>'
+       where organization_id in (table company)`,
+      [],
+    )
+    const visitor = await newVisitor(browser)
+    const errors: Error[] = []
+    visitor.on('pageerror', (error) => errors.push(error))
+    const frame = widget(visitor)
+    const headings = frame.getByRole('heading', { level: 2 })
+    const row = (name: string) => frame.getByRole('link', { name })
+    const heights = async () => {
+      const found: number[] = []
+      for (const name of ['Waiter', 'Cook', 'Porter'])
+        found.push((await row(name).boundingBox())!.height)
+      return found
+    }
+    const show = async (options: string) => {
+      const site = await website(
+        script(baseURL, `data-org="grouped-frames" ${options}`),
+      )
+      await visitor.goto(site.url)
+      await expect(row('Porter')).toBeVisible()
+      await expectToFit(frame)
+      return site
+    }
+
+    using _plain = await show('')
+    await expect(headings).toHaveCount(0)
+    await expect(row('Cook')).toContainText('Kitchen, Berlin, on-site')
+    // Those pages have it in their footer, a widget is part of a website.
+    await expect(frame.getByText('LinkedIn')).toHaveCount(0)
+    const standard = await heights()
+    const text = await row('Cook')
+      .getByText('Cook')
+      .evaluate((element) => getComputedStyle(element).color)
+
+    using _invalid = await show(
+      'data-accent="red;x" data-link-color="2c715f" data-group-by="salary" data-layout="tiny"',
+    )
+    await expect(headings).toHaveCount(0)
+    expect(await heights()).toEqual(standard)
+    await expect(row('Cook').getByText('Cook')).toHaveCSS('color', text)
+    await row('Cook').click()
+    const send = frame.getByRole('button', { name: 'Send application' })
+    await expect(send).toHaveCSS('background-color', brown)
+    expect(errors).toEqual([])
+
+    using _compact = await show(
+      'data-group-by="department" data-layout="compact"',
+    )
+    // The order of the filter's menu.
+    await expect(headings).toHaveText(['Service', 'Kitchen', 'Other'])
+    const lists = frame.getByRole('list')
+    await expect(lists).toHaveText([/^Waiter/, /^Cook/, /^Porter/])
+    await expect(row('Cook')).toContainText('Berlin, on-site')
+    await expect(row('Cook')).not.toContainText('Kitchen')
+    for (const [index, height] of (await heights()).entries()) {
+      expect(height).toBeGreaterThanOrEqual(44)
+      expect(height).toBeLessThan(standard[index]! - 15)
+    }
+
+    using _colours = await show(
+      'data-group-by="location" data-accent="#2C715F" data-link-color="#800080"',
+    )
+    await expect(headings).toHaveText(['Paris', 'Berlin', 'Other'])
+    await expect(row('Cook')).not.toContainText('Berlin')
+    await frame.getByLabel('Department').selectOption('Service')
+    await expect(headings).toHaveText(['Paris'])
+    await expect(frame.getByText('1 open job')).toBeVisible()
+    await expectToFit(frame)
+    await frame.getByLabel('Department').selectOption('')
+    await expect(row('Cook').getByText('Cook')).toHaveCSS('color', purple)
+
+    await row('Cook').click()
+    await expect(send).toHaveCSS('background-color', green)
+    await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
+    // With the keyboard, or there is no ring after a click.
+    await frame.getByRole('link', { name: 'privacy policy' }).focus()
+    await visitor.keyboard.press('Tab')
+    await expect(send).toBeFocused()
+    await expect(send).toHaveCSS('outline-color', green)
+    const back = frame.getByRole('link', { name: 'Back to all jobs' })
+    for (const link of [
+      back,
+      frame.getByRole('link', { name: 'Our menu' }),
+      frame.getByRole('link', { name: 'privacy policy' }),
+    ])
+      await expect(link).toHaveCSS('color', purple)
+    await expect(
+      frame.getByRole('link', { name: 'Powered by HirePug' }),
+    ).not.toHaveCSS('color', purple)
+    await back.click()
+    await expect(headings).toHaveText(['Paris', 'Berlin', 'Other'])
+    await expect(row('Cook').getByText('Cook')).toHaveCSS('color', purple)
+
+    // The careers page has the brand colour, whatever a website asks for.
+    await visitor.goto(
+      `${baseURL}/jobs/grouped-frames/cook?accent=%232C715F&link-color=%23800080`,
+    )
+    const own = visitor.getByRole('button', { name: 'Send application' })
+    await expect(own).toHaveCSS('background-color', brown)
+    await expect(visitor.getByRole('link', { name: 'Our menu' })).not.toHaveCSS(
+      'color',
+      purple,
+    )
+  })
+
+  test('each option is in the code and the preview of the settings', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Chosen Looks')
+    await createDraft(page, 'Cook', 'Text')
+    await chooseDepartment(page, 'Kitchen')
+    await chooseLocation(page, 'Berlin')
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+    await publishDraft(page)
+    await publishJob(page, 'Porter')
+    await page.goto('/settings/careers')
+
+    const code = page.locator('code').filter({ hasText: 'data-org' })
+    const preview = page.getByRole('region', { name: 'Jobs in the preview' })
+    const headings = preview.getByRole('heading')
+    const choose = (group: string, name: string) =>
+      page
+        .getByRole('group', { name: group })
+        .getByRole('button', { name })
+        .click()
+    const before = (await code.textContent())!
+    await expect(headings).toHaveCount(0)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+
+    await choose('Group jobs', 'Department')
+    await expect(code).toContainText('data-group-by="department"')
+    await expect(headings).toHaveText(['Kitchen', 'Other'])
+    await expect(preview.getByText('Berlin, on-site, full-time')).toBeVisible()
+    await page.getByRole('button', { name: 'Copy code' }).click()
+    await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
+    await choose('Group jobs', 'Location')
+    await expect(page.getByRole('button', { name: 'Copy code' })).toBeVisible()
+    await expect(code).toContainText('data-group-by="location"')
+    await expect(headings).toHaveText(['Berlin', 'Other'])
+    await choose('Group jobs', 'None')
+    await expect(headings).toHaveCount(0)
+    await expect(code).toHaveText(before)
+
+    const height = () =>
+      preview.evaluate(
+        (region) => region.firstElementChild!.getBoundingClientRect().height,
+      )
+    const standard = await height()
+    await choose('Layout', 'Compact')
+    await expect(code).toContainText('data-layout="compact"')
+    expect(await height()).toBeLessThan(standard - 15)
+    await choose('Layout', 'Standard')
+    await expect(code).toHaveText(before)
+
+    const link = page.getByLabel('Link colour', { exact: true })
+    await link.fill('800080')
+    await expect(code).toContainText('data-link-color="#800080"')
+    await expect(preview.getByText('Cook')).toHaveCSS('color', purple)
+    await link.fill('')
+    await expect(code).toHaveText(before)
+
+    const accent = page.getByLabel('Accent colour', { exact: true })
+    const sample = page.getByText('Send application')
+    const wrong = page.getByText('Enter a colour code, such as #2C715F.')
+    await expect(sample).toHaveCount(0)
+    await page.getByLabel('Pick an accent colour').fill('#2c715f')
+    await expect(accent).toHaveValue('#2c715f')
+    await expect(code).toContainText('data-accent="#2C715F"')
+    await expect(sample).toHaveCSS('background-color', green)
+    await accent.fill('#2C71')
+    await expect(wrong).toBeVisible()
+    await expect(sample).toHaveCount(0)
+    await expect(code).toHaveText(before)
+    await accent.fill('')
+    await expect(wrong).toHaveCount(0)
+    await expect(code).toHaveText(before)
+  })
+
+  test('nothing is too wide for a phone', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    await signUpWithCompany(page, 'Owner', 'Narrow Groups')
+    await createDraft(page, 'Speller', 'Text')
+    await chooseDepartment(page, 'Letters')
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled()
+    await publishDraft(page)
+    const title = 'Rindfleischetikettierung'.repeat(5)
+    expect(title).toHaveLength(120)
+    const department = 'Donaudampfschifffahrtsgesellschaftsamt'
+    expect(department).toHaveLength(38)
+    await queryDatabase(
+      'open',
+      `with company as (
+         update organization set linkedin_url = $1, x_url = $1,
+           instagram_url = $1, facebook_url = $1
+         where slug = 'narrow-groups' returning id
+       ), renamed as (
+         update department set name = $2 where organization_id in (table company)
+       )
+       update job set title = $3 where organization_id in (table company)`,
+      ['https://example.com/acme', department, title],
+    )
+    const [list, job] = ['/jobs/narrow-groups', '/jobs/narrow-groups/speller']
+    const grouped = `${list.replace('/jobs/', '/embed/')}?group-by=department`
+    const visitor = await newVisitor(browser, baseURL)
+    await page.setViewportSize({ width: 375, height: 800 })
+    await visitor.setViewportSize({ width: 375, height: 800 })
+    const width = (on: typeof page) =>
+      on.evaluate(() => document.documentElement.scrollWidth)
+    for (const path of [grouped, `${grouped}&layout=compact`, list, job]) {
+      await visitor.goto(path)
+      const text = visitor.getByText(title).first()
+      await expect(text).toBeVisible()
+      const box = (await text.boundingBox())!
+      expect(box.x + box.width, path).toBeLessThanOrEqual(375)
+      expect(await width(visitor), path).toBe(375)
+    }
+
+    await page.goto('/settings/careers')
+    const group = page.getByRole('group', { name: 'Group jobs' })
+    await group.getByRole('button', { name: 'Department' }).click()
+    const preview = page.getByRole('region', { name: 'Jobs in the preview' })
+    await expect(preview.getByRole('heading')).toHaveText([department])
+    for (const layout of ['Compact', 'Standard']) {
+      await page
+        .getByRole('group', { name: 'Layout' })
+        .getByRole('button', { name: layout })
+        .click()
+      expect(await width(page)).toBe(375)
+      expect(
+        await preview.evaluate((box) => box.scrollWidth - box.clientWidth),
+      ).toBe(0)
+    }
+  })
 })

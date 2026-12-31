@@ -41,7 +41,7 @@ export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
 })
 
 const backLink =
-  'inline-flex min-h-11 items-center gap-1.5 font-semibold text-muted-foreground hover:text-foreground'
+  'inline-flex min-h-11 items-center gap-1.5 font-semibold text-(--link-text,var(--muted-foreground)) hover:text-(--link-text,var(--foreground))'
 
 /** Back to the list, with the widget's options and the visitor's filters. */
 function AllJobsLink({ className }: { className?: string }) {

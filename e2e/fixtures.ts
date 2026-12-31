@@ -659,4 +659,4 @@ export async function expectToFit(frame: FrameLocator) {
 
 /** The code that puts the widget on a website. */
 export const script = (baseURL: string | undefined, attributes: string) =>
-  `<script src="${baseURL}/embed.js?v=1" ${attributes} async></script>`
+  `<script src="${baseURL}/embed.js?v=2" ${attributes} async></script>`

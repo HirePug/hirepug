@@ -1084,6 +1084,32 @@ test('early choices for the widget count', async ({ page }) => {
   ).toBeVisible()
 })
 
+test('early social links and colours of the widget count', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Early Links')
+  const field = (name: string) => page.getByLabel(name, { exact: true })
+  const code = page.locator('code').filter({ hasText: 'data-org' })
+  await openCareersEarly(page, async () => {
+    await field('LinkedIn').fill('linkedin.com/company/acme')
+    await field('Facebook').fill('facebook.com/acme')
+    await field('Accent colour').fill('#2C715F')
+    await field('Pick a link colour').fill('#800080')
+  })
+  await expect(field('LinkedIn')).toHaveValue('linkedin.com/company/acme')
+  await expect(code).toContainText(
+    'data-accent="#2C715F" data-link-color="#800080"',
+  )
+  await expectUnsaved(page)
+  await saveCareers(page)
+  await openCareersEarly(page)
+  await expect(field('LinkedIn')).toHaveValue(
+    'https://linkedin.com/company/acme',
+  )
+  await expect(field('X')).toHaveValue('')
+  await expect(field('Facebook')).toHaveValue('https://facebook.com/acme')
+  await expect(code).not.toContainText('data-accent')
+  await expectNothingToSave(page)
+})
+
 test('Back does not bring an old intro back', async ({ page, context }) => {
   await signUpWithCompany(page, 'Owner', 'Newer Intros')
   const other = await context.newPage()
@@ -1124,6 +1150,10 @@ test('Back does not bring a draft into the settings of another company', async (
   await intro.fill('Only for this company')
   await code.fill('#2C715F')
   await policy.fill('example.com/privacy')
+  const linkedin = page.getByLabel('LinkedIn', { exact: true })
+  const accent = page.getByLabel('Accent colour', { exact: true })
+  await linkedin.fill('linkedin.com/company/acme')
+  await accent.fill('#2C715F')
   await expectUnsaved(page)
   await switcher.click()
   await page.getByRole('menuitem', { name: 'Drafts Here' }).click()
@@ -1133,6 +1163,8 @@ test('Back does not bring a draft into the settings of another company', async (
   await careersReady(page)
   await expect(switcher).toContainText('Drafts Here')
   await expect(intro).toHaveValue('')
+  await expect(linkedin).toHaveValue('')
+  await expect(accent).toHaveValue('')
   await expect(code).toHaveValue('#2F170E')
   await expect(policy).toHaveValue('')
   await expectNothingToSave(page)
