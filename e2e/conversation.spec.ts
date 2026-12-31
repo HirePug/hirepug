@@ -1,6 +1,11 @@
 import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import type { APIRequestContext, Page, Request } from '@playwright/test'
+import type {
+  APIRequestContext,
+  Locator,
+  Page,
+  Request,
+} from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
@@ -16,6 +21,7 @@ import {
   openTab,
   password,
   queryDatabase,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -1048,6 +1054,225 @@ test('new emails that are not loaded stay new, and are counted', async ({
   expect(await isRead(id)).toEqual(Array(50).fill(true))
   await expectMark(0)
 })
+
+const olderNote = (page: Page) => page.getByText(/still unread\./)
+const limitLine = (page: Page) =>
+  page.getByText('This application reached the limit of 50')
+/** Goes to another page, which marks none of them as read again. */
+const makeUnread = async (page: Page, id: string) => {
+  await page.goto('/dashboard')
+  await queryDatabase(
+    'open',
+    `update email_message set read_at = null
+     where application_id = $1 and direction = 'in'`,
+    [id],
+  )
+}
+
+test('the Emails tab opens with the button for older new emails in view', async ({
+  page,
+}) => {
+  test.slow()
+  const id = await openLong(page, 'Flooded Letters', 50, false)
+  const expectStart = async () => {
+    await expect(emailsTab(page)).toHaveAttribute('aria-selected', 'true')
+    await expect(olderButton(page)).toHaveText('Show older emails (30 new)')
+    // The page is where it stays.
+    await lookAtIt(page)
+    await expect(limitLine(page)).toBeInViewport({ ratio: 1 })
+    await expect(olderButton(page)).toBeInViewport({ ratio: 1 })
+    const oldest = messages(page).first()
+    await expect(oldest).toContainText('Mail 31.')
+    await expect(
+      oldest.getByText('ann.one@example.com', { exact: true }),
+    ).toBeInViewport({ ratio: 1 })
+  }
+  // All of it is on the screen already, so nothing moves.
+  await page.setViewportSize({ width: 1280, height: 2500 })
+  await openTab(page, 'Emails')
+  await expectStart()
+  expect(await scrollY(page)).toBe(0)
+
+  for (const [width, height] of [
+    [1280, 700],
+    [375, 667],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await makeUnread(page, id)
+    await page.goto(`/dashboard/applications/${id}`)
+    await openTab(page, 'Emails')
+    await expectStart()
+
+    await makeUnread(page, id)
+    await page.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
+    await expectStart()
+
+    // With the keyboard, the focus goes along.
+    await makeUnread(page, id)
+    await page.goto(`/dashboard/applications/${id}`)
+    await openTab(page, 'Notes')
+    await page.keyboard.press('ArrowRight')
+    await expectStart()
+    await expect(messages(page).first()).toBeFocused()
+  }
+})
+
+test('the Emails tab opens at the button without the limit, and only for new emails', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Trickling Letters', 30, false)
+  const top = async (of: Locator) => (await of.boundingBox())!.y
+  for (const width of [1280, 375]) {
+    // Too low for all of it, or nothing would move.
+    await page.setViewportSize({ width, height: 500 })
+    await makeUnread(page, id)
+    await page.goto(`/dashboard/applications/${id}`)
+    await openTab(page, 'Emails')
+    await expect(olderButton(page)).toHaveText('Show older emails (10 new)')
+    await expect(limitLine(page)).toHaveCount(0)
+    await expect.poll(() => top(olderButton(page))).toBeLessThan(20)
+    await expect(olderButton(page)).toBeInViewport({ ratio: 1 })
+    await expect(messages(page).first()).toBeInViewport({ ratio: 1 })
+    await expect(messages(page).first()).toContainText('Mail 11.')
+
+    // Older ones that are read are not worth it.
+    await makeUnread(page, id)
+    await queryDatabase(
+      'open',
+      `update email_message set read_at = now() where application_id = $1
+       and substring(subject from '[0-9]+')::int <= 10`,
+      [id],
+    )
+    await page.goto(`/dashboard/applications/${id}`)
+    await openTab(page, 'Emails')
+    await expect(olderButton(page)).toHaveText('Show older emails')
+    await expect(olderButton(page)).not.toBeInViewport()
+    await expect.poll(() => top(messages(page).first())).toBeLessThan(20)
+    expect(await top(messages(page).first())).toBeGreaterThan(0)
+    await expect(olderNote(page)).toHaveCount(0)
+  }
+})
+
+test('a note by the reply box says that older emails are unread', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const id = await openLong(page, 'Footnote Letters', 50, false)
+  const thirty =
+    '30 older emails are still unread. "Show older emails" above loads them.'
+  const expectNote = async () => {
+    await expect(message(page)).toBeFocused()
+    await lookAtIt(page)
+    await expect(olderNote(page)).toHaveText(thirty)
+    await expect(olderNote(page)).toBeInViewport({ ratio: 1 })
+    await expect(message(page)).toBeFocused()
+    // With its first line, at least.
+    await expect(message(page)).toBeInViewport({ ratio: 0.2 })
+    expect(await fits(page)).toBe(true)
+  }
+  for (const [width, height] of [
+    [1280, 700],
+    [375, 667],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto(`/dashboard/applications/${id}`)
+    await page.getByRole('link', { name: /see all applications/ }).click()
+    await page.getByRole('group').filter({ hasText: '50 emails' }).click()
+    await expect(olderNote(page)).toHaveCount(0)
+    await page.getByRole('link', { name: 'Answer' }).click()
+    await expectNote()
+    await page.goto(`/dashboard/applications/${id}`)
+    await page.getByRole('button', { name: 'Send email' }).click()
+    await expectNote()
+  }
+
+  // Someone whose role does not include the emails.
+  const teammate = await addTeammate(page, browser, 'Mia Member')
+  await shareJobs('Footnote Letters')
+  await queryDatabase(
+    'open',
+    `update job_member set role = 'can_review' from application
+     where application.id = $1 and job_member.job_id = application.job_id`,
+    [id],
+  )
+  await teammate.goto(`/dashboard/applications/${id}?tab=emails`)
+  await expect(
+    teammate.getByText('does not include reading emails.'),
+  ).toBeVisible()
+  await expect(olderNote(teammate)).toHaveCount(0)
+
+  // The ones that are loaded do not count, read or not.
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
+  for (const email of await messages(page).all()) {
+    await email.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(100)
+  }
+  await expect(emailsTab(page)).toHaveText('Emails 30 new')
+  await page.reload()
+  await expect(emailsTab(page)).toHaveText('Emails 30 new')
+  await expect(olderNote(page)).toHaveText(thirty)
+
+  // The first press shows the rest of those that are loaded.
+  for (const [from, left] of [
+    [31, 30],
+    [11, 10],
+  ] as const) {
+    await olderButton(page).click()
+    await expect(messages(page)).toHaveText(mails(from, 50))
+    await expect(olderNote(page)).toHaveText(new RegExp(`^${left} older`))
+  }
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(1, 50))
+  await expect(olderNote(page)).toHaveCount(0)
+})
+
+// With 40, so many come above the form that it is off the screen for a moment.
+for (const [total, company, text] of [
+  [
+    21,
+    'Calm Letters',
+    '1 older email is still unread. "Show older emails" above loads it.',
+  ],
+  [
+    40,
+    'Tranquil Letters',
+    '20 older emails are still unread. "Show older emails" above loads them.',
+  ],
+] as const) {
+  test(`the note by the reply box goes without moving what someone writes, with ${total} unread`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 905 })
+    const id = await openLong(page, company, total, false)
+    await page.goto(`/dashboard/applications/${id}?tab=emails#timeline`)
+    await expect(olderNote(page)).toHaveText(text)
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      await held.promise
+      await route.continue()
+    })
+    // As in Safari, which does not hold the page by itself.
+    await page.addStyleTag({ content: '* { overflow-anchor: none }' })
+    await olderButton(page).click()
+    await message(page).fill('Dear Ann')
+    await olderNote(page).evaluate((note) => note.scrollIntoView())
+    await expect(message(page)).toBeInViewport({ ratio: 1 })
+    const { y } = (await message(page).boundingBox())!
+    held.resolve()
+    await expect(messages(page)).toHaveText(mails(1, total))
+    await expect(olderNote(page)).toHaveCount(0)
+    // All of them are still new.
+    await expect(emailsTab(page)).toHaveText(/new$/)
+    await expect
+      .poll(async () => Math.abs((await message(page).boundingBox())!.y - y))
+      .toBeLessThan(2)
+    await expect(message(page)).toBeFocused()
+    await expect(message(page)).toHaveValue('Dear Ann')
+    await page.unrouteAll({ behavior: 'wait' })
+  })
+}
 
 test('warns about another address, on a phone too', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Odd Senders')

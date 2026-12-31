@@ -123,6 +123,29 @@ export function keepInPlace(element: HTMLElement, change: () => void) {
   requestAnimationFrame(restore)
 }
 
+/** A value that the page follows a moment later, without moving the element that
+ * `find` returns, if it is on the screen. */
+function useInPlace<T extends number | undefined>(
+  value: T,
+  find: () => HTMLElement | null | undefined,
+) {
+  const [shown, setShown] = useState(value)
+  useEffect(() => {
+    if (shown === value) return
+    // Later, because React cannot change the page at once during an effect, and
+    // `showMore` has yet to put the page back where it was.
+    queueMicrotask(() => {
+      const change = () => setShown(value)
+      const element = find()
+      const { top = 0, bottom = 0 } = element?.getBoundingClientRect() ?? {}
+      if (element && bottom > 0 && top < window.innerHeight)
+        keepInPlace(element, change)
+      else change()
+    })
+  }, [value, shown])
+  return shown
+}
+
 const itemsOf = (list: HTMLElement) => [
   ...list.querySelectorAll<HTMLElement>(':scope > li'),
 ]
@@ -261,6 +284,42 @@ export function OlderEmailsButton({
   )
 }
 
+function Warning({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <p
+      id={id}
+      className="flex scroll-m-3 gap-2 rounded-2xl bg-cream px-4 py-3 leading-normal"
+    >
+      <WarningIcon className="mt-0.5 size-[18px]" />
+      <span className="min-w-0">{children}</span>
+    </p>
+  )
+}
+
+export const olderUnreadId = 'older-unread'
+
+/** Says above the form of an email that there are unread ones that are not
+ * loaded, for whoever does not see the button for them. */
+export function OlderUnreadNote({
+  unread,
+  form,
+}: {
+  /** How many. */
+  unread: number
+  form: RefObject<HTMLFormElement | null>
+}) {
+  // Someone can be writing below it.
+  const count = useInPlace(unread, () => form.current)
+  if (count <= 0) return null
+  return (
+    <Warning id={olderUnreadId}>
+      {count === 1
+        ? '1 older email is still unread. "Show older emails" above loads it.'
+        : `${count} older emails are still unread. "Show older emails" above loads them.`}
+    </Warning>
+  )
+}
+
 /** The emails to and from a candidate about one application, the latest at the
  * bottom. */
 export function Conversation({
@@ -302,18 +361,10 @@ export function Conversation({
 
   const older = notLoaded(mailbox, emails)
 
-  // The line about the limit appears a moment later, without moving the email
-  // that someone is reading.
-  const [limitReachedAt, setLimitReachedAt] = useState(mailbox.limitReachedAt)
-  useEffect(() => {
-    if (limitReachedAt?.getTime() === mailbox.limitReachedAt?.getTime()) return
-    const change = () => setLimitReachedAt(mailbox.limitReachedAt)
-    const item = list.current && firstBelowTop(itemsOf(list.current))
-    // React cannot change the page at once during an effect.
-    if (item && item.getBoundingClientRect().top < window.innerHeight)
-      queueMicrotask(() => keepInPlace(item, change))
-    else change()
-  }, [mailbox.limitReachedAt, limitReachedAt])
+  const limitReachedAt = useInPlace(
+    mailbox.limitReachedAt?.getTime(),
+    () => list.current && firstBelowTop(itemsOf(list.current)),
+  )
 
   const showAll = () => setAll(true)
 
@@ -329,16 +380,14 @@ export function Conversation({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3">
+    <div className="grid scroll-mt-3 grid-cols-1 gap-3">
       {limitReachedAt && (
-        <p className="flex gap-2 rounded-2xl bg-cream px-4 py-3 leading-normal">
-          <WarningIcon className="mt-0.5 size-[18px]" />
-          <span className="min-w-0">
-            This application reached the limit of {MAX_RECEIVED} received emails
-            in 24 hours on <LocalTime at={limitReachedAt} after="." /> HirePug
-            does not store emails above the limit, so an answer may be missing.
-          </span>
-        </p>
+        <Warning>
+          This application reached the limit of {MAX_RECEIVED} received emails
+          in 24 hours on <LocalTime at={new Date(limitReachedAt)} after="." />{' '}
+          HirePug does not store emails above the limit, so an answer may be
+          missing.
+        </Warning>
       )}
       {(hidden > 0 || older.count > 0) && (
         <OlderEmailsButton

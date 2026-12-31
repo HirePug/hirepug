@@ -46,6 +46,7 @@ import {
   Conversation,
   EmailStatus,
   OlderEmailsButton,
+  OlderUnreadNote,
   automaticEmailText,
   isOnScreen,
   notLoaded,
@@ -776,13 +777,22 @@ function Resume({
 // On a phone, the row has room for the number of new emails too.
 const timelineTab = `${tabLink.className} max-sm:px-3 focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
-/** Shows the oldest unread email, if there is one. Returns it if that moved the
- * page. */
-function goToFirstUnread({ emails }: ApplicationDetails) {
+/** Shows the oldest unread email, if there is one, with the button for older
+ * ones when that is right above it and has unread ones. Returns the email if
+ * that moved the page. */
+function goToFirstUnread({ emails, mailbox }: ApplicationDetails) {
   const first = emails.filter((email) => email.isUnread).at(-1)
   const element = first && document.getElementById(first.id)
-  if (!element || isOnScreen(element)) return undefined
-  element.scrollIntoView()
+  if (!element) return undefined
+  const list = element.parentElement
+  const start =
+    (notLoaded(mailbox, emails).unread > 0 &&
+      list?.firstElementChild === element &&
+      list.parentElement) ||
+    element
+  if (isOnScreen(element) && start.getBoundingClientRect().top >= 0)
+    return undefined
+  start.scrollIntoView()
   return element
 }
 
@@ -936,7 +946,12 @@ function Timeline({
             )}
           </Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content value="activity" className="grid grid-cols-1 gap-5">
+        {/* Hidden at once, or it is still above the emails when the page goes to
+            the first unread one. */}
+        <Tabs.Content
+          value="activity"
+          className="grid grid-cols-1 gap-5 data-[state=inactive]:hidden"
+        >
           <Entries
             list={activity}
             entries={entries}
@@ -1000,13 +1015,16 @@ function Timeline({
             </p>
           )}
           {canWork && !job.isSample && (
-            <EmailComposer
-              key={sent}
-              application={application}
-              form={composer}
-              afterSending={sent > 0}
-              onSent={() => setSent(sent + 1)}
-            />
+            <div className="grid grid-cols-1 gap-3">
+              <OlderUnreadNote unread={older.unread} form={composer} />
+              <EmailComposer
+                key={sent}
+                application={application}
+                form={composer}
+                afterSending={sent > 0}
+                onSent={() => setSent(sent + 1)}
+              />
+            </div>
           )}
         </Tabs.Content>
       </Tabs.Root>
