@@ -61,12 +61,9 @@ const tabs = {
   mention: 'notes',
 } as const
 
-/** The last error of any button here. Only matters in the browser. */
-let failed: string | number | undefined
-const dismissFailed = () => {
-  // Without an id, it would take every message away.
-  if (failed !== undefined) toast.dismiss(failed)
-}
+/** The last error of any button here. Not undefined, which would dismiss all
+ * messages. */
+let failed: string | number = ''
 
 /** For a button that asks the server for something. Shows only the last error of
  * all of them. */
@@ -75,12 +72,12 @@ function useAsking() {
   const ask = async (what: () => Promise<void>) => {
     if (busy) return
     setBusy(true)
-    dismissFailed()
+    toast.dismiss(failed)
     try {
       await what()
     } catch (error) {
       // Another button can have failed in the meantime.
-      dismissFailed()
+      toast.dismiss(failed)
       failed = toast.error(errorMessage(error))
     }
     setBusy(false)
