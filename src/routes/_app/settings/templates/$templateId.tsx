@@ -1,5 +1,10 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, notFound, useRouter } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  notFound,
+  useRouter,
+} from '@tanstack/react-router'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved } from '#/components/actions.tsx'
@@ -9,6 +14,7 @@ import {
 } from '#/components/email-attachments.tsx'
 import { errorMessage, useIsOpen } from '#/components/form.tsx'
 import { BackIcon } from '#/components/icons.tsx'
+import { NotFoundPart, notFoundTitle } from '#/components/page.tsx'
 import {
   PlaceholderInput,
   PlaceholderTextarea,
@@ -51,8 +57,24 @@ export const Route = createFileRoute('/_app/settings/templates/$templateId')({
       throw notFound()
     }
   },
-  head: () => ({ meta: [{ title: 'Email template · HirePug' }] }),
+  head: ({ match }) => ({
+    meta: [
+      {
+        title:
+          match.status === 'notFound'
+            ? notFoundTitle
+            : 'Email template · HirePug',
+      },
+    ],
+  }),
   component: TemplateEditor,
+  notFoundComponent: () => (
+    <div className="flex flex-col gap-5">
+      <NotFoundPart
+        link={<Link to="/settings/templates">All templates</Link>}
+      />
+    </div>
+  ),
 })
 
 type Draft = {

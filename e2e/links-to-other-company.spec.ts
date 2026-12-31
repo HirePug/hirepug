@@ -236,6 +236,110 @@ test('what someone may not see is not found, and nothing switches', async ({
   }
 })
 
+test('an address that the browser loads ahead of time switches when it is opened, not before', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Lagoon One')
+  const inOne = await addPages(page, 'Lagoon Cook', 'Lena Lagoon')
+  await createCompany(page, 'Lagoon Two')
+  const inTwo = await addPages(page, 'Lagoon Pilot', 'Lars Lagoon')
+  await switchTo(page, 'Lagoon One')
+  const ahead = async (visitor: Page, path: string, purpose = 'prefetch') => {
+    const response = await visitor.request.get(path, {
+      headers: { 'Sec-Purpose': purpose },
+      maxRedirects: 0,
+    })
+    return { status: response.status(), text: await response.text() }
+  }
+
+  const list = '/dashboard/candidates'
+  const addresses: [string, string][] = [
+    [inTwo.application, 'Lars Lagoon'],
+    [inTwo.candidate, 'Lars Lagoon'],
+    [inTwo.job, 'Lagoon Pilot'],
+    [`${inTwo.job}/applicants`, 'Lagoon Pilot'],
+    [inTwo.template, 'Settings'],
+    [
+      `${list}?organization=${await organizationId('Lagoon Two')}`,
+      'Candidates',
+    ],
+  ]
+  for (const [path, heading] of addresses) {
+    for (const purpose of ['prefetch', 'prefetch;prerender']) {
+      expect(await ahead(page, path, purpose), path).toEqual({
+        status: 503,
+        text: '',
+      })
+    }
+    await expectCurrent(page, 'Lagoon One')
+    expect((await ahead(page, path)).status, path).toBe(503)
+    await page.goto(path)
+    await expect(
+      page.getByRole('heading', { name: heading, exact: true }),
+    ).toBeVisible()
+    await expect(switcher(page)).toContainText('Lagoon Two')
+    await switchTo(page, 'Lagoon One')
+  }
+
+  // Nothing to switch: the page is loaded ahead as before.
+  for (const [path, text] of [
+    [inOne.application, 'Lena Lagoon'],
+    [inOne.template, 'All templates'],
+    ['/dashboard', 'Lagoon Cook'],
+  ] as const) {
+    const answer = await ahead(page, path)
+    expect(answer.status, path).toBe(200)
+    expect(answer.text, path).toContain(text)
+  }
+  const single = await newVisitor(browser, new URL(page.url()).origin)
+  await signUpWithCompany(single, 'Single', 'Lagoon Three')
+  const own = await addPages(single, 'Lagoon Diver', 'Dora Lagoon')
+  const answer = await ahead(single, own.application)
+  expect(answer.status).toBe(200)
+  expect(answer.text).toContain('Dora Lagoon')
+  expect((await ahead(single, inTwo.application)).status).toBe(404)
+})
+
+test('an email template that is not found keeps the menus', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Prairie Two')
+  const theirs = await addPages(page, 'Prairie Pilot', 'Paul Prairie')
+  const visitor = await newVisitor(browser, new URL(page.url()).origin)
+  await signUpWithCompany(visitor, 'Visitor', 'Prairie One')
+  for (const path of [
+    `/settings/templates/${crypto.randomUUID()}`,
+    '/settings/templates/nothing',
+    theirs.template,
+  ]) {
+    const { status, text } = await expectNotFound(visitor, path)
+    expect(status, path).toBe(404)
+    expect(text, path).toContain(
+      'It may have been removed, or you may no longer have access to it.',
+    )
+    await expect(visitor).toHaveTitle('Page not found · HirePug')
+    await expect(visitor.getByRole('complementary')).toContainText(
+      'Prairie One',
+    )
+    await expect(
+      visitor.getByRole('navigation', { name: 'Settings' }),
+    ).toBeVisible()
+  }
+  await visitor.setViewportSize({ width: 375, height: 800 })
+  expect(
+    await visitor.evaluate(() => document.documentElement.scrollWidth),
+  ).toBe(375)
+  await visitor
+    .getByRole('main')
+    .getByRole('link', { name: 'All templates' })
+    .click()
+  await expect(visitor).toHaveURL(/\/settings\/templates$/)
+  await expect(visitor).toHaveTitle('Email templates · HirePug')
+})
+
 test('a new session starts in the company used last', async ({
   page,
   browser,

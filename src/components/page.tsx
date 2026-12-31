@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useRouter } from '@tanstack/react-router'
+import type { NotFoundRouteProps } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 import type { FocusEvent, ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
@@ -159,7 +160,12 @@ export const notFoundTitle = 'Page not found · HirePug'
 
 /** In place of what the viewer cannot see, or not any more. The sidebar and the
  * messages stay. */
-export function NotFoundPart() {
+export function NotFoundPart({
+  link,
+}: Partial<NotFoundRouteProps> & {
+  /** In place of "Go to Jobs", on a page that has a title of its own above. */
+  link?: ReactNode
+}) {
   const title = useRef<HTMLHeadingElement>(null)
   const queryClient = useQueryClient()
   // They may have been taken off a job that the sidebar still lists.
@@ -178,13 +184,23 @@ export function NotFoundPart() {
       is lost on the open page. */}
       <title>{notFoundTitle}</title>
       <div className="grid gap-2">
-        <PageTitle ref={title}>Page not found</PageTitle>
+        {link ? (
+          <h2
+            ref={title}
+            tabIndex={-1}
+            className="text-[28px] leading-[1.2] font-bold tracking-[-0.02em] outline-none"
+          >
+            Page not found
+          </h2>
+        ) : (
+          <PageTitle ref={title}>Page not found</PageTitle>
+        )}
         <p className="leading-6 text-muted-foreground">
           It may have been removed, or you may no longer have access to it.
         </p>
       </div>
       <Button asChild variant="outline" className="self-start">
-        <Link to="/dashboard/jobs">Go to Jobs</Link>
+        {link ?? <Link to="/dashboard/jobs">Go to Jobs</Link>}
       </Button>
     </>
   )
