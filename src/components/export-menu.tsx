@@ -1,5 +1,5 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ExportLink } from '#/components/export-link.tsx'
 import { DownloadIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -32,6 +32,8 @@ export function ExportMenu({
   loading?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const [align, setAlign] = useState<'start' | 'end'>('end')
   // Its links have the filter before. It neither opens then, nor by itself after.
   if (loading && open) setOpen(false)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
@@ -40,10 +42,24 @@ export function ExportMenu({
   if (jobId) filters.set('job', jobId)
   if (tab) filters.set('tab', tab)
   if (tag) filters.set('tag', tag)
+  /** The button is at the left or at the right of the page. */
+  const place = () => {
+    const box = button.current?.getBoundingClientRect()
+    const page = button.current?.closest('main')?.getBoundingClientRect()
+    if (!box || !page) return
+    setAlign(box.left - page.left <= page.right - box.right ? 'start' : 'end')
+  }
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        if (next) place()
+        setOpen(next)
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button
+          ref={button}
           variant="outline"
           // Not disabled, which would lose the focus. Dimmed when loading takes
           // long.
@@ -54,7 +70,7 @@ export function ExportMenu({
           <span className="min-w-0">{label}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align={align}>
         <DropdownMenuItem asChild>
           <ExportLink path="applications" filters={filters}>
             Applications

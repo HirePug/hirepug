@@ -1133,6 +1133,149 @@ test('Candidates soon shows that it loads, but only as it opens', async ({
   )
 })
 
+test('Back while a page loads keeps the place', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Kept Places')
+  const board = await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 20 }, (_, index) => `Person ${101 + index}`),
+  })
+  const sidebar = page.getByRole('complementary')
+  const heading = (name: string) =>
+    page.getByRole('heading', { name, exact: true, level: 1 })
+  const scrolled = () => page.evaluate(() => Math.round(window.scrollY))
+  const go = (name: string) =>
+    sidebar.getByRole('link', { name, exact: true }).click()
+  const hold = async () => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    return holdReload(page)
+  }
+  const loading = page.getByText('Loading…')
+  const comeBack = async () => {
+    await page.goBack()
+    await expect(heading('Cook')).toBeVisible()
+    await expect.poll(scrolled).toBe(400)
+  }
+
+  /** With nothing in memory, or most pages would open at once. */
+  const open = async () => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    // From elsewhere, or it is a reload, which keeps the place.
+    await page.goto('about:blank')
+    await page.goto(`${board}?view=table`)
+    await page.waitForLoadState('networkidle')
+    await page.mouse.move(700, 300)
+    await page.mouse.wheel(0, 400)
+    await expect.poll(scrolled).toBe(400)
+  }
+
+  await page.setViewportSize({ width: 1280, height: 500 })
+  for (const [name, isReturn] of [
+    ['Candidates', false],
+    ['Candidates', true],
+    ['Reports', false],
+    // Shows grey rows instead of "Loading…".
+    ['Jobs', false],
+  ] as const) {
+    for (const wait of [0, 1500]) {
+      await test.step(`${name}, ${isReturn ? 'again' : 'first'}, ${wait}`, async () => {
+        await open()
+        if (isReturn) {
+          // A link opens the page at the top.
+          await go(name)
+          await expect(heading(name)).toBeVisible()
+          await page.waitForLoadState('networkidle')
+          expect(await scrolled()).toBe(0)
+          await comeBack()
+          await page.waitForLoadState('networkidle')
+        }
+        const release = await hold()
+        await go(name)
+        await expect(name === 'Jobs' ? heading(name) : loading).toBeVisible()
+        // Too short to stay there.
+        await expect.poll(scrolled).toBeLessThan(400)
+        await page.waitForTimeout(wait)
+        await page.goBack()
+        release()
+        await expect(heading('Cook')).toBeVisible()
+        await expect.poll(scrolled).toBe(400)
+      })
+    }
+  }
+
+  // Before there is a sign of loading.
+  await open()
+  let release = await hold()
+  await go('Candidates')
+  await comeBack()
+  release()
+
+  // Several pages, one after another.
+  await open()
+  release = await hold()
+  await go('Candidates')
+  await expect(loading).toBeVisible()
+  await go('Reports')
+  await page.waitForTimeout(SLOW)
+  await expect(loading).toBeVisible()
+  release()
+  await expect(heading('Reports')).toBeVisible()
+  await page.goBack()
+  await expect(heading('Candidates')).toBeVisible()
+  await comeBack()
+
+  // A search leaves the window where it is, but not on the page before.
+  await go('Candidates')
+  await expect(heading('Candidates')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  release = await hold()
+  await page.getByLabel('Search by name or email').fill('person 101')
+  await expect(loading).toBeVisible()
+  await expect(heading('Candidates')).toHaveCount(0)
+  await comeBack()
+  release()
+})
+
+test('the export menu opens where there is room', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Roomy Menus')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  await addEmails(jobOf(board), 1)
+  const button = page.getByRole('button', { name: 'Export CSV' })
+  const exportMenu = page.getByRole('menu')
+  for (const [path, width, side] of [
+    ['/dashboard/candidates', 375, 'left'],
+    ['/dashboard/candidates', 768, 'left'],
+    ['/dashboard/candidates', 1280, 'right'],
+    [`${board}?view=table`, 375, 'left'],
+    [`${board}?view=table`, 768, 'right'],
+    [`${board}?view=table`, 1280, 'right'],
+  ] as const) {
+    await test.step(`${path} at ${width}`, async () => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(path)
+      await page.waitForLoadState('networkidle')
+      const from = (await button.boundingBox())!
+      const sidebar = await page.getByRole('complementary').boundingBox()
+      await button.click()
+      await expect(exportMenu).toBeVisible()
+      // It grows as it opens.
+      await exportMenu.evaluate((element) =>
+        Promise.all(element.getAnimations().map(({ finished }) => finished)),
+      )
+      const opened = (await exportMenu.boundingBox())!
+      const right = opened.x + opened.width
+      if (side === 'left') expect(opened.x).toBeCloseTo(from.x, 0)
+      else expect(right).toBeCloseTo(from.x + from.width, 0)
+      expect(opened.x).toBeGreaterThanOrEqual(0)
+      expect(right).toBeLessThanOrEqual(width)
+      if (width > 375) {
+        expect(opened.x).toBeGreaterThanOrEqual(sidebar!.x + sidebar!.width)
+      }
+    })
+  }
+})
+
 test('the search gets the focus of a button that clears the filters', async ({
   page,
 }) => {

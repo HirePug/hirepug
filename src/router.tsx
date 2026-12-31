@@ -1,9 +1,14 @@
 import { QueryCache, QueryClient } from '@tanstack/react-query'
-import { createRouter, isNotFound } from '@tanstack/react-router'
+import {
+  createRouter,
+  isNotFound,
+  useRouterState,
+} from '@tanstack/react-router'
 import type { LocationRewrite } from '@tanstack/react-router'
 import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequestUrl } from '@tanstack/react-start/server'
+import { useLayoutEffect } from 'react'
 import { isCareersHost } from '#/server/careers-url.ts'
 import { routeTree } from './routeTree.gen'
 
@@ -46,6 +51,20 @@ export function getRouter() {
     }),
   })
   let opening: string | undefined
+  // From the moment that "Loading…" comes until a page is there.
+  let isLoadingShown = false
+  if (typeof document !== 'undefined') {
+    // A search that leaves the window where it is can still load when someone
+    // goes back. The page before gets its own place all the same.
+    addEventListener(
+      'popstate',
+      () => {
+        router._scroll.n = true
+      },
+      // Before the listener of the router, which can have the page ready at once.
+      { capture: true },
+    )
+  }
   const router = createRouter({
     routeTree,
     context: { queryClient },
@@ -60,15 +79,36 @@ export function getRouter() {
       if (stay) document.dispatchEvent(new Event('scroll'))
       return !stay
     },
+    // "Loading…" is short, so the window jumps to the top. The router would
+    // remember that as the place on the page before, which is still the one it
+    // comes from. That place is known since the page was left.
+    getScrollRestorationKey: ({ state, href }) =>
+      isLoadingShown ? 'loading' : (state.__TSR_key ?? href),
+    InnerWrap: ({ children }) => {
+      const isLoading = useRouterState({
+        select: ({ matches }) =>
+          matches.some(({ status }) => status === 'pending'),
+      })
+      useLayoutEffect(() => {
+        if (isLoading) isLoadingShown = true
+      }, [isLoading])
+      return children
+    },
     // An address that is no page is not a missing job or person above it.
     notFoundMode: 'root',
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
-    // Shown when a page takes more than a second to load its data.
+    // Shown when a page takes more than a second to load its data, unless the page
+    // sets its own time.
     defaultPendingComponent: Loading,
   })
   setupRouterSsrQueryIntegration({ router, queryClient })
-  if (typeof document !== 'undefined') opening = router.latestLocation.pathname
+  if (typeof document !== 'undefined') {
+    opening = router.latestLocation.pathname
+    router.subscribe('onResolved', () => {
+      isLoadingShown = false
+    })
+  }
   return router
 }
 
