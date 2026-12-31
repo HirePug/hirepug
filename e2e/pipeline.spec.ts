@@ -4,9 +4,11 @@ import {
   addTeammate,
   createBoard,
   chooseReason,
+  closeStage,
   createDraft,
   drag,
   expect,
+  openStage,
   openTab,
   queryDatabase,
   setStatus,
@@ -1410,9 +1412,11 @@ test.describe('two teammates', () => {
     await addCandidate(page, 'Carla Case')
     await mate.goto(page.url())
 
+    await openStage(page, 'Applied')
     await page.getByLabel('Strong yes').check()
     await page.getByLabel('Takeaways').fill('Fair')
     await page.getByRole('button', { name: 'Submit review' }).click()
+    await closeStage(page)
     await expect(page.getByText('1 × Strong yes')).toBeVisible()
     await openTab(page, 'Notes')
     await page.getByLabel('Add a note').fill('First line\nSecond line')
@@ -1422,17 +1426,23 @@ test.describe('two teammates', () => {
 
     // The other person starts with an empty form, not with Olga's.
     await mate.reload()
+    await openStage(mate, 'Applied')
     await expect(mate.getByRole('radio', { checked: true })).toHaveCount(0)
     await expect(mate.getByLabel('Takeaways')).toHaveValue('')
+    await closeStage(mate)
     await openTab(mate, 'Notes')
     await expect(mate.getByText('First line')).toBeVisible()
     await expect(mate.getByRole('button', { name: 'Edit note' })).toHaveCount(0)
     await expect(mate.getByRole('button', { name: 'Delete note' })).toHaveCount(
       0,
     )
+    const theirs = await openStage(mate, 'Applied')
     await mate.getByLabel('No', { exact: true }).check()
     await mate.getByRole('button', { name: 'Submit review' }).click()
-    await expect(mate.getByText('1 × No, 1 × Strong yes')).toBeVisible()
+    await expect(theirs.getByText(/^1 × /)).toHaveText([
+      '1 × No',
+      '1 × Strong yes',
+    ])
     await expect(mate.getByText('Olga Owner: Strong yes')).toBeVisible()
 
     await page.getByRole('button', { name: 'Edit note' }).click()
