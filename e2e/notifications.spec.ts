@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -877,6 +877,108 @@ for (const last of ['older ones', 'the marking'] as const)
     await expect(toasts(page)).toHaveText(['Marked as read'])
     await expectNumber(page, '', 'Notifications')
   })
+
+test('a press takes away the error of an earlier one, whichever button it was', async ({
+  page,
+  context,
+}) => {
+  test.slow()
+  const company = 'Old Errors'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'New Ned'] })
+  await tell(company, 'Ann One', 60)
+  /** Opens the page, with one that waits. */
+  const open = async () => {
+    await page.goto(feed, { waitUntil: 'networkidle' })
+    await tellNow(company, 'New Ned')
+    await comeBack(page)
+    await expect(showNew(page, 1)).toBeVisible()
+  }
+  // An error fades after four seconds, so nothing here may wait for that.
+  const failTo = async (...buttons: Locator[]) => {
+    await context.setOffline(true)
+    for (const button of buttons) {
+      await button.click()
+      await expect(button).toHaveAttribute('aria-disabled', 'false')
+      await expect(toasts(page)).toHaveText([/could not be reached/], {
+        timeout: 2000,
+      })
+    }
+    await context.setOffline(false)
+    expect(await toasts(page).count()).toBe(1)
+  }
+
+  await open()
+  await failTo(showNew(page, 1), showMore(page), markAll(page))
+  await showNew(page, 1).click()
+  await expect(items(page)).toHaveCount(51)
+  expect(await toasts(page).count()).toBe(0)
+  await failTo(markAll(page))
+  await showMore(page).click()
+  await expect(items(page)).toHaveCount(61)
+  expect(await toasts(page).count()).toBe(0)
+
+  for (const button of [showNew(page, 1), showMore(page)]) {
+    await open()
+    await failTo(button)
+    await markAll(page).click()
+    await expect(toasts(page).filter({ hasText: 'Marked' })).toBeVisible()
+    expect(await toasts(page).allTextContents()).toEqual(['Marked as read'])
+    await expect(unreadItems(page)).toHaveCount(0)
+  }
+})
+
+test('an error that comes after another button was pressed stays', async ({
+  page,
+}) => {
+  const company = 'Later Errors'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await tell(company, 'Ann One', 60)
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  const marking = await hold(
+    page,
+    (route) => route.request().method() === 'POST',
+  )
+  const cut = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (!isAbout(route.request().url(), 'after')) return route.fallback()
+    await cut.promise
+    await route.abort()
+  })
+  await showMore(page).click()
+  await markAll(page).click()
+  await marking.answered
+  cut.resolve()
+  await expect(toasts(page)).toHaveText([/could not be reached/])
+  marking.letGo()
+  await expect(toasts(page)).toHaveCount(2)
+  await expect(toasts(page).filter({ hasText: 'reached' })).toHaveCount(1)
+  await expect(toasts(page).filter({ hasText: 'Marked as read' })).toHaveCount(
+    1,
+  )
+  await expect(unreadItems(page)).toHaveCount(0)
+  await expect(items(page)).toHaveCount(50)
+
+  // Two that fail together leave one.
+  await page.unrouteAll()
+  await tell(company, 'Ann One')
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  const cutBoth = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    await cutBoth.promise
+    await route.abort()
+  })
+  await showMore(page).click()
+  await markAll(page).click()
+  cutBoth.resolve()
+  for (const button of [showMore(page), markAll(page)])
+    await expect(button).toHaveAttribute('aria-disabled', 'false')
+  // Before one can fade.
+  await expect(toasts(page)).toHaveText([/could not be reached/], {
+    timeout: 2000,
+  })
+})
 
 test('the answer to a button does nothing to a later visit', async ({
   page,
