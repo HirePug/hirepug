@@ -257,7 +257,7 @@ test('saves what is typed while an earlier draft is on its way', async ({
   const here = stage(page, 'Screening')
   const status = here.getByRole('status')
   const saving = await holdSending(page)
-  const first = page.waitForRequest((request) => request.method() === 'POST')
+  const first = page.waitForRequest((request) => sends(request, 'One'))
   await takeaways(here).fill('One')
   await first
   await takeaways(here).fill('One two')
@@ -269,7 +269,7 @@ test('saves what is typed while an earlier draft is on its way', async ({
 
   // Back to what was saved before the one on its way.
   const again = await holdSending(page)
-  const second = page.waitForRequest((request) => request.method() === 'POST')
+  const second = page.waitForRequest((request) => sends(request, 'Three'))
   await takeaways(here).fill('Three')
   await second
   await takeaways(here).fill('One two')
@@ -741,7 +741,9 @@ test('a draft is deleted after a question', async ({ page }) => {
 
   // While a draft is on its way.
   const saving = await holdSending(page)
-  const sent = page.waitForRequest((request) => request.method() === 'POST')
+  const sent = page.waitForRequest((request) =>
+    sends(request, 'Half a thought'),
+  )
   await takeaways(here).fill('Half a thought')
   await sent
   await cancel.click()

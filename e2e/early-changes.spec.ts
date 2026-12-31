@@ -212,8 +212,18 @@ test('an early choice of the time zone counts too', async ({ page }) => {
   await expectNothingToSave(page)
 })
 
+/** The stylesheet can come after the text, and changes the place of everything. */
+const styled = (page: Page) =>
+  page.waitForFunction(() => {
+    const links = document.querySelectorAll<HTMLLinkElement>(
+      'link[rel="stylesheet"]',
+    )
+    return links.length > 0 && [...links].every(({ sheet }) => sheet)
+  })
+
 const scrollTop = (page: Page) => page.evaluate(() => Math.round(scrollY))
 const scrollDown = async (page: Page, to = 400) => {
+  await styled(page)
   // Until the whole page has arrived there may be nothing to scroll.
   await expect(async () => {
     await page.evaluate((top) => scrollTo(0, top), to)
@@ -639,6 +649,7 @@ test('Search can be pressed once the page is ready', async ({ page }) => {
   const release = await holdScripts(page)
   await page.goto('/dashboard', { waitUntil: 'commit' })
   await expect(search).toBeDisabled()
+  await styled(page)
   const before = await search.boundingBox()
   await release()
   await expect(search).toBeEnabled()
@@ -1034,8 +1045,7 @@ test('early choices for the widget count', async ({ page }) => {
   let before: Awaited<ReturnType<typeof places>> = []
   await openCareersEarly(page, async () => {
     for (const button of buttons) await expect(button).toBeDisabled()
-    // From the stylesheet, which can come after the buttons.
-    await expect(theme.first()).toHaveCSS('min-height', '40px')
+    await styled(page)
     await page.evaluate(() => document.fonts.ready)
     before = await places()
   })

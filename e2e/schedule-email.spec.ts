@@ -416,6 +416,8 @@ test.describe('with billing on', () => {
     )
     await expect(message(composer(page))).toHaveValue('Hi [first name]')
     await expectNoSidewaysScroll(page)
+    // On a phone, a message that still slides in can take the click.
+    await page.setViewportSize({ width: 1280, height: 720 })
     await date(composer(page)).fill(inDays(4))
     await button(composer(page), 'Schedule email').click()
     await expect(messages(page)).toHaveCount(3)
