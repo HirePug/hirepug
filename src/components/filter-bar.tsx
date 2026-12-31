@@ -400,6 +400,8 @@ function Chip({
   useLayoutEffect(() => {
     const line = pill.current?.parentElement
     if (!open || !line || !pill.current) return
+    // On a phone, a new chip can be below what is in sight, and its choices too.
+    pill.current.scrollIntoView({ block: 'nearest' })
     setRoom(
       line.getBoundingClientRect().right -
         pill.current.getBoundingClientRect().left,
