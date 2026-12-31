@@ -895,22 +895,17 @@ test('nothing moves for "Save your changes first."', async ({ page }) => {
   }
 })
 
-/** All of the focus ring is inside every box that hides what does not fit. */
+/** All of the focus ring is inside the box that hides what does not fit. */
 async function expectWholeRing(control: Locator) {
-  await control.focus()
+  await expect(control).toBeFocused()
   await expect(control).toHaveCSS('outline-style', 'solid')
   const cut = await control.evaluate((element) => {
-    // Room is added in the box, so a phone may have to scroll it to its edge.
-    element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = element.closest('nav, [data-slot=table-container]')!
     const style = getComputedStyle(element)
     const ring =
       parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
-    const at = element.getBoundingClientRect()
-    const edge = box.getBoundingClientRect()
-    if (at.left - ring < edge.left) box.scrollLeft -= 8
-    if (at.right + ring > edge.right) box.scrollLeft += 8
     const { left, right, top, bottom } = element.getBoundingClientRect()
+    const edge = box.getBoundingClientRect()
     return Math.max(
       edge.left - (left - ring),
       right + ring - edge.right,
@@ -938,10 +933,33 @@ test('the focus ring of a tab, and of what is in the table, is whole', async ({
       ['/dashboard/jobs', 'Job status', 4],
     ] as const) {
       await page.goto(path, { waitUntil: 'networkidle' })
-      await useKeyboard()
-      const tabs = page.getByRole('navigation', { name }).getByRole('link')
+      const row = page.getByRole('navigation', { name })
+      const tabs = row.getByRole('link')
       await expect(tabs).toHaveCount(count)
-      for (const link of await tabs.all()) await expectWholeRing(link)
+      // Along the row and back with the keyboard alone: the row has to scroll
+      // by itself. The page does not.
+      await tabs.first().focus()
+      await page.keyboard.press('Shift+Tab')
+      const before = await page.evaluate(() => window.scrollY)
+      const links = await tabs.all()
+      for (const link of links) {
+        await page.keyboard.press('Tab')
+        await expectWholeRing(link)
+      }
+      for (const link of links.slice(0, -1).reverse()) {
+        await page.keyboard.press('Shift+Tab')
+        await expectWholeRing(link)
+      }
+      expect(await page.evaluate(() => window.scrollY)).toBe(before)
+      // A press does not move what is under the finger. On a phone, only the
+      // first pixels of the last tab show.
+      const last = (await tabs.last().boundingBox())!
+      await page.mouse.move(last.x + 2, last.y + 10)
+      await page.mouse.down()
+      await expect(tabs.last()).toBeFocused()
+      expect(await row.evaluate((element) => element.scrollLeft)).toBe(0)
+      await page.mouse.move(0, 0)
+      await page.mouse.up()
     }
   }
   const table = page.getByRole('main').getByRole('table')
@@ -951,7 +969,19 @@ test('the focus ring of a tab, and of what is in the table, is whole', async ({
     await page.goto('/dashboard/jobs', { waitUntil: 'networkidle' })
     await useKeyboard()
     expect(await controls.count()).toBeGreaterThan(5)
-    for (const control of await controls.all()) await expectWholeRing(control)
+    for (const control of await controls.all()) {
+      await control.focus()
+      // Room is added in the box, so a phone may have to scroll it to its edge.
+      await control.evaluate((element) => {
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const box = element.closest('[data-slot=table-container]')!
+        const at = element.getBoundingClientRect()
+        const edge = box.getBoundingClientRect()
+        if (at.left - 6 < edge.left) box.scrollLeft -= 8
+        if (at.right + 6 > edge.right) box.scrollLeft += 8
+      })
+      await expectWholeRing(control)
+    }
     await expectNoSidewaysScroll(page)
     // The table is as wide as what is above it.
     if (width >= 640) {
