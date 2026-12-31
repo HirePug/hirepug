@@ -196,6 +196,10 @@ it('an unlisted job is open, but left out of the public lists', async () => {
     (await jobs.listOpenJobs(orgA)).map((row) => row.slug).sort()
 
   expect(await slugs()).toEqual(['engineer'])
+  expect((await jobs.listFeedJobs(orgA)).map(({ slug }) => slug)).toEqual([
+    'engineer',
+  ])
+  expect(await jobs.listFeedJobs(orgB)).toEqual([])
   expect(await jobs.findOpenJob(hidden)).toBeDefined()
   expect(
     await jobs.listJobs(asOwner(orgA), { status: 'open', q: '' }),
@@ -314,6 +318,7 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
   const jobId = await jobs.createJob(asOwner(orgA, userId), {
     ...input,
     visibility: 'unlisted',
+    experienceLevel: 'senior',
   })
   await jobs.addStage(asOwner(orgA), jobId, 'Test task')
   await jobs.saveQuestion(asOwner(orgA), jobId, undefined, {
@@ -344,6 +349,7 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     description: input.description,
     status: 'draft',
     visibility: 'unlisted',
+    experienceLevel: 'senior',
     confirmationTemplateId,
     slug: null,
     publishedAt: null,

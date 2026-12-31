@@ -113,6 +113,15 @@ test('a change made before an existing job is ready counts too', async ({
   await employment.selectOption('Full-time')
   await expectNothingToSave(page)
 
+  const experience = page.getByLabel('Experience level')
+  await openEarly(page, path, async () => {
+    await experience.selectOption('Mid level')
+  })
+  await expect(experience).toHaveValue('mid')
+  await expectUnsaved(page)
+  await experience.selectOption('Not specified')
+  await expectNothingToSave(page)
+
   const date = page.getByLabel('Date', { exact: true })
   await openEarly(page, path, () => date.fill('2099-01-31'))
   await expect(date).toHaveValue('2099-01-31')

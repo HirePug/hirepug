@@ -29,7 +29,7 @@ export const Route = createFileRoute('/_app/settings/locations')({
 const questions: [string, string][] = [
   [
     'What is the address for?',
-    "Search engines and job sites use it to show your jobs to people nearby. It is not shown on your careers page, but it is public: it is in the data of the page of each open, listed job that is not remote. Don't enter a private address.",
+    "Search engines and job sites use it to show your jobs to people nearby. It is not shown on your careers page, but it is public: it is in the data of the page of each open, listed job, and in your job feed (without the street). For a remote job only the country is used. Don't enter a private address.",
   ],
   [
     'What happens when I rename a location?',

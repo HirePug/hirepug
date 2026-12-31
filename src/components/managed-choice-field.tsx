@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UseQueryOptions } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
-import type { Ref } from 'react'
+import { useId, useRef, useState } from 'react'
+import type { ReactNode, Ref } from 'react'
 import {
   FieldShell,
   errorMessage,
@@ -28,6 +28,7 @@ export function ManagedChoiceField({
   addItem,
   saved,
   error,
+  note,
   onError,
   onChange,
   onAdding,
@@ -44,6 +45,9 @@ export function ManagedChoiceField({
   /** The one the job has, which can be archived. */
   saved?: { id: string; name: string }
   error?: string
+  /** Advice about the choice, under the field. Gets undefined for none, and is
+   * not asked about one that the list does not have, or not yet. */
+  note?: (item?: ManagedItem) => ReactNode
   /** Gets why a name was refused, or nothing once that no longer matters. */
   onError: (message?: string) => void
   /** After another choice. */
@@ -58,7 +62,7 @@ export function ManagedChoiceField({
   const [news, setNews] = useState('')
   // Counts the choices: one made while another is added wins.
   const choices = useRef(0)
-  const { chosen, missing, choose, ...messages } = useManagedChoice({
+  const { chosen, gone, missing, choose, ...messages } = useManagedChoice({
     items,
     saved,
     noun,
@@ -68,6 +72,10 @@ export function ManagedChoiceField({
     error,
     hint: adding && `Adding "${adding}"…`,
   })
+  const noteId = useId()
+  const item = data?.find(({ id }) => id === chosen?.id)
+  const advice =
+    adding === undefined && !gone && (!chosen || item) && note?.(item)
   const start = (name?: string) => {
     setAdding(name)
     onAdding(name !== undefined)
@@ -109,6 +117,11 @@ export function ManagedChoiceField({
         {(props) => (
           <SearchSelect
             {...props}
+            aria-describedby={
+              [props['aria-describedby'], advice && noteId]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             ref={ref}
             items={items}
             missing={missing}
@@ -124,6 +137,14 @@ export function ManagedChoiceField({
           />
         )}
       </FieldShell>
+      {advice && (
+        <p
+          id={noteId}
+          className="mt-1.5 text-[15px] leading-[1.45] text-muted-foreground"
+        >
+          {advice}
+        </p>
+      )}
       <span role="status" className="sr-only">
         {news}
       </span>

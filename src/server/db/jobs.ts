@@ -868,6 +868,20 @@ export function listOpenJobs(orgId: string) {
     .orderBy(desc(job.publishedAt))
 }
 
+/** The same jobs with everything that job boards ask for. */
+export const listFeedJobs = (orgId: string) =>
+  getDb()
+    .select({
+      job,
+      slug: sql<string>`${job.slug}`,
+      location: locationName,
+      address: addressColumns,
+    })
+    .from(job)
+    .leftJoin(location, eq(location.id, job.locationId))
+    .where(isListed(orgId))
+    .orderBy(desc(job.publishedAt))
+
 /** The names that those jobs have from a list, in the order of the settings. */
 async function listOpenNames(
   orgId: string,

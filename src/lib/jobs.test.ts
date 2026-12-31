@@ -20,6 +20,7 @@ const form = {
   locationId: '',
   workplaceType: 'remote',
   employmentType: 'full_time',
+  experienceLevel: '',
   description: '',
   salaryMin: '',
   salaryMax: '',
@@ -49,6 +50,14 @@ describe('jobSchema', () => {
     expect(errorOn({ visibility: 'unlisted' })).toBeUndefined()
     expect(errorOn({ visibility: 'secret' })).toBe('visibility')
     expect(errorOn({ visibility: undefined })).toBe('visibility')
+  })
+
+  it('has an experience level, or none', () => {
+    const level = (experienceLevel: string) =>
+      jobSchema.parse({ ...form, experienceLevel }).experienceLevel
+    expect(level('')).toBeNull()
+    expect(level('senior')).toBe('senior')
+    expect(errorOn({ experienceLevel: 'boss' })).toBe('experienceLevel')
   })
 
   it('checks the salary', () => {

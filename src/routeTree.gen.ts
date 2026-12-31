@@ -67,6 +67,7 @@ import { Route as AppSettingsTemplatesIndexRouteImport } from './routes/_app/set
 import { Route as AppSettingsTemplatesTemplateIdRouteImport } from './routes/_app/settings/templates/$templateId'
 import { Route as ApiExportCandidatesCandidateIdRouteImport } from './routes/api/export.candidates.$candidateId'
 import { Route as ApiPublicOrgSlugJobsDotjsonRouteImport } from './routes/api/public/$orgSlug/jobs[.]json'
+import { Route as ApiPublicOrgSlugJobsDotxmlRouteImport } from './routes/api/public/$orgSlug/jobs[.]xml'
 import { Route as AppDashboardJobsJobIdIndexRouteImport } from './routes/_app/dashboard/jobs/$jobId/index'
 import { Route as AppDashboardJobsJobIdApplicantsRouteImport } from './routes/_app/dashboard/jobs/$jobId/applicants'
 import { Route as AppDashboardJobsJobIdDetailsRouteImport } from './routes/_app/dashboard/jobs/$jobId/details'
@@ -373,6 +374,12 @@ const ApiPublicOrgSlugJobsDotjsonRoute =
     path: '/api/public/$orgSlug/jobs.json',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicOrgSlugJobsDotxmlRoute =
+  ApiPublicOrgSlugJobsDotxmlRouteImport.update({
+    id: '/api/public/$orgSlug/jobs.xml',
+    path: '/api/public/$orgSlug/jobs.xml',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AppDashboardJobsJobIdIndexRoute =
   AppDashboardJobsJobIdIndexRouteImport.update({
     id: '/',
@@ -464,6 +471,7 @@ export interface FileRoutesByFullPath {
   '/settings/templates/$templateId': typeof AppSettingsTemplatesTemplateIdRoute
   '/api/export/candidates/$candidateId': typeof ApiExportCandidatesCandidateIdRoute
   '/api/public/$orgSlug/jobs.json': typeof ApiPublicOrgSlugJobsDotjsonRoute
+  '/api/public/$orgSlug/jobs.xml': typeof ApiPublicOrgSlugJobsDotxmlRoute
   '/dashboard/candidates/': typeof AppDashboardCandidatesIndexRoute
   '/dashboard/jobs/': typeof AppDashboardJobsIndexRoute
   '/settings/templates/': typeof AppSettingsTemplatesIndexRoute
@@ -525,6 +533,7 @@ export interface FileRoutesByTo {
   '/settings/templates/$templateId': typeof AppSettingsTemplatesTemplateIdRoute
   '/api/export/candidates/$candidateId': typeof ApiExportCandidatesCandidateIdRoute
   '/api/public/$orgSlug/jobs.json': typeof ApiPublicOrgSlugJobsDotjsonRoute
+  '/api/public/$orgSlug/jobs.xml': typeof ApiPublicOrgSlugJobsDotxmlRoute
   '/dashboard/candidates': typeof AppDashboardCandidatesIndexRoute
   '/dashboard/jobs': typeof AppDashboardJobsIndexRoute
   '/settings/templates': typeof AppSettingsTemplatesIndexRoute
@@ -592,6 +601,7 @@ export interface FileRoutesById {
   '/_app/settings/templates/$templateId': typeof AppSettingsTemplatesTemplateIdRoute
   '/api/export/candidates/$candidateId': typeof ApiExportCandidatesCandidateIdRoute
   '/api/public/$orgSlug/jobs.json': typeof ApiPublicOrgSlugJobsDotjsonRoute
+  '/api/public/$orgSlug/jobs.xml': typeof ApiPublicOrgSlugJobsDotxmlRoute
   '/_app/dashboard/candidates/': typeof AppDashboardCandidatesIndexRoute
   '/_app/dashboard/jobs/': typeof AppDashboardJobsIndexRoute
   '/_app/settings/templates/': typeof AppSettingsTemplatesIndexRoute
@@ -658,6 +668,7 @@ export interface FileRouteTypes {
     | '/settings/templates/$templateId'
     | '/api/export/candidates/$candidateId'
     | '/api/public/$orgSlug/jobs.json'
+    | '/api/public/$orgSlug/jobs.xml'
     | '/dashboard/candidates/'
     | '/dashboard/jobs/'
     | '/settings/templates/'
@@ -719,6 +730,7 @@ export interface FileRouteTypes {
     | '/settings/templates/$templateId'
     | '/api/export/candidates/$candidateId'
     | '/api/public/$orgSlug/jobs.json'
+    | '/api/public/$orgSlug/jobs.xml'
     | '/dashboard/candidates'
     | '/dashboard/jobs'
     | '/settings/templates'
@@ -785,6 +797,7 @@ export interface FileRouteTypes {
     | '/_app/settings/templates/$templateId'
     | '/api/export/candidates/$candidateId'
     | '/api/public/$orgSlug/jobs.json'
+    | '/api/public/$orgSlug/jobs.xml'
     | '/_app/dashboard/candidates/'
     | '/_app/dashboard/jobs/'
     | '/_app/settings/templates/'
@@ -818,6 +831,7 @@ export interface RootRouteChildren {
   JobsOrgSlugIndexRoute: typeof JobsOrgSlugIndexRoute
   ApiExportCandidatesCandidateIdRoute: typeof ApiExportCandidatesCandidateIdRoute
   ApiPublicOrgSlugJobsDotjsonRoute: typeof ApiPublicOrgSlugJobsDotjsonRoute
+  ApiPublicOrgSlugJobsDotxmlRoute: typeof ApiPublicOrgSlugJobsDotxmlRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1228,6 +1242,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicOrgSlugJobsDotjsonRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/$orgSlug/jobs.xml': {
+      id: '/api/public/$orgSlug/jobs.xml'
+      path: '/api/public/$orgSlug/jobs.xml'
+      fullPath: '/api/public/$orgSlug/jobs.xml'
+      preLoaderRoute: typeof ApiPublicOrgSlugJobsDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/dashboard/jobs/$jobId/': {
       id: '/_app/dashboard/jobs/$jobId/'
       path: '/'
@@ -1431,6 +1452,7 @@ const rootRouteChildren: RootRouteChildren = {
   JobsOrgSlugIndexRoute: JobsOrgSlugIndexRoute,
   ApiExportCandidatesCandidateIdRoute: ApiExportCandidatesCandidateIdRoute,
   ApiPublicOrgSlugJobsDotjsonRoute: ApiPublicOrgSlugJobsDotjsonRoute,
+  ApiPublicOrgSlugJobsDotxmlRoute: ApiPublicOrgSlugJobsDotxmlRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

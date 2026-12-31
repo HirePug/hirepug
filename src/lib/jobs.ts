@@ -19,6 +19,12 @@ export const employmentTypes = {
   temporary: 'Temporary',
   internship: 'Internship',
 }
+export const experienceLevels = {
+  entry: 'Entry level',
+  mid: 'Mid level',
+  senior: 'Senior level',
+  lead: 'Lead',
+}
 export const salaryPeriods = {
   year: 'per year',
   month: 'per month',
@@ -176,20 +182,19 @@ const amount = z.preprocess(
 )
 
 /** Empty in the form, null everywhere else: none. */
-const optionalId = z.preprocess(
-  (value) => (value === '' ? null : value),
-  z.uuid().nullable(),
-)
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === '' ? null : value), schema.nullable())
 
 const currencies = new Set(Intl.supportedValuesOf('currency'))
 
 export const jobSchema = z
   .object({
     title: shortText.min(1, 'Enter a job title.'),
-    departmentId: optionalId,
-    locationId: optionalId,
+    departmentId: optional(z.uuid()),
+    locationId: optional(z.uuid()),
     workplaceType: z.enum(keysOf(workplaceTypes)),
     employmentType: z.enum(keysOf(employmentTypes)),
+    experienceLevel: optional(z.enum(keysOf(experienceLevels))),
     description: z.string().max(100_000, 'This description is too long.'),
     salaryMin: amount,
     salaryMax: amount,

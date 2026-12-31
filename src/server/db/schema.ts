@@ -39,6 +39,7 @@ import { interviewStatuses } from '#/lib/interviews.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   employmentTypes,
+  experienceLevels,
   fieldSettings,
   initialStages,
   jobRoles,
@@ -296,6 +297,7 @@ export const job = pgTable(
     locationId: uuid().references(() => location.id),
     workplaceType: text({ enum: keysOf(workplaceTypes) }).notNull(),
     employmentType: text({ enum: keysOf(employmentTypes) }).notNull(),
+    experienceLevel: text({ enum: keysOf(experienceLevels) }),
     // Sanitised HTML, see server/sanitize.ts.
     description: text().notNull().default(''),
     salaryMin: integer(),
