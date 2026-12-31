@@ -92,7 +92,7 @@ export function TraitsEditor({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const { root, focusOn } = useListFocus(false)
+  const { root, setFocus, focusOn } = useListFocus(false)
 
   function change(next: Row[], from = '') {
     setRows(next)
@@ -105,7 +105,8 @@ export function TraitsEditor({
     change(
       moved(ids, index, by).map((id) => rows.find((row) => row.id === id)!),
     )
-    void focusOn(...movedButton(ids[index]!, by))
+    // At once: a moment later the person can have gone on to another button.
+    setFocus(movedButton(ids[index]!, by))
   }
   function remove(index: number) {
     const next = rows.filter((_, at) => at !== index)

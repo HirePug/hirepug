@@ -158,6 +158,38 @@ test('the traits editor moves the focus along, and stops at ten', async ({
   await expect(row(page, 'Skills interview')).toContainText(skills)
 })
 
+test('the focus follows a moved trait, and stays with who went on', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Quick Keys')
+  await open(page, '/settings/scorecards')
+  await button(page, 'Edit traits of Skills interview').click()
+  const editor = form(page, 'Traits of Skills interview')
+  await expect(trait(editor, 1)).toBeFocused()
+  // From here on, whatever the page does a moment later waits for `runFor`.
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 60_000)
+
+  await button(editor, 'Move trait 1 down').press('Enter')
+  await expect(trait(editor, 2)).toHaveValue('Job knowledge')
+  await button(editor, 'Move trait 2 up').focus()
+  await page.clock.runFor(1000)
+  await expect(button(editor, 'Move trait 2 up')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(trait(editor, 1)).toHaveValue('Job knowledge')
+
+  // At the top and at the bottom, the other arrow gets it.
+  await page.clock.runFor(1000)
+  await expect(button(editor, 'Move trait 1 down')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.clock.runFor(1000)
+  await expect(button(editor, 'Move trait 2 down')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(trait(editor, 3)).toHaveValue('Job knowledge')
+  await page.clock.runFor(1000)
+  await expect(button(editor, 'Move trait 3 up')).toBeFocused()
+})
+
 test('traits that someone else changed are not replaced unasked', async ({
   page,
 }) => {
