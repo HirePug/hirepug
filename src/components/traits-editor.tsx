@@ -36,8 +36,13 @@ type Row = {
   isNew?: boolean
 }
 
-const toRows = (traits: string[]): Row[] =>
-  traits.map((text) => ({ id: crypto.randomUUID(), text }))
+let made = 0
+/** Counts, because browsers offer `crypto.randomUUID` only over HTTPS. */
+const toRow = (text: string, isNew = false): Row => ({
+  id: `trait-${++made}`,
+  text,
+  isNew,
+})
 
 const inputOf = (id: string) => `${rowOf(id)} input`
 
@@ -73,10 +78,9 @@ export function TraitsEditor({
   const noteId = useId()
   const [rows, setRows] = useState(() =>
     // Always somewhere to type.
-    toRows(traits.length > 0 ? traits : ['']).map((row, index): Row => ({
-      ...row,
-      isNew: index === 0,
-    })),
+    (traits.length > 0 ? traits : ['']).map((text, index) =>
+      toRow(text, index === 0),
+    ),
   )
   /** The scorecard that the fields were filled with, until they are changed. */
   const [startedFrom, setStartedFrom] = useState('')
@@ -185,7 +189,12 @@ export function TraitsEditor({
             value={startedFrom}
             disabled={saving}
             focusOn={focusOn}
-            onChoose={(id, chosen) => change(toRows(chosen), id)}
+            onChoose={(id, chosen) =>
+              change(
+                chosen.map((text) => toRow(text)),
+                id,
+              )
+            }
           />
         )}
         <div>
@@ -220,12 +229,7 @@ export function TraitsEditor({
               variant="secondary"
               size="sm"
               disabled={isFull || saving}
-              onClick={() =>
-                change([
-                  ...rows,
-                  { id: crypto.randomUUID(), text: '', isNew: true },
-                ])
-              }
+              onClick={() => change([...rows, toRow('', true)])}
             >
               <PlusIcon />
               Add trait
