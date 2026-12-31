@@ -264,7 +264,7 @@ test('people who were rejected can be selected and tagged', async ({
     page
       .getByRole('group', { name: 'Selected candidates' })
       .getByRole('button'),
-  ).toHaveText(['Add tag…'])
+  ).toHaveText(['Add tag…', 'Send email…'])
   await page.getByRole('button', { name: 'Add tag…' }).click()
   await field(page).fill('Next time')
   await field(page).press('Enter')

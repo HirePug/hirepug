@@ -161,6 +161,10 @@ const reject = (ids: string[], attached: AttachmentInput[]) =>
       email: { ...text, files },
     }),
   )
+const writeTo = (ids: string[], attached: AttachmentInput[]) =>
+  withUploads(viewer(), attached, (files) =>
+    emails.sendBulkEmail(viewer(), ids, { ...text, files }),
+  )
 const save = (
   templateId: string | undefined,
   attached: AttachmentInput[],
@@ -287,6 +291,36 @@ describe('an email to a candidate', () => {
     )
   })
 
+  it('has one file for several people, which stays for the others', async () => {
+    Object.assign(env, { BILLING_ENABLED: true, EMAIL_DAILY_CAP_TRIAL: 2 })
+    const ids = [await apply('A'), await apply('B'), await apply('C')]
+    await writeTo(ids, [pdf('a.pdf')])
+    expect(await count.files()).toBe(1)
+    expect(await stored()).toBe(1)
+    expect(await delivered()).toEqual([
+      ['a@example.com', 'a.pdf'],
+      ['b@example.com', 'a.pdf'],
+    ])
+    // Also for the one above the limit.
+    expect(await attachments(ids[2]!)).toEqual(['a.pdf'])
+    const { candidate } = await find(ids[2]!)
+    const download = Buffer.from(
+      (await exportCandidate(viewer(), candidate.id))!,
+    )
+    for (const part of [
+      '"status": "not_sent"',
+      '"unsentReason": "daily_limit"',
+      'attachments/1 a.pdf',
+    ])
+      expect(download.includes(part)).toBe(true)
+
+    for (const [index, left] of [1, 1, 0].entries()) {
+      const person = (await find(ids[index]!)).candidate.id
+      await deleteCandidate(orgA, ada, person)
+      expect(await stored()).toBe(left)
+    }
+  })
+
   it('is in the download of the data, with its files', async () => {
     const id = await apply('Grace')
     await send(id, [pdf('a.pdf')])
@@ -342,6 +376,7 @@ describe('files that are refused', () => {
       () => send(id, attached),
       () => edit(id, waiting.id, attached),
       () => reject([other], attached),
+      () => writeTo([id, other], attached),
       () => save(own.id, attached),
       () => save(undefined, attached, 'New'),
       () =>
@@ -389,6 +424,13 @@ describe('files that are refused', () => {
         await getDb().update(jobTable).set({ isSample: true })
         return send(id, [pdf('a.pdf')])
       },
+    ],
+    [
+      'one of several people of another company',
+      (id: string) =>
+        withUploads({ orgId: orgB, userId: ada }, [pdf('a.pdf')], (files) =>
+          emails.sendBulkEmail(asOwner(orgB, ada), [id], { ...text, files }),
+        ),
     ],
     [
       'the storage',

@@ -261,4 +261,114 @@ test.describe('with billing on', () => {
     await dialog.getByRole('button', { name: 'Reject', exact: true }).click()
     await expect(page.getByText('2 candidates rejected')).toBeVisible()
   })
+
+  /** A job's table with two people, both selected, and the dialog to write to
+   * them. Wanda is the first. */
+  async function writeToTwo(page: Page, company: string, used: number) {
+    await openCandidate(page, company)
+    await page.getByRole('link', { name: 'Baker' }).click()
+    await addCandidate(page, 'Wanda Wheat')
+    await setCount(company, used)
+    await page.getByRole('link', { name: 'Baker' }).click()
+    await page.getByRole('button', { name: 'Table' }).click()
+    await page.getByLabel('Select all on this page').check()
+    await page.getByRole('button', { name: 'Send email…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Write to 2 candidates' })
+    await dialog.getByLabel('Subject').fill('Delay')
+    await dialog
+      .getByRole('textbox', { name: 'Message' })
+      .fill('Hi [full name]')
+    return { dialog, send: dialog.getByRole('button', { name: 'Send' }) }
+  }
+  const box = (page: Page, name: string) => page.getByLabel(`Select ${name}`)
+  const countOf = (company: string) =>
+    queryDatabase(
+      'billing',
+      `select count from email_count join organization
+         on organization.id = organization_id where name = $1`,
+      [company],
+    )
+
+  test('an email to several people goes to as many as the limit allows', async ({
+    page,
+  }) => {
+    const { dialog, send: button } = await writeToTwo(page, 'Capped Mailing', 1)
+    await expect(dialog).toContainText(
+      '1 of 2 emails to candidates left today, for your whole company. Only the first person in the table gets this email. For the others it is marked "Not sent: daily limit".',
+    )
+    await expectNoSidewaysScroll(page)
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBe(0)
+    await button.click()
+    await expect(
+      page.getByText(
+        '1 of 2 emails queued. The others were not sent: daily limit.',
+      ),
+    ).toBeVisible()
+    await expect(box(page, 'Wanda Wheat')).not.toBeChecked()
+    await expect(box(page, 'Rosa Rye')).toBeChecked()
+    expect(await countOf('Capped Mailing')).toEqual([{ count: 2 }])
+
+    await page.getByRole('link', { name: 'Rosa Rye' }).click()
+    await expect(
+      page.getByText('Olga Owner wrote an email: Delay Not sent: daily limit'),
+    ).toBeVisible()
+    await openTab(page, 'Emails')
+    await expect(
+      page.getByRole('tabpanel', { name: 'Emails' }).getByRole('listitem'),
+    ).toContainText(/Hi Rosa Rye.*Not sent: daily limit/)
+    await expectNoSidewaysScroll(page)
+  })
+
+  test('with none left, an email to several people is only recorded', async ({
+    page,
+  }) => {
+    const { dialog, send: button } = await writeToTwo(page, 'Capped Silence', 2)
+    await expect(dialog).toContainText(
+      `${usedUp} Nobody gets this email now. It is marked "Not sent: daily limit".`,
+    )
+    await button.click()
+    await expect(toasts(page)).toHaveText('No email was sent: daily limit.')
+    await expect(box(page, 'Wanda Wheat')).toBeChecked()
+    await expect(box(page, 'Rosa Rye')).toBeChecked()
+    expect(await countOf('Capped Silence')).toEqual([{ count: 2 }])
+  })
+
+  test('the message says what happened when a teammate was faster', async ({
+    page,
+  }) => {
+    const { dialog, send: button } = await writeToTwo(page, 'Capped Race', 0)
+    await expect(
+      dialog.getByText(
+        '2 of 2 emails to candidates left today, for your whole company.',
+        { exact: true },
+      ),
+    ).toBeVisible()
+    await setCount('Capped Race', 1)
+    await button.click()
+    await expect(
+      page.getByText(
+        '1 of 2 emails queued. The others were not sent: daily limit.',
+      ),
+    ).toBeVisible()
+  })
+
+  test('a read-only company writes to nobody', async ({ page }) => {
+    const { dialog, send: button } = await writeToTwo(page, 'Capped Lapse', 0)
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 day'
+       from organization where organization.id = organization_id and name = $1`,
+      ['Capped Lapse'],
+    )
+    await button.click()
+    await expect(dialog.getByRole('alert').last()).toHaveText(
+      'This account is read-only until an owner chooses a plan.',
+    )
+    await expect(dialog.getByRole('textbox', { name: 'Message' })).toHaveValue(
+      'Hi [full name]',
+    )
+    expect(await countOf('Capped Lapse')).toEqual([{ count: 0 }])
+  })
 })

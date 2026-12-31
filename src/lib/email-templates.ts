@@ -220,7 +220,7 @@ export const unsentStatuses = ['scheduled', 'canceled', 'not_sent'] as const
 export const isUnsent = (status: string) =>
   unsentStatuses.some((unsent) => unsent === status)
 
-/** Why HirePug did not send a scheduled email. Empty when someone canceled it. */
+/** Why HirePug did not send an email. Empty when someone canceled it. */
 export const unsentReasons = [
   'rejected',
   'withdrawn',
@@ -229,6 +229,8 @@ export const unsentReasons = [
   /** The same for the person whose name it carries. */
   'send_as',
   'read_only',
+  /** Of an email to several people, for those above the limit. */
+  'daily_limit',
 ] as const
 
 /** A scheduled email as it was written, to edit it. */

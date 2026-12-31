@@ -128,19 +128,24 @@ export async function findEmailsLeft(orgId: string) {
 
 /**
  * Counts emails to candidates that are about to be queued, or scheduled for
- * `at`. Fails when they are more than the plan allows that day, so the
- * transaction must not go on after that. Until it ends, others of the
- * organization wait here.
+ * `at`, and returns how many of them may go. Fails when they are more than the
+ * plan allows that day, so the transaction must not go on after that. With
+ * `partly` it counts as many as there is room for instead. Until the transaction
+ * ends, others of the organization wait here.
  */
 export async function countEmails(
   tx: Tx,
   orgId: string,
   added: number,
-  { neverRefuse = false, at }: { neverRefuse?: boolean; at?: Date } = {},
-) {
+  {
+    neverRefuse = false,
+    partly = false,
+    at,
+  }: { neverRefuse?: boolean; partly?: boolean; at?: Date } = {},
+): Promise<number> {
   const day = limitDay(at)
   const billing = await getBilling(orgId, tx)
-  if (!billing || added === 0) return
+  if (!billing || added === 0) return added
   const [row] = await tx
     .insert(emailCount)
     .values({ organizationId: orgId, day, count: added })
@@ -150,7 +155,17 @@ export async function countEmails(
     })
     .returning({ count: emailCount.count })
   const limit = billing.dailyEmailLimit
-  if (neverRefuse || limit === null || row!.count <= limit) return
+  if (neverRefuse || limit === null || row!.count <= limit) return added
+  const left = limit - (row!.count - added)
+  if (partly) {
+    // A cancellation can have gone above the limit.
+    const allowed = Math.max(0, left)
+    await tx
+      .update(emailCount)
+      .set({ count: row!.count - added + allowed })
+      .where(and(eq(emailCount.organizationId, orgId), eq(emailCount.day, day)))
+    return allowed
+  }
   const later =
     day === limitDay()
       ? undefined
@@ -158,9 +173,7 @@ export async function countEmails(
           dateStyle: 'medium',
           timeZone: 'UTC',
         })
-  throw new Error(
-    overLimitText(added, limit - (row!.count - added), limit, later),
-  )
+  throw new Error(overLimitText(added, left, limit, later))
 }
 
 /** Gives back the places of scheduled emails that do not go at these times. Call

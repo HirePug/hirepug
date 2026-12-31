@@ -109,7 +109,7 @@ test('each tab has its people, its count and its place in the address', async ({
     await expect(page.getByRole('checkbox')).toHaveCount(
       people.length === 0 ? 0 : people.length + 1,
     )
-    // People who left can only get a tag.
+    // People who left can only get a tag or an email.
     await expect(
       page
         .getByRole('group', { name: 'Selected candidates' })
@@ -118,8 +118,8 @@ test('each tab has its people, its count and its place in the address', async ({
       people.length === 0
         ? []
         : left
-          ? ['Add tag…']
-          : ['Move to…', 'Add tag…', 'Reject…'],
+          ? ['Add tag…', 'Send email…']
+          : ['Move to…', 'Add tag…', 'Send email…', 'Reject…'],
     )
     await expect(page.getByRole('button', { name: /, stage of/ })).toHaveCount(
       left ? 0 : people.length,

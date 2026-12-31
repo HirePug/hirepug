@@ -67,6 +67,8 @@ export function useAction(queryKey: QueryKey) {
   return async <T,>(
     change: () => Promise<T>,
     message: string | ((result: T) => string),
+    /** Whether it changed something, but not what was asked for. */
+    isFailure?: (result: T) => boolean,
   ) => {
     let result: T
     try {
@@ -81,15 +83,16 @@ export function useAction(queryKey: QueryKey) {
     // Reload first, so the message never appears next to outdated data.
     await reload()
     const text = typeof message === 'string' ? message : message(result)
+    const kind = isFailure?.(result) ? 'error' : 'success'
     toast.dismiss(outdatedMessage)
     if (isOutdated(since)) {
       // Always a new one: with the same id, it would go away with the old one.
-      outdatedMessage = toast.success(
+      outdatedMessage = toast[kind](
         `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`,
         untilClosed,
       )
     } else {
-      toast.success(text)
+      toast[kind](text)
     }
     return true
   }
