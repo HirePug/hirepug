@@ -409,6 +409,8 @@ test('the form for an email stays in its place on a server without email', async
   await expect(composer(plain)).toContainText(
     'Email is not set up on this server. Messages only appear in its log.',
   )
+  // The server fills in its templates, but a choice would be lost.
+  await expect(composer(plain).getByLabel('Template')).toBeDisabled()
   await plain.context().close()
   expect(
     await whatGrows(page, browser, baseURL, [
