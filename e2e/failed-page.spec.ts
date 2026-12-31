@@ -10,6 +10,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  holdScripts,
   newVisitor,
   publishJob,
   queryDatabase,
@@ -22,6 +23,7 @@ import {
 // Postgres refuses this character, so the page fails like it does without a
 // database, and without touching the one that the tests share.
 const refused = 'a%00b'
+const embedded = `/embed/${refused}`
 const words = [
   'This page could not be loaded',
   'Please try again in a moment.',
@@ -127,15 +129,15 @@ async function expectJobAgain(visitor: Page, list: string, title: string) {
   expect(visitor.url()).toBe(address)
 }
 
-const isHydrated = (main: Locator) =>
-  main.evaluate((node) =>
+const isHydrated = (part: Locator) =>
+  part.evaluate((node) =>
     Object.keys(node).some((key) => key.startsWith('__react')),
   )
 
 for (const [name, path, pug] of [
   ['a careers page', `/jobs/${refused}`, true],
   ['a job', `/jobs/a/${refused}`, true],
-  ['the widget', `/embed/${refused}`, false],
+  ['the widget', embedded, false],
 ] as const) {
   test(`${name} that fails says so, with and without scripts`, async ({
     page,
@@ -191,6 +193,64 @@ for (const [name, path, pug] of [
     await expectWords(page, pug)
   })
 }
+
+test('"Try again" keeps the focus when the scripts run', async ({ page }) => {
+  const again = page.getByRole('link', { name: 'Try again' })
+  const isReady = () => expect.poll(() => isHydrated(again)).toBe(true)
+  for (const path of [`/jobs/${refused}`, `/jobs/a/${refused}`, embedded]) {
+    for (const hasFocus of [true, false]) {
+      const release = await holdScripts(page)
+      await page.goto(path, { waitUntil: 'commit' })
+      await expect(again).toBeVisible()
+      if (hasFocus) await again.focus()
+      expect(await isHydrated(again)).toBe(false)
+      await release()
+      await isReady()
+      if (!hasFocus) {
+        await expect(page.locator('body')).toBeFocused()
+        continue
+      }
+      await expect(again).toBeFocused()
+      const loads = page.waitForRequest(
+        (request) =>
+          request.isNavigationRequest() && request.url().endsWith(path),
+      )
+      await page.keyboard.press('Enter')
+      await loads
+      await isReady()
+    }
+  }
+})
+
+test('a widget that fails leaves the focus to the website around it', async ({
+  page,
+  baseURL,
+}) => {
+  using site = await website(
+    `<input aria-label="Search"><iframe title="Open jobs" src="${new URL(embedded, baseURL)}"></iframe>`,
+  )
+  const search = page.getByLabel('Search')
+  const frame = page.frameLocator('iframe')
+  const again = frame.getByRole('link', { name: 'Try again' })
+  for (const place of ['website', 'widget, then website', 'widget']) {
+    const release = await holdScripts(page)
+    await page.goto(site.url, { waitUntil: 'commit' })
+    await expect(again).toBeVisible()
+    if (place.startsWith('widget')) await again.focus()
+    if (place.endsWith('website')) await search.focus()
+    expect(await isHydrated(again)).toBe(false)
+    await release()
+    await expect.poll(() => isHydrated(again)).toBe(true)
+    if (place === 'widget') {
+      await expect(again).toBeFocused()
+      await expect(page.locator('iframe')).toBeFocused()
+    } else {
+      await expect(search).toBeFocused()
+      await page.keyboard.type('Cook')
+      await expect(search).toHaveValue('Cook')
+    }
+  }
+})
 
 /** Opens a page of the dashboard that is refused or fails, without scripts, and
  * then before and after they have run. */
@@ -312,7 +372,7 @@ test('a job fails in the widget, and without a connection', async ({
 
   // The frame is this high until the widget says otherwise.
   using site = await website(
-    `<body style="background: #111"><iframe title="Open jobs" src="${new URL(`/embed/${refused}`, page.url())}" style="width: 100%; height: 300px; border: 0; color-scheme: light"></iframe>`,
+    `<body style="background: #111"><iframe title="Open jobs" src="${new URL(embedded, page.url())}" style="width: 100%; height: 300px; border: 0; color-scheme: light"></iframe>`,
   )
   const frame = page.frameLocator('iframe')
   for (const width of [375, 900]) {
@@ -339,6 +399,10 @@ test('a job fails in the widget, and without a connection', async ({
     )
     // The words about the connection take the place of the ones above.
     await expect(frame.getByRole('alert')).toHaveText(words[1]!)
+    // Until its scripts have run, "Try again" needs a connection.
+    await expect
+      .poll(() => isHydrated(frame.getByRole('link', { name: 'Try again' })))
+      .toBe(true)
     await expectToStay(page, frame)
     await expect(frame.getByRole('link', { name: 'Try again' })).toBeInViewport(
       { ratio: 1 },
