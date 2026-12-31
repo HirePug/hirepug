@@ -309,7 +309,7 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
    * of the row that it passed. */
   async function move(by: 1 | -1, at?: { top?: number; bottom?: number }) {
     const arrow = button(page, by > 0 ? down : up)
-    const passed = await arrow.evaluate(
+    const { passed, before } = await arrow.evaluate(
       (element, [step, place]) => {
         const item = element.closest('li')!
         const other =
@@ -323,13 +323,14 @@ async function expectSmallScrolls(page: Page, up: string, down: string) {
           window.scrollBy(0, bottom + step * height - place.bottom)
         }
         delete document.documentElement.dataset.focusScrolled
+        // Not in a step after the tap, when the page can have scrolled already.
+        const start = window.scrollY
         // As a tap does, without scrolling.
         if (element instanceof HTMLElement) element.click()
-        return height
+        return { passed: height, before: start }
       },
       [by, at] as const,
     )
-    const before = await page.evaluate(() => window.scrollY)
     await expect(html).toHaveAttribute('data-focus-scrolled')
     await expect(arrow).toBeFocused()
     const box = (await arrow.boundingBox())!

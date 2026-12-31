@@ -454,7 +454,7 @@ export function EmailComposer({
         sender={sender}
         senders={senders}
         viewerId={viewerId}
-        // A choice from before the page is ready would not count.
+        // A choice from before the page is ready would not count, here and below.
         disabled={pending || !hydrated}
         formError={formError}
         onChange={clearErrors}
@@ -471,7 +471,7 @@ export function EmailComposer({
           })
         }
         noSubject={subject}
-        disabled={pending}
+        disabled={pending || !hydrated}
       />
       {/* What is typed while it is sent would be lost. */}
       <EmailFields

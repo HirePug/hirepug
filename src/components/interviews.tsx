@@ -77,7 +77,7 @@ export function Interviews({
     <Section id="interviews" title="Interviews">
       {interviews.length > 0 ? (
         <>
-          <TimeZoneNote />
+          <TimeZoneNote withRoom />
           <ul className="grid gap-3">
             {interviews.map((interview) => (
               <li

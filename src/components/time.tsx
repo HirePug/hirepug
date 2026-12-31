@@ -122,22 +122,37 @@ export function TimeZoneField({
   )
 }
 
-export function TimeZoneNote() {
+export function TimeZoneNote({
+  withRoom,
+}: {
+  /** Keeps room for the longest name, where a long one would not fit on the line
+   * or beside something else. */
+  withRoom?: boolean
+}) {
   const hydrated = useHydrated()
   return (
     // On a phone always two lines, so that nothing below it moves when the
     // browser fills in the zone.
-    <p className="text-sm text-muted-foreground max-sm:min-h-[2lh]">
-      Times are in your time zone
-      {hydrated ? (
-        <>
-          {' '}
-          <span className="max-sm:block">
-            ({viewerTimeZone().replaceAll('_', ' ')}).
-          </span>
-        </>
-      ) : (
-        '.'
+    <p className="grid text-sm text-muted-foreground *:[grid-area:1/1] max-sm:min-h-[2lh]">
+      <span>
+        Times are in your time zone
+        {hydrated ? (
+          <>
+            {' '}
+            <span className="max-sm:block">
+              ({viewerTimeZone().replaceAll('_', ' ')}).
+            </span>
+          </>
+        ) : (
+          '.'
+        )}
+      </span>
+      {withRoom && (
+        <span
+          aria-hidden
+          data-text="Times are in your time zone (America/North Dakota/New Salem)."
+          className="invisible before:content-[attr(data-text)]"
+        />
       )}
     </p>
   )
