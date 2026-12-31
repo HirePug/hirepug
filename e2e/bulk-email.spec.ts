@@ -445,8 +445,9 @@ test('nothing closes the dialog while it sends', async ({ page }) => {
   await attach(page, pdf('own.pdf'))
   const cancel = button(dialog(page), 'Cancel')
   const title = dialog(page).getByRole('heading')
-  // Its size changes gradually.
+  // Its size changes gradually, and the click below would scroll it.
   await page.waitForTimeout(500)
+  await button(dialog(page), 'Send').scrollIntoViewIfNeeded()
   const places = [await title.boundingBox(), await cancel.boundingBox()]
 
   const { fail } = await holdSending(page)
