@@ -509,11 +509,11 @@ export function ManagedList({
           In use: {item.inUse}
         </span>
         <div
-          // The text of the buttons starts and ends where the row does.
-          className={`flex flex-wrap ${
+          // On a phone, narrower buttons make up for the room beside the number.
+          className={`flex flex-wrap max-sm:-ml-3 max-sm:*:px-3 ${
             onOwnLine
-              ? `-ml-3.5 basis-full ${item.archived ? '' : 'sm:pl-[148px]'}`
-              : '-mx-3.5 sm:mx-0 sm:flex-[0_0_256px]'
+              ? `basis-full sm:-ml-3.5 ${item.archived ? '' : 'sm:pl-[148px]'}`
+              : 'sm:flex-[0_0_256px]'
           }`}
         >
           {actions(item)}
