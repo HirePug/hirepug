@@ -6,12 +6,14 @@ afterEach(() => {
 
 /** The answer to someone who is signed out: 401 only if the request may come
  * from this page. The app itself sees http, as behind a proxy. */
-async function ask(headers: Record<string, string>) {
+async function ask(headers: Record<string, string>, query = '?person=x') {
   vi.resetModules()
   vi.stubEnv('APP_URL', 'https://hire.example.com')
   const { requireManager } = await import('./require-manager.ts')
   const answer = await requireManager(
-    new Request('http://hire.example.com/api/export/candidates', { headers }),
+    new Request(`http://hire.example.com/api/export/candidates${query}`, {
+      headers,
+    }),
   )
   if (!(answer instanceof Response)) throw new Error('Nobody is signed in')
   return [answer.status, await answer.text()]
@@ -36,6 +38,15 @@ it.each(['cross-site', 'same-site', 'none'])(
 
 it('allows a download from the same origin', async () => {
   expect(await ask({ 'Sec-Fetch-Site': 'same-origin' })).toEqual(allowed)
+})
+
+it('refuses an address that names no person, as after signing in', async () => {
+  for (const query of ['', '?organization=x']) {
+    expect(await ask({ 'Sec-Fetch-Site': 'same-origin' }, query)).toEqual(
+      refused,
+    )
+    expect(await ask({ Referer: page }, query)).toEqual(refused)
+  }
 })
 
 it('looks at the Referer when the browser says nothing else', async () => {

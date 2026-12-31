@@ -6,6 +6,8 @@ import {
   fillJobTitle,
   expect,
   invite,
+  password,
+  personId,
   publishJob,
   queryDatabase,
   signUpWithCompany,
@@ -167,7 +169,7 @@ test('a download starts only from HirePug', async ({
 }) => {
   test.slow()
   const company = 'Own Downloads'
-  await signUpWithCompany(page, 'Olga Owner', company)
+  const email = await signUpWithCompany(page, 'Olga Owner', company)
   await addTeammate(page, browser, 'Mia Mate')
   await createBoard(page, 'Cook', { Screening: ['Ann One'] })
   // A review that the owner may not read yet.
@@ -211,15 +213,19 @@ test('a download starts only from HirePug', async ({
   page.on('download', (file) => files.push(file.suggestedFilename()))
   const refusal =
     'Nothing was downloaded. Start this download from its page in HirePug.'
+  // With the right person, so that only the other website is the reason.
+  const person = await personId(page)
   const paths = [`candidates/${id}`, 'candidates', 'applications'].map(
-    (path) => `/api/export/${path}`,
+    (path) => `/api/export/${path}?person=${person}`,
   )
   using elsewhere = await website(
     paths.map((path) => `<a href="${baseURL}${path}">${path}</a>`).join(' '),
   )
   for (const path of paths) {
     await page.goto(elsewhere.url)
-    const answered = page.waitForResponse(`${baseURL}${path}`)
+    const answered = page.waitForResponse(
+      (response) => response.url() === `${baseURL}${path}`,
+    )
     await page.getByRole('link', { name: path, exact: true }).click()
     const answer = await answered
     expect(answer.status(), path).toBe(403)
@@ -242,6 +248,26 @@ test('a download starts only from HirePug', async ({
       expect(await refused.text()).toBe(refusal)
     }
   }
+
+  // Sign in opens an address by itself, also one that another website chose.
+  const next = [`/api/export/candidates/${id}`, '/%61pi/export/candidates']
+  using signIn = await website(
+    next
+      .map(
+        (path) =>
+          `<a href="${baseURL}/sign-in?redirect=${encodeURIComponent(path)}">${path}</a>`,
+      )
+      .join(' '),
+  )
+  for (const path of next) {
+    await page.context().clearCookies()
+    await page.goto(signIn.url)
+    await page.getByRole('link', { name: path, exact: true }).click()
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page.getByText(refusal, { exact: true })).toBeVisible()
+  }
   expect(files).toEqual([])
   expect(await recorded()).toEqual([])
   await page.goto(application)
@@ -249,7 +275,7 @@ test('a download starts only from HirePug', async ({
   await expect(line).toHaveCount(0)
 
   const unknown = await page.request.get(
-    `/api/export/candidates/${crypto.randomUUID()}`,
+    `/api/export/candidates/${crypto.randomUUID()}?person=${person}`,
     { headers: { 'sec-fetch-site': 'same-origin' } },
   )
   expect(unknown.status()).toBe(404)

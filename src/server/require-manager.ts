@@ -22,7 +22,13 @@ function isFromHirePug({ headers }: Request) {
  * as their own act, so they must have started it here.
  */
 export async function requireManager(request: Request) {
-  if (!isFromHirePug(request)) {
+  // A link has no headers, so the address says who its page was opened for. That
+  // is only compared with who is signed in, and their current organization.
+  const page = new URL(request.url).searchParams
+  const person = page.get('person')
+  // Every link of HirePug names the person. Another website does not know them,
+  // but can have Sign in open an address, which then comes from HirePug.
+  if (!isFromHirePug(request) || person === null) {
     return new Response(
       'Nothing was downloaded. Start this download from its page in HirePug.',
       { status: 403 },
@@ -30,11 +36,7 @@ export async function requireManager(request: Request) {
   }
   const session = await getAuth().api.getSession({ headers: request.headers })
   if (!session) return new Response('Sign in first', { status: 401 })
-  // A link has no headers, so the address says who its page was opened for. That
-  // is only compared with who is signed in, and their current organization.
-  const page = new URL(request.url).searchParams
-  const person = page.get('person')
-  if (person !== null && person !== session.user.id) {
+  if (person !== session.user.id) {
     return new Response(otherPersonMessage, { status: 409 })
   }
   const membership = await findMembership(

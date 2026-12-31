@@ -5,6 +5,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  personId,
   shareJobs,
   signUpWithCompany,
   test,
@@ -41,9 +42,12 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   ).toBeVisible()
   await expect(teammate.getByText('Personal data')).toHaveCount(0)
   const id = candidate.split('/').at(-1)!
-  const refused = await teammate.request.get(`/api/export/candidates/${id}`, {
-    headers: { 'sec-fetch-site': 'same-origin' },
-  })
+  const refused = await teammate.request.get(
+    `/api/export/candidates/${id}?person=${await personId(teammate)}`,
+    {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    },
+  )
   expect(refused.status()).toBe(403)
   expect(await refused.text()).toBe('Only owners and admins can do this.')
   for (const path of ['/settings/privacy', '/settings/audit']) {

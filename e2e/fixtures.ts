@@ -188,6 +188,13 @@ export async function signIn(page: Page, email: string, secret = password) {
   await page.getByRole('button', { name: 'Sign in' }).click()
 }
 
+/** The id of who is signed in. The address of every export has it. */
+export async function personId(page: Page) {
+  const response = await page.request.get('/api/auth/get-session')
+  const { user }: { user: { id: string } } = await response.json()
+  return user.id
+}
+
 /** Invites someone from the team page and returns the link in the invitation. */
 export async function invite(page: Page, email: string) {
   await page.goto('/settings/team')

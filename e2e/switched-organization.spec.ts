@@ -7,6 +7,7 @@ import {
   expect,
   expectNoAnswersKept,
   invite,
+  personId,
   publishJob,
   queryDatabase,
   signUpWithCompany,
@@ -524,10 +525,11 @@ test('an export is refused until its organization is the current one again', asy
   // The server refuses by itself, whatever is asked for.
   const [one, two] = [await idOf('File One'), await idOf('File Two')]
   const id = candidate.split('/').at(-1)!
+  const owner = await personId(page)
   for (const path of ['candidates', 'applications', `candidates/${id}`]) {
     for (const organization of [one, crypto.randomUUID(), 'x', '']) {
       const refused = await page.request.get(
-        `/api/export/${path}?organization=${organization}`,
+        `/api/export/${path}?person=${owner}&organization=${organization}`,
         { headers: { 'sec-fetch-site': 'same-origin' } },
       )
       expect(refused.status(), `${path} ${organization}`).toBe(409)
@@ -556,9 +558,9 @@ test('an export is refused until its organization is the current one again', asy
   const second = await save(page, choose(page, /^Candidates/))
   expect(second.text).toContain('Zoe Two')
   expect(second.text).not.toContain('One')
-  for (const organization of ['', `?organization=${two}`]) {
+  for (const organization of ['', `&organization=${two}`]) {
     const current = await page.request.get(
-      `/api/export/candidates${organization}`,
+      `/api/export/candidates?person=${owner}${organization}`,
       { headers: { 'sec-fetch-site': 'same-origin' } },
     )
     expect(await current.text()).toContain('Zoe Two')
@@ -591,17 +593,20 @@ test('an export is refused until its organization is the current one again', asy
   await expectNoFile(page, choose(page, /^Candidates/))
   const get = async (organization: string) =>
     (
-      await page.request.get(`/api/export/candidates${organization}`, {
-        headers: { 'sec-fetch-site': 'same-origin' },
-      })
+      await page.request.get(
+        `/api/export/candidates?person=${owner}${organization}`,
+        {
+          headers: { 'sec-fetch-site': 'same-origin' },
+        },
+      )
     ).status()
-  expect(await get(`?organization=${one}`)).toBe(409)
+  expect(await get(`&organization=${one}`)).toBe(409)
   expect(await get('')).toBe(403)
   await queryDatabase('open', 'delete from member where organization_id = $1', [
     one,
   ])
   await expectNoFile(page, choose(page, /^Candidates/))
-  expect(await get(`?organization=${one}`)).toBe(409)
+  expect(await get(`&organization=${one}`)).toBe(409)
 })
 
 test('the exports in the settings dialogs are refused above the dialog', async ({

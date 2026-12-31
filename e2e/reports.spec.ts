@@ -7,6 +7,7 @@ import {
   createDraft,
   expect,
   holdScripts,
+  personId,
   queryDatabase,
   shareJobs,
   signUpWithCompany,
@@ -165,18 +166,26 @@ test('reports and exports show what the filters choose', async ({
   await expect(member.getByRole('button', { name: 'Export CSV' })).toHaveCount(
     0,
   )
+  const mia = await personId(member)
   for (const kind of ['candidates', 'applications']) {
-    const refused = await member.request.get(`/api/export/${kind}`, {
-      headers: { 'sec-fetch-site': 'same-origin' },
-    })
+    const refused = await member.request.get(
+      `/api/export/${kind}?person=${mia}`,
+      {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      },
+    )
     expect(refused.status()).toBe(403)
     expect(await refused.text()).toBe('Only owners and admins can do this.')
   }
+  const olga = await personId(page)
   // A wrong filter must not export everyone.
   for (const filter of ['job=all', 'status=Hired', `q=${'x'.repeat(201)}`]) {
-    const wrong = await page.request.get(`/api/export/applications?${filter}`, {
-      headers: { 'sec-fetch-site': 'same-origin' },
-    })
+    const wrong = await page.request.get(
+      `/api/export/applications?person=${olga}&${filter}`,
+      {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      },
+    )
     expect(wrong.status(), filter).toBe(400)
   }
 })
@@ -744,7 +753,7 @@ test('the figures stand in even rows, also with long values', async ({
 })
 
 test('exports need a session', async ({ request }) => {
-  const refused = await request.get('/api/export/candidates', {
+  const refused = await request.get('/api/export/candidates?person=x', {
     headers: { 'sec-fetch-site': 'same-origin' },
   })
   expect(refused.status()).toBe(401)
