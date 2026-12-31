@@ -107,3 +107,17 @@ test('a published job is shared without HTTPS', async ({ page }) => {
     await expect(share).toBeVisible()
   }
 })
+
+test('the traits of a scorecard are changed without HTTPS', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Office Traits')
+  await page.goto('/settings/scorecards', { waitUntil: 'networkidle' })
+  await page
+    .getByRole('button', { name: 'Edit traits of Skills interview' })
+    .click()
+  await page.getByRole('button', { name: 'Add trait' }).click()
+  await page.getByLabel('Trait 4', { exact: true }).fill('Speed')
+  await page.getByRole('button', { name: 'Save traits' }).click()
+  await expect(page.getByText('Quality of work, Speed')).toBeVisible()
+})

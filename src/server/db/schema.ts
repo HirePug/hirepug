@@ -18,7 +18,7 @@ import {
   applicationStatuses,
   systemSources,
 } from '#/lib/application.ts'
-import type { ActivityData, Verdict } from '#/lib/application.ts'
+import type { ActivityData, Rating, Verdict } from '#/lib/application.ts'
 import { auditTypes } from '#/lib/audit.ts'
 import type { AuditData } from '#/lib/audit.ts'
 import {
@@ -102,6 +102,8 @@ export const organization = pgTable('organization', {
   // Whether the default rejection reasons were added, so that a company that
   // deletes them all does not get them back. See db/rejection-reasons.ts.
   rejectionReasonsAdded: boolean().notNull().default(false),
+  // The same for the default scorecards, see db/scorecards.ts.
+  scorecardsAdded: boolean().notNull().default(false),
   ...timestamps,
 })
 
@@ -362,6 +364,11 @@ export const stage = pgTable(
     name: text().notNull(),
     position: integer().notNull(),
     kind: text({ enum: stageKinds }).notNull(),
+    // The traits to look at, in order. A copy: those in `scorecard` can change.
+    scorecard: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
     ...timestamps,
   },
   (table) => [index().on(table.organizationId), index().on(table.jobId)],
@@ -480,6 +487,30 @@ export const rejectionReason = pgTable(
   },
   (table) => [
     uniqueIndex('rejection_reason_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
+/** What a team looks at in a stage. The default stages point to one. */
+export const scorecard = pgTable(
+  'scorecard',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    // In order. Without any, it is not offered yet.
+    traits: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
+    position: integer().notNull(),
+    archived: boolean().notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('scorecard_organization_id_name_index').on(
       table.organizationId,
       sql`lower(${table.name})`,
     ),
@@ -639,6 +670,8 @@ export const review = pgTable(
     // See `verdicts` in lib/application.ts. Only a draft can be without one.
     verdict: integer().$type<Verdict>(),
     takeaways: text().notNull().default(''),
+    // Of the traits that got stars or a note.
+    ratings: jsonb().$type<Rating[]>().notNull().default([]),
     /** Only the author ever gets a draft. */
     status: text({ enum: ['draft', 'submitted'] })
       .notNull()

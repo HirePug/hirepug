@@ -21,6 +21,7 @@ import {
   closingMoment,
   jobActions,
   sampleRefused,
+  scorecardChanged,
 } from '#/lib/jobs.ts'
 import type {
   JobAction,
@@ -52,6 +53,7 @@ import {
   locationName,
   lockLocationForUse,
 } from '#/server/db/locations.ts'
+import { checkTraits } from '#/server/db/scorecards.ts'
 import {
   application,
   department,
@@ -61,6 +63,7 @@ import {
   location,
   organization,
   review,
+  scorecard,
   stage,
 } from '#/server/db/schema.ts'
 
@@ -192,7 +195,8 @@ async function addLead(tx: Tx, { orgId, userId }: Viewer, jobId: string) {
     .values({ organizationId: orgId, jobId, userId, role: 'lead' })
 }
 
-/** Adds a draft with a copy of the organization's default stages. */
+/** Adds a draft with a copy of the organization's default stages, and of the
+ * traits that their scorecards have now. */
 export async function insertJob(
   tx: Tx,
   viewer: Viewer,
@@ -212,11 +216,16 @@ export async function insertJob(
     .select({ stages: organization.defaultStages })
     .from(organization)
     .where(eq(organization.id, viewer.orgId))
+  const scorecards = await tx
+    .select({ id: scorecard.id, traits: scorecard.traits })
+    .from(scorecard)
+    .where(eq(scorecard.organizationId, viewer.orgId))
   const stages = await tx
     .insert(stage)
     .values(
-      defaultsOf!.stages.map((defaults, position) => ({
+      defaultsOf!.stages.map(({ scorecardId, ...defaults }, position) => ({
         ...defaults,
+        scorecard: scorecards.find(({ id }) => id === scorecardId)?.traits,
         position,
         jobId,
         organizationId: viewer.orgId,
@@ -436,6 +445,8 @@ export function listStages(viewer: Viewer, jobId: string) {
       id: stage.id,
       name: stage.name,
       kind: stage.kind,
+      /** The traits to look at, or none. */
+      scorecard: stage.scorecard,
       /** Null for who cannot see the candidates. */
       applicants: sql<
         number | null
@@ -481,26 +492,53 @@ export function addStage(viewer: Viewer, jobId: string, name: string) {
   })
 }
 
+/** Makes changes to one stage wait for each other. Fails for who may not change
+ * the stages of its job. */
+async function lockStage(tx: Tx, viewer: Viewer, stageId: string) {
+  const [row] = await tx
+    .select()
+    .from(stage)
+    .where(
+      and(
+        eq(stage.id, stageId),
+        eq(stage.organizationId, viewer.orgId),
+        seesJob(viewer, stage.jobId),
+      ),
+    )
+    .for('no key update')
+  if (!row) throw new Error('This stage does not exist.')
+  await checkRight(tx, viewer, 'manageJob', row.jobId)
+  return row
+}
+
 export async function renameStage(
   viewer: Viewer,
   stageId: string,
   name: string,
 ) {
   await getDb().transaction(async (tx) => {
-    const [row] = await tx
-      .select({ jobId: stage.jobId })
-      .from(stage)
-      .where(
-        and(
-          eq(stage.id, stageId),
-          eq(stage.organizationId, viewer.orgId),
-          seesJob(viewer, stage.jobId),
-        ),
-      )
-      .for('no key update')
-    if (!row) throw new Error('This stage does not exist.')
-    await checkRight(tx, viewer, 'manageJob', row.jobId)
+    await lockStage(tx, viewer, stageId)
     await tx.update(stage).set({ name }).where(eq(stage.id, stageId))
+  })
+}
+
+/** Gives a stage a scorecard, or takes it away without any traits. `original` is
+ * what the change was made to. */
+export async function saveStageScorecard(
+  viewer: Viewer,
+  stageId: string,
+  traits: string[],
+  original: string[],
+) {
+  await getDb().transaction(async (tx) => {
+    const current = await lockStage(tx, viewer, stageId)
+    if (!isDeepStrictEqual(current.scorecard, original)) {
+      throw new Error(scorecardChanged)
+    }
+    await tx
+      .update(stage)
+      .set({ scorecard: checkTraits(traits) })
+      .where(eq(stage.id, stageId))
   })
 }
 

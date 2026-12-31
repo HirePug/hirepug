@@ -35,6 +35,7 @@ import { Route as AppSettingsLocationsRouteImport } from './routes/_app/settings
 import { Route as AppSettingsOrganizationRouteImport } from './routes/_app/settings/organization'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRejectionReasonsRouteImport } from './routes/_app/settings/rejection-reasons'
+import { Route as AppSettingsScorecardsRouteImport } from './routes/_app/settings/scorecards'
 import { Route as AppSettingsSourcesRouteImport } from './routes/_app/settings/sources'
 import { Route as AppSettingsStagesRouteImport } from './routes/_app/settings/stages'
 import { Route as AppSettingsTagsRouteImport } from './routes/_app/settings/tags'
@@ -201,6 +202,11 @@ const AppSettingsRejectionReasonsRoute =
     path: '/rejection-reasons',
     getParentRoute: () => AppSettingsRoute,
   } as any)
+const AppSettingsScorecardsRoute = AppSettingsScorecardsRouteImport.update({
+  id: '/scorecards',
+  path: '/scorecards',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsSourcesRoute = AppSettingsSourcesRouteImport.update({
   id: '/sources',
   path: '/sources',
@@ -414,6 +420,7 @@ export interface FileRoutesByFullPath {
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
+  '/settings/scorecards': typeof AppSettingsScorecardsRoute
   '/settings/sources': typeof AppSettingsSourcesRoute
   '/settings/stages': typeof AppSettingsStagesRoute
   '/settings/tags': typeof AppSettingsTagsRoute
@@ -473,6 +480,7 @@ export interface FileRoutesByTo {
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
+  '/settings/scorecards': typeof AppSettingsScorecardsRoute
   '/settings/sources': typeof AppSettingsSourcesRoute
   '/settings/stages': typeof AppSettingsStagesRoute
   '/settings/tags': typeof AppSettingsTagsRoute
@@ -536,6 +544,7 @@ export interface FileRoutesById {
   '/_app/settings/organization': typeof AppSettingsOrganizationRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/rejection-reasons': typeof AppSettingsRejectionReasonsRoute
+  '/_app/settings/scorecards': typeof AppSettingsScorecardsRoute
   '/_app/settings/sources': typeof AppSettingsSourcesRoute
   '/_app/settings/stages': typeof AppSettingsStagesRoute
   '/_app/settings/tags': typeof AppSettingsTagsRoute
@@ -599,6 +608,7 @@ export interface FileRouteTypes {
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/rejection-reasons'
+    | '/settings/scorecards'
     | '/settings/sources'
     | '/settings/stages'
     | '/settings/tags'
@@ -658,6 +668,7 @@ export interface FileRouteTypes {
     | '/settings/organization'
     | '/settings/privacy'
     | '/settings/rejection-reasons'
+    | '/settings/scorecards'
     | '/settings/sources'
     | '/settings/stages'
     | '/settings/tags'
@@ -720,6 +731,7 @@ export interface FileRouteTypes {
     | '/_app/settings/organization'
     | '/_app/settings/privacy'
     | '/_app/settings/rejection-reasons'
+    | '/_app/settings/scorecards'
     | '/_app/settings/sources'
     | '/_app/settings/stages'
     | '/_app/settings/tags'
@@ -964,6 +976,13 @@ declare module '@tanstack/react-router' {
       path: '/rejection-reasons'
       fullPath: '/settings/rejection-reasons'
       preLoaderRoute: typeof AppSettingsRejectionReasonsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/scorecards': {
+      id: '/_app/settings/scorecards'
+      path: '/scorecards'
+      fullPath: '/settings/scorecards'
+      preLoaderRoute: typeof AppSettingsScorecardsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/sources': {
@@ -1223,6 +1242,7 @@ interface AppSettingsRouteChildren {
   AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRejectionReasonsRoute: typeof AppSettingsRejectionReasonsRoute
+  AppSettingsScorecardsRoute: typeof AppSettingsScorecardsRoute
   AppSettingsSourcesRoute: typeof AppSettingsSourcesRoute
   AppSettingsStagesRoute: typeof AppSettingsStagesRoute
   AppSettingsTagsRoute: typeof AppSettingsTagsRoute
@@ -1241,6 +1261,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRejectionReasonsRoute: AppSettingsRejectionReasonsRoute,
+  AppSettingsScorecardsRoute: AppSettingsScorecardsRoute,
   AppSettingsSourcesRoute: AppSettingsSourcesRoute,
   AppSettingsStagesRoute: AppSettingsStagesRoute,
   AppSettingsTagsRoute: AppSettingsTagsRoute,

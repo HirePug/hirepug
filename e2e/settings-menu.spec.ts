@@ -16,6 +16,7 @@ const pages = [
   ['Locations', '/settings/locations'],
   ['Billing', '/settings/billing'],
   ['Default stages', '/settings/stages'],
+  ['Scorecards', '/settings/scorecards'],
   ['Email templates', '/settings/templates'],
   ['Rejection reasons', '/settings/rejection-reasons'],
   ['Sources', '/settings/sources'],
@@ -27,9 +28,9 @@ const everything = [
   'Company',
   ...pages.slice(0, 6).map(([name]) => name),
   'Hiring',
-  ...pages.slice(6, 11).map(([name]) => name),
+  ...pages.slice(6, 12).map(([name]) => name),
   'Data',
-  ...pages.slice(11).map(([name]) => name),
+  ...pages.slice(12).map(([name]) => name),
 ]
 const without = (...names: string[]) =>
   everything.filter((name) => !names.includes(name))

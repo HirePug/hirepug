@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 import {
   sayNotSaved,
   useAction,
@@ -31,6 +32,13 @@ import { Initials } from '#/components/initials.tsx'
 import { Section } from '#/components/page.tsx'
 import { isUnreachable } from '#/components/problem-page.tsx'
 import {
+  StarRating,
+  Stars,
+  noteField,
+  readRatings,
+  traitsIn,
+} from '#/components/star-rating.tsx'
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -42,11 +50,13 @@ import {
 } from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
+  ratingNoteSchema,
   reviewDraftSchema,
   reviewSchema,
   stageGone,
   verdicts,
 } from '#/lib/application.ts'
+import type { Rating } from '#/lib/application.ts'
 import {
   applicationQuery,
   saveReview,
@@ -63,8 +73,14 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 
 type OfStage = ApplicationDetails['reviews'][number]
 type Own = NonNullable<OfStage['own']>
-type Review = Pick<Own, 'id' | 'author' | 'verdict' | 'takeaways' | 'isEdited'>
-type Stage = { id: string; name: string }
+type Review = Pick<
+  Own,
+  'id' | 'author' | 'verdict' | 'ratings' | 'takeaways' | 'isEdited'
+>
+type Stage = Pick<
+  ApplicationDetails['stages'][number],
+  'id' | 'name' | 'scorecard'
+>
 
 const choices = ([1, 2, 3, 4] as const).map((value) => ({
   value,
@@ -83,11 +99,11 @@ export function Reviews({ application }: { application: ApplicationDetails }) {
     ...stages
       .filter(({ id }) => id !== stageId && (of(id) || has(open, id)))
       .reverse(),
-  ].map(({ id, name }) => {
+  ].map(({ id, name, scorecard }) => {
     const own = of(id)?.own
     const isWriting =
       own?.status !== 'submitted' && (id === stageId || own !== undefined)
-    return { id, name, hasForm: isWriting || has(open, id) }
+    return { id, name, scorecard, hasForm: isWriting || has(open, id) }
   })
   // A form keeps its place when its stage is deleted, until it says that it can
   // go.
@@ -274,6 +290,7 @@ function StageReviews({
               <ReviewItem
                 key={review.id}
                 review={review}
+                traits={stage.scorecard}
                 action={
                   review === own && (
                     <Button
@@ -380,10 +397,13 @@ function Summary({ reviews }: { reviews: Review[] }) {
 }
 
 function ReviewItem({
-  review: { author, verdict, takeaways, isEdited },
+  review: { author, verdict, ratings, takeaways, isEdited },
+  traits = [],
   action,
 }: {
   review: Review
+  /** Of the scorecard, for the order. */
+  traits?: string[]
   action?: ReactNode
 }) {
   return (
@@ -400,6 +420,27 @@ function ReviewItem({
           </p>
           {action}
         </div>
+        {ratings.length > 0 && (
+          <ul className="grid gap-2 py-1">
+            {inOrderOf(traits, ratings).map(({ trait, stars, note }) => (
+              <li key={trait}>
+                <div className="flex flex-wrap items-center justify-between gap-x-4">
+                  <span className="min-w-0 wrap-anywhere">{trait}</span>
+                  {stars !== null && <Stars stars={stars} />}
+                </div>
+                {note && (
+                  <p className="text-[15px] wrap-anywhere whitespace-pre-line text-muted-foreground">
+                    {note}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {takeaways && ratings.length > 0 && (
+          // Or it looks like the note of the last trait.
+          <p className="pt-1.5 text-[15px] font-semibold">Takeaways</p>
+        )}
         {takeaways && (
           <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
             {takeaways}
@@ -410,33 +451,78 @@ function ReviewItem({
   )
 }
 
+/** Those that are no longer on the scorecard come last. */
+function inOrderOf(traits: string[], ratings: Rating[]) {
+  const place = ({ trait }: Rating) =>
+    traits.includes(trait) ? traits.indexOf(trait) : traits.length
+  return [...ratings].sort((a, b) => place(a) - place(b))
+}
+
 const parts = (form: HTMLFormElement) => ({
-  radios: [...form.querySelectorAll<HTMLInputElement>('[type=radio]')],
-  textarea: form.querySelector('textarea')!,
+  radios: [...form.querySelectorAll<HTMLInputElement>('[name=verdict]')],
+  textarea: form.querySelector<HTMLTextAreaElement>('[name=takeaways]')!,
 })
 
+type Filled = { verdict: number | null; takeaways: string; ratings: Rating[] }
+
 /** What is in the form, also while it is disabled. */
-function read(form: HTMLFormElement) {
+function read(form: HTMLFormElement): Filled {
   const { radios, textarea } = parts(form)
   const chosen = radios.find((radio) => radio.checked)
   return {
     verdict: chosen ? Number(chosen.value) : null,
     takeaways: textarea.value.trim(),
+    ratings: readRatings(form),
   }
 }
 
-const isSame = (
-  { verdict, takeaways }: ReturnType<typeof read>,
-  saved?: ReturnType<typeof read>,
-) =>
-  verdict === (saved?.verdict ?? null) && takeaways === (saved?.takeaways ?? '')
+const empty = { verdict: null, takeaways: '', ratings: [] }
+const ratingOf = (review: Filled, trait: string): Rating =>
+  review.ratings.find((rating) => rating.trait === trait) ?? {
+    trait,
+    stars: null,
+    note: '',
+  }
 
-const empty = { verdict: null, takeaways: '' }
-const isFilled = (review?: ReturnType<typeof read>) => !isSame(empty, review)
+const isSame = (now: Filled, saved: Filled = empty) =>
+  now.verdict === saved.verdict &&
+  now.takeaways === saved.takeaways &&
+  now.ratings.length === saved.ratings.length &&
+  now.ratings.every(({ trait, stars, note }) => {
+    const other = ratingOf(saved, trait)
+    return stars === other.stars && note === other.note
+  })
+const isFilled = (review?: Filled) => !isSame(empty, review)
+
+/** What is left in the form when the server turns out to have `theirs`: each part
+ * of it, unless it was changed here since `saved`. */
+function merge(now: Filled, saved: Filled, theirs: Filled): Filled {
+  const pick = <T,>(mine: T, before: T, other: T) =>
+    mine === before ? other : mine
+  const traits = new Set(
+    [...now.ratings, ...theirs.ratings].map(({ trait }) => trait),
+  )
+  return {
+    verdict: pick(now.verdict, saved.verdict, theirs.verdict),
+    takeaways: pick(now.takeaways, saved.takeaways, theirs.takeaways),
+    ratings: [...traits]
+      .map((trait) => {
+        const mine = ratingOf(now, trait)
+        const before = ratingOf(saved, trait)
+        const other = ratingOf(theirs, trait)
+        return {
+          trait,
+          stars: pick(mine.stars, before.stars, other.stars),
+          note: pick(mine.note, before.note, other.note),
+        }
+      })
+      .filter(({ stars, note }) => stars !== null || note !== ''),
+  }
+}
 
 const SAVING = 'Saving draft…'
 /** What the line under the form says about what the server has. */
-const savedLine = (draft?: ReturnType<typeof read>) => ({
+const savedLine = (draft?: Filled) => ({
   text: isFilled(draft) ? 'Draft saved' : '',
 })
 
@@ -481,6 +567,19 @@ function ReviewForm({
   const isLost = isGone || foundGone
   const to = { applicationId, stageId: stage.id }
 
+  /** What the form has for the traits, to show it. */
+  const [ratings, setRatings] = useState(own?.ratings ?? [])
+  /** Traits that someone was at. They stay when they leave the scorecard, or the
+   * focus would be on nothing. */
+  const [visited, setVisited] = useState<string[]>([])
+  const traits = [
+    ...new Set([
+      ...stage.scorecard,
+      ...[...(saved?.ratings ?? []), ...ratings].map(({ trait }) => trait),
+      ...visited,
+    ]),
+  ]
+
   const send = <T,>(saving: Promise<T>) =>
     orRefused(saving).catch((error: unknown) => {
       if (errorMessage(error) === stageGone) {
@@ -512,8 +611,20 @@ function ReviewForm({
   /** Whether the server may have something else than `saved`: no answer came. */
   const inDoubt = useRef(false)
   const { form, errors, clearErrors, formError, pending } = useForm(
-    reviewSchema,
-    async (input) => {
+    // Each note has a field, and an error, of its own.
+    z.intersection(
+      z.object(
+        Object.fromEntries(
+          traits.map((trait) => [
+            noteField(trait),
+            ratingNoteSchema.optional(),
+          ]),
+        ),
+      ),
+      reviewSchema.omit({ ratings: true }),
+    ),
+    async () => {
+      const input = reviewSchema.parse(read(box.current!))
       // Keeps the form when the stage turns out to be deleted.
       onChange()
       await sending.current
@@ -594,6 +705,7 @@ function ReviewForm({
     setNotDeleted('')
     // Nothing is left to copy.
     if (isLost && !isFilled(read(box.current!))) return leave()
+    setRatings(readRatings(box.current!))
     onChange()
     if (isSubmitted) return
     setDraft({ text: SAVING })
@@ -603,7 +715,13 @@ function ReviewForm({
     const now = read(element)
     try {
       const { data, error } = reviewDraftSchema.safeParse(now)
-      if (error) throw new Error(error.issues[0]?.message)
+      if (error) {
+        const { path, message } = error.issues[0]!
+        const rating = path[0] === 'ratings' && now.ratings[Number(path[1])]
+        throw new Error(
+          rating ? `Note about ${rating.trait}: ${message}` : message,
+        )
+      }
       inDoubt.current = true
       const reviews = await send(saveReviewDraft({ data: { ...to, ...data } }))
       inDoubt.current = false
@@ -645,8 +763,12 @@ function ReviewForm({
   }, [waits, changes])
 
   const start = useEffectEvent(() => {
-    const { radios } = parts(box.current!)
-    if (autoFocus) (radios.find((radio) => radio.checked) ?? radios[0])?.focus()
+    // The first group: the stars of a trait, or the verdict.
+    const all = [
+      ...box.current!.querySelectorAll<HTMLInputElement>('[type=radio]'),
+    ]
+    const group = all.filter(({ name }) => name === all[0]?.name)
+    if (autoFocus) (group.find((radio) => radio.checked) ?? group[0])?.focus()
     // Changed before the page's scripts have run.
     if (!isSame(read(box.current!), saved)) changed()
   })
@@ -658,21 +780,25 @@ function ReviewForm({
     if (!box.current || isGone) return
     if (own && saved && own.updatedAt <= saved.updatedAt) return
     const { radios, textarea } = parts(box.current)
-    const now = read(box.current)
-    const { verdict, takeaways } = own ?? empty
-    if (
-      now.takeaways === (saved?.takeaways ?? '') &&
-      now.takeaways !== takeaways
-    ) {
-      textarea.value = takeaways
+    const next = merge(read(box.current), saved ?? empty, own ?? empty)
+    /** Not when it is the same, or the cursor would move. */
+    const fill = (field: HTMLTextAreaElement | null, text: string) => {
+      if (field && field.value.trim() !== text) field.value = text
     }
-    if (now.verdict === (saved?.verdict ?? null)) {
-      for (const radio of radios) {
-        radio.checked = Number(radio.value) === verdict
-      }
+    const choose = (group: HTMLInputElement[], value: number | null) => {
+      for (const radio of group) radio.checked = Number(radio.value) === value
     }
+    fill(textarea, next.takeaways)
+    choose(radios, next.verdict)
+    for (const { trait, radios: stars, note } of traitsIn(box.current)) {
+      const rating = ratingOf(next, trait)
+      choose(stars, rating.stars)
+      fill(note, rating.note)
+    }
+    // A field that is not there yet starts with what is saved.
     setSaved(own)
-    const isSaved = isSame(read(box.current), own)
+    setRatings(next.ratings)
+    const isSaved = isSame(next, own)
     if (isSubmitted && saved?.status !== 'submitted') {
       // Submitted just now, or in another tab.
       if (isSaved) leave()
@@ -722,6 +848,22 @@ function ReviewForm({
       data-lost={isLost || undefined}
     >
       <fieldset disabled={busy} className="grid grid-cols-1 gap-4">
+        {traits.map((trait) => (
+          <StarRating
+            key={trait}
+            trait={trait}
+            saved={saved?.ratings.find((rating) => rating.trait === trait)}
+            stars={
+              ratings.find((rating) => rating.trait === trait)?.stars ?? null
+            }
+            isOff={!stage.scorecard.includes(trait)}
+            error={errors[noteField(trait)]}
+            onFocus={() => {
+              if (!visited.includes(trait)) setVisited([...visited, trait])
+            }}
+            onClear={changed}
+          />
+        ))}
         <fieldset
           aria-describedby={errors.verdict ? verdictErrorId : undefined}
         >
@@ -819,7 +961,7 @@ function ReviewForm({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
             <AlertDialogDescription>
-              Your verdict and text for {stage.name} will be deleted.
+              Everything you filled in for {stage.name} will be deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

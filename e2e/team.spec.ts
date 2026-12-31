@@ -65,6 +65,7 @@ test('a member cannot open settings', async ({ page, browser }) => {
     '/settings/sources',
     '/settings/tags',
     '/settings/stages',
+    '/settings/scorecards',
   ]) {
     const response = await member.goto(path)
     expect(response?.status()).toBe(403)

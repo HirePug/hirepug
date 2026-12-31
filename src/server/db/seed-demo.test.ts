@@ -12,7 +12,8 @@ import { listLocations } from '#/server/db/locations.ts'
 import { listNotifications } from '#/server/db/notifications.ts'
 import { getReport } from '#/server/db/reports.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
-import { organization, review, user } from '#/server/db/schema.ts'
+import { organization, review, stage, user } from '#/server/db/schema.ts'
+import { listScorecards } from '#/server/db/scorecards.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { listTags } from '#/server/db/tags.ts'
 import { TAKEAWAYS, seedDemo } from '#/server/db/seed-demo.ts'
@@ -141,6 +142,43 @@ it('has reviews that say what their verdict says', async () => {
   for (const { verdict, takeaways } of reviews) {
     expect(TAKEAWAYS[verdict!]).toContain(takeaways)
   }
+})
+
+it('has scorecards on two stages, with stars that fit the verdict', async () => {
+  const stages = await getDb()
+    .selectDistinct({ name: stage.name, scorecard: stage.scorecard })
+    .from(stage)
+  expect(Object.fromEntries(stages.map((s) => [s.name, s.scorecard]))).toEqual({
+    Applied: [],
+    Screening: ['Motivation', 'Communication', 'Relevant experience'],
+    Interview: ['Job knowledge', 'Problem solving', 'Quality of work'],
+    Offer: [],
+    Hired: [],
+  })
+  expect(stages).toHaveLength(5)
+  expect(
+    (await listScorecards(orgId)).map(({ name, inUse }) => [name, inUse]),
+  ).toEqual([
+    ['Screening interview', 1],
+    ['Skills interview', 1],
+    ['Values interview', 0],
+  ])
+
+  const reviews = await getDb()
+    .select({ review, scorecard: stage.scorecard })
+    .from(review)
+    .innerJoin(stage, eq(stage.id, review.stageId))
+  for (const { review: row, scorecard } of reviews) {
+    expect(row.ratings.map(({ trait }) => trait)).toEqual(scorecard)
+    if (scorecard.length === 0) continue
+    const sum = row.ratings.reduce((all, { stars }) => all + stars!, 0)
+    expect(sum / 3 > 3, `${row.verdict} ${sum}`).toBe(row.verdict! > 2)
+  }
+  const noted = reviews.filter(({ review: row }) =>
+    row.ratings.some(({ note }) => note),
+  )
+  expect(noted.length).toBeGreaterThan(2)
+  expect(noted.length).toBeLessThan(reviews.length / 2)
 })
 
 it('has figures for every open job in the last 30 days', async () => {

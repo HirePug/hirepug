@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { z } from 'zod'
+import { sayNotSaved } from '#/components/actions.tsx'
 import { AddressForm } from '#/components/address-form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { EmptyState } from '#/components/page.tsx'
@@ -19,6 +20,7 @@ import {
   useListFocus,
   useRowDrag,
 } from '#/components/sortable-row.tsx'
+import { TraitsEditor, traitsLine } from '#/components/traits-editor.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { formatAddress } from '#/lib/address.ts'
@@ -35,11 +37,14 @@ export type ManagedItem = {
   inUse: number | null
   /** Only locations have one. */
   address?: Address
+  /** Only scorecards have them. */
+  traits?: string[]
 }
 
 /** What is being typed right now. */
 type Mode =
-  { kind: 'add' } | { kind: 'rename' | 'address'; id: string; name: string }
+  | { kind: 'add' }
+  | { kind: 'rename' | 'address' | 'traits'; id: string; name: string }
 
 // Where the focus can go after a change.
 const addButton = '[data-add]'
@@ -65,6 +70,7 @@ export function ManagedList({
   add,
   rename,
   saveAddress,
+  saveTraits,
   reorder,
   archive,
   remove,
@@ -88,10 +94,18 @@ export function ManagedList({
     index?: number
     archived?: boolean
     address?: Address
+    traits?: string[]
   }) => Promise<string>
   rename: (id: string, name: string) => Promise<unknown>
   /** For locations: each item then shows its address, and a way to edit it. */
   saveAddress?: (id: string, address: Address) => Promise<unknown>
+  /** For scorecards: the same for their traits. `original` is what the change was
+   * made to. */
+  saveTraits?: (
+    id: string,
+    traits: string[],
+    original: string[],
+  ) => Promise<unknown>
   reorder: (ids: string[]) => Promise<unknown>
   /** Archives, or restores to the end or to `index`. */
   archive: (id: string, archived: boolean, index?: number) => Promise<unknown>
@@ -129,8 +143,9 @@ export function ManagedList({
   const clearSearch = () => setQ((now) => (now === q ? '' : now))
   const matches = (item: ManagedItem) =>
     item.name.toLowerCase().includes(search) ||
-    // Otherwise the address being typed would be gone.
-    (mode?.kind === 'address' && mode.id === item.id)
+    // Otherwise what is being typed would be gone.
+    ((mode?.kind === 'address' || mode?.kind === 'traits') &&
+      mode.id === item.id)
 
   const start = (next: Mode, text = '') => {
     setMode(next)
@@ -190,7 +205,9 @@ export function ManagedList({
     changed.current = id
     // It may not match the search.
     clearSearch()
-    stop(addButton)
+    if (!saveTraits) return stop(addButton)
+    // Without traits it is of no use yet. Unless they pressed Cancel meanwhile.
+    setMode((now) => (now?.kind === 'add' ? { kind: 'traits', id, name } : now))
   }
 
   async function saveOrder(next: string[], id: string) {
@@ -271,6 +288,19 @@ export function ManagedList({
             Edit address
           </Button>
         )}
+        {saveTraits && (
+          <Button
+            data-traits
+            variant="ghost"
+            size="sm"
+            className="px-3.5 text-link"
+            aria-label={`Edit traits of ${name}`}
+            disabled={changes.busy}
+            onClick={() => start({ kind: 'traits', id, name })}
+          >
+            Edit traits
+          </Button>
+        )}
         {!item.system &&
           (item.archived
             ? button(
@@ -307,6 +337,7 @@ export function ManagedList({
                     index: index(),
                     archived: item.archived,
                     address: item.address,
+                    traits: item.traits,
                   })
                 },
               ),
@@ -389,6 +420,47 @@ export function ManagedList({
         />
       )
     }
+    if (saveTraits && mode?.kind === 'traits' && mode.id === id) {
+      const closeTraits = () => {
+        // Otherwise the row would be gone, and the focus with it.
+        if (!name.toLowerCase().includes(search)) clearSearch()
+        stop(`${rowOf(id)} [data-traits]`)
+      }
+      return (
+        <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-2 py-2">
+          <p className="text-[17px] font-semibold wrap-anywhere">{name}</p>
+          <TraitsEditor
+            label={`Traits of ${name}`}
+            traits={item.traits ?? []}
+            busy={changes.busy}
+            save="Save traits"
+            onCancel={closeTraits}
+            onSave={async (traits, original) => {
+              const list = root.current
+              let refused = ''
+              const done = await run(
+                () => saveTraits(id, traits, original),
+                `Traits of ${name} saved.`,
+                undefined,
+                (message) => (refused = message),
+              )
+              await dataShown()
+              const isOpen = list?.querySelector(`${rowOf(id)} form`)
+              if (done) {
+                if (isOpen) closeTraits()
+                return
+              }
+              if (!list?.isConnected) {
+                sayNotSaved(`The traits of ${name} were not saved.`, refused)
+              }
+              // Closed meanwhile, or someone else deleted the row.
+              else if (!isOpen) sayRefused(refused)
+              throw new Error(refused)
+            }}
+          />
+        </div>
+      )
+    }
     return (
       <>
         <span className="min-w-0 flex-[1_1_120px] text-[17px] font-semibold [overflow-wrap:anywhere]">
@@ -398,13 +470,18 @@ export function ManagedList({
               {(item.address && formatAddress(item.address)) || 'No address'}
             </span>
           )}
+          {item.traits && (
+            <span className="block text-[15px] font-normal text-muted-foreground">
+              {traitsLine(item.traits) || 'No traits yet'}
+            </span>
+          )}
         </span>
         <span className="text-muted-foreground whitespace-nowrap sm:min-w-20 sm:text-right">
           In use: {item.inUse}
         </span>
         <div
           className={`-ml-3.5 flex flex-wrap ${
-            saveAddress
+            saveAddress || saveTraits
               ? // One more button, so on a line of their own, below the name.
                 `basis-full ${item.archived ? '' : 'sm:pl-[148px]'}`
               : 'sm:ml-0 sm:flex-[0_0_256px]'
@@ -586,7 +663,8 @@ export function ManagedList({
         />
         <ListNote
           note={changes.note}
-          canUndo={changes.canUndo}
+          // Or it would delete the scorecard whose traits are being typed.
+          canUndo={changes.canUndo && mode?.kind !== 'traits'}
           onUndo={async () => {
             setLost(undefined)
             if ((await changes.undo()) && stillAtUndo()) {
