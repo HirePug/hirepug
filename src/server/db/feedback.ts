@@ -530,6 +530,10 @@ export function closeInterview(
 ) {
   return getDb().transaction(async (tx) => {
     await checkApplication(tx, viewer, applicationId, 'workWithCandidates')
+    // As in `saveInterview`.
+    if (!(await holdApplication(tx, eq(application.id, applicationId)))) {
+      throw new Error('This application does not exist.')
+    }
     const [row] = await tx
       .update(interview)
       .set({ status })
