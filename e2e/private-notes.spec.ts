@@ -267,10 +267,12 @@ test('nothing in the form changes while a note is being saved', async ({
     await route.continue()
   })
   await page.getByRole('button', { name: 'Add note' }).click()
-  await page.getByLabel('Takeaways').focus()
+  await page.getByRole('button', { name: 'Add interview' }).focus()
   await expect(notes(page)).toHaveCount(2)
   await expect(text(page)).toHaveValue('')
-  await expect(page.getByLabel('Takeaways')).toBeFocused()
+  await expect(
+    page.getByRole('button', { name: 'Add interview' }),
+  ).toBeFocused()
   await page.unrouteAll({ behavior: 'wait' })
 })
 
@@ -295,11 +297,13 @@ test('after a failed save of a note, Enter tries again', async ({ page }) => {
     })
     await save.press('Enter')
     await expect(field).toBeDisabled()
-    await page.getByLabel('Takeaways').focus()
+    await page.getByRole('button', { name: 'Add interview' }).focus()
     held.resolve()
     await expect(box.getByRole('alert')).not.toBeEmpty()
     await expect(save).toBeEnabled()
-    await expect(page.getByLabel('Takeaways')).toBeFocused()
+    await expect(
+      page.getByRole('button', { name: 'Add interview' }),
+    ).toBeFocused()
 
     const failed = page.waitForEvent('requestfailed')
     await save.press('Enter')

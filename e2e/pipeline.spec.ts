@@ -73,7 +73,7 @@ test('the team moves candidates on the board and in the table', async ({
   await page.getByRole('button', { name: 'Mark hired' }).click()
   await expect(page.getByText('Moved to Hired')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Mark hired' })).toHaveCount(0)
-  await page.getByLabel('Stage').click()
+  await page.getByLabel('Stage', { exact: true }).click()
   await page.getByRole('option', { name: 'Offer' }).click()
   await expect(page.getByText('Moved to Offer')).toBeVisible()
 
@@ -1170,7 +1170,7 @@ test("a stage's dot has the same colour on every screen", async ({
       await check(main, [stage])
       if (viewer === page && name === 'Ann One') {
         await viewer.waitForLoadState('networkidle')
-        await viewer.getByLabel('Stage').click()
+        await viewer.getByLabel('Stage', { exact: true }).click()
         await check(viewer.getByRole('listbox'))
       }
     }

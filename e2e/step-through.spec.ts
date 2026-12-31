@@ -2,10 +2,12 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import {
   addCandidate,
+  closeStage,
   createBoard,
   createDraft,
   expect,
   holdSending,
+  openStage,
   openTab,
   signUpWithCompany,
   test,
@@ -60,7 +62,7 @@ test('steps through the board, column by column', async ({ page }) => {
   await expectPerson(page, 'Cas Three', '3 of 4')
 
   // The list stays as it was, whatever happens to the person.
-  await page.getByLabel('Stage').click()
+  await page.getByLabel('Stage', { exact: true }).click()
   await page.getByRole('option', { name: 'Applied' }).click()
   await expect(page.getByText('Moved to Applied')).toBeVisible()
   await expectPerson(page, 'Cas Three', '3 of 4')
@@ -164,7 +166,7 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   await openTab(page, 'Notes')
   await note.fill('Good questions')
   await page.keyboard.press('ArrowRight')
-  await page.getByLabel('Stage').focus()
+  await page.getByLabel('Stage', { exact: true }).focus()
   await page.keyboard.press('ArrowRight')
   await heading.click()
   for (const key of ['Shift', 'Control', 'Alt', 'Meta']) {
@@ -199,15 +201,20 @@ test('keeps unsaved text, and leaves the arrow keys to forms', async ({
   await expect(note).toHaveValue('')
   // A draft that is still being saved.
   const saving = await holdSending(page)
+  await openStage(page, 'Applied')
   await page.getByLabel('Yes', { exact: true }).check()
   await page.keyboard.press('ArrowRight')
   await expect(page.getByLabel('Strong yes')).toBeChecked()
-  await next(page).click()
-  expect(asked).toBe(3)
+  await page.evaluate(() => window.history.back())
+  await expect.poll(() => asked).toBe(3)
   saving.release()
   await page.getByLabel('Takeaways').fill('Knows bread ')
   await page.getByRole('button', { name: 'Submit review' }).click()
   await expect(page.getByText('Olga Owner: Strong yes')).toBeVisible()
+  // The arrow keys stay in the drawer.
+  await page.keyboard.press('ArrowRight')
+  await closeStage(page)
+  await expectPerson(page, 'Ann One', '1 of 4')
   await next(page).click()
   await expectPerson(page, 'Ben Two', '2 of 4')
   expect(asked).toBe(3)
@@ -352,19 +359,22 @@ test('asks before leaving with something unsaved', async ({ page }) => {
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
   // A submitted review that is being edited. Drafts save by themselves.
+  await openStage(page, 'Applied')
   await page.getByLabel('Yes', { exact: true }).check()
   await page.getByRole('button', { name: 'Submit review' }).click()
   await expect(page.getByText('Olga Owner: Yes')).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByLabel('Takeaways').fill('Knows bread')
-  await candidates.click()
+  await page.evaluate(() => window.history.back())
   await expectQuestions(question)
   await expect(page.getByLabel('Takeaways')).toHaveValue('Knows bread')
 
   leave = true
+  await closeStage(page)
+  await expectQuestions(question)
   await next(page).click()
   await expectPerson(page, 'Ben Two', '2 of 4')
-  await expectQuestions(question)
+  await expectQuestions()
   await openTab(page, 'Notes')
   await note.fill('Dropped')
   await page.evaluate(() => window.history.back())
