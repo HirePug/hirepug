@@ -1,9 +1,11 @@
 import type { Browser, Page } from '@playwright/test'
 import {
   addTeammate,
+  composer,
   createBoard,
   expect,
   newVisitor,
+  openTab,
   queryDatabase,
   shareJobs,
   signUpWithCompany,
@@ -40,6 +42,16 @@ async function applyAt(
     candidate: `/dashboard/candidates/${row!.candidate_id}`,
   }
 }
+
+const addInterview = (application: string, at: string) =>
+  queryDatabase(
+    'open',
+    `insert into interview (organization_id, application_id, starts_at,
+       duration_minutes, time_zone, status)
+     select organization_id, id, $2::timestamptz, 30, 'UTC', 'scheduled'
+     from application where id = $1`,
+    [application.split('/')[3]!, at],
+  )
 
 /** React reports a difference with the server's page here. */
 function watchErrors(page: Page) {
@@ -114,6 +126,20 @@ test('everyone sees the day someone applied where they are', async ({
   }
 })
 
+/** Shows pages as the server sends them, before their scripts run. */
+async function withoutScripts(
+  page: Page,
+  browser: Browser,
+  baseURL: string | undefined,
+) {
+  const context = await browser.newContext({
+    baseURL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  })
+  return context.newPage()
+}
+
 /** Compares the server's page, before its scripts run, with the loaded one.
  * Returns where something in it has another place or height. */
 async function whatGrows(
@@ -122,15 +148,10 @@ async function whatGrows(
   baseURL: string | undefined,
   parts: [path: string, selector: string][],
 ) {
-  const context = await browser.newContext({
-    baseURL,
-    javaScriptEnabled: false,
-    storageState: await page.context().storageState(),
-  })
-  const plain = await context.newPage()
+  const plain = await withoutScripts(page, browser, baseURL)
   const moved: string[] = []
   // At some of these, a longer day alone would give the header one more line.
-  const widths = [780, 1280]
+  const widths = [780, 1280, 1366, 1440, 1600]
   for (let width = 340; width <= 460; width += 5) widths.push(width)
   for (const [path, selector] of parts) {
     await page.goto(path)
@@ -153,7 +174,7 @@ async function whatGrows(
         moved.push(`${path} ${width}: ${heights.join(' / ')}`)
     }
   }
-  await context.close()
+  await plain.context().close()
   return moved
 }
 
@@ -254,7 +275,7 @@ test('nothing moves when the browser fills in the times', async ({
   await page.setViewportSize({ width: 375, height: 800 })
   await page.goto(ann.application)
   await expect(
-    page.getByText('interview of 27 Dec 2025, 23:50 as completed'),
+    page.getByText('completed the interview of 27 Dec 2025, 23:50'),
   ).toBeVisible()
   await expect(
     page.getByText('interview for 30 Sept 2025, 17:30'),
@@ -297,23 +318,186 @@ test('the tables say "Yesterday" when midnight passes while they load', async ({
   }
 })
 
+test('an entry says who completed an interview', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Completed Talks')
+  const board = await createBoard(page, 'Judge', { Applied: ['Ann One'] })
+  const ann = await applyAt(board, 'Ann One', '2025-12-22T23:03Z')
+  await addInterview(ann.application, '2027-01-10T21:30Z')
+  const errors = watchErrors(page)
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto(ann.application)
+  await page.getByRole('button', { name: 'Mark completed' }).click()
+  const entry = page
+    .getByRole('tabpanel', { name: 'Activity' })
+    .getByText('Olga Owner completed the interview of 11 Jan 2027, 03:00')
+  await expect(entry).toBeVisible()
+  await expect(page.getByText('as completed')).toHaveCount(0)
+  // Either the word before "of" or the time after it is on the same line.
+  const alone = await entry.evaluate((element) => {
+    const text = [...element.childNodes].find((node) =>
+      node.textContent?.includes(' interview of '),
+    )!
+    const middleOf = (word: string) => {
+      const start = text.textContent!.indexOf(word)
+      const range = document.createRange()
+      range.setStart(text, start)
+      range.setEnd(text, start + word.length)
+      const { top, height } = range.getBoundingClientRect()
+      return top + height / 2
+    }
+    const time = element.querySelector('time')!.getBoundingClientRect()
+    const of = middleOf('of')
+    return (
+      Math.abs(of - middleOf('interview')) > 5 &&
+      Math.abs(of - time.top - time.height / 2) > 5
+    )
+  })
+  expect(alone).toBe(false)
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375)
+  expect(errors).toEqual([])
+})
+
+test('nothing moves when the browser fills in a long time zone', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Long Zones')
+  const board = await createBoard(page, 'Judge', { Applied: ['Ann One'] })
+  const ann = await applyAt(board, 'Ann One', '2025-12-22T23:03Z')
+  await addInterview(ann.application, '2027-01-10T21:30Z')
+  for (const zone of [
+    'America/Santo_Domingo',
+    'America/North_Dakota/New_Salem',
+  ]) {
+    const viewer = await newVisitor(browser, baseURL, zone)
+    await viewer.context().addCookies(await page.context().cookies())
+    const errors = watchErrors(viewer)
+    expect(
+      await whatGrows(viewer, browser, baseURL, [
+        [ann.application, '#interviews p:has(+ ul), #interviews li'],
+      ]),
+    ).toEqual([])
+    const note = viewer.locator('#interviews p:has(+ ul)')
+    await expect(note).toContainText(`(${zone.replaceAll('_', ' ')}).`)
+    for (const width of [768, 1024, 1600]) {
+      await viewer.setViewportSize({ width, height: 800 })
+      expect((await note.boundingBox())!.height, `at ${width}`).toBe(20)
+    }
+    expect(errors).toEqual([])
+    await viewer.context().close()
+  }
+})
+
+test('the form for an email stays in its place on a server without email', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'No Mail Server')
+  const board = await createBoard(page, 'Judge', { Applied: ['Ann One'] })
+  const ann = await applyAt(board, 'Ann One', '2025-12-22T23:03Z')
+  const path = `${ann.application}?tab=emails`
+  const errors = watchErrors(page)
+  const plain = await withoutScripts(page, browser, baseURL)
+  await plain.goto(path)
+  await expect(composer(plain)).toContainText(
+    'Email is not set up on this server. Messages only appear in its log.',
+  )
+  await plain.context().close()
+  expect(
+    await whatGrows(page, browser, baseURL, [
+      [path, 'form[aria-label="New email"], [name=sendAs]'],
+    ]),
+  ).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('an application opens when nobody knows whether email is set up', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Unknown Mail Server')
+  await createBoard(page, 'Judge', { Applied: ['Ann One', 'Ben Two'] })
+  let asked = 0
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if (!(await response.text()).includes('"templates"'))
+      return route.fulfill({ response })
+    asked++
+    // The first one fails. Those after it get no answer at all.
+    if (asked === 1) await route.abort()
+  })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await expect.poll(() => asked).toBeGreaterThan(1)
+  await page.getByRole('button', { name: 'Next candidate' }).click()
+  await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
+  await openTab(page, 'Emails')
+  await expect(page.getByText('Email is not set up')).toHaveCount(0)
+  await composer(page).getByLabel('Subject').fill('Our talk')
+  await composer(page).getByLabel('Message').fill('Hello Ben')
+  await composer(page).getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Email queued')).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('the audit log names the time zone as Home does', async ({
   page,
   browser,
   baseURL,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Audit Zones')
-  const viewer = await newVisitor(browser, baseURL, 'America/New_York')
-  await viewer.context().addCookies(await page.context().cookies())
-  // The note is there only when the log has something.
+  // Enough for "Show older", beside the note.
   await queryDatabase(
     'open',
     `insert into audit_log (organization_id, type)
-     select id, 'sign_in_failed' from organization where name = $1`,
+     select id, 'sign_in_failed' from organization, generate_series(1, 60)
+     where name = $1`,
     ['Audit Zones'],
   )
-  await viewer.goto('/settings/audit')
-  await expect(
-    viewer.getByText('Times are in your time zone (America/New York).'),
-  ).toBeVisible()
+  const plain = await withoutScripts(page, browser, baseURL)
+  await plain.goto('/settings/audit')
+  /** The size of the note, and its place beside the button. */
+  const measure = async (one: Page) => {
+    const note = await one
+      .locator('p')
+      .filter({ hasText: 'Times are in your time zone' })
+      .boundingBox()
+    const button = await one
+      .getByRole('button', { name: 'Show older' })
+      .boundingBox()
+    return {
+      height: note!.height,
+      x: note!.x,
+      below: Math.round((note!.y - button!.y) * 10) / 10,
+    }
+  }
+  for (const [zone, name] of [
+    ['America/New_York', 'America/New York'],
+    ['America/Argentina/Buenos_Aires', 'Buenos Aires'],
+    ['America/North_Dakota/New_Salem', 'America/North Dakota/New Salem'],
+  ] as const) {
+    const viewer = await newVisitor(browser, baseURL, zone)
+    await viewer.context().addCookies(await page.context().cookies())
+    const errors = watchErrors(viewer)
+    await viewer.goto('/settings/audit')
+    const note = viewer.getByText('Times are in your time zone (')
+    await expect(note).toContainText(`${name}).`)
+    await expect(note).toHaveCSS('font-size', '14px')
+    for (const width of [340, 375, 500, 1280]) {
+      for (const one of [plain, viewer])
+        await one.setViewportSize({ width, height: 800 })
+      expect(await measure(viewer), `${zone} at ${width}`).toEqual(
+        await measure(plain),
+      )
+    }
+    expect(errors).toEqual([])
+    await viewer.context().close()
+  }
+  await plain.context().close()
 })

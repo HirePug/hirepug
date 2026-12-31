@@ -3,7 +3,7 @@ import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useState } from 'react'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { Chip } from '#/components/save-bar.tsx'
-import { viewerTimeZone } from '#/components/time.tsx'
+import { TimeZoneNote } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Table,
@@ -203,10 +203,7 @@ function AuditLog() {
                     Show older
                   </Button>
                 )}
-                <span className="text-[15px] leading-[1.45] text-muted-foreground">
-                  Times are in your time zone
-                  {hydrated && ` (${viewerTimeZone().replaceAll('_', ' ')})`}.
-                </span>
+                <TimeZoneNote withRoom />
               </div>
             </>
           ) : (

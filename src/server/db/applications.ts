@@ -1003,7 +1003,7 @@ export async function findApplication(
           seesNote(viewer, found.job.id),
         ),
       )
-      .orderBy(desc(note.createdAt)),
+      .orderBy(desc(note.createdAt), asc(note.id)),
     db
       .select({
         id: activity.id,
@@ -1015,7 +1015,7 @@ export async function findApplication(
       .from(activity)
       .leftJoin(user, eq(user.id, activity.actorId))
       .where(eq(activity.applicationId, applicationId))
-      .orderBy(desc(activity.createdAt)),
+      .orderBy(desc(activity.createdAt), asc(activity.id)),
     readEmails(viewer, eq(application.id, applicationId), known, part),
   ])
   return {

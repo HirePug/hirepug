@@ -20,6 +20,7 @@ import {
   emailMessage,
   file,
   member,
+  note,
   organization,
   source,
   subscription,
@@ -678,6 +679,34 @@ describe('listApplications', () => {
       everything,
     )
     expect(all).toMatchObject({ total: 2, people: 1 })
+  })
+})
+
+describe('the timeline of an application', () => {
+  it('has entries and notes of one moment in the order of their ids', async () => {
+    const { id } = await applications.createApplication(orgA.id, jobId, input)
+    const uuid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
+    const rows = [3, 1, 4, 2].map((n) => ({
+      id: uuid(n),
+      organizationId: orgA.id,
+      applicationId: id,
+      // The one with the last id is the newest.
+      createdAt: new Date(Date.UTC(2020, 0, n === 4 ? 2 : 1)),
+    }))
+    await getDb()
+      .insert(activity)
+      .values(rows.map((row) => ({ ...row, type: 'note_added' as const })))
+    await getDb()
+      .insert(note)
+      .values(rows.map((row) => ({ ...row, body: 'x' })))
+    const found = (await applications.findApplication(
+      asOwner(orgA.id, userA),
+      id,
+    ))!
+    const expected = [4, 1, 2, 3].map(uuid)
+    // The first entry is the application itself.
+    expect(found.timeline.slice(1).map((row) => row.id)).toEqual(expected)
+    expect(found.notes.map((row) => row.id)).toEqual(expected)
   })
 })
 
