@@ -1122,6 +1122,13 @@ test('Candidates soon shows that it loads, but only as it opens', async ({
   await expect(heading('Person 101')).toBeVisible()
   await opensSlowly('Person 101', () => page.goBack())
   expect(await scrolled()).toBe(place)
+
+  // Also for someone who was not there before.
+  await page.goto('/dashboard')
+  await page.waitForLoadState('networkidle')
+  await opensSlowly('Home', () =>
+    sidebar.getByRole('link', { name: 'Candidates' }).click(),
+  )
 })
 
 test('the search gets the focus of a button that clears the filters', async ({
