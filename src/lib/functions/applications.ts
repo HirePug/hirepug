@@ -593,21 +593,37 @@ export const deleteNote = createServerFn({ method: 'POST' })
   )
 
 const reviewed = z.object({ applicationId: id, stageId: id })
+/** With the scorecard from the settings that its author chose, if any. */
+const authored = reviewed.extend({ scorecardId: id.nullable() })
 
 /** Submits the viewer's review for a stage, or changes the submitted one. */
 export const saveReview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(reviewed.extend(reviewSchema.shape))
-  .handler(({ data: { applicationId, stageId, ...input }, context }) =>
-    reviews.saveReview(context.membership, applicationId, stageId, input),
-  )
+  .validator(authored.extend(reviewSchema.shape))
+  .handler(({ data, context }) => {
+    const { applicationId, stageId, scorecardId, ...input } = data
+    return reviews.saveReview(
+      context.membership,
+      applicationId,
+      stageId,
+      input,
+      scorecardId,
+    )
+  })
 
 export const saveReviewDraft = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator(reviewed.extend(reviewDraftSchema.shape))
-  .handler(({ data: { applicationId, stageId, ...input }, context }) =>
-    reviews.saveDraft(context.membership, applicationId, stageId, input),
-  )
+  .validator(authored.extend(reviewDraftSchema.shape))
+  .handler(({ data, context }) => {
+    const { applicationId, stageId, scorecardId, ...input } = data
+    return reviews.saveDraft(
+      context.membership,
+      applicationId,
+      stageId,
+      input,
+      scorecardId,
+    )
+  })
 
 export const skipReview = createServerFn({ method: 'POST' })
   .middleware([requireMember])

@@ -8,6 +8,7 @@ import {
   isAboutAttachments,
   isGone,
   isWrongContent,
+  traitAverages,
 } from './application.ts'
 import type { FormSettings, Question } from './application.ts'
 import { readForm, toForm } from './form-data.ts'
@@ -187,4 +188,33 @@ it('answersSchema follows the type of each question', () => {
       .safeParse({ pick: 'c', maybe: 'perhaps', site: '', why: ' ' })
       .error?.issues.map((issue) => issue.path[0]),
   ).toEqual(['pick', 'maybe', 'why'])
+})
+
+it('averages the stars of a trait to one decimal, a half up', () => {
+  const of = (...stars: (number | null)[]) =>
+    traitAverages(
+      stars.map((value) => ({
+        ratings: [{ trait: 'Speed', stars: value, note: 'Hm' }],
+      })),
+      [],
+    ).map(({ average, count }) => [`${average} of 5`, count])
+  expect(of(5, 4, 4)).toEqual([['4.3 of 5', 3]])
+  expect(of(5, 4)).toEqual([['4.5 of 5', 2]])
+  expect(of(4, 4, 4, 5)).toEqual([['4.3 of 5', 4]])
+  expect(of(4, 4)).toEqual([['4 of 5', 2]])
+  // Only a note.
+  expect(of(5, 4, 4, null)).toEqual([['4.3 of 5', 3]])
+  expect(of(null)).toEqual([])
+})
+
+it('has the traits of the scorecard first, then as they appear', () => {
+  const rate = (...traits: string[]) => ({
+    ratings: traits.map((trait) => ({ trait, stars: 3, note: '' })),
+  })
+  expect(
+    traitAverages(
+      [rate('Taste', 'speed', 'Care'), rate('Style', 'Speed')],
+      ['Speed', 'Nobody', 'Care'],
+    ).map(({ trait }) => trait),
+  ).toEqual(['Speed', 'Care', 'Taste', 'speed', 'Style'])
 })
