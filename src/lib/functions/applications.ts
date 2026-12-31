@@ -360,7 +360,8 @@ export async function changeApplication(
   }
 }
 
-const fromForm =
+/** Checks what a form without lists sends. */
+export const fromForm =
   <T extends z.ZodType>(schema: T) =>
   (data: unknown) => {
     if (!(data instanceof FormData)) throw new Error('Expected a form.')

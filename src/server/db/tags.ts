@@ -4,7 +4,7 @@ import { tagNameSchema } from '#/lib/application.ts'
 import { roleRefused } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
-import { hasRightOnCandidate } from '#/server/db/job-access.ts'
+import { hasRightOnPerson } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { lockOrganization, managedList } from '#/server/db/managed-list.ts'
 import { candidate, candidateTag, tag } from '#/server/db/schema.ts'
@@ -36,14 +36,11 @@ export async function listTags(viewer: Viewer) {
     getDb()
       .selectDistinct({ id: candidateTag.tagId })
       .from(candidateTag)
+      .innerJoin(candidate, eq(candidate.id, candidateTag.candidateId))
       .where(
         and(
           eq(candidateTag.organizationId, viewer.orgId),
-          hasRightOnCandidate(
-            viewer,
-            'seeCandidates',
-            candidateTag.candidateId,
-          ),
+          hasRightOnPerson(viewer, 'seeCandidates'),
         ),
       ),
   ])
@@ -64,23 +61,29 @@ export const tagsOf = (candidateId: Column) =>
   )`}`
 
 /** Fails unless the viewer may work with all of these people, on at least one
- * job of each. They then stay until `tx` ends. */
-async function holdCandidates(tx: Tx, viewer: Viewer, ids: string[]) {
+ * job of each, or because they are in the talent pool. They then stay until `tx`
+ * ends. */
+export async function holdCandidates(
+  tx: Tx,
+  viewer: Viewer,
+  ids: string[],
+  lock: 'key share' | 'no key update' = 'key share',
+) {
   const people = await tx
     .select({
-      canWork: sql<boolean>`${hasRightOnCandidate(viewer, 'workWithCandidates', candidate.id)}`,
+      canWork: sql<boolean>`${hasRightOnPerson(viewer, 'workWithCandidates')}`,
     })
     .from(candidate)
     .where(
       and(
         eq(candidate.organizationId, viewer.orgId),
         inArray(candidate.id, ids),
-        hasRightOnCandidate(viewer, 'seeCandidates', candidate.id),
+        hasRightOnPerson(viewer, 'seeCandidates'),
       ),
     )
     // Always in the same order, so two changes cannot block each other.
     .orderBy(asc(candidate.id))
-    .for('key share')
+    .for(lock)
   if (people.length !== new Set(ids).size) {
     throw new Error('This candidate does not exist.')
   }

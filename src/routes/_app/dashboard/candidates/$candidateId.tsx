@@ -1,5 +1,10 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  useHydrated,
+  useRouterState,
+} from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, CopyButton } from '#/components/actions.tsx'
@@ -15,8 +20,13 @@ import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { NotFoundPart, Section, notFoundTitle } from '#/components/page.tsx'
-import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
+import {
+  PersonHeader,
+  backLinkClass,
+  useLeavePerson,
+} from '#/components/person-header.tsx'
 import { PersonTags } from '#/components/tags.tsx'
+import { PoolButton } from '#/components/talent-pool.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import { formatDate, useTimeZone } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -71,7 +81,15 @@ function Candidate() {
   const [editing, setEditing] = useState(false)
   const [save, setSave] = useState<DetailsSave>()
   const count = candidate.applications.length
-  const { canEdit, canWork } = candidate
+  const canManage = viewer?.organization?.canManage === true
+  // The server does not know the browser's history. Not `location`, which is
+  // already the next page while that one loads.
+  const hydrated = useHydrated()
+  const fromHistory = useRouterState({
+    select: (state) => state.resolvedLocation?.state.fromPool,
+  })
+  const fromPool = hydrated && fromHistory
+  const { canEdit, canTag, canWork } = candidate
 
   // "Edit details" goes away with the right to, and then its dialog. The focus
   // goes with them.
@@ -93,9 +111,13 @@ function Candidate() {
     <>
       <PersonHeader
         back={
-          <Link to="/dashboard/candidates" className={backLinkClass}>
+          <Link
+            to="/dashboard/candidates"
+            search={fromPool ? { view: 'pool' } : undefined}
+            className={backLinkClass}
+          >
             <BackIcon />
-            All candidates
+            {fromPool ? 'Talent pool' : 'All candidates'}
           </Link>
         }
         candidateId={candidate.id}
@@ -116,8 +138,14 @@ function Candidate() {
             candidateId={candidate.id}
             name={candidate.fullName}
             tags={candidate.tags}
-            canTag={canWork}
-          />
+            canTag={canTag}
+          >
+            <PoolButton
+              candidateId={candidate.id}
+              name={candidate.fullName}
+              pool={candidate.pool}
+            />
+          </PersonTags>
         }
         actions={
           canEdit && (
@@ -153,63 +181,75 @@ function Candidate() {
           title="Applications"
           // Members may not see all of them, and are not told so.
           description={
-            viewer?.organization?.canManage
-              ? `${count} ${count === 1 ? 'job' : 'jobs'} they applied for.`
-              : `${count} ${count === 1 ? 'application' : 'applications'} that you can see.`
+            count === 0
+              ? undefined
+              : canManage
+                ? `${count} ${count === 1 ? 'job' : 'jobs'} they applied for.`
+                : `${count} ${count === 1 ? 'application' : 'applications'} that you can see.`
           }
         >
-          <Table className="min-w-[480px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[45%]">Job</TableHead>
-                <TableHead className="w-[30%]">Stage</TableHead>
-                <TableHead>Applied</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {candidate.applications.map((application) => (
-                <TableRow key={application.id} className="relative">
-                  <th scope="row" className="py-3 pr-3 text-left">
-                    <Link
-                      to="/dashboard/applications/$applicationId"
-                      params={{ applicationId: application.id }}
-                      className="font-semibold after:absolute after:inset-0 hover:text-primary"
-                    >
-                      {application.jobTitle}
-                    </Link>
-                    {application.hasNewEmail && (
-                      <Badge className="mt-1 flex">New email</Badge>
-                    )}
-                  </th>
-                  <TableCell className="whitespace-normal">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <StageDot
-                          kind={application.stageKind}
-                          position={application.stagePosition}
-                        />
-                        {/* Only a word longer than this breaks. */}
-                        <span className="max-w-64 min-w-0 break-words">
-                          {application.stage}
-                        </span>
-                      </span>
-                      {application.status !== 'active' && (
-                        <StatusBadge status={application.status} />
-                      )}
-                    </div>
-                  </TableCell>
-                  {/* Room for every date, so that the title does not wrap when
-                      the browser fills in the viewer's day. */}
-                  <TableCell className="min-w-29">
-                    {formatDate(application.appliedAt, timeZone)}
-                  </TableCell>
+          {count === 0 ? (
+            <p className="text-muted-foreground">
+              {canManage
+                ? 'They have not applied for a job yet.'
+                : 'No applications that you can see.'}
+            </p>
+          ) : (
+            <Table className="min-w-[480px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-[45%]">Job</TableHead>
+                  <TableHead className="w-[30%]">Stage</TableHead>
+                  <TableHead>Applied</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {candidate.applications.map((application) => (
+                  <TableRow key={application.id} className="relative">
+                    <th scope="row" className="py-3 pr-3 text-left">
+                      <Link
+                        to="/dashboard/applications/$applicationId"
+                        params={{ applicationId: application.id }}
+                        className="font-semibold after:absolute after:inset-0 hover:text-primary"
+                      >
+                        {application.jobTitle}
+                      </Link>
+                      {application.hasNewEmail && (
+                        <Badge className="mt-1 flex">New email</Badge>
+                      )}
+                    </th>
+                    <TableCell className="whitespace-normal">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <StageDot
+                            kind={application.stageKind}
+                            position={application.stagePosition}
+                          />
+                          {/* Only a word longer than this breaks. */}
+                          <span className="max-w-64 min-w-0 break-words">
+                            {application.stage}
+                          </span>
+                        </span>
+                        {application.status !== 'active' && (
+                          <StatusBadge status={application.status} />
+                        )}
+                      </div>
+                    </TableCell>
+                    {/* Room for every date, so that the title does not wrap when
+                      the browser fills in the viewer's day. */}
+                    <TableCell className="min-w-29">
+                      {formatDate(application.appliedAt, timeZone)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
         </Section>
-        {canWork && <Emails candidate={candidate} loadOlder={loadOlder} />}
-        {viewer?.organization?.canManage && (
+        {canWork && count > 0 && (
+          <Emails candidate={candidate} loadOlder={loadOlder} />
+        )}
+        {canManage && (
           <PersonalData id={candidateId} name={candidate.fullName} />
         )}
       </div>
@@ -303,7 +343,7 @@ function Emails({
 /** For candidates who ask for their data, or ask to be forgotten. */
 function PersonalData({ id, name }: { id: string; name: string }) {
   const queryClient = useQueryClient()
-  const router = useRouter()
+  const leave = useLeavePerson()
 
   async function remove() {
     try {
@@ -312,22 +352,8 @@ function PersonalData({ id, name }: { id: string; name: string }) {
       toast.error(errorMessage(error))
       return
     }
-    // Leave first: reloading this page's data would fail now. Someone who did not
-    // wait stays where they are.
-    const here = router.latestLocation.pathname.includes(id)
-    if (here) await router.navigate({ to: '/dashboard/candidates' })
-    // Never what is still loading: the page that waits for it would fail.
-    queryClient.removeQueries({
-      queryKey: jobsKey,
-      type: 'inactive',
-      fetchStatus: 'idle',
-    })
-    // The button had it, and is gone.
-    const title = document.querySelector('h1')
-    if (here && title && document.activeElement === document.body) {
-      title.tabIndex = -1
-      title.focus({ preventScroll: true })
-    }
+    // First: reloading this page's data would fail now.
+    await leave(id)
     await queryClient.invalidateQueries({ queryKey: jobsKey })
     toast.success(`${name} was deleted`)
   }

@@ -45,6 +45,8 @@ import {
   checkRight,
   hasRight,
   hasRightOnCandidate,
+  hasRightOnPerson,
+  isInPool,
   memberManages,
   memberSeesCandidates,
   memberWorksWithCandidates,
@@ -119,15 +121,72 @@ async function lockCandidate(
   // Not in one query: Postgres would leave out an application that was added
   // while this waited for the lock.
   const [person] = await tx
-    .select({ canWork: canWork(viewer), canEdit: canEdit(viewer) })
+    .select({ canTag: canTag(viewer), canEdit: canEdit(viewer) })
     .from(candidate)
     .where(condition)
   return person
 }
 
-/** Adds an application in the Applied stage. Fails if this email has one.
+type Person = Pick<
+  typeof candidate.$inferSelect,
+  'fullName' | 'email' | 'phone' | 'location' | 'linkedinUrl' | 'websiteUrl'
+>
+
+/** Adds someone, or completes the candidate who has this email already.
  * `keptDetails`: whether something that the team entered was not stored, because
  * they may not change the details that this person already had. */
+export async function savePerson(
+  tx: Tx,
+  orgId: string,
+  typed: Person,
+  /** The team member who entered it. Empty when someone applied. */
+  addedBy?: Viewer,
+) {
+  const { fullName, email, phone, location, linkedinUrl, websiteUrl } = typed
+  await tx
+    .insert(candidate)
+    .values({ organizationId: orgId, ...typed })
+    .onConflictDoNothing()
+  const isPerson = and(
+    eq(candidate.organizationId, orgId),
+    eq(sql`lower(${candidate.email})`, sql`lower(${email})`),
+  )
+  // Anyone can type in any email address, so an application only completes a
+  // returning candidate's details. What the team enters replaces them, if it
+  // comes from someone who may edit them.
+  const replaces =
+    addedBy && (await lockCandidate(tx, addedBy, isPerson))?.canEdit
+  const merge = (column: Column, value: string | null) =>
+    replaces
+      ? sql`coalesce(${value}, ${column})`
+      : sql`coalesce(${column}, ${value})`
+  const [person] = await tx
+    .update(candidate)
+    .set({
+      fullName: replaces ? fullName : undefined,
+      phone: merge(candidate.phone, phone),
+      location: merge(candidate.location, location),
+      linkedinUrl: merge(candidate.linkedinUrl, linkedinUrl),
+      websiteUrl: merge(candidate.websiteUrl, websiteUrl),
+      // Someone real stays when the sample is removed.
+      isSample: false,
+    })
+    .where(isPerson)
+    .returning()
+  // Deleted at this very moment. The next attempt adds a new candidate.
+  if (!person) throw new Error('Something went wrong. Please try again.')
+  const keptDetails =
+    addedBy !== undefined &&
+    keysOf(typed).some(
+      (key) =>
+        // Found by it, also in other capitals.
+        key !== 'email' && typed[key] !== null && typed[key] !== person[key],
+    )
+  return { id: person.id, keptDetails }
+}
+
+/** Adds an application in the Applied stage. Fails if this email has one. For
+ * `keptDetails`, see `savePerson`. */
 export function createApplication(
   orgId: string,
   jobId: string,
@@ -155,39 +214,12 @@ export function createApplication(
     const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
     const from = await findSourceForUse(tx, orgId, input.source)
     const { location = null, websiteUrl = null } = input
-    const details = { phone, location, linkedinUrl, websiteUrl }
-    await tx
-      .insert(candidate)
-      .values({ organizationId: orgId, fullName, email, ...details })
-      .onConflictDoNothing()
-    const isPerson = and(
-      eq(candidate.organizationId, orgId),
-      eq(sql`lower(${candidate.email})`, sql`lower(${email})`),
+    const { id: candidateId, keptDetails } = await savePerson(
+      tx,
+      orgId,
+      { fullName, email, phone, location, linkedinUrl, websiteUrl },
+      addedBy,
     )
-    // Anyone can type in any email address, so an application only completes a
-    // returning candidate's details. What the team enters replaces them, if it
-    // comes from someone who may edit them.
-    const replaces =
-      addedBy && (await lockCandidate(tx, addedBy, isPerson))?.canEdit
-    const merge = (column: Column, value: string | null) =>
-      replaces
-        ? sql`coalesce(${value}, ${column})`
-        : sql`coalesce(${column}, ${value})`
-    const [person] = await tx
-      .update(candidate)
-      .set({
-        fullName: replaces ? fullName : undefined,
-        phone: merge(candidate.phone, phone),
-        location: merge(candidate.location, location),
-        linkedinUrl: merge(candidate.linkedinUrl, linkedinUrl),
-        websiteUrl: merge(candidate.websiteUrl, websiteUrl),
-        // Whoever is in a real job stays when the sample is removed.
-        isSample: false,
-      })
-      .where(isPerson)
-      .returning()
-    // Deleted at this very moment. The next attempt adds a new candidate.
-    if (!person) throw new Error('Something went wrong. Please try again.')
 
     const [resume] = input.resume
       ? await tx
@@ -204,7 +236,7 @@ export function createApplication(
       .values({
         organizationId: orgId,
         jobId,
-        candidateId: person.id,
+        candidateId,
         stageId: applied.id,
         origin,
         sourceId: from?.id,
@@ -241,12 +273,6 @@ export function createApplication(
       // Its own copy, because sources can be renamed.
       data: { origin, source: from?.name ?? ADDED_BY_TEAM },
     })
-    const typed = { fullName, ...details }
-    const keptDetails =
-      addedBy !== undefined &&
-      keysOf(typed).some(
-        (key) => typed[key] !== null && typed[key] !== person[key],
-      )
     return { id: applicationId, keptDetails }
   })
 }
@@ -303,7 +329,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
       candidateId: candidate.id,
       fullName: candidate.fullName,
       tags: tagsOf(candidate.id),
-      canTag: canWork(viewer),
+      canTag: canTag(viewer),
       stageId: application.stageId,
       origin: application.origin,
       appliedAt: application.appliedAt,
@@ -380,6 +406,11 @@ export const isRealJob = (orgId: string, jobId: SQLWrapper) =>
       .where(and(eq(job.organizationId, orgId), eq(job.isSample, true))),
   )
 
+/** For queries with `candidate` and `application`: whether it is about the
+ * person. Someone real may be in the sample job too, which says nothing. */
+export const isAboutThem = (orgId: string) =>
+  or(eq(candidate.isSample, true), isRealJob(orgId, application.jobId))
+
 const sortColumns = {
   name: sql`lower(${candidate.fullName})`,
   job: sql`lower(${job.title})`,
@@ -442,16 +473,12 @@ export async function listApplications(
       // One person can apply to several jobs.
       people: countDistinct(application.candidateId),
       exported: sql`count(*) filter (where ${isExported})`.mapWith(Number),
-      exportedPeople:
-        sql`count(distinct ${application.candidateId}) filter (where ${isExported})`.mapWith(
-          Number,
-        ),
     })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(stage, eq(stage.id, application.stageId))
     .where(matches)
-  const { total, people, exported, exportedPeople } = counted!
+  const { total, people, exported } = counted!
   // The last page can disappear while someone is looking at it.
   const pages = Math.max(1, Math.ceil(total / size))
   const current = Math.min(page, pages)
@@ -479,8 +506,8 @@ export async function listApplications(
     ids: all?.map((row) => row.id),
     total,
     people,
-    /** How many of them are in the CSV files, which leave out the sample. */
-    exported: { applications: exported, people: exportedPeople },
+    /** How many of them are in the CSV file, which leaves out the sample. */
+    exported,
     page: current,
     pages,
     tabCounts:
@@ -505,7 +532,7 @@ const selectApplications = (
       fullName: candidate.fullName,
       email: candidate.email,
       tags: tagsOf(candidate.id),
-      canTag: canWork(viewer),
+      canTag: canTag(viewer),
       jobId: job.id,
       jobTitle: job.title,
       stageId: stage.id,
@@ -556,31 +583,78 @@ const isCandidate = (viewer: Viewer, candidateId: string) =>
   and(
     eq(candidate.id, candidateId),
     eq(candidate.organizationId, viewer.orgId),
-    hasRightOnCandidate(viewer, 'seeCandidates', candidate.id),
+    hasRightOnPerson(viewer, 'seeCandidates'),
   )
 
 /** For queries with `candidate`: whether they may work with them on some job. */
 const canWork = (viewer: Viewer) =>
   sql<boolean>`${hasRightOnCandidate(viewer, 'workWithCandidates', candidate.id)}`
 
+/** The same for whether they may give them tags, also in the talent pool. */
+const canTag = (viewer: Viewer) =>
+  sql<boolean>`${hasRightOnPerson(viewer, 'workWithCandidates')}`
+
 /** The same for whether they may change their details. */
 const canEdit = (viewer: Viewer) =>
   sql<boolean>`${canEditDetails(viewer, candidate.id)}`
 
+// Not whether they are in the talent pool, which not everyone may know.
+const {
+  pooledAt: _,
+  pooledBy: __,
+  ...candidateColumns
+} = getTableColumns(candidate)
+
+/** For who sees the talent pool: when someone was added to it, and by whom. Null
+ * if they are not in it. */
+export async function findPooled(viewer: Viewer, candidateId: string) {
+  const [pooled] = await getDb()
+    .select({
+      addedAt: sql`${candidate.pooledAt}`.mapWith(candidate.createdAt),
+      /** Null when that account was deleted. */
+      addedBy: user.name,
+      /** Not without an application: nobody would find them any more. */
+      canRemove: hasApplication(viewer.orgId),
+    })
+    .from(candidate)
+    .leftJoin(user, eq(user.id, candidate.pooledBy))
+    .where(
+      and(
+        eq(candidate.id, candidateId),
+        eq(candidate.organizationId, viewer.orgId),
+        isInPool(viewer),
+      ),
+    )
+  return pooled ?? null
+}
+
+/** For queries with `candidate`: whether they have an application, also one that
+ * the viewer cannot see. */
+export const hasApplication = (orgId: string) =>
+  sql<boolean>`${exists(
+    getDb()
+      .select({ id: application.id })
+      .from(application)
+      .where(
+        and(eq(application.candidateId, candidate.id), isAboutThem(orgId)),
+      ),
+  )}`
+
 export async function findCandidate(viewer: Viewer, candidateId: string) {
   const [person] = await getDb()
     .select({
-      ...getTableColumns(candidate),
+      ...candidateColumns,
       tags: tagsOf(candidate.id),
       canWork: canWork(viewer),
+      canTag: canTag(viewer),
       canEdit: canEdit(viewer),
     })
     .from(candidate)
     .where(isCandidate(viewer, candidateId))
   if (!person) return undefined
-  return {
-    ...person,
-    applications: await selectApplications(
+  const [pool, rows] = await Promise.all([
+    findPooled(viewer, candidateId),
+    selectApplications(
       viewer,
       and(
         eq(application.organizationId, viewer.orgId),
@@ -588,7 +662,8 @@ export async function findCandidate(viewer: Viewer, candidateId: string) {
         hasRight(viewer, 'seeCandidates', application.jobId),
       ),
     ),
-  }
+  ])
+  return { ...person, pool, applications: rows }
 }
 
 export async function updateCandidate(
@@ -604,7 +679,7 @@ export async function updateCandidate(
       isCandidate(viewer, candidateId),
     )
     if (!person) throw new Error('This candidate does not exist.')
-    if (!person.canWork) throw new Error(roleRefused)
+    if (!person.canTag) throw new Error(roleRefused)
     if (!person.canEdit) throw new Error(detailsRefused)
     const others = await tx
       .select({ id: candidate.id })
@@ -926,7 +1001,7 @@ export async function findApplication(
       canWork: sql<boolean>`${hasRight(viewer, 'workWithCandidates', application.jobId)}`,
       canEditDetails: canEdit(viewer),
       tags: tagsOf(candidate.id),
-      canTag: canWork(viewer),
+      canTag: canTag(viewer),
       status: application.status,
       rejectedReason,
       rejection: {
@@ -940,7 +1015,7 @@ export async function findApplication(
       appliedAt: application.appliedAt,
       stageId: application.stageId,
       job: { id: job.id, title: job.title, isSample: job.isSample },
-      candidate,
+      candidate: candidateColumns,
       resume: {
         id: file.id,
         name: file.originalName,
@@ -965,7 +1040,8 @@ export async function findApplication(
     )
   if (!found) return undefined
 
-  const [stages, answers, notes, timeline, loaded] = await Promise.all([
+  const [pool, stages, answers, notes, timeline, loaded] = await Promise.all([
+    findPooled(viewer, found.candidate.id),
     db
       .select({
         id: stage.id,
@@ -1020,6 +1096,7 @@ export async function findApplication(
   ])
   return {
     ...found,
+    pool,
     stages,
     answers,
     notes,

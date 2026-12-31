@@ -43,7 +43,7 @@ type Last = StageChange & { from: Stage }
 export type StageChanges = ReturnType<typeof useStageChanges>
 
 const mutationKey = ['move-application']
-const tablesKey = [...jobsKey, 'applications']
+export const tablesKey = [...jobsKey, 'applications']
 
 /**
  * Moves or rejects one person at once, on the board and in the tables, and

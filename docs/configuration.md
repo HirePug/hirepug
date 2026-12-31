@@ -179,6 +179,6 @@ Microsoft is added to an existing HirePug account only if Microsoft confirmed th
 
 ## Deleting candidates
 
-Owners and admins can set a time limit for candidates under Settings, Privacy. A background job then deletes closed candidates every night at 03:00 UTC, with their files. Files are removed from the storage shortly after the database entries, and retried for about 17 hours if the storage is down.
+Owners and admins can set a time limit for candidates under Settings, Privacy. A background job then deletes people without an active application every night at 03:00 UTC, with their files, also when they are in the talent pool. The days start when a person's last application is closed, or when they were added to the talent pool, if that is later. Files are removed from the storage shortly after the database entries, and retried for about 17 hours if the storage is down.
 
 Deleting does not reach your backups. Decide how long you keep those, too.

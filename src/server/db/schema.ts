@@ -418,6 +418,9 @@ export const candidate = pgTable(
     websiteUrl: text(),
     // Made up, and only in the sample job. In a real job, they are real.
     isSample: boolean().notNull().default(false),
+    /** When they were added to the talent pool. Empty: they are not in it. */
+    pooledAt: timestamp({ withTimezone: true }),
+    pooledBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (table) => [

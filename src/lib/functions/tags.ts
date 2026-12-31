@@ -10,6 +10,8 @@ import type {
   listApplications,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { talentPoolKey } from '#/lib/functions/talent-pool.ts'
+import type { TalentPool } from '#/lib/functions/talent-pool.ts'
 import { requireAdmin, requireMember } from '#/lib/middleware.ts'
 import { forRole } from '#/server/db/managed-list.ts'
 import * as tags from '#/server/db/tags.ts'
@@ -108,6 +110,10 @@ export function showTags(
   )
   queryClient.setQueriesData<Awaited<ReturnType<typeof listApplications>>>(
     { queryKey: [...jobsKey, 'applications'] },
+    (result) => result && { ...result, rows: changeIn(result.rows) },
+  )
+  queryClient.setQueriesData<TalentPool | null>(
+    { queryKey: talentPoolKey },
     (result) => result && { ...result, rows: changeIn(result.rows) },
   )
   queryClient.setQueryData(

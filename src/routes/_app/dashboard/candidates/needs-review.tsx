@@ -280,7 +280,7 @@ function AttachDialog({
               {subject || '(no subject)'}
             </span>
             {hasNone
-              ? `${candidate.fullName} has no application any more, so you can only discard this email.`
+              ? `${candidate.fullName} has no application to attach it to, so you can only discard this email.`
               : `Choose which application of ${candidate.fullName} it is about. The people who work with candidates on that job can then read it.`}
           </DialogDescription>
         </DialogHeader>

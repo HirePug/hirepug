@@ -385,6 +385,10 @@ function Team({
           ))}
         </dl>
         <p>
+          Job leads and people with full access or Can hire also see the talent
+          pool of the whole company.
+        </p>
+        <p>
           Every job needs a lead. Only the lead, owners and admins can choose
           another one.
           {canChooseLead && ' To do so, choose Job lead for someone else.'}

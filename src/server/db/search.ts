@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, notExists, or, sql } from 'drizzle-orm'
+import { unionAll } from 'drizzle-orm/pg-core'
 import type { Viewed } from '#/lib/recently-viewed.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import { matchingApplications } from '#/server/db/applications.ts'
@@ -6,7 +7,8 @@ import { contains, getDb } from '#/server/db/client.ts'
 import { departmentName } from '#/server/db/departments.ts'
 import {
   hasRight,
-  hasRightOnCandidate,
+  hasRightOnPerson,
+  isInPool,
   seesJob,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -29,36 +31,64 @@ const firstOf = <T>(rows: T[]) => ({
 })
 
 /** The candidates and jobs that match a text, of all statuses. Each person is
- * there once, with the newest application that the viewer can see. */
+ * there once, with the newest application that the viewer can see, or else from
+ * the talent pool, with their own id and no job title. */
 export async function search(viewer: Viewer, q: string) {
   const newest = getDb()
     .selectDistinctOn([candidate.id], {
       id: application.id,
-      appliedAt: application.appliedAt,
+      at: application.appliedAt,
       fullName: candidate.fullName,
       email: candidate.email,
-      jobTitle: job.title,
+      jobTitle: sql<string | null>`${job.title}`.as('job_title'),
     })
     .from(application)
     .innerJoin(candidate, eq(candidate.id, application.candidateId))
     .innerJoin(job, eq(job.id, application.jobId))
     .where(matchingApplications(viewer, { q, stage: '', status: '' }))
     .orderBy(candidate.id, desc(application.appliedAt), asc(application.id))
-    .as('newest')
+  const pooled = getDb()
+    .select({
+      id: candidate.id,
+      at: sql`${candidate.pooledAt}`.mapWith(candidate.createdAt).as('at'),
+      fullName: candidate.fullName,
+      email: candidate.email,
+      jobTitle: sql<string | null>`null`.as('job_title'),
+    })
+    .from(candidate)
+    .where(
+      and(
+        eq(candidate.organizationId, viewer.orgId),
+        isInPool(viewer),
+        or(contains(candidate.fullName, q), contains(candidate.email, q)),
+        notExists(
+          getDb()
+            .select({ id: application.id })
+            .from(application)
+            .where(
+              and(
+                eq(application.candidateId, candidate.id),
+                hasRight(viewer, 'seeCandidates', application.jobId),
+              ),
+            ),
+        ),
+      ),
+    )
+  const people = unionAll(newest, pooled).as('people')
   const [candidates, jobs] = await Promise.all([
     getDb()
       .select({
-        id: newest.id,
-        fullName: newest.fullName,
-        email: newest.email,
-        jobTitle: newest.jobTitle,
+        id: people.id,
+        fullName: people.fullName,
+        email: people.email,
+        jobTitle: people.jobTitle,
       })
-      .from(newest)
+      .from(people)
       .orderBy(
         // With a word in the name that starts with the text.
-        desc(contains(sql`' ' || ${newest.fullName}`, ` ${q}`)),
-        desc(newest.appliedAt),
-        asc(newest.id),
+        desc(contains(sql`' ' || ${people.fullName}`, ` ${q}`)),
+        desc(people.at),
+        asc(people.id),
       )
       .limit(SHOWN + 1),
     getDb()
@@ -122,7 +152,7 @@ export async function listRecentlyViewed(viewer: Viewer, viewed: Viewed[]) {
             candidate.id,
             idsOf((page) => page === 'candidates'),
           ),
-          hasRightOnCandidate(viewer, 'seeCandidates', candidate.id),
+          hasRightOnPerson(viewer, 'seeCandidates'),
         ),
       ),
     getDb()

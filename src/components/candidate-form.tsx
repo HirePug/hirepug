@@ -47,7 +47,7 @@ type Details = {
   websiteUrl: string | null
 }
 
-function CandidateFields({
+export function CandidateFields({
   candidate,
   errors,
 }: {
@@ -184,7 +184,7 @@ export function EditCandidateDialog({
   returnFocus,
   onClose,
 }: {
-  candidate: Details & { id: string; canEdit: boolean; canWork: boolean }
+  candidate: Details & { id: string; canEdit: boolean; canTag: boolean }
   /** How the last save stands. Kept by the page, because this dialog can be
    * closed and opened again before the answer. */
   save: DetailsSave
@@ -247,14 +247,14 @@ export function EditCandidateDialog({
     }
     shown.current = candidate
   }, [candidate])
-  const { canEdit, canWork } = candidate
+  const { canEdit, canTag } = candidate
   const told = save === 'refused'
   useEffect(() => {
     // The result of a save that is on its way says more than this.
     if (canEdit || saving) return
-    if (!told) toast.error(canWork ? detailsRefused : roleRefused)
+    if (!told) toast.error(canTag ? detailsRefused : roleRefused)
     onClose()
-  }, [canEdit, canWork, saving, told, onClose])
+  }, [canEdit, canTag, saving, told, onClose])
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent

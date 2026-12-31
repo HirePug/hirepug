@@ -7,7 +7,7 @@ import {
   findUnconfirmed,
   getBilling,
 } from '#/server/db/billing.ts'
-import { isRealJob, isToReview } from '#/server/db/applications.ts'
+import { isAboutThem, isToReview } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -163,11 +163,6 @@ export function removeSampleData(orgId: string) {
   })
 }
 
-/** Which applications the time limit looks at. Someone real may be in the sample
- * job too, which says nothing about them. */
-const counts = (orgId: string) =>
-  or(eq(candidate.isSample, true), isRealJob(orgId, application.jobId))
-
 /** When the last of a candidate's applications was closed. */
 const closedAt = (orgId: string) => sql`(
   select max(greatest(${application.appliedAt}, (
@@ -178,12 +173,13 @@ const closedAt = (orgId: string) => sql`(
     )
   )))
   from ${application}
-  where ${application.candidateId} = ${candidate.id} and ${counts(orgId)}
+  where ${application.candidateId} = ${candidate.id} and ${isAboutThem(orgId)}
 )`
 
 /**
  * Candidates without active applications, the last of which was closed at least
- * `days` ago, or will have been in `ahead` days.
+ * `days` ago, or will have been in `ahead` days. Being added to the talent pool
+ * after that starts the days again.
  */
 const isExpired = (orgId: string, days: number, ahead = 0) =>
   and(
@@ -191,9 +187,10 @@ const isExpired = (orgId: string, days: number, ahead = 0) =>
     sql`not exists (
       select from ${application}
       where ${application.candidateId} = ${candidate.id}
-        and ${application.status} = 'active' and ${counts(orgId)}
+        and ${application.status} = 'active' and ${isAboutThem(orgId)}
     )`,
-    sql`${closedAt(orgId)} <= now() - make_interval(days => ${days - ahead})`,
+    // Leaves out a moment that is empty.
+    sql`greatest(${closedAt(orgId)}, ${candidate.pooledAt}) <= now() - make_interval(days => ${days - ahead})`,
   )
 
 /** How many candidates a limit would delete within the next `ahead` days. */

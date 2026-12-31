@@ -6,6 +6,7 @@ import type { CsvValue } from '#/server/csv.ts'
 import { isRealJob, matchingApplications } from '#/server/db/applications.ts'
 import type { ApplicationConditions } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import { hasRightOnPerson } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { listQuestions } from '#/server/db/jobs.ts'
 import { rejectedReason } from '#/server/db/rejection-reasons.ts'
@@ -43,11 +44,42 @@ async function* inBatches<T extends { id: string; position: string }>(
 const before = (time: SQL, id: SQL, row?: { position: string; id: string }) =>
   row && sql`(${time}, ${id}) < (${row.position}::timestamptz, ${row.id}::uuid)`
 
+/** For queries with `candidate`: whether they are in the file of candidates.
+ * Without a filter, it also has people without an application, who can be in the
+ * talent pool. */
+const isExported = (viewer: Viewer, filter: ApplicationConditions) =>
+  and(
+    eq(candidate.organizationId, viewer.orgId),
+    Object.values(filter).some(Boolean)
+      ? inArray(
+          candidate.id,
+          getDb()
+            .select({ id: application.candidateId })
+            .from(application)
+            .innerJoin(candidate, eq(candidate.id, application.candidateId))
+            .innerJoin(stage, eq(stage.id, application.stageId))
+            .where(
+              and(
+                matchingApplications(viewer, filter),
+                isRealJob(viewer.orgId, application.jobId),
+              ),
+            ),
+        )
+      : and(
+          eq(candidate.isSample, false),
+          hasRightOnPerson(viewer, 'seeCandidates'),
+        ),
+  )
+
+export const countExportedCandidates = (
+  viewer: Viewer,
+  filter: ApplicationConditions,
+) => getDb().$count(candidate, isExported(viewer, filter))
+
 export async function* exportCandidates(
   viewer: Viewer,
   filter: ApplicationConditions,
 ) {
-  const isReal = isRealJob(viewer.orgId, application.jobId)
   yield csvLine([
     'Name',
     'Email',
@@ -58,12 +90,6 @@ export async function* exportCandidates(
     'Applications',
     'Added at (UTC)',
   ])
-  const matching = getDb()
-    .select({ id: application.candidateId })
-    .from(application)
-    .innerJoin(candidate, eq(candidate.id, application.candidateId))
-    .innerJoin(stage, eq(stage.id, application.stageId))
-    .where(and(matchingApplications(viewer, filter), isReal))
   const batches = inBatches<
     typeof candidate.$inferSelect & { applications: number; position: string }
   >(async (last) => {
@@ -74,12 +100,16 @@ export async function* exportCandidates(
         position: sql<string>`${candidate.createdAt}::text`,
       })
       .from(candidate)
-      .innerJoin(application, eq(application.candidateId, candidate.id))
+      .leftJoin(
+        application,
+        and(
+          eq(application.candidateId, candidate.id),
+          isRealJob(viewer.orgId, application.jobId),
+        ),
+      )
       .where(
         and(
-          eq(candidate.organizationId, viewer.orgId),
-          inArray(candidate.id, matching),
-          isReal,
+          isExported(viewer, filter),
           before(sql`${candidate.createdAt}`, sql`${candidate.id}`, last),
         ),
       )

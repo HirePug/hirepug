@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq, isNotNull, sql } from 'drizzle-orm'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,10 +12,18 @@ import { listLocations } from '#/server/db/locations.ts'
 import { listNotifications } from '#/server/db/notifications.ts'
 import { getReport } from '#/server/db/reports.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
-import { organization, review, stage, user } from '#/server/db/schema.ts'
+import {
+  application,
+  candidate,
+  organization,
+  review,
+  stage,
+  user,
+} from '#/server/db/schema.ts'
 import { listScorecards } from '#/server/db/scorecards.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { listTags } from '#/server/db/tags.ts'
+import { listTalentPool } from '#/server/db/talent-pool.ts'
 import { TAKEAWAYS, seedDemo } from '#/server/db/seed-demo.ts'
 import { getEnv } from '#/server/env.ts'
 import { asOwner } from '../../../test/viewer.ts'
@@ -276,6 +284,24 @@ it('has tags on several people, and more than three on one', async () => {
     await count(sql`select count(*) n from (
       select from candidate_tag group by candidate_id having count(*) > 3) p`),
   ).toBe(1)
+})
+
+it('has people in the talent pool, one of whom never applied', async () => {
+  const pool = await listTalentPool(await ownerOf())
+  expect(pool?.total).toBe(4)
+  const statuses = await getDb()
+    .select({ status: application.status })
+    .from(candidate)
+    .leftJoin(application, eq(application.candidateId, candidate.id))
+    .where(isNotNull(candidate.pooledAt))
+  expect(statuses.map(({ status }) => status)).toEqual(
+    expect.arrayContaining(['active', 'rejected', null]),
+  )
+  expect(
+    await count(sql`select count(*) n from candidate c
+      join application a on a.candidate_id = c.id
+      where c.pooled_at > now() or c.pooled_at < c.created_at`),
+  ).toBe(0)
 })
 
 it('signs in with the chosen password, and refuses to run twice', async () => {

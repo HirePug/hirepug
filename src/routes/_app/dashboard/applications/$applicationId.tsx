@@ -70,6 +70,7 @@ import {
   ScheduledButtons,
 } from '#/components/scheduled-email.tsx'
 import { PersonTags } from '#/components/tags.tsx'
+import { PoolButton } from '#/components/talent-pool.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
 import {
   LocalTime,
@@ -376,7 +377,13 @@ function Header({
             name={candidate.fullName}
             tags={application.tags}
             canTag={application.canTag}
-          />
+          >
+            <PoolButton
+              candidateId={candidate.id}
+              name={candidate.fullName}
+              pool={application.pool}
+            />
+          </PersonTags>
         }
         actions={
           canWork && (

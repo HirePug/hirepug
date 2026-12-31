@@ -48,6 +48,7 @@ import {
   user,
   emailMessage,
 } from '#/server/db/schema.ts'
+import { addPersonToPool, addToPool } from '#/server/db/talent-pool.ts'
 import {
   organizationMetadata,
   signCreemBody,
@@ -467,6 +468,51 @@ describe('the time limit', () => {
       { type: 'candidates_expired', actor: null, data: { count: 1 } },
       { type: 'retention_changed', data: { from: null, to: 30 } },
     ])
+  }, 20_000)
+
+  it('starts again when someone joins the talent pool', async () => {
+    const pooled = async (name: string, days: number) => {
+      const [person] = await getDb()
+        .select({ id: candidate.id })
+        .from(candidate)
+        .where(eq(candidate.fullName, name))
+      if (person) await addToPool(asOwner(orgA, ada), [person.id])
+      else {
+        await addPersonToPool(asOwner(orgA, ada), {
+          fullName: name,
+          email: `${name.toLowerCase()}@example.com`,
+          phone: null,
+          location: null,
+          linkedinUrl: null,
+          websiteUrl: null,
+        })
+      }
+      await getDb()
+        .update(candidate)
+        .set({ pooledAt: new Date(Date.now() - days * 86_400_000) })
+        .where(eq(candidate.fullName, name))
+    }
+    await rejected('Closed', 100)
+    await rejected('Kept', 100)
+    await pooled('Kept', 10)
+    // Closed after they were added.
+    await rejected('Later', 50)
+    await pooled('Later', 150)
+    await rejected('Long', 120)
+    await pooled('Long', 100)
+    await pooled('Never', 100)
+    await pooled('New', 10)
+    const { id } = await rejected('Active', 200)
+    await applications.changeApplications(asOwner(orgA, ada), [id], {
+      action: 'restore',
+    })
+    await pooled('Active', 200)
+
+    await deletion.setRetention(orgA, ada, 90)
+    expect(await deletion.countExpiring(orgA, 90, 0)).toBe(3)
+    await deletion.deleteExpiredCandidates()
+    expect(await names()).toEqual(['Active', 'Kept', 'Later', 'New'])
+    expect(await deletion.countExpiring(orgA, 90, 0)).toBe(0)
   }, 20_000)
 
   it('also deletes their emails that belong to no application', async () => {
@@ -1040,6 +1086,7 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   await receive(id, 'kiwi')
   await getStorageDriver().delete(await receive(id, 'lost'))
   await receiveNew('grace@example.com', 'fig')
+  await addToPool(asOwner(orgA, ada), [candidateId])
   expect(await exportCandidate(asOwner(orgB, spy), candidateId)).toBeUndefined()
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
@@ -1048,7 +1095,11 @@ it('exportCandidate has the data and the resume, and only for the team', async (
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
   expect(data).toMatchObject({
-    candidate: { fullName: 'Grace', email: 'grace@example.com' },
+    candidate: {
+      fullName: 'Grace',
+      email: 'grace@example.com',
+      talentPool: { addedAt: expect.any(String), addedBy: 'Acme owner' },
+    },
     applications: [
       {
         job: 'Cook',

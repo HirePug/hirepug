@@ -152,6 +152,10 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       websiteUrl,
       tags: person.tags.map(({ name }) => name),
       addedAt: person.createdAt,
+      talentPool: person.pool && {
+        addedAt: person.pool.addedAt,
+        addedBy: person.pool.addedBy,
+      },
     },
     applications,
     emailsWithoutApplication,

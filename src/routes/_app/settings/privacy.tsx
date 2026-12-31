@@ -191,7 +191,7 @@ function PrivacySettings() {
             {radio(
               true,
               'Delete them automatically',
-              "The days start when a person's last application is closed.",
+              "The days start when a person's last application is closed, or when they were added to the talent pool, if that is later.",
             )}
             {form.on && (
               <div className="flex flex-col gap-3.5 pb-5 pl-9">
@@ -286,7 +286,7 @@ function PrivacySettings() {
           {[
             [
               'Who',
-              'Only people whose applications are all rejected, withdrawn or hired. Nobody with an active application is deleted.',
+              'Only people without an active application, also when they are in the talent pool.',
             ],
             [
               'What',
@@ -316,11 +316,10 @@ function PrivacySettings() {
               Delete {people(tonight)} tonight?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {tonight === 1
-                ? 'Their last application was'
-                : 'Their last applications were'}{' '}
-              closed {days} or more days ago. All their details and files will
-              be removed. You can't undo this.
+              They have no active application, and it is {days} or more days
+              since their last one was closed or they were added to the talent
+              pool. All their details and files will be removed. You can't undo
+              this.
             </AlertDialogDescription>
             <p className={noteClass()}>
               Need them later?{' '}

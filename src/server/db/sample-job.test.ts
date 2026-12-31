@@ -318,15 +318,15 @@ it('is not in the CSV files', async () => {
     ).exported
   expect(await exported()).toEqual([[], []])
   expect(await exported({ jobId: sampleId })).toEqual([[], []])
-  expect(await counts()).toEqual({ applications: 0, people: 0 })
+  expect(await counts()).toEqual(0)
 
   await apply(await realJob(), 'ada@example.com')
   for (const rows of await exported()) {
     expect(rows).toEqual([expect.stringMatching(/^Ada Real,ada@example\.com,/)])
   }
   expect(await exported({ jobId: sampleId })).toEqual([[], []])
-  expect(await counts()).toEqual({ applications: 1, people: 1 })
-  expect(await counts(sampleId)).toEqual({ applications: 0, people: 0 })
+  expect(await counts()).toEqual(1)
+  expect(await counts(sampleId)).toEqual(0)
 })
 
 it('never emails a sample candidate, but does email the interviewers', async () => {

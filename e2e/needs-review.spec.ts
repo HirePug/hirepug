@@ -246,7 +246,7 @@ test('an application that is gone leaves the dialog', async ({ page }) => {
   await deleteApplication(company, 'Grocer')
   await submit.click()
   await expect(dialog).toContainText(
-    'Ann One has no application any more, so you can only discard this email.',
+    'Ann One has no application to attach it to, so you can only discard this email.',
   )
   await expect(choices).toHaveCount(0)
   await expect(error).toHaveCount(0)

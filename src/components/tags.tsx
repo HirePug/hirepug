@@ -5,7 +5,7 @@ import { cn } from 'cn'
 import { Check, Tag as TagIcon } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, ReactElement } from 'react'
+import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useClickBeside } from '#/components/click-beside.ts'
 import { errorMessage } from '#/components/form.tsx'
@@ -67,18 +67,26 @@ export function TagList({ tags, max }: { tags: Tag[]; max?: number }) {
 /** The tags at the top of a person's page, and the button to change them. */
 export function PersonTags({
   canTag,
+  children,
   ...person
 }: {
   candidateId: string
   name: string
   tags: Tag[]
   canTag: boolean
+  /** Another button, for who can tag. */
+  children: ReactNode
 }) {
   if (!canTag && person.tags.length === 0) return null
   return (
     <div className="flex flex-wrap items-start gap-x-1 gap-y-1.5">
       {/* First, so that the open list stays where it is. */}
-      {canTag && <TagPicker {...person} withText className="-my-1.5 -ml-3.5" />}
+      {canTag && (
+        <div className="-my-1.5 -ml-3.5 flex shrink-0 flex-wrap">
+          <TagPicker {...person} withText />
+          {children}
+        </div>
+      )}
       <div className="min-w-0 flex-1 pt-[3px] max-sm:basis-full">
         <TagList tags={person.tags} />
       </div>
