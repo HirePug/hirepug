@@ -686,6 +686,27 @@ test('the filters on Candidates keep their places', async ({ page }) => {
   await expect(filter('Job')).toHaveValue('')
 })
 
+/** Emails to review, each from another person on the job. */
+const addEmails = (job: string, count: number) =>
+  queryDatabase(
+    'open',
+    `insert into email_message
+       (organization_id, candidate_id, direction, "to", status, from_address,
+        subject, body)
+     select organization_id, candidate_id, 'in', '', 'sent', 'a@example.com',
+       'Hello', 'Hi'
+     from application where job_id = $1 limit $2::int`,
+    [job, String(count)],
+  )
+/** All emails of the job's company. */
+const removeEmails = (job: string) =>
+  queryDatabase(
+    'open',
+    `delete from email_message using job
+     where job.id = $1 and email_message.organization_id = job.organization_id`,
+    [job],
+  )
+
 test('the header of Candidates keeps its height', async ({ page, browser }) => {
   test.setTimeout(180_000)
   await signUpWithCompany(page, 'Olga Owner', 'Steady Header')
@@ -698,13 +719,17 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
     }),
   )
 
-  const check = async (at: Page, widths: number[], linked: boolean) => {
+  let total = '566'
+  let openJobs = 0
+  const check = async (at: Page, widths: number[], emails = 0) => {
+    const linked = emails > 0
+    const everyone = `${total} candidates across ${openJobs} open jobs`
     const filter = (label: string) => at.getByLabel(label, { exact: true })
     const search = at.getByLabel('Search by name or email')
     const clear = at.getByRole('button', { name: 'Clear filters' })
     const list = at.locator('[data-slot=table-container]')
     const exportButton = at.getByRole('button', { name: /^Export/ })
-    const link = at.getByRole('link', { name: '3 emails need review' })
+    const link = at.getByRole('link', { name: `${emails} emails need review` })
     const sentence = at.getByRole('main').locator('p[aria-live]')
     const top = (place: Locator) =>
       place.evaluate(
@@ -757,17 +782,17 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
     for (const width of widths) {
       await test.step(`${linked ? 'with the link' : 'without a link'} at ${width}`, async () => {
         await at.setViewportSize({ width, height: 800 })
-        await expect(sentence).toHaveText('566 candidates across 0 open jobs')
+        await expect(sentence).toHaveText(everyone)
         const before = [await top(search), await top(list)]
         for (const [filterBy, text] of [
-          [() => filter('Job').selectOption(cook), '566 candidates match'],
+          [() => filter('Job').selectOption(cook), `${total} candidates match`],
           [
             () => filter('Stage').selectOption('Applied'),
             '260 candidates match',
           ],
           [
             () => filter('Status').selectOption('active'),
-            '566 candidates match',
+            `${total} candidates match`,
           ],
           [() => search.fill('ann 1001'), '1 candidate matches'],
           [() => search.fill('nobody'), '0 candidates match'],
@@ -780,7 +805,7 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
           }
           await expectButtonToFit()
           await clear.click()
-          await expect(sentence).toHaveText('566 candidates across 0 open jobs')
+          await expect(sentence).toHaveText(everyone)
           expect([await top(search), await top(list)]).toEqual(before)
         }
         const height =
@@ -790,6 +815,7 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
             at.getByRole('heading', { name: 'Candidates', exact: true }),
           ))
         const heights: Record<number, number> = {
+          360: 154,
           375: 154,
           640: 76,
           768: 76,
@@ -804,23 +830,146 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
   }
 
   const widths = [320, 375, 480, 560, 640, 768, 820, 860, 1024, 1280]
-  await check(page, widths, false)
-  await queryDatabase(
-    'open',
-    `insert into email_message
-       (organization_id, candidate_id, direction, "to", status, from_address,
-        subject, body)
-     select organization_id, candidate_id, 'in', '', 'sent', 'a@example.com',
-       'Hello', 'Hi'
-     from application where job_id = $1 limit 3`,
-    [cook],
-  )
-  await check(page, widths, true)
+  await check(page, widths)
+  await addEmails(cook, 3)
+  await check(page, widths, 3)
 
   // Nobody else has the button or the link.
   const member = await addTeammate(page, browser, 'Mia Mate')
   await shareJobs('Steady Header')
-  await check(member, [320, 768], false)
+  await check(member, [320, 768])
+
+  // Long numbers.
+  await queryDatabase(
+    'open',
+    `with people as (
+       insert into candidate (organization_id, full_name, email)
+       select organization_id, 'Cas ' || n, 'cas.' || n || '@example.com'
+       from job, generate_series(1, 668) as n where id = $1
+       returning id, organization_id
+     )
+     insert into application
+       (organization_id, job_id, candidate_id, stage_id, origin)
+     select people.organization_id, stage.job_id, people.id, stage.id, 'sourced'
+     from people join stage on stage.job_id = $1 and stage.name = 'Screening'`,
+    [cook],
+  )
+  await queryDatabase(
+    'open',
+    `with added as (
+       insert into job (organization_id, title, workplace_type, employment_type,
+         salary_currency, salary_period, status)
+       select organization_id, 'Job ' || n, workplace_type, employment_type,
+         salary_currency, salary_period, 'open'
+       from job, generate_series(1, 10) as n where id = $1
+       returning id, organization_id
+     )
+     insert into stage (organization_id, job_id, name, position, kind)
+     select added.organization_id, added.id, stage.name, position, kind
+     from added, stage where stage.job_id = $1`,
+    [cook],
+  )
+  await shareJobs('Steady Header')
+  total = '1,234'
+  openJobs = 10
+  await addEmails(cook, 97)
+  await check(page, [320, 335, 336], 100)
+  await removeEmails(cook)
+  await check(page, [336, 344, 355, 360])
+  await check(member, [344])
+})
+
+test('the link to the emails to review never moves the list', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Waiting Link')
+  const cook = jobOf(
+    await createBoard(page, 'Cook', { Applied: ['Ann One', 'Ben Two'] }),
+  )
+  const link = page.getByRole('link', { name: /emails? needs? review$/ })
+  const search = page.getByLabel('Search by name or email')
+  const exportButton = page.getByRole('button', { name: /^Export/ })
+  const status = page.getByLabel('Status', { exact: true })
+  const sentence = page.getByRole('main').locator('p[aria-live]')
+  const sidebar = page.getByRole('complementary')
+  const everyone = '2 candidates across 0 open jobs'
+  /** The page shows a new filter only once the emails are counted again. */
+  const filterBy = async (value: string, text: string) => {
+    await status.selectOption(value)
+    await expect(sentence).toHaveText(text)
+  }
+  const place = async (of: Locator) => {
+    const { x, y } = (await of.boundingBox())!
+    return [x, y]
+  }
+  const leave = async () => {
+    await sidebar.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(search).toHaveCount(0)
+  }
+  const comeBack = async () => {
+    await sidebar.getByRole('link', { name: 'Candidates' }).click()
+    await expect(sentence).toHaveText(everyone)
+  }
+
+  for (const width of [375, 768]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/dashboard/candidates')
+    await page.waitForLoadState('networkidle')
+    await expect(link).toHaveCount(0)
+    const without = await place(search)
+
+    await addEmails(cook, 1)
+    await filterBy('active', '2 candidates match')
+    await expect(link).toHaveCount(0)
+    expect(await place(search)).toEqual(without)
+    await filterBy('', everyone)
+    await leave()
+    await comeBack()
+    await expect(link).toHaveText('1 email needs review')
+
+    const before = await place(search)
+    const button = await place(exportButton)
+    await removeEmails(cook)
+    await filterBy('active', '2 candidates match')
+    await expect(link).toHaveCount(0)
+    expect(await place(search)).toEqual(before)
+    await filterBy('', everyone)
+    expect(await place(search)).toEqual(before)
+    expect(await place(exportButton)).toEqual(button)
+    await addEmails(cook, 2)
+    await filterBy('rejected', '0 candidates match')
+    await expect(link).toHaveText('2 emails need review')
+    expect(await place(search)).toEqual(before)
+    await filterBy('', everyone)
+
+    // The last one is dealt with while someone is on another page.
+    await leave()
+    await removeEmails(cook)
+    await comeBack()
+    await expect(link).toHaveCount(0)
+    expect(await place(search)).toEqual(without)
+
+    // One arrives while someone looks at a candidate.
+    await page.getByRole('link', { name: 'Ann One' }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Ann One', level: 1 }),
+    ).toBeVisible()
+    await addEmails(cook, 1)
+    await page.goBack()
+    await expect(sentence).toHaveText(everyone)
+    // At once, not after the list was there without it.
+    expect(await link.count()).toBe(1)
+    expect(await place(search)).toEqual(before)
+
+    // Without a connection, the page still opens, without the old number.
+    await leave()
+    await page.context().setOffline(true)
+    await page.goBack()
+    await expect(sentence).toHaveText(everyone)
+    await expect(link).toHaveCount(0)
+    await page.context().setOffline(false)
+    await removeEmails(cook)
+  }
 })
 
 test('the search gets the focus of a button that clears the filters', async ({
