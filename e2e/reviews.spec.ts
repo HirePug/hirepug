@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Request } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -994,4 +994,398 @@ test('the focus ring after a skip has room', async ({ page, browser }) => {
     expect(right).toBeLessThanOrEqual(width)
     expect(wide).toBeLessThanOrEqual(width)
   }
+})
+
+/** Every text that the line under a form has from now on, one after the other. */
+async function watchLine(here: Locator) {
+  // Of the whole part: the line can be replaced by a new one.
+  const texts = await here.evaluateHandle((part) => {
+    const read = () => part.querySelector('[role=status]')?.textContent
+    const seen = [read()]
+    new MutationObserver(() => {
+      if (seen.at(-1) !== read()) seen.push(read())
+    }).observe(part, { childList: true, characterData: true, subtree: true })
+    return seen
+  })
+  return () => texts.jsonValue()
+}
+
+/** What the page sends to save a review has the text of its takeaways in it. */
+const sends = (request: Request, text: string) =>
+  request.method() === 'POST' && request.postData()?.includes(text) === true
+
+const deleteQuestion = (page: Page) =>
+  page.getByRole('alertdialog', { name: 'Delete this draft?' })
+
+/** Deletes a draft in the tab that is given. */
+async function deleteDraft(page: Page, at: string) {
+  await button(stage(page, at), 'Cancel').click()
+  await button(deleteQuestion(page), 'Delete draft').click()
+  // Until then, nothing else on the page has a role.
+  await expect(deleteQuestion(page)).toHaveCount(0)
+}
+
+/** The same page in a second tab. */
+async function openOther(page: Page) {
+  const other = await page.context().newPage()
+  await open(other, page.url())
+  return other
+}
+
+/** A saved draft at Screening, where the candidate is no more, on a fresh page. */
+async function openEarlierDraft(page: Page, company: string) {
+  const address = await openCandidate(page, company)
+  const here = stage(page, 'Screening')
+  await verdict(here, 'Yes').check()
+  await takeaways(here).fill('Half')
+  await expect(here.getByRole('status')).toHaveText('Draft saved')
+  await moveTo(page, 'Offer')
+  await open(page, address)
+  return { address, here }
+}
+
+test('an error stays until another tab turns out to have submitted', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Old Errors')
+  await open(page, address)
+  const here = stage(page, 'Screening')
+  const reconnect = await cutLine(page)
+  await verdict(here, 'Yes').check()
+  await takeaways(here).fill('From here')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  await button(here, 'Submit review').click()
+  const error = here.getByRole('alert')
+  await expect(error).toHaveText(/^HirePug could not be reached\./)
+  // The draft tries once more by itself.
+  await page.waitForEvent('requestfailed', (sent) => sends(sent, 'From here'))
+  await reconnect()
+
+  // Loads something new, but not for this review.
+  await queryDatabase(
+    'open',
+    `update candidate set full_name = 'Ann Two' from organization
+     where organization.id = organization_id and organization.name = $1`,
+    ['Old Errors'],
+  )
+  await comeBack(page)
+  await expect(page.getByRole('heading', { name: 'Ann Two' })).toBeVisible()
+  await expect(error).toHaveText(/^HirePug could not be reached\./)
+
+  const other = await openOther(page)
+  await submit(other, 'Screening', 'No', 'From there')
+  await comeBack(page)
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  await expect(error).toHaveCount(0)
+  await expect(takeaways(here)).toHaveValue('From here')
+})
+
+test('"not deleted" goes once another tab has deleted the draft', async ({
+  page,
+}) => {
+  const { here } = await openEarlierDraft(page, 'Late Endings')
+  const reconnect = await cutLine(page)
+  await takeaways(here).fill('Half a thought')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  // The draft tries once more by itself after the deletion has failed.
+  const retried = page.waitForEvent('requestfailed', (sent) =>
+    sends(sent, 'Half a thought'),
+  )
+  await deleteDraft(page, 'Screening')
+  const error = here.getByRole('alert')
+  await expect(error).toHaveText(/^Your draft was not deleted\./)
+  await retried
+  await expect(error).toHaveText(/^Your draft was not deleted\./)
+
+  const other = await openOther(page)
+  await deleteDraft(other, 'Screening')
+  await expect(stage(other, 'Screening')).toHaveCount(0)
+  await reconnect()
+  await comeBack(page)
+  await expect(error).toHaveCount(0)
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  await expect(takeaways(here)).toHaveValue('Half a thought')
+})
+
+test('the question about a draft closes when another tab submits it', async ({
+  page,
+}) => {
+  const { address, here } = await openEarlierDraft(page, 'Late Questions')
+  const reconnect = await cutLine(page)
+  await takeaways(here).fill('Half a thought')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  await button(here, 'Cancel').click()
+  await expect(deleteQuestion(page)).toBeVisible()
+  const other = await page.context().newPage()
+  await open(other, address)
+  await button(stage(other, 'Screening'), 'Submit review').click()
+  await expect(other.getByText('Review submitted')).toBeVisible()
+  await reconnect()
+  await comeBack(page)
+  await expect(deleteQuestion(page)).toHaveCount(0)
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  await expect(takeaways(here)).toHaveValue('Half a thought')
+  await expect(button(here, 'Cancel')).toBeFocused()
+  expect(await reviewsOf('Late Questions')).toEqual([
+    { takeaways: 'Half', status: 'submitted' },
+  ])
+})
+
+test('the focus goes to Edit when the question goes with its form', async ({
+  page,
+}) => {
+  const { here } = await openEarlierDraft(page, 'Closed Questions')
+  const other = await openOther(page)
+  await button(here, 'Cancel').click()
+  await expect(deleteQuestion(page)).toBeVisible()
+  await button(stage(other, 'Screening'), 'Submit review').click()
+  await expect(other.getByText('Review submitted')).toBeVisible()
+  await comeBack(page)
+  await expect(here.getByText('Olga Owner: Yes')).toBeVisible()
+  await expect(deleteQuestion(page)).toHaveCount(0)
+  await expect(button(here, 'Edit')).toBeFocused()
+})
+
+test('the focus stays near a draft that another tab deletes', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Vanished Drafts'
+  const { address, here } = await openEarlierDraft(page, company)
+  const other = await openOther(page)
+  const section = page.getByRole('group', { name: 'Reviews', exact: true })
+  /** Saves the draft again, and opens both tabs afresh. */
+  const again = async () => {
+    await queryDatabase(
+      'open',
+      `insert into review
+         (organization_id, author_id, application_id, stage_id, stage_name, takeaways)
+       select organization.id, member.user_id, application.id, stage.id, stage.name, 'Half'
+       from organization
+       join member on member.organization_id = organization.id and member.role = 'owner'
+       join application on application.organization_id = organization.id
+       join stage on stage.job_id = application.job_id and stage.name = 'Screening'
+       where organization.name = $1`,
+      [company],
+    )
+    for (const tab of [page, other]) await open(tab, address)
+  }
+
+  await takeaways(here).focus()
+  await deleteDraft(other, 'Screening')
+  await expect(stage(other, 'Screening')).toHaveCount(0)
+  await comeBack(page)
+  await expect(here).toHaveCount(0)
+  await expect(section).toBeFocused()
+
+  // While its question is open.
+  await again()
+  await button(here, 'Cancel').click()
+  await expect(deleteQuestion(page)).toBeVisible()
+  await deleteDraft(other, 'Screening')
+  await expect(stage(other, 'Screening')).toHaveCount(0)
+  await comeBack(page)
+  await expect(here).toHaveCount(0)
+  await expect(section).toBeFocused()
+
+  // Someone who is somewhere else by then.
+  await again()
+  await openTab(page, 'Notes')
+  const note = page.getByLabel('Add a note')
+  await note.focus()
+  await deleteDraft(other, 'Screening')
+  await expect(stage(other, 'Screening')).toHaveCount(0)
+  await comeBack(page)
+  await expect(here).toHaveCount(0)
+  await expect(note).toBeFocused()
+
+  // The stage stays when it has a review of someone else.
+  await again()
+  const mate = await addReviewer(page, company, address, () =>
+    addTeammate(page, browser, 'Mia Mate'),
+  )
+  await moveTo(page, 'Screening')
+  await open(mate, address)
+  await submit(mate, 'Screening', 'Yes')
+  await moveTo(page, 'Offer')
+  for (const tab of [page, other]) await open(tab, address)
+  await takeaways(here).focus()
+  await deleteDraft(other, 'Screening')
+  await expect(button(stage(other, 'Screening'), 'Add review')).toBeVisible()
+  await comeBack(page)
+  await expect(takeaways(here)).toHaveCount(0)
+  await expect(button(here, 'Add review')).toBeFocused()
+})
+
+/** Drafts at two earlier stages. The one at Screening is deleted in another tab,
+ * which this page does not know. It can load nothing until `reconnect`. `failed`
+ * waits until it gives up. */
+async function openStaleDrafts(page: Page, company: string) {
+  const address = await openCandidate(page, company)
+  for (const [at, next] of [
+    ['Screening', 'Interview'],
+    ['Interview', 'Offer'],
+  ] as const) {
+    await verdict(stage(page, at), 'Yes').check()
+    await takeaways(stage(page, at)).fill(`About ${at}`)
+    await expect(stage(page, at).getByRole('status')).toHaveText('Draft saved')
+    await moveTo(page, next)
+  }
+  await open(page, address)
+  const other = await openOther(page)
+  await deleteDraft(other, 'Screening')
+  await expect(stage(other, 'Screening')).toHaveCount(0)
+  let failures = 0
+  const isReload = (request: Request) =>
+    request.method() === 'GET' &&
+    request.url().includes(new URL(address).pathname.split('/').at(-1)!)
+  await page.route('**/_serverFn/**', (route) => {
+    if (!isReload(route.request())) return route.fallback()
+    failures++
+    return route.abort()
+  })
+  return {
+    other,
+    here: stage(page, 'Interview'),
+    stale: stage(page, 'Screening'),
+    // It tries four times, over seven seconds.
+    failed: () =>
+      expect
+        .poll(() => failures, { timeout: 15_000 })
+        .toBeGreaterThanOrEqual(4),
+    reconnect: () => page.unroute('**/_serverFn/**'),
+  }
+}
+
+test('a deleted draft stays away when the page cannot load again', async ({
+  page,
+}) => {
+  const { here, stale, failed, reconnect } = await openStaleDrafts(
+    page,
+    'Stale Deletions',
+  )
+  await deleteDraft(page, 'Interview')
+  await expect(here).toHaveCount(0)
+  await expect(
+    page.getByRole('group', { name: 'Reviews', exact: true }),
+  ).toBeFocused()
+  await failed()
+  await expect(here).toHaveCount(0)
+  await expect(takeaways(stale)).toHaveValue('About Screening')
+  await reconnect()
+  await comeBack(page)
+  await expect(stages(page)).toHaveText(['Offer'])
+})
+
+test('a draft of a deleted stage stays away when the page cannot load again', async ({
+  page,
+}) => {
+  const { here, stale, failed } = await openStaleDrafts(page, 'Stale Stages')
+  await deleteStage('Stale Stages', 'Interview', 'Offer')
+  await deleteDraft(page, 'Interview')
+  await failed()
+  await expect(here).toHaveCount(0)
+  await expect(takeaways(stale)).toHaveValue('About Screening')
+})
+
+test('a submitted review shows when the page cannot load again', async ({
+  page,
+}) => {
+  const { here, stale, failed } = await openStaleDrafts(page, 'Stale Reviews')
+  await button(here, 'Submit review').click()
+  await expect(button(here, 'Edit')).toBeFocused()
+  await failed()
+  await expect(here.getByText('Olga Owner: Yes')).toBeVisible()
+  await expect(here.getByText('About Interview')).toBeVisible()
+  await expect(button(here, 'Edit')).toBeVisible()
+  await expect(takeaways(here)).toHaveCount(0)
+  await expect(takeaways(stale)).toHaveValue('About Screening')
+})
+
+test('a text that is not saved never says so when the page cannot load', async ({
+  page,
+}) => {
+  const { other, here, stale, failed } = await openStaleDrafts(
+    page,
+    'Stale Lines',
+  )
+  await takeaways(stage(other, 'Interview')).fill('From there')
+  await button(stage(other, 'Interview'), 'Submit review').click()
+  await expect(other.getByText('Review submitted')).toBeVisible()
+  const line = await watchLine(here)
+  await takeaways(here).fill('From here')
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  await failed()
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  expect(await line()).toEqual(['Draft saved', 'Saving draft…', elsewhere])
+  await expect(takeaways(here)).toHaveValue('From here')
+  await expect(takeaways(stale)).toHaveValue('About Screening')
+})
+
+for (const width of [1280, 375]) {
+  test(`says that a draft is being deleted, at ${width}px`, async ({
+    page,
+  }) => {
+    const { address, here } = await openEarlierDraft(page, `Slow Ends ${width}`)
+    await page.setViewportSize({ width, height: 700 })
+    const status = here.getByRole('status')
+    /** How far below the top of the form its buttons are. */
+    const place = async () => {
+      const top = (await here.boundingBox())!.y
+      return (await button(here, 'Submit review').boundingBox())!.y - top
+    }
+    const before = await place()
+
+    // Without a connection, the line goes back to what it said.
+    const reconnect = await cutLine(page)
+    const line = await watchLine(here)
+    await deleteDraft(page, 'Screening')
+    await expect(here.getByRole('alert')).toHaveText(
+      /^Your draft was not deleted\./,
+    )
+    await expect(status).toHaveText('Draft saved')
+    expect(await line()).toEqual([
+      'Draft saved',
+      'Deleting draft…',
+      'Draft saved',
+    ])
+    await expect(takeaways(here)).toHaveValue('Half')
+    await reconnect()
+    await open(page, address)
+
+    // While a save is on its way.
+    const saving = await holdSending(page)
+    const sent = page.waitForRequest((request) => sends(request, 'thought'))
+    await takeaways(here).fill('Half a thought')
+    const save = await sent
+    await deleteDraft(page, 'Screening')
+    await expect(status).toHaveText('Deleting draft…')
+    expect(await place()).toBeCloseTo(before, 1)
+    const then = await watchLine(here)
+    const deleting = await holdSending(page)
+    const asked = page.waitForRequest((request) => sends(request, 'takeaways'))
+    saving.release()
+    await save.response()
+    await asked
+    await expect(status).toHaveText('Deleting draft…')
+    expect(await then()).toEqual(['Deleting draft…'])
+    deleting.release()
+    await expect(here).toHaveCount(0)
+    expect(await reviewsOf(`Slow Ends ${width}`)).toEqual([])
+  })
+}
+
+test('says that an emptied draft is being deleted', async ({ page }) => {
+  const address = await openCandidate(page, 'Emptied Ends')
+  const here = stage(page, 'Screening')
+  await takeaways(here).fill('Half')
+  await expect(here.getByRole('status')).toHaveText('Draft saved')
+  await moveTo(page, 'Offer')
+  await open(page, address)
+  const deleting = await holdSending(page)
+  await takeaways(here).fill('')
+  await button(here, 'Cancel').click()
+  await expect(here.getByRole('status')).toHaveText('Deleting draft…')
+  deleting.release()
+  await expect(here).toHaveCount(0)
 })
