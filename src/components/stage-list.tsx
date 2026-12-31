@@ -2,7 +2,8 @@ import { useRouter } from '@tanstack/react-router'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { sayNotSaved } from '#/components/actions.tsx'
-import { nativeSelectClass } from '#/components/form.tsx'
+import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
+import { nativeSelectClass, useIsOpen } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
 import {
@@ -130,6 +131,15 @@ export function StageList({
   /** The stages whose scorecard is open. Apart from `mode`, so that what is typed
    * there stays while the list changes. */
   const [open, setOpen] = useState<string[]>([])
+  // One that is gone would open again by itself with a new stage of that id, which
+  // is the name in the default stages.
+  if (open.some((id) => !saved.some((stage) => stage.id === id))) {
+    setOpen(open.filter((id) => saved.some((stage) => stage.id === id)))
+  }
+  const isOpenPage = useIsOpen()
+  /** Whether a scorecard is being saved, also after its panel was closed. */
+  const saving = useRef(false)
+  useUnsavedQuestion(saving)
 
   const start = (next: Mode | undefined, text = '') => {
     setMode(next)
@@ -179,6 +189,7 @@ export function StageList({
         const list = root.current
         let refused = ''
         movedStage.current = id
+        saving.current = true
         const done = await changes.run(
           save,
           `Scorecard of ${name} ${isRemoved ? 'removed' : 'saved'}.`,
@@ -186,12 +197,13 @@ export function StageList({
           (message) => (refused = message),
         )
         await dataShown()
+        saving.current = false
         const isOpen = list?.querySelector(`${rowOf(id)} form`)
         if (done) {
           if (isOpen) onCancel()
           return
         }
-        if (!list?.isConnected) {
+        if (!isOpenPage(list)) {
           sayNotSaved(`The scorecard of ${name} was not saved.`, refused)
         }
         // Closed meanwhile, or someone else deleted the stage.
@@ -436,6 +448,9 @@ export function StageList({
                             className="px-3.5 text-link"
                             aria-label={`Scorecard of ${stage.name}`}
                             aria-expanded={open.includes(stage.id)}
+                            // A form opened during a save would start with the
+                            // old values.
+                            disabled={changes.busy}
                             onClick={() => {
                               if (open.includes(stage.id)) {
                                 return void focusOn(

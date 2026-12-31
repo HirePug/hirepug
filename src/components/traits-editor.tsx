@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { XIcon } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import {
@@ -13,6 +13,7 @@ import {
 import { PlusIcon } from '#/components/icons.tsx'
 import {
   MoveButtons,
+  dataShown,
   moved,
   movedButton,
   rowOf,
@@ -92,7 +93,9 @@ export function TraitsEditor({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const { root, setFocus, focusOn } = useListFocus(false)
+  const { root, setFocus } = useListFocus(false)
+  const filledIn = rows.map(({ text }) => text.trim()).filter(Boolean)
+  const isChanged = JSON.stringify(filledIn) !== JSON.stringify(original)
 
   function change(next: Row[], from = '') {
     setRows(next)
@@ -112,7 +115,8 @@ export function TraitsEditor({
     const next = rows.filter((_, at) => at !== index)
     change(next)
     const near = next[index] ?? next.at(-1)
-    void focusOn(near ? inputOf(near.id) : '[data-add-trait]')
+    // At once, as in `move`.
+    setFocus([near ? inputOf(near.id) : '[data-add-trait]'])
   }
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -161,6 +165,7 @@ export function TraitsEditor({
     <form
       method="post"
       noValidate
+      data-saving={saving ? '' : undefined}
       aria-label={label}
       aria-describedby={note ? noteId : undefined}
       onSubmit={submit}
@@ -176,7 +181,11 @@ export function TraitsEditor({
       }}
       className="max-w-lg min-w-0 flex-[1_1_260px]"
     >
-      <div ref={root} className="flex flex-col gap-4">
+      <div
+        ref={root}
+        data-unsaved={isChanged ? '' : undefined}
+        className="flex flex-col gap-4"
+      >
         {note && (
           <p
             id={noteId}
@@ -189,7 +198,7 @@ export function TraitsEditor({
           <StartFrom
             value={startedFrom}
             disabled={saving}
-            focusOn={focusOn}
+            setFocus={setFocus}
             onChoose={(id, chosen) =>
               change(
                 chosen.map((text) => toRow(text)),
@@ -333,16 +342,26 @@ function TraitField({
 function StartFrom({
   value,
   disabled,
-  focusOn,
+  setFocus,
   onChoose,
 }: {
   value: string
   disabled: boolean
-  focusOn: (...next: string[]) => Promise<void>
+  setFocus: (next: string[]) => void
   onChoose: (id: string, traits: string[]) => void
 }) {
   const { data, isError, refetch } = useQuery(scorecardsQuery)
   const [retrying, setRetrying] = useState(false)
+  useLayoutEffect(() => {
+    if (!retrying) return
+    // Once the result is on the screen. The button is gone if it worked.
+    return () => {
+      // Not from somewhere else.
+      if (document.activeElement?.matches('body, [data-retry]')) {
+        setFocus(['[data-retry]', 'select', 'input'])
+      }
+    }
+  }, [retrying, setFocus])
   if (!data && (isError || retrying)) {
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -358,11 +377,8 @@ function StartFrom({
             if (retrying) return
             setRetrying(true)
             await refetch()
+            await dataShown()
             setRetrying(false)
-            // The button is gone after it worked. Not from somewhere else.
-            if (document.activeElement?.matches('body, [data-retry]')) {
-              void focusOn('[data-retry]', 'select', 'input')
-            }
           }}
         >
           Try again

@@ -5,6 +5,7 @@ import {
   useRouterState,
 } from '@tanstack/react-router'
 import { useEffect, useId, useRef } from 'react'
+import type { RefObject } from 'react'
 import { NextIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
 
@@ -146,14 +147,18 @@ const usesArrowKeys = (target: Element) =>
 export const confirmLeaving = () =>
   window.confirm('You have unsaved changes. Leave without saving?')
 
-const wantsToStay = () => hasUnsavedText() && !confirmLeaving()
+/** Asks when something on the page is not saved. Not about a form that says with
+ * `data-saving` that it is being saved, which goes on elsewhere in HirePug. */
+export const wantsToStay = () =>
+  hasUnsavedText('main form:not([data-saving])') && !confirmLeaving()
 
-/** Asks before a link, Back, a reload or closing the tab drops a note or a
- * review that is not saved. */
-export const useUnsavedQuestion = () =>
+/** Asks before a link, Back, a reload or closing the tab drops what is typed and
+ * not saved. A reload and closing the tab also stop what is being saved, even if
+ * its form is closed by now: `saving` tells. */
+export const useUnsavedQuestion = (saving?: RefObject<boolean>) =>
   useBlocker({
     shouldBlockFn: wantsToStay,
-    enableBeforeUnload: () => hasUnsavedText(),
+    enableBeforeUnload: () => saving?.current || hasUnsavedText(),
   })
 
 /** Whether a form on the page, or one that `forms` selects, has files or differs

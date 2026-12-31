@@ -407,6 +407,92 @@ test('an address is entered, changed and cleared by keyboard', async ({
   await expect(page.getByRole('button', { name: 'Add location' })).toBeFocused()
 })
 
+test('a typed address is not dropped unasked', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Asking Places')
+  await addLocations(page, 'Berlin', 'Bonn')
+  await saveAddress(page, 'Berlin', { City: 'Berlin' }, 'Germany')
+  let leave = false
+  let asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message())
+    return leave ? dialog.accept() : dialog.dismiss()
+  })
+  const question = 'You have unsaved changes. Leave without saving?'
+  const city = page.getByLabel('City')
+  const country = page.getByLabel('Country')
+  const jobs = page.getByRole('link', { name: 'Jobs', exact: true })
+  const open = () => press(page, 'Edit address of Berlin')
+
+  // Also when only the country is another one.
+  for (const [edit, isKept] of [
+    [() => city.fill('Potsdam'), () => expect(city).toHaveValue('Potsdam')],
+    [
+      () => country.selectOption('Austria'),
+      () => expect(country).toHaveValue('AT'),
+    ],
+  ] as const) {
+    for (const [opener, opened] of [
+      ['Rename Bonn', page.getByLabel('New name for Bonn')],
+      [
+        'Edit address of Bonn',
+        page.getByRole('form', { name: 'Address of Bonn' }),
+      ],
+      ['Add location', page.getByLabel('Name of the new location')],
+    ] as const) {
+      await open()
+      await edit()
+      asked = []
+      leave = false
+      await press(page, opener)
+      expect(asked).toEqual([question])
+      await isKept()
+      await expect(opened).toHaveCount(0)
+      leave = true
+      await press(page, opener)
+      await expect(opened).toBeVisible()
+      await expect(city).toHaveCount(opener.startsWith('Edit') ? 1 : 0)
+      await page.keyboard.press('Escape')
+    }
+  }
+
+  // Put back, or not changed at all.
+  asked = []
+  await open()
+  await city.fill('Potsdam')
+  await city.fill('Berlin ')
+  await country.selectOption('Austria')
+  await country.selectOption('Germany')
+  await press(page, 'Rename Bonn')
+  await expect(page.getByLabel('New name for Bonn')).toBeVisible()
+  expect(asked).toEqual([])
+
+  await open()
+  await city.fill('Potsdam')
+  leave = false
+  await jobs.click()
+  await expect.poll(() => asked).toEqual([question])
+  await expect(city).toHaveValue('Potsdam')
+
+  // The save goes on elsewhere, and says there that it failed.
+  asked = []
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await promise
+    await route.abort()
+  })
+  await press(page, 'Save address')
+  await jobs.click()
+  await expect(
+    page.getByRole('heading', { name: 'Post your first job' }),
+  ).toBeVisible()
+  resolve()
+  await expect(
+    page.getByText(/^The address of Berlin was not saved\. ./),
+  ).toBeVisible()
+  expect(asked).toEqual([])
+})
+
 test('nothing can be opened while a change is being saved', async ({
   page,
 }) => {

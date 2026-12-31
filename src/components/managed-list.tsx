@@ -3,6 +3,11 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import type { z } from 'zod'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { AddressForm } from '#/components/address-form.tsx'
+import {
+  useUnsavedQuestion,
+  wantsToStay,
+} from '#/components/candidate-stepper.tsx'
+import { useIsOpen } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { EmptyState } from '#/components/page.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
@@ -52,6 +57,8 @@ const undoButton = '[role=status] button'
 const nameInput = '[data-name]'
 /** The field for the name of a new item, or for a new name of the one with `id`. */
 const nameOf = (id = '') => `[data-name="${id}"]`
+/** What the note says of a new item. */
+const added = (name: string) => `${name} added.`
 /** The start of a row's own controls, or of its name while it is typed. */
 const inRow = (id: string) => `${rowOf(id)} :is([data-rename], ${nameInput})`
 
@@ -129,6 +136,10 @@ export function ManagedList({
   )
   // The item that the note is about.
   const changed = useRef('')
+  const isOpenPage = useIsOpen()
+  /** Whether a form is being saved, also after it was closed. */
+  const saving = useRef(false)
+  useUnsavedQuestion(saving)
 
   const active = items.filter((item) => !item.system && !item.archived)
   const archived = items.filter((item) => !item.system && item.archived)
@@ -141,13 +152,16 @@ export function ManagedList({
   const search = q.trim().toLowerCase()
   /** After a save. Not what someone typed in the search meanwhile. */
   const clearSearch = () => setQ((now) => (now === q ? '' : now))
+  /** Whether the address or the traits of this item are open. */
+  const hasForm = (item: ManagedItem) =>
+    (mode?.kind === 'address' || mode?.kind === 'traits') && mode.id === item.id
   const matches = (item: ManagedItem) =>
     item.name.toLowerCase().includes(search) ||
     // Otherwise what is being typed would be gone.
-    ((mode?.kind === 'address' || mode?.kind === 'traits') &&
-      mode.id === item.id)
+    hasForm(item)
 
   const start = (next: Mode, text = '') => {
+    if (wantsToStay()) return
     setMode(next)
     setDraft(text)
     setError(undefined)
@@ -189,6 +203,41 @@ export function ManagedList({
     return changes.run(...change)
   }
 
+  /** Saves what was typed in the form of a row, then closes it. */
+  async function saveForm(
+    { id, name }: ManagedItem,
+    what: 'Address' | 'Traits',
+    change: () => Promise<unknown>,
+    close: () => void,
+  ) {
+    const list = root.current
+    let refused = ''
+    saving.current = true
+    const done = await run(
+      change,
+      `${what} of ${name} saved.`,
+      undefined,
+      (message) => (refused = message),
+    )
+    await dataShown()
+    saving.current = false
+    const isOpen = list?.querySelector(`${rowOf(id)} form`)
+    if (done) {
+      if (isOpen) close()
+      return
+    }
+    if (!isOpenPage(list)) {
+      const verb = what === 'Traits' ? 'were' : 'was'
+      sayNotSaved(
+        `The ${what.toLowerCase()} of ${name} ${verb} not saved.`,
+        refused,
+      )
+    }
+    // Closed meanwhile, or someone else deleted the row.
+    else if (!isOpen) sayRefused(refused)
+    throw new Error(refused)
+  }
+
   async function saveNew() {
     const name = checkName(nameOf())
     if (!name || changes.busy) return
@@ -197,7 +246,7 @@ export function ManagedList({
       async () => {
         id = await add({ name })
       },
-      `${name} added.`,
+      added(name),
       () => remove(id),
       refuse(nameOf()),
     )
@@ -384,11 +433,10 @@ export function ManagedList({
       )
     }
     if (saveAddress && mode?.kind === 'address' && mode.id === id) {
-      const row = rowOf(id)
       const closeAddress = () => {
         // Otherwise the row would be gone, and the focus with it.
         if (!name.toLowerCase().includes(search)) clearSearch()
-        stop(`${row} [data-address]`)
+        stop(`${rowOf(id)} [data-address]`)
       }
       return (
         <AddressForm
@@ -396,27 +444,14 @@ export function ManagedList({
           address={item.address}
           busy={changes.busy}
           onCancel={closeAddress}
-          onSave={async (address) => {
-            let refused = ''
-            const done = await run(
+          onSave={(address) =>
+            saveForm(
+              item,
+              'Address',
               () => saveAddress(id, address),
-              `Address of ${name} saved.`,
-              undefined,
-              (message) => (refused = message),
+              closeAddress,
             )
-            if (done) return closeAddress()
-            await dataShown()
-            const button = `${row} [type=submit]`
-            // Someone else deleted the row.
-            if (!root.current?.querySelector(button)) {
-              return sayRefused(refused)
-            }
-            // Its button could not keep the focus while it waited.
-            if (!root.current.contains(document.activeElement)) {
-              setFocus([button])
-            }
-            throw new Error(refused)
-          }}
+          }
         />
       )
     }
@@ -435,28 +470,14 @@ export function ManagedList({
             busy={changes.busy}
             save="Save traits"
             onCancel={closeTraits}
-            onSave={async (traits, original) => {
-              const list = root.current
-              let refused = ''
-              const done = await run(
+            onSave={(traits, original) =>
+              saveForm(
+                item,
+                'Traits',
                 () => saveTraits(id, traits, original),
-                `Traits of ${name} saved.`,
-                undefined,
-                (message) => (refused = message),
+                closeTraits,
               )
-              await dataShown()
-              const isOpen = list?.querySelector(`${rowOf(id)} form`)
-              if (done) {
-                if (isOpen) closeTraits()
-                return
-              }
-              if (!list?.isConnected) {
-                sayNotSaved(`The traits of ${name} were not saved.`, refused)
-              }
-              // Closed meanwhile, or someone else deleted the row.
-              else if (!isOpen) sayRefused(refused)
-              throw new Error(refused)
-            }}
+            }
           />
         </div>
       )
@@ -619,7 +640,11 @@ export function ManagedList({
                   className={`border-b border-border ${rowClass} ${className}`}
                   {...rest}
                 >
-                  <div data-move className="flex items-center">
+                  <div
+                    data-move
+                    // Beside the name, not halfway down the form.
+                    className={`flex items-center ${hasForm(item) ? 'self-start' : ''}`}
+                  >
                     <DragHandle
                       disabled={still || active.length < 2}
                       {...drag.handle(item.id)}
@@ -664,11 +689,18 @@ export function ManagedList({
         <ListNote
           note={changes.note}
           // Or it would delete the scorecard whose traits are being typed.
-          canUndo={changes.canUndo && mode?.kind !== 'traits'}
+          canUndo={
+            changes.canUndo &&
+            !(
+              mode?.kind === 'traits' && changes.note?.text === added(mode.name)
+            )
+          }
           onUndo={async () => {
             setLost(undefined)
             if ((await changes.undo()) && stillAtUndo()) {
-              void focusOn(inRow(changed.current))
+              const id = changed.current
+              // A row with an open form only has its arrows.
+              void focusOn(inRow(id), ...movedButton(id, -1))
             }
           }}
           className={changes.note ? 'shadow-md' : lost ? 'min-h-0!' : ''}
