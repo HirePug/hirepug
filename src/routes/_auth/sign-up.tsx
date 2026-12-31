@@ -153,29 +153,33 @@ function SignUp() {
         {config.mustAgreeToTerms && (
           <div className="grid gap-2">
             <div className="flex items-start gap-3 text-[15px] leading-[1.45]">
-              <input
-                ref={terms}
-                type="checkbox"
-                id="agree-to-terms"
-                name="agreeToTerms"
-                form="sign-up"
-                required
-                onChange={() => {
-                  setErrors((now) => ({ ...now, agreeToTerms: undefined }))
-                  if (refusedProvider) clearError()
-                }}
-                aria-invalid={
-                  errors.agreeToTerms || refusedProvider ? true : undefined
-                }
-                aria-describedby={
-                  errors.agreeToTerms
-                    ? 'agree-to-terms-message'
-                    : refusedProvider
-                      ? providerErrorId
-                      : undefined
-                }
-                className="mt-px size-5 shrink-0 accent-primary"
-              />
+              {/* The outline is not on the checkbox itself, which has one for
+                  the focus. */}
+              <span className="mt-px size-5 shrink-0 rounded-[4px] outline-destructive has-aria-invalid:outline-2">
+                <input
+                  ref={terms}
+                  type="checkbox"
+                  id="agree-to-terms"
+                  name="agreeToTerms"
+                  form="sign-up"
+                  required
+                  onChange={() => {
+                    setErrors((now) => ({ ...now, agreeToTerms: undefined }))
+                    if (refusedProvider) clearError()
+                  }}
+                  aria-invalid={
+                    errors.agreeToTerms || refusedProvider ? true : undefined
+                  }
+                  aria-describedby={
+                    errors.agreeToTerms
+                      ? 'agree-to-terms-message'
+                      : refusedProvider
+                        ? providerErrorId
+                        : undefined
+                  }
+                  className="block size-5 accent-primary"
+                />
+              </span>
               <p>
                 <label htmlFor="agree-to-terms">
                   I agree to the{' '}

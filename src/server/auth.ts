@@ -130,6 +130,14 @@ const unconfirmedAddress = defineRequestState<string | undefined>(
 /** Whether "Verify your email" could not be queued. Better Auth only logs it. */
 const verifyEmailFailed = defineRequestState(() => false)
 
+/** Whether this request has made a person. */
+const personMade = defineRequestState(() => false)
+
+/** Who is signing in with Microsoft in this request. */
+const currentMicrosoftId = defineRequestState<string | undefined>(
+  () => undefined,
+)
+
 /** Who connected this Microsoft account. */
 async function findConnected(microsoftId: string) {
   const { account, user } = schema
@@ -149,6 +157,48 @@ async function findConnected(microsoftId: string) {
       ),
     )
   return connected
+}
+
+function logMicrosoft(error: unknown): undefined {
+  logError('[auth] could not sign in with Microsoft:', error)
+}
+
+/** Ends a sign-in with Microsoft on the page where it started, which then says
+ * that it did not work. */
+async function backToStart() {
+  const state = await getOAuthState()
+  return new APIError('FOUND', undefined, {
+    location: appendQueryParams(
+      state?.errorURL ?? '/sign-in',
+      new URLSearchParams({ error: 'internal_server_error' }),
+    ),
+  })
+}
+
+/** Better Auth answers with an empty page when `map` fails. */
+function orBackToStart<T>(
+  map: (profile: MicrosoftEntraIDProfile) => Promise<T>,
+) {
+  return async (profile: MicrosoftEntraIDProfile) => {
+    try {
+      return await map(profile)
+    } catch (error) {
+      logMicrosoft(error)
+      throw await backToStart()
+    }
+  }
+}
+
+/** A whole password reset can run between Better Auth's last look at the
+ * connection and the new session, which that reset then did not end. One that
+ * removes the connection after this look ends the session itself. */
+async function endIfDisconnected(session: { id: string; userId: string }) {
+  const microsoftId = await currentMicrosoftId.get()
+  if (!microsoftId) return
+  const connected = await findConnected(microsoftId).catch(logMicrosoft)
+  if (connected?.userId === session.userId) return
+  await endSession(session.userId, session.id).catch(logMicrosoft)
+  throw await backToStart()
 }
 
 /** The name to store. The same again when it is given its own result. */
@@ -227,7 +277,11 @@ async function hideRefusal(location: string, appUrl: string) {
   const state = await getOAuthState()
   if (!to || !state?.errorURL) return
   // The page to return to can have an `error` of its own, before this one.
-  const error = new URL(location, appUrl).searchParams.getAll('error').at(-1)
+  let error = new URL(location, appUrl).searchParams.getAll('error').at(-1)
+  // The person is saved, but their Microsoft account is not.
+  if (error === 'unable_to_create_user' && (await personMade.get())) {
+    error = 'account_not_linked'
+  }
   const email = refusalEmails(appUrl).get(error ?? '')
   // Better Auth has sent "Verify your email" itself.
   if (!email && error !== 'email_not_verified') return
@@ -413,7 +467,8 @@ function createAuth() {
             requireEmailVerification: verifyEmail,
             // Unused. Its answers would tell who has an account.
             disableIdTokenSignIn: true,
-            mapProfileToUser: async (profile) => {
+            mapProfileToUser: orBackToStart(async (profile) => {
+              await currentMicrosoftId.set(profile.oid)
               const emailVerified = isMicrosoftVerified(profile)
               const given = profile.email?.toLowerCase()
               let connected = await findConnected(profile.oid)
@@ -444,7 +499,7 @@ function createAuth() {
                 await unconfirmedAddress.set(email?.toLowerCase())
               }
               return { email, image: undefined, emailVerified }
-            },
+            }),
           },
         }),
     },
@@ -503,7 +558,7 @@ function createAuth() {
             {
               code: 'INVALID_EMAIL_OR_PASSWORD',
               message:
-                'Invalid email or password. If you just signed up, open the link that we sent you first.',
+                'Invalid email or password. If you just signed up, open the link that we sent you first. If that does not help, reset your password.',
             },
             { status: 401 },
           )
@@ -562,7 +617,10 @@ function createAuth() {
           before: async ({ userId }) => ({
             data: { activeOrganizationId: await findLastOrganization(userId) },
           }),
-          after: (session) => auditSignIn(session.userId),
+          after: async (session) => {
+            await endIfDisconnected(session)
+            await auditSignIn(session.userId)
+          },
         },
         update: {
           // Covers the menu, a new organization and an invitation. Not `after`,
@@ -604,6 +662,7 @@ function createAuth() {
               },
             }
           },
+          after: () => personMade.set(true),
         },
       },
     },

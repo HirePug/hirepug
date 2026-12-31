@@ -775,16 +775,19 @@ test('after signing out, a page from memory asks again who is signed in', async 
   ] as const) {
     await page.goto(path)
     if (path === '/sign-up') await page.getByLabel('Your name').fill('Other')
-    await page
-      .getByLabel(/email/i)
-      .fill(path === '/sign-up' ? uniqueEmail('other') : email)
+    const person = path === '/sign-up' ? uniqueEmail('other') : email
+    await page.getByLabel(/email/i).fill(person)
     await page.getByLabel('Password').fill(password)
     await stopAfter(page, '**/dashboard', submit)
     const link = page.getByRole('link', { name: other, exact: true })
     // The answer that someone is signed in.
-    const answered = page.waitForResponse('**/_serverFn/**')
+    const answered = page.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') &&
+        (await response.text()).includes(person),
+    )
     await link.hover()
-    await (await answered).finished()
+    await answered
 
     await page.context().clearCookies()
     await page.mouse.move(0, 0)

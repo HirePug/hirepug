@@ -23,7 +23,7 @@ const withMail = { EMAIL_DRIVER: 'smtp' } as const
 const refused = {
   code: 'INVALID_EMAIL_OR_PASSWORD',
   message:
-    'Invalid email or password. If you just signed up, open the link that we sent you first.',
+    'Invalid email or password. If you just signed up, open the link that we sent you first. If that does not help, reset your password.',
 }
 
 type Server = Awaited<ReturnType<typeof startServer>>
