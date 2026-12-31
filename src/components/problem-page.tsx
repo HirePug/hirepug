@@ -215,20 +215,29 @@ export function FailedPage({
   )
 }
 
+const focus = (element: HTMLElement | null) => element?.focus()
+
 /** The white card on the blue page around every sign-in step. */
 export function AuthPage({
   title,
   description,
+  focusTitle,
   children,
 }: {
   title: string
   description?: ReactNode
+  /** For what takes the place of a form. Screen readers then read it out. */
+  focusTitle?: boolean
   children?: ReactNode
 }) {
   return (
     <div className="grid gap-6 rounded-[20px] bg-card p-6 sm:p-10">
       <div className="grid gap-2">
-        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere text-balance">
+        <h1
+          ref={focusTitle ? focus : undefined}
+          tabIndex={focusTitle ? -1 : undefined}
+          className="text-[32px] leading-[1.1] font-bold tracking-[-0.03em] wrap-anywhere text-balance outline-none"
+        >
           {title}
         </h1>
         {description && (

@@ -305,11 +305,11 @@ test.describe('with Google and Microsoft', () => {
       expect(tops.slice(0, 2)).toEqual(tops.slice(2))
       await page.getByLabel('Email').fill(uniqueEmail('nora'))
       await failsInPlace(button('Send link'))
-      await page.unroute('**/api/auth/**')
 
       await open(page, '/reset-password?token=used')
       await page.getByLabel('New password').fill(password)
       await failsInPlace(button('Change password'))
+      await page.unroute('**/api/auth/**')
 
       // What comes with the address stands in the same place.
       for (const [error, text] of [

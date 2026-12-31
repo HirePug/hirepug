@@ -187,6 +187,9 @@ test('the pages for a new password lead to pages of this site only', async ({
     ).toHaveAttribute('href', `/sign-in${search}`)
     await page.goto(`/reset-password${redirect}`)
     await expect(
+      page.getByRole('heading', { name: 'This link does not work' }),
+    ).not.toBeFocused()
+    await expect(
       page.getByRole('link', { name: 'Get a new link' }),
     ).toHaveAttribute('href', `/forgot-password${search}`)
   }
@@ -199,13 +202,16 @@ test.describe('with a mail server configured', () => {
   test('a new password says what happened to Microsoft, or what went wrong', async ({
     page,
   }) => {
+    const send = async (token: string) => {
+      await page.goto(`/reset-password?token=${token}&redirect=/invite/1`)
+      await page.getByLabel('New password').fill(password)
+      await page.getByRole('button', { name: 'Change password' }).click()
+    }
     const change = async (answer: { status: number; json: object }) => {
       await page.route('**/api/auth/reset-password', (route) =>
         route.fulfill(answer),
       )
-      await page.goto('/reset-password?token=made-up&redirect=/invite/1')
-      await page.getByLabel('New password').fill(password)
-      await page.getByRole('button', { name: 'Change password' }).click()
+      await send('made-up')
       await page.unroute('**/api/auth/reset-password')
     }
     const title = page.getByRole('heading', {
@@ -213,7 +219,7 @@ test.describe('with a mail server configured', () => {
     })
 
     await change({ status: 200, json: { status: true } })
-    await expect(title).toBeVisible()
+    await expect(title).toBeFocused()
     await expect(
       page.getByText(
         'You have been signed out everywhere. If Microsoft was connected to your account, it no longer is. Sign in with your new password.',
@@ -225,7 +231,7 @@ test.describe('with a mail server configured', () => {
     )
 
     await change({ status: 500, json: { code: 'PASSWORD_CHANGED' } })
-    await expect(title).toBeVisible()
+    await expect(title).toBeFocused()
     await expect(
       page.getByText(
         'But something went wrong after that. Someone could still be signed in, or sign in with Microsoft. Reset your password once more to be sure.',
@@ -236,12 +242,18 @@ test.describe('with a mail server configured', () => {
       page.getByRole('link', { name: 'Get a new link' }),
     ).toHaveAttribute('href', '/forgot-password?redirect=%2Finvite%2F1')
 
-    // A link that was used: the form stays, with the error below its button.
-    await page.goto('/reset-password?token=used')
-    await page.getByLabel('New password').fill(password)
-    await page.getByRole('button', { name: 'Change password' }).click()
-    await expect(page.getByText('Invalid token')).toBeVisible()
-    await expect(title).toHaveCount(0)
+    // A link that was used or expired while the form was open.
+    await send('used')
+    await expect(
+      page.getByRole('heading', { name: 'This link does not work' }),
+    ).toBeFocused()
+    await expect(
+      page.getByText('It may have expired or been used already.'),
+    ).toBeVisible()
+    await expect(page.getByText('Invalid token')).toHaveCount(0)
+    await expect(page.getByLabel('New password')).toHaveCount(0)
+    await page.getByRole('link', { name: 'Get a new link' }).click()
+    await expect(page).toHaveURL('/forgot-password?redirect=%2Finvite%2F1')
   })
 
   test('a link to verify that does not work says so, and signing in goes on', async ({
@@ -302,7 +314,7 @@ test.describe('with a mail server configured', () => {
     await page.setViewportSize({ width: 375, height: 560 })
     await signIn(page, email)
     const refused = page.getByText(
-      'Invalid email or password. If you just signed up, open the link that we sent you first.',
+      'Invalid email or password. If you just signed up, open the link that we sent you first. If that does not help, reset your password.',
       { exact: true },
     )
     await expect(refused).toBeInViewport({ ratio: 0.95 })

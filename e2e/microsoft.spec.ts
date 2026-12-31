@@ -17,7 +17,7 @@ const alone = 'http://localhost:3104'
 
 const socialPath = '**/api/auth/sign-in/social'
 const refused =
-  'Invalid email or password. If you just signed up, open the link that we sent you first.'
+  'Invalid email or password. If you just signed up, open the link that we sent you first. If that does not help, reset your password.'
 const couldNotOpen = 'Could not open Microsoft. Please try again.'
 const providers = ['Google', 'Microsoft'] as const
 
@@ -308,6 +308,13 @@ test.describe('with the terms', () => {
       return route.abort()
     })
     const terms = page.getByRole('checkbox')
+    const outline = () =>
+      terms.evaluate((box) => {
+        const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(
+          box.parentElement!,
+        )
+        return outlineStyle === 'none' ? '' : `${outlineWidth} ${outlineColor}`
+      })
     const text = 'Agree to the Terms of Service to create an account.'
     for (const size of [
       { width: 375, height: 812 },
@@ -325,6 +332,7 @@ test.describe('with the terms', () => {
           )
         await expect(button(page, `Continue with ${name}`)).toBeEnabled()
         const before = await tops()
+        expect(await outline()).toBe('')
         await button(page, `Continue with ${name}`).click()
         await expect(message(page)).toHaveText(text)
         expect(await tops()).toEqual(before)
@@ -333,10 +341,12 @@ test.describe('with the terms', () => {
         )
         await expect(terms).toBeFocused()
         await expect(terms).toHaveAttribute('aria-invalid', 'true')
+        expect(await outline()).toBe('2px rgb(168, 56, 15)')
         await expect(terms).toHaveAccessibleDescription(text)
         await terms.check()
         await expect(message(page)).toHaveCount(0)
         await expect(terms).not.toHaveAttribute('aria-invalid')
+        expect(await outline()).toBe('')
 
         // Sending the form says it below the checkbox, and only there.
         await terms.uncheck()

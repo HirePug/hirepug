@@ -31,6 +31,7 @@ const withMail = { EMAIL_DRIVER: 'smtp' } as const
 const errorPage = '/sign-in?redirect=%2Finvite%2F1&error='
 const mustConfirm = `${errorPage}email_not_verified`
 const notSent = `${errorPage}email_not_sent`
+const failed = `${errorPage}internal_server_error`
 const notLinked = `${errorPage}account_not_linked`
 
 /** What Microsoft says about the person. */
@@ -426,6 +427,25 @@ describe('an account that exists', () => {
       request('/reset-password', { newPassword: 'correct horse', token })
   }
 
+  /** For someone without a password who never verified their address. */
+  async function opensWithNewPassword(
+    server: Pick<Awaited<ReturnType<typeof startServer>>, 'request'>,
+  ) {
+    const reset = await resetFor(server)
+    expect((await reset()).status).toBe(200)
+    send.mockClear()
+    const signedIn = await server.request('/sign-in/email', {
+      email,
+      password: 'correct horse',
+      callbackURL: '/dashboard',
+    })
+    expect(signedIn.status).toBe(401)
+    expect(send).toHaveBeenCalledTimes(1)
+    const opened = await server.request(emailedPath())
+    expect(opened.headers.get('location')).toBe('/dashboard')
+    expect(cookiesOf(opened)).toContain('session_token')
+  }
+
   it('has no session after a new password, also of a sign-in meanwhile', async () => {
     const { request, microsoft } = await startServer(withMail)
     says(confirmed)
@@ -445,6 +465,60 @@ describe('an account that exists', () => {
       password: 'correct horse',
     })
     expect(signedIn.status).toBe(200)
+  })
+
+  it('has no session of a sign-in that a whole reset overtakes', async () => {
+    const { request, microsoft } = await startServer(withMail)
+    says(confirmed)
+    await microsoft()
+    const reset = await resetFor({ request })
+    let status: number | undefined
+    // After the last look at the connection.
+    const restore = beforeQuery('insert into "session"', async () => {
+      status = (await reset()).status
+    })
+    const { location, cookie } = await microsoft()
+    restore()
+    expect(status).toBe(200)
+    expect(location).toBe(failed)
+    expect(cookie).not.toContain('session_token')
+    expect(await getDb().select().from(session)).toEqual([])
+    expect(await linked()).toEqual([])
+
+    expect((await microsoft()).location).toBe('/dashboard')
+    expect(await getDb().select().from(session)).toHaveLength(1)
+  })
+
+  it('that is only half made gets one email, and opens with a new password', async () => {
+    const { request, microsoft } = await startServer(withMail)
+    await addPerson('known@example.com', true)
+    says({ email: 'known@example.com' })
+    const { answer } = await microsoft()
+    send.mockClear()
+    says({})
+    using log = errorLog()
+    const restore = beforeQuery('insert into "account"', () =>
+      Promise.reject(new Error('no connections')),
+    )
+    expect((await microsoft()).answer).toEqual(answer)
+    restore()
+    expect(log.text()).toContain('no connections')
+    expect(send.mock.calls).toEqual([[hasAccount]])
+    expect(await people()).toContainEqual({ email, verified: false })
+    expect(await linked()).toEqual([])
+
+    await opensWithNewPassword({ request })
+  })
+
+  it('that lost Microsoft before it was verified opens with a new password', async () => {
+    const { request, microsoft } = await startServer(withMail)
+    await microsoft()
+    expect(await linked()).toEqual([{ email }])
+    says({ email: 'other@example.com' })
+    await microsoft()
+    expect(await linked()).not.toContainEqual({ email })
+
+    await opensWithNewPassword({ request })
   })
 
   it.each([
@@ -526,6 +600,54 @@ describe('an account that exists', () => {
       expect(cookie.includes('session_token')).toBe(next === '/dashboard')
     },
   )
+})
+
+describe('a query that fails', () => {
+  const other = 'grace@example.com'
+
+  it.each<[string, string, object]>([
+    ['who is connected cannot be read', 'inner join "user"', {}],
+    ['the connection stays', 'delete from "account"', { email: other }],
+    ['the address stays unverified', 'update "user"', confirmed],
+  ])('leads back to the page when %s', async (_, text, more) => {
+    const { microsoft } = await startServer(withMail)
+    await microsoft()
+    says(more)
+    using log = errorLog()
+    const restore = beforeQuery(text, noConnections)
+    const { answer, location, cookie } = await microsoft()
+    restore()
+    expect(answer.status).toBe(302)
+    expect(location).toBe(failed)
+    expect(cookie).not.toContain('session_token')
+    expectOnlyTheReason(log.text())
+    expect(await getDb().select().from(session)).toEqual([])
+  })
+
+  it('leads back to the page when it comes after the session', async () => {
+    const { microsoft } = await startServer(withMail)
+    says(confirmed)
+    using log = errorLog()
+    let restore = () => {}
+    const undo = beforeQuery('insert into "session"', async () => {
+      undo()
+      restore = beforeQuery('inner join "user"', noConnections)
+    })
+    const { location, cookie } = await microsoft()
+    restore()
+    expect(location).toBe(failed)
+    expect(cookie).not.toContain('session_token')
+    expectOnlyTheReason(log.text())
+    expect(await getDb().select().from(session)).toEqual([])
+  })
+
+  const noConnections = () => Promise.reject(new Error('no connections'))
+
+  function expectOnlyTheReason(log: string) {
+    expect(log).toContain('no connections')
+    expect(log).not.toContain('ada-at-microsoft')
+    expect(log).not.toContain('@example.com')
+  }
 })
 
 describe('an address that Microsoft did not confirm', () => {

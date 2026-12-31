@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks'
 import { randomInt } from 'node:crypto'
 import { inspect } from 'node:util'
 import { expect, vi } from 'vitest'
@@ -87,12 +88,15 @@ export function beforeQuery(text: string, action: () => Promise<unknown>) {
   const pool = getPool()
   const run = pool.query.bind(pool)
   let done = false
+  // A request in it is one of its own. Better Auth would take it for a part of
+  // the request that asks this query.
+  const act = AsyncResource.bind(action)
   const spy = vi
     .spyOn(pool, 'query')
     .mockImplementation((...args: Parameters<typeof run>) => {
       if (done || !inspect(args[0]).includes(text)) return run(...args)
       done = true
-      return action().then(() => run(...args))
+      return act().then(() => run(...args))
     })
   return () => {
     spy.mockRestore()

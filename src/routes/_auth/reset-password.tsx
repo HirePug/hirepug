@@ -32,7 +32,7 @@ export const Route = createFileRoute('/_auth/reset-password')({
 function ResetPassword() {
   const { microsoft } = Route.useLoaderData()
   const { token, redirect } = Route.useSearch()
-  const [done, setDone] = useState<'all' | 'password'>()
+  const [done, setDone] = useState<'all' | 'password' | 'link'>()
   const { form, errors, formError, pending } = useForm(
     resetPasswordSchema,
     async ({ password }) => {
@@ -41,6 +41,8 @@ function ResetPassword() {
         token,
       })
       if (answer.error?.code === 'PASSWORD_CHANGED') return setDone('password')
+      // It expired or was used while the form was open.
+      if (answer.error?.code === 'INVALID_TOKEN') return setDone('link')
       await unwrap(Promise.resolve(answer))
       setDone('all')
     },
@@ -54,9 +56,10 @@ function ResetPassword() {
     </Button>
   )
 
-  if (!token) {
+  if (!token || done === 'link') {
     return (
       <AuthPage
+        focusTitle={done === 'link'}
         title="This link does not work"
         description="It may have expired or been used already."
       >
@@ -68,6 +71,7 @@ function ResetPassword() {
   if (done === 'password') {
     return (
       <AuthPage
+        focusTitle
         title="Your password is changed"
         description="But something went wrong after that. Someone could still be signed in, or sign in with Microsoft. Reset your password once more to be sure."
       >
@@ -79,6 +83,7 @@ function ResetPassword() {
   if (done) {
     return (
       <AuthPage
+        focusTitle
         title="Your password is changed"
         description={
           microsoft
