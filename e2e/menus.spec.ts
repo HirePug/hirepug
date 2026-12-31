@@ -27,18 +27,26 @@ const button = (page: Page, name: string) =>
   // A select hides the rest of the page from screen readers.
   page.getByRole('button', { name, exact: true, includeHidden: true })
 
+/** Whether an open menu or list is in front at a point. Fails for a point outside
+ * the window, where nobody can click. */
+async function isOnMenu(page: Page, at: readonly [number, number]) {
+  const found = await page.evaluate(([x, y]) => {
+    const front = document.elementFromPoint(x, y)
+    return front && front.closest('[role=menu], [role=listbox]') !== null
+  }, at)
+  expect(
+    found,
+    `The point ${at.join(', ')} is outside the window`,
+  ).not.toBeNull()
+  return found
+}
+
 /** Clicks where something is, whatever is in front of it. */
 async function clickAt(page: Page, target: Locator, touch = false) {
   const box = (await target.boundingBox())!
   const at = [box.x + 8, box.y + box.height / 2] as const
   // A click on the open menu itself would test something else.
-  expect(
-    await page.evaluate(
-      ([x, y]) =>
-        document.elementFromPoint(x, y)?.closest('[role=menu], [role=listbox]'),
-      at,
-    ),
-  ).toBeFalsy()
+  expect(await isOnMenu(page, at)).toBe(false)
   if (touch) await page.touchscreen.tap(...at)
   else await page.mouse.click(...at)
 }
@@ -109,13 +117,17 @@ for (const touch of [false, true]) {
 
     test('a click beside the menu of a card opens no other card', async ({
       page,
-    }) => {
-      await signUpWithCompany(page, 'Olga Owner', `Beside ${touch}`)
+    }, { repeatEachIndex }) => {
+      // Another company each time with --repeat-each.
+      const company = `Beside ${touch} ${repeatEachIndex}`
+      await signUpWithCompany(page, 'Olga Owner', company)
       const board = await createBoard(page, 'Baker', {
         // Wanda is below the menu of Rosa. Cards are higher for a finger.
         Applied: ['Rosa Rye', ...(touch ? 'BCDE' : 'BCDEFG'), 'Wanda Wheat'],
       })
       const other = page.getByRole('link', { name: 'Wanda Wheat' })
+      // Until the page is ready, a click on the menu scrolls it elsewhere.
+      await expect(cardMenu(page, 'Rosa Rye')).toBeEnabled()
       await cardMenu(page, 'Rosa Rye').evaluate((element) =>
         element.scrollIntoView(),
       )
@@ -255,13 +267,7 @@ test('a menu that fades out does nothing any more', async ({ page }) => {
   const clickOnMenu = async (target: Locator) => {
     const { x, y, width, height } = (await target.boundingBox())!
     const at = [x + width / 2, y + height / 2] as const
-    expect(
-      await page.evaluate(
-        ([left, top]) =>
-          document.elementFromPoint(left, top)?.closest('[role=menu]') !== null,
-        at,
-      ),
-    ).toBe(true)
+    expect(await isOnMenu(page, at)).toBe(true)
     await page.mouse.click(...at)
   }
   /** Neither a click nor a key on an item does anything. */
@@ -379,17 +385,11 @@ test('a click beside a list in a dialog or a form only closes the list', async (
     await expect(options(page)).toHaveCount(8)
     const reject = (await button(page, 'Reject').boundingBox())!
     // The list covers the rest of the button.
-    const [x, y] = outside
+    const at: [number, number] = outside
       ? [8, 300]
       : [reject.x + reject.width / 2, reject.y + reject.height - 3]
-    expect(
-      await page.evaluate(
-        ([left, top]) =>
-          document.elementFromPoint(left, top)?.closest('[role=listbox]'),
-        [x, y] as const,
-      ),
-    ).toBeNull()
-    await page.mouse.click(x, y)
+    expect(await isOnMenu(page, at)).toBe(false)
+    await page.mouse.click(...at)
     await expect(options(page)).toHaveCount(0)
     await expect(reasonField(page)).toBeFocused()
     await expect(reasonField(page)).toHaveValue('No reason')
