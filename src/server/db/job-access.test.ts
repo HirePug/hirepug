@@ -1245,8 +1245,8 @@ describe('emails about new applications', () => {
   }
   const choose = (
     { userId }: Viewer,
-    setting: Parameters<typeof emails.saveNotificationSetting>[2],
-  ) => emails.saveNotificationSetting(orgId, userId, setting)
+    applicationEmails: 'immediate' | 'daily' | 'off',
+  ) => emails.saveNotificationSettings(orgId, userId, { applicationEmails })
   const daily = async () => {
     queueEmail.mockClear()
     await emails.sendDailyEmails()
@@ -1388,11 +1388,15 @@ describe('emails about new applications', () => {
         .update(jobMember)
         .set({ organizationId })
         .where(eq(jobMember.userId, spy.userId))
-      await emails.saveNotificationSetting(other, spy.userId, 'immediate')
+      await emails.saveNotificationSettings(other, spy.userId, {
+        applicationEmails: 'immediate',
+      })
       expect(await receive(jobB, 'B', organizationId)).toEqual(
         ['Dan@x.com', `${organizationId}@example.com`].sort(),
       )
-      await emails.saveNotificationSetting(other, spy.userId, 'daily')
+      await emails.saveNotificationSettings(other, spy.userId, {
+        applicationEmails: 'daily',
+      })
       await apply(jobB, `Gus ${organizationId}`)
       expect(await daily()).toEqual({})
     }

@@ -9,16 +9,23 @@ import {
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import type { NotificationSettings } from '#/lib/email-templates.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { placeOf } from '#/lib/notifications.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import { getEmailsToReview } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import {
+  findNotificationSettings,
+  saveNotificationSettings,
+  sendDailyEmails,
+} from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { attachEmail, storeReceivedEmail } from '#/server/db/inbound.ts'
 import {
   addToTeam,
   changeTeamRole,
+  listJobTeam,
   removeFromTeam,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -28,7 +35,7 @@ import {
   listNotifications,
   markRead,
 } from '#/server/db/notifications.ts'
-import { findMembership } from '#/server/db/organizations.ts'
+import { findMembership, listMembers } from '#/server/db/organizations.ts'
 import {
   application,
   candidate,
@@ -126,6 +133,8 @@ const answer = async (applicationId: string, from = 'Ann@example.com') => {
   await receive(from, `reply+${token(applicationId)}`)
 }
 
+const choose = ({ userId }: Viewer, change: Partial<NotificationSettings>) =>
+  saveNotificationSettings(orgId, userId, change)
 const setRole = (person: Viewer, role: Exclude<JobRole, 'lead'>) =>
   changeTeamRole(ada, jobId, person.userId, role)
 const items = async (viewer: Viewer) => (await listNotifications(viewer)).items
@@ -179,10 +188,7 @@ describe('a new application', () => {
   it('is for the hiring team that sees candidates, whatever emails they want', async () => {
     const eve = await join('Eve', 'member')
     await addToTeam(ada, jobId, eve.userId, 'can_create')
-    await getDb()
-      .update(member)
-      .set({ applicationEmails: 'off' })
-      .where(eq(member.userId, cem.userId))
+    await choose(cem, { applicationEmails: 'off' })
     const id = await apply('Ann')
     // Bea sees every job, but is not on this one.
     expect(await told('application')).toEqual(['Ada', 'Cem'])
@@ -301,6 +307,177 @@ describe('a mention', () => {
     expect(await told('mention')).toEqual(['Bea', 'Cem'])
     await getDb().delete(user).where(eq(user.id, ada.userId))
     expect((await items(bea))[0]).toMatchObject({ author: null })
+  })
+})
+
+describe('the settings', () => {
+  const allOn: NotificationSettings = {
+    applicationsInApp: true,
+    applicationEmails: 'immediate',
+    answersInApp: true,
+    answerEmails: true,
+    mentionsInApp: true,
+    mentionEmails: true,
+  }
+  const meeting = {
+    date: '2099-01-05',
+    time: '14:00',
+    timeZone: 'Europe/Berlin',
+    durationMinutes: 45,
+    locationOrLink: '',
+    notes: '',
+    sendEmail: true,
+  }
+
+  it('are all on at first, and each is saved by itself', async () => {
+    expect(await findNotificationSettings(orgId, cem.userId)).toEqual(allOn)
+    await Promise.all([
+      choose(cem, { applicationsInApp: false }),
+      choose(cem, { applicationEmails: 'daily' }),
+      choose(cem, { answersInApp: false }),
+      choose(cem, { answerEmails: false }),
+      choose(cem, { mentionsInApp: false }),
+      choose(cem, { mentionEmails: false }),
+    ])
+    expect(await findNotificationSettings(orgId, cem.userId)).toEqual({
+      applicationsInApp: false,
+      applicationEmails: 'daily',
+      answersInApp: false,
+      answerEmails: false,
+      mentionsInApp: false,
+      mentionEmails: false,
+    })
+    expect(await findNotificationSettings(orgId, ada.userId)).toEqual(allOn)
+  })
+
+  for (const inApp of [true, false]) {
+    it.each([true, false])(
+      `decide what arrives, with ${inApp} in the app and %s by email`,
+      async (email) => {
+        await choose(cem, {
+          applicationsInApp: inApp,
+          applicationEmails: email ? 'immediate' : 'off',
+          answersInApp: inApp,
+          answerEmails: email,
+          mentionsInApp: inApp,
+          mentionEmails: email,
+        })
+        const expectTold = async (
+          type: Parameters<typeof told>[0],
+          other: string,
+        ) => {
+          expect(await told(type)).toEqual(inApp ? [other, 'Cem'] : [other])
+          expect(emailed()).toEqual(email ? [other, 'Cem'] : [other])
+          queueEmail.mockClear()
+        }
+        const id = await apply('Ann')
+        await expectTold('application', 'Ada')
+        await getDb().insert(emailMessage).values({
+          organizationId: orgId,
+          applicationId: id,
+          sentBy: cem.userId,
+          toCandidate: true,
+          to: 'Ann@example.com',
+          subject: 'Hi',
+          body: 'Hi',
+          status: 'sent',
+        })
+        await answer(id)
+        await expectTold('answer', 'Ada')
+        await feedback.addNote(ada, id, 'Hi @Bea and @Cem')
+        await expectTold('mention', 'Bea')
+
+        // The invitation to an interview comes always.
+        await feedback.saveInterview(ada, id, undefined, {
+          ...meeting,
+          interviewerIds: [cem.userId],
+        })
+        expect(emailed()).toEqual(['Cem'])
+      },
+    )
+
+    it(`keep the daily email, with ${inApp} in the app`, async () => {
+      await choose(cem, {
+        applicationsInApp: inApp,
+        applicationEmails: 'daily',
+      })
+      await apply('Ann')
+      expect(await told('application')).toEqual(
+        inApp ? ['Ada', 'Cem'] : ['Ada'],
+      )
+      expect(emailed()).toEqual(['Ada'])
+      queueEmail.mockClear()
+      await sendDailyEmails()
+      expect(emailed()).toEqual(['Cem'])
+      expect(queueEmail.mock.calls[0]![2]).toMatchObject({
+        text: expect.stringContaining(
+          'You can change this in HirePug under "Notification settings".',
+        ),
+      })
+      // What still waits goes out early.
+      await apply('Ben')
+      queueEmail.mockClear()
+      await choose(cem, { applicationEmails: 'immediate' })
+      expect(emailed()).toEqual(['Cem'])
+    })
+  }
+
+  it('leave what is there, and bring back nothing', async () => {
+    const id = await apply('Ann')
+    await feedback.addNote(ada, id, 'First @Cem')
+    await choose(cem, { mentionsInApp: false, mentionEmails: false })
+    expect(await types(cem)).toContain('mention')
+    expect(await unread(cem)).toBe(2)
+    await feedback.addNote(ada, id, 'Second @Cem')
+    expect(await unread(cem)).toBe(2)
+
+    await choose(cem, { mentionsInApp: true, mentionEmails: true })
+    queueEmail.mockClear()
+    const [second] = await getDb()
+      .select()
+      .from(note)
+      .where(eq(note.body, 'Second @Cem'))
+    await setRole(cem, 'can_review')
+    for (const [body, isPrivate] of [
+      ['Second, @Cem', false],
+      ['Second, @Cem', true],
+      ['Second, @Cem', false],
+    ] as const)
+      await feedback.updateNote(ada, second!.id, body, isPrivate)
+    expect(await unread(cem)).toBe(2)
+    expect(emailed()).toEqual([])
+  })
+
+  it('are for one company, and not for the eyes of teammates', async () => {
+    const elsewhere = await createOrg('other')
+    await getDb()
+      .insert(member)
+      .values({ userId: cem.userId, organizationId: elsewhere, role: 'owner' })
+    await saveNotificationSettings(elsewhere, cem.userId, {
+      applicationsInApp: false,
+      applicationEmails: 'off',
+      mentionsInApp: false,
+      mentionEmails: false,
+    })
+    expect(await findNotificationSettings(orgId, cem.userId)).toEqual(allOn)
+    const id = await apply('Ann')
+    expect(await told('application')).toEqual(['Ada', 'Cem'])
+    queueEmail.mockClear()
+    await feedback.addNote(ada, id, 'Hi @Cem')
+    expect(await told('mention')).toEqual(['Cem'])
+    expect(emailed()).toEqual(['Cem'])
+
+    // Not of a company that they are not in.
+    await saveNotificationSettings(elsewhere, ada.userId, allOn)
+    await expect(
+      findNotificationSettings(elsewhere, ada.userId),
+    ).rejects.toThrow('not in this organization')
+    // Both go to the browser.
+    for (const person of [
+      ...(await listJobTeam(orgId, jobId)),
+      ...(await listMembers(orgId)),
+    ])
+      expect(Object.keys(person).join()).not.toMatch(/inApp|emails|settings/i)
   })
 })
 

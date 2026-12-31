@@ -170,10 +170,16 @@ export const member = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     role: text().notNull().default('member'),
-    // Emails about new applications. Not declared to Better Auth.
+    // What they want to hear of: see `notificationSettingsSchema`. Not declared to
+    // Better Auth, and never sent to a teammate.
+    applicationsInApp: boolean().notNull().default(true),
     applicationEmails: text({ enum: keysOf(notificationSettings) })
       .notNull()
       .default('immediate'),
+    answersInApp: boolean().notNull().default(true),
+    answerEmails: boolean().notNull().default(true),
+    mentionsInApp: boolean().notNull().default(true),
+    mentionEmails: boolean().notNull().default(true),
     /** Applications after this go into the next daily email. */
     digestedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
@@ -644,9 +650,9 @@ export const note = pgTable(
     body: text().notNull(),
     /** Only for its author and who has the right `seePrivateNotes`. */
     isPrivate: boolean().notNull().default(false),
-    /** Who was emailed about a mention that is still in the text, so that
-     * sharing the note again sends no second one. Also who did not get it,
-     * because it was stopped: see `emailMentions`. */
+    /** Who was told about a mention that is still in the text, so that sharing
+     * the note again does not do it twice. Also who has turned that off, and who
+     * did not get the email because it was stopped: see `tellMentioned`. */
     emailedIds: uuid().array().notNull().default([]),
     ...timestamps,
   },

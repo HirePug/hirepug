@@ -7,7 +7,7 @@ import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { findEmailsLeft, getBilling } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
-import { saveNotificationSetting } from '#/server/db/emails.ts'
+import { saveNotificationSettings } from '#/server/db/emails.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
 import {
@@ -235,7 +235,7 @@ describe('receiveApplication', () => {
   })
 
   it('leaves out teammates who want a daily email or none', async () => {
-    await saveNotificationSetting(orgA.id, userA, 'off')
+    await saveNotificationSettings(orgA.id, userA, { applicationEmails: 'off' })
     await receiveApplication(orgA, job(), { ...input, resume: null })
     expect(queueEmail.mock.calls.map(([, , message]) => message.to)).toEqual([
       'ada@example.com',

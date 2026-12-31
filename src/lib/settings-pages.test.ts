@@ -28,10 +28,12 @@ it('finds the settings pages that someone has in their menus', () => {
   expect(found('member', 'team')).toEqual([])
   expect(found('owner', 'email')).toEqual([
     'Email templates',
-    'Email notifications',
+    'Notification settings',
   ])
-  expect(found('member', 'email')).toEqual(['Email notifications'])
-  expect(found('member', 'a')).toEqual(['Email notifications'])
+  expect(found('member', 'email')).toEqual(['Notification settings'])
+  for (const text of ['notifications', 'Notification settings'])
+    expect(found('member', text)).toEqual(['Notification settings'])
+  expect(found('member', 'a')).toEqual(['Notification settings'])
 })
 
 it.each(['owner', 'admin', 'member'] as const)(

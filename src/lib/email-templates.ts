@@ -4,6 +4,7 @@ import {
   interviewSchema,
   toZonedTime,
 } from '#/lib/interviews.ts'
+import { keysOf } from '#/lib/jobs.ts'
 
 // Email templates and their placeholders, shared by the browser and the server.
 
@@ -294,11 +295,21 @@ export const templateSchema = (kind: TemplateKind) =>
 
 /** Whether someone hears about new applications at once, once a day or never. */
 export const notificationSettings = {
-  immediate: 'At once, for each new application to your jobs',
-  daily: 'Once a day, in one email',
+  immediate: 'At once',
+  daily: 'Once a day',
   off: 'Never',
 }
-export type NotificationSetting = keyof typeof notificationSettings
+
+/** What someone wants to hear of in one company, in HirePug and by email. */
+export const notificationSettingsSchema = z.object({
+  applicationsInApp: z.boolean(),
+  applicationEmails: z.enum(keysOf(notificationSettings)),
+  answersInApp: z.boolean(),
+  answerEmails: z.boolean(),
+  mentionsInApp: z.boolean(),
+  mentionEmails: z.boolean(),
+})
+export type NotificationSettings = z.output<typeof notificationSettingsSchema>
 
 /** Who else a note can mention than people, such as "@team". */
 export const mentionGroups = {

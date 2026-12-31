@@ -195,6 +195,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/dashboard/reports', 'Reports'],
     ['/dashboard/profile', 'My profile'],
     ['/dashboard/feed', 'Notifications'],
+    ['/dashboard/notifications', 'Notification settings'],
     ['/settings/organization', 'Settings'],
     ['/settings/careers', 'Settings'],
     ['/settings/team', 'Settings'],

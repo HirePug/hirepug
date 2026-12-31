@@ -21,7 +21,7 @@ import {
   seesApplication,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
-import { addNotifications } from '#/server/db/notifications.ts'
+import { addNotifications, whoWants } from '#/server/db/notifications.ts'
 import {
   activity,
   application,
@@ -74,17 +74,17 @@ export function addNote(
       .returning()
     // Or the timeline would tell everyone that there is a private one.
     if (!isPrivate) await record(tx, viewer, applicationId, 'note_added')
-    await emailMentions(tx, viewer, added!)
+    await tellMentioned(tx, viewer, added!)
   })
 }
 
 type Note = typeof note.$inferSelect
 
-/** Tells teammates who can see a note, that it mentions by name or in a group.
- * Not those who could read the same mention before, or got an email about it.
- * When the note became private, stops the emails that still wait for people who
+/** Tells teammates who can see a note, that it mentions by name or in a group, as
+ * far as they want to hear of it. Not those who could read the same mention
+ * before, or were told about it, also when they had turned that off then. When the note became private, stops the emails that still wait for people who
  * can no longer read it. */
-async function emailMentions(
+async function tellMentioned(
   tx: Tx,
   viewer: Viewer,
   saved: Note,
@@ -135,12 +135,13 @@ async function emailMentions(
       (person) => !version.isPrivate || person.seesPrivateNotes,
     )
   const known = readersMentioned(before)
+  const isNew = (person: (typeof team)[number]) =>
+    !(known.includes(person) || emailedIds.includes(person.id))
   const people = readersMentioned(saved).filter(
     (person) =>
       person.id !== viewer.userId &&
       // Also who can read it by now because of a new role.
-      (wasStopped(person) ||
-        !(known.includes(person) || emailedIds.includes(person.id))),
+      (wasStopped(person) || isNew(person)),
   )
   await tx
     .update(note)
@@ -154,13 +155,31 @@ async function emailMentions(
     .where(eq(note.id, saved.id))
   if (people.length === 0) return
   const author = team.find((person) => person.id === viewer.userId)?.name
-  await emailTeam(tx, viewer.orgId, applicationId, people, {
+  const byEmail = await whoWants(tx, viewer.orgId, people, 'mentionEmails')
+  // Or a later edit would send it once they turn these on again.
+  await tx
+    .update(emailMessage)
+    .set({ status: 'canceled' })
+    .where(
+      and(
+        eq(emailMessage.noteId, saved.id),
+        eq(emailMessage.status, 'replaced'),
+        inArray(
+          emailMessage.to,
+          people.flatMap((person) =>
+            byEmail.includes(person) ? [] : person.email,
+          ),
+        ),
+      ),
+    )
+  await emailTeam(tx, viewer.orgId, applicationId, byEmail, {
     subject: `${author} mentioned you in a note about ${about!.candidate}`,
     body,
     sentBy: viewer.userId,
     noteId: saved.id,
   })
-  await addNotifications(tx, people, {
+  // An email that was stopped goes out again. In HirePug nothing was stopped.
+  await addNotifications(tx, people.filter(isNew), {
     organizationId: viewer.orgId,
     applicationId,
     type: 'mention',
@@ -202,7 +221,7 @@ export function updateNote(
       .set({ body, isPrivate })
       .where(eq(note.id, noteId))
       .returning()
-    await emailMentions(tx, viewer, saved!, before)
+    await tellMentioned(tx, viewer, saved!, before)
   })
 }
 

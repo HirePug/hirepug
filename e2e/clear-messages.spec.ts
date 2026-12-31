@@ -131,7 +131,7 @@ test('without a connection, every message says so and nothing typed is lost', as
   await offline(page, false)
   await open(page, '/dashboard/notifications')
   await offline(page)
-  await page.getByRole('radio', { checked: false }).first().click()
+  await page.getByRole('switch').first().click()
   await expect(toasts(page).getByText(unreachable)).toBeVisible()
   await offline(page, false)
 
@@ -709,7 +709,7 @@ test('signing out in another tab leads to signing in, and back', async ({
   await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
   await expect(page.getByText('Cook')).toHaveCount(0)
   await open(page, '/dashboard/notifications')
-  await page.getByRole('radio', { checked: false }).first().click()
+  await page.getByRole('switch').first().click()
   await expect(page.getByText('Changes saved')).toBeVisible()
 })
 

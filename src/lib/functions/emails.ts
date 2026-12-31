@@ -5,10 +5,9 @@ import { z } from 'zod'
 import { PAGE_SIZE, attachmentSchema } from '#/lib/application.ts'
 import { readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
-import { keysOf } from '#/lib/jobs.ts'
 import {
   emailSchema,
-  notificationSettings,
+  notificationSettingsSchema,
   signatureSchema,
 } from '#/lib/email-templates.ts'
 import {
@@ -143,26 +142,23 @@ export const deleteTemplate = createServerFn({ method: 'POST' })
     emails.deleteTemplate(context.orgId, data.templateId),
   )
 
-export const getNotificationSetting = createServerFn()
+export const getNotificationSettings = createServerFn()
   .middleware([requireMember])
   .handler(({ context }) =>
-    emails.findNotificationSetting(context.orgId, context.user.id),
+    emails.findNotificationSettings(context.orgId, context.user.id),
   )
 
-export const notificationSettingQuery = queryOptions({
-  queryKey: ['notification-setting'],
-  queryFn: () => getNotificationSetting(),
+export const notificationSettingsQuery = queryOptions({
+  queryKey: ['notification-settings'],
+  queryFn: () => getNotificationSettings(),
 })
 
-export const saveNotificationSetting = createServerFn({ method: 'POST' })
+/** Saves only what is in it, so that it undoes nothing else. */
+export const saveNotificationSettings = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
-  .validator(z.object({ setting: z.enum(keysOf(notificationSettings)) }))
+  .validator(notificationSettingsSchema.partial())
   .handler(({ data, context }) =>
-    emails.saveNotificationSetting(
-      context.orgId,
-      context.user.id,
-      data.setting,
-    ),
+    emails.saveNotificationSettings(context.orgId, context.user.id, data),
   )
 
 /** Of the person who asks, for all their organizations. */

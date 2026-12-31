@@ -162,12 +162,10 @@ test('changes are refused and typed text stays, until the first person is back',
   )
   await expect(dialog).toBeVisible()
 
-  const chosen = notifications.getByRole('radio', { checked: true })
-  const choice = await chosen.locator('..').textContent()
-  const chooseAnother = () =>
-    notifications.getByRole('radio', { checked: false }).first().click()
+  const inApp = notifications.getByRole('switch').first()
+  const chooseAnother = () => inApp.click()
   await expectRefusal(notifications, changeRefused, chooseAnother)
-  await expect(chosen.locator('..')).toHaveText(choice!)
+  await expect(inApp).toBeChecked()
 
   await expectRefusal(careers, changeRefused, () =>
     button(careers, 'Save changes').click(),
@@ -195,7 +193,7 @@ test('changes are refused and typed text stays, until the first person is back',
   ).toContainText(['Typed by Ada'])
   await chooseAnother()
   await expect(notifications.getByText('Changes saved')).toBeVisible()
-  await expect(chosen.locator('..')).not.toHaveText(choice!)
+  await expect(inApp).not.toBeChecked()
   expect(
     await queryDatabase(
       'open',
@@ -297,7 +295,7 @@ test('the team and the current company stay as they are', async ({
   await expect(switcher(other)).toContainText(second)
   expect(await current()).toEqual([{ name: second }])
   await expectRefusal(elsewhere, changeRefused, () =>
-    elsewhere.getByRole('radio', { checked: false }).first().click(),
+    elsewhere.getByRole('switch').first().click(),
   )
   await expect(elsewhere.getByText(/another organization/)).toHaveCount(0)
   expect(await stored(company)).toEqual(before)
