@@ -37,7 +37,7 @@ const refusal = (page: Page) =>
   page
     .locator('[data-sonner-toast]')
     .getByText('Your role on this job does not allow this.')
-const jobTabs = ['applicants', 'details', 'stages', 'form']
+const jobTabs = ['applicants', 'details', 'stages', 'form', 'sections']
 
 test('Can review sees the candidates, and adds notes and reviews', async ({
   page,
@@ -298,7 +298,11 @@ test('Can create edits and publishes the post, without candidates', async ({
     await mia.goto(board.replace('applicants', tab))
     await expect(mia, tab).toHaveURL(new RegExp(`${details}$`))
   }
-  await expect(tabLinks(mia)).toHaveText(['Details', 'Application form'])
+  await expect(tabLinks(mia)).toHaveText([
+    'Details',
+    'Application form',
+    'Page sections',
+  ])
   await expect(header(mia, 'Add candidate')).toHaveCount(0)
   // A preview is for everyone on the job, whatever their role.
   const preview = await mia

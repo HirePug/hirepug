@@ -929,7 +929,7 @@ test('the focus ring of a tab, and of what is in the table, is whole', async ({
   for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     for (const [path, name, count] of [
-      [job, 'Job sections', 4],
+      [job, 'Job sections', 5],
       ['/dashboard/jobs', 'Job status', 4],
     ] as const) {
       await page.goto(path, { waitUntil: 'networkidle' })

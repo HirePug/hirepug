@@ -681,7 +681,13 @@ test('the chosen tab of a job is in view on a phone, and the page stays', async 
       ]),
     ).toEqual([0, true])
   }
-  const labels = ['Applicants', 'Details', 'Stages', 'Application form']
+  const labels = [
+    'Applicants',
+    'Details',
+    'Stages',
+    'Application form',
+    'Page sections',
+  ]
 
   await page.setViewportSize({ width: 375, height: 667 })
   // The fonts arrive when the tabs are there, and make them wider.

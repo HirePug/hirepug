@@ -71,6 +71,7 @@ import {
   jobQuestion,
   location,
   organization,
+  pageSection,
   review,
   scorecard,
   stage,
@@ -90,7 +91,12 @@ const isJob = (viewer: Viewer, jobId: string) =>
 
 /** Makes changes to one job wait for each other. Fails for jobs that the viewer
  * cannot see, or on which they do not have this right. */
-async function lockJob(tx: Tx, viewer: Viewer, jobId: string, right: JobRight) {
+export async function lockJob(
+  tx: Tx,
+  viewer: Viewer,
+  jobId: string,
+  right: JobRight,
+) {
   const [row] = await tx
     .select()
     .from(job)
@@ -317,7 +323,7 @@ export async function updateFormSettings(
   })
 }
 
-/** Copies a job with its stages and questions into a new draft. */
+/** Copies a job with its stages, questions and page sections into a new draft. */
 export function duplicateJob(viewer: Viewer, jobId: string) {
   return getDb().transaction(async (tx) => {
     const original = await lockJob(tx, viewer, jobId, 'editPost')
@@ -371,6 +377,16 @@ export function duplicateJob(viewer: Viewer, jobId: string) {
       await tx
         .insert(jobQuestion)
         .values(questions.map((row) => ({ ...row, ...fresh, jobId: newId })))
+    }
+    const sections = await tx
+      .select()
+      .from(pageSection)
+      .where(eq(pageSection.jobId, jobId))
+    if (sections.length > 0) {
+      // With the same photos: a file is deleted with the last section that has it.
+      await tx
+        .insert(pageSection)
+        .values(sections.map((row) => ({ ...row, ...fresh, jobId: newId })))
     }
     return newId
   })

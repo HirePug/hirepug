@@ -9,6 +9,7 @@ import {
 } from '#/lib/careers.ts'
 import { countsViews, getPublicJob } from '#/lib/functions/careers.ts'
 import { BackIcon } from '#/components/icons.tsx'
+import { PageSections } from '#/components/page-sections.tsx'
 import { FailedPage, NotFoundPage } from '#/components/problem-page.tsx'
 
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
@@ -119,7 +120,9 @@ function PublicJob() {
               onApplied={() =>
                 navigate({ search: { applied: true }, hash: '' })
               }
-            />
+            >
+              <PageSections sections={page.sections} />
+            </JobPage>
           </>
         )}
       </CareersLayout>

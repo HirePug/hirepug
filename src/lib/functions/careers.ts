@@ -17,6 +17,7 @@ import {
 } from '#/lib/application.ts'
 import { linkNotSent } from '#/lib/careers.ts'
 import { logoUrl } from '#/lib/functions/session.ts'
+import { isShown } from '#/lib/page-sections.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import {
   readResume,
@@ -41,6 +42,7 @@ import {
   findOrganizationBySlug,
 } from '#/server/db/organizations.ts'
 import { addJobView } from '#/server/db/job-views.ts'
+import { listSections } from '#/server/db/page-sections.ts'
 import { getBilling, isReadOnly } from '#/server/db/billing.ts'
 import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
 import type { organization as organizationTable } from '#/server/db/schema.ts'
@@ -74,8 +76,11 @@ async function publicOrganization(row: typeof organizationTable.$inferSelect) {
 }
 
 export const getCareersPage = createServerFn()
-  .validator(z.object({ orgSlug: z.string() }))
-  .handler(async ({ data: { orgSlug } }) => {
+  // The widget does not ask for the sections: it is part of a website.
+  .validator(
+    z.object({ orgSlug: z.string(), withSections: z.boolean().optional() }),
+  )
+  .handler(async ({ data: { orgSlug, withSections } }) => {
     const organization = await findOrganizationBySlug(orgSlug)
     if (!organization) throw notFound()
     const [jobs, departments, locations] = await Promise.all([
@@ -93,8 +98,13 @@ export const getCareersPage = createServerFn()
         ...job,
         url: careersUrl(organization.slug, job.slug),
       })),
+      sections: withSections ? await publicSections(organization.id, null) : [],
     }
   })
+
+/** What a page shows: of the careers page, or a job's own. */
+const publicSections = async (orgId: string, jobId: string | null) =>
+  (await listSections(orgId, jobId)).filter(isShown)
 
 /** The console driver only prints emails, so nobody may be promised one. */
 const deliversEmail = () => getEnv().EMAIL_DRIVER !== 'console'
@@ -115,6 +125,7 @@ async function publicJob({
     departmentId,
     locationId,
     confirmationTemplateId,
+    hasOwnSections,
     ...details
   } = job
   const shown = await publicOrganization(organization)
@@ -160,7 +171,14 @@ export const getPublicJob = createServerFn()
       const visible = membership && (await findJob(membership, job.id))
       if (!visible) throw notFound({ data: organization.name })
     }
-    return { ...(await publicJob(found)), address: publicAddress(found) }
+    return {
+      ...(await publicJob(found)),
+      address: publicAddress(found),
+      sections: await publicSections(
+        organization.id,
+        job.hasOwnSections ? job.id : null,
+      ),
+    }
   })
 
 /**

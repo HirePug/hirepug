@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { noLongerListed } from '#/lib/application.ts'
+import { photosOf } from '#/lib/page-sections.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import {
   cancelSubscriptions,
@@ -13,6 +14,7 @@ import type { Tx } from '#/server/db/client.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { deleteUnusedFiles } from '#/server/db/files.ts'
 import { findOrganization } from '#/server/db/organizations.ts'
+import { listSections } from '#/server/db/page-sections.ts'
 import {
   activity,
   application,
@@ -159,7 +161,9 @@ export function removeSampleData(orgId: string) {
           .where(eq(application.jobId, sample.id)),
       ),
     )
+    const sections = await listSections(orgId, sample.id, tx)
     await tx.delete(job).where(eq(job.id, sample.id))
+    await deleteUnusedFiles(tx, sections.flatMap(photosOf))
   })
 }
 

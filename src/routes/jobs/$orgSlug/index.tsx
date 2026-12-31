@@ -1,12 +1,14 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { CareersLayout, CareersTitle, JobList } from '#/components/careers.tsx'
 import { filterSearch, pageHead } from '#/lib/careers.ts'
+import { PageSections } from '#/components/page-sections.tsx'
 import { FailedPage } from '#/components/problem-page.tsx'
 import { getCareersPage } from '#/lib/functions/careers.ts'
 
 export const Route = createFileRoute('/jobs/$orgSlug/')({
   validateSearch: filterSearch,
-  loader: ({ params }) => getCareersPage({ data: params }),
+  loader: ({ params }) =>
+    getCareersPage({ data: { ...params, withSections: true } }),
   head: ({ loaderData }) => {
     if (!loaderData) return {}
     const { organization, intro, url } = loaderData
@@ -24,7 +26,7 @@ export const Route = createFileRoute('/jobs/$orgSlug/')({
 })
 
 function CareersPage() {
-  const { organization, intro, jobs, departments, locations } =
+  const { organization, intro, jobs, departments, locations, sections } =
     Route.useLoaderData()
   const navigate = Route.useNavigate()
   return (
@@ -58,6 +60,11 @@ function CareersPage() {
           )}
         />
       </div>
+      {sections.length > 0 && (
+        <div className="mt-12 grid gap-12">
+          <PageSections sections={sections} />
+        </div>
+      )}
     </CareersLayout>
   )
 }

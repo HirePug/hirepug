@@ -288,10 +288,13 @@ export function JobPage({
   page: { url, job, organization, questions, openedAt, captcha, canEmailLink },
   source,
   onApplied,
+  children,
 }: {
   page: PublicJob
   source: 'careers_page' | 'embed'
   onApplied: () => Promise<void>
+  /** Between the description and the form. */
+  children?: ReactNode
 }) {
   const hydrated = useHydrated()
   const formTitle = useRef<HTMLHeadingElement>(null)
@@ -361,6 +364,7 @@ export function JobPage({
         className="rich-text"
         dangerouslySetInnerHTML={{ __html: description }}
       />
+      {children}
       <section
         id="apply"
         className="mt-4 grid scroll-mt-4 gap-6 rounded-2xl border border-border p-5 sm:p-8"

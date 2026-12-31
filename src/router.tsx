@@ -28,8 +28,8 @@ const scriptNonce = createIsomorphicFn().server(() => ({
  */
 const careersRewrite: LocationRewrite = {
   input: ({ url }) => {
-    // Careers pages show logos.
-    if (!url.pathname.startsWith('/api/logo/')) {
+    // Careers pages show logos, and photos in their sections.
+    if (!/^\/api\/(logo|section-image)\//.test(url.pathname)) {
       url.pathname = `/jobs${url.pathname}`
     }
     return url
