@@ -1,4 +1,3 @@
-import { useHydrated } from '@tanstack/react-router'
 import { Star } from 'lucide-react'
 import { memo, useRef, useState } from 'react'
 import { TextareaField } from '#/components/form.tsx'
@@ -49,10 +48,9 @@ export const traitsIn = (form: HTMLFormElement) =>
     note: box.querySelector('textarea'),
   }))
 
-/** The five to choose from. A star is filled when it or a later one is chosen, so
- * that this works before the page's scripts have run. Only drawn again when they
- * change: React then sets the names again, and Tab in Chrome would stop at a second
- * star. */
+/** The five to choose from. A star is filled when it or a later one is chosen.
+ * Only drawn again when they change: React then sets the names again, and Tab in
+ * Chrome would stop at a second star. */
 const Choices = memo(function StarChoices({
   trait,
   saved,
@@ -86,8 +84,7 @@ const Choices = memo(function StarChoices({
   )
 })
 
-/** Five stars and a note for one trait. The form reads its fields itself, so that
- * it also gets what is chosen before the page's scripts have run. */
+/** Five stars and a note for one trait. The form reads its fields itself. */
 export function StarRating({
   trait,
   saved,
@@ -102,14 +99,13 @@ export function StarRating({
   saved?: Rating
   /** What is chosen now. */
   stars: number | null
-  /** The scorecard does not have this trait any more. */
+  /** The scorecard does not have this trait, or not any more. */
   isOff: boolean
   /** What is wrong with the note. */
   error?: string
   onFocus: () => void
   onClear: () => void
 }) {
-  const hydrated = useHydrated()
   const box = useRef<HTMLFieldSetElement>(null)
   const [hasNote, setHasNote] = useState(false)
   // Once the field is there it stays, also when the note is emptied.
@@ -124,7 +120,7 @@ export function StarRating({
       <legend className="font-semibold wrap-anywhere">{trait}</legend>
       {isOff && (
         <p className="text-[15px] text-muted-foreground">
-          No longer on the scorecard
+          Not on this scorecard
         </p>
       )}
       <div className="flex flex-wrap items-center gap-x-1">
@@ -138,7 +134,6 @@ export function StarRating({
           variant="ghost"
           size="sm"
           aria-label={`Clear ${trait}`}
-          disabled={!hydrated}
           className={`px-3 text-muted-foreground ${stars === null ? 'invisible' : ''}`}
           onClick={() => {
             const radios =
@@ -158,7 +153,6 @@ export function StarRating({
           variant="ghost"
           size="sm"
           aria-label={`Add note about ${trait}`}
-          disabled={!hydrated}
           className="-ml-3 px-3 text-link"
           onClick={() => setHasNote(true)}
         >

@@ -19,7 +19,12 @@ import {
   applicationStatuses,
   systemSources,
 } from '#/lib/application.ts'
-import type { ActivityData, Rating, Verdict } from '#/lib/application.ts'
+import type {
+  ActivityData,
+  ChosenScorecard,
+  Rating,
+  Verdict,
+} from '#/lib/application.ts'
 import { auditTypes } from '#/lib/audit.ts'
 import type { AuditData } from '#/lib/audit.ts'
 import {
@@ -707,6 +712,9 @@ export const review = pgTable(
     takeaways: text().notNull().default(''),
     // Of the traits that got stars or a note.
     ratings: jsonb().$type<Rating[]>().notNull().default([]),
+    /** The one that the author chose from the settings, as it was then. Empty for
+     * that of the stage. */
+    scorecard: jsonb().$type<ChosenScorecard>(),
     /** Only the author ever gets a draft. */
     status: text({ enum: ['draft', 'submitted'] })
       .notNull()

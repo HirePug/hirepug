@@ -5,8 +5,14 @@ import { join } from 'node:path'
 import { and, eq, inArray } from 'drizzle-orm'
 import { beforeEach, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import { stageGone } from '#/lib/application.ts'
+import {
+  reviewDraftSchema,
+  reviewSchema,
+  scorecardGone,
+  stageGone,
+} from '#/lib/application.ts'
 import type { Rating } from '#/lib/application.ts'
+import { roleRefused, scorecardChanged } from '#/lib/jobs.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -29,6 +35,7 @@ import {
   reviewSkip,
   user,
 } from '#/server/db/schema.ts'
+import * as scorecards from '#/server/db/scorecards.ts'
 
 // Ada owns the company and Bea is an admin. Cem and Dan can review on the job.
 let orgId: string
@@ -564,6 +571,123 @@ it('a download has stars and notes, and nothing of a draft', async () => {
       { author: 'Cem', ratings: [stars, remark] },
     ])
     expect(text).not.toContain('Unfinished')
+  }
+})
+
+/** A scorecard from the settings. */
+const cardOf = async (name: string, org = orgId) =>
+  (await scorecards.listScorecards(org)).find((row) => row.name === name)!
+
+it('hides the chosen scorecard until someone submits or skips', async () => {
+  const { id } = await cardOf('Skills interview')
+  const at = stages.Interview!
+  await saveReview(cem, applicationId, at, yes, id)
+  for (const viewer of [dan, bea, ada]) {
+    const before = JSON.stringify([
+      await listReviews(viewer, applicationId),
+      await draft(viewer, 'Interview', 'Hm'),
+    ])
+    for (const secret of ['Skills interview', 'Job knowledge', id]) {
+      expect(before).not.toContain(secret)
+    }
+    await submit(viewer, 'Interview', no)
+    expect((await see(viewer, 'Interview'))!.others).toContainEqual(
+      expect.objectContaining({
+        author: 'Cem',
+        scorecard: expect.objectContaining({ name: 'Skills interview' }),
+      }),
+    )
+  }
+})
+
+it('a review keeps the scorecard as it was when it was chosen', async () => {
+  const { id, name, traits } = await cardOf('Skills interview')
+  const copy = { id, name, traits }
+  const at = stages.Interview!
+  await saveDraft(cem, applicationId, at, { ...no, verdict: null }, id)
+  // Without anything else there is nothing to keep.
+  expect(await getDb().select().from(review)).toEqual([])
+  const rated = { ...yes, ratings: [stars] }
+  await saveDraft(cem, applicationId, at, { ...rated, verdict: null }, id)
+  await saveReview(dan, applicationId, at, rated, id)
+
+  const kept = async () => {
+    expect(await see(cem, 'Interview')).toMatchObject({
+      own: { status: 'draft', scorecard: copy },
+    })
+    expect(await see(dan, 'Interview')).toMatchObject({
+      own: { status: 'submitted', scorecard: copy },
+    })
+  }
+  await scorecards.renameScorecard(orgId, id, 'Trial day')
+  await scorecards.saveTraits(orgId, id, ['Speed'], traits)
+  await saveDraft(cem, applicationId, at, rated, id)
+  await kept()
+  await scorecards.setScorecardArchived(orgId, id, true)
+  await saveDraft(cem, applicationId, at, rated, id)
+  await kept()
+  await scorecards.deleteScorecard(orgId, id)
+  await saveDraft(cem, applicationId, at, rated, id)
+  // Nobody changes that of a submitted review.
+  const { id: other } = await cardOf('Values interview')
+  await saveReview(dan, applicationId, at, { ...rated, takeaways: 'x' }, other)
+  await kept()
+  await saveReview(cem, applicationId, at, rated, id)
+  expect(await see(cem, 'Interview')).toMatchObject({
+    own: { status: 'submitted', scorecard: copy },
+  })
+})
+
+it('refuses a scorecard that is not in the list', async () => {
+  const at = stages.Interview!
+  const archived = await cardOf('Skills interview')
+  const deleted = await cardOf('Values interview')
+  await scorecards.setScorecardArchived(orgId, archived.id, true)
+  await scorecards.deleteScorecard(orgId, deleted.id)
+  const empty = await scorecards.addScorecard(orgId, { name: 'No traits yet' })
+  const elsewhere = await cardOf('Skills interview', await createOrg('other'))
+  for (const id of [archived.id, deleted.id, empty, elsewhere.id]) {
+    for (const save of [saveDraft, saveReview]) {
+      await expect(save(cem, applicationId, at, yes, id)).rejects.toThrow(
+        scorecardGone,
+      )
+    }
+  }
+  expect(await getDb().select().from(review)).toEqual([])
+  // Nor does it take one from the browser itself.
+  const own = { ...yes, scorecard: { id: at, name: 'Mine', traits: ['Mine'] } }
+  for (const schema of [reviewSchema, reviewDraftSchema]) {
+    expect(schema.parse(own)).toEqual(yes)
+  }
+})
+
+it('only who manages the job makes a scorecard its default', async () => {
+  const at = stages.Interview!
+  const { traits } = await cardOf('Skills interview')
+  const eve = await joinCompany('Eve', 'member')
+  const fay = await joinCompany('Fay', 'member')
+  const gus = await joinCompany('Gus', 'member')
+  const spy = await joinCompany('Spy', 'owner', await createOrg('other'))
+  await putOn(eve, 'can_hire')
+  await putOn(fay, 'can_create')
+  for (const [viewer, message] of [
+    [cem, roleRefused],
+    [eve, roleRefused],
+    [fay, roleRefused],
+    [gus, 'This stage does not exist.'],
+    [spy, 'This stage does not exist.'],
+  ] as const) {
+    await expect(
+      jobs.saveStageScorecard(viewer, at, traits, []),
+    ).rejects.toThrow(message)
+  }
+  await jobs.saveStageScorecard(ada, at, ['Speed'], [])
+  await expect(jobs.saveStageScorecard(ada, at, traits, [])).rejects.toThrow(
+    scorecardChanged,
+  )
+  for (const viewer of [ada, bea, cem, eve]) {
+    const found = await applications.findApplication(viewer, applicationId)
+    expect(found!.canManageJob).toBe(viewer === ada || viewer === bea)
   }
 })
 

@@ -83,7 +83,7 @@ test('a member sees only the jobs they are on', async ({ page, browser }) => {
 
   // On the job, they work as before.
   await member.goto(application)
-  await member.getByLabel('Stage').click()
+  await member.getByLabel('Stage', { exact: true }).click()
   await member.getByRole('option', { name: 'Screening' }).click()
   await expect(member.getByText('Moved to Screening')).toBeVisible()
   await openTab(member, 'Notes')

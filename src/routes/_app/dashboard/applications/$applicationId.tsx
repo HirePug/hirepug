@@ -66,6 +66,7 @@ import { RejectDialog } from '#/components/reject-dialog.tsx'
 import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
 import { PersonHeader, backLinkClass } from '#/components/person-header.tsx'
 import { Reviews } from '#/components/reviews.tsx'
+import type { OpenedStage } from '#/components/reviews.tsx'
 import {
   EditEmailDialog,
   ScheduledButtons,
@@ -73,6 +74,7 @@ import {
 import { PersonTags } from '#/components/tags.tsx'
 import { PoolButton } from '#/components/talent-pool.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
+import { StageDrawer, StageRow } from '#/components/stage-drawer.tsx'
 import {
   LocalTime,
   RoomForAnyDay,
@@ -176,6 +178,7 @@ function ApplicationParts({
 }) {
   const search = Route.useSearch()
   const [tab, setTab] = useState<string>(search.tab ?? 'activity')
+  const [drawer, setDrawer] = useState<OpenedStage>()
   const composer = useRef<HTMLFormElement>(null)
   // A link to a tab loses its #timeline when someone has to sign in first. They
   // would be at the top of the page, with the tab out of sight.
@@ -229,6 +232,8 @@ function ApplicationParts({
     <div className="flex flex-col gap-6">
       <Header
         application={application}
+        drawer={drawer}
+        onDrawer={setDrawer}
         onWriteEmail={() => {
           // Now, because nothing in a hidden tab can get the focus.
           flushSync(() => setTab('emails'))
@@ -257,7 +262,7 @@ function ApplicationParts({
           <Resume application={application} />
         </div>
         <div className="min-w-0 border-t-[1.5px] border-foreground xl:border-t-0">
-          <Reviews application={application} />
+          <Reviews application={application} onOpen={setDrawer} />
           <Interviews application={application} />
           <Timeline
             {...{ application, loadOlder, tab, setTab, composer }}
@@ -271,15 +276,24 @@ function ApplicationParts({
 
 function Header({
   application,
+  drawer,
+  onDrawer,
   onWriteEmail,
 }: {
   application: ApplicationDetails
+  drawer?: OpenedStage
+  onDrawer: (opened?: OpenedStage) => void
   onWriteEmail: () => void
 }) {
   const { id, candidate, job, stages, status, stageId, canWork } = application
   const run = useAction(jobsKey)
   const timeZone = useTimeZone()
-  const [rejecting, setRejecting] = useState(false)
+  /** The button that asked to reject, here or in the drawer. */
+  const [rejecting, setRejecting] = useState<RefObject<HTMLElement | null>>()
+  const isRejecting = useRef(false)
+  useEffect(() => {
+    isRejecting.current = rejecting !== undefined
+  }, [rejecting])
   const [choosing, setChoosing] = useState(false)
   const rejectButton = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
@@ -320,6 +334,8 @@ function Header({
   const title = useRef<HTMLHeadingElement>(null)
   const bringingBack = useRef<FocusOptions>(undefined)
   const ending = useRef(false)
+  /** What gets the focus after the drawer, if not what opened it. */
+  const focusNext = useRef<HTMLElement>(null)
   useEffect(() => {
     // Someone can be somewhere else by now.
     if (document.activeElement === document.body) {
@@ -463,7 +479,7 @@ function Header({
                     ref={rejectButton}
                     variant="destructive-outline"
                     disabled={busy}
-                    onClick={() => setRejecting(true)}
+                    onClick={() => setRejecting(rejectButton)}
                   >
                     Reject…
                   </Button>
@@ -501,11 +517,23 @@ function Header({
           onRequalify={() => bringBack({})}
         />
       )}
+      <StageRow application={application} onOpen={onDrawer} />
+      {drawer && (
+        <StageDrawer
+          application={application}
+          opened={drawer}
+          busy={busy}
+          focusNext={focusNext}
+          onMove={moveTo}
+          onReject={setRejecting}
+          onClose={() => onDrawer(undefined)}
+        />
+      )}
       {canWork && rejecting && (
         <RejectDialog
           who={candidate.fullName}
           canEmail={!job.isSample}
-          returnFocus={rejectButton}
+          returnFocus={rejecting}
           otherwiseFocus={title}
           onReject={async (what) => {
             setBusy(true)
@@ -516,11 +544,17 @@ function Header({
               setBusy(false)
               throw error
             }
+            // The drawer goes with the dialog. Not when someone closed that one
+            // meanwhile, and can be writing in the drawer again.
+            if (drawer && isRejecting.current) {
+              focusNext.current = title.current
+              onDrawer(undefined)
+            }
             void report(saved, 'Rejected')
           }}
           onClose={() => {
             ending.current = true
-            setRejecting(false)
+            setRejecting(undefined)
           }}
         />
       )}

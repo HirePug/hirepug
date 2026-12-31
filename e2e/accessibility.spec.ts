@@ -8,6 +8,7 @@ import {
   invite,
   locationField,
   newVisitor,
+  openStage,
   openTab,
   queryDatabase,
   shareDialog,
@@ -312,16 +313,27 @@ test('the main pages have no accessibility problems axe can find', async ({
 
   // Late: it reads the notification that the page above is about.
   await page.goto(`/dashboard/applications/${applicationId}`)
+  await expect(page.getByRole('group', { name: 'Stages' })).toBeVisible()
+  found.push(...(await problems(page, 'the stages of an application')))
+  await openStage(page, 'Applied')
   await page.getByRole('radio', { name: '4 stars' }).first().check()
   await page
     .getByRole('button', { name: /^Add note about/ })
     .first()
     .click()
+  await page
+    .getByLabel('Scorecard', { exact: true })
+    .selectOption('Values interview')
+  await expect(page.getByText('Not on this scorecard')).toBeVisible()
   found.push(...(await problems(page, 'a review with stars')))
   await page.getByRole('radio', { name: 'Yes', exact: true }).check()
   await page.getByRole('button', { name: 'Submit review' }).click()
-  await expect(page.getByText('4 of 5')).toBeVisible()
-  found.push(...(await problems(page, 'stars in a review')))
+  await expect(
+    page.getByText('Set this scorecard as the default for this stage?'),
+  ).toBeVisible()
+  // In the summary and in the review.
+  await expect(page.getByText('4 of 5')).toHaveCount(2)
+  found.push(...(await problems(page, 'the summary of a stage')))
 
   await visitor.goto(jobUrl)
   await expect(visitor.getByRole('heading', { name: 'Gardener' })).toBeVisible()

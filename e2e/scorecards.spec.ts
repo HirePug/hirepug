@@ -4,7 +4,7 @@ import {
   createBoard,
   createDraft,
   expect,
-  holdScripts,
+  openStage,
   queryDatabase,
   shareJobs,
   signUpWithCompany,
@@ -41,6 +41,12 @@ const heading = (page: Page, name: string) =>
 const open = (page: Page, path: string) =>
   page.goto(path, { waitUntil: 'networkidle' })
 
+/** The same, with the drawer of the stage where the candidate is. */
+async function openAt(page: Page, path: string) {
+  await open(page, path)
+  return openStage(page, 'Screening')
+}
+
 /** Gives a stage traits, as a teammate does meanwhile. */
 const setTraits = (company: string, traits: string[], stage = 'Screening') =>
   queryDatabase(
@@ -58,7 +64,7 @@ async function openCandidate(page: Page, company: string, traits: string[]) {
   await setTraits(company, traits)
   await page.getByRole('link', { name: 'Ann One' }).click()
   await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
-  await open(page, page.url())
+  await openAt(page, page.url())
   return page.url()
 }
 
@@ -749,14 +755,15 @@ test('stars and a note are part of the draft and of the review', async ({
   await expect(note).toBeFocused()
   await note.fill('Very tidy')
   await expect(draftSaved(page)).toBeVisible()
-  await page.reload({ waitUntil: 'networkidle' })
+  await openAt(page, page.url())
   await expect(star(care, '4 stars')).toBeChecked()
   await expect(note).toHaveValue('Very tidy')
 
   await verdict(page, 'Yes').check()
   await button(page, 'Submit review').click()
   await expect(page.getByText('Olga Owner: Yes')).toBeVisible()
-  await expect(page.getByText('4 of 5')).toBeVisible()
+  // Of the review, and on average.
+  await expect(page.getByText('4 of 5')).toHaveText(['4 of 5', '4 of 5'])
   await expect(page.getByText('Very tidy')).toBeVisible()
   await expect(page.getByText('Takeaways', { exact: true })).toHaveCount(0)
   // One without stars and a note is left out.
@@ -771,24 +778,10 @@ test('stars and a note are part of the draft and of the review', async ({
   await star(care, '2 stars').check()
   await page.getByLabel('Takeaways (optional)').fill('Would hire')
   await button(page, 'Save changes').click()
-  await expect(page.getByText('2 of 5')).toBeVisible()
+  await expect(page.getByText('2 of 5')).toHaveCount(2)
   await expect(page.getByText('Edited', { exact: true })).toBeVisible()
   await expect(page.getByText('Would hire')).toBeVisible()
   await expect(page.getByText('Takeaways', { exact: true })).toBeVisible()
-})
-
-test('stars that are chosen before the scripts have run stay', async ({
-  page,
-}) => {
-  const address = await openCandidate(page, 'Early Stars', ['Speed'])
-  const release = await holdScripts(page)
-  await page.goto(address, { waitUntil: 'commit' })
-  await star(rating(page, 'Speed'), '3 stars').check()
-  await release()
-  await expect(draftSaved(page)).toBeVisible()
-  await expect(page.getByText('3 of 5')).toBeVisible()
-  await page.reload()
-  await expect(star(rating(page, 'Speed'), '3 stars')).toBeChecked()
 })
 
 test('a review works with only the keyboard', async ({ page }) => {
@@ -838,7 +831,7 @@ test('a review works with only the keyboard', async ({ page }) => {
   await expect(button(page, 'Submit review')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByText('Olga Owner: Strong no')).toBeVisible()
-  await expect(page.getByText('1 of 5')).toBeVisible()
+  await expect(page.getByText('1 of 5')).toHaveCount(2)
   await expect(button(page, 'Edit')).toBeFocused()
 })
 
@@ -846,7 +839,7 @@ test('a stage without a scorecard only asks for a verdict and takeaways', async 
   page,
 }) => {
   await openCandidate(page, 'Plain Reviews', [])
-  const section = page.getByRole('group', { name: 'Screening', exact: true })
+  const section = page.locator('[data-stage-drawer] form')
   await expect(section.getByRole('radio')).toHaveCount(4)
   await expect(section.getByRole('textbox')).toHaveCount(1)
   await expect(section.getByRole('button')).toHaveText(['Submit review'])
@@ -865,7 +858,7 @@ test('a trait that leaves the scorecard stays with its stars', async ({
   await comeBack(page)
   const speed = rating(page, 'Speed')
   await expect(rating(page, 'Style')).toBeVisible()
-  await expect(speed.getByText('No longer on the scorecard')).toBeVisible()
+  await expect(speed.getByText('Not on this scorecard')).toBeVisible()
   await expect(speed.getByLabel('Note about Speed')).toBeFocused()
   await page.keyboard.type('!')
   await expect(speed.getByLabel('Note about Speed')).toHaveValue('Not save!d')
@@ -873,15 +866,15 @@ test('a trait that leaves the scorecard stays with its stars', async ({
   await verdict(page, 'Yes').check()
   await button(page, 'Submit review').click()
   await expect(page.getByText('Olga Owner: Yes')).toBeVisible()
-  await expect(page.getByText('5 of 5')).toBeVisible()
+  await expect(page.getByText('5 of 5')).toHaveCount(2)
   await expect(page.getByText('Not save!d')).toBeVisible()
-  await expect(page.getByText('2 of 5')).toBeVisible()
+  await expect(page.getByText('2 of 5')).toHaveCount(2)
   // Saving it again keeps it.
   await button(page, 'Edit').click()
   await star(rating(page, 'Taste'), '1 star').check()
   await button(page, 'Save changes').click()
-  await expect(page.getByText('1 of 5')).toBeVisible()
-  await expect(page.getByText('5 of 5')).toBeVisible()
+  await expect(page.getByText('1 of 5')).toHaveCount(2)
+  await expect(page.getByText('5 of 5')).toHaveCount(2)
 })
 
 test('the focus stays on a trait that leaves without any stars', async ({
@@ -891,7 +884,7 @@ test('the focus stays on a trait that leaves without any stars', async ({
   await star(rating(page, 'Speed'), '1 star').focus()
   await setTraits('Empty Traits', ['Care'])
   await comeBack(page)
-  await expect(page.getByText('No longer on the scorecard')).toBeVisible()
+  await expect(page.getByText('Not on this scorecard')).toBeVisible()
   await expect(star(rating(page, 'Speed'), '1 star')).toBeFocused()
 })
 
@@ -904,7 +897,7 @@ test('stars stay when the review is submitted in another tab', async ({
   await star(rating(page, 'Speed'), '5 stars').check()
   await expect(page.getByText(/^Draft not saved\./)).toBeVisible()
   const other = await page.context().newPage()
-  await open(other, address)
+  await openAt(other, address)
   await star(rating(other, 'Speed'), '1 star').check()
   await button(other, 'Add note about Care').click()
   await other.keyboard.type('From the other tab')
@@ -926,7 +919,7 @@ test('stars stay when the review is submitted in another tab', async ({
   )
   await expect(verdict(page, 'No')).toBeChecked()
   await button(page, 'Save changes').click()
-  await expect(page.getByText('5 of 5')).toBeVisible()
+  await expect(page.getByText('5 of 5')).toHaveCount(2)
   await expect(page.getByText('From the other tab')).toBeVisible()
 })
 
@@ -942,7 +935,7 @@ test('stars on their own ask before leaving, and survive a deleted stage', async
   await page.route('**/_serverFn/**', (route) => route.abort())
   await star(rating(page, 'Speed'), '4 stars').check()
   await expect(page.getByText(/^Draft not saved\./)).toBeVisible()
-  await page.getByRole('link', { name: 'Home' }).click()
+  await button(page, 'Close').click()
   await expect
     .poll(() => asked)
     .toEqual(['You have unsaved changes. Leave without saving?'])
@@ -961,7 +954,7 @@ test('stars on their own ask before leaving, and survive a deleted stage', async
   await button(page, 'Submit review').click()
   await verdict(page, 'Yes').check()
   await button(page, 'Submit review').click()
-  const lost = page.getByRole('group', { name: 'Screening (deleted stage)' })
+  const lost = page.getByRole('dialog', { name: 'Screening (deleted stage)' })
   await expect(lost).toBeVisible()
   await expect(star(rating(lost, 'Speed'), '4 stars')).toBeChecked()
   await expect(lost.getByText('4 of 5')).toBeVisible()
@@ -974,23 +967,24 @@ test('nobody sees the stars of others before they submit', async ({
   const address = await openCandidate(page, 'Hidden Stars', ['Speed', 'Care'])
   const mate = await addTeammate(page, browser, 'Mia Mate')
   await shareJobs('Hidden Stars')
-  await open(page, address)
+  await openAt(page, address)
   await star(rating(page, 'Speed'), '5 stars').check()
   await button(page, 'Add note about Care').click()
   await page.keyboard.type('Secret remark')
   await verdict(page, 'Yes').check()
   await button(page, 'Submit review').click()
-  await expect(page.getByText('5 of 5')).toBeVisible()
+  await expect(page.getByText('5 of 5')).toHaveCount(2)
 
-  await open(mate, address)
-  await expect(mate.getByText(/1 review is hidden/)).toBeVisible()
+  await openAt(mate, address)
+  // In the drawer and on the page.
+  await expect(mate.getByText(/1 review is hidden/)).toHaveCount(2)
   expect(await (await mate.request.get(address)).text()).not.toContain(
     'Secret remark',
   )
   await expect(mate.getByText(/5 of 5|Secret remark/)).toHaveCount(0)
   await verdict(mate, 'No').check()
   await button(mate, 'Submit review').click()
-  await expect(mate.getByText('5 of 5')).toBeVisible()
+  await expect(mate.getByText('5 of 5')).toHaveCount(2)
   await expect(mate.getByText('Secret remark')).toBeVisible()
 })
 
@@ -1024,7 +1018,7 @@ test('long traits and notes fit a phone', async ({ page }) => {
   }
   await verdict(page, 'Yes').check()
   await button(page, 'Submit review').click()
-  await expect(page.getByText('5 of 5')).toBeVisible()
+  await expect(page.getByText('5 of 5')).toHaveCount(2)
   await fits()
 
   await page.goto(address)

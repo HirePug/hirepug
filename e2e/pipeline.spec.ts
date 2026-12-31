@@ -4,9 +4,11 @@ import {
   addTeammate,
   createBoard,
   chooseReason,
+  closeStage,
   createDraft,
   drag,
   expect,
+  openStage,
   openTab,
   queryDatabase,
   setStatus,
@@ -73,7 +75,7 @@ test('the team moves candidates on the board and in the table', async ({
   await page.getByRole('button', { name: 'Mark hired' }).click()
   await expect(page.getByText('Moved to Hired')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Mark hired' })).toHaveCount(0)
-  await page.getByLabel('Stage').click()
+  await page.getByLabel('Stage', { exact: true }).click()
   await page.getByRole('option', { name: 'Offer' }).click()
   await expect(page.getByText('Moved to Offer')).toBeVisible()
 
@@ -1166,11 +1168,15 @@ test("a stage's dot has the same colour on every screen", async ({
       await expect(viewer.getByRole('heading', { name })).toBeVisible()
       await check(main, [stage])
       await main.getByRole('link', { name: 'Baker', exact: true }).click()
-      await expect(viewer).toHaveURL(/\/applications\//)
-      await check(main, [stage])
+      // The address is there first, while the candidate's page is still shown.
+      await expect(
+        main.getByRole('group', { name: 'Stages', exact: true }),
+      ).toBeVisible()
+      // Each in the row, and where they are once more in the header.
+      await check(main, [...Object.keys(colors), stage])
       if (viewer === page && name === 'Ann One') {
         await viewer.waitForLoadState('networkidle')
-        await viewer.getByLabel('Stage').click()
+        await viewer.getByLabel('Stage', { exact: true }).click()
         await check(viewer.getByRole('listbox'))
       }
     }
@@ -1410,9 +1416,11 @@ test.describe('two teammates', () => {
     await addCandidate(page, 'Carla Case')
     await mate.goto(page.url())
 
+    await openStage(page, 'Applied')
     await page.getByLabel('Strong yes').check()
     await page.getByLabel('Takeaways').fill('Fair')
     await page.getByRole('button', { name: 'Submit review' }).click()
+    await closeStage(page)
     await expect(page.getByText('1 × Strong yes')).toBeVisible()
     await openTab(page, 'Notes')
     await page.getByLabel('Add a note').fill('First line\nSecond line')
@@ -1422,17 +1430,23 @@ test.describe('two teammates', () => {
 
     // The other person starts with an empty form, not with Olga's.
     await mate.reload()
+    await openStage(mate, 'Applied')
     await expect(mate.getByRole('radio', { checked: true })).toHaveCount(0)
     await expect(mate.getByLabel('Takeaways')).toHaveValue('')
+    await closeStage(mate)
     await openTab(mate, 'Notes')
     await expect(mate.getByText('First line')).toBeVisible()
     await expect(mate.getByRole('button', { name: 'Edit note' })).toHaveCount(0)
     await expect(mate.getByRole('button', { name: 'Delete note' })).toHaveCount(
       0,
     )
+    const theirs = await openStage(mate, 'Applied')
     await mate.getByLabel('No', { exact: true }).check()
     await mate.getByRole('button', { name: 'Submit review' }).click()
-    await expect(mate.getByText('1 × No, 1 × Strong yes')).toBeVisible()
+    await expect(theirs.getByText(/^1 × /)).toHaveText([
+      '1 × No',
+      '1 × Strong yes',
+    ])
     await expect(mate.getByText('Olga Owner: Strong yes')).toBeVisible()
 
     await page.getByRole('button', { name: 'Edit note' }).click()

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
-import { and, asc, eq, or } from 'drizzle-orm'
+import { and, asc, eq, or, sql } from 'drizzle-orm'
 import type { z } from 'zod'
-import { stageGone } from '#/lib/application.ts'
+import { scorecardGone, stageGone } from '#/lib/application.ts'
 import type {
   Rating,
   reviewDraftSchema,
@@ -17,6 +17,7 @@ import {
   application,
   review,
   reviewSkip,
+  scorecard,
   stage,
   user,
 } from '#/server/db/schema.ts'
@@ -45,6 +46,7 @@ export async function findReviews(
       verdict: review.verdict,
       takeaways: review.takeaways,
       ratings: review.ratings,
+      scorecard: review.scorecard,
       status: review.status,
       submittedAt: review.submittedAt,
       isEdited: review.isEdited,
@@ -116,6 +118,7 @@ export async function listReviews(
         verdict: own.verdict,
         takeaways: own.takeaways,
         ratings: own.ratings,
+        scorecard: own.scorecard,
         status: own.status,
         isEdited: own.isEdited,
         updatedAt: own.updatedAt,
@@ -123,14 +126,25 @@ export async function listReviews(
       hidden: rows.filter((row) => row.isHidden).length,
       others: rows
         .filter((row) => row !== own && !row.isHidden)
-        .map(({ id, author, verdict, takeaways, ratings, isEdited }) => ({
-          id,
-          author,
-          verdict,
-          takeaways,
-          ratings,
-          isEdited,
-        })),
+        .map(
+          ({
+            id,
+            author,
+            verdict,
+            takeaways,
+            ratings,
+            scorecard: chosen,
+            isEdited,
+          }) => ({
+            id,
+            author,
+            verdict,
+            takeaways,
+            ratings,
+            scorecard: chosen,
+            isEdited,
+          }),
+        ),
     }
   })
 }
@@ -199,7 +213,37 @@ async function lockOwn(
   return { own, stageName }
 }
 
-/** Saves a draft, or deletes it when it is empty. Changes nothing once the review
+/** The scorecard for a review: that of its stage without an id. One that it has
+ * already stays as it was when it was chosen. */
+async function copyScorecard(
+  tx: Tx,
+  { orgId }: Viewer,
+  { scorecard: current }: Locked['own'],
+  id: string | null,
+) {
+  if (id === null) return null
+  if (current?.id === id) return current
+  const [found] = await tx
+    .select({
+      id: scorecard.id,
+      name: scorecard.name,
+      traits: scorecard.traits,
+    })
+    .from(scorecard)
+    .where(
+      and(
+        eq(scorecard.id, id),
+        eq(scorecard.organizationId, orgId),
+        eq(scorecard.archived, false),
+        sql`cardinality(${scorecard.traits}) > 0`,
+      ),
+    )
+  if (!found) throw new Error(scorecardGone)
+  return found
+}
+
+/** Saves a draft, or deletes it when it is empty: a scorecard alone does not
+ * make one. `scorecardId` is for one that the viewer chose themselves. Changes nothing once the review
  * is submitted. Like the other changes, returns what the viewer can read after
  * it. */
 export function saveDraft(
@@ -207,6 +251,7 @@ export function saveDraft(
   applicationId: string,
   stageId: string,
   input: z.output<typeof reviewDraftSchema>,
+  scorecardId: string | null = null,
 ) {
   return getDb().transaction(async (tx) => {
     const { own } = await lockOwn(tx, viewer, applicationId, stageId)
@@ -219,7 +264,11 @@ export function saveDraft(
       ) {
         await tx.delete(review).where(isTheirs)
       } else {
-        await tx.update(review).set(input).where(isTheirs)
+        const chosen = await copyScorecard(tx, viewer, own, scorecardId)
+        await tx
+          .update(review)
+          .set({ ...input, scorecard: chosen })
+          .where(isTheirs)
       }
     }
     return listReviews(viewer, applicationId, tx)
@@ -230,20 +279,28 @@ export function saveDraft(
 const inOrder = (ratings: Rating[]) =>
   [...ratings].sort((a, b) => (a.trait < b.trait ? -1 : 1))
 
-/** Submits a review, or changes the one that is submitted. */
+/** Submits a review, or changes the one that is submitted, which keeps its
+ * scorecard. */
 export function saveReview(
   viewer: Viewer,
   applicationId: string,
   stageId: string,
   input: z.output<typeof reviewSchema>,
+  scorecardId: string | null = null,
 ) {
   return getDb().transaction(async (tx) => {
     const { own, stageName } = await lockOwn(tx, viewer, applicationId, stageId)
     const isTheirs = eq(review.id, own.id)
     if (own.status === 'draft') {
+      const chosen = await copyScorecard(tx, viewer, own, scorecardId)
       await tx
         .update(review)
-        .set({ ...input, status: 'submitted', submittedAt: new Date() })
+        .set({
+          ...input,
+          scorecard: chosen,
+          status: 'submitted',
+          submittedAt: new Date(),
+        })
         .where(isTheirs)
       await record(tx, viewer, applicationId, 'review_submitted', {
         stage: stageName,

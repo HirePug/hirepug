@@ -4,18 +4,22 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react'
-import type { ReactNode, Ref } from 'react'
+import type { ReactNode, Ref, RefObject } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import {
   sayNotSaved,
   useAction,
   useRefusalToast,
+  useReport,
+  whileBusy,
 } from '#/components/actions.tsx'
+import { BarList } from '#/components/bar-list.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import { personName } from '#/components/feedback.tsx'
 import {
@@ -31,6 +35,7 @@ import {
 import { Initials } from '#/components/initials.tsx'
 import { Section } from '#/components/page.tsx'
 import { isUnreachable } from '#/components/problem-page.tsx'
+import { useListFocus } from '#/components/sortable-row.tsx'
 import {
   StarRating,
   Stars,
@@ -38,6 +43,7 @@ import {
   readRatings,
   traitsIn,
 } from '#/components/star-rating.tsx'
+import { ScorecardMenu, traitsLine } from '#/components/traits-editor.tsx'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,15 +54,18 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '#/components/ui/alert-dialog.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   ratingNoteSchema,
   reviewDraftSchema,
   reviewSchema,
+  scorecardGone,
   stageGone,
+  traitAverages,
   verdicts,
 } from '#/lib/application.ts'
-import type { Rating } from '#/lib/application.ts'
+import type { ChosenScorecard, Rating } from '#/lib/application.ts'
 import {
   applicationQuery,
   saveReview,
@@ -65,19 +74,28 @@ import {
   skipReview,
 } from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
-import { jobsKey } from '#/lib/functions/jobs.ts'
+import { jobsKey, saveStageScorecard } from '#/lib/functions/jobs.ts'
+import { scorecardsQuery } from '#/lib/functions/scorecards.ts'
+import { scorecardChanged } from '#/lib/jobs.ts'
 
 // What each person thinks of a candidate, stage by stage. The server sends
 // nothing of other people's reviews until the viewer has submitted their own or
-// skipped it.
+// skipped it. The page has a short summary of each stage, and the drawer of a stage
+// has the reviews themselves, with the viewer's form.
 
 type OfStage = ApplicationDetails['reviews'][number]
 type Own = NonNullable<OfStage['own']>
 type Review = Pick<
   Own,
-  'id' | 'author' | 'verdict' | 'ratings' | 'takeaways' | 'isEdited'
+  | 'id'
+  | 'author'
+  | 'verdict'
+  | 'ratings'
+  | 'takeaways'
+  | 'scorecard'
+  | 'isEdited'
 >
-type Stage = Pick<
+export type Stage = Pick<
   ApplicationDetails['stages'][number],
   'id' | 'name' | 'scorecard'
 >
@@ -87,132 +105,176 @@ const choices = ([1, 2, 3, 4] as const).map((value) => ({
   label: verdicts[value],
 }))
 
-export function Reviews({ application }: { application: ApplicationDetails }) {
-  const { stages, stageId, reviews } = application
-  // Where someone opened or changed a form. It stays, with its text, also when
-  // the candidate moves on or the stage is deleted.
-  const [open, setOpen] = useState<Stage[]>([])
-  const has = (list: Stage[], id: string) => list.some((row) => row.id === id)
+/** The stage whose drawer is open. */
+export type OpenedStage = {
+  /** Null for a stage that was deleted before. */
+  stageId: string | null
+  name: string
+  /** What opened it, and gets the focus back. */
+  opener: HTMLElement
+  /** Whether it was opened to write a review. */
+  isWriting: boolean
+}
+
+export const deletedStage = (name: string) => `${name} (deleted stage)`
+
+/** Where the focus goes when what opened a drawer is gone. */
+export const reviewsHeading = () =>
+  document.querySelector<HTMLElement>('#reviews h2')
+
+/** What there is for each stage, with a button that opens its drawer. */
+export function Reviews({
+  application: { stages, stageId, reviews },
+  onOpen,
+}: {
+  application: ApplicationDetails
+  onOpen: (opened: OpenedStage) => void
+}) {
   const of = (id: string) => reviews.find((row) => row.stageId === id)
-  const shown = [
-    ...stages.filter(({ id }) => id === stageId),
-    ...stages
-      .filter(({ id }) => id !== stageId && (of(id) || has(open, id)))
-      .reverse(),
-  ].map(({ id, name, scorecard }) => {
-    const own = of(id)?.own
-    const isWriting =
-      own?.status !== 'submitted' && (id === stageId || own !== undefined)
-    return { id, name, scorecard, hasForm: isWriting || has(open, id) }
-  })
-  // A form keeps its place when its stage is deleted, until it says that it can
-  // go.
-  const [last, setLast] = useState<typeof shown>([])
-  const gone = last.filter(({ id, hasForm }) => hasForm && !has(stages, id))
-  for (const stage of gone) shown.splice(last.indexOf(stage), 0, stage)
-  if (JSON.stringify(shown) !== JSON.stringify(last)) setLast(shown)
-  const ofDeleted = (name: string) =>
-    reviews.find((row) => row.stageId === null && row.stageName === name)
   return (
-    <Section title="Reviews">
-      {shown.map((stage) => (
-        <StageReviews
-          key={stage.id}
-          applicationId={application.id}
-          stage={stage}
-          reviews={has(gone, stage.id) ? ofDeleted(stage.name) : of(stage.id)}
-          isCurrent={stage.id === stageId}
-          isGone={has(gone, stage.id)}
-          isOpen={has(open, stage.id) || has(gone, stage.id)}
-          onOpen={() =>
-            setOpen((all) => (has(all, stage.id) ? all : [...all, stage]))
-          }
-          onClose={() => {
-            setOpen((all) => all.filter(({ id }) => id !== stage.id))
-            setLast((all) => all.filter(({ id }) => id !== stage.id))
-          }}
+    <Section id="reviews" title="Reviews">
+      {[
+        ...stages.filter(({ id }) => id === stageId),
+        ...stages.filter(({ id }) => id !== stageId && of(id)).reverse(),
+      ].map(({ id, name }) => (
+        <StagePart
+          key={id}
+          stageId={id}
+          name={name}
+          reviews={of(id)}
+          onOpen={onOpen}
         />
       ))}
       {reviews
-        .filter(
-          (row) =>
-            row.stageId === null &&
-            !gone.some(({ name }) => name === row.stageName),
-        )
-        .map(({ stageName, others }) => (
-          <StagePart key={stageName} title={`${stageName} (deleted stage)`}>
-            <Summary reviews={others} />
-            <ul className="grid gap-4">
-              {others.map((review) => (
-                <ReviewItem key={review.id} review={review} />
-              ))}
-            </ul>
-          </StagePart>
+        .filter((row) => row.stageId === null)
+        .map((row) => (
+          <StagePart
+            key={row.stageName}
+            stageId={null}
+            name={row.stageName}
+            reviews={row}
+            onOpen={onOpen}
+          />
         ))}
     </Section>
   )
 }
 
+type Shown = Pick<OfStage, 'own' | 'hidden' | 'others'>
+const nothing: Shown = { own: undefined, hidden: 0, others: [] }
+
+/** All that the viewer may read, their own last. */
+const submittedOf = ({ own, others }: Shown): Review[] =>
+  own?.status === 'submitted' ? [...others, own] : others
+
+const hiddenText = (count: number) =>
+  `${count === 1 ? '1 review is' : `${count} reviews are`} hidden until you submit yours.`
+
 function StagePart({
-  ref,
-  title,
-  children,
+  stageId,
+  name,
+  reviews = nothing,
+  onOpen,
 }: {
-  ref?: Ref<HTMLDivElement>
-  title: string
-  children: ReactNode
+  stageId: string | null
+  name: string
+  reviews?: Shown
+  onOpen: (opened: OpenedStage) => void
 }) {
+  const hydrated = useHydrated()
   const id = useId()
+  const title = stageId ? name : deletedStage(name)
+  const { own, hidden } = reviews
+  const submitted = submittedOf(reviews)
+  const isWriting = stageId !== null && own?.status !== 'submitted'
+  const action = !isWriting
+    ? 'Open reviews'
+    : own
+      ? 'Continue review'
+      : 'Add review'
   return (
     <div
-      ref={ref}
       role="group"
       aria-labelledby={id}
-      className="grid grid-cols-1 gap-4 border-border not-first:border-t not-first:pt-5"
+      className="grid grid-cols-1 justify-items-start gap-3 border-border not-first:border-t not-first:pt-5"
     >
       <h3 id={id} className="text-[17px] font-bold wrap-anywhere">
         {title}
       </h3>
-      {children}
+      <Verdicts reviews={submitted} />
+      {hidden > 0 && <p>{hiddenText(hidden)}</p>}
+      {own?.status === 'draft' && <p>Your draft is not submitted yet.</p>}
+      {submitted.length === 0 && hidden === 0 && !own && (
+        <p className="text-muted-foreground">No reviews yet.</p>
+      )}
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-label={`${action} for ${title}`}
+        aria-haspopup="dialog"
+        disabled={!hydrated}
+        onClick={(event) =>
+          onOpen({ stageId, name, opener: event.currentTarget, isWriting })
+        }
+      >
+        {action}
+      </Button>
     </div>
   )
 }
 
-function StageReviews({
+/** What the drawer of a stage can ask the form in it. */
+export type ReviewFormHandle = {
+  /** Until what someone submits or deletes is done. Tells whether it worked. */
+  settled: () => Promise<boolean>
+  /** Saves a draft that waits. Tells whether nothing in the form would be lost. */
+  save: () => Promise<boolean>
+}
+
+/** All reviews of one stage that the viewer may read, with their own form. */
+export function StageReviews({
   applicationId,
   stage,
-  reviews: { own, hidden, others } = {
-    own: undefined,
-    hidden: 0,
-    others: [],
-  },
+  reviews = nothing,
   isCurrent,
   isGone,
-  isOpen,
-  onOpen,
-  onClose,
+  canManageJob,
+  startsOpen,
+  title,
+  form,
 }: {
   applicationId: string
   stage: Stage
-  reviews?: Pick<OfStage, 'own' | 'hidden' | 'others'>
+  reviews?: Shown
   isCurrent: boolean
   isGone: boolean
-  isOpen: boolean
-  onOpen: () => void
-  onClose: () => void
+  canManageJob: boolean
+  /** Whether someone came to write a review. */
+  startsOpen: boolean
+  /** Of the drawer. Gets the focus when nothing nearer is left. */
+  title: RefObject<HTMLElement | null>
+  form: Ref<ReviewFormHandle>
 }) {
+  const { own, hidden } = reviews
   const run = useAction(jobsKey)
-  const hydrated = useHydrated()
   const hintId = useId()
   const isSubmitted = own?.status === 'submitted'
+  // Where someone opened or changed the form. It stays, with its text, also when
+  // the candidate moves on or the stage is deleted.
+  const [isOpen, setOpen] = useState(startsOpen)
   const [editing, setEditing] = useState(false)
   const isWriting = isCurrent || isOpen || own !== undefined
   // So that the form of a draft is still there when the draft turns out to be
-  // submitted in another tab. It then says itself whether it can go.
-  if (!isSubmitted && editing !== isWriting) setEditing(isWriting)
-  const hasForm = isSubmitted ? editing : isWriting
+  // submitted in another tab, or its stage deleted. It then says itself whether it
+  // can go.
+  const isKept = isSubmitted || isGone
+  if (!isKept && editing !== isWriting) setEditing(isWriting)
+  const hasForm = isKept ? editing : isWriting
   /** Counts how often the form was closed. The next one starts afresh. */
   const [closings, setClosings] = useState(0)
+  /** The scorecard that the stage could get, just after a review with it. */
+  const [offered, setOffered] = useState<ChosenScorecard>()
+  const question = useRef<HTMLDivElement>(null)
 
   // The form goes away, and the focus with it. Someone can be in another field
   // by now, as with a note.
@@ -222,10 +284,9 @@ function StageReviews({
   useEffect(() => {
     if (hasForm || !closed.current) return
     closed.current = false
-    if (document.activeElement?.contains(opener.current)) {
-      opener.current?.focus()
-    }
-  }, [hasForm])
+    const next = question.current ?? opener.current ?? title.current
+    if (document.activeElement?.contains(next)) next?.focus()
+  }, [hasForm, title])
 
   // The same for the button that shows the reviews.
   const [skipping, setSkipping] = useState(false)
@@ -243,64 +304,63 @@ function StageReviews({
     takeSecondClick()
     setSkipping(true)
     skipped.current = true
-    const worked = await run(
+    await run(
       () =>
         skipReview({ data: { applicationId, stageId: stage.id } }).catch(
           (error: unknown) => {
-            if (errorMessage(error) !== stageGone) throw error
-            closed.current = true
+            // Everyone reads those of a deleted stage.
+            if (errorMessage(error) !== stageGone) {
+              skipped.current = false
+              throw error
+            }
             // A form with text says by itself to copy it.
             throw new Error('This stage does not exist any more.')
           },
         ),
       'Reviews shown',
     )
-    if (!worked) skipped.current = false
     setSkipping(false)
   }
 
-  // The whole stage can leave the section, with the form or that button.
-  const part = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const section = part.current?.closest('section')
-    return () => {
-      if (!closed.current && !skipped.current) return
-      if (!section?.isConnected) return
-      if (!document.activeElement?.contains(section)) return
-      section.tabIndex = -1
-      section.role = 'group'
-      section.ariaLabel = 'Reviews'
-      section.focus({ preventScroll: true })
-    }
-  }, [])
-
-  const submitted = isSubmitted ? [...others, own] : others
+  const submitted = submittedOf(reviews)
+  const averages = traitAverages(submitted, stage.scorecard)
   const list = submitted.length > 0 && (
     <div
       ref={readable}
       tabIndex={-1}
       // A larger box would be wider than its part.
-      className="grid grid-cols-1 gap-4 rounded-lg outline-offset-8"
+      className="grid grid-cols-1 gap-5 rounded-lg outline-offset-8"
     >
-      <Summary reviews={submitted} />
-      <ul className="grid gap-4">
+      <Verdicts reviews={submitted} />
+      {averages.length > 0 && (
+        <BarList
+          max={5}
+          rows={averages.map(({ trait, average, count }) => ({
+            label: trait,
+            value: average,
+            text: `${average} of 5`,
+            note: count === 1 ? '1 review' : `${count} reviews`,
+          }))}
+        />
+      )}
+      <ul className="grid gap-4 border-t border-border pt-5 empty:hidden">
         {submitted.map(
           (review) =>
             !(review === own && hasForm) && (
               <ReviewItem
                 key={review.id}
                 review={review}
-                traits={stage.scorecard}
+                traits={review.scorecard?.traits ?? stage.scorecard}
                 action={
                   review === own && (
                     <Button
                       ref={opener}
                       variant="ghost"
                       size="sm"
-                      disabled={!hydrated}
                       className="-my-2 ml-auto"
                       onClick={() => {
-                        onOpen()
+                        setOffered(undefined)
+                        setOpen(true)
                         setEditing(true)
                       }}
                     >
@@ -315,23 +375,16 @@ function StageReviews({
     </div>
   )
   return (
-    <StagePart
-      ref={part}
-      title={isGone ? `${stage.name} (deleted stage)` : stage.name}
-    >
+    <>
       {hidden > 0 && (
         <div className="grid justify-items-start gap-2 rounded-2xl bg-tint px-4 py-3">
-          <p>
-            {hidden === 1 ? '1 review is' : `${hidden} reviews are`} hidden
-            until you submit yours.
-          </p>
+          <p>{hiddenText(hidden)}</p>
           <Button
             variant="outline"
             size="sm"
-            disabled={!hydrated}
             aria-disabled={skipping}
             aria-describedby={hintId}
-            className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
+            className={whileBusy}
             onClick={skip}
           >
             Skip and show reviews
@@ -341,10 +394,29 @@ function StageReviews({
           </p>
         </div>
       )}
+      {!list && hidden === 0 && (
+        <p className="text-muted-foreground">No reviews yet.</p>
+      )}
       {!isGone && list}
+      {offered && isSubmitted && !hasForm && (
+        <DefaultQuestion
+          ref={question}
+          applicationId={applicationId}
+          stage={stage}
+          chosen={offered}
+          onClose={() => {
+            const at = document.activeElement
+            // Someone can be somewhere else by now.
+            if (question.current?.contains(at) || at?.contains(opener.current))
+              opener.current?.focus()
+            setOffered(undefined)
+          }}
+        />
+      )}
       {hasForm ? (
         <ReviewForm
           key={closings}
+          handle={form}
           applicationId={applicationId}
           stage={stage}
           own={own}
@@ -352,23 +424,28 @@ function StageReviews({
           isCurrent={isCurrent}
           // From "Edit" or "Add review".
           autoFocus={isOpen}
-          onChange={onOpen}
+          onChange={() => setOpen(true)}
+          onSubmitted={(chosen) => {
+            const isOther =
+              JSON.stringify(chosen?.traits) !== JSON.stringify(stage.scorecard)
+            if (canManageJob && chosen && isOther) setOffered(chosen)
+          }}
           onLeave={() => (closed.current = true)}
           onClose={() => {
             setEditing(false)
             setClosings((count) => count + 1)
-            onClose()
+            setOpen(false)
           }}
         />
       ) : (
-        !isSubmitted && (
+        !isSubmitted &&
+        !isGone && (
           <Button
             ref={opener}
             variant="secondary"
             size="sm"
-            disabled={!hydrated}
             className="justify-self-start"
-            onClick={onOpen}
+            onClick={() => setOpen(true)}
           >
             Add review
           </Button>
@@ -376,34 +453,134 @@ function StageReviews({
       )}
       {/* So that they do not push the text away. */}
       {isGone && list}
-    </StagePart>
+    </>
   )
 }
 
-/** Such as "1 × No, 1 × Strong yes". */
-function Summary({ reviews }: { reviews: Review[] }) {
+/** Offers to give the stage the scorecard of the review that was just submitted. */
+function DefaultQuestion({
+  ref,
+  applicationId,
+  stage,
+  chosen,
+  onClose,
+}: {
+  ref: RefObject<HTMLDivElement | null>
+  applicationId: string
+  stage: Stage
+  chosen: ChosenScorecard
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const orRefused = useRefusalToast()
+  const report = useReport(jobsKey)
+  const isOpen = useIsOpen()
+  const titleId = useId()
+  const textId = useId()
+  /** What the stage has, as far as the viewer knows. */
+  const [original, setOriginal] = useState(stage.scorecard)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  async function save() {
+    if (saving) return
+    takeSecondClick()
+    setSaving(true)
+    setError('')
+    try {
+      await orRefused(
+        saveStageScorecard({
+          data: { stageId: stage.id, traits: chosen.traits, original },
+        }),
+      )
+    } catch (failed) {
+      let why = errorMessage(failed)
+      if (why === scorecardChanged) {
+        await queryClient.invalidateQueries({ queryKey: jobsKey })
+        const now = queryClient
+          .getQueryData(applicationQuery(applicationId).queryKey)
+          ?.stages.find(({ id }) => id === stage.id)
+        if (now) setOriginal(now.scorecard)
+        why = `${why} If you set it again, yours replaces theirs.`
+      }
+      if (isOpen(ref.current)) setError(why)
+      else sayNotSaved(`The scorecard of ${stage.name} was not saved.`, why)
+      setSaving(false)
+      return
+    }
+    await report(`Scorecard of ${stage.name} saved.`)
+    if (ref.current) onClose()
+  }
   return (
-    <p className="font-semibold">
-      {choices
-        .map(({ value, label }) => ({
-          label,
-          count: reviews.filter((row) => row.verdict === value).length,
-        }))
-        .filter(({ count }) => count > 0)
-        .map(({ label, count }) => `${count} × ${label}`)
-        .join(', ')}
-    </p>
+    <div
+      ref={ref}
+      role="group"
+      tabIndex={-1}
+      aria-labelledby={titleId}
+      aria-describedby={textId}
+      className="grid grid-cols-1 gap-3 rounded-2xl bg-tint px-4 py-4"
+    >
+      <h3 id={titleId} className="text-[17px] font-bold">
+        Set this scorecard as the default for this stage?
+      </h3>
+      <p id={textId} className="wrap-anywhere">
+        New reviews for {stage.name} will start with the traits of {chosen.name}
+        : {traitsLine(chosen.traits)}. This changes only this job.
+      </p>
+      <FormError>{error}</FormError>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          aria-disabled={saving}
+          className={whileBusy}
+          onClick={save}
+        >
+          Set as default
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-disabled={saving}
+          className={whileBusy}
+          onClick={() => {
+            if (saving) return
+            takeSecondClick()
+            onClose()
+          }}
+        >
+          Not now
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Such as "1 × No" and "2 × Strong yes". */
+function Verdicts({ reviews }: { reviews: Review[] }) {
+  if (reviews.length === 0) return null
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {choices.map(({ value, label }) => {
+        const count = reviews.filter((row) => row.verdict === value).length
+        return (
+          count > 0 && (
+            <li key={value}>
+              <Badge variant="secondary">{`${count} × ${label}`}</Badge>
+            </li>
+          )
+        )
+      })}
+    </ul>
   )
 }
 
 function ReviewItem({
-  review: { author, verdict, ratings, takeaways, isEdited },
-  traits = [],
+  review: { author, verdict, ratings, takeaways, scorecard, isEdited },
+  traits,
   action,
 }: {
   review: Review
   /** Of the scorecard, for the order. */
-  traits?: string[]
+  traits: string[]
   action?: ReactNode
 }) {
   return (
@@ -420,6 +597,12 @@ function ReviewItem({
           </p>
           {action}
         </div>
+        {scorecard && (
+          // The others are written with that of the stage.
+          <p className="text-[15px] wrap-anywhere text-muted-foreground">
+            Scorecard: {scorecard.name}
+          </p>
+        )}
         {ratings.length > 0 && (
           <ul className="grid gap-2 py-1">
             {inOrderOf(traits, ratings).map(({ trait, stars, note }) => (
@@ -451,7 +634,7 @@ function ReviewItem({
   )
 }
 
-/** Those that are no longer on the scorecard come last. */
+/** Those that are not on the scorecard come last. */
 function inOrderOf(traits: string[], ratings: Rating[]) {
   const place = ({ trait }: Rating) =>
     traits.includes(trait) ? traits.indexOf(trait) : traits.length
@@ -463,10 +646,12 @@ const parts = (form: HTMLFormElement) => ({
   textarea: form.querySelector<HTMLTextAreaElement>('[name=takeaways]')!,
 })
 
-type Filled = { verdict: number | null; takeaways: string; ratings: Rating[] }
+type Fields = { verdict: number | null; takeaways: string; ratings: Rating[] }
+/** With the scorecard that its author chose, or null for that of the stage. */
+type Filled = Fields & { scorecard: ChosenScorecard | null }
 
 /** What is in the form, also while it is disabled. */
-function read(form: HTMLFormElement): Filled {
+function read(form: HTMLFormElement): Fields {
   const { radios, textarea } = parts(form)
   const chosen = radios.find((radio) => radio.checked)
   return {
@@ -476,7 +661,8 @@ function read(form: HTMLFormElement): Filled {
   }
 }
 
-const empty = { verdict: null, takeaways: '', ratings: [] }
+const nothingFilled = { verdict: null, takeaways: '', ratings: [] }
+const empty: Filled = { ...nothingFilled, scorecard: null }
 const ratingOf = (review: Filled, trait: string): Rating =>
   review.ratings.find((rating) => rating.trait === trait) ?? {
     trait,
@@ -484,7 +670,13 @@ const ratingOf = (review: Filled, trait: string): Rating =>
     note: '',
   }
 
+/** A scorecard alone fills in nothing. */
+const isFilled = ({ verdict, takeaways, ratings }: Fields = empty) =>
+  verdict !== null || takeaways !== '' || ratings.length > 0
+
 const isSame = (now: Filled, saved: Filled = empty) =>
+  (now.scorecard?.id === saved.scorecard?.id ||
+    (!isFilled(now) && !isFilled(saved))) &&
   now.verdict === saved.verdict &&
   now.takeaways === saved.takeaways &&
   now.ratings.length === saved.ratings.length &&
@@ -492,13 +684,13 @@ const isSame = (now: Filled, saved: Filled = empty) =>
     const other = ratingOf(saved, trait)
     return stars === other.stars && note === other.note
   })
-const isFilled = (review?: Filled) => !isSame(empty, review)
 
 /** What is left in the form when the server turns out to have `theirs`: each part
  * of it, unless it was changed here since `saved`. */
 function merge(now: Filled, saved: Filled, theirs: Filled): Filled {
   const pick = <T,>(mine: T, before: T, other: T) =>
     mine === before ? other : mine
+  const isChosenHere = now.scorecard?.id !== saved.scorecard?.id
   const traits = new Set(
     [...now.ratings, ...theirs.ratings].map(({ trait }) => trait),
   )
@@ -517,18 +709,20 @@ function merge(now: Filled, saved: Filled, theirs: Filled): Filled {
         }
       })
       .filter(({ stars, note }) => stars !== null || note !== ''),
+    scorecard: isChosenHere ? now.scorecard : theirs.scorecard,
   }
 }
 
 const SAVING = 'Saving draft…'
 /** What the line under the form says about what the server has. */
-const savedLine = (draft?: Filled) => ({
+const savedLine = (draft?: Fields) => ({
   text: isFilled(draft) ? 'Draft saved' : '',
 })
 
 /** Writes a review for a stage, which saves itself as a draft. Or changes the
  * submitted one, which does not. */
 function ReviewForm({
+  handle,
   applicationId,
   stage,
   own,
@@ -536,9 +730,11 @@ function ReviewForm({
   isCurrent,
   autoFocus,
   onChange,
+  onSubmitted,
   onLeave,
   onClose,
 }: {
+  handle: Ref<ReviewFormHandle>
   applicationId: string
   stage: Stage
   own?: Own
@@ -546,6 +742,8 @@ function ReviewForm({
   isCurrent: boolean
   autoFocus: boolean
   onChange: () => void
+  /** With the scorecard, if it is not that of the stage. Not for a change. */
+  onSubmitted: (scorecard: ChosenScorecard | null) => void
   /** Before the form goes away together with the focus. */
   onLeave: () => void
   onClose: () => void
@@ -553,7 +751,6 @@ function ReviewForm({
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
   const isOpen = useIsOpen()
-  const hydrated = useHydrated()
   const box = useRef<HTMLFormElement>(null)
   const verdictErrorId = useId()
   const isSubmitted = own?.status === 'submitted'
@@ -567,14 +764,46 @@ function ReviewForm({
   const isLost = isGone || foundGone
   const to = { applicationId, stageId: stage.id }
 
+  /** The scorecard that its author chose, and the same for what goes on after
+   * the form is drawn. */
+  const [choice, setChoice] = useState(own?.scorecard ?? null)
+  const chosen = useRef(choice)
+  function chooseScorecard(next: ChosenScorecard | null) {
+    chosen.current = next
+    setChoice(next)
+  }
+  const scorecard = choice?.traits ?? stage.scorecard
+  const { root, setFocus } = useListFocus(false)
+  /** What someone can choose. What the draft was saved with stays the same, also
+   * when it was changed or archived in the settings since then. */
+  const choicesOf = (inSettings: ChosenScorecard[]) => {
+    const kept = [saved?.scorecard, choice].filter((row) => row != null)
+    const isOther = ({ traits }: ChosenScorecard) =>
+      JSON.stringify(traits) !== JSON.stringify(stage.scorecard)
+    const all = [
+      ...inSettings.map((row) => kept.find(({ id }) => id === row.id) ?? row),
+      ...kept,
+    ]
+    return all.filter(
+      (row, index) =>
+        all.findIndex(({ id }) => id === row.id) === index &&
+        (kept.includes(row) || isOther(row)),
+    )
+  }
+  /** All that is in the form. */
+  const filledIn = (form: HTMLFormElement): Filled => ({
+    ...read(form),
+    scorecard: chosen.current,
+  })
+
   /** What the form has for the traits, to show it. */
   const [ratings, setRatings] = useState(own?.ratings ?? [])
-  /** Traits that someone was at. They stay when they leave the scorecard, or the
-   * focus would be on nothing. */
+  /** Traits that someone was at. They stay when a teammate takes them off the
+   * scorecard, or the focus would be on nothing. */
   const [visited, setVisited] = useState<string[]>([])
   const traits = [
     ...new Set([
-      ...stage.scorecard,
+      ...scorecard,
       ...[...(saved?.ratings ?? []), ...ratings].map(({ trait }) => trait),
       ...visited,
     ]),
@@ -585,6 +814,11 @@ function ReviewForm({
       if (errorMessage(error) === stageGone) {
         if (box.current && isFilled(read(box.current))) setFoundGone(true)
         void queryClient.invalidateQueries({ queryKey: jobsKey })
+      }
+      if (errorMessage(error) === scorecardGone) {
+        void queryClient.invalidateQueries({
+          queryKey: scorecardsQuery.queryKey,
+        })
       }
       throw error
     })
@@ -597,10 +831,7 @@ function ReviewForm({
     const shown = shownReviews().find((row) => row.stageId === stage.id)?.own
     return shown?.status === 'submitted' ? shown : undefined
   }
-  /** Shows the answer to a save. A review of theirs for another stage that is not
-   * in it went with its stage, or was deleted in another tab. Only all of the
-   * application tells which, so until that is there, the other stages stay as they
-   * are: the page may have the only copy of a text. */
+  /** Shows the answer to a save. */
   function show(reviews: ApplicationDetails['reviews']) {
     const submitted = shownSubmitted()
     const answered = reviews.find((row) => row.stageId === stage.id)?.own
@@ -608,20 +839,12 @@ function ReviewForm({
     if (submitted && (!answered || answered.updatedAt <= submitted.updatedAt)) {
       return
     }
-    const others = shownReviews().filter((row) => row.stageId !== stage.id)
-    const isMissing = others.some(
-      (row) =>
-        row.own &&
-        !reviews.some((now) => now.own && now.stageId === row.stageId),
-    )
-    if (!isMissing) return showReviews(queryClient, applicationId, reviews)
-    const here = reviews.filter((row) => row.stageId === stage.id)
-    showReviews(queryClient, applicationId, [...others, ...here])
-    void queryClient.invalidateQueries({ queryKey })
+    showReviews(queryClient, applicationId, reviews)
   }
 
-  /** The draft that is on its way to the server. */
-  const sending = useRef<Promise<void>>(undefined)
+  /** The draft that is on its way to the server, and whether that then has all
+   * that is in the form. */
+  const sending = useRef<Promise<boolean>>(undefined)
   /** Whether the server may have something else than `saved`: no answer came. */
   const inDoubt = useRef(false)
   const { form, errors, clearErrors, formError, pending } = useForm(
@@ -638,11 +861,21 @@ function ReviewForm({
       reviewSchema.omit({ ratings: true }),
     ),
     async () => {
-      const input = reviewSchema.parse(read(box.current!))
+      const input = {
+        ...reviewSchema.parse(read(box.current!)),
+        scorecardId: chosen.current?.id ?? null,
+      }
       // Keeps the form when the stage turns out to be deleted.
       onChange()
       await sending.current
-      const reviews = await send(saveReview({ data: { ...to, ...input } }))
+      const reviews = await send(
+        saveReview({ data: { ...to, ...input } }),
+      ).catch((error: unknown) => {
+        refused.current = true
+        throw error
+      })
+      const answered = reviews.find((row) => row.stageId === stage.id)?.own
+      if (!isSubmitted && answered) onSubmitted(answered.scorecard)
       show(reviews)
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success(isSubmitted ? 'Review saved' : 'Review submitted')
@@ -681,7 +914,8 @@ function ReviewForm({
       try {
         await sending.current
         inDoubt.current = true
-        show(await orRefused(saveReviewDraft({ data: { ...to, ...empty } })))
+        const data = { ...to, ...nothingFilled, scorecardId: null }
+        show(await orRefused(saveReviewDraft({ data })))
       } catch (error) {
         const why = errorMessage(error)
         // Otherwise the draft went with its stage.
@@ -694,6 +928,7 @@ function ReviewForm({
             sayNotSaved('Your draft was not deleted.', why)
           }
           setNotDeleted(`Your draft was not deleted. ${why}`)
+          refused.current = true
           setDeleting(false)
           return
         }
@@ -735,11 +970,13 @@ function ReviewForm({
     setRatings(readRatings(box.current!))
     onChange()
     if (isSubmitted) return
-    setDraft({ text: SAVING })
+    // Nothing is saved of a scorecard alone.
+    const isWorthSaving = saved !== undefined || isFilled(read(box.current!))
+    setDraft({ text: isWorthSaving ? SAVING : '' })
     setChanges((count) => count + 1)
   }
   async function saveDraft(element: HTMLFormElement) {
-    const now = read(element)
+    const now = filledIn(element)
     try {
       const { data, error } = reviewDraftSchema.safeParse(now)
       if (error) {
@@ -750,37 +987,53 @@ function ReviewForm({
         )
       }
       inDoubt.current = true
-      const reviews = await send(saveReviewDraft({ data: { ...to, ...data } }))
+      const scorecardId = now.scorecard?.id ?? null
+      const reviews = await send(
+        saveReviewDraft({ data: { ...to, ...data, scorecardId } }),
+      )
       inDoubt.current = false
       const latest = reviews.find((row) => row.stageId === stage.id)?.own
       show(reviews)
       // In another tab. `update` says so.
-      if (latest?.status === 'submitted') return
+      if (latest?.status === 'submitted')
+        return isSame(filledIn(element), latest)
       setSaved(latest)
+      // With the traits that it had when it was saved.
+      if (latest?.scorecard && latest.scorecard.id === chosen.current?.id) {
+        chooseScorecard(latest.scorecard)
+      }
       // Another change can be waiting for its turn by now.
-      if (isSame(read(element), now)) setDraft(savedLine(latest))
+      const isAll = isSame(filledIn(element), now)
+      if (isAll) setDraft(savedLine(latest))
+      return isAll
     } catch (error) {
       if (errorMessage(error) === stageGone && !isFilled(read(element))) {
-        return setDraft({ text: '' })
+        setDraft({ text: '' })
+        return true
       }
       const why = isUnreachable(error)
         ? 'Check your connection.'
         : errorMessage(error)
       setDraft({ text: `Draft not saved. ${why}`, failed: true })
+      return false
     }
+  }
+  function sendDraft(element: HTMLFormElement) {
+    setDraft({ text: SAVING })
+    // Not in `saveDraft`: a text that is too long fails before this is set.
+    sending.current = saveDraft(element).finally(() => {
+      sending.current = undefined
+    })
+    return sending.current
   }
   const saveSoon = useEffectEvent(() => {
     if (!box.current) return
     // One after the other, or an older text could be the last one.
     if (sending.current) return setChanges((count) => count + 1)
-    if (!inDoubt.current && isSame(read(box.current), saved)) {
+    if (!inDoubt.current && isSame(filledIn(box.current), saved)) {
       return setDraft(savedLine(saved))
     }
-    setDraft({ text: SAVING })
-    // Not in `saveDraft`: a text that is too long fails before this is set.
-    sending.current = saveDraft(box.current).finally(() => {
-      sending.current = undefined
-    })
+    void sendDraft(box.current)
   })
   // Again after "Submit review" or a deletion has failed, which `busy` tells.
   const waits = changes > 0 && !busy && !isSubmitted && !isLost
@@ -790,17 +1043,42 @@ function ReviewForm({
     return () => clearTimeout(timer)
   }, [waits, changes])
 
-  const start = useEffectEvent(() => {
+  /** The submission or deletion that is on its way. */
+  const working = useRef<Promise<void>>(undefined)
+  /** Whether the server did not do the last one. */
+  const refused = useRef(false)
+  function start(work: () => Promise<void>) {
+    refused.current = false
+    working.current = work().finally(() => (working.current = undefined))
+  }
+  useImperativeHandle(handle, () => ({
+    settled: async () => {
+      if (!working.current) return true
+      await working.current
+      return !refused.current
+    },
+    save: async () => {
+      const element = box.current
+      if (!element) return true
+      const now = filledIn(element)
+      if (isLost) return !isFilled(now)
+      if (isSubmitted) return isSame(now, saved)
+      const isDone = sending.current
+        ? await sending.current
+        : !inDoubt.current && isSame(now, saved)
+      return isDone || !box.current || sendDraft(element)
+    },
+  }))
+
+  const focusFirst = useEffectEvent(() => {
     // The first group: the stars of a trait, or the verdict.
     const all = [
       ...box.current!.querySelectorAll<HTMLInputElement>('[type=radio]'),
     ]
     const group = all.filter(({ name }) => name === all[0]?.name)
     if (autoFocus) (group.find((radio) => radio.checked) ?? group[0])?.focus()
-    // Changed before the page's scripts have run.
-    if (!isSame(read(box.current!), saved)) changed()
   })
-  useEffect(() => start(), [])
+  useEffect(() => focusFirst(), [])
 
   // Changed in another tab meanwhile, or deleted. What someone changed here stays.
   // An answer from before the last save here is older, and says nothing.
@@ -808,7 +1086,9 @@ function ReviewForm({
     if (!box.current || isGone) return
     if (own && saved && own.updatedAt <= saved.updatedAt) return
     const { radios, textarea } = parts(box.current)
-    const next = merge(read(box.current), saved ?? empty, own ?? empty)
+    const next = merge(filledIn(box.current), saved ?? empty, own ?? empty)
+    // Nobody can change it any more.
+    if (isSubmitted) next.scorecard = own.scorecard
     /** Not when it is the same, or the cursor would move. */
     const fill = (field: HTMLTextAreaElement | null, text: string) => {
       if (field && field.value.trim() !== text) field.value = text
@@ -826,6 +1106,7 @@ function ReviewForm({
     // A field that is not there yet starts with what is saved.
     setSaved(own)
     setRatings(next.ratings)
+    chooseScorecard(next.scorecard)
     // Deleted after all.
     if (!own) setNotDeleted('')
     const isSaved = isSame(next, own)
@@ -858,6 +1139,8 @@ function ReviewForm({
   // also stays in view when what is above it goes away.
   useEffect(() => {
     if (!isLost || busy || !box.current) return
+    // It goes at once.
+    if (!isFilled(read(box.current))) return
     const { textarea } = parts(box.current)
     if (document.activeElement?.contains(box.current)) {
       textarea.focus({ preventScroll: true })
@@ -879,26 +1162,55 @@ function ReviewForm({
       ref={box}
       // Or Back fills in an older draft, and that looks like a change.
       autoComplete="off"
+      onSubmit={(event) => start(() => form.onSubmit(event))}
       onChange={changed}
       data-lost={isLost || undefined}
     >
       <fieldset disabled={busy} className="grid grid-cols-1 gap-4">
-        {traits.map((trait) => (
-          <StarRating
-            key={trait}
-            trait={trait}
-            saved={saved?.ratings.find((rating) => rating.trait === trait)}
-            stars={
-              ratings.find((rating) => rating.trait === trait)?.stars ?? null
-            }
-            isOff={!stage.scorecard.includes(trait)}
-            error={errors[noteField(trait)]}
-            onFocus={() => {
-              if (!visited.includes(trait)) setVisited([...visited, trait])
-            }}
-            onClear={changed}
-          />
-        ))}
+        <div
+          ref={root}
+          className="grid grid-cols-1 gap-4 empty:hidden"
+          // Its menu does not say so itself, as a field does.
+          data-unsaved={
+            saved && choice?.id !== saved.scorecard?.id ? '' : undefined
+          }
+        >
+          {!isSubmitted && !isLost && (
+            <ScorecardMenu
+              label="Scorecard"
+              name="scorecard"
+              none={
+                stage.scorecard.length > 0
+                  ? 'Scorecard of this stage'
+                  : 'No scorecard'
+              }
+              choices={choicesOf}
+              value={choice?.id ?? ''}
+              setFocus={setFocus}
+              onChoose={(next) => {
+                chooseScorecard(next)
+                // Only those with stars or a note stay.
+                setVisited([])
+              }}
+            />
+          )}
+          {traits.map((trait) => (
+            <StarRating
+              key={trait}
+              trait={trait}
+              saved={saved?.ratings.find((rating) => rating.trait === trait)}
+              stars={
+                ratings.find((rating) => rating.trait === trait)?.stars ?? null
+              }
+              isOff={!scorecard.includes(trait)}
+              error={errors[noteField(trait)]}
+              onFocus={() => {
+                if (!visited.includes(trait)) setVisited([...visited, trait])
+              }}
+              onClear={changed}
+            />
+          ))}
+        </div>
         <fieldset
           aria-describedby={errors.verdict ? verdictErrorId : undefined}
         >
@@ -970,13 +1282,15 @@ function ReviewForm({
                 type="button"
                 variant="ghost"
                 size="sm"
-                disabled={!hydrated}
                 className={ringRoom}
                 onClick={() => {
                   if (!isSubmitted && isFilled(read(box.current!))) {
                     return setAsking(true)
                   }
-                  if (!isSubmitted) return void deleteDraft()
+                  if (!isSubmitted) {
+                    start(deleteDraft)
+                    return
+                  }
                   takeSecondClick()
                   onLeave()
                   onClose()
@@ -1009,7 +1323,7 @@ function ReviewForm({
               variant="destructive"
               onClick={() => {
                 // It can still be clicked while it fades out.
-                if (asking) void deleteDraft()
+                if (asking) start(deleteDraft)
               }}
             >
               Delete draft

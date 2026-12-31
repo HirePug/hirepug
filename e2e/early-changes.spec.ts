@@ -812,79 +812,29 @@ async function expectSelected(field: Locator, from: number, to = from) {
   ).toEqual([from, to])
 }
 
-/** A review with a saved draft: "Half a thought". */
-async function saveDraftOfReview(page: Page, company: string) {
-  await signUpWithCompany(page, 'Owner', company)
-  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
-  await page.getByRole('link', { name: 'Ann One' }).click()
-  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
-  const address = page.url()
-  const field = page.getByLabel('Takeaways (optional)')
-  const status = page
-    .getByRole('group', { name: 'Screening', exact: true })
-    .getByRole('status')
-  const openDraft = async (change?: () => Promise<unknown>) => {
-    const release = await holdScripts(page)
-    await page.goto(address, { waitUntil: 'commit' })
-    await change?.()
-    const submit = page.getByRole('button', { name: 'Submit review' })
-    await expect(submit).toBeDisabled()
-    await release()
-    await expect(submit).toBeEnabled()
-  }
-  const expectSaved = async (text: string) => {
-    await expect(field).toHaveValue(text)
-    await expect(status).toHaveText('Saving draft…')
-    await expect(status).toHaveText('Draft saved')
-    await openDraft()
-    await expect(field).toHaveValue(text)
-    await expect(status).toHaveText('Draft saved')
-  }
-  await expect(
-    page.getByRole('button', { name: 'Submit review' }),
-  ).toBeEnabled()
-  await field.fill(half)
-  await expectSaved(half)
-  return { field, openDraft, expectSaved }
-}
 const half = 'Half a thought'
 
-test('a draft of a review replaced before the page is ready is saved', async ({
-  page,
-}) => {
-  const { field, openDraft, expectSaved } = await saveDraftOfReview(
-    page,
-    'Early Reviews',
+/** The settings of a careers page with a saved intro: "Half a thought". */
+async function saveHalfAnIntro(page: Page, company: string) {
+  await signUpWithCompany(page, 'Owner', company)
+  await queryDatabase(
+    'open',
+    `update organization set careers_intro = $2 where name = $1`,
+    [company, half],
   )
-  await openDraft(async () => {
-    await select(field, 0, half.length)
-    await page.keyboard.type('Early text')
-  })
-  await expectSelected(field, 'Early text'.length)
-  await expectSaved('Early text')
-})
+  const { intro: field } = look(page)
+  const expectSaved = async (text: string) => {
+    await expect(field).toHaveValue(text)
+    await expectUnsaved(page)
+    await saveCareers(page)
+    await openCareersEarly(page)
+    await expect(field).toHaveValue(text)
+    await expectNothingToSave(page)
+  }
+  return { field, expectSaved }
+}
 
-test('the cursor and the selection stay in a draft of a review', async ({
-  page,
-}) => {
-  const { field, openDraft, expectSaved } = await saveDraftOfReview(
-    page,
-    'Early Selections',
-  )
-  await openDraft(() => select(field, 'Half a'.length))
-  await expectSelected(field, 'Half a'.length)
-  await page.keyboard.type('!')
-  await expectSaved('Half a! thought')
-
-  await field.fill(half)
-  await expectSaved(half)
-  await openDraft(() => select(field, 0, half.length))
-  await expectSelected(field, 0, half.length)
-  await page.keyboard.type('A whole thought')
-  await expectSaved('A whole thought')
-})
-
-/** On the next page that loads, changes the draft while React takes over the field:
+/** On the next page that loads, changes the intro while React takes over the field:
  * just before React writes to it, or right after each write. To "type" also sends
  * the event of a key, which makes React start over. To "replace" does not, as when
  * a browser extension writes, so nothing hides what React undoes. */
@@ -910,7 +860,7 @@ const duringTakeover = (
             }
             // React starts with `defaultValue`, and writes each at most once.
             const isReact =
-              this.name === 'takeaways' &&
+              this.id === 'intro' &&
               !written[name] &&
               (name === 'defaultValue' || written.defaultValue)
             if (isReact) written[name] = true
@@ -924,15 +874,15 @@ const duringTakeover = (
     [when, what] as const,
   )
 
-test('a draft selected right after React writes the draft can be replaced', async ({
+test('an intro selected right after React writes it can be replaced', async ({
   page,
 }) => {
-  const { field, openDraft, expectSaved } = await saveDraftOfReview(
+  const { field, expectSaved } = await saveHalfAnIntro(
     page,
     'Takeover Selections',
   )
   const script = await duringTakeover(page, 'after', 'select')
-  await openDraft(() => field.focus())
+  await openCareersEarly(page, () => field.focus())
   await script.dispose()
   await expectSelected(field, 0, half.length)
   await page.keyboard.type('A whole thought')
@@ -944,15 +894,15 @@ for (const [moment, change] of [
   ['after', 'type'],
   ['after', 'replace'],
 ] as const) {
-  test(`early text is saved: ${change}, right ${moment} React writes the draft`, async ({
+  test(`early text is saved: ${change}, right ${moment} React writes the intro`, async ({
     page,
   }) => {
-    const { field, openDraft, expectSaved } = await saveDraftOfReview(
+    const { field, expectSaved } = await saveHalfAnIntro(
       page,
       `Takeover ${change} ${moment}`,
     )
     const script = await duringTakeover(page, moment, change)
-    await openDraft(() => field.focus())
+    await openCareersEarly(page, () => field.focus())
     await script.dispose()
     await expectSaved('Early text')
   })

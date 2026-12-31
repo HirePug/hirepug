@@ -3,9 +3,11 @@ import {
   addCandidate,
   composer,
   addTeammate,
+  closeStage,
   createBoard,
   drag,
   expect,
+  openStage,
   openTab,
   publishDraft,
   queryDatabase,
@@ -149,9 +151,11 @@ test('Can review sees the candidates, and adds notes and reviews', async ({
   ).toBeVisible()
   await expect(composer(mia)).toHaveCount(0)
   await openTab(mia, 'Activity')
+  await openStage(mia, 'Applied')
   await mia.getByText('Strong yes', { exact: true }).click()
   await mia.getByRole('button', { name: 'Submit review' }).click()
   await expect(mia.getByText('Review submitted')).toBeVisible()
+  await closeStage(mia)
   await openTab(mia, 'Notes')
   await expect(
     mia.getByText(
@@ -475,6 +479,7 @@ test('an open application goes away when the role no longer shows candidates', a
   await gone('application')
 
   await open()
+  await openStage(mia, 'Applied')
   await mia.getByText('Strong yes', { exact: true }).click()
   await expect(mia.getByText('Draft saved')).toBeVisible()
   await setRole('Eyes Shut', 'can_create')

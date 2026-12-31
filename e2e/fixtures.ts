@@ -423,6 +423,27 @@ export const composer = (page: Page) =>
 export const openTab = (page: Page, name: 'Activity' | 'Notes' | 'Emails') =>
   page.getByRole('tab', { name }).click()
 
+/** Opens the drawer of a stage on an application, and returns it. */
+export async function openStage(page: Page, name: string) {
+  await page
+    .getByRole('group', { name: 'Stages', exact: true })
+    .getByRole('button', { name, exact: true })
+    .click()
+  const drawer = page.getByRole('dialog', { name, exact: true })
+  await expect(drawer).toBeVisible()
+  // It slides in.
+  await drawer.evaluate((box) =>
+    Promise.all(box.getAnimations().map(({ finished }) => finished)),
+  )
+  return drawer
+}
+
+/** Closes the drawer of a stage, once its draft is saved. */
+export async function closeStage(page: Page) {
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.locator('[data-stage-drawer]')).toHaveCount(0)
+}
+
 /** Creates a job with people in its stages. The first of each stage waits the
  * longest. Returns the address of its board. */
 export async function createBoard(

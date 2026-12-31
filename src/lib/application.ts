@@ -80,6 +80,34 @@ export type Rating = {
   note: string
 }
 
+/** A scorecard from the settings that someone chose for one review. Keeps its
+ * name and traits, because it can change or go. */
+export type ChosenScorecard = { id: string; name: string; traits: string[] }
+
+/** Why a review is not saved with the scorecard that was chosen for it. */
+export const scorecardGone =
+  'This scorecard is no longer in the list. Choose another one.'
+
+/** What reviews say about each trait, on average, to one decimal. Those of
+ * `order` come first. Without the traits that nobody gave stars. */
+export function traitAverages(
+  reviews: { ratings: Rating[] }[],
+  order: string[],
+) {
+  const ratings = reviews.flatMap((review) => review.ratings)
+  const traits = new Set([...order, ...ratings.map(({ trait }) => trait)])
+  return [...traits].flatMap((trait) => {
+    const stars = ratings.flatMap((rating) =>
+      rating.trait === trait && rating.stars !== null ? rating.stars : [],
+    )
+    if (stars.length === 0) return []
+    const sum = stars.reduce((total, value) => total + value, 0)
+    // In this order, or 4.25 could end up just below the half.
+    const average = Math.round((sum * 10) / stars.length) / 10
+    return { trait, average, count: stars.length }
+  })
+}
+
 /** Why a review cannot be saved: a teammate deleted its stage meanwhile. */
 export const stageGone =
   'This stage does not exist any more. Copy your text before you leave.'

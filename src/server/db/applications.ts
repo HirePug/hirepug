@@ -1012,6 +1012,8 @@ export async function findApplication(
       id: application.id,
       canWork: sql<boolean>`${hasRight(viewer, 'workWithCandidates', application.jobId)}`,
       canEditDetails: canEdit(viewer),
+      /** Whether they may change the stages of the job, with their scorecards. */
+      canManageJob: sql<boolean>`${hasRight(viewer, 'manageJob', application.jobId)}`,
       tags: tagsOf(candidate.id),
       canTag: canTag(viewer),
       status: application.status,
