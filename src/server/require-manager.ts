@@ -1,4 +1,8 @@
-import { otherPersonMessage, outdatedMessage } from '#/lib/page-organization.ts'
+import {
+  notFromHirePugMessage,
+  otherPersonMessage,
+  outdatedMessage,
+} from '#/lib/page-organization.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getAuth } from '#/server/auth.ts'
 import { findMembership } from '#/server/db/organizations.ts'
@@ -8,9 +12,9 @@ import { getEnv } from '#/server/env.ts'
 function isFromHirePug({ headers }: Request) {
   const site = headers.get('Sec-Fetch-Site')
   if (site !== null) return site === 'same-origin'
-  // Browsers leave it out over plain http, and Safari also for the downloads
-  // of `ExportLink`. Not compared with the request's own address: behind a
-  // proxy, that starts with http.
+  // Browsers leave it out over plain http, and Safari also for a click on an
+  // `ExportLink` before the page's scripts have run. Not compared with the
+  // request's own address: behind a proxy, that starts with http.
   const page = URL.parse(headers.get('Referer') ?? '')
   return page?.origin === new URL(getEnv().APP_URL).origin
 }
@@ -29,10 +33,7 @@ export async function requireManager(request: Request) {
   // Every link of HirePug names the person. Another website does not know them,
   // but can have Sign in open an address, which then comes from HirePug.
   if (!isFromHirePug(request) || person === null) {
-    return new Response(
-      'Nothing was downloaded. Start this download from its page in HirePug.',
-      { status: 403 },
-    )
+    return new Response(notFromHirePugMessage, { status: 403 })
   }
   const session = await getAuth().api.getSession({ headers: request.headers })
   if (!session) return new Response('Sign in first', { status: 401 })
