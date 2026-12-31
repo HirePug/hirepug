@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ConfirmButton,
+  sayNotSaved,
   useAction,
   useRefusalToast,
 } from '#/components/actions.tsx'
@@ -47,6 +48,11 @@ export function Interviews({
   const { interviews, canWork, job } = application
   const run = useAction(jobsKey)
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
+  // The interviews with a change on its way. Their dialog can be closed by now.
+  const [saving, setSaving] = useState<string[]>([])
+  // What opened the dialog, and gets the focus back.
+  const opener = useRef<HTMLButtonElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
   const close = (interviewId: string, status: 'completed' | 'canceled') =>
     run(
       () =>
@@ -101,7 +107,15 @@ export function Interviews({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => setDialog({ interview })}
+                      // Not disabled, which would lose the focus.
+                      aria-disabled={saving.includes(interview.id)}
+                      className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
+                      onClick={(event) => {
+                        // Its dialog would start with the old values.
+                        if (saving.includes(interview.id)) return
+                        opener.current = event.currentTarget
+                        setDialog({ interview })
+                      }}
                     >
                       Edit
                     </Button>
@@ -134,10 +148,14 @@ export function Interviews({
       )}
       {canWork && (
         <Button
+          ref={addButton}
           variant="secondary"
           size="sm"
           className="self-start"
-          onClick={() => setDialog({})}
+          onClick={(event) => {
+            opener.current = event.currentTarget
+            setDialog({})
+          }}
         >
           <PlusIcon />
           Add interview
@@ -147,6 +165,15 @@ export function Interviews({
         <InterviewDialog
           application={application}
           interview={dialog.interview}
+          onSaving={(id, isSaving) =>
+            setSaving((ids) =>
+              isSaving ? [...ids, id] : ids.filter((other) => other !== id),
+            )
+          }
+          returnFocus={() =>
+            // "Edit" is gone once the interview is completed or canceled.
+            (opener.current?.isConnected ? opener : addButton).current?.focus()
+          }
           onClose={() => setDialog(undefined)}
         />
       )}
@@ -155,12 +182,18 @@ export function Interviews({
 }
 
 function InterviewDialog({
-  application: { id: applicationId, job, team, viewerId },
+  application: { id: applicationId, candidate, job, team, viewerId },
   interview,
+  onSaving,
+  returnFocus,
   onClose,
 }: {
   application: ApplicationDetails
   interview?: Interview
+  /** Says when a change of an interview is on its way, and when it no longer is.
+   * Kept by the page, because this dialog can be closed before the answer. */
+  onSaving: (interviewId: string, isSaving: boolean) => void
+  returnFocus: () => void
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
@@ -169,6 +202,7 @@ function InterviewDialog({
   const chosen = interview?.interviewers.map((person) => person.id) ?? [
     viewerId,
   ]
+  const formRef = useRef<HTMLFormElement>(null)
   const { form, errors, formError, pending } = useForm(
     interviewSchema,
     async (input, raw) => {
@@ -176,21 +210,32 @@ function InterviewDialog({
       if (interviewerIds.length === 0) {
         throw new Error('Choose at least one interviewer.')
       }
-      await orRefused(
-        saveInterview({
-          data: {
-            ...input,
-            applicationId,
-            interviewId: interview?.id,
-            interviewerIds,
-            sendEmail: raw.has('sendEmail'),
-          },
-        }),
-      )
-      await queryClient.invalidateQueries({ queryKey: jobsKey })
+      if (interview) onSaving(interview.id, true)
+      try {
+        await orRefused(
+          saveInterview({
+            data: {
+              ...input,
+              applicationId,
+              interviewId: interview?.id,
+              interviewerIds,
+              sendEmail: raw.has('sendEmail'),
+            },
+          }),
+        )
+        await queryClient.invalidateQueries({ queryKey: jobsKey })
+      } finally {
+        if (interview) onSaving(interview.id, false)
+      }
       toast.success('Interview saved')
-      onClose()
+      // Without its form, this dialog is closed. Another can be open by now.
+      if (formRef.current) onClose()
     },
+    (message) =>
+      sayNotSaved(
+        `The interview with ${candidate.fullName} was not saved.`,
+        message,
+      ),
   )
   const content = useRef<HTMLDivElement>(null)
   // The error makes the dialog longer, and would push the buttons out of view.
@@ -203,13 +248,17 @@ function InterviewDialog({
         ref={content}
         aria-describedby={undefined}
         className="max-h-[90svh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocus()
+        }}
       >
         <DialogHeader>
           <DialogTitle>
             {interview ? 'Edit interview' : 'Add interview'}
           </DialogTitle>
         </DialogHeader>
-        <form {...form} className="grid gap-4">
+        <form {...form} ref={formRef} className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               label="Date"

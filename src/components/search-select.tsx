@@ -11,6 +11,10 @@ type Item = { id: string; name: string }
 /** In place of an id, for the choice that adds what is typed. */
 const ADD = 'add'
 
+/** Whether something is part of the messages that float over the page. */
+const isMessage = (target: EventTarget | null) =>
+  target instanceof Element && target.closest('[data-sonner-toaster]') !== null
+
 /**
  * A menu that is searched by typing in it. What is typed is never a choice by
  * itself. The first choice is none of the items.
@@ -97,6 +101,7 @@ export function SearchSelect({
   useClickBeside({
     open,
     isInside: (target) =>
+      isMessage(target) ||
       [anchor, list].some(({ current }) => current?.contains(target)),
     onClose: close,
   })
@@ -159,7 +164,10 @@ export function SearchSelect({
               setActiveId('')
               setOpen(true)
             }}
-            onFocus={(event) => event.target.select()}
+            onFocus={(event) => {
+              // Back from a message, the cursor stays in what is typed.
+              if (typed === undefined) event.target.select()
+            }}
             onMouseDown={(event) => {
               if (search) return
               // Otherwise the browser puts the cursor there after the click,
@@ -175,7 +183,15 @@ export function SearchSelect({
               else show()
             }}
             onKeyDown={onKeyDown}
-            onBlur={close}
+            onBlur={({ target, relatedTarget }) => {
+              // A dialog takes the focus back from a message at once.
+              if (
+                isMessage(relatedTarget) &&
+                target.closest('[data-slot=dialog-content]')
+              )
+                return
+              close()
+            }}
           />
           <ChevronDown
             aria-hidden
@@ -210,8 +226,9 @@ export function SearchSelect({
           // Such as to move the cursor in what is typed.
           onInteractOutside={(event) => {
             if (
-              event.target instanceof Node &&
-              anchor.current?.contains(event.target)
+              isMessage(event.target) ||
+              (event.target instanceof Node &&
+                anchor.current?.contains(event.target))
             )
               event.preventDefault()
           }}

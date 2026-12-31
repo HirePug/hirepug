@@ -301,9 +301,19 @@ function Header({
   // The button that brings someone back goes away, and the focus with it.
   const stageMenu = useRef<HTMLButtonElement>(null)
   const requalified = useRef(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  const dialogClosed = useRef(false)
   useEffect(() => {
     if (requalified.current && open) stageMenu.current?.focus()
     requalified.current = false
+    // "Reject…" can go away just after the dialog gave it the focus.
+    if (
+      dialogClosed.current &&
+      !open &&
+      document.activeElement === document.body
+    )
+      title.current?.focus({ preventScroll: true })
+    dialogClosed.current = false
   }, [open])
 
   return (
@@ -323,6 +333,7 @@ function Header({
           </div>
         }
         candidateId={candidate.id}
+        nameRef={title}
         name={
           status === 'rejected' ? (
             <s>{candidate.fullName}</s>
@@ -473,6 +484,7 @@ function Header({
           who={candidate.fullName}
           canEmail={!job.isSample}
           returnFocus={rejectButton}
+          otherwiseFocus={title}
           onReject={async (what) => {
             setBusy(true)
             const saved = changeApplication(id, what)
@@ -484,7 +496,10 @@ function Header({
             }
             void report(saved, 'Rejected')
           }}
-          onClose={() => setRejecting(false)}
+          onClose={() => {
+            dialogClosed.current = true
+            setRejecting(false)
+          }}
         />
       )}
     </>

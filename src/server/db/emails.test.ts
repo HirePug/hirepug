@@ -932,6 +932,27 @@ describe('an interview for someone who is just being deleted', () => {
       sendEmail,
     })
 
+  /** The change waits for the deletion, and leaves nothing behind. */
+  async function expectRefused(id: string, change: () => Promise<unknown>) {
+    let changing: Promise<unknown> | undefined
+    await getDb().transaction(async (tx) => {
+      await tx.delete(application).where(eq(application.id, id))
+      changing = change().catch((error: unknown) => error)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        expect(rows).toHaveLength(1)
+      })
+    })
+    expect(await changing).toEqual(
+      new Error('This application does not exist.'),
+    )
+    expect(await getDb().$count(interview)).toBe(0)
+    expect(await getDb().$count(emailMessage)).toBe(0)
+    expect(queue).not.toHaveBeenCalled()
+  }
+
   it.each([
     ['a new one', false, false],
     ['a new one with an email', false, true],
@@ -941,21 +962,21 @@ describe('an interview for someone who is just being deleted', () => {
     const id = await apply('Grace')
     if (exists) await save(id, false)
     const [row] = await feedback.listInterviews(asOwner(orgA), id)
-    let saving: Promise<unknown> | undefined
-    await getDb().transaction(async (tx) => {
-      await tx.delete(application).where(eq(application.id, id))
-      saving = save(id, sendEmail, row?.id).catch((error: unknown) => error)
-      await vi.waitFor(async () => {
-        const { rows } = await getDb().execute(
-          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
-        )
-        expect(rows).toHaveLength(1)
-      })
-    })
-    expect(await saving).toEqual(new Error('This application does not exist.'))
-    expect(await getDb().$count(interview)).toBe(0)
-    expect(await getDb().$count(emailMessage)).toBe(0)
-    expect(queue).not.toHaveBeenCalled()
+    await expectRefused(id, () => save(id, sendEmail, row?.id))
+  })
+
+  it.each([
+    ['canceled, with an invitation', 'canceled', true],
+    ['canceled, without one', 'canceled', false],
+    ['completed', 'completed', false],
+  ] as const)('is not closed: %s', async (_, status, invited) => {
+    const id = await apply('Grace')
+    await save(id, invited)
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
+    queue.mockClear()
+    await expectRefused(id, () =>
+      feedback.closeInterview(asOwner(orgA, ada), id, row!.id, status),
+    )
   })
 })
 
