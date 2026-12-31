@@ -101,6 +101,14 @@ async function currentUserId(): Promise<string> {
   return session!.user.id
 }
 
+function signUpAgain(body: {
+  name: string
+  email: string
+  password: string
+}): Promise<Response> {
+  return getAuth().api.signUpEmail({ body, asResponse: true })
+}
+
 /** Whether Microsoft vouches for the address. Any company's administrator can
  * set `email`, and `email_verified` too. */
 function isMicrosoftVerified(profile: MicrosoftEntraIDProfile) {
@@ -122,11 +130,16 @@ const unconfirmedAddress = defineRequestState<string | undefined>(
 /** Whether "Verify your email" could not be queued. Better Auth only logs it. */
 const verifyEmailFailed = defineRequestState(() => false)
 
-/** The address of the person who connected this Microsoft account. */
-async function connectedAddress(microsoftId: string) {
+/** Who connected this Microsoft account. */
+async function findConnected(microsoftId: string) {
   const { account, user } = schema
-  const [person] = await getDb()
-    .select({ email: user.email })
+  const [connected] = await getDb()
+    .select({
+      accountId: account.id,
+      userId: user.id,
+      email: user.email,
+      verified: user.emailVerified,
+    })
     .from(account)
     .innerJoin(user, eq(user.id, account.userId))
     .where(
@@ -135,7 +148,18 @@ async function connectedAddress(microsoftId: string) {
         eq(account.accountId, microsoftId),
       ),
     )
-  return person?.email
+  return connected
+}
+
+/** The name to store. The same again when it is given its own result. */
+function cleanName(name: string, email: string) {
+  return (
+    (name.trim() || email.split('@')[0]!)
+      .slice(0, 80)
+      // Half an emoji, which Postgres would replace.
+      .replace(/\p{Cs}/gu, '')
+      .trimEnd()
+  )
 }
 
 const ifInvited =
@@ -391,10 +415,30 @@ function createAuth() {
             disableIdTokenSignIn: true,
             mapProfileToUser: async (profile) => {
               const emailVerified = isMicrosoftVerified(profile)
+              const given = profile.email?.toLowerCase()
+              let connected = await findConnected(profile.oid)
+              if (verifyEmail && connected && !connected.verified) {
+                const { accountId, userId } = connected
+                if (connected.email !== given) {
+                  // Anyone can have typed that address, so this must go on as
+                  // if it had an account already, or it tells that it had none.
+                  connected = undefined
+                  if (given) {
+                    await getDb()
+                      .delete(schema.account)
+                      .where(eq(schema.account.id, accountId))
+                  }
+                } else if (emailVerified) {
+                  // Better Auth does this too, but signs in only the next time.
+                  await getDb()
+                    .update(schema.user)
+                    .set({ emailVerified })
+                    .where(eq(schema.user.id, userId))
+                }
+              }
               // Better Auth refuses everyone without an address, also who is
               // connected already.
-              const email =
-                profile.email || (await connectedAddress(profile.oid))
+              const email = profile.email || connected?.email
               // Without email there is no other way to tell people.
               if (verifyEmail && !emailVerified) {
                 await unconfirmedAddress.set(email?.toLowerCase())
@@ -408,15 +452,31 @@ function createAuth() {
       // Both ways to create an account pass here first. Checked before
       // looking up the email, so the answer does not tell who has an account.
       before: createAuthMiddleware(async (ctx) => {
-        if (!getEnv().BILLING_ENABLED) return
-        const agreed =
-          ctx.path === '/sign-up/email'
-            ? ctx.body?.agreeToTerms
-            : ctx.path === '/sign-in/social' && ctx.body?.requestSignUp
-              ? ctx.body.additionalData?.agreeToTerms
-              : true
-        if (agreed !== true) {
+        const signUp = ctx.path === '/sign-up/email'
+        const agreed = signUp
+          ? ctx.body?.agreeToTerms
+          : ctx.path === '/sign-in/social' && ctx.body?.requestSignUp
+            ? ctx.body.additionalData?.agreeToTerms
+            : true
+        if (getEnv().BILLING_ENABLED && agreed !== true) {
           throw new APIError('BAD_REQUEST', { message: termsMessage })
+        }
+        if (!signUp && ctx.path !== '/sign-in/email') return
+        const { name, email, image, callbackURL } = ctx.body ?? {}
+        // Postgres cannot save the first, and a link cannot have the second,
+        // half a character. Both would fail for some addresses only.
+        if (
+          [name, image, callbackURL].some(
+            (text) => typeof text === 'string' && /[\0\p{Cs}]/u.test(text),
+          )
+        ) {
+          throw new APIError('BAD_REQUEST', {
+            message: 'That has a character that cannot be saved.',
+          })
+        }
+        if (signUp && typeof name === 'string' && typeof email === 'string') {
+          // Better Auth repeats it for an address that has an account.
+          return { context: { body: { name: cleanName(name, email) } } }
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
@@ -427,6 +487,37 @@ function createAuth() {
           typeof ctx.body?.email === 'string'
         ) {
           await auditFailedSignIn(ctx.body.email)
+        }
+        // Otherwise a stranger who signs up with someone's address and then
+        // signs in reads whether it had an account.
+        if (
+          verifyEmail &&
+          ctx.path === '/sign-in/email' &&
+          isAPIError(ctx.context.returned) &&
+          ['INVALID_EMAIL_OR_PASSWORD', 'EMAIL_NOT_VERIFIED'].includes(
+            ctx.context.returned.body?.code ?? '',
+          )
+        ) {
+          // Not an `APIError`, which would keep the status 403.
+          return Response.json(
+            {
+              code: 'INVALID_EMAIL_OR_PASSWORD',
+              message:
+                'Invalid email or password. If you just signed up, open the link that we sent you first.',
+            },
+            { status: 401 },
+          )
+        }
+        // Of two attempts at once for a new address, one fails. Now that there
+        // is an account, it gets the answer for an address that has one.
+        if (
+          verifyEmail &&
+          ctx.path === '/sign-up/email' &&
+          isAPIError(ctx.context.returned) &&
+          ctx.context.returned.body?.code === 'FAILED_TO_CREATE_USER' &&
+          (await ctx.context.internalAdapter.findUserByEmail(ctx.body.email))
+        ) {
+          return signUpAgain(ctx.body)
         }
         // The session was deleted while Better Auth extended it, so there is
         // none. Its other failures to read one have status 500.
@@ -502,10 +593,9 @@ function createAuth() {
             // Names appear in invitation emails. Cut rather than refuse, so a
             // long name at Google or Microsoft does not block signing up. They
             // can also give none, and nobody can change their name later.
-            const name = user.name.trim() || user.email.split('@')[0]!
             return {
               data: {
-                name: name.slice(0, 80),
+                name: cleanName(user.name, user.email),
                 // `hooks.before` made sure that they agreed.
                 ...(getEnv().BILLING_ENABLED && {
                   termsAcceptedAt: new Date(),
