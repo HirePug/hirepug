@@ -591,11 +591,23 @@ function ReviewForm({
 
   const { queryKey } = applicationQuery(applicationId)
   const shownReviews = () => queryClient.getQueryData(queryKey)?.reviews ?? []
+  /** Their submitted review, once the page knows of it. Also after this form has
+   * gone, when `own` is an old one. */
+  const shownSubmitted = () => {
+    const shown = shownReviews().find((row) => row.stageId === stage.id)?.own
+    return shown?.status === 'submitted' ? shown : undefined
+  }
   /** Shows the answer to a save. A review of theirs for another stage that is not
    * in it went with its stage, or was deleted in another tab. Only all of the
    * application tells which, so until that is there, the other stages stay as they
    * are: the page may have the only copy of a text. */
   function show(reviews: ApplicationDetails['reviews']) {
+    const submitted = shownSubmitted()
+    const answered = reviews.find((row) => row.stageId === stage.id)?.own
+    // It never becomes a draft again: this answer came late.
+    if (submitted && (!answered || answered.updatedAt <= submitted.updatedAt)) {
+      return
+    }
     const others = shownReviews().filter((row) => row.stageId !== stage.id)
     const isMissing = others.some(
       (row) =>
@@ -677,7 +689,8 @@ function ReviewForm({
           const at = document.activeElement
           const isElsewhere =
             !at?.contains(box.current) && !at?.closest('[role=alertdialog]')
-          if (isElsewhere || !isOpen(box.current)) {
+          // Once it is submitted, there is no draft any more.
+          if (!shownSubmitted() && (isElsewhere || !isOpen(box.current))) {
             sayNotSaved('Your draft was not deleted.', why)
           }
           setNotDeleted(`Your draft was not deleted. ${why}`)
@@ -695,6 +708,8 @@ function ReviewForm({
         )
       }
     }
+    // Gone already when another tab submitted, and they can have pressed "Edit".
+    if (!box.current) return
     onLeave()
     onClose()
   }
@@ -820,7 +835,6 @@ function ReviewForm({
       else {
         setSubmittedElsewhere(true)
         clearErrors()
-        setNotDeleted('')
         setAsking(false)
       }
     } else if (isSaved) setDraft(savedLine(own))
@@ -857,7 +871,8 @@ function ReviewForm({
     }
   }, [isLost, isGone, busy])
 
-  const error = notDeleted || formError
+  // Once it is submitted, there is no draft any more.
+  const error = (!isSubmitted && notDeleted) || formError
   return (
     <form
       {...form}
