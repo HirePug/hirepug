@@ -57,20 +57,24 @@ export const Route = createFileRoute('/_app/settings/careers')({
 
 type Copy = { label: string; copy: () => void }
 
+const copyRefused =
+  "Your browser didn't allow copying. Select the text and copy it yourself."
+
 /** Copy buttons that say "Copied" until something else is copied. */
 function useCopy() {
   const [copied, setCopied] = useState('')
-  const [failed, setFailed] = useState(false)
+  // Which one the browser refused.
+  const [failed, setFailed] = useState('')
   const button = (key: string, text: string, label: string): Copy => ({
     label: copied === key ? 'Copied' : label,
     copy: async () => {
       try {
         await navigator.clipboard.writeText(text)
         setCopied(key)
-        setFailed(false)
+        setFailed('')
       } catch {
         setCopied('')
-        setFailed(true)
+        setFailed(key)
       }
     },
   })
@@ -121,6 +125,32 @@ function CareersSettings() {
       <PageSectionsPart />
       {data.branding && <BrandingSection {...data.branding} />}
       <EmbedSection copies={copies} />
+      <Section
+        title="Job boards"
+        description="Job boards can pull your open, public jobs from this feed."
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+          <code className="font-mono text-[15px] [overflow-wrap:anywhere]">
+            {data.boardsFeed.replace(/^https?:\/\//, '')}
+          </code>
+          <CopyButton
+            copy={copies.button('boards', data.boardsFeed, 'Copy link')}
+          />
+          <span
+            role="status"
+            className="text-[15px] leading-[1.45] text-muted-foreground"
+          >
+            {copies.failed === 'boards' && copyRefused}
+          </span>
+        </div>
+        <p className="text-[15px] leading-[1.45] text-muted-foreground">
+          To submit it, look for “XML feed” in the board's help for employers,
+          or ask their support, and give them this address. The feed has no
+          email address: if the board asks for one to check who you are, give it
+          to them yourself. The board decides which jobs it shows and how soon.
+          Changes reach the feed within five minutes.
+        </p>
+      </Section>
       <DevelopersSection copies={copies} />
     </>
   )
@@ -869,7 +899,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
           <CopyButton copy={copies.button('code', code, 'Copy code')} primary />
           <span className="text-[15px] leading-[1.45] text-muted-foreground">
             {copies.failed
-              ? "Your browser didn't allow copying. Select the text and copy it yourself."
+              ? copyRefused
               : copies.copied === 'code'
                 ? 'Now paste it into your website, where the jobs should appear.'
                 : 'Paste it into your website, where the jobs should appear.'}

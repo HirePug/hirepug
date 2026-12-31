@@ -69,6 +69,7 @@ export const getCareersSettings = createServerFn()
       url: careersUrl(organization.slug),
       embedScript: embedScriptUrl(),
       jobsFeed: `${getEnv().APP_URL}/api/public/${organization.slug}/jobs.json`,
+      boardsFeed: `${getEnv().APP_URL}/api/public/${organization.slug}/jobs.xml`,
       careersIntro: organization.careersIntro,
       brandColor: organization.brandColor,
       privacyPolicyUrl: organization.privacyPolicyUrl ?? '',

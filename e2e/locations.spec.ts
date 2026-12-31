@@ -96,6 +96,11 @@ test('a location is added in the job form by keyboard, and counted', async ({
   await signUpWithCompany(page, 'Olga Owner', 'Place Adders')
   await page.goto('/settings/locations')
   await expect(page.getByText('No locations yet')).toBeVisible()
+  await expect(
+    page.getByText(
+      "Search engines and job sites use it to show your jobs to people nearby. It is not shown on your careers page, but it is public: it is in the data of the page of each open, listed job, and in your job feed (without the street). For a remote job only the country is used. Don't enter a private address.",
+    ),
+  ).toBeAttached()
   await addLocations(page, 'Bonn')
 
   await page.goto('/dashboard/jobs')
@@ -167,7 +172,7 @@ test('the department and the location do not affect each other', async ({
   const long = 'x'.repeat(61)
   await location.fill(long)
   await options(page).click()
-  const tooLong = 'Use at most 60 characters.'
+  const tooLong = /^Use at most 60 characters\./
   await expect(location).toHaveAccessibleDescription(tooLong)
   await expect(department).toHaveAccessibleDescription('')
   await department.click()
@@ -320,7 +325,9 @@ test('an address is entered, changed and cleared by keyboard', async ({
   await expect(street).toBeFocused()
   await expect(
     page.getByRole('form', { name: 'Address of Office' }),
-  ).toHaveAccessibleDescription(/^Search engines and job sites can see this/)
+  ).toHaveAccessibleDescription(
+    'Search engines and job sites can see this address when an open, listed job here is not remote. For a remote job they see only the country.',
+  )
   await expect(page.getByLabel('City')).toHaveAccessibleDescription(
     /the name of the location as the city/,
   )

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Address } from '#/lib/address.ts'
 import { countries } from '#/lib/countries.ts'
+import { experienceLevels } from '#/lib/jobs.ts'
 import type { JobInput } from '#/lib/jobs.ts'
 import { hexOf } from '#/lib/settings.ts'
 
@@ -208,6 +209,9 @@ export function jobPosting(
     datePosted: job.publishedAt.toISOString(),
     ...(job.closesAt && { validThrough: job.closesAt.toISOString() }),
     employmentType: employmentCodes[job.employmentType],
+    ...(job.experienceLevel && {
+      experienceRequirements: experienceLevels[job.experienceLevel],
+    }),
     directApply: true,
     hiringOrganization: {
       '@type': 'Organization',

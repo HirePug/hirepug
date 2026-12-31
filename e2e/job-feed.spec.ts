@@ -1,0 +1,435 @@
+import type { Page } from '@playwright/test'
+import {
+  addTeammate,
+  chooseLocation,
+  closeJob,
+  createCompany,
+  createDraft,
+  expect,
+  locationField,
+  publishJob,
+  queryDatabase,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const elements = [
+  'title',
+  'date',
+  'referencenumber',
+  'requisitionid',
+  'url',
+  'company',
+  'city',
+  'state',
+  'country',
+  'postalcode',
+  'salary',
+  'jobtype',
+  'remotetype',
+  'experience',
+  'description',
+]
+
+const note = (page: Page) =>
+  page.getByText(/Job boards need a location|improves visibility/)
+const press = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true }).click()
+const experience = (page: Page) => page.getByLabel('Experience level')
+
+async function save(page: Page) {
+  await press(page, 'Save changes')
+  await expect(page.getByText('Changes saved').first()).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Save changes' }),
+  ).toBeDisabled()
+}
+
+/** Reloads the open job, and waits until its form is ready. */
+async function reload(page: Page) {
+  await page.reload()
+  await expect(
+    page.getByLabel('Time zone').getByRole('option').nth(5),
+  ).toBeAttached()
+}
+
+/** Gives a location an address, or adds one that has it. */
+const setAddress = (
+  company: string,
+  name: string,
+  [region, postalCode, country]: [string, string, string],
+) =>
+  queryDatabase(
+    'open',
+    `insert into location (organization_id, name, position, address, city,
+       region, postal_code, country_code)
+     select id, $2, 100, 'Hidden Street 1', 'Berlin', $3, $4, $5
+     from organization where name = $1
+     on conflict (organization_id, lower(name)) do update
+     set region = $3, postal_code = $4, country_code = $5`,
+    [company, name, region, postalCode, country],
+  )
+
+/** What an XML parser reads in the feed. */
+async function readFeed(page: Page, slug: string) {
+  const response = await page.request.get(`/api/public/${slug}/jobs.xml`)
+  expect(response.status()).toBe(200)
+  return page.evaluate(
+    (xml) => {
+      const parsed = new DOMParser().parseFromString(xml, 'application/xml')
+      if (parsed.querySelector('parsererror')) throw new Error(xml)
+      const [source] = parsed.children
+      const children = [...source!.children]
+      return {
+        root: source!.tagName,
+        about: children
+          .filter(({ tagName }) => tagName !== 'job')
+          .map(({ tagName, textContent }) => [tagName, textContent]),
+        jobs: children
+          .filter(({ tagName }) => tagName === 'job')
+          .map((job) =>
+            [...job.children].map(({ tagName, textContent }) => [
+              tagName,
+              textContent,
+            ]),
+          ),
+      }
+    },
+    await response.text(),
+  )
+}
+
+test('the feed has the open, public jobs of one company', async ({
+  page,
+  request,
+}) => {
+  const company = 'Boards & Sons'
+  await signUpWithCompany(page, 'Owner', company)
+  const slug = 'boards-sons'
+  const path = `/api/public/${slug}/jobs.xml`
+  expect(await readFeed(page, slug)).toEqual({
+    root: 'source',
+    about: [
+      ['publisher', company],
+      ['publisherurl', `http://localhost:3100/jobs/${slug}`],
+    ],
+    jobs: [],
+  })
+
+  const title = 'R&D ]]> <Cook>'
+  const url = await publishJob(page, title, 'Soup ]]> & <bread>')
+  await setAddress(company, 'Office', ['BE', '10115', 'DE'])
+  await queryDatabase(
+    'open',
+    `insert into job (organization_id, location_id, title, slug, status,
+       visibility, published_at, workplace_type, employment_type,
+       experience_level, salary_min, salary_currency, salary_period,
+       description)
+     select l.organization_id, l.id, j.title, lower(j.title), j.status,
+       j.visibility, now() - j.age * interval '1 day', j.workplace, 'part_time',
+       'lead', j.salary, 'EUR', 'year', '<p>Text</p>'
+     from location l join organization o on o.id = l.organization_id, (values
+       ('Onsite', 'open', 'public', 1, 'onsite', 50000),
+       ('Hybrid', 'open', 'public', 2, 'hybrid', null),
+       ('Remote', 'open', 'public', 3, 'remote', null),
+       ('Unlisted', 'open', 'unlisted', 1, 'onsite', null),
+       ('Draft', 'draft', 'public', 1, 'onsite', null),
+       ('Closed', 'closed', 'public', 1, 'onsite', null),
+       ('Archived', 'archived', 'public', 1, 'onsite', null)
+     ) as j (title, status, visibility, age, workplace, salary)
+     where o.name = $1`,
+    [company],
+  )
+  const { jobs } = await readFeed(page, slug)
+  for (const job of jobs) {
+    expect(job.map(([name]) => name)).toEqual(elements)
+  }
+  const [cook, onsite, hybrid, remote, ...others] = jobs.map(
+    (job) => Object.fromEntries(job) as Record<string, string>,
+  )
+  expect(others).toEqual([])
+  expect(cook).toEqual({
+    title,
+    date: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/) as unknown,
+    referencenumber: cook!.requisitionid,
+    requisitionid: expect.stringMatching(/^[\da-f-]{36}$/) as unknown,
+    url,
+    company,
+    city: '',
+    state: '',
+    country: '',
+    postalcode: '',
+    salary: '',
+    jobtype: 'fulltime',
+    remotetype: '',
+    experience: '',
+    description: expect.any(String) as unknown,
+  })
+  // The description is HTML, which a board shows as it was typed.
+  expect(
+    await page.evaluate(
+      (html) =>
+        new DOMParser().parseFromString(html, 'text/html').body.textContent,
+      cook!.description!,
+    ),
+  ).toBe('Soup ]]> & <bread>')
+  expect(onsite).toMatchObject({
+    title: 'Onsite',
+    city: 'Berlin',
+    state: 'BE',
+    country: 'DE',
+    postalcode: '10115',
+    salary: 'From €50,000 per year',
+    jobtype: 'parttime',
+    remotetype: '',
+    experience: 'Lead',
+    description: '<p>Text</p>',
+  })
+  expect(hybrid).toMatchObject({ city: 'Berlin', remotetype: 'Hybrid remote' })
+  expect(remote).toMatchObject({
+    city: 'Remote',
+    state: '',
+    country: 'DE',
+    postalcode: '',
+    remotetype: 'Fully remote',
+  })
+
+  const feed = await request.get(path)
+  expect(await feed.text()).not.toMatch(/Hidden Street|<email/)
+  expect(feed.headers()).toMatchObject({
+    'content-type': 'application/xml; charset=utf-8',
+    'access-control-allow-origin': '*',
+    'cache-control': 'public, max-age=300',
+  })
+  expect((await request.post(path)).status()).toBe(405)
+  const nobody = await request.get('/api/public/nobody/jobs.xml')
+  expect(nobody.status()).toBe(404)
+  expect(nobody.headers()['access-control-allow-origin']).toBe('*')
+
+  // Another company's feed has none of them.
+  await createCompany(page, 'Bare Boards')
+  expect((await readFeed(page, 'bare-boards')).jobs).toEqual([])
+})
+
+test('an experience level is saved, copied, published and cleared', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Level Heads')
+  const url = await publishJob(page, 'Cook')
+  await expect(experience(page)).toHaveValue('')
+  await experience(page).selectOption('Senior level')
+  await expect(page.getByText(/^You have unsaved changes/)).toBeVisible()
+  await press(page, 'Discard')
+  await expect(experience(page)).toHaveValue('')
+  await experience(page).selectOption('Senior level')
+  await save(page)
+  await reload(page)
+  await expect(experience(page)).toHaveValue('senior')
+
+  const level = async () => {
+    const { jobs } = await readFeed(page, 'level-heads')
+    expect(jobs).toHaveLength(1)
+    const html = await (await page.request.get(url)).text()
+    const [, data] = /<script[^>]*ld\+json[^>]*>(.*?)<\/script>/s.exec(html)!
+    const posting = JSON.parse(data!) as Record<string, unknown>
+    return [
+      jobs[0]!.find(([name]) => name === 'experience')![1],
+      posting.experienceRequirements,
+    ]
+  }
+  expect(await level()).toEqual(['Senior level', 'Senior level'])
+
+  const details = page.url()
+  await press(page, 'More')
+  await page.getByRole('menuitem', { name: 'Duplicate job' }).click()
+  await expect(page.getByRole('heading', { name: 'Cook (copy)' })).toBeVisible()
+  await expect(experience(page)).toHaveValue('senior')
+
+  await page.goto(details)
+  await reload(page)
+  await experience(page).selectOption('Not specified')
+  await save(page)
+  await reload(page)
+  await expect(experience(page)).toHaveValue('')
+  expect(await level()).toEqual(['', undefined])
+
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  expect((await readFeed(page, 'level-heads')).jobs).toEqual([])
+})
+
+test('the job form says what job boards miss in the location', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Missing Places'
+  const none = 'Job boards need a location. A full address improves visibility.'
+  const full =
+    'A full address improves visibility. Add the region, postal code and country of this location in Settings > Locations.'
+  const country =
+    'A country improves visibility. Add it to this location in Settings > Locations.'
+  await signUpWithCompany(page, 'Owner', company, { sample: true })
+  for (const [name, address] of [
+    ['Complete', ['BE', '10115', 'DE']],
+    ['No region', ['', '10115', 'DE']],
+    ['No code', ['BE', '', 'DE']],
+    ['No country', ['BE', '10115', '']],
+  ] as const) {
+    await setAddress(company, name, [...address])
+  }
+  await createDraft(page, 'Cook', 'Food')
+  await reload(page)
+  await expect(note(page)).toHaveText(none)
+  await expect(locationField(page)).toHaveAccessibleDescription(none)
+
+  for (const [name, onsite, remote] of [
+    ['No region', full, ''],
+    ['No code', full, ''],
+    ['No country', full, country],
+    ['Complete', '', ''],
+    // Added here, so it has no address.
+    ['Brand New', full, country],
+  ] as const) {
+    await chooseLocation(page, name)
+    for (const [workplace, text] of [
+      ['On-site', onsite],
+      ['Remote', remote],
+      ['Hybrid', onsite],
+    ] as const) {
+      await press(page, workplace)
+      await expect(note(page)).toHaveText(text ? [text] : [])
+    }
+  }
+
+  // Only a public job is on job boards. Saving works with the note there.
+  await page.getByRole('radio', { name: /^Unlisted/ }).check()
+  await expect(note(page)).toHaveCount(0)
+  await page.getByRole('radio', { name: /^Public/ }).check()
+  await expect(note(page)).toHaveText(full)
+  await expect(
+    page.getByText(
+      'Listed on your careers page, widget and job feed, and search engines can find it.',
+    ),
+  ).toBeVisible()
+  await save(page)
+  await expect(note(page)).toHaveText(full)
+
+  // The link asks first when there is something to lose.
+  const link = page.getByRole('link', { name: 'Settings > Locations' })
+  await page.getByLabel('Job title').fill('Chef')
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await link.click()
+  await expect(page.getByLabel('Job title')).toHaveValue('Chef')
+  await press(page, 'Discard')
+  await link.click()
+  await press(page, 'Edit address of Brand New')
+  await page.getByLabel('Region or state').fill('BE')
+  await page.getByLabel('Postal code').fill('10115')
+  await page.getByLabel('Country', { exact: true }).selectOption('Germany')
+  await press(page, 'Save address')
+  await expect(page.getByText('Address of Brand New saved.')).toBeVisible()
+  await page.goBack()
+  await expect(locationField(page)).toHaveValue('Brand New')
+  await expect(note(page)).toHaveCount(0)
+
+  // A new job starts without a location. The sample job is never on a board.
+  await page.goto('/dashboard/jobs/new')
+  await expect(note(page)).toHaveText(none)
+  const [sample] = await queryDatabase<{ id: string }>(
+    'open',
+    `select job.id from job join organization o on o.id = organization_id
+     where o.name = $1 and is_sample`,
+    [company],
+  )
+  await page.goto(`/dashboard/jobs/${sample!.id}/details`)
+  await expect(experience(page)).toBeVisible()
+  await expect(note(page)).toHaveCount(0)
+})
+
+test('without the list of locations, only a missing location is noted', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Lost Places')
+  await createDraft(page, 'Placeless', 'Food')
+  await createDraft(page, 'Placed', 'Food')
+  await chooseLocation(page, 'Rome')
+  await expect(note(page)).toBeVisible()
+  await save(page)
+
+  // Nothing else has a "countryCode".
+  await page.route('**/_serverFn/**', async (route) => {
+    const response = await route.fetch()
+    if ((await response.text()).includes('countryCode')) await route.abort()
+    else await route.fulfill({ response })
+  })
+  for (const [title, place, text] of [
+    ['Placed', 'Rome', []],
+    ['Placeless', 'No location', [/^Job boards need a location/]],
+  ] as const) {
+    await page.goto('/dashboard/jobs?status=draft')
+    await page.getByRole('link', { name: title, exact: true }).click()
+    await page.getByRole('link', { name: 'Details' }).click()
+    await expect(
+      page.getByText('The locations could not be loaded.'),
+    ).toBeVisible({ timeout: 20_000 })
+    await expect(locationField(page)).toHaveValue(place)
+    await expect(note(page)).toHaveText([...text])
+  }
+})
+
+test('a member asks an owner or admin for the address', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Asked Places')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await createDraft(member, 'Cook', 'Food')
+  await chooseLocation(member, 'Rome')
+  await expect(note(member)).toHaveText(
+    'A full address improves visibility. Ask an owner or admin to add them.',
+  )
+  await press(member, 'Remote')
+  await expect(note(member)).toHaveText(
+    'A country improves visibility. Ask an owner or admin to add it.',
+  )
+  await expect(note(member).getByRole('link')).toHaveCount(0)
+})
+
+test('the address of the feed is copied in the settings', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', `Boards${'x'.repeat(40)}`)
+  const slug = `boards${'x'.repeat(40)}`
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 375, height: 700 })
+  await page.goto('/settings/careers')
+  const section = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Job boards' }) })
+  await expect(section).toContainText(
+    `localhost:3100/api/public/${slug}/jobs.xml`,
+  )
+  await expect(section).toContainText('look for “XML feed” in the board')
+  await expect(
+    page.locator('section').filter({ hasText: 'Job boards' }).locator('+ *'),
+  ).toContainText('For developers')
+  const copied = section.getByRole('button', { name: 'Copied' })
+  // Works once React is ready.
+  await expect(async () => {
+    await section.getByRole('button', { name: 'Copy link' }).click()
+    await expect(copied).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    `http://localhost:3100/api/public/${slug}/jobs.xml`,
+  )
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('no'))
+  })
+  await copied.click()
+  await expect(section.getByRole('status')).toHaveText(
+    /^Your browser didn't allow copying\./,
+  )
+})

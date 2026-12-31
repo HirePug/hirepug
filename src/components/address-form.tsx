@@ -67,7 +67,7 @@ export function AddressForm({
           className="text-[15px] leading-[1.45] text-muted-foreground"
         >
           Search engines and job sites can see this address when an open, listed
-          job here is not remote.
+          job here is not remote. For a remote job they see only the country.
         </p>
       </div>
       <Field label="Street and number" autoFocus {...field('address')} />

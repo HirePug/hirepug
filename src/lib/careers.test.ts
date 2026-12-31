@@ -54,6 +54,10 @@ it('jobPosting describes the location and salary', () => {
   })
   expect(jobPosting(job, company)).not.toHaveProperty('baseSalary')
   expect(jobPosting(job, company)).not.toHaveProperty('validThrough')
+  expect(jobPosting(job, company)).not.toHaveProperty('experienceRequirements')
+  expect(
+    jobPosting({ ...job, experienceLevel: 'mid' }, company),
+  ).toHaveProperty('experienceRequirements', 'Mid level')
   const closesAt = new Date('2027-01-31T18:29Z')
   expect(jobPosting({ ...job, closesAt }, company)).toHaveProperty(
     'validThrough',

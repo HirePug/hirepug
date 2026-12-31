@@ -1,5 +1,5 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { useBlocker, useHydrated } from '@tanstack/react-router'
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { Link, useBlocker, useHydrated } from '@tanstack/react-router'
 import {
   createContext,
   useContext,
@@ -18,21 +18,25 @@ import {
 } from '#/components/form.tsx'
 import { ManagedChoiceField } from '#/components/managed-choice-field.tsx'
 import type { ManagedListQuery } from '#/components/managed-choice-field.tsx'
+import type { ManagedItem } from '#/components/managed-list.tsx'
 import { Section } from '#/components/page.tsx'
 import { RichTextField } from '#/components/rich-text-editor.tsx'
 import { Segmented } from '#/components/segmented.tsx'
 import { TimeZoneField } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { noAddress } from '#/lib/address.ts'
 import {
   addDepartmentForJob,
   departmentsQuery,
 } from '#/lib/functions/departments.ts'
 import { addLocationForJob, locationsQuery } from '#/lib/functions/locations.ts'
+import { viewerQuery } from '#/lib/functions/session.ts'
 import {
   canCloseAt,
   closingDateInPast,
   closingMoment,
   employmentTypes,
+  experienceLevels,
   jobSchema,
   jobVisibilities,
   keysOf,
@@ -49,6 +53,7 @@ export const newJob: JobInput = {
   locationId: null,
   workplaceType: 'onsite',
   employmentType: 'full_time',
+  experienceLevel: null,
   description: '',
   salaryMin: null,
   salaryMax: null,
@@ -60,7 +65,7 @@ export const newJob: JobInput = {
 
 const visibilityHints = {
   public:
-    'Listed on your careers page and widget, and search engines can find it.',
+    'Listed on your careers page, widget and job feed, and search engines can find it.',
   unlisted: 'Only people with the link can find it. They can still apply.',
 }
 
@@ -100,6 +105,7 @@ const serialize = (form: HTMLFormElement | null) =>
 const uncontrolled = [
   'title',
   'employmentType',
+  'experienceLevel',
   'salaryMin',
   'salaryMax',
   'salaryCurrency',
@@ -336,6 +342,49 @@ function Form({
   const [period, setPeriod] = useState(job.salaryPeriod)
   const [visibility, setVisibility] = useState(job.visibility)
 
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
+  /** What job boards miss in the chosen location. */
+  const locationNote = (place?: ManagedItem) => {
+    if (visibility !== 'public' || isSample) return
+    if (!place) {
+      return 'Job boards need a location. A full address improves visibility.'
+    }
+    const { region, postalCode, countryCode } = place.address ?? noAddress
+    const remote = workplace === 'remote'
+    if (countryCode && (remote || (region && postalCode))) return
+    const settings = (
+      <Link
+        to="/settings/locations"
+        className="font-semibold text-link underline underline-offset-2 hover:text-primary"
+      >
+        Settings &gt; Locations
+      </Link>
+    )
+    const canManage = viewer?.organization?.canManage
+    return remote ? (
+      <>
+        A country improves visibility.{' '}
+        {canManage ? (
+          <>Add it to this location in {settings}.</>
+        ) : (
+          'Ask an owner or admin to add it.'
+        )}
+      </>
+    ) : (
+      <>
+        A full address improves visibility.{' '}
+        {canManage ? (
+          <>
+            Add the region, postal code and country of this location in{' '}
+            {settings}.
+          </>
+        ) : (
+          'Ask an owner or admin to add them.'
+        )}
+      </>
+    )
+  }
+
   const live = salaryNote(from, to, currency, salaryPeriods[period])
   const salaryError =
     errors.salaryMin ?? errors.salaryMax ?? errors.salaryCurrency
@@ -416,29 +465,6 @@ function Form({
               onAdding={setAddingDepartment}
             />
           </div>
-          <div className="min-w-0 flex-[1_1_240px]">
-            <ManagedChoiceField
-              ref={locationRef}
-              label="Location"
-              name="locationId"
-              noun="location"
-              query={locationsQuery}
-              addItem={addLocationForJob}
-              saved={
-                job.locationId
-                  ? { id: job.locationId, name: location }
-                  : undefined
-              }
-              error={errors.locationId}
-              onError={(message) =>
-                setErrors((all) => ({ ...all, locationId: message }))
-              }
-              onChange={changed}
-              onAdding={setAddingLocation}
-            />
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-5">
           <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
             <span className="text-[15px] leading-tight font-semibold">
               Workplace
@@ -458,6 +484,8 @@ function Form({
               }}
             />
           </div>
+        </div>
+        <div className="flex flex-wrap gap-5">
           <div className="min-w-0 flex-[1_1_240px]">
             <NativeSelectField
               label="Employment"
@@ -471,6 +499,43 @@ function Form({
               ))}
             </NativeSelectField>
           </div>
+          <div className="min-w-0 flex-[1_1_240px]">
+            <NativeSelectField
+              label="Experience level"
+              name="experienceLevel"
+              defaultValue={job.experienceLevel ?? ''}
+            >
+              <option value="">Not specified</option>
+              {keysOf(experienceLevels).map((value) => (
+                <option key={value} value={value}>
+                  {experienceLevels[value]}
+                </option>
+              ))}
+            </NativeSelectField>
+          </div>
+        </div>
+        {/* Last, so that its note moves no other field here when it changes. */}
+        <div>
+          <ManagedChoiceField
+            ref={locationRef}
+            label="Location"
+            name="locationId"
+            noun="location"
+            query={locationsQuery}
+            addItem={addLocationForJob}
+            saved={
+              job.locationId
+                ? { id: job.locationId, name: location }
+                : undefined
+            }
+            error={errors.locationId}
+            note={locationNote}
+            onError={(message) =>
+              setErrors((all) => ({ ...all, locationId: message }))
+            }
+            onChange={changed}
+            onAdding={setAddingLocation}
+          />
         </div>
       </Section>
       <Section
