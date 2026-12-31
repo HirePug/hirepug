@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { AddToJob } from '#/components/add-to-job.tsx'
 import { ConfirmButton, CopyButton } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import {
@@ -140,10 +141,21 @@ function Candidate() {
             tags={candidate.tags}
             canTag={canTag}
           >
-            <PoolButton
+            {canTag && (
+              <PoolButton
+                candidateId={candidate.id}
+                name={candidate.fullName}
+                pool={candidate.pool}
+              />
+            )}
+            <AddToJob
               candidateId={candidate.id}
               name={candidate.fullName}
-              pool={candidate.pool}
+              canAdd={candidate.canAddToJob}
+              jobIds={candidate.applications.map(({ jobId }) => jobId)}
+              hasResume={candidate.applications.some(
+                ({ resumeFileId }) => resumeFileId,
+              )}
             />
           </PersonTags>
         }
@@ -184,14 +196,14 @@ function Candidate() {
             count === 0
               ? undefined
               : canManage
-                ? `${count} ${count === 1 ? 'job' : 'jobs'} they applied for.`
+                ? `In ${count} ${count === 1 ? 'job' : 'jobs'}.`
                 : `${count} ${count === 1 ? 'application' : 'applications'} that you can see.`
           }
         >
           {count === 0 ? (
             <p className="text-muted-foreground">
               {canManage
-                ? 'They have not applied for a job yet.'
+                ? 'They are not in a job yet.'
                 : 'No applications that you can see.'}
             </p>
           ) : (

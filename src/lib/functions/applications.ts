@@ -389,6 +389,16 @@ export const addCandidate = createServerFn({ method: 'POST' })
     }),
   )
 
+/** Adds someone the team knows to another job. Nobody gets an email. */
+export const addToJob = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    z.object({ jobId: id, candidateId: id, applicationId: id.optional() }),
+  )
+  .handler(({ data, context }) =>
+    applications.addToJob(context.membership, data),
+  )
+
 export const updateCandidate = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(fromForm(candidateSchema.extend({ candidateId: id })))

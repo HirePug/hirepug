@@ -10,6 +10,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   notInArray,
   or,
   sql,
@@ -57,10 +58,12 @@ import {
   memberWorksWithCandidates,
   seesJob,
   seesNote,
+  seesPool,
 } from '#/server/db/job-access.ts'
 import { findAttached, isTemplateFile } from '#/server/db/files.ts'
 import type { Attached } from '#/server/db/files.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { lockOrganization } from '#/server/db/managed-list.ts'
 import {
   lockReasonForUse,
   rejectedReason,
@@ -126,7 +129,11 @@ async function lockCandidate(
   // Not in one query: Postgres would leave out an application that was added
   // while this waited for the lock.
   const [person] = await tx
-    .select({ canTag: canTag(viewer), canEdit: canEdit(viewer) })
+    .select({
+      canTag: canTag(viewer),
+      canEdit: canEdit(viewer),
+      isSample: candidate.isSample,
+    })
     .from(candidate)
     .where(condition)
   return person
@@ -190,6 +197,59 @@ export async function savePerson(
   return { id: person.id, keptDetails }
 }
 
+/** The first stage of a job, for new people. `addedBy` is the team member who
+ * adds them, and fails without the right to. */
+async function findFirstStage(
+  tx: Tx,
+  orgId: string,
+  jobId: string,
+  addedBy?: Viewer,
+) {
+  const [first] = await tx
+    .select({ id: stage.id, isSample: job.isSample })
+    .from(stage)
+    .innerJoin(job, eq(job.id, stage.jobId))
+    .where(
+      and(
+        eq(stage.organizationId, orgId),
+        eq(stage.jobId, jobId),
+        eq(stage.kind, 'applied'),
+        addedBy && seesJob(addedBy, stage.jobId),
+      ),
+    )
+  if (!first) throw new Error('This job does not exist.')
+  if (addedBy) await checkRight(tx, addedBy, 'workWithCandidates', jobId)
+  if (first.isSample) throw new Error(sampleRefused)
+  return first.id
+}
+
+/** Adds an application and the start of its timeline. Fails with `refusal` if
+ * the person has one for this job. */
+async function startApplication(
+  tx: Tx,
+  values: typeof application.$inferInsert,
+  refusal: string,
+  actorId?: string,
+  sourceText = ADDED_BY_TEAM,
+) {
+  const [created] = await tx
+    .insert(application)
+    .values(values)
+    .onConflictDoNothing()
+    .returning({ id: application.id })
+  // Also undoes what the transaction did before.
+  if (!created) throw new Error(refusal)
+  await tx.insert(activity).values({
+    organizationId: values.organizationId,
+    applicationId: created.id,
+    actorId,
+    type: 'applied',
+    // Its own copy, because sources can be renamed.
+    data: { origin: values.origin, source: sourceText },
+  })
+  return created.id
+}
+
 /** Adds an application in the Applied stage. Fails if this email has one. For
  * `keptDetails`, see `savePerson`. */
 export function createApplication(
@@ -200,22 +260,7 @@ export function createApplication(
   const { fullName, email, phone, linkedinUrl, addedBy } = input
   const actorId = addedBy?.userId
   return getDb().transaction(async (tx) => {
-    const [applied] = await tx
-      .select({ id: stage.id, isSample: job.isSample })
-      .from(stage)
-      .innerJoin(job, eq(job.id, stage.jobId))
-      .where(
-        and(
-          eq(stage.organizationId, orgId),
-          eq(stage.jobId, jobId),
-          eq(stage.kind, 'applied'),
-          addedBy && seesJob(addedBy, stage.jobId),
-        ),
-      )
-    if (!applied) throw new Error('This job does not exist.')
-    if (addedBy) await checkRight(tx, addedBy, 'workWithCandidates', jobId)
-    if (applied.isSample) throw new Error(sampleRefused)
-
+    const stageId = await findFirstStage(tx, orgId, jobId, addedBy)
     const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
     const from = await findSourceForUse(tx, orgId, input.source)
     const { location = null, websiteUrl = null } = input
@@ -236,31 +281,25 @@ export function createApplication(
           })
           .returning({ id: file.id })
       : []
-    const [created] = await tx
-      .insert(application)
-      .values({
+    const applicationId = await startApplication(
+      tx,
+      {
         organizationId: orgId,
         jobId,
         candidateId,
-        stageId: applied.id,
+        stageId,
         origin,
         sourceId: from?.id,
         resumeFileId: resume?.id,
         coverLetter: input.coverLetter,
         consentGivenAt: input.consentGivenAt,
-      })
-      .onConflictDoNothing()
-      .returning({ id: application.id })
-    // Also undoes the changes above.
-    if (!created) {
-      throw new Error(
-        actorId
-          ? 'This candidate has already applied for this job.'
-          : 'You have already applied for this job.',
-      )
-    }
-
-    const applicationId = created.id
+      },
+      actorId
+        ? 'This candidate has already applied for this job.'
+        : 'You have already applied for this job.',
+      actorId,
+      from?.name,
+    )
     if (input.answers.length > 0) {
       await tx.insert(applicationAnswer).values(
         input.answers.map((answer) => ({
@@ -270,14 +309,6 @@ export function createApplication(
         })),
       )
     }
-    await tx.insert(activity).values({
-      organizationId: orgId,
-      applicationId,
-      actorId,
-      type: 'applied',
-      // Its own copy, because sources can be renamed.
-      data: { origin, source: from?.name ?? ADDED_BY_TEAM },
-    })
     return { id: applicationId, keptDetails }
   })
 }
@@ -607,6 +638,11 @@ const canTag = (viewer: Viewer) =>
 const canEdit = (viewer: Viewer) =>
   sql<boolean>`${canEditDetails(viewer, candidate.id)}`
 
+/** The same for whether they may add them to a job, which need not be one that
+ * the person is in. Not the people of the sample job, who go away with it. */
+const canAddToJob = (viewer: Viewer) =>
+  sql<boolean>`(${and(seesPool(viewer), eq(candidate.isSample, false))})`
+
 // Not whether they are in the talent pool, which not everyone may know.
 const {
   pooledAt: _,
@@ -657,6 +693,7 @@ export async function findCandidate(viewer: Viewer, candidateId: string) {
       canWork: canWork(viewer),
       canTag: canTag(viewer),
       canEdit: canEdit(viewer),
+      canAddToJob: canAddToJob(viewer),
     })
     .from(candidate)
     .where(isCandidate(viewer, candidateId))
@@ -705,6 +742,68 @@ export async function updateCandidate(
     await tx.update(candidate).set(input).where(eq(candidate.id, candidateId))
   })
 }
+
+/** Adds someone to another job, in its first stage. The timeline does not say
+ * from which one, because not everyone on the new job may see that. */
+export const addToJob = (
+  viewer: Viewer,
+  {
+    jobId,
+    candidateId,
+    applicationId,
+  }: {
+    jobId: string
+    candidateId: string
+    /** Whose resume it gets. Without one, that of their newest application with a
+     * resume that the viewer can see. */
+    applicationId?: string
+  },
+) =>
+  getDb().transaction(async (tx) => {
+    const { orgId } = viewer
+    // First, in the same order as deleting a company.
+    await lockOrganization(tx, orgId)
+    const stageId = await findFirstStage(tx, orgId, jobId, viewer)
+    const person = await lockCandidate(
+      tx,
+      viewer,
+      isCandidate(viewer, candidateId),
+    )
+    if (!person) throw new Error('This candidate does not exist.')
+    if (person.isSample) throw new Error(sampleRefused)
+    const [from] = await tx
+      .select({ resumeFileId: application.resumeFileId })
+      .from(application)
+      .where(
+        and(
+          eq(application.organizationId, orgId),
+          eq(application.candidateId, candidateId),
+          hasRight(viewer, 'seeCandidates', application.jobId),
+          applicationId
+            ? eq(application.id, applicationId)
+            : isNotNull(application.resumeFileId),
+        ),
+      )
+      .orderBy(...newestFirst)
+      .limit(1)
+    if (applicationId && !from) {
+      throw new Error('This application does not exist.')
+    }
+    const id = await startApplication(
+      tx,
+      {
+        organizationId: orgId,
+        jobId,
+        candidateId,
+        stageId,
+        origin: 'sourced',
+        resumeFileId: from?.resumeFileId,
+      },
+      'This candidate already has an application for this job.',
+      viewer.userId,
+    )
+    return { id }
+  })
 
 const namedSender = alias(user, 'named_sender')
 
@@ -1016,6 +1115,7 @@ export async function findApplication(
       canManageJob: sql<boolean>`${hasRight(viewer, 'manageJob', application.jobId)}`,
       tags: tagsOf(candidate.id),
       canTag: canTag(viewer),
+      canAddToJob: canAddToJob(viewer),
       status: application.status,
       rejectedReason,
       rejection: {
@@ -1054,63 +1154,82 @@ export async function findApplication(
     )
   if (!found) return undefined
 
-  const [pool, stages, answers, notes, timeline, loaded] = await Promise.all([
-    findPooled(viewer, found.candidate.id),
-    db
-      .select({
-        id: stage.id,
-        name: stage.name,
-        kind: stage.kind,
-        scorecard: stage.scorecard,
-      })
-      .from(stage)
-      .where(eq(stage.jobId, found.job.id))
-      .orderBy(asc(stage.position)),
-    db
-      .select({
-        id: jobQuestion.id,
-        question: jobQuestion.label,
-        value: applicationAnswer.value,
-      })
-      .from(applicationAnswer)
-      .innerJoin(jobQuestion, eq(jobQuestion.id, applicationAnswer.questionId))
-      .where(eq(applicationAnswer.applicationId, applicationId))
-      .orderBy(asc(jobQuestion.position)),
-    db
-      .select({
-        id: note.id,
-        authorId: note.authorId,
-        author: user.name,
-        body: note.body,
-        isPrivate: note.isPrivate,
-        createdAt: note.createdAt,
-      })
-      .from(note)
-      .leftJoin(user, eq(user.id, note.authorId))
-      .where(
-        and(
-          eq(note.applicationId, applicationId),
-          seesNote(viewer, found.job.id),
-        ),
-      )
-      .orderBy(desc(note.createdAt), asc(note.id)),
-    db
-      .select({
-        id: activity.id,
-        actor: user.name,
-        type: activity.type,
-        data: activity.data,
-        createdAt: activity.createdAt,
-      })
-      .from(activity)
-      .leftJoin(user, eq(user.id, activity.actorId))
-      .where(eq(activity.applicationId, applicationId))
-      .orderBy(desc(activity.createdAt), asc(activity.id)),
-    readEmails(viewer, eq(application.id, applicationId), known, part),
-  ])
+  const [pool, others, stages, answers, notes, timeline, loaded] =
+    await Promise.all([
+      findPooled(viewer, found.candidate.id),
+      db
+        .select({ id: application.id, jobId: job.id, jobTitle: job.title })
+        .from(application)
+        .innerJoin(job, eq(job.id, application.jobId))
+        .where(
+          and(
+            eq(application.organizationId, viewer.orgId),
+            eq(application.candidateId, found.candidate.id),
+            ne(application.id, applicationId),
+            hasRight(viewer, 'seeCandidates', application.jobId),
+          ),
+        )
+        .orderBy(...newestFirst),
+      db
+        .select({
+          id: stage.id,
+          name: stage.name,
+          kind: stage.kind,
+          scorecard: stage.scorecard,
+        })
+        .from(stage)
+        .where(eq(stage.jobId, found.job.id))
+        .orderBy(asc(stage.position)),
+      db
+        .select({
+          id: jobQuestion.id,
+          question: jobQuestion.label,
+          value: applicationAnswer.value,
+        })
+        .from(applicationAnswer)
+        .innerJoin(
+          jobQuestion,
+          eq(jobQuestion.id, applicationAnswer.questionId),
+        )
+        .where(eq(applicationAnswer.applicationId, applicationId))
+        .orderBy(asc(jobQuestion.position)),
+      db
+        .select({
+          id: note.id,
+          authorId: note.authorId,
+          author: user.name,
+          body: note.body,
+          isPrivate: note.isPrivate,
+          createdAt: note.createdAt,
+        })
+        .from(note)
+        .leftJoin(user, eq(user.id, note.authorId))
+        .where(
+          and(
+            eq(note.applicationId, applicationId),
+            seesNote(viewer, found.job.id),
+          ),
+        )
+        .orderBy(desc(note.createdAt), asc(note.id)),
+      db
+        .select({
+          id: activity.id,
+          actor: user.name,
+          type: activity.type,
+          data: activity.data,
+          createdAt: activity.createdAt,
+        })
+        .from(activity)
+        .leftJoin(user, eq(user.id, activity.actorId))
+        .where(eq(activity.applicationId, applicationId))
+        .orderBy(desc(activity.createdAt), asc(activity.id)),
+      readEmails(viewer, eq(application.id, applicationId), known, part),
+    ])
   return {
     ...found,
     pool,
+    /** Their other applications that the viewer can see. */
+    others,
     stages,
     answers,
     notes,

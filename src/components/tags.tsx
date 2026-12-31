@@ -74,22 +74,22 @@ export function PersonTags({
   name: string
   tags: Tag[]
   canTag: boolean
-  /** Another button, for who can tag. */
+  /** Other buttons. */
   children: ReactNode
 }) {
-  if (!canTag && person.tags.length === 0) return null
   return (
-    <div className="flex flex-wrap items-start gap-x-1 gap-y-1.5">
+    <div className="flex flex-wrap items-start gap-x-1 gap-y-1.5 not-has-[button,li]:hidden">
       {/* First, so that the open list stays where it is. */}
-      {canTag && (
-        <div className="-my-1.5 -ml-3.5 flex shrink-0 flex-wrap">
-          <TagPicker {...person} withText />
-          {children}
+      <div className="-my-1.5 -ml-3.5 flex max-w-[calc(100%+0.875rem)] shrink-0 flex-wrap empty:hidden">
+        {canTag && <TagPicker {...person} withText />}
+        {children}
+      </div>
+      {/* On a line of their own when there is little room beside the buttons. */}
+      {person.tags.length > 0 && (
+        <div className="min-w-0 flex-1 basis-64 pt-[3px] max-sm:basis-full">
+          <TagList tags={person.tags} />
         </div>
       )}
-      <div className="min-w-0 flex-1 pt-[3px] max-sm:basis-full">
-        <TagList tags={person.tags} />
-      </div>
     </div>
   )
 }
