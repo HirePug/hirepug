@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import type { ReactNode, Ref } from 'react'
+import { useLayoutEffect } from 'react'
+import type { ReactNode, Ref, RefObject } from 'react'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { PageTitle } from '#/components/page.tsx'
 import { jobsKey } from '#/lib/functions/jobs.ts'
@@ -56,6 +57,25 @@ export function PersonHeader({
   )
 }
 
+/** Gives the name of the person the focus, when what had it is gone. */
+export function focusName(title = document.querySelector('h1')) {
+  if (!title || document.activeElement !== document.body) return
+  title.tabIndex = -1
+  title.focus({ preventScroll: true })
+}
+
+/** The same for a button that goes away with the right to use it. */
+export function useFocusNameAfter(button: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const own = button.current
+    const title = document.querySelector('h1')
+    return () => {
+      if (title && document.activeElement === own)
+        queueMicrotask(() => focusName(title))
+    }
+  }, [button])
+}
+
 /** Goes from the page of someone who can no longer be seen to the candidates, and
  * forgets them. Whoever did not wait stays where they are. */
 export function useLeavePerson() {
@@ -70,11 +90,6 @@ export function useLeavePerson() {
       type: 'inactive',
       fetchStatus: 'idle',
     })
-    // The button had it, and is gone.
-    const title = document.querySelector('h1')
-    if (here && title && document.activeElement === document.body) {
-      title.tabIndex = -1
-      title.focus({ preventScroll: true })
-    }
+    if (here) focusName()
   }
 }

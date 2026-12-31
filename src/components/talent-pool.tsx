@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useHydrated, useNavigate } from '@tanstack/react-router'
 import { Bookmark, BookmarkPlus } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
 import {
@@ -20,7 +20,10 @@ import {
   errorMessage,
   useForm,
 } from '#/components/form.tsx'
-import { useLeavePerson } from '#/components/person-header.tsx'
+import {
+  useFocusNameAfter,
+  useLeavePerson,
+} from '#/components/person-header.tsx'
 import { nameId } from '#/components/stage-change.tsx'
 import { formatAgo, useTimeZone } from '#/components/time.tsx'
 import {
@@ -232,19 +235,7 @@ export function PoolButton({
     onClose: () => setOpen(false),
   })
 
-  // It goes away with the right to use it.
-  useLayoutEffect(() => {
-    const own = button.current
-    const title = document.querySelector('h1')
-    return () => {
-      if (!title || document.activeElement !== own) return
-      queueMicrotask(() => {
-        if (document.activeElement !== document.body) return
-        title.tabIndex = -1
-        title.focus({ preventScroll: true })
-      })
-    }
-  }, [])
+  useFocusNameAfter(button)
 
   async function change(save: () => Promise<unknown>, done: string) {
     setBusy(true)

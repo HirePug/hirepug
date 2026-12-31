@@ -331,6 +331,32 @@ describe('deleteCandidate', () => {
   }, 20_000)
 })
 
+it('someone in two jobs with one resume can be downloaded and deleted', async () => {
+  const { id, candidateId, key } = await apply('Grace')
+  const viewer = asOwner(orgA, ada)
+  await applications.addToJob(viewer, {
+    candidateId,
+    applicationId: id,
+    jobId: await jobs.createJob(viewer, { ...newJob, title: 'Waiter' }),
+  })
+  const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
+  const path = join(folder, 'export.zip')
+  writeFileSync(path, (await exportCandidate(viewer, candidateId))!)
+  execFileSync('unzip', ['-q', path, '-d', folder])
+  const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
+  expect(data.applications).toMatchObject([{ job: 'Waiter' }, { job: 'Cook' }])
+  for (const { resume } of data.applications) {
+    expect(readFileSync(join(folder, resume.file), 'utf8')).toBe('%PDF Grace')
+  }
+
+  await deletion.deleteCandidate(orgA, ada, candidateId)
+  expect(await rowsWith('grace')).toEqual([])
+  expect(await rowsWith(candidateId)).toEqual([])
+  await expect
+    .poll(() => getStorageDriver().get(key), { timeout: 10_000 })
+    .toBeNull()
+}, 20_000)
+
 it('deleteCandidate deletes emails that belong to no application', async () => {
   const grace = await apply('Grace')
   await apply('Linus')

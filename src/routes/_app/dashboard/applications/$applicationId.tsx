@@ -30,10 +30,11 @@ import {
   UserPlus,
 } from 'lucide-react'
 import { Tabs } from 'radix-ui'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { z } from 'zod'
+import { AddToJob } from '#/components/add-to-job.tsx'
 import { useAction, whileBusy } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
@@ -285,7 +286,8 @@ function Header({
   onDrawer: (opened?: OpenedStage) => void
   onWriteEmail: () => void
 }) {
-  const { id, candidate, job, stages, status, stageId, canWork } = application
+  const { id, candidate, job, others, stages, status, stageId, canWork } =
+    application
   const run = useAction(jobsKey)
   const timeZone = useTimeZone()
   /** The button that asked to reject, here or in the drawer. */
@@ -402,10 +404,20 @@ function Header({
             tags={application.tags}
             canTag={application.canTag}
           >
-            <PoolButton
+            {application.canTag && (
+              <PoolButton
+                candidateId={candidate.id}
+                name={candidate.fullName}
+                pool={application.pool}
+              />
+            )}
+            <AddToJob
               candidateId={candidate.id}
+              applicationId={id}
               name={candidate.fullName}
-              pool={application.pool}
+              canAdd={application.canAddToJob}
+              jobIds={[job.id, ...others.map(({ jobId }) => jobId)]}
+              hasResume={application.resume !== null}
             />
           </PersonTags>
         }
@@ -516,6 +528,23 @@ function Header({
           }
           onRequalify={() => bringBack({})}
         />
+      )}
+      {others.length > 0 && (
+        <p className="rounded-2xl bg-tint px-5 py-3.5 leading-normal wrap-anywhere">
+          Also applied to{' '}
+          {others.map((other, index) => (
+            <Fragment key={other.id}>
+              {index > 0 && ', '}
+              <Link
+                to="/dashboard/applications/$applicationId"
+                params={{ applicationId: other.id }}
+                className="font-semibold text-link underline underline-offset-2 hover:text-primary"
+              >
+                {other.jobTitle}
+              </Link>
+            </Fragment>
+          ))}
+        </p>
       )}
       <StageRow application={application} onOpen={onDrawer} />
       {drawer && (

@@ -278,13 +278,9 @@ test('the count above the applications does not tell a member about others', asy
   ).toBeVisible()
 
   await openCandidate(page, waiter, 'Bob Two')
-  await expect(
-    page.getByText('1 job they applied for.', { exact: true }),
-  ).toBeVisible()
+  await expect(page.getByText('In 1 job.', { exact: true })).toBeVisible()
   await openCandidate(page, waiter, 'Ann One')
-  await expect(
-    page.getByText('2 jobs they applied for.', { exact: true }),
-  ).toBeVisible()
+  await expect(page.getByText('In 2 jobs.', { exact: true })).toBeVisible()
 })
 
 test('an edit dialog that closes because the right is lost says why', async ({

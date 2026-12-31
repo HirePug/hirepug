@@ -218,9 +218,7 @@ test('adds someone who never applied, with the keyboard', async ({ page }) => {
   await page.keyboard.press('Enter')
   await expect(heading(page, 'Nora Never')).toBeVisible()
   await expect(toast(page, 'Added to the talent pool')).toBeVisible()
-  await expect(
-    page.getByText('They have not applied for a job yet.'),
-  ).toBeVisible()
+  await expect(page.getByText('They are not in a job yet.')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Emails' })).toHaveCount(0)
   await expect(button(page, 'Edit details')).toBeVisible()
 

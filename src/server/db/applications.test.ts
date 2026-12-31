@@ -1,15 +1,19 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
+import { roleRefused, sampleRefused } from '#/lib/jobs.ts'
+import type { JobRole } from '#/lib/jobs.ts'
 import { receiveApplication, sendJobLink } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { findEmailsLeft, getBilling } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
 import { saveNotificationSettings } from '#/server/db/emails.ts'
+import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
+import { createSampleJob } from '#/server/db/sample-job.ts'
 import {
   activity,
   application,
@@ -19,14 +23,18 @@ import {
   emailCount,
   emailMessage,
   file,
+  job as jobTable,
+  jobMember,
   member,
   note,
+  notification,
   organization,
   source,
   subscription,
   user,
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
+import { addPersonToPool } from '#/server/db/talent-pool.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { asOwner } from '../../../test/viewer.ts'
@@ -186,6 +194,291 @@ describe('createApplication', () => {
         linkedinUrl: 'https://linkedin.com/in/ada',
       },
     ])
+  })
+})
+
+describe('addToJob', () => {
+  let ada: Viewer
+  let mia: Viewer
+  /** The other job. */
+  let waiter: string
+  const already = 'This candidate already has an application for this job.'
+
+  beforeEach(async () => {
+    ada = asOwner(orgA.id, userA)
+    waiter = await createJob(orgA.id)
+    const [person] = await getDb()
+      .insert(user)
+      .values({ name: 'mia', email: 'mia@x.com' })
+      .returning()
+    mia = { orgId: orgA.id, userId: person!.id, role: 'member' }
+    await getDb()
+      .insert(member)
+      .values({ userId: mia.userId, organizationId: orgA.id, role: 'member' })
+  })
+
+  /** Gives Mia this role on a job, and no other. */
+  async function setRole(on: string, role?: JobRole) {
+    await getDb()
+      .delete(jobMember)
+      .where(and(eq(jobMember.jobId, on), eq(jobMember.userId, mia.userId)))
+    if (role) {
+      await getDb().insert(jobMember).values({
+        organizationId: orgA.id,
+        jobId: on,
+        userId: mia.userId,
+        role,
+      })
+    }
+  }
+
+  /** Someone who applies for a job. Returns ids. */
+  async function apply(to = jobId, more: Partial<NewApplication> = {}) {
+    const { id } = await applications.createApplication(orgA.id, to, {
+      ...input,
+      ...more,
+    })
+    const found = await applications.findApplication(ada, id)
+    return {
+      applicationId: id,
+      candidateId: found!.candidate.id,
+      resumeId: found!.resume?.id,
+    }
+  }
+  const find = async (viewer: Viewer, id: string) =>
+    (await applications.findApplication(viewer, id))!
+  const count = () => getDb().$count(application)
+
+  it('starts anew in the first stage, with only the resume', async () => {
+    await jobs.saveQuestion(ada, jobId, undefined, {
+      label: 'Why?',
+      type: 'short_text',
+      options: [],
+      required: true,
+    })
+    const [question] = await jobs.listQuestions(ada, jobId)
+    const { resumeId, ...from } = await apply(jobId, {
+      resume,
+      coverLetter: 'Dear team',
+      answers: [{ questionId: question!.id, value: 'Because' }],
+    })
+    await getDb()
+      .insert(note)
+      .values({ ...from, organizationId: orgA.id, body: 'x' })
+    await applications.changeApplications(ada, [from.applicationId], {
+      action: 'withdraw',
+    })
+    // Being on the hiring team is what brings notifications.
+    await setRole(waiter, 'can_hire')
+    const before = await find(ada, from.applicationId)
+    queueEmail.mockClear()
+
+    const { id } = await applications.addToJob(ada, { ...from, jobId: waiter })
+    const added = await find(ada, id)
+    expect(added).toMatchObject({
+      status: 'active',
+      source: 'Added by the team',
+      coverLetter: null,
+      consentGivenAt: null,
+      job: { id: waiter },
+      candidate: { id: from.candidateId },
+      resume: { id: resumeId, name: 'cv.pdf' },
+      answers: [],
+      notes: [],
+      emails: [],
+      timeline: [
+        {
+          type: 'applied',
+          actor: 'a',
+          data: { origin: 'sourced', source: 'Added by the team' },
+        },
+      ],
+    })
+    expect(added.timeline).toHaveLength(1)
+    expect(added.stageId).toBe(added.stages[0]!.id)
+    expect(Date.now() - added.appliedAt.getTime()).toBeLessThan(60_000)
+    const [stored] = await getDb()
+      .select({ origin: application.origin })
+      .from(application)
+      .where(eq(application.id, id))
+    expect(stored).toEqual({ origin: 'sourced' })
+    expect(await getDb().$count(file)).toBe(1)
+
+    // The first one is as it was, and only says that there is another.
+    expect(await find(ada, from.applicationId)).toEqual({
+      ...before,
+      others: [{ id, jobId: waiter, jobTitle: 'Engineer' }],
+    })
+    expect(queueEmail).not.toHaveBeenCalled()
+    expect(await getDb().$count(emailMessage)).toBe(0)
+    expect(await getDb().$count(notification)).toBe(0)
+  })
+
+  it('refuses a job that the person is in, also at the same moment', async () => {
+    const from = await apply()
+    await expect(
+      applications.addToJob(ada, { ...from, jobId }),
+    ).rejects.toThrow(already)
+    const results = await Promise.allSettled(
+      [1, 2, 3].map(() =>
+        applications.addToJob(ada, { ...from, jobId: waiter }),
+      ),
+    )
+    expect(
+      results.map((result) =>
+        result.status === 'rejected' ? result.reason.message : 'added',
+      ),
+    ).toEqual(expect.arrayContaining(['added', already, already]))
+    expect(await count()).toBe(2)
+    expect(await getDb().$count(activity)).toBe(2)
+  })
+
+  it('needs "Can hire" on the job, and to see the person', async () => {
+    const from = await apply()
+    const add = (more: object = {}) =>
+      applications.addToJob(mia, { ...from, jobId: waiter, ...more })
+    const canAdd = async () => (await find(mia, from.applicationId)).canAddToJob
+
+    await setRole(jobId, 'can_review')
+    expect(await canAdd()).toBe(false)
+    await expect(add()).rejects.toThrow('This job does not exist.')
+    for (const role of ['can_review', 'can_create'] as const) {
+      await setRole(waiter, role)
+      await expect(add(), role).rejects.toThrow(roleRefused)
+      expect(await canAdd(), role).toBe(false)
+    }
+
+    await setRole(waiter, 'can_hire')
+    expect(await canAdd()).toBe(true)
+    // Someone of a job that she is not on, or sees nobody of.
+    for (const role of [undefined, 'can_create'] as const) {
+      await setRole(jobId, role)
+      await expect(add(), role).rejects.toThrow('candidate does not exist')
+      await expect(add({ applicationId: undefined }), role).rejects.toThrow(
+        'candidate does not exist',
+      )
+    }
+    // Someone she sees, with the application of someone she does not.
+    await setRole(jobId, 'can_review')
+    const hidden = await apply(await createJob(orgA.id), {
+      email: 'grace@example.com',
+      resume,
+    })
+    await expect(add({ applicationId: hidden.applicationId })).rejects.toThrow(
+      'application does not exist',
+    )
+    expect(await count()).toBe(2)
+
+    await add()
+    expect(await count()).toBe(3)
+  })
+
+  it('stays within the company, and out of the sample job', async () => {
+    const from = await apply()
+    const theirs = await createJob(orgB.id)
+    await expect(
+      applications.addToJob(ada, { ...from, jobId: theirs }),
+    ).rejects.toThrow('This job does not exist.')
+    await expect(
+      applications.addToJob(asOwner(orgB.id, userB), {
+        ...from,
+        jobId: theirs,
+      }),
+    ).rejects.toThrow('This candidate does not exist.')
+
+    await createSampleJob(orgA.id, userA)
+    const [sample] = await getDb()
+      .select({
+        jobId: jobTable.id,
+        applicationId: application.id,
+        candidateId: application.candidateId,
+      })
+      .from(jobTable)
+      .innerJoin(application, eq(application.jobId, jobTable.id))
+      .where(eq(jobTable.isSample, true))
+    const before = await count()
+    await expect(
+      applications.addToJob(ada, { ...from, jobId: sample!.jobId }),
+    ).rejects.toThrow(sampleRefused)
+    await expect(
+      applications.addToJob(ada, { ...sample!, jobId: waiter }),
+    ).rejects.toThrow(sampleRefused)
+    expect(await count()).toBe(before)
+    expect((await find(ada, sample!.applicationId)).canAddToJob).toBe(false)
+    expect((await find(ada, from.applicationId)).canAddToJob).toBe(true)
+  })
+
+  it('takes the newest resume that the viewer can see from the page of a person', async () => {
+    const { candidateId, resumeId } = await apply(jobId, { resume })
+    const newer = await apply(await createJob(orgA.id), { resume })
+    // The newest of all has none.
+    await apply(await createJob(orgA.id))
+    const resumeAfter = async (viewer: Viewer, to: string) => {
+      const added = { candidateId, jobId: to }
+      const { id } = await applications.addToJob(viewer, added)
+      return (await find(ada, id)).resume?.id
+    }
+    expect(await resumeAfter(ada, await createJob(orgA.id))).toBe(
+      newer.resumeId,
+    )
+    await setRole(jobId, 'can_review')
+    await setRole(waiter, 'can_hire')
+    expect(await resumeAfter(mia, waiter)).toBe(resumeId)
+  })
+
+  it('adds someone of the talent pool, without a resume', async () => {
+    const { id: candidateId } = await addPersonToPool(ada, {
+      fullName: 'Nora',
+      email: 'nora@example.com',
+      phone: null,
+      location: null,
+      linkedinUrl: null,
+      websiteUrl: null,
+    })
+    await setRole(waiter, 'can_hire')
+    expect(await applications.findCandidate(mia, candidateId)).toMatchObject({
+      canAddToJob: true,
+      applications: [],
+    })
+    const { id } = await applications.addToJob(mia, {
+      candidateId,
+      jobId: waiter,
+    })
+    expect(await find(mia, id)).toMatchObject({
+      candidate: { fullName: 'Nora' },
+      resume: null,
+      others: [],
+    })
+  })
+
+  it('names other applications only to who can see them', async () => {
+    const from = await apply()
+    const { id } = await applications.addToJob(ada, { ...from, jobId: waiter })
+    await setRole(waiter, 'can_hire')
+    for (const role of [undefined, 'can_create'] as const) {
+      await setRole(jobId, role)
+      expect(await find(mia, id), role).toMatchObject({ others: [] })
+    }
+    await setRole(jobId, 'can_review')
+    expect((await find(mia, id)).others).toEqual([
+      { id: from.applicationId, jobId, jobTitle: 'Engineer' },
+    ])
+  })
+
+  it('keeps the resume for who sees only the new job', async () => {
+    const { resumeId, ...from } = await apply(jobId, { resume })
+    await setRole(waiter, 'can_review')
+    expect(
+      await applications.findFileForUser(mia.userId, resumeId!),
+    ).toBeUndefined()
+    await applications.addToJob(ada, { ...from, jobId: waiter })
+    await getDb()
+      .update(jobTable)
+      .set({ status: 'archived' })
+      .where(eq(jobTable.id, jobId))
+    expect(
+      await applications.findFileForUser(mia.userId, resumeId!),
+    ).toMatchObject({ storageKey: 'key' })
   })
 })
 
