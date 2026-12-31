@@ -1,10 +1,16 @@
 import {
   useMutation,
+  useMutationState,
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query'
-import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useState } from 'react'
+import type { Mutation } from '@tanstack/react-query'
+import {
+  createFileRoute,
+  useBlocker,
+  useHydrated,
+} from '@tanstack/react-router'
+import { useReducer } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { PageHeader } from '#/components/page.tsx'
@@ -51,27 +57,44 @@ type Change = Partial<NotificationSettings>
 function useSettings() {
   const queryClient = useQueryClient()
   const { data: stored } = useSuspenseQuery(notificationSettingsQuery)
-  const [saving, setSaving] = useState<Change[]>([])
+  // Also those from before they left the page and came back.
+  const mutationKey = queryKey
+  const saving = useMutationState({
+    filters: { mutationKey, status: 'pending' },
+    select: ({ state }: Mutation<unknown, Error, Change>) => state.variables,
+  })
+  const [, showNow] = useReducer((times: number) => times + 1, 0)
+  useBlocker({
+    // On another page of HirePug the saves go on.
+    shouldBlockFn: () => false,
+    enableBeforeUnload: () => queryClient.isMutating({ mutationKey }) > 0,
+  })
   const run = useAction(queryKey)
   const { mutateAsync } = useMutation({
+    mutationKey,
     // One after the other, so the last choice is also the last one saved.
     scope: { id: 'notification-settings' },
     // Fails without a connection, instead of waiting for one.
     networkMode: 'always',
     mutationFn: (change: Change) => saveNotificationSettings({ data: change }),
-    onMutate: (change) => setSaving((all) => [...all, change]),
-    // Or the old choice would show until the settings are loaded again.
-    onSuccess: (_, change) =>
-      queryClient.setQueryData(queryKey, (all) => all && { ...all, ...change }),
-    onSettled: (_data, _error, change) =>
-      setSaving((all) => all.filter((other) => other !== change)),
+    onSuccess: async (_, change) => {
+      // An older answer that is still on its way must not replace it.
+      await queryClient.cancelQueries(notificationSettingsQuery)
+      // Or the old choice would show until the settings are loaded again.
+      queryClient.setQueryData(queryKey, (all) => all && { ...all, ...change })
+    },
   })
   return {
     settings: saving.reduce<NotificationSettings>(
       (all, change) => ({ ...all, ...change }),
       stored,
     ),
-    save: (change: Change) => run(() => mutateAsync(change), 'Changes saved'),
+    save: (change: Change) => {
+      void run(() => mutateAsync(change), 'Changes saved')
+      // The library tells the page a moment later, and a second press before
+      // that would choose the same again.
+      showNow()
+    },
   }
 }
 
