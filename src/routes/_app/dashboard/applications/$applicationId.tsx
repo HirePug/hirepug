@@ -106,6 +106,7 @@ import type {
   ApplicationDetails,
   ApplicationEmail as Email,
 } from '#/lib/functions/applications.ts'
+import { templatesQuery } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   markRead,
@@ -120,8 +121,17 @@ export const Route = createFileRoute(
     /** The tab of the timeline to start with. */
     tab: z.enum(['emails', 'notes']).optional().catch(undefined),
   }),
-  loader: ({ context, params }) =>
-    context.queryClient.ensureQueryData(applicationQuery(params.applicationId)),
+  loader: async ({ context: { queryClient }, params }) => {
+    const [application] = await Promise.all([
+      queryClient.ensureQueryData(applicationQuery(params.applicationId)),
+      // Says whether email is set up. Never fails: without it, the page still
+      // works. Only the first time, or the next page would wait while this one
+      // tries again.
+      queryClient.getQueryState(templatesQuery.queryKey) ??
+        queryClient.prefetchQuery(templatesQuery),
+    ])
+    return application
+  },
   head: ({ loaderData, match }) => ({
     meta: [
       {
@@ -1000,8 +1010,7 @@ function describe(
   candidate: string,
 ): ReactNode {
   const who = personName(actor)
-  const time = (after?: string) =>
-    data.startsAt && <LocalTime at={new Date(data.startsAt)} after={after} />
+  const time = data.startsAt && <LocalTime at={new Date(data.startsAt)} />
   switch (type) {
     case 'applied': {
       const { origin, source } = arrival(data)
@@ -1032,25 +1041,25 @@ function describe(
     case 'interview_scheduled':
       return (
         <>
-          {who} scheduled an interview for {time()}
+          {who} scheduled an interview for {time}
         </>
       )
     case 'interview_changed':
       return (
         <>
-          {who} changed the interview, now {time()}
+          {who} changed the interview, now {time}
         </>
       )
     case 'interview_completed':
       return (
         <>
-          {who} marked the interview of {time(' as completed')}
+          {who} completed the interview of {time}
         </>
       )
     case 'interview_canceled':
       return (
         <>
-          {who} canceled the interview of {time()}
+          {who} canceled the interview of {time}
         </>
       )
   }
