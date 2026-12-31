@@ -2,6 +2,7 @@ import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import {
   Link,
   createFileRoute,
+  redirect,
   stripSearchParams,
   useRouter,
   useRouterState,
@@ -35,7 +36,7 @@ import {
   countEmailsToReview,
   emailsToReviewCountQuery,
 } from '#/lib/functions/emails.ts'
-import { viewerQuery } from '#/lib/functions/session.ts'
+import { switchForAddress, viewerQuery } from '#/lib/functions/session.ts'
 import { tagsQuery } from '#/lib/functions/tags.ts'
 
 /** How many rows come first, and how many more each "Show more" adds. */
@@ -71,13 +72,24 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
       .catch(''),
     sort: z.enum(applicationSorts).default('applied').catch('applied'),
     dir: z.enum(['asc', 'desc']).default('desc').catch('desc'),
+    // From the daily email. Gone once the page is open.
+    organization: z.uuid().optional().catch(undefined),
     shown: z.int().min(1).max(MAX_SHOWN).default(STEP).catch(STEP),
   }),
   search: { middlewares: [stripSearchParams(defaults)] },
   ...opening,
   // Not in the loader: a page that was open before shows without waiting for it,
   // and whether there is a link is decided as the page opens.
-  beforeLoad: async ({ context: { queryClient }, cause }) => {
+  beforeLoad: async ({ context: { queryClient }, cause, search }) => {
+    const { organization, ...others } = search
+    if (organization) {
+      await switchForAddress({ organization })
+      throw redirect({
+        to: '/dashboard/candidates',
+        search: others,
+        replace: true,
+      })
+    }
     if (cause !== 'enter') return
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     if (!viewer?.organization?.canManage) return

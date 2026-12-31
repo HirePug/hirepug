@@ -15,14 +15,16 @@ import {
   sql,
 } from 'drizzle-orm'
 import type { Column, SQLWrapper } from 'drizzle-orm'
-import { roleRefused, rolesWith } from '#/lib/jobs.ts'
+import { keysOf, roleRefused, rolesWith } from '#/lib/jobs.ts'
 import type { JobRight, JobRole } from '#/lib/jobs.ts'
-import { canManage, roles } from '#/lib/schemas.ts'
+import { canManage, isUuid, roles } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { isMember, listPendingInvitations } from '#/server/db/organizations.ts'
 import {
   application,
+  candidate,
+  emailTemplate,
   interview,
   interviewInterviewer,
   job,
@@ -234,6 +236,57 @@ export const memberWorksWithCandidates = (jobId: Column | string) =>
 /** The same for whether they hear about its new applications. */
 export const memberHearsOfApplications = (jobId: Column | string) =>
   and(memberIsOnJob(jobId), memberSeesCandidates(jobId))
+
+/** The pages of one thing, by the name of its id in the address: its table, and
+ * whether a `member` of its organization can open the page. */
+const pages = {
+  applicationId: () => ({
+    table: application,
+    opens: memberSeesCandidates(application.jobId),
+  }),
+  candidateId: () => ({
+    table: candidate,
+    opens: or(
+      memberManages,
+      exists(
+        getDb()
+          .select({ id: application.id })
+          .from(application)
+          .where(
+            and(
+              eq(application.candidateId, candidate.id),
+              memberSeesCandidates(application.jobId),
+            ),
+          ),
+      ),
+    ),
+  }),
+  jobId: () => ({
+    table: job,
+    opens: or(memberManages, memberIsOnJob(job.id)),
+  }),
+  templateId: () => ({ table: emailTemplate, opens: memberManages }),
+}
+
+/** In which of their organizations someone can open the page with these ids in
+ * its address. Undefined when there is none, whatever the reason. */
+export async function findPageOrganization(
+  userId: string,
+  ids: Partial<Record<string, string>>,
+) {
+  for (const name of keysOf(pages)) {
+    const id = ids[name]
+    if (!id || !isUuid(id)) continue
+    const { table, opens } = pages[name]()
+    const [row] = await getDb()
+      .select({ orgId: member.organizationId })
+      .from(member)
+      .innerJoin(table, eq(table.organizationId, member.organizationId))
+      .where(and(eq(table.id, id), eq(member.userId, userId), opens))
+    return row?.orgId
+  }
+  return undefined
+}
 
 /** Everyone who can see the candidates of a job of this organization, whether
  * they are on its hiring team, and whether they see all private notes. */

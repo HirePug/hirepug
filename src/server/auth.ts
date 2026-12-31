@@ -37,8 +37,10 @@ import {
   removeMember,
 } from '#/server/db/job-access.ts'
 import {
+  findLastOrganization,
   hasUsableInvitation,
   organizationExists,
+  setLastOrganization,
 } from '#/server/db/organizations.ts'
 import { createSampleJob } from '#/server/db/sample-job.ts'
 import * as schema from '#/server/db/schema.ts'
@@ -465,7 +467,22 @@ function createAuth() {
     },
     databaseHooks: {
       session: {
-        create: { after: (session) => auditSignIn(session.userId) },
+        create: {
+          before: async ({ userId }) => ({
+            data: { activeOrganizationId: await findLastOrganization(userId) },
+          }),
+          after: (session) => auditSignIn(session.userId),
+        },
+        update: {
+          // Covers the menu, a new organization and an invitation. Not `after`,
+          // which cannot tell a switch from a session that is only extended.
+          before: async ({ activeOrganizationId }, ctx) => {
+            const person = ctx?.context.session?.user
+            if (person && typeof activeOrganizationId === 'string') {
+              await setLastOrganization(person.id, activeOrganizationId)
+            }
+          },
+        },
       },
       user: {
         create: {

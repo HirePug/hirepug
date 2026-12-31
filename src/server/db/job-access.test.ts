@@ -23,6 +23,7 @@ import { getJobsOverview, listYourJobs } from '#/server/db/home.ts'
 import {
   addToTeam,
   changeTeamRole,
+  findPageOrganization,
   getHiringTeam,
   getRights,
   listHiringTeam,
@@ -276,6 +277,72 @@ const changes: ((stageId: string) => ApplicationChange)[] = [
   () => ({ action: 'restore' }),
   () => ({ action: 'change_reason' }),
 ]
+
+it('an address leads to its company only for who can open the page there', async () => {
+  // Their first company. Eve is only in this one.
+  const other = await createOrg('other')
+  for (const { userId } of [ada, bea, cem, dan]) {
+    await getDb()
+      .insert(member)
+      .values({
+        userId,
+        organizationId: other,
+        role: 'owner',
+        createdAt: new Date(0),
+      })
+  }
+  const eve = await join('Eve', 'owner', other)
+  await putOn(jobB, cem, 'can_create')
+  const templateId = (await emails.listTemplates(orgId))[0]!.id
+  // Has no application, so only owners and admins see them.
+  const [alone] = await getDb()
+    .insert(candidate)
+    .values({ organizationId: orgId, fullName: 'Al', email: 'al@x.com' })
+    .returning()
+
+  for (const viewer of [ada, bea, cem, dan, eve]) {
+    const { userId } = viewer
+    const leadsTo = (ids: Record<string, string>) =>
+      findPageOrganization(userId, ids)
+    const orgOf = (found: unknown) => (found ? orgId : undefined)
+    // Eve is no `Viewer` of this company.
+    const see = <T>(find: Promise<T>) => (viewer === eve ? undefined : find)
+    for (const jobId of [jobA, jobB]) {
+      expect(await leadsTo({ jobId })).toBe(
+        orgOf(await see(jobs.findJob(viewer, jobId))),
+      )
+    }
+    for (const applicationId of [inA, inB]) {
+      const found = await see(
+        applications.findApplication(viewer, applicationId),
+      )
+      expect(await leadsTo({ applicationId })).toBe(orgOf(found))
+      const candidateId = (await applications.findApplication(
+        ada,
+        applicationId,
+      ))!.candidate.id
+      expect(await leadsTo({ candidateId })).toBe(
+        orgOf(await see(applications.findCandidate(viewer, candidateId))),
+      )
+    }
+    const manages = [ada, bea].includes(viewer) ? orgId : undefined
+    expect(await leadsTo({ templateId })).toBe(manages)
+    expect(await leadsTo({ candidateId: alone!.id })).toBe(manages)
+  }
+  // Not only equal, but also as it should be.
+  const cems = (ids: Record<string, string>) =>
+    findPageOrganization(cem.userId, ids)
+  expect(await cems({ applicationId: inA })).toBe(orgId)
+  expect(await cems({ applicationId: inB })).toBeUndefined()
+  expect(await cems({ jobId: jobB })).toBe(orgId)
+
+  for (const id of [crypto.randomUUID(), 'new', '']) {
+    expect(await findPageOrganization(ada.userId, { jobId: id })).toBe(
+      undefined,
+    )
+  }
+  expect(await findPageOrganization(ada.userId, {})).toBeUndefined()
+})
 
 it('only people who can work with candidates get the files of emails', async () => {
   const [email] = await getDb()

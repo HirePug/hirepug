@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import {
   activityTypes,
   applicationOrigins,
@@ -69,6 +70,11 @@ export const user = pgTable('user', {
   // Plain text below the emails that carry this person's name. Not declared to
   // Better Auth, so its API cannot set it.
   emailSignature: text().notNull().default(''),
+  // The one they last switched to, where a new session starts. Not declared to
+  // Better Auth either.
+  lastOrganizationId: uuid().references((): AnyPgColumn => organization.id, {
+    onDelete: 'set null',
+  }),
   ...timestamps,
 })
 

@@ -636,6 +636,9 @@ describe('daily email', () => {
     expect(queued()[0]!.text).toContain('Grace Hopper, Cook\nAlan Turing, Cook')
     expect(queued()[0]!.text).toContain('Wendy Widget, Cook')
     expect(queued()[0]!.text).not.toMatch(/Early|Added/)
+    expect(queued()[0]!.text).toContain(
+      `/dashboard/candidates?organization=${orgA}`,
+    )
     // The record outlives the candidates, so it must not name them.
     const [record] = await getDb().select().from(emailMessage)
     expect(record!.body).toBe('3 new applications')

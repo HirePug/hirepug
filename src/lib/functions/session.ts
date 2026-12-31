@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
-import { createServerFn } from '@tanstack/react-start'
+import { createIsomorphicFn, createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { requireMemberEvenIfReadOnly, sendPageOwner } from '#/lib/middleware.ts'
@@ -7,6 +7,7 @@ import {
   isOutdatedError,
   refuseOtherOrganization,
   refuseOtherPerson,
+  sessionOrganization,
 } from '#/lib/page-organization.ts'
 import { canManage, isUuid } from '#/lib/schemas.ts'
 import {
@@ -22,7 +23,9 @@ import {
   findInvitation,
   findMembership,
   listUserOrganizations,
+  switchOrganization,
 } from '#/server/db/organizations.ts'
+import { findPageOrganization } from '#/server/db/job-access.ts'
 import { getEnv } from '#/server/env.ts'
 
 /** The signed-in user and their current organization. Null when signed out. */
@@ -36,10 +39,7 @@ export const getViewer = createServerFn()
     refuseOtherPerson(session.user.id)
 
     const [membership, organizations] = await Promise.all([
-      findMembership(
-        session.user.id,
-        session.session.activeOrganizationId ?? undefined,
-      ),
+      findMembership(session.user.id, sessionOrganization(session.session)),
       listUserOrganizations(session.user.id),
     ])
     if (membership) refuseOtherOrganization(membership.orgId)
@@ -67,6 +67,35 @@ export const getViewer = createServerFn()
       },
     }
   })
+
+/** Makes the organization that an address is about the current one, if it is one
+ * of theirs and they can open the page there. Only for opening an address, which
+ * the server does: nothing that an open page asks for ever switches. */
+export const switchForAddress = createIsomorphicFn().server(
+  async ({ organization, ...ids }: Record<string, string>) => {
+    // Most pages are of no organization in particular.
+    if (!organization && Object.keys(ids).length === 0) return
+    const found = await getAuth().api.getSession({
+      headers: getRequestHeaders(),
+    })
+    if (!found) return
+    const { user, session } = found
+    const wanted = organization
+      ? (await listUserOrganizations(user.id)).find(
+          ({ id }) => id === organization,
+        )?.id
+      : await findPageOrganization(user.id, ids)
+    if (!wanted) return
+    const current = await findMembership(
+      user.id,
+      session.activeOrganizationId ?? undefined,
+    )
+    if (current?.orgId !== wanted) {
+      await switchOrganization(user.id, session.id, wanted)
+    }
+    sessionOrganization({ activeOrganizationId: wanted })
+  },
+)
 
 /** The key changes with every upload, so browsers can cache logos for good. */
 export function logoUrl(orgId: string, logoKey: string | null) {

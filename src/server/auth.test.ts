@@ -20,6 +20,7 @@ import {
   listPendingInvitations,
   listUserOrganizations,
   setLogoKey,
+  switchOrganization,
 } from '#/server/db/organizations.ts'
 import {
   invitation,
@@ -222,6 +223,154 @@ describe('tenant isolation', () => {
       headers: team.owner.headers,
     })
     expect(await findMembership(person.id, team.orgId)).toBeUndefined()
+  })
+})
+
+describe('where a new session starts', () => {
+  const signInAgain = async (email: string) => {
+    const { headers } = await api().signInEmail({
+      body: { email, password: 'correct horse' },
+      returnHeaders: true,
+    })
+    const cookie = headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; ')
+    return new Headers({ cookie })
+  }
+  /** The company that a session works in. */
+  const worksIn = async (headers: Headers) => {
+    const { userId, activeOrganizationId } = (await current(headers))!
+    return (await findMembership(userId, activeOrganizationId ?? undefined))
+      ?.orgId
+  }
+  const startsIn = async (email: string) => worksIn(await signInAgain(email))
+  const switchTo = (headers: Headers, organizationId: string) =>
+    api().setActiveOrganization({ body: { organizationId }, headers })
+
+  it('is the company used last, in whatever way they switched', async () => {
+    const a = await createTeam('org-a')
+    const { id, email, headers } = a.owner
+    expect(await startsIn(email)).toBe(a.orgId)
+    const second = await api().createOrganization({
+      body: { name: 'Second', slug: 'second' },
+      headers,
+    })
+    expect(await startsIn(email)).toBe(second.id)
+
+    await switchTo(headers, a.orgId)
+    expect(await startsIn(email)).toBe(a.orgId)
+
+    const b = await createTeam('org-b')
+    const invite = await api().createInvitation({
+      body: { email, role: 'member', organizationId: b.orgId },
+      headers: b.owner.headers,
+    })
+    await api().acceptInvitation({ body: { invitationId: invite.id }, headers })
+    expect(await startsIn(email)).toBe(b.orgId)
+
+    // As a link does.
+    await switchOrganization(id, (await current(headers))!.id, second.id)
+    expect(await worksIn(headers)).toBe(second.id)
+    expect(await startsIn(email)).toBe(second.id)
+  })
+
+  it('leaves a session on another device where it is', async () => {
+    const a = await createTeam('org-a')
+    const { email, headers } = a.owner
+    const phone = await signInAgain(email)
+    await switchTo(phone, a.orgId)
+    const b = await api().createOrganization({
+      body: { name: 'Second', slug: 'second' },
+      headers,
+    })
+    expect(await worksIn(phone)).toBe(a.orgId)
+
+    // Using the phone extends its session, which is no switch.
+    const { id, expiresAt } = (await current(phone))!
+    const day = 24 * 60 * 60 * 1000
+    await getDb()
+      .update(session)
+      .set({ expiresAt: new Date(expiresAt.getTime() - day) })
+      .where(eq(session.id, id))
+    await current(phone)
+    const [extended] = await getDb()
+      .select({ expiresAt: session.expiresAt })
+      .from(session)
+      .where(eq(session.id, id))
+    expect(extended!.expiresAt.getTime()).toBeGreaterThanOrEqual(
+      expiresAt.getTime(),
+    )
+    expect(await worksIn(phone)).toBe(a.orgId)
+    expect(await startsIn(email)).toBe(b.id)
+  })
+
+  it('is the first company after leaving the last one, or its end', async () => {
+    const a = await createTeam('org-a')
+    const b = await createTeam('org-b')
+    const person = await join(a, 'mover', 'member')
+    // Never switched: as for accounts from before this was kept.
+    await getDb().insert(member).values({
+      organizationId: b.orgId,
+      userId: person.id,
+    })
+    await getDb()
+      .update(user)
+      .set({ lastOrganizationId: null })
+      .where(eq(user.id, person.id))
+    expect(await startsIn(person.email)).toBe(a.orgId)
+
+    await switchTo(person.headers, b.orgId)
+    expect(await startsIn(person.email)).toBe(b.orgId)
+    await api().removeMember({
+      body: { memberIdOrEmail: person.email, organizationId: b.orgId },
+      headers: b.owner.headers,
+    })
+    expect(await startsIn(person.email)).toBe(a.orgId)
+
+    await getDb().insert(member).values({
+      organizationId: b.orgId,
+      userId: person.id,
+    })
+    await switchTo(person.headers, b.orgId)
+    await getDb().delete(organization).where(eq(organization.id, b.orgId))
+    expect(await startsIn(person.email)).toBe(a.orgId)
+  })
+
+  it('is never what the browser sends, and in no answer', async () => {
+    const a = await createTeam('org-a')
+    const b = await createTeam('org-b')
+    const { email, headers } = a.owner
+    await getDb().insert(member).values({
+      organizationId: b.orgId,
+      userId: a.owner.id,
+    })
+    const extra = {
+      lastOrganizationId: b.orgId,
+      last_organization_id: b.orgId,
+      activeOrganizationId: b.orgId,
+    }
+    const signedIn = await api().signInEmail({
+      body: { email, password: 'correct horse', ...extra },
+    })
+    const signedUp = await api().signUpEmail({
+      body: {
+        name: 'New',
+        email: 'new@example.com',
+        password: 'correct horse',
+        ...extra,
+      },
+    })
+    expect(
+      await getDb()
+        .select({ last: user.lastOrganizationId })
+        .from(user)
+        .where(inArray(user.email, [email, 'new@example.com']))
+        .orderBy(user.createdAt),
+    ).toEqual([{ last: a.orgId }, { last: null }])
+    expect(await startsIn(email)).toBe(a.orgId)
+    const answers = [signedIn, signedUp, await api().getSession({ headers })]
+    expect(JSON.stringify(answers)).not.toMatch(/last_?organization/i)
   })
 })
 
