@@ -28,6 +28,17 @@ it.each<[string, unknown, string]>([
   ['its text', `Error: ${query.message}`, 'Error: a query failed'],
   ['one without a reason', failedQuery(), 'a query failed'],
   ['one with an empty reason', failedQuery(new Error('')), 'a query failed'],
+  ['one in an object', { a: { b: [{ error: query }] } }, 'a query failed'],
+  [
+    'one in a list',
+    new AggregateError([new Error('a'), query], 'b'),
+    'a query failed',
+  ],
+  [
+    'its text as a cause',
+    new Error('a', { cause: query.message }),
+    'a query failed',
+  ],
 ])('logs of %s only what the database said', (_, error, reason) => {
   logError('[x]', error)
   expect(log.mock.calls).toEqual([['[x]', reason]])

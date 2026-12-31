@@ -252,6 +252,16 @@ test('a widget that fails leaves the focus to the website around it', async ({
   }
 })
 
+/** "Try again" loads the same address again, with its search part. */
+async function expectSameAddress(page: Page) {
+  const again = page.waitForRequest(
+    (request) => request.isNavigationRequest() && request.url() === page.url(),
+  )
+  await page.getByRole('link', { name: 'Try again' }).focus()
+  await page.keyboard.press('Enter')
+  await (await (await again).response())!.finished()
+}
+
 /** Opens a page of the dashboard that is refused or fails, without scripts, and
  * then before and after they have run. */
 async function expectClosed(
@@ -259,18 +269,16 @@ async function expectClosed(
   browser: Browser,
   path: string,
   status: number,
-  reason: string,
+  [title, ...others]: readonly string[],
 ) {
   const expectPage = async (at: Page) => {
     // Nothing else is there: no sidebar, no menu and nothing of the error.
     await expect(at.locator('body')).toHaveText(
-      `You can’t open this page ${reason} Go to the dashboard`,
+      [title, ...others, 'Go to the dashboard'].join(' '),
       { useInnerText: true },
     )
     await expect(at.getByRole('main')).toHaveCount(1)
-    await expect(at.getByRole('heading', { level: 1 })).toHaveText(
-      'You can’t open this page',
-    )
+    await expect(at.getByRole('heading', { level: 1 })).toHaveText(title!)
     expect(await isWide(at)).toBe(false)
   }
 
@@ -284,6 +292,10 @@ async function expectClosed(
   const answer = await plain.goto(path)
   expect(answer!.status()).toBe(status)
   await expectPage(plain)
+  if (status === 500) {
+    await expectSameAddress(plain)
+    await expectPage(plain)
+  }
   await plain.getByRole('link', { name: 'Go to the dashboard' }).focus()
   await plain.keyboard.press('Enter')
   await expect(plain.getByRole('heading', { name: 'Home' })).toBeVisible()
@@ -318,6 +330,10 @@ async function expectClosed(
   page.off('console', note)
   page.off('pageerror', fail)
   expect(problems).toEqual([])
+  if (status === 500) {
+    await expectSameAddress(page)
+    await expectPage(page)
+  }
 }
 
 test('a page of the dashboard that is refused or fails says so from the start', async ({
@@ -329,18 +345,20 @@ test('a page of the dashboard that is refused or fails says so from the start', 
   const job = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
   const member = await addTeammate(page, browser, 'Mia Member')
 
-  const failed = 'Something went wrong. Please try again.'
   for (const path of [
     `/dashboard/candidates?q=${refused}`,
     `/dashboard/jobs/${job}/applicants?view=table&q=${refused}`,
   ]) {
-    await expectClosed(page, browser, path, 500, failed)
+    await expectClosed(page, browser, path, 500, words)
   }
   for (const [path, reason] of [
     ['/settings/team', 'Only owners and admins can do this.'],
     ['/settings/audit', 'Only owners can do this.'],
   ] as const) {
-    await expectClosed(member, browser, path, 403, reason)
+    await expectClosed(member, browser, path, 403, [
+      'You can’t open this page',
+      reason,
+    ])
   }
 
   // A page that is missing is still inside the dashboard.
@@ -350,6 +368,38 @@ test('a page of the dashboard that is refused or fails says so from the start', 
     page.getByRole('heading', { name: 'Page not found' }),
   ).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
+})
+
+test('a page of the dashboard that cannot be reached opens with "Try again"', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Offline Doors')
+  await page.setViewportSize({ width: 375, height: 700 })
+  const home = page.getByRole('link', { name: 'Go to the dashboard' })
+  const main = page.getByRole('navigation', { name: 'Main' })
+  for (const [from, to, hasHome] of [
+    ['/dashboard', 'Candidates', true],
+    ['/dashboard/candidates', 'Home', false],
+  ] as const) {
+    await page.goto(from)
+    await page.waitForLoadState('networkidle')
+    // The connection is really gone, also for the scripts of the next page. Home
+    // then waits for it to come back, and fails when only its requests do.
+    if (hasHome) await page.context().setOffline(true)
+    else await page.route('**/_serverFn/**', (route) => route.abort())
+    await main.getByRole('link', { name: to }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(words[0]!)
+    await expect(page.getByText(unreachable)).toBeVisible()
+    await expect(home).toHaveCount(hasHome ? 1 : 0)
+    await expect(main).toHaveCount(0)
+    await expectToStay(page)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    const address = page.url()
+    await page.context().setOffline(false)
+    await page.getByRole('link', { name: 'Try again' }).click()
+    await expect(page.getByRole('heading', { name: to })).toBeVisible()
+    expect(page.url()).toBe(address)
+  }
 })
 
 test('a page that does not exist keeps its own words', async ({ page }) => {

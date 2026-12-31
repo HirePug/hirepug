@@ -1,3 +1,4 @@
+import { inspect } from 'node:util'
 import { isAPIError } from 'better-auth/api'
 import { DrizzleQueryError } from 'drizzle-orm/errors'
 
@@ -25,7 +26,10 @@ export function withoutQuery(value: unknown): unknown {
     }
     error = error.cause
   }
-  return isQuery ? 'a query failed' : value
+  // It can also be in a list, in an object or in a cause that is a text.
+  return isQuery || queryText.test(inspect(value, { depth: null }))
+    ? 'a query failed'
+    : value
 }
 
 /** Logs an error, without the values of a failed query. */

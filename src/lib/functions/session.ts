@@ -27,6 +27,7 @@ import {
 } from '#/server/db/organizations.ts'
 import { findPageOrganization } from '#/server/db/job-access.ts'
 import { getEnv } from '#/server/env.ts'
+import { forBrowser } from '#/server/log-error.ts'
 
 /** The signed-in user and their current organization. Null when signed out. */
 export const getViewer = createServerFn()
@@ -73,27 +74,32 @@ export const getViewer = createServerFn()
  * the server does: nothing that an open page asks for ever switches. */
 export const switchForAddress = createIsomorphicFn().server(
   async ({ organization, ...ids }: Record<string, string>) => {
-    // Most pages are of no organization in particular.
-    if (!organization && Object.keys(ids).length === 0) return
-    const found = await getAuth().api.getSession({
-      headers: getRequestHeaders(),
-    })
-    if (!found) return
-    const { user, session } = found
-    const wanted = organization
-      ? (await listUserOrganizations(user.id)).find(
-          ({ id }) => id === organization,
-        )?.id
-      : await findPageOrganization(user.id, ids)
-    if (!wanted) return
-    const current = await findMembership(
-      user.id,
-      session.activeOrganizationId ?? undefined,
-    )
-    if (current?.orgId !== wanted) {
-      await switchOrganization(user.id, session.id, wanted)
+    try {
+      // Most pages are of no organization in particular.
+      if (!organization && Object.keys(ids).length === 0) return
+      const found = await getAuth().api.getSession({
+        headers: getRequestHeaders(),
+      })
+      if (!found) return
+      const { user, session } = found
+      const wanted = organization
+        ? (await listUserOrganizations(user.id)).find(
+            ({ id }) => id === organization,
+          )?.id
+        : await findPageOrganization(user.id, ids)
+      if (!wanted) return
+      const current = await findMembership(
+        user.id,
+        session.activeOrganizationId ?? undefined,
+      )
+      if (current?.orgId !== wanted) {
+        await switchOrganization(user.id, session.id, wanted)
+      }
+      sessionOrganization({ activeOrganizationId: wanted })
+    } catch (error) {
+      // No server function, so nothing else hides the query.
+      throw forBrowser(error)
     }
-    sessionOrganization({ activeOrganizationId: wanted })
   },
 )
 
