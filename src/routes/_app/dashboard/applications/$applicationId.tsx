@@ -882,7 +882,7 @@ function Timeline({
     if (
       email &&
       activeElement instanceof HTMLElement &&
-      activeElement.role === 'tab' &&
+      activeElement.matches('[role=tab]') &&
       !isOnScreen(activeElement)
     )
       email.focus({ preventScroll: true })
