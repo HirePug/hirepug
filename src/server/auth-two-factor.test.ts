@@ -236,6 +236,23 @@ describe('turning it on', () => {
     expect(now[0]!.createdAt).toEqual(here!.createdAt)
   })
 
+  it('tells no codes when a session is only extended', async () => {
+    const { request, cookie } = await withTwoFactor()
+    await getDb()
+      .update(session)
+      .set({
+        updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() + 6 * 24 * 60 * 60 * 1000),
+      })
+    const wrong = await request(
+      '/two-factor/verify-totp',
+      { code: wrongCode },
+      cookie,
+    )
+    expect(cookiesOf(wrong)).toMatch(/session_token=[^;]/)
+    expect(await json(wrong)).not.toHaveProperty('backupCodes')
+  })
+
   it('stores nothing that can be read, and never tells it again', async () => {
     const logged = (['log', 'info', 'warn', 'error'] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation(() => {}),

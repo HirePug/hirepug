@@ -345,6 +345,9 @@ async function hideRefusal(location: string, appUrl: string) {
 /** Whether this request has signed someone in, perhaps up to their code. */
 const signedIn = defineRequestState(() => false)
 
+/** Whether it turned two-factor on or off, which replaces the session. */
+const replacedSession = defineRequestState(() => false)
+
 /** Wrong codes that end one sign-in. Better Auth has no setting for it. */
 const triesPerSignIn = 5
 
@@ -388,7 +391,12 @@ function twoFactorEverywhere() {
                   ),
                 )
               }
-            } else if (ctx.path === '/two-factor/verify-totp' && newSession) {
+            } else if (
+              ctx.path === '/two-factor/verify-totp' &&
+              newSession &&
+              // A session that is only extended is a `newSession` too.
+              (await replacedSession.get())
+            ) {
               // It is on now. The codes that came with the key can be of an older
               // key, when it was set up in two tabs at once.
               return ctx.json({
@@ -820,9 +828,8 @@ function createAuth() {
           }),
           after: async (session, ctx) => {
             await endIfDisconnected(session)
-            // Turning two-factor on or off replaces the session.
             const replaced = isTwoFactorPath(ctx?.path) && ctx?.context.session
-            if (!replaced) await signedIn.set(true)
+            await (replaced ? replacedSession : signedIn).set(true)
           },
         },
         update: {
