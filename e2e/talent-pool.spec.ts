@@ -423,7 +423,7 @@ test('switches, filters, shows more and goes back', async ({ page }) => {
   await expect(names(page)).toHaveCount(20)
   await search.fill('person')
   await expect(page.getByText('25 people match')).toBeVisible()
-  await button(page, 'Clear filters').press('Enter')
+  await button(page, 'Reset').press('Enter')
   await expect(page.getByText('25 people in the talent pool')).toBeVisible()
   await expect(search).toBeFocused()
 

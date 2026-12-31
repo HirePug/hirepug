@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  addFilter,
   addCandidate,
   addTeammate,
   createBoard,
@@ -1369,13 +1370,13 @@ test('a rejected candidate is found again, and can come back', async ({
   await page.getByRole('link', { name: 'Candidates' }).click()
   const row = (name: string) => page.getByRole('row', { name })
   await expect(row('Rosa Rye')).toBeVisible()
-  await page.getByLabel('Status').selectOption('Rejected')
+  await addFilter(page, 'Status', 'Rejected')
   await expect(row('Rosa Rye')).toHaveCount(0)
   await expect(row('Wanda Wheat')).toContainText('Baker')
   await page.reload()
   await expect(row('Rosa Rye')).toHaveCount(0)
-  await page.getByLabel('Status').selectOption('')
-  await page.getByLabel('Job', { exact: true }).selectOption('Baker')
+  await page.getByRole('button', { name: 'Remove Status filter' }).click()
+  await addFilter(page, 'Job', 'Baker')
   await page.getByLabel('Search by name or email').fill('rosa')
   await expect(row('Wanda Wheat')).toHaveCount(0)
   await page.getByLabel('Search by name or email').fill('wanda')

@@ -560,7 +560,9 @@ export const isFiltered = ({
   timeZone: _,
   ...conditions
 }: ApplicationConditions) =>
-  Object.values(conditions).some((value) => value.length > 0)
+  Object.values(conditions).some((value?: string | string[]) =>
+    Boolean(value?.length),
+  )
 
 /** Whom a tab of a job's table shows: active people, those in the stage with
  * this id, or those who left the pipeline. */

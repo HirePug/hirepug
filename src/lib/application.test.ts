@@ -251,6 +251,7 @@ describe('filters in an address', () => {
     })
     expect(isFiltered(noFilter)).toBe(false)
     expect(isFiltered({ ...noFilter, timeZone: 'UTC' })).toBe(false)
+    expect(isFiltered({ jobId: undefined })).toBe(false)
     expect(isFiltered({ from: '2026-02-03' })).toBe(true)
   })
 

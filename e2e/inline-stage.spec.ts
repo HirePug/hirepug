@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import {
+  addFilter,
   addTeammate,
   createBoard,
   expect,
@@ -10,6 +11,9 @@ import {
   shareJobs,
   signUpWithCompany,
   test,
+  filterChip,
+  openNewFilter,
+  resetButton,
 } from './fixtures.ts'
 
 const row = (page: Page, name: string) => page.getByRole('row', { name })
@@ -506,197 +510,6 @@ test('the page stays while more people load slowly', async ({ page }) => {
   ).toBeVisible({ timeout: 15_000 })
 })
 
-test('the filters on Candidates stay on one line', async ({ page }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Filter Line')
-  const title = 'Senior international hospitality manager '.repeat(3).trim()
-  const board = await createBoard(page, title.slice(0, 120), {
-    Applied: ['Ann One', 'Ben Two'],
-  })
-  await queryDatabase(
-    'open',
-    `update stage set name = $2 where job_id = $1 and name = 'Applied'`,
-    [jobOf(board), 'First conversation with the whole team and the owners'],
-  )
-  const filter = (label: string) => page.getByLabel(label, { exact: true })
-  const clear = page.getByRole('button', { name: 'Clear filters' })
-  const search = page.getByLabel('Search by name or email')
-  const top = async () =>
-    (await page.locator('[data-slot=table-container]').boundingBox())!.y
-
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/dashboard/candidates')
-  await page.waitForLoadState('networkidle')
-  const before = await top()
-  for (const filterBy of [
-    () => filter('Job').selectOption({ index: 1 }),
-    () => filter('Stage').selectOption({ index: 1 }),
-    () => filter('Status').selectOption('active'),
-    () => search.fill('ann'),
-  ]) {
-    await filterBy()
-    await expect(clear).toBeVisible()
-    await page.waitForLoadState('networkidle')
-    expect(await top()).toBe(before)
-    // Still wide enough to read.
-    for (const label of ['Job', 'Stage', 'Status']) {
-      expect((await filter(label).boundingBox())!.width).toBeGreaterThan(110)
-    }
-    await clear.click()
-    await expect(clear).toHaveCount(0)
-    await page.waitForLoadState('networkidle')
-    expect(await top()).toBe(before)
-  }
-
-  for (const width of [375, 1280]) {
-    await page.setViewportSize({ width, height: 800 })
-    await filter('Job').selectOption({ index: 1 })
-    await expect(filter('Job')).toHaveCSS('text-overflow', 'ellipsis')
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth,
-      ),
-    ).toBeLessThanOrEqual(0)
-  }
-})
-
-test('the filters on Candidates keep their places', async ({ page }) => {
-  test.setTimeout(120_000)
-  await signUpWithCompany(page, 'Olga Owner', 'Filter Places')
-  const cook = jobOf(await createBoard(page, 'Cook', { Applied: ['Ann One'] }))
-  const waiter = jobOf(
-    await createBoard(page, 'Waiter', { Applied: ['Ben Two'] }),
-  )
-  const filter = (label: string) => page.getByLabel(label, { exact: true })
-  const clear = page.getByRole('button', { name: 'Clear filters' })
-  const search = page.getByLabel('Search by name or email')
-  await queryDatabase(
-    'open',
-    `with added as (
-       insert into tag (organization_id, name, position)
-       select organization_id, 'Speaks Dutch', 0 from job where id = $1
-       returning id, organization_id
-     )
-     insert into candidate_tag (organization_id, candidate_id, tag_id)
-     select organization_id, candidate.id, added.id
-     from added join candidate using (organization_id)`,
-    [cook],
-  )
-  const menus = ['Job', 'Tag', 'Stage', 'Status'].map(filter)
-  const boxOf = async (place: Locator) => (await place.boundingBox())!
-  const places = async () => {
-    const from = await boxOf(search)
-    const boxes = await Promise.all(menus.map(boxOf))
-    const list = await boxOf(page.locator('[data-slot=table-container]'))
-    return {
-      search: [from.x, from.y, from.width],
-      menus: boxes.map(({ x, y, width }) => [x, y, width]),
-      list: list.y,
-    }
-  }
-
-  for (const long of [false, true]) {
-    if (long) {
-      await queryDatabase('open', `update job set title = $2 where id = $1`, [
-        waiter,
-        'Senior international hospitality manager '.repeat(3).slice(0, 120),
-      ])
-      // Only the job that is not chosen below has it.
-      await queryDatabase(
-        'open',
-        `update stage set name = $2 where job_id = $1 and name = 'Applied'`,
-        [waiter, 'First conversation with the whole team and the owners'],
-      )
-      await queryDatabase(
-        'open',
-        `update tag set name = $2 from job
-         where job.id = $1 and tag.organization_id = job.organization_id`,
-        [waiter, 'Would like to come back after the parental leave'],
-      )
-    }
-    await page.goto('/dashboard/candidates')
-    await page.waitForLoadState('networkidle')
-    for (const width of [
-      360, 375, 640, 768, 1024, 1180, 1279, 1280, 1366, 1440, 1920,
-    ]) {
-      await test.step(`${long ? 'long' : 'short'} names at ${width}`, async () => {
-        await page.setViewportSize({ width, height: 800 })
-        const before = await places()
-        for (const filterBy of [
-          () => filter('Job').selectOption(cook),
-          () => filter('Tag').selectOption({ index: 1 }),
-          () => filter('Stage').selectOption({ index: 1 }),
-          () => filter('Status').selectOption('active'),
-          () => search.fill('one'),
-        ]) {
-          await expect(clear).toHaveCount(0)
-          await filterBy()
-          await expect(clear).toBeVisible()
-          expect(await places()).toEqual(before)
-          const button = await boxOf(clear)
-          const status = await boxOf(filter('Status'))
-          expect(button.x).toBeGreaterThanOrEqual(status.x + status.width)
-          if (width >= 1280) {
-            const table = await boxOf(page.locator('[data-slot=table]'))
-            expect(button.x + button.width).toBeLessThanOrEqual(
-              table.x + table.width + 0.5,
-            )
-          }
-          expect(button.y + button.height / 2).toBeCloseTo(
-            status.y + status.height / 2,
-            0,
-          )
-          expect(
-            await page.evaluate(
-              () => document.documentElement.scrollWidth - window.innerWidth,
-            ),
-          ).toBeLessThanOrEqual(0)
-          await clear.click()
-          await expect(clear).toHaveCount(0)
-          for (const select of menus) await expect(select).toHaveValue('')
-          await expect(search).toHaveValue('')
-          expect(await places()).toEqual(before)
-        }
-        const lines = new Set(before.menus.map(([, y]) => y))
-        // The search has the first of the four lines on a phone.
-        if (width <= 375) expect(lines.size).toBeLessThanOrEqual(3)
-        if (width >= 1280) {
-          expect(lines.size).toBe(1)
-          expect((await boxOf(search.locator('..'))).width).toBeGreaterThan(
-            189.5,
-          )
-          for (const [, , menuWidth] of before.menus) {
-            expect(menuWidth).toBeGreaterThan(110)
-          }
-        }
-      })
-    }
-  }
-
-  // The room for the button is not a stop for the keyboard.
-  await filter('Status').focus()
-  await page.keyboard.press('Tab')
-  await expect(page.locator('[data-slot=table-container] :focus')).toHaveCount(
-    1,
-  )
-
-  // Someone who goes for the next menu at once does not press the button.
-  await page.setViewportSize({ width: 1280, height: 800 })
-  const status = await boxOf(filter('Status'))
-  await filter('Job').selectOption(cook)
-  await expect(clear).toBeVisible()
-  await page.mouse.click(
-    status.x + status.width / 2,
-    status.y + status.height / 2,
-  )
-  await expect(filter('Status')).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(filter('Job')).toHaveValue(cook)
-
-  await clear.press('Enter')
-  await expect(clear).toHaveCount(0)
-  await expect(filter('Job')).toHaveValue('')
-})
-
 /** Emails to review, each from another person on the job. */
 const addEmails = (job: string, count: number) =>
   queryDatabase(
@@ -735,9 +548,8 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
   const check = async (at: Page, widths: number[], emails = 0) => {
     const linked = emails > 0
     const everyone = `${total} candidates across ${openJobs} open jobs`
-    const filter = (label: string) => at.getByLabel(label, { exact: true })
     const search = at.getByLabel('Search by name or email')
-    const clear = at.getByRole('button', { name: 'Clear filters' })
+    const clear = resetButton(at)
     const list = at.locator('[data-slot=table-container]')
     const exportButton = at.getByRole('button', { name: /^Export/ })
     const link = at.getByRole('link', { name: `${emails} emails need review` })
@@ -796,13 +608,10 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
         await expect(sentence).toHaveText(everyone)
         const before = [await top(search), await top(list)]
         for (const [filterBy, text] of [
-          [() => filter('Job').selectOption(cook), `${total} candidates match`],
+          [() => addFilter(at, 'Job', 'Cook'), `${total} candidates match`],
+          [() => addFilter(at, 'Stage', 'Applied'), '260 candidates match'],
           [
-            () => filter('Stage').selectOption('Applied'),
-            '260 candidates match',
-          ],
-          [
-            () => filter('Status').selectOption('active'),
+            () => addFilter(at, 'Status', 'Active'),
             `${total} candidates match`,
           ],
           [() => search.fill('ann 1001'), '1 candidate matches'],
@@ -811,7 +620,8 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
           await filterBy()
           await expect(sentence).toHaveText(text)
           expect(await top(search)).toBe(before[0])
-          if (text !== '0 candidates match') {
+          // The search alone moves nothing. A filter may need a line.
+          if (text === '1 candidate matches') {
             expect(await top(list)).toBe(before[1])
           }
           await expectButtonToFit()
@@ -903,13 +713,13 @@ test('the link to the emails to review never moves the list', async ({
   // Not the box around it, which has room for the focus ring.
   const list = page.locator('[data-slot=table]')
   const exportButton = page.getByRole('button', { name: /^Export/ })
-  const status = page.getByLabel('Status', { exact: true })
   const sentence = page.getByRole('main').locator('p[aria-live]')
   const sidebar = page.getByRole('complementary')
   const everyone = '2 candidates across 0 open jobs'
   /** The page shows a new filter only once the emails are counted again. */
   const filterBy = async (value: string, text: string) => {
-    await status.selectOption(value)
+    if (value) await addFilter(page, 'Status', value)
+    else await resetButton(page).click()
     await expect(sentence).toHaveText(text)
   }
   const place = async (of: Locator) => {
@@ -949,7 +759,7 @@ test('the link to the emails to review never moves the list', async ({
     const without = await place(search)
 
     await addEmails(cook, 1)
-    await filterBy('active', '2 candidates match')
+    await filterBy('Active', '2 candidates match')
     await expect(link).toHaveCount(0)
     expect(await place(search)).toEqual(without)
     await filterBy('', everyone)
@@ -958,7 +768,7 @@ test('the link to the emails to review never moves the list', async ({
     await expect(link).toHaveText('1 email needs review')
     await expectOrder(wide)
     // With a longer text in the button.
-    await filterBy('active', '2 candidates match')
+    await filterBy('Active', '2 candidates match')
     await expect(exportButton).toHaveText('Export 2 applications as CSV')
     await expectOrder(wide)
     await filterBy('', everyone)
@@ -967,7 +777,7 @@ test('the link to the emails to review never moves the list', async ({
     const button = await place(exportButton)
     const rows = await place(list)
     await removeEmails(cook)
-    await filterBy('active', '2 candidates match')
+    await filterBy('Active', '2 candidates match')
     await expect(link).toHaveCount(0)
     expect(await place(search)).toEqual(before)
     await filterBy('', everyone)
@@ -975,7 +785,7 @@ test('the link to the emails to review never moves the list', async ({
     expect(await place(exportButton)).toEqual(button)
     expect(await place(list)).toEqual(rows)
     await addEmails(cook, 2)
-    await filterBy('rejected', '0 candidates match')
+    await filterBy('Rejected', '0 candidates match')
     await expect(link).toHaveText('2 emails need review')
     expect(await place(search)).toEqual(before)
     await filterBy('', everyone)
@@ -1028,8 +838,7 @@ test('Candidates soon shows that it loads, but only as it opens', async ({
   await addEmails(cook, 1)
   const link = page.getByRole('link', { name: '1 email needs review' })
   const search = page.getByLabel('Search by name or email')
-  const status = page.getByLabel('Status', { exact: true })
-  const clear = page.getByRole('button', { name: 'Clear filters' })
+  const clear = resetButton(page)
   const everyone = '20 candidates across 0 open jobs'
   const loading = page.getByText('Loading…')
   const sidebar = page.getByRole('complementary')
@@ -1095,11 +904,10 @@ test('Candidates soon shows that it loads, but only as it opens', async ({
   }
   const filterBy = async (name: string) => {
     await staysInPlace(search, () => search.fill(name), '1 candidate matches')
-    await staysInPlace(
-      status,
-      () => status.selectOption('rejected'),
-      '0 candidates match',
-    )
+    await openNewFilter(page, 'Status')
+    const rejected = page.getByRole('menuitemcheckbox', { name: 'Rejected' })
+    await staysInPlace(rejected, () => rejected.click(), '0 candidates match')
+    await page.keyboard.press('Escape')
   }
   const goHome = async () => {
     await sidebar.getByRole('link', { name: 'Home', exact: true }).click()
@@ -1112,7 +920,11 @@ test('Candidates soon shows that it loads, but only as it opens', async ({
   await page.waitForLoadState('networkidle')
   await expect(link).toHaveCount(1)
   const before = await top()
-  await staysInPlace(clear, () => clear.click(), everyone)
+  await staysInPlace(
+    page.getByRole('button', { name: 'Add filter' }),
+    () => clear.click(),
+    everyone,
+  )
   await filterBy('person 101')
 
   await goHome()
@@ -1289,37 +1101,37 @@ test('the export menu opens where there is room', async ({ page }) => {
   }
 })
 
-test('the search gets the focus of a button that clears the filters', async ({
+test('"Add filter" gets the focus of a button that clears the filters', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Focus After Clear')
-  const cook = jobOf(
-    await createBoard(page, 'Cook', { Applied: ['Ann One', 'Ben Two'] }),
-  )
-  const filter = (label: string) => page.getByLabel(label, { exact: true })
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'Ben Two'] })
+  const add = page.getByRole('button', { name: 'Add filter' })
   const search = page.getByLabel('Search by name or email')
-  const clear = page.getByRole('button', { name: 'Clear filters' })
+  const clear = resetButton(page)
   const all = page.getByRole('button', { name: 'Show all candidates' })
   const rows = page.getByRole('row', { name: /Ann One|Ben Two/ })
 
   await page.goto('/dashboard/candidates')
   await page.waitForLoadState('networkidle')
   for (const key of ['Enter', 'Space']) {
-    await filter('Job').selectOption(cook)
-    await filter('Status').selectOption('active')
-    await expect(page).toHaveURL(/job=.*status=active/)
+    await addFilter(page, 'Job', 'Cook')
+    await addFilter(page, 'Status', 'Active')
+    await expect(page).toHaveURL(/job=.*status=.*active/)
     await clear.press(key)
-    await expect(search).toBeFocused()
+    await expect(add).toBeFocused()
     await expect(clear).toHaveCount(0)
     await page.waitForLoadState('networkidle')
     await expect(rows).toHaveCount(2)
-    await expect(search).toBeFocused()
+    await expect(add).toBeFocused()
     await expect(search).toHaveValue('')
-    for (const label of ['Job', 'Stage', 'Status']) {
-      await expect(filter(label)).toHaveValue('')
-    }
+    for (const name of ['Job', 'Status'])
+      await expect(filterChip(page, name)).toHaveCount(0)
+    // The room for the button is not a stop for the keyboard.
     await page.keyboard.press('Tab')
-    await expect(filter('Job')).toBeFocused()
+    await expect(
+      page.locator('[data-slot=table-container] :focus'),
+    ).toHaveCount(1)
   }
 
   for (const width of [1280, 375]) {
@@ -1327,9 +1139,9 @@ test('the search gets the focus of a button that clears the filters', async ({
     await search.fill('nobody')
     await all.press('Enter')
     await expect(rows).toHaveCount(2)
-    await expect(search).toBeFocused()
+    await expect(add).toBeFocused()
     await expect(search).toHaveValue('')
-    await expect(search).toBeInViewport({ ratio: 1 })
+    await expect(add).toBeInViewport({ ratio: 1 })
   }
 
   // So slow that "Loading…" hides the page, and the button with it.
@@ -1343,7 +1155,7 @@ test('the search gets the focus of a button that clears the filters', async ({
     await expect(search).toBeHidden()
     release()
     await expect(rows).toHaveCount(2)
-    await expect(elsewhere ? home : search).toBeFocused()
+    await expect(elsewhere ? home : add).toBeFocused()
     await page.unroute('**/_serverFn/**')
   }
 })
@@ -1359,7 +1171,7 @@ test.describe('on a touch screen', () => {
     const search = page.getByLabel('Search by name or email')
     const rows = page.getByRole('row', { name: /Ann One|Ben Two/ })
     for (const [text, name] of [
-      ['ann', 'Clear filters'],
+      ['ann', 'Reset'],
       ['nobody', 'Show all candidates'],
     ] as const) {
       await page.goto(`/dashboard/candidates?q=${text}`)
@@ -1587,7 +1399,7 @@ test('offers each job its own stages, also with equal names', async ({
     }
   }
   await page.reload()
-  await page.getByLabel('Job', { exact: true }).selectOption('Baker')
+  await addFilter(page, 'Job', 'Baker')
   await expect(exportButton).toHaveText('Export 1 application as CSV')
   await search.fill('nobody')
   await expect(page.getByText('No candidates match')).toBeVisible()
@@ -1660,11 +1472,19 @@ test('nobody exports the filter before while the next one loads', async ({
     await expect(items).toHaveCount(0)
   }
 
+  await filterChip(page, 'Status').click()
+  const choice = (name: string) =>
+    page.getByRole('menuitemcheckbox', { name, exact: true })
+  await expect(choice('Active')).toBeChecked()
   // Time stands still, or "Loading…" would replace the page after a second.
   await page.clock.pauseAt(Date.now() + 1000)
   let release = await holdReload(page)
-  await page.getByLabel('Status', { exact: true }).selectOption('rejected')
-  await expect(page).toHaveURL(/status=rejected/)
+  await choice('Rejected').click()
+  await choice('Active').click()
+  await expect(choice('Active')).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page).toHaveURL(/status=%5B%22rejected%22%5D/)
   await cannotExport()
   await exportButton.focus()
   for (const key of ['Enter', 'Space', 'ArrowDown']) {
@@ -1675,7 +1495,10 @@ test('nobody exports the filter before while the next one loads', async ({
   await page.clock.resume()
   await expect(exportButton).toHaveText('Export 1 application as CSV')
   await expect(exportButton).toBeFocused()
-  await exportsFilter('Export 1 application as CSV', 'status=rejected')
+  await exportsFilter(
+    'Export 1 application as CSV',
+    'status=%5B%22rejected%22%5D',
+  )
 
   await page.goBack()
   await expect(exportButton).toHaveText('Export 2 applications as CSV')

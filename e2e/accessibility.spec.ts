@@ -9,6 +9,7 @@ import {
   locationField,
   newVisitor,
   openStage,
+  openNewFilter,
   openTab,
   queryDatabase,
   shareDialog,
@@ -155,6 +156,15 @@ test('the main pages have no accessibility problems axe can find', async ({
   await expect(page.getByRole('alertdialog')).toBeVisible()
   found.push(...(await problems(page, 'leaving the talent pool')))
   await page.keyboard.press('Escape')
+  await page.goto('/dashboard/candidates')
+  await openNewFilter(page, 'Tags')
+  await page.getByRole('menuitemcheckbox', { name: 'Math' }).click()
+  await expect(page.getByText('1 candidate matches')).toBeVisible()
+  found.push(...(await problems(page, 'the choices of a filter')))
+  await page.keyboard.press('Escape')
+  await openNewFilter(page, 'Applied date')
+  await expect(page.getByLabel('From')).toBeFocused()
+  found.push(...(await problems(page, 'the days of a filter')))
   await page.goto('/dashboard/candidates?view=pool')
   await expect(page.getByText('1 person in the talent pool')).toBeVisible()
   found.push(...(await problems(page, 'the talent pool')))

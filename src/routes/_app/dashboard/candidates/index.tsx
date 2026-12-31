@@ -428,8 +428,7 @@ function Candidates() {
   const tagFilter = (tags.length > 0 || tag) && (
     <FilterSelect
       label="Tag"
-      // Its own width, because the tags change with what people add: that of the
-      // stages, or less where all filters just fit on one line.
+      // Its own width, because the tags change with what people add.
       className="w-[min(11rem,50%-0.375rem)] xl:w-36 xl:max-w-44 xl:flex-none min-[85.375rem]:w-44"
       title={tags.find(({ id }) => id === tag)?.name}
       value={tag}

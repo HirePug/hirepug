@@ -97,10 +97,13 @@ export function FilterSelect({
   className?: string
   children: ReactNode
 }) {
+  const hydrated = useHydrated()
   return (
     <select
       aria-label={label}
       title={title}
+      // A choice from before the page is ready would be lost.
+      disabled={!hydrated}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       className={cn(
@@ -595,7 +598,8 @@ export function ApplicationTable({
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-[1_1_20rem]">
+        {/* As wide as the search, or wider. */}
+        <div className="min-w-0 flex-[1_1_280px]">
           <FilterBar filter={filter} onChange={onChange} onReset={onReset} />
         </div>
         {!isSample && <ExportMenu filter={conditions} loading={loading} />}

@@ -207,7 +207,7 @@ function useChoices(key: ListKey, filter: ApplicationFilter, jobs: Jobs) {
       ...known,
       ...chosen
         .filter((value) => !known.some((choice) => choice.value === value))
-        .map((value) => ({ value, name: unknownNames[key] ?? value })),
+        .map((value): Choice => ({ value, name: unknownNames[key] ?? value })),
     ],
     failed: query.isError && !query.isFetching,
     retry: () => void query.refetch(),
@@ -272,6 +272,11 @@ export function FilterBar({
         (openedNow.current || bar.current?.contains(focus))
       )
         interrupted = { focus: focus?.id ?? '', opened: openedNow.current }
+      // Whoever goes on meanwhile does not get it when they come back.
+      const stop = router.subscribe('onBeforeNavigate', () => {
+        interrupted = undefined
+        stop()
+      })
     }
   }, [router, page])
 

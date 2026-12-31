@@ -1,5 +1,9 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  addFilter,
+  filterChip,
+  openNewFilter,
+  resetButton,
   addTeammate,
   createBoard,
   drag,
@@ -31,7 +35,8 @@ const card = (page: Page, name: string) =>
   page.getByRole('listitem').filter({
     has: page.getByRole('link', { name, exact: true }),
   })
-const filter = (page: Page) => page.getByLabel('Tag', { exact: true })
+/** The menu of the talent pool. */
+const poolFilter = (page: Page) => page.getByLabel('Tag', { exact: true })
 
 /** Opens someone's tags. The button works once React is ready. */
 async function openTags(page: Page, name: string, at: Page | Locator = page) {
@@ -75,7 +80,12 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
   await expect(page.getByText('No tags yet')).toBeVisible()
   await page.goto('/dashboard/candidates')
   await expect(row(page, 'Ann One')).toBeVisible()
-  await expect(filter(page)).toHaveCount(0)
+  await openNewFilter(page, 'Tags')
+  await expect(page.getByRole('menu')).toHaveText(
+    'There is nothing to choose yet.',
+  )
+  await page.keyboard.press('Escape')
+  await expect(filterChip(page, 'Tags')).toHaveCount(0)
 
   await page.goto(`${board}?view=table`)
   await page.getByLabel('Select Ann One').check()
@@ -128,7 +138,7 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
   await expect(page.getByText('Lost')).toHaveCount(0)
 
   await page.goto('/dashboard/candidates')
-  await filter(page).selectOption('Silver medalist')
+  await addFilter(page, 'Tags', 'Silver medalist')
   await expect(page.getByText('2 candidates match')).toBeVisible()
   await expect(page.getByRole('rowheader')).toHaveCount(2)
   await expect(row(page, 'Cas Three')).toHaveCount(0)
@@ -136,10 +146,10 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
     page.getByRole('button', { name: 'Export 2 applications as CSV' }),
   ).toBeVisible()
   // The files have the same people.
-  const id = new URL(page.url()).searchParams.get('tag')!
+  const tag = new URL(page.url()).searchParams.get('tag')!
   const person = await personId(page)
   const csv = await page.request.get(
-    `/api/export/candidates?person=${person}&tag=${id}`,
+    `/api/export/candidates?person=${person}&tag=${encodeURIComponent(tag)}`,
     {
       headers: { 'sec-fetch-site': 'same-origin' },
     },
@@ -155,16 +165,17 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
 
   await page.goBack()
   await expect(page.getByRole('rowheader')).toHaveCount(3)
-  await expect(filter(page)).toHaveValue('')
+  await expect(filterChip(page, 'Tags')).toHaveCount(0)
   await page.goForward()
   await expect(page.getByRole('rowheader')).toHaveCount(2)
-  await expect(filter(page)).toHaveValue(id)
-  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(filterChip(page, 'Tags')).toHaveText('Tags: Silver medalist')
+  await resetButton(page).click()
   await expect(page.getByRole('rowheader')).toHaveCount(3)
-  await expect(filter(page)).toHaveValue('')
+  await expect(filterChip(page, 'Tags')).toHaveCount(0)
 
   await page.goto(`/dashboard/candidates?tag=${crypto.randomUUID()}`)
   await expect(page.getByText('No candidates match')).toBeVisible()
+  await expect(filterChip(page, 'Tags')).toHaveText('Tags: Deleted tag')
   await page.getByRole('button', { name: 'Show all candidates' }).click()
   await expect(page.getByRole('rowheader')).toHaveCount(3)
 })
@@ -308,7 +319,7 @@ test('the row of a filtered list stays until the tags close', async ({
   await giveTags(board, 'Ann One', 'Dutch')
   await giveTags(board, 'Ben Two', 'Dutch')
   await page.goto('/dashboard/candidates')
-  await filter(page).selectOption('Dutch')
+  await addFilter(page, 'Tags', 'Dutch')
   await expect(page.getByText('2 candidates match')).toBeVisible()
 
   for (const [name, next] of [
@@ -684,11 +695,12 @@ test('an archived tag stays on who has it, and a new name shows', async ({
   )
 
   await page.goto('/dashboard/candidates')
-  await expect(filter(page).getByRole('option')).toHaveText([
-    'All tags',
+  await openNewFilter(page, 'Tags')
+  await expect(page.getByRole('menuitemcheckbox')).toHaveText([
     'Speaks Greek',
     'Dutch (archived)',
   ])
+  await page.keyboard.press('Escape')
   await openTags(page, 'Ben Two')
   await expect(options(page)).toHaveText(['Speaks Greek'])
   await field(page).fill('dutch')
@@ -819,7 +831,7 @@ test('long names and many tags fit a phone', async ({ page }) => {
   }
 })
 
-test('the filter shows which of two similar tags is chosen', async ({
+test('the menu of the pool shows which of two similar tags is chosen', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Tag Alike')
@@ -833,7 +845,7 @@ test('the filter shows which of two similar tags is chosen', async ({
   )
   /** Whether the menu has room for a text. */
   const fits = (text: string) =>
-    filter(page).evaluate((menu, content) => {
+    poolFilter(page).evaluate((menu, content) => {
       const { font, paddingLeft, paddingRight } = getComputedStyle(menu)
       const context = document.createElement('canvas').getContext('2d')!
       context.font = font
@@ -842,34 +854,32 @@ test('the filter shows which of two similar tags is chosen', async ({
         menu.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
       )
     }, text)
-  for (const view of ['jobs', 'pool']) {
-    await page.goto(`/dashboard/candidates?view=${view}`)
-    await saved(page)
-    await expect(filter(page)).not.toHaveAttribute('title')
-    for (const [width, atLeast] of [
-      [360, 140],
-      [375, 140],
-      [768, 176],
-      [1024, 176],
-      [1279, 176],
-      [1280, 144],
-      [1365, 144],
-      [1366, 176],
-      [1920, 176],
-    ] as const) {
-      await page.setViewportSize({ width, height: 800 })
-      for (const name of ['Speaks German', 'Speaks Dutch']) {
-        await filter(page).selectOption(name)
-        await expect(filter(page)).toHaveAttribute('title', name)
-        const box = (await filter(page).boundingBox())!
-        expect(box.width).toBeGreaterThanOrEqual(atLeast)
-        // The first letter that differs is in view.
-        expect(
-          await fits(atLeast === 176 ? name : `${name.slice(0, 8)}…`),
-        ).toBe(true)
-      }
-      expect(await sideways(page)).toBeLessThanOrEqual(0)
+  await page.goto('/dashboard/candidates?view=pool')
+  await saved(page)
+  await expect(poolFilter(page)).not.toHaveAttribute('title')
+  for (const [width, atLeast] of [
+    [360, 140],
+    [375, 140],
+    [768, 176],
+    [1024, 176],
+    [1279, 176],
+    [1280, 144],
+    [1365, 144],
+    [1366, 176],
+    [1920, 176],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const name of ['Speaks German', 'Speaks Dutch']) {
+      await poolFilter(page).selectOption(name)
+      await expect(poolFilter(page)).toHaveAttribute('title', name)
+      const box = (await poolFilter(page).boundingBox())!
+      expect(box.width).toBeGreaterThanOrEqual(atLeast)
+      // The first letter that differs is in view.
+      expect(await fits(atLeast === 176 ? name : `${name.slice(0, 8)}…`)).toBe(
+        true,
+      )
     }
+    expect(await sideways(page)).toBeLessThanOrEqual(0)
   }
 })
 
