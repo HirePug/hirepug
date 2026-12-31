@@ -631,7 +631,6 @@ function ReviewForm({
       onChange()
       await sending.current
       const reviews = await send(saveReview({ data: { ...to, ...input } }))
-      onLeave()
       show(reviews)
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success(isSubmitted ? 'Review saved' : 'Review submitted')
