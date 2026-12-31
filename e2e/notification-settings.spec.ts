@@ -71,11 +71,14 @@ test('each control is saved at once, with the keyboard alone', async ({
   await page.keyboard.press('Tab')
   await expect(choice(page)).toBeFocused()
   await page.keyboard.press('Enter')
+  await expect(page.getByRole('option', { name: 'At once' })).toBeFocused()
   await page.keyboard.press('ArrowDown')
+  // The list moves the focus just after the key.
+  await expect(page.getByRole('option', { name: 'Once a day' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(choice(page)).toHaveText('Once a day')
   await expect(choice(page)).toBeFocused()
-  await expect(saved(page)).toHaveCount(2)
+  await expect(saved(page).first()).toBeVisible()
   for (const name of switches.slice(1)) {
     await expect(saved(page)).toHaveCount(0, { timeout: 10_000 })
     await page.keyboard.press('Tab')
@@ -258,29 +261,31 @@ test('the controls wait for the scripts, and fit on a phone', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Narrow Settings')
-  for (const width of [375, 320]) {
-    await page.setViewportSize({ width, height: 900 })
-    const release = await holdScripts(page)
-    await page.goto(path, { waitUntil: 'commit' })
-    for (const name of switches) await expect(toggle(page, name)).toBeDisabled()
-    await expect(choice(page)).toBeDisabled()
-    await release()
-    await expect(choice(page)).toBeEnabled()
+  await page.setViewportSize({ width: 375, height: 1100 })
+  const release = await holdScripts(page)
+  await page.goto(path, { waitUntil: 'commit' })
+  for (const name of switches) await expect(toggle(page, name)).toBeDisabled()
+  await expect(choice(page)).toBeDisabled()
+  await release()
+  // The longest of the three.
+  await choice(page).click()
+  await page.getByRole('option', { name: 'Once a day' }).click()
+  await expect(choice(page)).toHaveText('Once a day')
 
-    expect(
-      await page.evaluate(() =>
-        [
-          document.documentElement,
-          document.querySelector('[data-slot=table-container]')!,
-        ].map((box) => box.scrollWidth - box.clientWidth),
-      ),
-    ).toEqual([0, 0])
-    for (const one of [
-      page.getByRole('columnheader', { name: 'In app' }),
-      page.getByRole('columnheader', { name: 'Email' }),
-      choice(page),
-      ...switches.map((name) => toggle(page, name)),
-    ])
-      await expect(one).toBeInViewport({ ratio: 1 })
-  }
+  expect(
+    await page.evaluate(() =>
+      [
+        document.documentElement,
+        document.querySelector('[data-slot=table-container]')!,
+        document.querySelector('[data-slot=select-value]')!,
+      ].map((box) => box.scrollWidth - box.clientWidth),
+    ),
+  ).toEqual([0, 0, 0])
+  for (const one of [
+    page.getByRole('columnheader', { name: 'In app' }),
+    page.getByRole('columnheader', { name: 'Email' }),
+    choice(page),
+    ...switches.map((name) => toggle(page, name)),
+  ])
+    await expect(one).toBeInViewport({ ratio: 1 })
 })

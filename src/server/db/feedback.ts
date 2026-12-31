@@ -82,8 +82,9 @@ type Note = typeof note.$inferSelect
 
 /** Tells teammates who can see a note, that it mentions by name or in a group, as
  * far as they want to hear of it. Not those who could read the same mention
- * before, or were told about it, also when they had turned that off then. When the note became private, stops the emails that still wait for people who
- * can no longer read it. */
+ * before, or were told about it, also when they had turned that off then. When
+ * the note became private, stops the emails that still wait for people who can
+ * no longer read it. */
 async function tellMentioned(
   tx: Tx,
   viewer: Viewer,

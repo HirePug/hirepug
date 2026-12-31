@@ -121,7 +121,8 @@ function Notifications() {
                 <SelectTrigger
                   size="sm"
                   aria-labelledby="applications email"
-                  className="w-36"
+                  // Or it does not fit beside the rest on a phone.
+                  className="w-36 max-sm:w-32 max-sm:gap-1 max-sm:px-2.5"
                   savesAtOnce
                 >
                   <SelectValue />
@@ -195,7 +196,7 @@ function Type({
 }) {
   return (
     <TableRow className="hover:bg-transparent">
-      <th scope="row" className="py-4 pr-4 text-left font-normal">
+      <th scope="row" className="py-4 pr-3 text-left font-normal">
         <span id={id} className="block text-[17px] font-semibold">
           {name}
         </span>
