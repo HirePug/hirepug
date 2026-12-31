@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  createCompany,
   createDraft,
   expect,
   expectNoAnswersKept,
@@ -13,7 +14,6 @@ import {
   signUpWithCompany,
   test,
   uniqueEmail,
-  withoutSample,
 } from './fixtures.ts'
 
 const message =
@@ -33,16 +33,6 @@ async function switchTo(page: Page, company: string) {
   await switcher(page).click()
   await page.getByRole('menuitem', { name: company }).click()
   await expect(switcher(page)).toContainText(company)
-}
-
-async function createCompany(page: Page, name: string) {
-  await page.goto('/create-organization')
-  await expect(button(page, 'Continue')).toBeEnabled()
-  await page.getByLabel('Company name').fill(name)
-  await expect(page.getByText(/is available\./)).toBeVisible()
-  await withoutSample(page, name)
-  await button(page, 'Continue').click()
-  await expect(switcher(page)).toContainText(name)
 }
 
 /** An owner of both companies, with the first one current. Returns a second

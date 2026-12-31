@@ -61,6 +61,16 @@ async function signUp(name: string) {
   return { id: response.user.id, email, headers: new Headers({ cookie }) }
 }
 
+/** Signs in once more. */
+async function signInAgain(email: string) {
+  const { headers } = await api().signInEmail({
+    body: { email, password: 'correct horse' },
+    returnHeaders: true,
+  })
+  const [cookie] = headers.getSetCookie()
+  return new Headers({ cookie: cookie!.split(';')[0]! })
+}
+
 const current = async (headers: Headers) =>
   (await api().getSession({ headers }))?.session
 
@@ -227,17 +237,6 @@ describe('tenant isolation', () => {
 })
 
 describe('where a new session starts', () => {
-  const signInAgain = async (email: string) => {
-    const { headers } = await api().signInEmail({
-      body: { email, password: 'correct horse' },
-      returnHeaders: true,
-    })
-    const cookie = headers
-      .getSetCookie()
-      .map((value) => value.split(';')[0])
-      .join('; ')
-    return new Headers({ cookie })
-  }
   /** The company that a session works in. */
   const worksIn = async (headers: Headers) => {
     const { userId, activeOrganizationId } = (await current(headers))!
@@ -1097,15 +1096,6 @@ describe('organization details', () => {
 describe('sessions', () => {
   const day = 86_400_000
 
-  /** Signs in once more. */
-  async function signInAgain(email: string) {
-    const { headers } = await api().signInEmail({
-      body: { email, password: 'correct horse' },
-      returnHeaders: true,
-    })
-    const [cookie] = headers.getSetCookie()
-    return new Headers({ cookie: cookie!.split(';')[0]! })
-  }
   it('tells the browser nothing of a failure without the database', async () => {
     const ann = await signUp('ann')
     const log = vi.spyOn(console, 'error').mockReturnValue()

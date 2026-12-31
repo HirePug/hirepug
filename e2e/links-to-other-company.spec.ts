@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import {
   addCandidate,
+  createCompany,
   createDraft,
   expect,
   newVisitor,
@@ -10,7 +11,6 @@ import {
   signIn,
   signUpWithCompany,
   test,
-  withoutSample,
 } from './fixtures.ts'
 
 const outdated =
@@ -39,16 +39,6 @@ async function expectHome(page: Page, company: string) {
 async function expectCurrent(page: Page, company: string) {
   await page.goto('/dashboard')
   await expectHome(page, company)
-}
-
-async function createCompany(page: Page, name: string) {
-  await page.goto('/create-organization')
-  await expect(button(page, 'Continue')).toBeEnabled()
-  await page.getByLabel('Company name').fill(name)
-  await expect(page.getByText(/is available\./)).toBeVisible()
-  await withoutSample(page, name)
-  await button(page, 'Continue').click()
-  await expect(switcher(page)).toContainText(name)
 }
 
 const only = async (text: string, value: string) =>
