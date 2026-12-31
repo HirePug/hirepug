@@ -34,11 +34,13 @@ export function GlobalSearch() {
   const hydrated = useHydrated()
   const { history } = useRouter()
   const [open, setOpen] = useState(false)
+  const [closedWithKey, setClosedWithKey] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const from = useRef<Element>(null)
 
   function show() {
     from.current = document.activeElement
+    setClosedWithKey(false)
     setOpen(true)
   }
 
@@ -47,8 +49,10 @@ export function GlobalSearch() {
       if (!isShortcut(event)) return
       event.preventDefault()
       if (event.repeat) return
-      if (open) setOpen(false)
-      else if (!hasOpenLayer()) show()
+      if (open) {
+        setClosedWithKey(true)
+        setOpen(false)
+      } else if (!hasOpenLayer()) show()
     }
     // First, before a text editor gets it.
     document.addEventListener('keydown', onKeyDown, { capture: true })
@@ -101,6 +105,10 @@ export function GlobalSearch() {
           // a phone, above the keyboard. Gone at once when it closes: what is
           // typed after that belongs to the page.
           className="top-[8svh] flex h-[min(34rem,84svh)] translate-y-0 flex-col p-4.5 data-[state=closed]:animate-none! max-sm:top-3 max-sm:h-[60svh] sm:max-w-[560px]"
+          // The dark part fades out after that. It then only takes the rest of a
+          // double click, and not the first click after a key.
+          overlayClassName={closedWithKey ? 'pointer-events-none!' : undefined}
+          onEscapeKeyDown={() => setClosedWithKey(true)}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             const back =

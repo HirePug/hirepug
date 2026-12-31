@@ -186,9 +186,10 @@ function ApplicationParts({
   // Whoever opens the application has seen what they were told about it.
   const queryClient = useQueryClient()
   useEffect(() => {
-    markRead({ data: { applicationId: application.id } }).then(
+    const which = { applicationId: application.id }
+    markRead({ data: which }).then(
       (marked) => {
-        if (marked) void showNotificationsAsRead(queryClient, application.id)
+        if (marked) void showNotificationsAsRead(queryClient, which)
       },
       // They stay unread, and nobody has to do anything about that.
       () => {},

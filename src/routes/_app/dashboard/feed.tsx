@@ -1,12 +1,14 @@
 import {
   useQuery,
   useQueryClient,
-  useSuspenseInfiniteQuery,
+  useSuspenseQuery,
 } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent, RefObject } from 'react'
 import { toast } from 'sonner'
+import { cn } from 'cn'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { personName } from '#/components/feedback.tsx'
 import { errorMessage } from '#/components/form.tsx'
@@ -17,17 +19,26 @@ import { Button } from '#/components/ui/button.tsx'
 import {
   feedQuery,
   markRead,
+  openFeed,
   showAsRead,
+  showMore,
+  showNew,
   unreadQuery,
 } from '#/lib/functions/notifications.ts'
 import type { Notification } from '#/lib/functions/notifications.ts'
+import { shownNumber } from '#/lib/notifications.ts'
+import type { Place } from '#/lib/notifications.ts'
 
 export const Route = createFileRoute('/_app/dashboard/feed')({
-  loader: ({ context }) =>
-    context.queryClient.ensureInfiniteQueryData({
-      ...feedQuery,
-      revalidateIfStale: true,
-    }),
+  // Waits for the latest ones, because nothing is added to the list by itself.
+  loader: {
+    staleReloadMode: 'blocking',
+    handler: ({ context }) => openFeed(context.queryClient),
+  },
+  // Also for who presses "Notifications" in the menu on this page.
+  shouldReload: true,
+  // Pointing at that entry adds nothing.
+  preload: false,
   head: () => ({ meta: [{ title: 'Notifications · HirePug' }] }),
   component: Feed,
 })
@@ -73,35 +84,43 @@ const askingClass =
   'transition aria-disabled:opacity-50 aria-disabled:delay-300'
 
 function Feed() {
-  const { data, hasNextPage, fetchNextPage } =
-    useSuspenseInfiniteQuery(feedQuery)
-  const { data: unread = 0 } = useQuery(unreadQuery)
-  const { ask, busy } = useAsking()
-  const hydrated = useHydrated()
+  const { data: feed } = useSuspenseQuery(feedQuery)
+  const { data: unread } = useQuery(unreadQuery)
   const settings = useRef<HTMLAnchorElement>(null)
-  const list = useRef<HTMLUListElement>(null)
-  const moreButton = useRef<HTMLButtonElement>(null)
-  const items = data.pages.flatMap((page) => page.items)
+  const [added, setAdded] = useState<Added>()
+  const { items, newest } = feed
+  // Counted for an earlier list, they are in this one by now.
+  const waiting = unread && unread.newest?.id === newest?.id ? unread.newer : 0
+  const isAnyUnread =
+    items.some((item) => item.isUnread) ||
+    (unread && unread.older + unread.newer > waiting)
 
-  // The first new one gets the focus, unless someone has gone on.
-  const asked = useRef<{ shown: number; click: MouseEvent }>(undefined)
-  useEffect(() => {
-    const from = asked.current
-    if (!from || items.length <= from.shown) return
-    asked.current = undefined
-    const added = [...(list.current?.children ?? [])].slice(from.shown)
-    ignoreDoubleClick(from.click, added)
+  // The first one that was added gets the focus, unless someone has gone on.
+  // Before `useFocusAfter`.
+  useLayoutEffect(() => {
+    if (!added) return
+    const rows = added.ids.flatMap((id) => document.getElementById(id) ?? [])
+    ignoreDoubleClick(added.click, rows)
     const { activeElement } = document
-    if (activeElement === document.body || activeElement === moreButton.current)
-      added[0]?.querySelector('a')?.focus({ preventScroll: true })
-  }, [items.length])
+    if (activeElement === document.body || activeElement === added.button)
+      rows[0]?.querySelector('a')?.focus({ preventScroll: true })
+  }, [added])
 
   return (
     <>
-      <div className="grid gap-2">
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <PageTitle>Notifications</PageTitle>
-        {/* As high without the button, so that the list stays where it is. */}
-        <div className="flex min-h-11 items-center justify-between gap-2">
+        {/* As high without the buttons, so that the list stays where it is. */}
+        <div className="min-h-11">
+          {waiting > 0 && (
+            <AddButton
+              add={showNew}
+              onAdded={setAdded}
+              focusAfter={settings}
+            >{`Show ${shownNumber(waiting)} new`}</AddButton>
+          )}
+        </div>
+        <div className="flex min-h-11 items-center justify-between gap-2 max-[375px]:min-h-24 max-[375px]:flex-col max-[375px]:items-start max-[375px]:justify-start sm:col-span-2">
           <Link
             ref={settings}
             to="/dashboard/notifications"
@@ -109,8 +128,8 @@ function Feed() {
           >
             Email notifications
           </Link>
-          {(unread > 0 || items.some((item) => item.isUnread)) && (
-            <MarkAll focusAfter={settings} />
+          {newest && isAnyUnread && (
+            <MarkAll upTo={newest} focusAfter={settings} />
           )}
         </div>
       </div>
@@ -121,44 +140,88 @@ function Feed() {
       ) : (
         <div className="grid grid-cols-1 justify-items-start gap-5">
           <ul
-            ref={list}
             aria-label="Notifications"
             className="w-full border-y-[1.5px] border-foreground border-b-border"
           >
             {items.map((item) => (
-              <li key={item.id} className="border-border not-first:border-t">
+              <li
+                key={item.id}
+                id={item.id}
+                className="border-border not-first:border-t"
+              >
                 <Item item={item} />
               </li>
             ))}
           </ul>
-          {hasNextPage && (
-            <Button
-              ref={moreButton}
-              variant="secondary"
-              size="sm"
-              disabled={!hydrated}
-              aria-disabled={busy}
-              className={askingClass}
-              onClick={(click) =>
-                ask(async () => {
-                  asked.current = { shown: items.length, click }
-                  try {
-                    await fetchNextPage({ throwOnError: true })
-                  } catch (error) {
-                    asked.current = undefined
-                    // Nobody waits for it on another page.
-                    if (list.current) throw error
-                  }
-                })
-              }
-            >
+          {feed.hasMore && (
+            <AddButton add={showMore} onAdded={setAdded} focusAfter={settings}>
               Show more
-            </Button>
+            </AddButton>
           )}
         </div>
       )}
     </>
   )
+}
+
+/** What a button has put in the list. */
+type Added = { ids: string[]; click: MouseEvent; button: Element }
+
+function AddButton({
+  add,
+  onAdded,
+  focusAfter,
+  children,
+}: {
+  /** Returns the ids of what it added. */
+  add: (queryClient: QueryClient) => Promise<string[]>
+  onAdded: (added: Added) => void
+  focusAfter: RefObject<HTMLElement | null>
+  children: string
+}) {
+  const queryClient = useQueryClient()
+  const hydrated = useHydrated()
+  const { ask, busy } = useAsking()
+  const ref = useFocusAfter(focusAfter)
+  return (
+    <Button
+      ref={ref}
+      variant="secondary"
+      size="sm"
+      disabled={!hydrated}
+      aria-disabled={busy}
+      className={askingClass}
+      onClick={(click) => {
+        const { currentTarget: button } = click
+        return ask(async () => {
+          try {
+            onAdded({ ids: await add(queryClient), click, button })
+          } catch (error) {
+            // Nobody waits for it on another page.
+            if (focusAfter.current) throw error
+          }
+        })
+      }}
+    >
+      {children}
+    </Button>
+  )
+}
+
+/** For the ref of a button. Gives something else the focus when the button has it
+ * and goes away. */
+function useFocusAfter(next: RefObject<HTMLElement | null>) {
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const element = button.current
+    return () => {
+      // React also runs this on a button that stays, while developing. And
+      // someone can be somewhere else by now.
+      if (!element?.isConnected && document.activeElement === document.body)
+        next.current?.focus({ preventScroll: true })
+    }
+  }, [next])
+  return button
 }
 
 function Item({ item }: { item: Notification }) {
@@ -181,7 +244,12 @@ function Item({ item }: { item: Notification }) {
       </span>
       <CandidateAvatar id={item.candidateId} />
       <span className="flex min-w-0 flex-col gap-px">
-        <span className="text-[17px] leading-snug font-semibold wrap-anywhere group-hover:text-primary">
+        <span
+          className={cn(
+            'text-[17px] leading-snug wrap-anywhere group-hover:text-primary',
+            item.isUnread && 'font-semibold',
+          )}
+        >
           {describe(item)}
         </span>
         <span className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
@@ -194,35 +262,31 @@ function Item({ item }: { item: Notification }) {
 }
 
 function MarkAll({
+  upTo,
   focusAfter,
 }: {
+  upTo: Place
   /** Gets the focus when nothing is unread any more, and the button goes. */
   focusAfter: RefObject<HTMLElement | null>
 }) {
   const queryClient = useQueryClient()
   const hydrated = useHydrated()
   const { ask, busy } = useAsking()
-  useEffect(
-    () => () => {
-      // Someone can be somewhere else by now.
-      if (document.activeElement === document.body)
-        focusAfter.current?.focus({ preventScroll: true })
-    },
-    [focusAfter],
-  )
+  const ref = useFocusAfter(focusAfter)
   return (
     <Button
+      ref={ref}
       variant="outline"
       size="sm"
       disabled={!hydrated}
       aria-disabled={busy}
       // On a phone there is just enough room beside the link.
-      className={`max-sm:px-3 ${askingClass}`}
+      className={`max-sm:px-2.5 ${askingClass}`}
       onClick={() =>
         ask(async () => {
-          await markRead({ data: {} })
-          await showAsRead(queryClient)
-          toast.success('All marked as read')
+          await markRead({ data: { upTo } })
+          await showAsRead(queryClient, { upTo })
+          toast.success('Marked as read')
         })
       }
     >

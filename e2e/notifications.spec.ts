@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -26,6 +26,12 @@ const unreadItems = (page: Page) =>
 const markAll = (page: Page) =>
   page.getByRole('button', { name: 'Mark all as read' })
 const showMore = (page: Page) => page.getByRole('button', { name: 'Show more' })
+const showNew = (page: Page, count: string | number) =>
+  page.getByRole('button', { name: `Show ${count} new`, exact: true })
+const anyNew = (page: Page) =>
+  page.getByRole('button', { name: /^Show .* new$/ })
+const settings = (page: Page) =>
+  page.getByRole('main').getByRole('link', { name: 'Email notifications' })
 /** Without one that fades out. */
 const toasts = (page: Page) =>
   page.locator('[data-sonner-toast][data-removed=false]')
@@ -88,6 +94,49 @@ const unreadOf = async (company: string) =>
 
 /** Lets the next minute pass, in a page with its own clock. */
 const nextMinute = (page: Page) => page.clock.fastForward(61_000)
+
+/** Someone comes back to the tab, and it has asked for what changed. */
+async function comeBack(page: Page) {
+  const asked = ['newest', 'downTo'].map((what) =>
+    page.waitForResponse((response) => isAbout(response.url(), what)),
+  )
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+  await Promise.all(asked)
+}
+
+/** Whether a request sends this: `newest` counts, `downTo` loads the list again
+ * and `after` loads older ones. */
+const isAbout = (url: string, what: string) =>
+  url.includes('/_serverFn/') && decodeURIComponent(url).includes(`"${what}"`)
+
+/** Holds the first answer to such a request, as the server gave it, until it is
+ * let go. */
+async function hold(page: Page, isMeant: (route: Route) => boolean) {
+  const held = Promise.withResolvers<void>()
+  const answered = Promise.withResolvers<void>()
+  let found = false
+  await page.route('**/_serverFn/**', async (route) => {
+    if (found || !isMeant(route)) return route.fallback()
+    found = true
+    const response = await route.fetch()
+    answered.resolve()
+    await held.promise
+    // The page may have given up on it.
+    await route.fulfill({ response }).catch(() => {})
+  })
+  return { answered: answered.promise, letGo: held.resolve }
+}
+
+/** Where things are, exactly. */
+const places = (page: Page) =>
+  Promise.all(
+    [items(page).first(), settings(page)].map((one) => one.boundingBox()),
+  )
+
+const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
 
 /** Fails what is asked with this method. */
 const cutOff = (page: Page, method: 'GET' | 'POST') =>
@@ -336,7 +385,7 @@ test('a long list comes in parts, and is marked as read at once', async ({
   await expect(markAll(page)).toBeFocused()
   await page.unroute('**/_serverFn/**')
   await markAll(page).press('Enter')
-  await expect(toasts(page)).toHaveText(['All marked as read'])
+  await expect(toasts(page)).toHaveText(['Marked as read'])
   await expect(unreadItems(page)).toHaveCount(0)
   await expect(items(page).filter({ hasText: 'New Ned' })).toHaveCount(1)
   await expect(markAll(page)).toHaveCount(0)
@@ -360,7 +409,7 @@ test('an old answer does not bring the number back', async ({ page }) => {
   const held = Promise.withResolvers<void>()
   let asked = 0
   await page.route('**/_serverFn/**', async (route) => {
-    if (route.request().method() !== 'GET' || asked++ > 0)
+    if (!isAbout(route.request().url(), 'newest') || asked++ > 0)
       return route.fallback()
     const response = await route.fetch()
     await held.promise
@@ -569,6 +618,342 @@ test('it all fits on a phone, with long names', async ({ page }) => {
   await markAll(page).click()
   await expect(markAll(page)).toHaveCount(0)
   expect((await items(page).first().boundingBox())!.y).toBe(top)
+})
+
+test('new ones wait behind a button, and move nothing', async ({ page }) => {
+  test.slow()
+  const company = 'Waiting Room'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'New Ned'] })
+  await tell(company, 'Ann One', 3)
+  await page.clock.install()
+  for (const width of [1280, 375, 320]) {
+    await page.setViewportSize({ width, height: 667 })
+    await page.goto(feed, { waitUntil: 'networkidle' })
+    const rows = await items(page).count()
+    await expect(anyNew(page)).toHaveCount(0)
+    const before = await places(page)
+    // Later than the ones of the widths before.
+    await tellNow(company, 'New Ned')
+    await nextMinute(page)
+    await expect(showNew(page, 1)).toBeVisible()
+    await expectNumber(page, String(rows + 1), 'Notifications')
+    await expect(items(page)).toHaveCount(rows)
+    expect(await places(page)).toEqual(before)
+
+    await tellNow(company, 'New Ned')
+    await comeBack(page)
+    await expect(showNew(page, 2)).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await expect(items(page)).toHaveCount(rows)
+    expect(await places(page)).toEqual(before)
+    await expectNumber(page, String(rows + 2), 'Notifications')
+
+    // With the keyboard.
+    await settings(page).focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(showNew(page, 2)).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(items(page)).toHaveCount(rows + 2)
+    await expect(items(page).first().getByRole('link')).toBeFocused()
+    await expect(items(page).first()).toContainText('New Ned')
+    await expect(unreadItems(page)).toHaveCount(rows + 2)
+    await expect(anyNew(page)).toHaveCount(0)
+    expect(await places(page)).toEqual(before)
+  }
+
+  // Opening the page shows the latest at once, from the menu, with Back and from
+  // the page itself. Nothing comes after that.
+  const count = await items(page).count()
+  await page.setViewportSize({ width: 1280, height: 667 })
+  await menu(page).getByRole('link', { name: 'Jobs' }).click()
+  await expect(heading(page, 'Jobs')).toBeVisible()
+  await tellNow(company, 'New Ned')
+  await countRows(page)
+  await entry(page).click()
+  await expect(heading(page, 'Notifications')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  expect(await rowCounts(page)).toBe(String(count + 1))
+
+  await menu(page).getByRole('link', { name: 'Jobs' }).click()
+  await expect(heading(page, 'Jobs')).toBeVisible()
+  await tellNow(company, 'New Ned')
+  await countRows(page)
+  await page.goBack()
+  await expect(heading(page, 'Notifications')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  expect(await rowCounts(page)).toBe(String(count + 2))
+
+  await tellNow(company, 'New Ned')
+  await entry(page).hover()
+  await page.waitForTimeout(300)
+  await expect(items(page)).toHaveCount(count + 2)
+  await entry(page).click()
+  await expect(items(page)).toHaveCount(count + 3)
+  await expect(anyNew(page)).toHaveCount(0)
+})
+
+/** Tells everyone in the company of someone's application at this moment. */
+const tellNow = (company: string, candidate: string, times = 1) =>
+  queryDatabase(
+    'open',
+    `insert into notification
+       (organization_id, user_id, application_id, type)
+     select o.id, member.user_id, application.id, 'application'
+     from organization o join member on member.organization_id = o.id
+     join candidate on candidate.organization_id = o.id and full_name = $2
+     join application on candidate_id = candidate.id,
+       generate_series(1, $3::int)
+     where o.name = $1`,
+    [company, candidate, String(times)],
+  )
+
+/** Writes down each number of rows that is on the screen from now on. */
+const countRows = (page: Page) =>
+  page.evaluate(() => {
+    const counts: number[] = []
+    new MutationObserver(() => {
+      const { length } = document.querySelectorAll('main li[id]')
+      if (length === 0 || counts.at(-1) === length) return
+      counts.push(length)
+      document.documentElement.dataset.rowCounts = counts.join()
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+const rowCounts = (page: Page) =>
+  page.evaluate(() => document.documentElement.dataset.rowCounts)
+
+test('what waits stays unread when the list is marked as read', async ({
+  page,
+}) => {
+  const company = 'Kept Unread'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'New Ned'] })
+  await tell(company, 'Ann One', 3)
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  // The page does not know of this one yet.
+  await tellNow(company, 'New Ned')
+  await markAll(page).click()
+  await expect(toasts(page)).toHaveText(['Marked as read'])
+  await expect(unreadItems(page)).toHaveCount(0)
+  await expect(items(page)).toHaveCount(3)
+  await expect(markAll(page)).toHaveCount(0)
+  await expect(showNew(page, 1)).toBeVisible()
+  await expectNumber(page, '1', 'Notifications')
+  expect(await unreadOf(company)).toEqual({ 'Olga Owner': 1 })
+  const weight = (row: number) =>
+    items(page)
+      .nth(row)
+      .getByText(/^New application/)
+      .evaluate((text) => Number(getComputedStyle(text).fontWeight))
+
+  // Without a connection, and then with one.
+  await cutOff(page, 'GET')
+  await showNew(page, 1).click()
+  await expect(toasts(page).filter({ hasText: 'reached' })).toHaveCount(1)
+  await expect(items(page)).toHaveCount(3)
+  await expect(showNew(page, 1)).toBeVisible()
+  await page.unroute('**/_serverFn/**')
+  await showNew(page, 1).click()
+  await expect(items(page)).toHaveCount(4)
+  await expect(toasts(page).filter({ hasText: 'reached' })).toHaveCount(0)
+  await expect(unreadItems(page)).toHaveCount(1)
+  await expect(items(page).first()).toContainText('New Ned')
+  await expect(items(page).first()).toContainText('Unread')
+  await expect(markAll(page)).toBeVisible()
+  await expectNumber(page, '1', 'Notifications')
+  expect(await weight(0)).toBeGreaterThan(await weight(1))
+
+  // Read in a second tab.
+  const other = await page.context().newPage()
+  await other.goto(feed)
+  await items(other).first().getByRole('link').click()
+  await expect(heading(other, 'New Ned')).toBeVisible()
+  await expect.poll(() => unreadOf(company)).toEqual({})
+  await tellNow(company, 'Ann One')
+  await comeBack(page)
+  await expect(unreadItems(page)).toHaveCount(0)
+  await expect(items(page)).toHaveCount(4)
+  await expect(showNew(page, 1)).toBeVisible()
+  await expect(markAll(page)).toHaveCount(0)
+})
+
+test('an empty list stays empty until its button is pressed', async ({
+  page,
+}) => {
+  const company = 'Empty Lists'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await page.clock.install()
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  await tellNow(company, 'Ann One')
+  await nextMinute(page)
+  await expect(showNew(page, 1)).toBeVisible()
+  await expect(page.getByText('No notifications yet')).toBeVisible()
+  await expect(markAll(page)).toHaveCount(0)
+  await comeBack(page)
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByText('No notifications yet')).toBeVisible()
+  await showNew(page, 1).click()
+  await expect(unreadItems(page)).toHaveCount(1)
+  await expect(items(page).first().getByRole('link')).toBeFocused()
+  await expect(anyNew(page)).toHaveCount(0)
+})
+
+test('new and older ones come together, once each', async ({ page }) => {
+  const company = 'Long Waits'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One', 'New Ned'] })
+  await tell(company, 'Ann One', 120)
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  await showMore(page).click()
+  await expect(items(page)).toHaveCount(100)
+  await tellNow(company, 'New Ned', 2)
+  await comeBack(page)
+  // A double click opens nothing.
+  await showNew(page, 2).dblclick()
+  await expect(items(page)).toHaveCount(102)
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(feed)
+  await expect(items(page).filter({ hasText: 'New Ned' })).toHaveCount(2)
+  await expect(items(page).first().getByRole('link')).toBeFocused()
+  await showMore(page).click()
+  await expect(items(page)).toHaveCount(122)
+  const ids = await items(page).evaluateAll((rows) => rows.map(({ id }) => id))
+  const all = await queryDatabase<{ id: string }>(
+    'open',
+    `select n.id from notification n join organization o on o.id = n.organization_id
+     where o.name = $1 order by n.created_at desc, n.id desc`,
+    [company],
+  )
+  expect(ids).toEqual(all.map(({ id }) => id))
+
+  // More than a page of new ones, all at once.
+  await tellNow(company, 'New Ned', 130)
+  await comeBack(page)
+  await showNew(page, '99+').click()
+  await expect(items(page)).toHaveCount(252)
+})
+
+for (const last of ['older ones', 'the marking'] as const)
+  test(`older ones that load during "Mark all as read" are read, with ${last} last`, async ({
+    page,
+  }) => {
+    const company = `Overlap ${last}`
+    await signUpWithCompany(page, 'Olga Owner', company)
+    await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+    await tell(company, 'Ann One', 60)
+    await page.goto(feed, { waitUntil: 'networkidle' })
+    const older = await hold(page, (route) =>
+      isAbout(route.request().url(), 'after'),
+    )
+    const marking = await hold(
+      page,
+      (route) => route.request().method() === 'POST',
+    )
+    await showMore(page).click()
+    // From before they were marked.
+    await older.answered
+    await markAll(page).click()
+    await marking.answered
+    if (last === 'older ones') {
+      marking.letGo()
+      await expect(toasts(page)).toHaveText(['Marked as read'])
+      await expect(items(page)).toHaveCount(50)
+      older.letGo()
+    } else {
+      older.letGo()
+      await expect(items(page)).toHaveCount(60)
+      marking.letGo()
+    }
+    await expect(items(page)).toHaveCount(60)
+    await expect(unreadItems(page)).toHaveCount(0)
+    await expect(toasts(page)).toHaveText(['Marked as read'])
+    await expectNumber(page, '', 'Notifications')
+  })
+
+test('the answer to a button does nothing to a later visit', async ({
+  page,
+}) => {
+  const company = 'Later Visits'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await tell(company, 'Ann One', 60)
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  const older = await hold(page, (route) =>
+    isAbout(route.request().url(), 'after'),
+  )
+  await showMore(page).click()
+  await older.answered
+  await menu(page).getByRole('link', { name: 'Jobs' }).click()
+  await expect(heading(page, 'Jobs')).toBeVisible()
+  await entry(page).click()
+  await expect(items(page)).toHaveCount(50)
+  older.letGo()
+  await page.waitForTimeout(500)
+  await expect(items(page)).toHaveCount(50)
+})
+
+test('the buttons and numbers fit, and move nothing', async ({ page }) => {
+  test.slow()
+  const company = 'Fitting Buttons'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await page.clock.install()
+  const jobs = menu(page).getByRole('link', { name: 'Jobs' })
+  const bell = entry(page).locator('svg')
+  const number = (text: string) => entry(page).getByText(text)
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.goto(feed, { waitUntil: 'networkidle' })
+  const without = [await bell.boundingBox(), await jobs.boundingBox()]
+  await tell(company, 'Ann One', 5)
+  const ends: number[] = []
+  for (const text of ['5', '99+']) {
+    if (text === '99+') await tellNow(company, 'Ann One', 100)
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.goto(feed, { waitUntil: 'networkidle' })
+    await expectNumber(page, text, 'Notifications')
+    expect([await bell.boundingBox(), await jobs.boundingBox()]).toEqual(
+      without,
+    )
+    const bellBox = (await bell.boundingBox())!
+    expect((await number(text).boundingBox())!.x).toBeGreaterThanOrEqual(
+      bellBox.x + bellBox.width * 0.75,
+    )
+    for (const shown of [
+      menu(page).getByRole('button', { name: 'Search' }),
+      menu(page).getByRole('link', { name: 'Home' }),
+      entry(page),
+      jobs,
+    ])
+      await expect(shown).toBeInViewport({ ratio: 1 })
+    await page.setViewportSize({ width: 1280, height: 667 })
+    const box = (await number(text).boundingBox())!
+    ends.push(box.x + box.width)
+  }
+  expect(ends[1]).toBeCloseTo(ends[0]!, 1)
+
+  for (const width of [320, 360, 375, 640, 768, 1280]) {
+    await page.setViewportSize({ width, height: 667 })
+    await page.goto(feed, { waitUntil: 'networkidle' })
+    const before = await places(page)
+    await tellNow(company, 'Ann One', 100)
+    await nextMinute(page)
+    await expect(showNew(page, '99+')).toBeVisible()
+    const card = (await page.getByRole('main').boundingBox())!
+    for (const button of [showNew(page, '99+'), markAll(page)]) {
+      const box = (await button.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(card.x + 20)
+      expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width - 20)
+    }
+    expect(await overflow(page)).toBeLessThanOrEqual(0)
+    expect(await places(page)).toEqual(before)
+    await markAll(page).click()
+    await expect(markAll(page)).toHaveCount(0)
+    expect(await overflow(page)).toBeLessThanOrEqual(0)
+    // A read row can be a line shorter, and the first one is at its place.
+    const after = await places(page)
+    expect(after.map((box) => box!.y)).toEqual(before.map((box) => box!.y))
+  }
 })
 
 test.describe('with billing on', () => {
