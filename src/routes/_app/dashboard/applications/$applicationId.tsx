@@ -34,7 +34,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { z } from 'zod'
-import { useAction } from '#/components/actions.tsx'
+import { useAction, whileBusy } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
 import {
@@ -256,9 +256,6 @@ function ApplicationParts({
   )
 }
 
-// Not disabled while saving, which would lose the focus.
-const whileBusy = 'transition aria-disabled:opacity-50 aria-disabled:delay-300'
-
 function Header({
   application,
   onWriteEmail,
@@ -298,23 +295,27 @@ function Header({
     change({ action: 'move', stageId: stage.id }, `Moved to ${stage.name}`)
   const hired = stages.find((stage) => stage.kind === 'hired')
 
-  // The button that brings someone back goes away, and the focus with it.
+  // The button that brings someone back goes away, and the focus with it. So do
+  // "Mark withdrawn", and "Reject…" just after its dialog gave it the focus.
   const stageMenu = useRef<HTMLButtonElement>(null)
-  const requalified = useRef(false)
   const title = useRef<HTMLHeadingElement>(null)
-  const dialogClosed = useRef(false)
+  const bringingBack = useRef<FocusOptions>(undefined)
+  const ending = useRef(false)
   useEffect(() => {
-    if (requalified.current && open) stageMenu.current?.focus()
-    requalified.current = false
-    // "Reject…" can go away just after the dialog gave it the focus.
-    if (
-      dialogClosed.current &&
-      !open &&
-      document.activeElement === document.body
-    )
-      title.current?.focus({ preventScroll: true })
-    dialogClosed.current = false
+    // Someone can be somewhere else by now.
+    if (document.activeElement === document.body) {
+      if (bringingBack.current && open)
+        stageMenu.current?.focus(bringingBack.current)
+      if (ending.current && !open) title.current?.focus({ preventScroll: true })
+    }
+    bringingBack.current = undefined
+    ending.current = false
   }, [open])
+  const bringBack = async (focus: FocusOptions) => {
+    bringingBack.current = focus
+    const worked = await change({ action: 'restore' }, 'Back in the pipeline')
+    if (!worked) bringingBack.current = undefined
+  }
 
   return (
     <>
@@ -422,9 +423,14 @@ function Header({
                   <Button
                     variant="outline"
                     disabled={busy}
-                    onClick={() =>
-                      change({ action: 'withdraw' }, 'Marked as withdrawn')
-                    }
+                    onClick={async () => {
+                      ending.current = true
+                      const worked = await change(
+                        { action: 'withdraw' },
+                        'Marked as withdrawn',
+                      )
+                      if (!worked) ending.current = false
+                    }}
                   >
                     Mark withdrawn
                   </Button>
@@ -446,9 +452,7 @@ function Header({
                 status === 'withdrawn' && (
                   <Button
                     disabled={busy}
-                    onClick={() =>
-                      change({ action: 'restore' }, 'Back in the pipeline')
-                    }
+                    onClick={() => bringBack({ preventScroll: true })}
                   >
                     Undo withdrawal
                   </Button>
@@ -469,14 +473,7 @@ function Header({
               reasonId ? 'Reason saved' : 'Reason removed',
             )
           }
-          onRequalify={async () => {
-            requalified.current = true
-            const worked = await change(
-              { action: 'restore' },
-              'Back in the pipeline',
-            )
-            if (!worked) requalified.current = false
-          }}
+          onRequalify={() => bringBack({})}
         />
       )}
       {canWork && rejecting && (
@@ -497,7 +494,7 @@ function Header({
             void report(saved, 'Rejected')
           }}
           onClose={() => {
-            dialogClosed.current = true
+            ending.current = true
             setRejecting(false)
           }}
         />

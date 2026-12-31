@@ -1,11 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   ConfirmButton,
   sayNotSaved,
   useAction,
   useRefusalToast,
+  useReport,
+  whileBusy,
 } from '#/components/actions.tsx'
 import { EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
@@ -29,7 +31,11 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { orWithoutEmail } from '#/lib/email-limit.ts'
-import { closeInterview, saveInterview } from '#/lib/functions/applications.ts'
+import {
+  applicationQuery,
+  closeInterview,
+  saveInterview,
+} from '#/lib/functions/applications.ts'
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
@@ -38,14 +44,19 @@ import {
   toZonedTime,
 } from '#/lib/interviews.ts'
 
-type Interview = ApplicationDetails['interviews'][number]
+type Interview = ApplicationDetails['interviews'][number] & {
+  /** It was changed since it was loaded. Kept with what the browser remembers of
+   * the page, so it is gone once that is loaded again. */
+  isOutdated?: boolean
+}
 
 export function Interviews({
   application,
 }: {
   application: ApplicationDetails
 }) {
-  const { interviews, canWork, job } = application
+  const { canWork, job } = application
+  const interviews: Interview[] = application.interviews
   const run = useAction(jobsKey)
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
   // The interviews with a change on its way. Their dialog can be closed by now.
@@ -103,16 +114,22 @@ export function Interviews({
                   </p>
                 )}
                 {canWork && interview.status === 'scheduled' && (
-                  <div className="-mx-3 -mb-1 flex flex-wrap">
+                  <InterviewButtons>
                     <Button
                       variant="ghost"
                       size="sm"
-                      // Not disabled, which would lose the focus.
-                      aria-disabled={saving.includes(interview.id)}
-                      className="transition aria-disabled:opacity-50 aria-disabled:delay-300"
+                      aria-disabled={
+                        saving.includes(interview.id) ||
+                        interview.isOutdated === true
+                      }
+                      className={whileBusy}
                       onClick={(event) => {
                         // Its dialog would start with the old values.
-                        if (saving.includes(interview.id)) return
+                        if (
+                          saving.includes(interview.id) ||
+                          interview.isOutdated
+                        )
+                          return
                         opener.current = event.currentTarget
                         setDialog({ interview })
                       }}
@@ -122,7 +139,12 @@ export function Interviews({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => close(interview.id, 'completed')}
+                      aria-disabled={saving.includes(interview.id)}
+                      className={whileBusy}
+                      onClick={() => {
+                        if (!saving.includes(interview.id))
+                          void close(interview.id, 'completed')
+                      }}
                     >
                       Mark completed
                     </Button>
@@ -135,9 +157,10 @@ export function Interviews({
                           ? `${job.isSample ? 'The interviewers' : 'The candidate and the interviewers'} get an email that takes it out of their calendars.`
                           : 'Nobody gets an email, because no invitation was sent.'
                       }
+                      busy={saving.includes(interview.id)}
                       onConfirm={() => close(interview.id, 'canceled')}
                     />
-                  </div>
+                  </InterviewButtons>
                 )}
               </li>
             ))}
@@ -181,6 +204,28 @@ export function Interviews({
   )
 }
 
+/** The buttons of an interview. When they go away while one of them has the
+ * focus, the box of the interview gets it. */
+function InterviewButtons({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // Not `useEffect`, which would find the buttons and the focus gone.
+  useLayoutEffect(() => {
+    const buttons = ref.current
+    return () => {
+      if (!buttons?.contains(document.activeElement)) return
+      const box = buttons.closest('li')
+      if (!box) return
+      box.tabIndex = -1
+      box.focus({ preventScroll: true })
+    }
+  }, [])
+  return (
+    <div ref={ref} className="-mx-3 -mb-1 flex flex-wrap">
+      {children}
+    </div>
+  )
+}
+
 function InterviewDialog({
   application: { id: applicationId, candidate, job, team, viewerId },
   interview,
@@ -198,6 +243,7 @@ function InterviewDialog({
 }) {
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
+  const report = useReport(jobsKey)
   const start = interview && toZonedTime(interview.startsAt, interview.timeZone)
   const chosen = interview?.interviewers.map((person) => person.id) ?? [
     viewerId,
@@ -223,11 +269,27 @@ function InterviewDialog({
             },
           }),
         )
-        await queryClient.invalidateQueries({ queryKey: jobsKey })
+        // Before the reload, which can fail.
+        if (interview) {
+          queryClient.setQueryData(
+            applicationQuery(applicationId).queryKey,
+            (found) =>
+              found && {
+                ...found,
+                interviews: found.interviews.map((row) =>
+                  row.id === interview.id ? { ...row, isOutdated: true } : row,
+                ),
+              },
+          )
+        }
+      } catch (error) {
+        // A teammate may have closed it. The error does not wait for that.
+        void queryClient.invalidateQueries({ queryKey: jobsKey })
+        throw error
       } finally {
         if (interview) onSaving(interview.id, false)
       }
-      toast.success('Interview saved')
+      await report('Interview saved')
       // Without its form, this dialog is closed. Another can be open by now.
       if (formRef.current) onClose()
     },

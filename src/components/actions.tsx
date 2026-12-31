@@ -36,16 +36,18 @@ export const untilClosed: ExternalToast = {
   },
 }
 
+/** For a button that is off while something is saved. Not disabled, which would
+ * lose the focus. */
+export const whileBusy =
+  'transition aria-disabled:opacity-50 aria-disabled:delay-300'
+
 /** The last message that a page could not be updated. */
 let outdatedMessage: string | number = ''
 
-/**
- * Runs a change, reloads the affected data and reports the outcome. Returns
- * whether the change worked, once the data has been asked for again.
- */
-export function useAction(queryKey: QueryKey) {
+/** Reloads the affected data after a change, then says what was done, and
+ * whether the page could not be updated. */
+export function useReport(queryKey: QueryKey) {
   const queryClient = useQueryClient()
-  const reload = () => queryClient.invalidateQueries({ queryKey })
   /** Whether the page still shows something from before the change, because a
    * reload since then failed. Not when the change took away the right to see it:
    * the page itself says that. */
@@ -64,6 +66,36 @@ export function useAction(queryKey: QueryKey) {
           !isNotFound(state.error) &&
           !isRefusal(errorMessage(state.error)),
       )
+  return async (
+    /** Called after the reload, so it can change what then starts with the new
+     * data, such as a form. */
+    message: string | (() => string),
+    kind: 'success' | 'error' = 'success',
+  ) => {
+    const since = Date.now()
+    // Reload first, so the message never appears next to outdated data.
+    await queryClient.invalidateQueries({ queryKey })
+    const text = typeof message === 'string' ? message : message()
+    toast.dismiss(outdatedMessage)
+    if (isOutdated(since)) {
+      // Always a new one: with the same id, it would go away with the old one.
+      outdatedMessage = toast[kind](
+        `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`,
+        untilClosed,
+      )
+    } else {
+      toast[kind](text)
+    }
+  }
+}
+
+/**
+ * Runs a change, reloads the affected data and reports the outcome. Returns
+ * whether the change worked, once the data has been asked for again.
+ */
+export function useAction(queryKey: QueryKey) {
+  const queryClient = useQueryClient()
+  const report = useReport(queryKey)
   return async <T,>(
     change: () => Promise<T>,
     message: string | ((result: T) => string),
@@ -76,24 +108,13 @@ export function useAction(queryKey: QueryKey) {
     } catch (error) {
       // At once: when nothing can be loaded, trying again takes seconds.
       toast.error(errorMessage(error))
-      await reload()
+      await queryClient.invalidateQueries({ queryKey })
       return false
     }
-    const since = Date.now()
-    // Reload first, so the message never appears next to outdated data.
-    await reload()
-    const text = typeof message === 'string' ? message : message(result)
-    const kind = isFailure?.(result) ? 'error' : 'success'
-    toast.dismiss(outdatedMessage)
-    if (isOutdated(since)) {
-      // Always a new one: with the same id, it would go away with the old one.
-      outdatedMessage = toast[kind](
-        `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`,
-        untilClosed,
-      )
-    } else {
-      toast[kind](text)
-    }
+    await report(
+      () => (typeof message === 'string' ? message : message(result)),
+      isFailure?.(result) ? 'error' : 'success',
+    )
     return true
   }
 }
@@ -137,6 +158,7 @@ export function ConfirmButton({
   description,
   children,
   focusWithoutSection,
+  busy,
   onConfirm,
 }: {
   label: string
@@ -146,6 +168,8 @@ export function ConfirmButton({
   children?: ReactNode
   /** Gets the focus when the whole section goes away. */
   focusWithoutSection?: RefObject<HTMLElement | null>
+  /** It then does nothing, but keeps the focus. */
+  busy?: boolean
   onConfirm: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -192,14 +216,15 @@ export function ConfirmButton({
   }
 
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog open={open} onOpenChange={(next) => setOpen(next && !busy)}>
       <AlertDialogTrigger asChild>
         <Button
           ref={trigger}
           variant="ghost"
           size="sm"
-          className="px-3.5 text-muted-foreground"
+          className={`px-3.5 text-muted-foreground ${whileBusy}`}
           aria-label={ariaLabel}
+          aria-disabled={busy}
         >
           {label}
         </Button>
