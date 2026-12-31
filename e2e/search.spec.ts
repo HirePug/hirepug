@@ -147,6 +147,50 @@ test('the search opens from the sidebar and with the shortcut', async ({
   }
 })
 
+test('the first click after a key closed the search works at once', async ({
+  page,
+}) => {
+  await useComputer(page, 'Win32')
+  await signUpWithCompany(page, 'Olga Owner', 'Quick Clickers')
+  const menu = page.getByRole('navigation', { name: 'Main' })
+  const overlay = page.locator('[data-slot=dialog-overlay]')
+  // So that it is still there, however slow this computer is.
+  await page.addStyleTag({
+    content: '[data-slot=dialog-overlay] { animation-duration: 5s !important }',
+  })
+  for (const [key, name] of [
+    ['Escape', 'Jobs'],
+    ['Control+k', 'Reports'],
+  ] as const) {
+    const box = (await menu.getByRole('link', { name }).boundingBox())!
+    await button(page).click()
+    await expect(field(page)).toBeFocused()
+    await page.keyboard.press(key)
+    await expect(dialog(page)).toHaveCount(0)
+    await expect(overlay).toHaveAttribute('data-state', 'closed')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(heading(page, name)).toBeVisible()
+    await expect(overlay).toHaveCount(0, { timeout: 10_000 })
+  }
+
+  // The rest of a double click still opens nothing, beside it and on "Close".
+  const address = page.url()
+  const box = (await menu.getByRole('link', { name: 'Jobs' }).boundingBox())!
+  await button(page).click()
+  await expect(field(page)).toBeFocused()
+  await page.waitForTimeout(600)
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(overlay).toHaveCount(0, { timeout: 10_000 })
+  await button(page).click()
+  await expect(field(page)).toBeFocused()
+  await page.waitForTimeout(600)
+  await dialog(page).getByRole('button', { name: 'Close' }).dblclick()
+  await expect(dialog(page)).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(page.url()).toBe(address)
+})
+
 test('the shortcut works while typing, but not over another dialog or menu', async ({
   page,
 }) => {
