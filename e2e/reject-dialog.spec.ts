@@ -286,23 +286,178 @@ test('the first step says why it failed too, until the next try', async ({
   ])
 })
 
-test('the dialog says that a teammate was faster', async ({ page }) => {
+test('the dialog says that a teammate was faster, and the name gets the focus', async ({
+  page,
+}) => {
   const email = await openDialog(page, 'Faster Friends')
-  await queryDatabase(
-    'open',
-    `update application set status = 'rejected' from candidate
-     where candidate.id = candidate_id and email = $1`,
-    [email],
-  )
-  await button(page, 'Reject').click()
-  await expect(alert(page)).toHaveText(
-    'Someone else changed this application first.',
-  )
-  await expect(toasts(page)).toHaveCount(0)
-  // The page behind it is up to date.
+  const name = page.getByRole('heading', { name: 'Rosa Rye', level: 1 })
+  const setStatus = (status: string) =>
+    queryDatabase(
+      'open',
+      `update application set status = $2 from candidate
+       where candidate.id = candidate_id and email = $1`,
+      [email, status],
+    )
+  const beFaster = async (status: string) => {
+    await setStatus(status)
+    await button(page, 'Reject').click()
+    await expect(alert(page)).toHaveText(
+      'Someone else changed this application first.',
+    )
+    await expect(toasts(page)).toHaveCount(0)
+  }
+  const again = async () => {
+    await setStatus('active')
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.getByRole('button', { name: 'Reject…' }).click()
+    await expect(sendEmail(page)).toBeEnabled()
+  }
+  for (const [status, back] of [
+    ['rejected', 'Re-qualify'],
+    ['withdrawn', 'Undo withdrawal'],
+  ] as const) {
+    for (const close of ['Cancel', 'Escape']) {
+      await beFaster(status)
+      // The page behind it is up to date.
+      await expect(page.getByText(back, { exact: true })).toBeVisible()
+      if (close === 'Escape') await page.keyboard.press('Escape')
+      else await button(page, close).click()
+      await expect(page.getByRole('button', { name: back })).toBeVisible()
+      await expect(name).toBeFocused()
+      await again()
+    }
+  }
+
+  // Closed before the page is up to date.
+  const release = await holdReload(page)
+  await beFaster('rejected')
   await button(page, 'Cancel').click()
+  await expect(page.getByRole('button', { name: 'Reject…' })).toBeFocused()
+  release()
   await expect(page.getByRole('button', { name: 'Re-qualify' })).toBeVisible()
+  await expect(name).toBeFocused()
 })
+
+for (const width of [1280, 375]) {
+  test(`the name gets the focus after a rejection, at ${width}px`, async ({
+    page,
+  }) => {
+    await openDialog(page, `Named Next ${width}`)
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width, height: 500 })
+    const name = page.getByRole('heading', { name: 'Rosa Rye', level: 1 })
+    const opener = page.getByRole('button', { name: 'Reject…' })
+    for (const withEmail of [false, true]) {
+      await opener.focus()
+      // The name is out of view.
+      await name.evaluate((h1) =>
+        window.scrollBy(0, h1.getBoundingClientRect().bottom + 1),
+      )
+      const before = await page.evaluate(() => window.scrollY)
+      expect(before).toBeGreaterThan(0)
+      await page.keyboard.press('Enter')
+      if (withEmail) {
+        await sendEmail(page).check()
+        await button(page, 'Next: write email').click()
+      }
+      const release = await holdReload(page)
+      await button(page, withEmail ? 'Reject and send' : 'Reject').click()
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(name).toBeFocused()
+      release()
+      const requalify = page.getByRole('button', { name: 'Re-qualify' })
+      await expect(requalify).toBeAttached()
+      await expect(name).toBeFocused()
+      expect(await page.evaluate(() => window.scrollY)).toBe(before)
+      await page.keyboard.press('Tab')
+      await expect(page.getByRole('main').locator(':focus')).toHaveCount(1)
+      await expect(name).not.toBeFocused()
+
+      await requalify.click()
+      await expect(page.getByRole('combobox', { name: 'Stage' })).toBeFocused()
+    }
+  })
+
+  test(`closing a message keeps what is typed to search a reason, at ${width}px`, async ({
+    page,
+  }) => {
+    const email = await openDialog(page, `Kept Searches ${width}`)
+    await page.setViewportSize({ width, height: 667 })
+    const reason = reasonField(page)
+    const opener = page
+      .getByRole('main')
+      .getByRole('button', { name: 'Reject…' })
+    const close = page.getByRole('button', { name: 'Close message' })
+    await page.route('**/api/auth/sign-out', (route) => route.abort())
+    /** A message that stays, over the open dialog. */
+    const showMessage = async () => {
+      await page.keyboard.press('Escape')
+      await expect(dialog(page)).toHaveCount(0)
+      await page.getByRole('button', { name: /account menu$/ }).click()
+      await page.getByRole('menuitem', { name: 'Sign out' }).click()
+      await expect(close).toBeVisible()
+      await opener.click()
+      await expect(sendEmail(page)).toBeEnabled()
+    }
+    const cursor = () =>
+      reason.evaluate((input: HTMLInputElement) => [
+        input.selectionStart,
+        input.selectionEnd,
+      ])
+
+    for (const [at, typed, result] of [
+      [3, 'l', 'skil'],
+      [1, 'x', 'sxki'],
+    ] as const) {
+      await showMessage()
+      await reason.pressSequentially('ski')
+      for (let i = 3; i > at; i--) await page.keyboard.press('ArrowLeft')
+      await close.click()
+      await expect(close).toHaveCount(0)
+      await expect(dialog(page)).toBeVisible()
+      await expect(reason).toHaveValue('ski')
+      await expect(reason).toBeFocused()
+      expect(await cursor()).toEqual([at, at])
+      await expect(options(page)).toHaveText(['Missing skills'])
+      await page.keyboard.type(typed)
+      await expect(reason).toHaveValue(result)
+      // Closes the list.
+      await page.keyboard.press('Escape')
+      await expect(dialog(page)).toBeVisible()
+    }
+
+    // The way to the messages with the keyboard, and the press of a screen reader.
+    await showMessage()
+    await reason.pressSequentially('ski')
+    await page.keyboard.press('Alt+KeyT')
+    await expect(reason).toHaveValue('ski')
+    await expect(reason).toBeFocused()
+    await close.dispatchEvent('click')
+    await expect(close).toHaveCount(0)
+    await expect(reason).toHaveValue('ski')
+    await expect(reason).toBeFocused()
+    expect(await cursor()).toEqual([3, 3])
+    await expect(options(page)).toHaveText(['Missing skills'])
+
+    // A press elsewhere only closes the list, and so does leaving the field.
+    await button(page, 'Reject').click({ force: true })
+    await expect(options(page)).toHaveCount(0)
+    await expect(reason).toHaveValue('No reason')
+    await expect(dialog(page)).toBeVisible()
+    await reason.pressSequentially('ski')
+    await page.keyboard.press('Tab')
+    await expect(reason).toHaveValue('No reason')
+    await expectNothingHappened(email)
+
+    await showMessage()
+    await chooseReason(page, 'Missing skills')
+    await close.click()
+    await expect(close).toHaveCount(0)
+    await expect(reason).toHaveValue('Missing skills')
+    await expect(options(page)).toHaveCount(0)
+    await expect(dialog(page)).toBeVisible()
+  })
+}
 
 test('a note says it when the dialog goes away with the role', async ({
   page,

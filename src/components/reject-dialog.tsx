@@ -52,6 +52,7 @@ export function RejectDialog({
   who,
   canEmail,
   returnFocus,
+  otherwiseFocus,
   onReject,
   onClose,
 }: {
@@ -61,6 +62,8 @@ export function RejectDialog({
   canEmail: boolean
   /** The button that opens it. */
   returnFocus: RefObject<HTMLElement | null>
+  /** Gets the focus when that button is gone or disabled. */
+  otherwiseFocus?: RefObject<HTMLElement | null>
   /** Returns once it is saved, and reports that. Fails if it is not: the dialog
    * then says why, and keeps the text. */
   onReject: (change: ApplicationChange) => Promise<void>
@@ -149,6 +152,8 @@ export function RejectDialog({
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
+          if (document.activeElement !== returnFocus.current)
+            otherwiseFocus?.current?.focus({ preventScroll: true })
         }}
       >
         <DialogHeader>
