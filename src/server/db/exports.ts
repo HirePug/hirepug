@@ -9,6 +9,7 @@ import { getDb } from '#/server/db/client.ts'
 import { hasRightOnPerson } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { listQuestions } from '#/server/db/jobs.ts'
+import { findOrganization } from '#/server/db/organizations.ts'
 import { rejectedReason } from '#/server/db/rejection-reasons.ts'
 import {
   activity,
@@ -22,14 +23,16 @@ import {
 } from '#/server/db/schema.ts'
 import { sourceName } from '#/server/db/sources.ts'
 
-// CSV files, made in pieces so that large ones need little memory. As
-// everywhere, the viewer comes from the caller's verified membership. The sample
-// job is left out, and with it the sample candidates.
+// CSV files, read in pieces so that each query stays small. As everywhere, the
+// viewer comes from the caller's verified membership. The sample job is left out,
+// and with it the sample candidates.
 
 const BATCH = 500
 
-/** Reads all rows in batches. Each one starts after the last row before it. */
+/** Reads all rows in batches. Each one starts after the last row before it. Fails
+ * if the organization was deleted meanwhile, because rows are then missing. */
 async function* inBatches<T extends { id: string; position: string }>(
+  { orgId }: Viewer,
   read: (after: T | undefined) => Promise<T[]>,
 ) {
   let last: T | undefined
@@ -38,6 +41,9 @@ async function* inBatches<T extends { id: string; position: string }>(
     if (rows.length > 0) yield rows
     last = rows.length === BATCH ? rows.at(-1) : undefined
   } while (last)
+  // Everything goes at once, so all that was read before this was there.
+  if (!(await findOrganization(orgId)))
+    throw new Error('The organization was deleted during an export.')
 }
 
 /** Times as text, because a JavaScript date drops the microseconds. */
@@ -92,7 +98,7 @@ export async function* exportCandidates(
   ])
   const batches = inBatches<
     typeof candidate.$inferSelect & { applications: number; position: string }
-  >(async (last) => {
+  >(viewer, async (last) => {
     const rows = await getDb()
       .select({
         candidate,
@@ -174,7 +180,7 @@ export async function* exportApplications(
     'Rejected at (UTC)',
     ...questions.map((question) => question.label),
   ])
-  const batches = inBatches((last?: { id: string; position: string }) =>
+  const batches = inBatches(viewer, (last?: { id: string; position: string }) =>
     getDb()
       .select({
         id: application.id,

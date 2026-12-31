@@ -29,6 +29,20 @@ export const isOtherPersonError = (error: unknown): error is Error =>
 export const notFromHirePugMessage =
   'Nothing was downloaded. Start this download from its page in HirePug.'
 
+/** Comes with a file that `ExportLink` asked for. Nothing else tells the page that
+ * its download has started. */
+export const startedCookie = (id: string) => `download-${id}=started`
+
+/** For the answer to a download. The page takes the cookie away. */
+export function sayStarted(headers: Headers, request: Request) {
+  const id = new URL(request.url).searchParams.get('download')
+  if (id && /^[a-z\d]{1,20}$/.test(id))
+    headers.append(
+      'Set-Cookie',
+      `${startedCookie(id)}; Path=/; Max-Age=600; SameSite=Strict`,
+    )
+}
+
 /** Of something that was loaded, not of a change. */
 export const isOutdatedError = (error: unknown): error is Error =>
   isOtherPersonError(error) ||
