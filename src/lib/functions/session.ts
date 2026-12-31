@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import { redirect } from '@tanstack/react-router'
 import { createIsomorphicFn, createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
@@ -93,6 +94,12 @@ export const switchForAddress = createIsomorphicFn().server(
         session.activeOrganizationId ?? undefined,
       )
       if (current?.orgId !== wanted) {
+        // The browser loads the address before anyone opens it. It drops an
+        // answer that is no success, and asks again when they do. Only a redirect
+        // is answered without a page, and with this status nothing follows it.
+        if (getRequestHeaders().get('Sec-Purpose')?.includes('prefetch')) {
+          throw redirect({ to: '/dashboard', statusCode: 503 })
+        }
         await switchOrganization(user.id, session.id, wanted)
       }
       sessionOrganization({ activeOrganizationId: wanted })
