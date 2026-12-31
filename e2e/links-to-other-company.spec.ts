@@ -293,6 +293,16 @@ test('an address that the browser loads ahead of time switches when it is opened
     expect(answer.status, path).toBe(200)
     expect(answer.text, path).toContain(text)
   }
+
+  // Neither does an address that is no page, or no template of theirs.
+  for (const path of [
+    `${inTwo.job}/nothing`,
+    `/settings/templates/${crypto.randomUUID()}`,
+  ]) {
+    expect((await expectNotFound(page, path)).status, path).toBe(404)
+    await expectCurrent(page, 'Lagoon One')
+  }
+
   const single = await newVisitor(browser, new URL(page.url()).origin)
   await signUpWithCompany(single, 'Single', 'Lagoon Three')
   const own = await addPages(single, 'Lagoon Diver', 'Dora Lagoon')
