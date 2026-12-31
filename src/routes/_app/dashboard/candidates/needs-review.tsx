@@ -332,8 +332,8 @@ function AttachDialog({
             </fieldset>
           )}
           {/* As wide as the dialog, with its padding below. What scrolls behind it
-              fades out. */}
-          <div className="sticky bottom-0 -mx-7 grid gap-4 bg-background px-7 pb-7 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2.5 before:bg-linear-to-t before:from-background">
+              fades out above, and the shadow hides a last line of it below. */}
+          <div className="sticky bottom-0 -mx-7 grid gap-4 bg-background px-7 pb-7 shadow-[0_1px_var(--background)] before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2.5 before:bg-linear-to-t before:from-background">
             {!hasNone && (
               <FormError>
                 {errors.applicationId ? (
