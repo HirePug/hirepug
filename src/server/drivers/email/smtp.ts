@@ -19,12 +19,25 @@ export const smtpDriver: EmailDriver = {
       // Connects with the system's own lookup. Nodemailer asks the DNS server
       // itself, also for localhost, and waits 5 seconds when an answer is lost.
       getSocket({ host, port }, callback) {
-        const connection = net.connect({ host, port: Number(port) })
-        connection.once('error', callback)
-        connection.once('connect', () => {
-          connection.off('error', callback)
-          callback(null, { connection })
-        })
+        const connect = (patience?: number) => {
+          const failed = (error: Error) => {
+            // Each address but the last had half a second, so that one that is
+            // down does not hold up every email. Now they get longer.
+            if (error instanceof AggregateError && !patience) connect(10_000)
+            else callback(error)
+          }
+          const connection = net.connect({
+            host,
+            port: Number(port),
+            autoSelectFamilyAttemptTimeout: patience,
+          })
+          connection.once('error', failed)
+          connection.once('connect', () => {
+            connection.off('error', failed)
+            callback(null, { connection })
+          })
+        }
+        connect()
       },
     })
     await transport.sendMail({

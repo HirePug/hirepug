@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { inArray } from 'drizzle-orm'
 import {
   MAX_ATTACHMENTS,
   attachmentProblem,
@@ -12,6 +13,7 @@ import type { Attached } from '#/server/db/files.ts'
 import { cleanFileName } from '#/server/db/inbound.ts'
 import { file } from '#/server/db/schema.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { deleteFiles } from '#/server/jobs/files.ts'
 import { logError } from '#/server/log-error.ts'
 import { checkResume } from '#/server/resume-type.ts'
 
@@ -72,12 +74,21 @@ export async function withUploads<T>(
   } catch (error) {
     // Not those that were saved after all, when only the answer was lost.
     await getDb()
-      .transaction((tx) =>
-        deleteUnusedFiles(
+      .transaction(async (tx) => {
+        const ids = files.flatMap(({ id, isNew }) => (isNew ? id : []))
+        await deleteUnusedFiles(tx, ids)
+        const kept = await tx
+          .select({ id: file.id })
+          .from(file)
+          .where(inArray(file.id, ids))
+        // Also when the row is gone: the company was deleted meanwhile.
+        await deleteFiles(
           tx,
-          files.flatMap(({ id, isNew }) => (isNew ? id : [])),
-        ),
-      )
+          uploads.flatMap(({ row }) =>
+            kept.some(({ id }) => id === row.id) ? [] : row.storageKey,
+          ),
+        )
+      })
       .catch((reason: unknown) =>
         logError('[storage] could not delete files:', reason),
       )

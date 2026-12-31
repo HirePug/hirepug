@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import ICAL from 'ical.js'
 import { PgBoss } from 'pg-boss'
 import {
@@ -504,6 +504,17 @@ describe('deliver', () => {
       { error: 'no such mailbox' },
     ])
     driver.send.mockReset()
+  })
+
+  it('keeps the code of an error without a message', async () => {
+    const { job } = await record()
+    driver.send.mockRejectedValueOnce(
+      Object.assign(new AggregateError([], ''), { code: 'ECONNREFUSED' }),
+    )
+    await expect(deliver('1', job, true)).rejects.toThrow()
+    expect(await getDb().select().from(emailMessage)).toMatchObject([
+      { status: 'failed', error: 'ECONNREFUSED' },
+    ])
   })
 
   it('sends once, and not when the candidate was deleted', async () => {
@@ -1317,6 +1328,29 @@ describe('the daily limit on emails to candidates', () => {
     expect(await findEmailsLeft(orgB)).toEqual({ left: 2, limit: 2 })
   })
 
+  it('lets the same email go once after it was refused, also twice at once', async () => {
+    const [other, id] = await applyAll(2)
+    turnOn(1)
+    const request = (to: string, requestId: string) =>
+      emails.sendCandidateEmail(
+        asOwner(orgA, ada),
+        to,
+        text,
+        undefined,
+        undefined,
+        requestId,
+      )
+    await request(other!, 'other form')
+    await expect(request(id!, 'form 1')).rejects.toThrow(
+      'Nothing was sent or saved.',
+    )
+    turnOn(2)
+    await Promise.all([request(id!, 'form 1'), request(id!, 'form 1')])
+    await request(id!, 'form 1')
+    expect(await counted()).toEqual([2])
+    expect(await getDb().$count(emailMessage)).toBe(2)
+  })
+
   it('does not exist with billing off', async () => {
     Object.assign(env, { EMAIL_DAILY_CAP_TRIAL: 1, EMAIL_DAILY_CAP_PAID: 1 })
     const id = await apply('Grace')
@@ -2046,7 +2080,7 @@ describe('scheduled emails', () => {
     const past = new Date(Date.now() - 1000)
     const far = new Date(Date.now() + 367 * DAY)
     const problems = [
-      [past, 'Choose a time in the future.'],
+      [past, 'Choose a date and time in the future.'],
       [far, 'Choose a date at most a year from now.'],
     ] as const
     for (const [at, message] of problems)
@@ -2241,6 +2275,9 @@ describe('scheduled emails', () => {
         status: 'not_sent',
         unsentReason: 'send_as',
       })
+      expect(
+        (await find(own.id)).emails.find(({ id }) => id === other!.id),
+      ).toMatchObject({ sender: 'Ada Boss', sendAs: name })
     })
 
     it('are not sent for an admin who became a member', async () => {
@@ -2486,6 +2523,74 @@ describe('scheduled emails', () => {
       await boss.stop()
     }
   }, 20_000)
+
+  it('are given up after the last attempt, unless they were moved', async () => {
+    Object.assign(env, { BILLING_ENABLED: true })
+    const boss = await startQueue()
+    const [last, again, moved] = [
+      await schedule(await apply('Last')),
+      await schedule(await apply('Again')),
+      await schedule(await apply('Moved')),
+    ]
+    const counted = async () =>
+      (await getDb().select().from(emailCount)).reduce(
+        (sum, { count }) => sum + count,
+        0,
+      )
+    expect(await counted()).toBe(3)
+    // Their time comes, and with it the day that they count on.
+    await getDb().transaction(async (tx) => {
+      const aSecondAgo = sql`now() - interval '1 second'`
+      await tx
+        .update(emailMessage)
+        .set({ scheduledFor: aSecondAgo })
+        .where(inArray(emailMessage.id, [last.id, again.id]))
+      await tx
+        .update(emailCount)
+        .set({ day: sql`((${aSecondAgo}) at time zone 'UTC')::date` })
+    })
+    await getDb().execute(
+      sql`alter table email_message add constraint broken check (status <> 'queued')`,
+    )
+    try {
+      const job = (recordId: string, retryLimit: number) =>
+        boss.send(SCHEDULED_QUEUE, { recordId }, { retryLimit, retryDelay: 60 })
+      await job(last.id, 0)
+      await job(again.id, 1)
+      await job(moved.id, 0)
+      await registerScheduledEmails(boss)
+      await vi.waitFor(
+        async () => {
+          const { rows } = await getDb().execute(
+            sql`select from pgboss.job where name = 'scheduled-email'
+                and state in ('failed', 'retry', 'completed')`,
+          )
+          expect(rows).toHaveLength(3)
+        },
+        { timeout: 10_000, interval: 200 },
+      )
+    } finally {
+      await getDb().execute(
+        sql`alter table email_message drop constraint broken`,
+      )
+      await boss.stop()
+    }
+    expect(await row(last.id)).toMatchObject({
+      status: 'not_sent',
+      unsentReason: 'error',
+      draft: null,
+    })
+    expect((await row(again.id)).status).toBe('scheduled')
+    expect((await row(moved.id)).status).toBe('scheduled')
+    expect(await counted()).toBe(2)
+  }, 20_000)
+
+  it('are tried again soon after their worker was killed', async () => {
+    const boss = await startQueue()
+    const found = await boss.getQueue(SCHEDULED_QUEUE)
+    await boss.stop()
+    expect(found!.expireInSeconds).toBeLessThanOrEqual(120)
+  })
 
   it('never go to sample candidates', async () => {
     const id = await apply('Grace')

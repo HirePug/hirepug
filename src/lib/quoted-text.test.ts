@@ -45,6 +45,11 @@ it.each([
     'someone with a full stop in their name',
     `\nOn 3 Apr 2026, J. Smith wrote:\n> Hi Ann,`,
   ],
+  ['the reader, by "you"', `\nOn 3 Apr. 2026, you wrote:\n> Hi Ann,`],
+  [
+    'the reader, after "a.m."',
+    `\nOn 3 Apr 2026 at 10:13 a.m. you wrote:\n> Hi Ann,`,
+  ],
   [
     'text that was HTML',
     `On Fri, Apr 3, 2026 at 10:13 PM Olga Owner <reply@reply.example.com> wrote:\nHi Ann,\nAre you free?`,
@@ -98,6 +103,9 @@ it.each([
   'I can do Thursday at 14:00. About your question:',
   'Please use new@example.com from now on. You asked:',
   'On Thursday at 14:00 I can. You wrote:',
+  'On Thursday at 14:00 I can. In your email you wrote:',
+  'On Monday I am away.\nOn Thursday at 14:00 I can. In your email you wrote:',
+  'On Thursday at 14:00 I can. In your\nemail you wrote:',
 ])('keeps an own line right above a quote: %s', (line) => {
   const text = `Hi Olga,\n\n${line}\n`
   const quote = '> Where do you live?'

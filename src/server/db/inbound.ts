@@ -408,6 +408,12 @@ export type Attachment = {
   >
 }
 
+/** Makes others wait who store this email, or look whether it is stored. */
+const holdStoring = (tx: Tx, email: ReceivedEmail) =>
+  tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`receive-email:${email.id}`}))`,
+  )
+
 /** Stores an email with the application that it answers, and tells the team, or
  * under "Needs review". Returns false when it drops it, and when it is stored
  * already. */
@@ -416,6 +422,7 @@ export function storeReceivedEmail(
   attachments: Attachment[],
 ): Promise<boolean> {
   return getDb().transaction(async (tx) => {
+    await holdStoring(tx, email)
     const target = await findTarget(tx, email)
     if (!target) return false
     const { organizationId, applicationId } = target
@@ -505,24 +512,14 @@ export const attachEmail = (
     await notifyTeam(tx, applicationId, attached, writerIds, viewer.userId)
   })
 
-/** Whether an email was stored with these files. When storing it failed because
- * the connection broke, the database can still be busy with it: this waits. */
-export const areFilesStored = (orgId: string, storageKeys: string[]) =>
+/** Whether an email was stored with these files, for any company. When storing it
+ * failed because the connection broke, the database can still be busy with it:
+ * this waits. */
+export const areFilesStored = (email: ReceivedEmail, storageKeys: string[]) =>
   getDb().transaction(async (tx) => {
     await tx.execute(sql`set local lock_timeout = '10s'`)
-    // `findTarget` holds on to the company until the email is stored.
-    await tx
-      .select({ id: organization.id })
-      .from(organization)
-      .where(eq(organization.id, orgId))
-      .for('update')
-    const stored = await tx.$count(
-      file,
-      and(
-        eq(file.organizationId, orgId),
-        inArray(file.storageKey, storageKeys),
-      ),
-    )
+    await holdStoring(tx, email)
+    const stored = await tx.$count(file, inArray(file.storageKey, storageKeys))
     return stored > 0
   })
 

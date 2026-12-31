@@ -10,6 +10,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
@@ -42,6 +43,7 @@ import {
 } from '#/server/db/schema.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { localDriver } from '#/server/drivers/storage/local.ts'
 import { withUploads } from '#/server/email-files.ts'
 import { getEnv } from '#/server/env.ts'
 import { deliver } from '#/server/jobs/email.ts'
@@ -805,6 +807,23 @@ describe('deleting', () => {
     await send(id, [pdf('c.pdf')])
     await deleteOrganization(orgA, 'Acme')
     expect(await count.files()).toBe(0)
+    expect(await stored()).toBe(0)
+  })
+
+  it('a company takes a file along that is still uploaded', async () => {
+    const id = await apply('Grace')
+    const { put } = localDriver
+    const spy = vi
+      .spyOn(localDriver, 'put')
+      .mockImplementationOnce(async (...all) => {
+        await deleteOrganization(orgA, 'Acme')
+        // The worker is done before the file arrives.
+        await stored()
+        queue.mockClear()
+        await put(...all)
+      })
+    onTestFinished(() => spy.mockRestore())
+    await expect(send(id, [pdf('a.pdf')])).rejects.toThrow()
     expect(await stored()).toBe(0)
   })
 

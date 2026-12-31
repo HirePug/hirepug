@@ -72,6 +72,32 @@ it.each([
   expect(firstName(name)).toBe(first)
 })
 
+// With the invisible U+200C and U+200D.
+it.each([
+  ['Persian', 'علی\u200Cرضا', 'رضایی'],
+  ['Persian, with a vowel sign', 'مَه\u200Cنَاز', 'رضایی'],
+  ['Sinhala', 'ශ්\u200Dරී', 'පෙරේරා'],
+  ['Devanagari', 'लक्\u200Dष्मी', 'राव'],
+])('greets a %s name in full', (_, first, last) => {
+  expect(firstName(`${first} ${last}`)).toBe(first)
+  expect(safeFullName(`${first} ${last}`)).toBe(`${first} ${last}`)
+})
+
+it.each([
+  '\u200Cعلی',
+  'علی\u200C',
+  'علی\u200C\u200Cرضا',
+  'علی\u200D\u200Cرضا',
+  'a\u200C-b',
+  'evil\u200C.example',
+  'evil.exam\u200Cple',
+  'ev\u200Dil.example/pay',
+])('greets nobody as %j', (name) => {
+  expect(firstName(name)).toBe('there')
+  expect(safeFullName(name)).toBe('there')
+  expect(safeFullName(`Ada ${name}`)).toBe('Ada')
+})
+
 it.each([
   ['Ada Lovelace', 'Ada Lovelace'],
   ['Grace Hopper', 'Grace Hopper'],
@@ -194,8 +220,8 @@ describe('the time of a scheduled email', () => {
 
   it.each([
     // It is 01:30 on the 29th there.
-    ['2026-12-28', '23:00', 'date', 'Choose a time in the future.'],
-    ['2026-12-29', '01:30', 'time', 'Choose a time in the future.'],
+    ['2026-12-28', '23:00', 'date', 'Choose a date and time in the future.'],
+    ['2026-12-29', '01:30', 'time', 'Choose a date and time in the future.'],
     ['2027-12-30', '09:00', 'date', 'Choose a date at most a year from now.'],
     ['', '09:00', 'date', 'Choose a date.'],
     ['2027-02-30', '09:00', 'date', 'Choose a date.'],
@@ -214,6 +240,6 @@ describe('the time of a scheduled email', () => {
     expect(problem('2027-12-28T20:00:00Z')).toBeUndefined()
     expect(problem('2027-12-28T20:01:00Z')).toContain('at most a year')
     for (const value of ['2026-12-28T20:00:00Z', ''])
-      expect(problem(value)).toBe('Choose a time in the future.')
+      expect(problem(value)).toBe('Choose a date and time in the future.')
   })
 })

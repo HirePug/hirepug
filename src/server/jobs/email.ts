@@ -33,6 +33,9 @@ export async function createEmailQueue(boss: PgBoss): Promise<void> {
     ...retries,
     // Counted from its time, or a longer stop of the worker would lose it.
     retentionSeconds: YEAR,
+    // When a worker is killed, another one tries again after this. The job only
+    // changes the database, so it never needs that long.
+    expireInSeconds: 60,
   })
 }
 
@@ -88,7 +91,8 @@ export async function deliver(
         status: lastAttempt
           ? sql`case ${emailMessage.status} when 'queued' then 'failed' else ${emailMessage.status} end`
           : undefined,
-        error: String(reason).slice(0, 500),
+        // Empty when a mail server has several addresses, and none answers.
+        error: String(reason || code).slice(0, 500),
       })
     }
     throw error
