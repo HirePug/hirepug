@@ -739,4 +739,14 @@ test('fits a phone, and has no accessibility problems axe can find', async ({
       expect(violations).toEqual([])
     }
   }
+  // With the keyboard, a name that is longer than the row shows its start.
+  await tab(page, 'Applied').focus()
+  await page.keyboard.press('Tab')
+  await expect(tab(page, long)).toBeFocused()
+  const start = await tab(page, long).evaluate(
+    (link) =>
+      link.getBoundingClientRect().left -
+      link.parentElement!.getBoundingClientRect().left,
+  )
+  expect(Math.abs(start)).toBeLessThan(1)
 })

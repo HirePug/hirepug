@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
-import type { ReactNode, Ref } from 'react'
+import type { FocusEvent, ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { isLink } from '#/lib/interviews.ts'
@@ -54,6 +54,26 @@ export function PageHeader({
 export const tabRow =
   'flex gap-2 overflow-x-auto border-b border-input [scrollbar-width:none]'
 
+/** Only the row scrolls. scrollIntoView would also move the page. */
+function showInRow(row: Element, tab: Element) {
+  const link = tab.getBoundingClientRect()
+  const { left, right } = row.getBoundingClientRect()
+  if (link.left < left) row.scrollLeft += link.left - left
+  else if (link.right > right) {
+    // The start of a name that is longer than the row stays in view.
+    row.scrollLeft += Math.min(link.right - right, link.left - left)
+  }
+}
+
+/** For a row of tabs: browsers leave a tab that shows in part where it is. Not
+ * for a press, which must not move what is under the finger. */
+export function showFocusedTab({
+  currentTarget,
+  target,
+}: FocusEvent<HTMLElement>) {
+  if (target.matches(':focus-visible')) showInRow(currentTarget, target)
+}
+
 /** A row of tabs with a line under it. The chosen one is kept in view. */
 export function Tabs({
   label,
@@ -68,18 +88,10 @@ export function Tabs({
   const nav = useRef<HTMLElement>(null)
   const router = useRouter()
   useEffect(() => {
-    // Only the row scrolls. scrollIntoView would also move the page.
     const show = () => {
       const row = nav.current
       const chosen = row?.querySelector('[aria-current=page]')
-      if (!row || !chosen) return
-      const link = chosen.getBoundingClientRect()
-      const { left, right } = row.getBoundingClientRect()
-      if (link.left < left) row.scrollLeft += link.left - left
-      else if (link.right > right) {
-        // The start of a name that is longer than the row stays in view.
-        row.scrollLeft += Math.min(link.right - right, link.left - left)
-      }
+      if (row && chosen) showInRow(row, chosen)
     }
     show()
     // The fonts can arrive later and make the tabs wider.
@@ -88,7 +100,12 @@ export function Tabs({
     return router.subscribe('onRendered', show)
   }, [layout, router])
   return (
-    <nav ref={nav} aria-label={label} className={tabRow}>
+    <nav
+      ref={nav}
+      aria-label={label}
+      className={tabRow}
+      onFocus={showFocusedTab}
+    >
       {children}
     </nav>
   )
@@ -97,7 +114,7 @@ export function Tabs({
 /** Props for a router link that looks like a tab. */
 export const tabLink = {
   className:
-    'flex min-h-12 shrink-0 items-center px-4 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground',
+    'flex min-h-12 shrink-0 items-center px-4 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:-outline-offset-3',
   activeProps: {
     className:
       'font-bold! text-foreground! shadow-[inset_0_-3px_0_var(--primary)]',

@@ -1,6 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useHydrated } from '@tanstack/react-router'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
@@ -128,9 +135,19 @@ export function JobForm(props: {
   onSubmit: Submit
 }) {
   // Discarding starts the form again from the saved job.
-  const [version, setVersion] = useState(0)
+  const [{ version, scrollY }, setStart] = useState<{
+    version: number
+    scrollY?: number
+  }>({ version: 0 })
   return (
-    <Form key={version} {...props} onDiscard={() => setVersion(version + 1)} />
+    <Form
+      key={version}
+      {...props}
+      discardedAt={scrollY}
+      onDiscard={() =>
+        setStart({ version: version + 1, scrollY: window.scrollY })
+      }
+    />
   )
 }
 
@@ -142,6 +159,7 @@ function Form({
   isSample = false,
   submitLabel,
   onSubmit,
+  discardedAt,
   onDiscard,
 }: {
   job: JobInput
@@ -151,12 +169,25 @@ function Form({
   isSample?: boolean
   submitLabel: string
   onSubmit: Submit
+  /** Where the page was scrolled to at "Discard" in the form before this one. */
+  discardedAt?: number
   onDiscard: () => void
 }) {
   const setUnsaved = useContext(UnsavedContext)
   // Leaving discards the changes.
   useEffect(() => () => setUnsaved(false), [setUnsaved])
   const formRef = useRef<HTMLFormElement>(null)
+  const buttons = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (discardedAt === undefined) return
+    // The editor before this one was empty for a moment, which made the page
+    // shorter.
+    window.scrollTo(0, discardedAt)
+    // The button is gone, and Save is disabled: Tab goes on from here. Only now,
+    // or a click beside a button would take the focus.
+    buttons.current?.setAttribute('tabindex', '-1')
+    buttons.current?.focus({ preventScroll: true })
+  }, [discardedAt])
   // What the fields hold when nothing is left to save.
   const saved = useRef('')
   // A ref, so that leaving right after saving sees the new value.
@@ -605,7 +636,15 @@ function Form({
         >
           {note}
         </p>
-        <div className="flex flex-wrap gap-3">
+        <div
+          ref={buttons}
+          className="flex flex-wrap gap-3 rounded-full"
+          onBlur={({ target, currentTarget }) => {
+            // Not when the person only goes to another window.
+            if (target === currentTarget && document.activeElement !== target)
+              target.removeAttribute('tabindex')
+          }}
+        >
           {isDirty && (
             <Button
               type="button"

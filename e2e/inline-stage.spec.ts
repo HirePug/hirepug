@@ -888,7 +888,8 @@ test('the link to the emails to review never moves the list', async ({
   )
   const link = page.getByRole('link', { name: /emails? needs? review$/ })
   const search = page.getByLabel('Search by name or email')
-  const list = page.locator('[data-slot=table-container]')
+  // Not the box around it, which has room for the focus ring.
+  const list = page.locator('[data-slot=table]')
   const exportButton = page.getByRole('button', { name: /^Export/ })
   const status = page.getByLabel('Status', { exact: true })
   const sentence = page.getByRole('main').locator('p[aria-live]')

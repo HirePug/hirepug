@@ -26,7 +26,8 @@ function Table({
     <div
       ref={box}
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      // The room is for the focus ring of what is at the edges.
+      className="relative -m-1.5 overflow-x-auto p-1.5"
       {...(scrolls && { role: 'region', 'aria-label': label, tabIndex: 0 })}
     >
       <table
