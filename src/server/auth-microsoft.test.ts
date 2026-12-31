@@ -126,8 +126,20 @@ const linked = () =>
     .innerJoin(user, eq(user.id, account.userId))
     .where(eq(account.providerId, 'microsoft'))
 
-const addPerson = (address: string, emailVerified: boolean) =>
-  getDb().insert(user).values({ name: 'Old', email: address, emailVerified })
+async function addPerson(address: string, emailVerified: boolean) {
+  const [person] = await getDb()
+    .insert(user)
+    .values({ name: 'Old', email: address, emailVerified })
+    .returning()
+  if (emailVerified) return
+  // Without a password, the account would count as one that is being made.
+  await getDb().insert(account).values({
+    userId: person!.id,
+    accountId: person!.id,
+    providerId: 'credential',
+    password: 'hash',
+  })
+}
 
 const noQueue = () => Promise.reject(new Error('no queue'))
 
@@ -785,6 +797,55 @@ describe('an address that Microsoft did not confirm', () => {
     expect(send.mock.calls.map(([{ subject }]) => subject)).toEqual([
       'Verify your email for HirePug',
     ])
+  })
+
+  it.each([true, false])(
+    'gets one email when a whole attempt runs before Microsoft is connected, which works: %s',
+    async (works) => {
+      const { request, microsoft } = await startServer(withMail)
+      let second: Awaited<ReturnType<typeof microsoft>> | undefined
+      using log = errorLog()
+      const restore = beforeQuery('insert into "account"', async () => {
+        second = await microsoft()
+        if (!works) throw new Error('no connections')
+      })
+      const first = await microsoft()
+      restore()
+      expect(first.location).toBe(mustConfirm)
+      expect(second!.answer).toEqual(first.answer)
+      expect(await getDb().select().from(session)).toEqual([])
+      expect(await people()).toEqual([{ email, verified: false }])
+      expect(send.mock.calls.map(([{ subject }]) => subject)).toEqual([
+        works ? 'Verify your email for HirePug' : hasAccount.subject,
+      ])
+      expect(log.text().includes('no connections')).toBe(!works)
+      if (!works) return
+
+      const opened = await request(emailedPath())
+      expect(opened.headers.get('location')).toBe('/dashboard')
+      expect(cookiesOf(opened)).toContain('session_token')
+    },
+  )
+
+  it('gets an email about a half-made account again after a minute', async () => {
+    const { microsoft } = await startServer(withMail)
+    using _log = errorLog()
+    const restore = beforeQuery('insert into "account"', () =>
+      Promise.reject(new Error('no connections')),
+    )
+    const { answer } = await microsoft()
+    restore()
+    send.mockClear()
+    for (const [seconds, emails] of [
+      [50, []],
+      [70, [[hasAccount]]],
+    ] as const) {
+      await getDb()
+        .update(user)
+        .set({ createdAt: new Date(Date.now() - seconds * 1000) })
+      expect((await microsoft()).answer).toEqual(answer)
+      expect(send.mock.calls).toEqual(emails)
+    }
   })
 
   it('gets the same answer when the page to return to has an error', async () => {

@@ -14,7 +14,7 @@ import {
 } from 'better-auth/api'
 import { organization } from 'better-auth/plugins'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
-import { and, desc, eq, gt, ne } from 'drizzle-orm'
+import { and, desc, eq, gt, ne, notExists } from 'drizzle-orm'
 import type { z } from 'zod'
 import { deviceName } from '#/lib/device.ts'
 import { invitedJobSchema } from '#/lib/jobs.ts'
@@ -270,6 +270,22 @@ function refusalEmails(appUrl: string) {
   ])
 }
 
+/** Whether another request has just saved this person, but no way to sign in. */
+async function isBeingMade(email: string) {
+  const { account, user } = schema
+  const db = getDb()
+  const count = await db.$count(
+    user,
+    and(
+      eq(user.email, email),
+      eq(user.emailVerified, false),
+      gt(user.createdAt, new Date(Date.now() - 60_000)),
+      notExists(db.select().from(account).where(eq(account.userId, user.id))),
+    ),
+  )
+  return count > 0
+}
+
 /** Where to go instead when the answer would tell whether an address that
  * Microsoft did not confirm has an account. An email to the address tells. */
 async function hideRefusal(location: string, appUrl: string) {
@@ -278,8 +294,9 @@ async function hideRefusal(location: string, appUrl: string) {
   if (!to || !state?.errorURL) return
   // The page to return to can have an `error` of its own, before this one.
   let error = new URL(location, appUrl).searchParams.getAll('error').at(-1)
+  const madeHere = await personMade.get()
   // The person is saved, but their Microsoft account is not.
-  if (error === 'unable_to_create_user' && (await personMade.get())) {
+  if (error === 'unable_to_create_user' && madeHere) {
     error = 'account_not_linked'
   }
   const email = refusalEmails(appUrl).get(error ?? '')
@@ -287,11 +304,12 @@ async function hideRefusal(location: string, appUrl: string) {
   if (!email && error !== 'email_not_verified') return
   let failed = await verifyEmailFailed.get()
   try {
-    // When two attempts at once both try to make the account, one of them makes
-    // it and sends the email.
+    // Of two attempts at once, the one that makes the account sends the email.
+    // The other could not make it too, or found it without a way to sign in.
     const made =
-      error === 'unable_to_create_user' &&
-      (await getDb().$count(schema.user, eq(schema.user.email, to))) > 0
+      (error === 'unable_to_create_user' &&
+        (await getDb().$count(schema.user, eq(schema.user.email, to))) > 0) ||
+      (error === 'account_not_linked' && !madeHere && (await isBeingMade(to)))
     if (email && !made) await sendEmail({ to, ...email })
   } catch (cause) {
     logError('[auth] could not queue an email:', cause)
