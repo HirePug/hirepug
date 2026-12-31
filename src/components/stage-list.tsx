@@ -114,7 +114,8 @@ export function StageList({
   // The note is in sight on a long list, and never on top of what gets the
   // focus. During a drag it would hide rows and make the page scroll too early.
   const floating = changes.note && !drag.dragging
-  // The stage that was moved last, while that can be undone.
+  // The stage that was moved, or whose scorecard was saved, while that can be
+  // undone. It gets the focus after Undo.
   const movedStage = useRef<string>(undefined)
 
   const [chosen, setMode] = useState<Mode>()
@@ -177,7 +178,7 @@ export function StageList({
       onSave: async ({ save, undo }, isRemoved) => {
         const list = root.current
         let refused = ''
-        movedStage.current = undefined
+        movedStage.current = id
         const done = await changes.run(
           save,
           `Scorecard of ${name} ${isRemoved ? 'removed' : 'saved'}.`,
@@ -333,7 +334,7 @@ export function StageList({
                 >
                   {index === last && addRow}
                   <div
-                    className={`flex min-h-[68px] flex-wrap items-center gap-x-3 gap-y-1 ${highlighted === stage.id ? 'bg-cream' : ''}`}
+                    className={`flex min-h-[68px] flex-wrap items-center gap-x-3 gap-y-1 py-1.5 ${highlighted === stage.id ? 'bg-cream' : ''}`}
                   >
                     {/* As wide without a handle, so the names line up. */}
                     <div data-move className="flex w-[136px] justify-end">
@@ -412,7 +413,7 @@ export function StageList({
                             {people(applicants)}
                           </span>
                         )}
-                        <div className="-ml-3.5 flex flex-wrap sm:ml-0 sm:flex-[0_0_278px]">
+                        <div className="-ml-3.5 flex basis-full flex-wrap sm:pl-[148px]">
                           <Button
                             data-rename
                             variant="ghost"

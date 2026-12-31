@@ -716,7 +716,7 @@ test('a draft is deleted after a question', async ({ page }) => {
   const dialog = page.getByRole('alertdialog', { name: 'Delete this draft?' })
   await cancel.click()
   await expect(
-    dialog.getByText('Your verdict and text for Screening will be deleted.'),
+    dialog.getByText('Everything you filled in for Screening will be deleted.'),
   ).toBeVisible()
   await button(dialog, 'Cancel').click()
   await expect(dialog).toHaveCount(0)

@@ -88,7 +88,7 @@ export function TraitsEditor({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const { root, focusOn } = useListFocus(false, '[data-add-trait]')
+  const { root, focusOn } = useListFocus(false)
 
   function change(next: Row[], from = '') {
     setRows(next)
@@ -107,7 +107,7 @@ export function TraitsEditor({
     const next = rows.filter((_, at) => at !== index)
     change(next)
     const near = next[index] ?? next.at(-1)
-    void focusOn(...(near ? [inputOf(near.id)] : []))
+    void focusOn(near ? inputOf(near.id) : '[data-add-trait]')
   }
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -190,7 +190,7 @@ export function TraitsEditor({
         )}
         <div>
           {rows.length > 0 && (
-            <ol className="flex flex-col gap-2 pb-2">
+            <ol className="flex flex-col gap-2 pb-3">
               {rows.map((row, index) => (
                 <TraitField
                   key={row.id}
