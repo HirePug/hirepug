@@ -405,7 +405,7 @@ test('an action that fails says so at once', async ({
   await page.getByRole('button', { name: /^Sign out .*, 2 of 2$/ }).click()
   await expectRefusal(page, () => answer(page, 'Sign out').click())
   await expectRefusal(settings, () =>
-    settings.getByRole('radio', { checked: false }).first().click(),
+    settings.getByRole('switch').first().click(),
   )
 })
 

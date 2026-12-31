@@ -39,6 +39,7 @@ import {
   interview,
   job as jobTable,
   member,
+  notification,
   organization,
   subscription,
   user,
@@ -610,7 +611,9 @@ describe('daily email', () => {
 
   it('lists the applications since the last one, once', async () => {
     await apply('Early Bird')
-    await emails.saveNotificationSetting(orgA, bob, 'daily')
+    await emails.saveNotificationSettings(orgA, bob, {
+      applicationEmails: 'daily',
+    })
     await apply('Grace Hopper')
     await apply('Alan Turing')
     await apply('Added Byhand', {})
@@ -618,8 +621,13 @@ describe('daily email', () => {
     const event = all.find((row) => row.name === 'Event')
     await apply('Eve Added', event)
     await apply('Wendy Widget', 'embed')
-    // Saving the same choice again must not skip the ones waiting.
-    await emails.saveNotificationSetting(orgA, bob, 'daily')
+    // Saving the same choice again, or another one, must not skip the ones waiting.
+    await emails.saveNotificationSettings(orgA, bob, {
+      applicationEmails: 'daily',
+    })
+    await emails.saveNotificationSettings(orgA, bob, {
+      applicationsInApp: false,
+    })
 
     await Promise.all([emails.sendDailyEmails(), emails.sendDailyEmails()])
     expect(queued()).toMatchObject([
@@ -637,11 +645,17 @@ describe('daily email', () => {
   })
 
   it('goes out early when someone wants to hear at once', async () => {
-    await emails.saveNotificationSetting(orgA, bob, 'daily')
+    await emails.saveNotificationSettings(orgA, bob, {
+      applicationEmails: 'daily',
+    })
     await apply('Grace Hopper')
-    await emails.saveNotificationSetting(orgA, bob, 'immediate')
+    await emails.saveNotificationSettings(orgA, bob, {
+      applicationEmails: 'immediate',
+    })
     expect(queued()).toMatchObject([{ subject: '1 new application at Acme' }])
-    expect(await emails.findNotificationSetting(orgA, bob)).toBe('immediate')
+    expect(await emails.findNotificationSettings(orgA, bob)).toMatchObject({
+      applicationEmails: 'immediate',
+    })
   })
 })
 
@@ -734,6 +748,33 @@ describe('mentions', () => {
       expect(await deliverAll()).toEqual(['eve@x.com'])
       await save('Hi @Eve!', false)
       expect(await deliverAll()).toEqual([])
+    })
+
+    it('are not sent again to who has turned these off, also not later', async () => {
+      const save = await write()
+      await save(text, true)
+      queue.mockClear()
+      await emails.saveNotificationSettings(orgA, eve, { mentionEmails: false })
+      await save(text, false)
+      expect(queued()).toEqual([])
+      await emails.saveNotificationSettings(orgA, eve, { mentionEmails: true })
+      await save(`${text}!`, false)
+      await save(text, true)
+      await save(text, false)
+      expect(queued()).toEqual([])
+    })
+
+    it('bring back nothing in HirePug that was turned off', async () => {
+      const mentions = () =>
+        getDb().$count(notification, eq(notification.userId, eve))
+      await emails.saveNotificationSettings(orgA, eve, { mentionsInApp: false })
+      const save = await write()
+      await emails.saveNotificationSettings(orgA, eve, { mentionsInApp: true })
+      await save(text, true)
+      queue.mockClear()
+      await save(text, false)
+      expect(queued()).toMatchObject([{ to: 'eve@x.com' }])
+      expect(await mentions()).toBe(0)
     })
 
     it('are not tried again after a failure', async () => {

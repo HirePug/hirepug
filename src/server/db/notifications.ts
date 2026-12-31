@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import type { NotificationSettings } from '#/lib/email-templates.ts'
 import { MAX_UNREAD } from '#/lib/notifications.ts'
 import type { Place, WhatToRead } from '#/lib/notifications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -11,6 +12,7 @@ import {
   candidate,
   emailMessage,
   job,
+  member,
   note,
   notification,
   user,
@@ -18,20 +20,56 @@ import {
 import { canManage } from '#/lib/schemas.ts'
 
 // What each person on the team is told about in HirePug. Who gets one is decided
-// where it happens. What they may still see of it is looked up each time.
+// where it happens, and their settings can only take someone out. What they may
+// still see of it is looked up each time.
 
 const AT_ONCE = 50
 
-/** Nobody gets a second one about the same note. */
+/** Those of these people who have not turned something off in this company. */
+export async function whoWants<T extends { id: string }>(
+  tx: Tx,
+  orgId: string,
+  people: T[],
+  setting: Exclude<keyof NotificationSettings, 'applicationEmails'>,
+) {
+  const rows = await tx
+    .select({ id: member.userId })
+    .from(member)
+    .where(
+      and(
+        eq(member.organizationId, orgId),
+        inArray(
+          member.userId,
+          people.map(({ id }) => id),
+        ),
+        member[setting],
+      ),
+    )
+  return people.filter((person) => rows.some(({ id }) => id === person.id))
+}
+
+const settingOf = {
+  application: 'applicationsInApp',
+  answer: 'answersInApp',
+  mention: 'mentionsInApp',
+} as const
+
+/** Only for who wants them. Nobody gets a second one about the same note. */
 export async function addNotifications(
   tx: Tx,
   people: { id: string }[],
   what: Omit<typeof notification.$inferInsert, 'userId'>,
 ) {
-  if (people.length === 0) return
+  const wanted = await whoWants(
+    tx,
+    what.organizationId,
+    people,
+    settingOf[what.type],
+  )
+  if (wanted.length === 0) return
   await tx
     .insert(notification)
-    .values(people.map(({ id }) => ({ ...what, userId: id })))
+    .values(wanted.map(({ id }) => ({ ...what, userId: id })))
     .onConflictDoNothing({ target: [notification.noteId, notification.userId] })
 }
 

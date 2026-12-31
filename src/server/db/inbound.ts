@@ -17,7 +17,7 @@ import { isToReview } from '#/server/db/applications.ts'
 import { applicationUrl, emailTeam } from '#/server/db/emails.ts'
 import { listAnswerRecipients } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
-import { addNotifications } from '#/server/db/notifications.ts'
+import { addNotifications, whoWants } from '#/server/db/notifications.ts'
 import {
   application,
   candidate,
@@ -245,7 +245,8 @@ async function notifyTeam(
   )
   const isCandidate =
     answer.fromAddress?.toLowerCase() === about.email.toLowerCase()
-  await emailTeam(tx, about.orgId, applicationId, people, {
+  const byEmail = await whoWants(tx, about.orgId, people, 'answerEmails')
+  await emailTeam(tx, about.orgId, applicationId, byEmail, {
     subject: `New answer ${isCandidate ? 'from' : 'about'} ${about.name}: ${about.jobTitle}`,
     body: 'There is a new answer to read in HirePug. Write back there too: an answer to this email does not reach the candidate.',
     url: `${applicationUrl(applicationId)}?tab=emails#timeline`,

@@ -126,7 +126,7 @@ function Feed() {
             to="/dashboard/notifications"
             className="flex min-h-11 items-center font-semibold whitespace-nowrap text-link hover:text-primary"
           >
-            Email notifications
+            Notification settings
           </Link>
           {newest && isAnyUnread && (
             <MarkAll upTo={newest} focusAfter={settings} />
@@ -136,6 +136,7 @@ function Feed() {
       {items.length === 0 ? (
         <EmptyState title="No notifications yet">
           New applications, answers from candidates and mentions show up here.
+          You choose which under "Notification settings".
         </EmptyState>
       ) : (
         <div className="grid grid-cols-1 justify-items-start gap-5">

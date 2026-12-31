@@ -362,7 +362,7 @@ test('Can create edits and publishes the post, without candidates', async ({
   await mia.goto('/dashboard/notifications')
   await expect(
     mia.getByText(
-      'You get these for the jobs whose hiring team you are on, if you can see their candidates.',
+      'For the jobs whose hiring team you are on, if you can see their candidates.',
     ),
   ).toBeVisible()
 

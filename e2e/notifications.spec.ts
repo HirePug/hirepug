@@ -31,7 +31,7 @@ const showNew = (page: Page, count: string | number) =>
 const anyNew = (page: Page) =>
   page.getByRole('button', { name: /^Show .* new$/ })
 const settings = (page: Page) =>
-  page.getByRole('main').getByRole('link', { name: 'Email notifications' })
+  page.getByRole('main').getByRole('link', { name: 'Notification settings' })
 /** Without one that fades out. */
 const toasts = (page: Page) =>
   page.locator('[data-sonner-toast][data-removed=false]')
@@ -205,12 +205,19 @@ test('someone who applies shows for the team, whatever emails they want', async 
   await signUpWithCompany(page, 'Olga Owner', 'Told Bakers')
   await page.goto(feed)
   await expect(page.getByText('No notifications yet')).toBeVisible()
+  await expect(
+    page.getByText(
+      'New applications, answers from candidates and mentions show up here. You choose which under "Notification settings".',
+    ),
+  ).toBeVisible()
   await expect(markAll(page)).toHaveCount(0)
   await expectNumber(page, '', 'Notifications')
-  await link(page, 'Email notifications').click()
-  const never = page.getByRole('radio', { name: 'Never' })
-  await never.click()
-  await expect(never).toBeChecked()
+  await link(page, 'Notification settings').click()
+  await expect(heading(page, 'Notification settings')).toBeVisible()
+  await expectNumber(page, '', 'Notification settings')
+  await page.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'Never' }).click()
+  await expect(page.getByRole('combobox')).toHaveText('Never')
   await expect(toasts(page)).toBeVisible()
 
   const post = await publishJob(page, 'Baker')
@@ -390,7 +397,7 @@ test('a long list comes in parts, and is marked as read at once', async ({
   await expect(items(page).filter({ hasText: 'New Ned' })).toHaveCount(1)
   await expect(markAll(page)).toHaveCount(0)
   await expect(
-    page.getByRole('main').getByRole('link', { name: 'Email notifications' }),
+    page.getByRole('main').getByRole('link', { name: 'Notification settings' }),
   ).toBeFocused()
   await expectNumber(page, '', 'Notifications')
   expect(await unreadOf(company)).toEqual({})
@@ -995,5 +1002,12 @@ test.describe('with billing on', () => {
     await page.goBack()
     await markAll(page).click()
     await expectNumber(page, '', 'Notifications')
+
+    await settings(page).click()
+    const mentions = page.getByRole('switch', { name: 'Mentions In app' })
+    await mentions.click()
+    await expect(page.getByText('Changes saved')).toBeVisible()
+    await page.reload()
+    await expect(mentions).not.toBeChecked()
   })
 })

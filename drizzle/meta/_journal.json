@@ -288,6 +288,13 @@
       "when": 1798681236098,
       "tag": "0040_scorecards",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798690648229,
+      "tag": "0041_notification_settings",
+      "breakpoints": true
     }
   ]
 }

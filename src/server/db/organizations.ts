@@ -61,7 +61,6 @@ export function listMembers(orgId: string) {
       name: user.name,
       email: user.email,
       role: member.role,
-      applicationEmails: member.applicationEmails,
     })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
