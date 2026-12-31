@@ -76,13 +76,23 @@ export const getViewer = createServerFn()
 export const switchForAddress = createIsomorphicFn().server(
   async ({ organization, ...ids }: Record<string, string>) => {
     try {
+      const isAhead = getRequestHeaders()
+        .get('Sec-Purpose')
+        ?.includes('prefetch')
       // Most pages are of no organization in particular.
-      if (!organization && Object.keys(ids).length === 0) return
+      if (!isAhead && !organization && Object.keys(ids).length === 0) return
       const found = await getAuth().api.getSession({
         headers: getRequestHeaders(),
       })
       if (!found) return
       const { user, session } = found
+      // The browser loads the address before anyone opens it, and another tab can
+      // switch meanwhile. It drops an answer that is no success, and asks again
+      // when they do open it. Only a redirect is answered without a page, and with
+      // this status nothing follows it.
+      if (isAhead && (await listUserOrganizations(user.id)).length > 1) {
+        throw redirect({ to: '/dashboard', statusCode: 503 })
+      }
       const wanted = organization
         ? (await listUserOrganizations(user.id)).find(
             ({ id }) => id === organization,
@@ -94,12 +104,6 @@ export const switchForAddress = createIsomorphicFn().server(
         session.activeOrganizationId ?? undefined,
       )
       if (current?.orgId !== wanted) {
-        // The browser loads the address before anyone opens it. It drops an
-        // answer that is no success, and asks again when they do. Only a redirect
-        // is answered without a page, and with this status nothing follows it.
-        if (getRequestHeaders().get('Sec-Purpose')?.includes('prefetch')) {
-          throw redirect({ to: '/dashboard', statusCode: 503 })
-        }
         await switchOrganization(user.id, session.id, wanted)
       }
       sessionOrganization({ activeOrganizationId: wanted })
