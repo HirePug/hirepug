@@ -299,8 +299,17 @@ test.describe('with a mail server configured', () => {
       `${baseURL}/sign-in`,
     )
 
+    await page.setViewportSize({ width: 375, height: 560 })
     await signIn(page, email)
-    await expect(page.getByText('Email not verified')).toBeVisible()
+    const refused = page.getByText(
+      'Invalid email or password. If you just signed up, open the link that we sent you first.',
+      { exact: true },
+    )
+    await expect(refused).toBeInViewport({ ratio: 0.95 })
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+    await page.setViewportSize({ width: 1280, height: 720 })
 
     await page.goto(await emailedLink('verify', email, 'Verify'))
     await expect(page).toHaveURL('/create-organization')

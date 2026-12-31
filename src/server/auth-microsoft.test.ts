@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { inspect } from 'node:util'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getDb, getPool } from '#/server/db/client.ts'
+import { getDb } from '#/server/db/client.ts'
 import { listMembers } from '#/server/db/organizations.ts'
 import {
   account,
@@ -12,7 +12,12 @@ import {
 } from '#/server/db/schema.ts'
 import type { Env } from '#/server/env.ts'
 import type { sendEmail } from '#/server/jobs/email.ts'
-import { cookiesOf, idToken, startServer } from '../../test/auth-server.ts'
+import {
+  beforeQuery,
+  cookiesOf,
+  idToken,
+  startServer,
+} from '../../test/auth-server.ts'
 
 const send = vi.hoisted(() => vi.fn<typeof sendEmail>(async () => {}))
 vi.mock('#/server/jobs/email.ts', () => ({ sendEmail: send }))
@@ -122,25 +127,6 @@ const linked = () =>
 
 const addPerson = (address: string, emailVerified: boolean) =>
   getDb().insert(user).values({ name: 'Old', email: address, emailVerified })
-
-/** Runs `action` just before the first query with this text. When it throws, the
- * query fails. */
-function beforeQuery(text: string, action: () => Promise<unknown>) {
-  const pool = getPool()
-  const run = pool.query.bind(pool)
-  let done = false
-  const spy = vi
-    .spyOn(pool, 'query')
-    .mockImplementation((...args: Parameters<typeof run>) => {
-      if (done || !inspect(args[0]).includes(text)) return run(...args)
-      done = true
-      return action().then(() => run(...args))
-    })
-  return () => {
-    spy.mockRestore()
-    expect(done).toBe(true)
-  }
-}
 
 const noQueue = () => Promise.reject(new Error('no queue'))
 
@@ -399,7 +385,7 @@ describe('an account that exists', () => {
   })
 
   it.each([true, false])(
-    'is known by the Microsoft account when that has no address, verified: %s',
+    'is known by a Microsoft account without an address only when verified: %s',
     async (verified) => {
       const { microsoft } = await startServer(withMail)
       says(verified ? confirmed : {})
@@ -412,15 +398,14 @@ describe('an account that exists', () => {
       says({ email: undefined })
       const { location, cookie } = await microsoft()
       expect(await everyone()).toEqual(before)
-      expect(await linked()).toEqual([{ email }])
       expect(cookie.includes('session_token')).toBe(verified)
       expect(await getDb().select().from(session)).toHaveLength(
         verified ? 1 : 0,
       )
-      expect(location).toBe(verified ? '/dashboard' : mustConfirm)
-      expect(send.mock.calls.map(([{ to, subject }]) => [to, subject])).toEqual(
-        verified ? [] : [[email, 'Verify your email for HirePug']],
+      expect(location).toBe(
+        verified ? '/dashboard' : `${errorPage}email_not_found`,
       )
+      expect(send).not.toHaveBeenCalled()
 
       says({ oid: 'someone-else', email: undefined })
       expect((await microsoft()).location).toBe(`${errorPage}email_not_found`)
@@ -744,6 +729,91 @@ describe('an address that Microsoft did not confirm', () => {
       body: { code: 'ID_TOKEN_NOT_SUPPORTED' },
     })
     expect(answers[1]).toEqual(answers[0])
+    expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('a second step does not tell a stranger who has an account', () => {
+  const own = 'stranger@example.com'
+  const confirmedAsOwn = { email: own, verified_primary_email: [own] }
+  const onSignUp = { ...agreed, errorCallbackURL: '/sign-up' }
+
+  it.each<[string, Partial<Env>, object, object, object]>(
+    [
+      ['HirePug Cloud', cloud, onSignUp] as const,
+      ['self-hosted', {}, {}] as const,
+    ].flatMap(([where, settings, first]) =>
+      [
+        ['from Sign in', {}] as const,
+        ['from Sign up', onSignUp] as const,
+      ].flatMap(([from, second]) =>
+        [
+          ['confirmed', confirmedAsOwn] as const,
+          ['not confirmed', { email: own }] as const,
+          ['missing', { email: undefined }] as const,
+        ].map(
+          ([which, more]): [string, Partial<Env>, object, object, object] => [
+            `${where}, ${from}, ${which}`,
+            settings,
+            first,
+            second,
+            more,
+          ],
+        ),
+      ),
+    ),
+  )('with another address: %s', async (_, settings, first, second, more) => {
+    const { request, microsoft } = await startServer({
+      ...withMail,
+      ...settings,
+    })
+    const seen = []
+    for (const verified of [true, false, null]) {
+      await getDb().delete(user)
+      if (verified !== null) await addPerson(email, verified)
+      says({})
+      const one = await microsoft(first)
+      expect(one.location).toMatch(/error=email_not_verified$/)
+      const path = verified === null ? emailedPath() : undefined
+      send.mockClear()
+
+      says(more)
+      const two = await microsoft(second)
+      seen.push({
+        answers: [one.answer, two.answer].map(({ status, headers }) => ({
+          status,
+          // The token of a new session differs each time.
+          headers: headers.map(([name, value]) => [
+            name,
+            value.replace(/(session_token=)[^;]+/, '$1'),
+          ]),
+        })),
+        emails: send.mock.calls.map(([{ to, subject }]) => [to, subject]),
+        others: (await people()).filter((person) => person.email !== email),
+      })
+      expect(await linked()).not.toContainEqual(
+        'email' in more && more.email ? { email } : { email: own },
+      )
+
+      if (path) {
+        expect(await people()).toContainEqual({ email, verified: false })
+        const opened = await request(path)
+        expect(opened.headers.get('location')).toBe('/dashboard')
+        expect(cookiesOf(opened)).toContain('session_token')
+        expect(await people()).toContainEqual({ email, verified: true })
+      }
+    }
+    expect(seen[1]).toEqual(seen[0])
+    expect(seen[2]).toEqual(seen[0])
+  })
+
+  it('but who confirms the same address is signed in, also in capitals', async () => {
+    const { microsoft } = await startServer(withMail)
+    await microsoft()
+    says({ email: 'ADA@Example.com', verified_primary_email: [email] })
+    send.mockClear()
+    expect((await microsoft()).location).toBe('/dashboard')
+    expect(await people()).toEqual([{ email, verified: true }])
     expect(send).not.toHaveBeenCalled()
   })
 })

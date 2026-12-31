@@ -90,7 +90,7 @@ It holds for all companies on the instance.
 
 With `EMAIL_DRIVER=console` nothing is delivered, so new accounts skip email verification. Owners and admins can copy invitation links from the team page, and password reset links appear in the app's log.
 
-With `smtp` and `resend`, people must verify their email address before they can sign in. Accounts created earlier with `console` are asked to verify at their next sign-in. Failed emails are retried for about 15 minutes, and each failure is logged with its error code. After the last attempt, an email to a candidate shows as "Not delivered" on their timeline.
+With `smtp` and `resend`, people must verify their email address before they can sign in. Accounts created earlier with `console` get an email to verify their address at their next sign-in. The page does not say so, because that would tell a stranger who has an account. Failed emails are retried for about 15 minutes, and each failure is logged with its error code. After the last attempt, an email to a candidate shows as "Not delivered" on their timeline.
 
 Without `INBOUND_DOMAIN`, HirePug does not receive email. Emails that a team member sends to a candidate then have as `Reply-To` the address of the person chosen under "From", usually the sender, so answers arrive in that person's own inbox. To get them in HirePug instead, see [receiving email](#receiving-email). Interview invitations name the address in `EMAIL_FROM` as the organizer, so some calendars send a note there when someone accepts.
 

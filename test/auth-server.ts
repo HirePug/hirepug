@@ -1,5 +1,7 @@
 import { randomInt } from 'node:crypto'
+import { inspect } from 'node:util'
 import { expect, vi } from 'vitest'
+import { getPool } from '#/server/db/client.ts'
 import type { Env } from '#/server/env.ts'
 
 const appUrl = 'http://localhost:3000'
@@ -76,5 +78,24 @@ export async function startServer(settings: Partial<Env>) {
     request,
     google: (body: object = {}) => signInWith('google', body),
     microsoft: (body: object = {}) => signInWith('microsoft', body),
+  }
+}
+
+/** Runs `action` just before the first query with this text. When it throws, the
+ * query fails. */
+export function beforeQuery(text: string, action: () => Promise<unknown>) {
+  const pool = getPool()
+  const run = pool.query.bind(pool)
+  let done = false
+  const spy = vi
+    .spyOn(pool, 'query')
+    .mockImplementation((...args: Parameters<typeof run>) => {
+      if (done || !inspect(args[0]).includes(text)) return run(...args)
+      done = true
+      return action().then(() => run(...args))
+    })
+  return () => {
+    spy.mockRestore()
+    expect(done).toBe(true)
   }
 }

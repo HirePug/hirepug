@@ -16,6 +16,8 @@ const verify = 'http://localhost:3102'
 const alone = 'http://localhost:3104'
 
 const socialPath = '**/api/auth/sign-in/social'
+const refused =
+  'Invalid email or password. If you just signed up, open the link that we sent you first.'
 const couldNotOpen = 'Could not open Microsoft. Please try again.'
 const providers = ['Google', 'Microsoft'] as const
 
@@ -154,7 +156,7 @@ test.describe('errors', () => {
     await page.getByLabel('Email').fill(uniqueEmail('nobody'))
     await page.getByLabel('Password').fill(password)
     await button(page, 'Sign in').click()
-    await expect(message(page)).toHaveText('Invalid email or password')
+    await expect(message(page)).toHaveText(refused)
     await button(page, 'Continue with Microsoft').click()
     await expect(message(page)).toHaveText(couldNotOpen)
   })
@@ -191,7 +193,7 @@ test.describe('errors', () => {
         await expect(message(page)).toHaveText(couldNotOpen)
       }
       await button(page, 'Sign in').click()
-      await expect(message(page)).toHaveText('Invalid email or password')
+      await expect(message(page)).toHaveText(refused)
     }
   })
 
