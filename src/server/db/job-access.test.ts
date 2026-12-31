@@ -66,6 +66,7 @@ import {
   stage,
   user,
 } from '#/server/db/schema.ts'
+import { addPersonToPool, addToPool } from '#/server/db/talent-pool.ts'
 
 const queueEmail = vi.hoisted(() =>
   vi.fn(
@@ -299,6 +300,18 @@ it('an address leads to its company only for who can open the page there', async
     .insert(candidate)
     .values({ organizationId: orgId, fullName: 'Al', email: 'al@x.com' })
     .returning()
+  // In the talent pool: one who applied for a job that Cem and most others are
+  // not on, and one who never applied.
+  const pooled = (await applications.findApplication(ada, inB))!.candidate.id
+  const { id: never } = await addPersonToPool(ada, {
+    fullName: 'Nell',
+    email: 'nell@x.com',
+    phone: null,
+    location: null,
+    linkedinUrl: null,
+    websiteUrl: null,
+  })
+  await addToPool(ada, [pooled])
 
   for (const viewer of [ada, bea, cem, dan, eve]) {
     const { userId } = viewer
@@ -328,6 +341,9 @@ it('an address leads to its company only for who can open the page there', async
     const manages = [ada, bea].includes(viewer) ? orgId : undefined
     expect(await leadsTo({ templateId })).toBe(manages)
     expect(await leadsTo({ candidateId: alone!.id })).toBe(manages)
+    expect(await leadsTo({ candidateId: never })).toBe(
+      orgOf(await see(applications.findCandidate(viewer, never))),
+    )
   }
   // Not only equal, but also as it should be.
   const cems = (ids: Record<string, string>) =>
@@ -335,6 +351,22 @@ it('an address leads to its company only for who can open the page there', async
   expect(await cems({ applicationId: inA })).toBe(orgId)
   expect(await cems({ applicationId: inB })).toBeUndefined()
   expect(await cems({ jobId: jobB })).toBe(orgId)
+
+  // The pool is for who can hire on some job, which Cem cannot yet.
+  for (const [role, opens] of [
+    ['can_review', undefined],
+    ['can_hire', orgId],
+  ] as const) {
+    await setRole(jobA, cem, role)
+    for (const candidateId of [pooled, never]) {
+      expect(await cems({ candidateId }), role).toBe(opens)
+      expect(
+        Boolean(await applications.findCandidate(cem, candidateId)),
+        role,
+      ).toBe(opens !== undefined)
+    }
+    expect(await cems({ candidateId: alone!.id })).toBeUndefined()
+  }
 
   for (const id of [crypto.randomUUID(), 'new', '']) {
     expect(await findPageOrganization(ada.userId, { jobId: id })).toBe(

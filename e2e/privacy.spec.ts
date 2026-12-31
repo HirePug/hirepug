@@ -95,6 +95,12 @@ test('a time limit warns before it deletes anyone', async ({ page }, {
   const other = page.getByRole('button', { name: 'Other' })
   const days = page.getByRole('textbox', { name: 'Delete after' })
   const save = page.getByRole('button', { name: 'Save changes' })
+  for (const text of [
+    "The days start when a person's last application is closed, or when they were added to the talent pool, if that is later.",
+    'Only people without an active application, also when they are in the talent pool.',
+  ]) {
+    await expect(page.getByText(text)).toBeVisible()
+  }
   await automatic.check()
   await other.click()
   await days.fill('0')
@@ -109,6 +115,9 @@ test('a time limit warns before it deletes anyone', async ({ page }, {
   await save.click()
   const warning = page.getByRole('alertdialog')
   await expect(warning).toContainText('Delete 1 candidate tonight?')
+  await expect(warning).toContainText(
+    "They have no active application, and it is 1 or more days since their last one was closed or they were added to the talent pool. All their details and files will be removed. You can't undo this.",
+  )
   await warning.getByRole('button', { name: 'Go back' }).click()
   await page.reload()
   await expect(page.getByLabel('Keep them until I delete them')).toBeChecked()

@@ -5,7 +5,11 @@ import { keysOf } from '#/lib/jobs.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
 import { listApplications } from '#/server/db/applications.ts'
-import { exportApplications, exportCandidates } from '#/server/db/exports.ts'
+import {
+  countExportedCandidates,
+  exportApplications,
+  exportCandidates,
+} from '#/server/db/exports.ts'
 import { findJob } from '#/server/db/jobs.ts'
 import { logError } from '#/server/log-error.ts'
 import { requireManager } from '#/server/require-manager.ts'
@@ -72,25 +76,27 @@ export const Route = createFileRoute('/api/export/$kind')({
           return new Response('These filters are not valid.', { status: 400 })
         }
 
-        const { job, ...conditions } = filter.data
+        const { job, ...others } = filter.data
+        const conditions = { ...others, jobId: job }
         // The same rows the file gets, counted for the audit log.
-        const { exported } = await listApplications(manager, {
-          ...conditions,
-          jobId: job,
-          page: 1,
-          size: 1,
-        })
+        const count =
+          kind === 'candidates'
+            ? await countExportedCandidates(manager, conditions)
+            : (
+                await listApplications(manager, {
+                  ...conditions,
+                  page: 1,
+                  size: 1,
+                })
+              ).exported
         await addAuditEntry(getDb(), orgId, userId, 'csv_exported', {
           kind,
-          count: exported[kind === 'applications' ? kind : 'people'],
+          count,
           job: job && (await findJob(manager, job))?.title,
           // Not the filters themselves: a search is often someone's name.
-          filtered: Object.values(conditions).some(Boolean),
+          filtered: Object.values(others).some(Boolean),
         })
-        const parts = kinds[kind](manager, {
-          ...conditions,
-          jobId: job,
-        })
+        const parts = kinds[kind](manager, conditions)
         const today = new Date().toISOString().slice(0, 10)
         return new Response(stream(withByteOrderMark(parts)), {
           headers: {

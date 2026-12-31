@@ -47,6 +47,7 @@ import type {
 import { sendBulkEmail } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { tagCandidates } from '#/lib/functions/tags.ts'
+import { addToPool } from '#/lib/functions/talent-pool.ts'
 import type { Tag } from '#/lib/functions/tags.ts'
 import { stageHint } from '#/lib/pipeline.ts'
 
@@ -158,17 +159,27 @@ export function ApplicationFilters({
             </option>
           ))}
         </FilterSelect>
-        <Button
-          variant="link"
-          className={cn('px-2', !onClear && 'invisible')}
-          onClick={onClear}
-        >
-          Clear filters
-        </Button>
+        <ClearFilters onClear={onClear} />
       </div>
     </div>
   )
 }
+
+/** Always keeps its room. */
+export const ClearFilters = ({
+  onClear,
+}: {
+  /** Undefined: there is no filter. */
+  onClear?: (click: MouseEvent) => void
+}) => (
+  <Button
+    variant="link"
+    className={cn('px-2', !onClear && 'invisible')}
+    onClick={onClear}
+  >
+    Clear filters
+  </Button>
+)
 
 const columns = {
   name: 'Name',
@@ -258,6 +269,60 @@ function StageMenu({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** Of the name in a `PersonCell`. The link covers the row. The margin leaves room
+ * for the focus ring when the table scrolls to it. */
+export const personLinkClass =
+  'min-w-0 scroll-m-2 text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary'
+
+/** The first cell in a row about a person. */
+export function PersonCell({
+  row,
+  link,
+  canTag,
+  onTagsClose,
+  children,
+}: {
+  row: Pick<Row, 'candidateId' | 'fullName' | 'email' | 'tags'>
+  /** The name, with `personLinkClass`. */
+  link: ReactNode
+  canTag: boolean
+  onTagsClose?: () => void
+  children?: ReactNode
+}) {
+  return (
+    <th scope="row" className="py-2.5 pr-3 text-left font-normal">
+      <div className="flex items-center gap-3.5">
+        <CandidateAvatar id={row.candidateId} />
+        <div className="grid min-w-0 gap-px">
+          <div className="flex items-center">
+            {link}
+            {canTag && (
+              <TagPicker
+                candidateId={row.candidateId}
+                name={row.fullName}
+                tags={row.tags}
+                onClose={onTagsClose}
+                // Above the link that covers the row, and no higher than the
+                // name.
+                className="relative z-10 -my-2.5 -mr-3 -ml-1"
+              />
+            )}
+          </div>
+          <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {row.email}
+          </span>
+          {children}
+          {row.tags.length > 0 && (
+            <div className="mt-1 min-w-0">
+              <TagList tags={row.tags} max={3} />
+            </div>
+          )}
+        </div>
+      </div>
+    </th>
   )
 }
 
@@ -391,55 +456,31 @@ export function ApplicationRows({
                   />
                 </TableCell>
               )}
-              <th scope="row" className="py-2.5 pr-3 text-left font-normal">
-                <div className="flex items-center gap-3.5">
-                  <CandidateAvatar id={row.candidateId} />
-                  <div className="grid min-w-0 gap-px">
-                    <div className="flex items-center">
-                      <Link
-                        id={nameId(row.id)}
-                        {...(allJobs
-                          ? {
-                              to: '/dashboard/candidates/$candidateId',
-                              params: { candidateId: row.candidateId },
-                            }
-                          : {
-                              to: '/dashboard/applications/$applicationId',
-                              params: { applicationId: row.id },
-                              state: { steps },
-                            })}
-                        // The margin leaves room for the focus ring when the table
-                        // scrolls to it.
-                        className="min-w-0 scroll-m-2 text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary"
-                      >
-                        {row.fullName}
-                      </Link>
-                      {row.canTag && (
-                        <TagPicker
-                          candidateId={row.candidateId}
-                          name={row.fullName}
-                          tags={row.tags}
-                          onClose={onTagsClose && (() => onTagsClose(row))}
-                          // Above the link that covers the row, and no higher than
-                          // the name.
-                          className="relative z-10 -my-2.5 -mr-3 -ml-1"
-                        />
-                      )}
-                    </div>
-                    <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                      {row.email}
-                    </span>
-                    {row.hasNewEmail && (
-                      <Badge className="mt-1">New email</Badge>
-                    )}
-                    {row.tags.length > 0 && (
-                      <div className="mt-1 min-w-0">
-                        <TagList tags={row.tags} max={3} />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </th>
+              <PersonCell
+                row={row}
+                canTag={row.canTag}
+                onTagsClose={onTagsClose && (() => onTagsClose(row))}
+                link={
+                  <Link
+                    id={nameId(row.id)}
+                    {...(allJobs
+                      ? {
+                          to: '/dashboard/candidates/$candidateId',
+                          params: { candidateId: row.candidateId },
+                        }
+                      : {
+                          to: '/dashboard/applications/$applicationId',
+                          params: { applicationId: row.id },
+                          state: { steps },
+                        })}
+                    className={personLinkClass}
+                  >
+                    {row.fullName}
+                  </Link>
+                }
+              >
+                {row.hasNewEmail && <Badge className="mt-1">New email</Badge>}
+              </PersonCell>
               {allJobs && (
                 <TableCell className="py-2.5 whitespace-normal">
                   {row.jobTitle}
@@ -550,7 +591,8 @@ export function ApplicationTable({
   // Who the open dialog for an email is for. It stays when they all leave the
   // tab in the meantime, or its text would be lost.
   const [writing, setWriting] = useState<string[]>()
-  // People who left the pipeline can only get a tag or an email.
+  // People who left the pipeline can only get a tag or an email, or be added to
+  // the talent pool.
   // Not by the tab, which changes before the rows do.
   const canMove = rows.every(
     ({ status }) => status === 'active' || status === 'hired',
@@ -744,6 +786,20 @@ function BulkActions({
     ended()
     if (worked) onDone(ids)
   }
+  const pool = async () => {
+    if (locked) return
+    start()
+    const candidateIds = selected.map((row) => row.candidateId)
+    const worked = await run(
+      () => addToPool({ data: { candidateIds } }),
+      (added) =>
+        added === ids.length
+          ? `${candidates(added)} added to the talent pool`
+          : `${added} of ${candidates(ids.length)} added to the talent pool. The others were in it already.`,
+    )
+    ended()
+    if (worked) onDone(ids)
+  }
 
   return (
     <div
@@ -824,6 +880,15 @@ function BulkActions({
           Send email…
         </Button>
       )}
+      <Button
+        variant="secondary"
+        size="sm"
+        className={greyWhileLocked}
+        aria-disabled={locked}
+        onClick={pool}
+      >
+        Add to talent pool
+      </Button>
       {canMove && (
         <Button
           ref={rejectButton}

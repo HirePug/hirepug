@@ -1,5 +1,5 @@
 import { hashPassword } from 'better-auth/crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull, lt } from 'drizzle-orm'
 import { newJob } from '#/components/job-form.tsx'
 import { noAddress } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
@@ -1009,6 +1009,41 @@ export async function seedDemo(login: { email: string; password: string }) {
           .map((tagId) => ({ organizationId: orgId, candidateId: id, tagId })),
       ),
     )
+
+  // The talent pool: three of the people above, and one who never applied.
+  for (const [index, status] of (
+    ['active', 'rejected', 'withdrawn'] as const
+  ).entries()) {
+    const pooledAt = daysAgo(2 + index * 5)
+    const [found] = await db
+      .select({ id: candidate.id })
+      .from(application)
+      .innerJoin(candidate, eq(candidate.id, application.candidateId))
+      .where(
+        and(
+          eq(application.organizationId, orgId),
+          eq(application.status, status),
+          lt(application.appliedAt, pooledAt),
+          isNull(candidate.pooledAt),
+        ),
+      )
+      .orderBy(desc(application.appliedAt))
+      .limit(1)
+    if (!found) continue
+    await db
+      .update(candidate)
+      .set({ pooledAt, pooledBy: team[index] })
+      .where(eq(candidate.id, found.id))
+  }
+  await db.insert(candidate).values({
+    organizationId: orgId,
+    fullName: 'Juno Abara',
+    email: 'juno.abara@example.com',
+    location: 'Amsterdam, Netherlands',
+    createdAt: daysAgo(4),
+    pooledAt: daysAgo(4),
+    pooledBy: owner.id,
+  })
 
   // What the owner is told: of the last people who applied, and of notes about
   // some of them. Only the latest are unread.

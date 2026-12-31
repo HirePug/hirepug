@@ -1,0 +1,595 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  addTeammate,
+  createBoard,
+  createDraft,
+  expect,
+  holdReload,
+  holdSending,
+  personId,
+  queryDatabase,
+  setStatus,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const pool = '/dashboard/candidates?view=pool'
+const button = (at: Page | Locator, name: string) =>
+  at.getByRole('button', { name, exact: true })
+const add = (at: Page | Locator) => button(at, 'Add to talent pool')
+const added = (page: Page) => button(page, 'In talent pool')
+const menu = (page: Page) => page.getByRole('dialog', { name: 'Talent pool' })
+const question = (page: Page) => page.getByRole('alertdialog')
+const view = (page: Page, name: 'Jobs' | 'Talent pool') =>
+  button(page.getByRole('group', { name: 'View' }), name)
+const switches = (page: Page) => page.getByRole('group', { name: 'View' })
+const names = (page: Page) => page.getByRole('rowheader').getByRole('link')
+const toast = (page: Page, text: string) =>
+  page.locator('[data-sonner-toast]', { hasText: text })
+const heading = (page: Page, name: string) =>
+  page.getByRole('heading', { name, level: 1 })
+const sideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+
+const jobOf = (board: string) => board.split('/')[3]!
+
+/** Puts people in the pool, the first one last, so that they are in this order.
+ * Adds those who are not there. */
+const fillPool = (board: string, ...people: string[]) =>
+  queryDatabase(
+    'open',
+    `insert into candidate
+       (organization_id, full_name, email, pooled_at, pooled_by)
+     select job.organization_id, name, replace(name, ' ', '.') || '@example.com',
+       now() - interval '1 day' - interval '1 minute' * place, job.created_by
+     from job, unnest(string_to_array($2, ',')) with ordinality as t (name, place)
+     where job.id = $1
+     on conflict (organization_id, lower(email)) do update
+       set pooled_at = excluded.pooled_at, pooled_by = excluded.pooled_by`,
+    [jobOf(board), people.join(',')],
+  )
+
+/** Gives the members of a job's company a role on it, and no other. */
+async function setRole(board: string, role?: 'can_hire' | 'can_review') {
+  // At once: the page may ask in between.
+  await queryDatabase(
+    'open',
+    role
+      ? `insert into job_member (organization_id, job_id, user_id, role)
+         select organization_id, job.id, member.user_id, $2
+         from job join member using (organization_id)
+         where job.id = $1 and member.role = 'member'
+         on conflict (job_id, user_id) do update set role = excluded.role`
+      : `delete from job_member using member
+         where job_id = $1 and member.user_id = job_member.user_id
+           and member.role = 'member'`,
+    role ? [jobOf(board), role] : [jobOf(board)],
+  )
+}
+
+test('adds someone on their application, and removes them again', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Application')
+  const board = await createBoard(page, 'Cook', {
+    Interview: ['Ann One', 'Ben Two'],
+  })
+  await fillPool(board, 'Ben Two')
+  await page.goto(board)
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(heading(page, 'Ann One')).toBeVisible()
+
+  // Without a connection. The next time shows nothing of it.
+  const sending = await holdSending(page)
+  sending.fail()
+  await add(page).click()
+  const failed = toast(page, 'HirePug could not be reached')
+  await expect(failed).toBeVisible()
+  await expect(add(page)).toBeEnabled()
+  await expect(add(page)).toBeFocused()
+  await page.unrouteAll({ behavior: 'wait' })
+  await failed.hover()
+  await add(page).press('Enter')
+  await expect(toast(page, 'Added to the talent pool')).toBeVisible()
+  await expect(failed).toHaveCount(0)
+  await expect(added(page)).toBeFocused()
+  await expect(add(page)).toHaveCount(0)
+  // The application is as it was.
+  await expect(page.getByRole('combobox', { name: 'Stage' })).toContainText(
+    'Interview',
+  )
+  await expect(page.getByRole('tabpanel')).not.toContainText('talent pool')
+
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await expect(page.getByRole('link', { name: 'All candidates' })).toBeVisible()
+  await page.reload()
+  await expect(added(page)).toBeEnabled()
+  await page.goto(pool)
+  await expect(names(page)).toHaveText(['Ann One', 'Ben Two'])
+  await expect(page.getByRole('row', { name: 'Ann One' })).toContainText(
+    'TodayOlga Owner',
+  )
+
+  await names(page).first().click()
+  await expect(page.getByRole('link', { name: 'Talent pool' })).toBeVisible()
+  await added(page).click()
+  const today = new Date().toLocaleDateString('en-GB', { dateStyle: 'long' })
+  await expect(menu(page)).toContainText(`Added by Olga Owner on ${today}`)
+  const remove = button(menu(page), 'Remove from talent pool')
+  await expect(remove).toBeFocused()
+  await remove.press('Enter')
+  await expect(question(page)).toContainText(
+    'Remove Ann One from the talent pool?',
+  )
+  await expect(question(page)).toContainText(
+    'Their applications stay. If your company deletes candidates automatically, the days count from their last application again.',
+  )
+  await button(question(page), 'Cancel').click()
+  await expect(question(page)).toHaveCount(0)
+  await expect(added(page)).toBeFocused()
+
+  await added(page).press('Enter')
+  await remove.press('Enter')
+  await button(question(page), 'Remove').click()
+  await expect(toast(page, 'Removed from the talent pool')).toBeVisible()
+  await expect(add(page)).toBeFocused()
+  await page.getByRole('link', { name: 'Talent pool' }).click()
+  await expect(names(page)).toHaveText(['Ben Two'])
+})
+
+test('adds several people from the table of a job', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Bulk')
+  const people = ['Ann One', 'Ben Two', 'Cas Three']
+  const board = await createBoard(page, 'Cook', { Applied: people })
+  for (const name of people) await setStatus(board, name, 'rejected')
+  await page.goto(`${board}?view=table&tab=rejected`)
+  await page.getByLabel('Select Ann One').check()
+  await page.getByLabel('Select Ben Two').check()
+
+  const sending = await holdSending(page)
+  sending.fail()
+  await add(page).click()
+  await expect(toast(page, 'HirePug could not be reached')).toBeVisible()
+  await expect(page.getByText('2 candidates selected')).toBeVisible()
+  await page.unrouteAll({ behavior: 'wait' })
+
+  await add(page).click()
+  await expect(
+    toast(page, '2 candidates added to the talent pool'),
+  ).toBeVisible()
+  await expect(page.getByText('Nobody selected')).toBeVisible()
+  await expect(add(page)).toBeFocused()
+  await page.getByLabel('Select all on this page').check()
+  await add(page).press('Enter')
+  await expect(
+    toast(
+      page,
+      '1 of 3 candidates added to the talent pool. The others were in it already.',
+    ),
+  ).toBeVisible()
+  await expect(page.getByText('Nobody selected')).toBeVisible()
+  await page.goto(pool)
+  await expect(page.getByText('3 people in the talent pool')).toBeVisible()
+  await expect(names(page).first()).toHaveText('Cas Three')
+
+  // On the board's other tabs it stands before "Reject…".
+  await setStatus(board, 'Ann One', 'active')
+  await page.goto(`${board}?view=table`)
+  await expect(
+    page
+      .getByRole('group', { name: 'Selected candidates' })
+      .getByRole('button'),
+  ).toHaveText([
+    'Move to…',
+    'Add tag…',
+    'Send email…',
+    'Add to talent pool',
+    'Reject…',
+  ])
+})
+
+test('adds someone who never applied, with the keyboard', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool By Hand')
+  await page.goto('/dashboard/candidates')
+  await expect(page.getByText('No candidates yet')).toBeVisible()
+  await expect(async () => {
+    await view(page, 'Talent pool').press('Enter')
+    await expect(page.getByText('The talent pool is empty')).toBeVisible({
+      timeout: 1000,
+    })
+  }).toPass()
+  await expect(view(page, 'Talent pool')).toBeFocused()
+  await expect(page).toHaveURL(pool)
+
+  const person = button(page, 'Add person')
+  const dialog = page.getByRole('dialog', { name: 'Add to talent pool' })
+  await page.keyboard.press('Tab')
+  await expect(person).toBeFocused()
+  await person.press('Enter')
+  await expect(dialog).toContainText('They do not get an email.')
+  await expect(dialog.getByLabel(/Resume|Source/)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(person).toBeFocused()
+
+  await person.press('Enter')
+  await dialog.getByLabel('Full name').fill('Nora Never')
+  await dialog.getByLabel('Email').fill('Nora@Example.com')
+  await dialog.getByLabel('Location').fill('Utrecht')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Nora Never')).toBeVisible()
+  await expect(toast(page, 'Added to the talent pool')).toBeVisible()
+  await expect(
+    page.getByText('They have not applied for a job yet.'),
+  ).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Emails' })).toHaveCount(0)
+  await expect(button(page, 'Edit details')).toBeVisible()
+
+  // They can only be deleted.
+  await added(page).press('Enter')
+  await expect(menu(page)).toContainText(
+    'They have no application, so removing them means deleting them. Owners and admins can do that below, under Personal data.',
+  )
+  await expect(menu(page).getByRole('button')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(added(page)).toBeFocused()
+
+  await button(page, 'Tags of Nora Never').press('Enter')
+  await page
+    .getByRole('combobox', { name: 'Search or add a tag' })
+    .fill('Baker')
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('option', { name: 'Baker', selected: true }),
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('link', { name: 'Talent pool' }).press('Enter')
+  await expect(page.getByText('1 person in the talent pool')).toBeVisible()
+  await expect(
+    page.getByText(
+      'Owners, admins and everyone who can hire on a job see these people.',
+    ),
+  ).toBeVisible()
+  await expect(page.getByRole('row', { name: 'Nora Never' })).toContainText(
+    'Utrecht',
+  )
+  await page.getByLabel('Tag', { exact: true }).selectOption('Baker')
+  await expect(page.getByText('1 person matches')).toBeVisible()
+  await page.reload()
+  await expect(names(page)).toHaveText(['Nora Never'])
+
+  // A second time, also in other capitals.
+  await expect(async () => {
+    await person.press('Enter')
+    await expect(dialog).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await dialog.getByLabel('Full name').fill('Someone Else')
+  await dialog.getByLabel('Email').fill('NORA@example.com')
+  await page.keyboard.press('Enter')
+  await expect(
+    dialog.getByText('This person is already in the talent pool.'),
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(names(page)).toHaveText(['Nora Never'])
+
+  await button(page, 'Search').press('Enter')
+  await page.keyboard.type('nora')
+  const found = page.getByRole('option', { name: 'Nora Never' })
+  await expect(found).toContainText('Nora@Example.com · Talent pool')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Nora Never')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'All candidates' })).toBeVisible()
+
+  // They are in the file of all candidates too, and the audit log counts them.
+  const csv = await page.request.get(
+    `/api/export/candidates?person=${await personId(page)}`,
+    { headers: { 'sec-fetch-site': 'same-origin' } },
+  )
+  expect(await csv.text()).toMatch(/Nora Never,Nora@Example\.com,.*,0,/)
+  await page.goto('/settings/audit')
+  await expect(page.getByText('Exported 1 candidate as CSV')).toBeVisible()
+})
+
+test('a member sees and removes someone of another job', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Member')
+  const hidden = await createBoard(page, 'Secret Chef', {
+    Interview: ['Ann One'],
+  })
+  const board = await createBoard(page, 'Cook', { Applied: ['Ben Two'] })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await setRole(hidden)
+  await setRole(board, 'can_hire')
+  await fillPool(hidden, 'Ann One', 'Never Applied')
+  const url = await queryDatabase<{ id: string }>(
+    'open',
+    `select candidate_id id from application where job_id = $1`,
+    [jobOf(hidden)],
+  )
+
+  await mia.goto(pool)
+  await expect(names(mia)).toHaveText(['Ann One', 'Never Applied'])
+  await expect(button(mia, 'Add person')).toBeVisible()
+  await names(mia).last().click()
+  await expect(mia.getByText('No applications that you can see.')).toBeVisible()
+  await expect(button(mia, 'Edit details')).toBeVisible()
+  await expect(mia.getByText('Personal data')).toHaveCount(0)
+  await mia.getByRole('link', { name: 'Talent pool' }).click()
+
+  await names(mia).first().click()
+  await expect(heading(mia, 'Ann One')).toBeVisible()
+  await expect(mia.getByText('No applications that you can see.')).toBeVisible()
+  await expect(button(mia, 'Edit details')).toHaveCount(0)
+  await expect(mia.getByRole('heading', { name: 'Emails' })).toHaveCount(0)
+  await expect(mia.getByText('Secret Chef')).toHaveCount(0)
+
+  await added(mia).click()
+  await button(menu(mia), 'Remove from talent pool').click()
+  await button(question(mia), 'Remove').click()
+  await expect(mia).toHaveURL(pool)
+  await expect(toast(mia, 'Removed from the talent pool')).toBeVisible()
+  await expect(names(mia)).toHaveText(['Never Applied'])
+  await expect(heading(mia, 'Candidates')).toBeFocused()
+  await mia.goto(`/dashboard/candidates/${url[0]!.id}`)
+  await expect(heading(mia, 'Page not found')).toBeVisible()
+})
+
+test('nobody else sees it, also not any more', async ({ page, browser }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Hidden')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await fillPool(board, 'Pat Pool', 'Paul Pool')
+
+  // Without a job, so with "No candidates yet".
+  await setRole(board)
+  for (const path of ['/dashboard/candidates', pool]) {
+    await mia.goto(path)
+    await expect(mia.getByText('No candidates yet')).toBeVisible()
+    await expect(switches(mia)).toHaveCount(0)
+  }
+  await setRole(board, 'can_review')
+  await mia.goto(pool)
+  await expect(names(mia)).toHaveText(['Ann One'])
+  await expect(switches(mia)).toHaveCount(0)
+  await names(mia).click()
+  await expect(heading(mia, 'Ann One')).toBeVisible()
+  await expect(add(mia)).toHaveCount(0)
+
+  // They lose the right while the pool is open.
+  await setRole(board, 'can_hire')
+  await mia.goto(pool, { waitUntil: 'networkidle' })
+  await expect(names(mia)).toHaveText(['Pat Pool', 'Paul Pool'])
+  await setRole(board, 'can_review')
+  const search = mia.getByLabel('Search by name or email')
+  await search.fill('pool')
+  await expect(mia.getByText('No candidates match')).toBeVisible()
+  await expect(mia.getByRole('main').getByText('Pool')).toHaveCount(0)
+  // Nor from what was in memory.
+  await button(mia, 'Show all candidates').click()
+  await expect(names(mia)).toHaveText(['Ann One'])
+  await expect(switches(mia)).toHaveCount(0)
+})
+
+test('switches, filters, shows more and goes back', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Switch')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two'],
+  })
+  const people = Array.from(
+    { length: 25 },
+    (_, index) => `Person ${String.fromCharCode(65 + index)}`,
+  )
+  await fillPool(board, ...people)
+  await page.goto('/dashboard/candidates?q=ann', { waitUntil: 'networkidle' })
+  await expect(names(page)).toHaveText(['Ann One'])
+  const place = (await switches(page).boundingBox())!
+
+  // While the other view loads, nothing of this one is there.
+  let release = await holdReload(page)
+  await view(page, 'Talent pool').click()
+  await expect(view(page, 'Talent pool')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.getByRole('main').getByText('Loading…')).toBeVisible()
+  await expect(names(page)).toHaveCount(0)
+  await expect(page.getByText(/matches|across/)).toHaveCount(0)
+  expect(await switches(page).boundingBox()).toEqual(place)
+  release()
+  await page.unrouteAll({ behavior: 'wait' })
+  await expect(names(page)).toHaveText(people.slice(0, 20))
+  await expect(page).toHaveURL(pool)
+  await expect(page.getByText('25 people in the talent pool')).toBeVisible()
+  await expect(view(page, 'Talent pool')).toBeFocused()
+  expect(await switches(page).boundingBox()).toEqual(place)
+
+  await expect(page.getByText('Showing 20 of 25 people')).toBeVisible()
+  await button(page, 'Show 5 more').press('Enter')
+  await expect(names(page)).toHaveText(people)
+  await expect(names(page).nth(20)).toBeFocused()
+  await page.reload({ waitUntil: 'networkidle' })
+  await expect(names(page)).toHaveCount(25)
+
+  const search = page.getByLabel('Search by name or email')
+  await search.fill('person c')
+  await expect(page.getByText('1 person matches')).toBeVisible()
+  await expect(names(page)).toHaveText(['Person C'])
+  await search.fill('nobody at all')
+  await expect(page.getByText('No people match')).toBeVisible()
+  await expect(
+    page.getByText('Try part of a name or email, or remove a filter.'),
+  ).toBeVisible()
+  await button(page, 'Show everyone').click()
+  await expect(names(page)).toHaveCount(20)
+  await search.fill('person')
+  await expect(page.getByText('25 people match')).toBeVisible()
+  await button(page, 'Clear filters').press('Enter')
+  await expect(page.getByText('25 people in the talent pool')).toBeVisible()
+  await expect(search).toBeFocused()
+
+  // The other way, and Back.
+  await page.evaluate(() => sessionStorage.clear())
+  await page.goto(pool, { waitUntil: 'networkidle' })
+  release = await holdReload(page)
+  await view(page, 'Jobs').click()
+  await expect(view(page, 'Jobs')).toHaveAttribute('aria-pressed', 'true')
+  await expect(names(page)).toHaveCount(0)
+  await expect(page.getByText(/talent pool$/)).toHaveCount(0)
+  release()
+  await page.unrouteAll({ behavior: 'wait' })
+  await expect(names(page)).toHaveText(['Ben Two', 'Ann One'])
+  await expect(page).toHaveURL('/dashboard/candidates')
+  await page.goBack()
+  await expect(names(page)).toHaveText(people.slice(0, 20))
+  await expect(view(page, 'Talent pool')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+})
+
+test('a row without the tag of the filter stays until its tags close', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Tag Leaves')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await fillPool(board, 'Ann One', 'Ben Two')
+  await queryDatabase(
+    'open',
+    `with added as (
+       insert into tag (organization_id, name, position)
+       select organization_id, 'Dutch', 0 from job where id = $1
+       returning id, organization_id
+     )
+     insert into candidate_tag (organization_id, candidate_id, tag_id)
+     select added.organization_id, candidate.id, added.id
+     from added join candidate using (organization_id)
+     where candidate.pooled_at is not null`,
+    [jobOf(board)],
+  )
+  await page.goto(pool)
+  await page.getByLabel('Tag', { exact: true }).selectOption('Dutch')
+  await expect(page.getByText('2 people match')).toBeVisible()
+  for (const [name, next] of [
+    ['Ben Two', page.getByRole('link', { name: 'Ann One' })],
+    ['Ann One', button(page, 'Show everyone')],
+  ] as const) {
+    await button(page, `Tags of ${name}`).click()
+    const dutch = page.getByRole('listbox').getByRole('option', {
+      name: 'Dutch',
+    })
+    await dutch.click()
+    await expect(dutch).toHaveAttribute('aria-selected', 'false')
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByRole('row', { name })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('row', { name })).toHaveCount(0)
+    await expect(next).toBeFocused()
+  }
+})
+
+test('fits a phone, also with long names', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Widths')
+  const long = 'Wolfeschlegelsteinhausenbergerdorffxyz'
+  const usual = 'Maximiliane Oberhauser-Li'
+  const board = await createBoard(page, 'Cook', { Applied: [long, usual] })
+  await fillPool(board, long, usual)
+  await page.setViewportSize({ width: 375, height: 800 })
+  const fits = async (what: string) =>
+    expect(await sideways(page), what).toBeLessThanOrEqual(0)
+  for (const name of [long, usual]) {
+    await page.goto(pool)
+    await expect(names(page)).toHaveText([long, usual])
+    await fits('the pool')
+    await page.getByRole('link', { name }).click()
+    await expect(heading(page, name)).toBeVisible()
+    await fits('the candidate')
+    await added(page).click()
+    await expect(menu(page)).toBeVisible()
+    await fits('the menu')
+    await button(menu(page), 'Remove from talent pool').click()
+    await expect(question(page)).toBeVisible()
+    await fits('the question')
+    await button(question(page), 'Cancel').click()
+    await page.goto(board)
+    await page.getByRole('link', { name }).click()
+    await expect(added(page)).toBeVisible()
+    await fits('the application')
+  }
+  await page.goto(pool)
+  await expect(async () => {
+    await button(page, 'Add person').click()
+    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await fits('the dialog')
+
+  await page.goto(`${board}?view=table`)
+  const table = page.getByRole('table')
+  const place = () =>
+    table.evaluate((element) => {
+      const { top, height } = element.getBoundingClientRect()
+      return { top: top + window.scrollY, height }
+    })
+  const before = await place()
+  await page.getByLabel(`Select ${long}`).check()
+  await expect(page.getByText('1 candidate selected')).toBeVisible()
+  expect(await place()).toEqual(before)
+  await fits('the table')
+})
+
+test.describe('with billing on', () => {
+  test.use({ baseURL: 'http://localhost:3105' })
+
+  test('a read-only company can look, and not add or remove', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Pool Lapsed')
+    await createDraft(page, 'Cook', 'Work')
+    await page.goto(pool)
+    const person = button(page, 'Add person')
+    const dialog = page.getByRole('dialog', { name: 'Add to talent pool' })
+    await expect(async () => {
+      await person.click()
+      await expect(dialog).toBeVisible({ timeout: 1000 })
+    }).toPass()
+    await dialog.getByLabel('Full name').fill('Nora Never')
+    await dialog.getByLabel('Email').fill('nora@example.com')
+    await button(dialog, 'Add to talent pool').click()
+    await expect(heading(page, 'Nora Never')).toBeVisible()
+    // With an application, so that they can be removed.
+    await queryDatabase(
+      'billing',
+      `insert into application
+         (organization_id, job_id, candidate_id, stage_id, origin)
+       select organization_id, stage.job_id, candidate.id, stage.id, 'sourced'
+       from candidate join stage using (organization_id)
+       where candidate.full_name = 'Nora Never' and stage.name = 'Applied'`,
+      [],
+    )
+    await queryDatabase(
+      'billing',
+      `update subscription set trial_ends_at = now() - interval '1 minute'
+       where organization_id = (select id from organization where name = $1)`,
+      ['Pool Lapsed'],
+    )
+    const refused = 'This account is read-only until an owner chooses a plan.'
+    await page.reload()
+    await added(page).click()
+    await button(menu(page), 'Remove from talent pool').click()
+    await button(question(page), 'Remove').click()
+    await expect(toast(page, refused)).toBeVisible()
+    await expect(added(page)).toBeFocused()
+
+    await page.goto(pool)
+    await expect(names(page)).toHaveText(['Nora Never'])
+    await expect(async () => {
+      await person.click()
+      await expect(dialog).toBeVisible({ timeout: 1000 })
+    }).toPass()
+    await dialog.getByLabel('Full name').fill('Someone Else')
+    await dialog.getByLabel('Email').fill('else@example.com')
+    await button(dialog, 'Add to talent pool').click()
+    await expect(dialog.getByText(refused)).toBeVisible()
+  })
+})

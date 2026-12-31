@@ -264,12 +264,19 @@ function SearchPanel({ onOpen }: { onOpen: () => void }) {
             {({ id, fullName, email, jobTitle }) => (
               <Link
                 key={id}
-                to="/dashboard/applications/$applicationId"
-                params={{ applicationId: id }}
+                {...(jobTitle === null
+                  ? {
+                      to: '/dashboard/candidates/$candidateId',
+                      params: { candidateId: id },
+                    }
+                  : {
+                      to: '/dashboard/applications/$applicationId',
+                      params: { applicationId: id },
+                    })}
                 {...option(id)}
               >
                 <Text title={fullName}>
-                  {email} · {jobTitle}
+                  {email} · {jobTitle ?? 'Talent pool'}
                 </Text>
               </Link>
             )}

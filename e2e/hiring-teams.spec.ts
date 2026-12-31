@@ -377,6 +377,7 @@ test('the hiring team is changed in a dialog', async ({ page, browser }) => {
     'Can hire: works with the candidates, but cannot change the job.',
     'Can review: sees the candidates but not their emails, and adds notes and reviews.',
     'Can create: edits and publishes the job post and its form, but does not see candidates.',
+    'Job leads and people with full access or Can hire also see the talent pool of the whole company.',
     'Every job needs a lead. Only the lead, owners and admins can choose another one.',
   ]) {
     await expect(teamDialog(member)).toContainText(text)

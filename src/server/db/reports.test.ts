@@ -6,7 +6,11 @@ import { reportRange } from '#/lib/reports.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
-import { exportApplications, exportCandidates } from '#/server/db/exports.ts'
+import {
+  countExportedCandidates,
+  exportApplications,
+  exportCandidates,
+} from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { getReport } from '#/server/db/reports.ts'
@@ -23,6 +27,7 @@ import {
 } from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { seedLarge } from '#/server/db/seed.ts'
+import { addPersonToPool } from '#/server/db/talent-pool.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 const everything = { q: '', stage: '', status: '' } as const
@@ -615,6 +620,49 @@ describe('with known dates', () => {
     ]) {
       expect(text.trim().split('\r\n')).toHaveLength(1)
     }
+  })
+
+  it('has people without an application in the file of candidates, without a filter', async () => {
+    const viewer = asOwner(orgId, userId)
+    await add('Applied Ada', [[4, 'applied']], 'active')
+    const nobody = { phone: null, location: null, linkedinUrl: null }
+    const { id } = await addPersonToPool(viewer, {
+      ...nobody,
+      fullName: 'Never Applied',
+      email: 'never@x.com',
+      websiteUrl: null,
+    })
+    await getDb().insert(candidate).values({
+      organizationId: orgId,
+      fullName: 'Sample Sam',
+      email: 'sam@x.com',
+      isSample: true,
+    })
+    const rowsFor = async (filter: Parameters<typeof exportCandidates>[1]) => {
+      const text = await collect(exportCandidates(viewer, filter))
+      const rows = text.trim().split('\r\n').slice(1)
+      // What the audit log says.
+      expect(await countExportedCandidates(viewer, filter)).toBe(rows.length)
+      return rows
+    }
+    const all = await rowsFor(everything)
+    expect(all).toHaveLength(2)
+    expect(all.find((row) => row.startsWith('Applied Ada'))).toMatch(
+      /,1,[^,]*$/,
+    )
+    expect(all.find((row) => row.startsWith('Never Applied'))).toMatch(
+      /,0,[^,]*$/,
+    )
+    for (const filter of [
+      { ...everything, jobId },
+      { ...everything, status: 'active' as const },
+    ]) {
+      expect(await rowsFor(filter)).toEqual([
+        expect.stringMatching(/^Applied Ada/),
+      ])
+    }
+    expect(await rowsFor({ ...everything, q: 'never' })).toEqual([])
+    await getDb().delete(candidate).where(eq(candidate.id, id))
   })
 
   it('exports the answers of one job, and names as text', async () => {

@@ -7,6 +7,7 @@ import {
   exists,
   gt,
   inArray,
+  isNotNull,
   ne,
   not,
   notExists,
@@ -39,6 +40,8 @@ import {
 // all of them. Members see only those they are on, and their role on a job
 // decides the rest: see `rolesWith`. Everything about jobs and applications goes
 // through here. The conditions come on top of the one on the organization's id.
+// One exception: people in the talent pool are seen by everyone who works with
+// candidates on some job. They see the person, never applications for other jobs.
 
 /** Who is asking, from their verified membership: see `findMembership`. */
 export type Viewer = { orgId: string; userId: string; role: string }
@@ -114,6 +117,40 @@ export const hasRightOnCandidate = (
           .from(application)
           .where(hasRight(viewer, right, application.jobId)),
       )
+
+/** Whether someone works with candidates on at least one job of a company,
+ * whatever its status. */
+const worksOnSomeJob = (orgId: Column | string, userId: Column | string) =>
+  exists(
+    getDb()
+      .select({ id: jobMember.id })
+      .from(jobMember)
+      .where(
+        and(
+          eq(jobMember.organizationId, orgId),
+          eq(jobMember.userId, userId),
+          inArray(jobMember.role, rolesWith.workWithCandidates),
+        ),
+      ),
+  )
+
+/** Whether the viewer sees the talent pool. */
+export const seesPool = (viewer: Viewer) =>
+  canManage(viewer.role)
+    ? sql`true`
+    : worksOnSomeJob(viewer.orgId, viewer.userId)
+
+/** For queries with `candidate`: whether they are in the pool, for a viewer who
+ * sees that. */
+export const isInPool = (viewer: Viewer) =>
+  and(isNotNull(candidate.pooledAt), seesPool(viewer))
+
+/** For queries with `candidate`: whether the viewer can see the person, or give
+ * them tags, because of a job or of the pool. */
+export const hasRightOnPerson = (
+  viewer: Viewer,
+  right: 'seeCandidates' | 'workWithCandidates',
+) => or(hasRightOnCandidate(viewer, right, candidate.id), isInPool(viewer))
 
 /** Whether they may change a candidate's details, which all jobs share, for a
  * column with the candidate's id: only with the right to work with candidates on
@@ -248,6 +285,10 @@ const pages = {
     table: candidate,
     opens: or(
       memberManages,
+      and(
+        isNotNull(candidate.pooledAt),
+        worksOnSomeJob(member.organizationId, member.userId),
+      ),
       exists(
         getDb()
           .select({ id: application.id })

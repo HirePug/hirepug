@@ -1,4 +1,8 @@
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import {
   Link,
   createFileRoute,
@@ -14,17 +18,22 @@ import { z } from 'zod'
 import {
   ApplicationFilters,
   ApplicationRows,
+  ClearFilters,
   FilterSelect,
   searchId,
 } from '#/components/application-table.tsx'
 import { ExportMenu } from '#/components/export-menu.tsx'
-import { EmptyState, PageHeader } from '#/components/page.tsx'
+import { EmptyState, LoadingPart, PageHeader } from '#/components/page.tsx'
+import { SearchBox } from '#/components/search-box.tsx'
+import { Segmented } from '#/components/segmented.tsx'
 import {
   TableChangeNote,
   ignoreDoubleClick,
   nameId,
+  tablesKey,
   useStageChanges,
 } from '#/components/stage-change.tsx'
+import { AddToPoolDialog, PoolRows } from '#/components/talent-pool.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { applicationFilterSchema } from '#/lib/application.ts'
 import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
@@ -38,6 +47,7 @@ import {
 } from '#/lib/functions/emails.ts'
 import { switchForAddress, viewerQuery } from '#/lib/functions/session.ts'
 import { tagsQuery } from '#/lib/functions/tags.ts'
+import { talentPoolKey, talentPoolQuery } from '#/lib/functions/talent-pool.ts'
 
 /** How many rows come first, and how many more each "Show more" adds. */
 const STEP = 20
@@ -48,7 +58,13 @@ const STEP = 20
  */
 const opening = { pendingMs: 300, pendingMinMs: 0 }
 
+const views = [
+  { value: 'jobs', label: 'Jobs' },
+  { value: 'pool', label: 'Talent pool' },
+] as const
+
 const defaults = {
+  view: 'jobs',
   q: '',
   stage: '',
   status: '',
@@ -62,6 +78,7 @@ const defaults = {
 
 export const Route = createFileRoute('/_app/dashboard/candidates/')({
   validateSearch: applicationFilterSchema.extend({
+    view: z.enum(['jobs', 'pool']).default('jobs').catch('jobs'),
     job: z
       .union([z.literal(''), z.uuid()])
       .default('')
@@ -100,17 +117,41 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
   },
   loaderDeps: ({ search }) => search,
   loader: async ({ context: { queryClient }, deps, cause }) => {
+    const viewer = await queryClient.ensureQueryData(viewerQuery)
+    const inPool =
+      deps.view === 'pool' &&
+      (viewer?.organization?.canManage ||
+        (await queryClient.ensureQueryData(jobStagesQuery)).some(
+          (row) => row.canMove,
+        ))
+    const before = inPool
+      ? talentPoolQuery(poolListOf(beforeMore(deps)))
+      : applicationsQuery(listOf(beforeMore(deps)))
     // After "Show more", the page shows the rows it has and loads the others
-    // itself. Waiting here would replace it with "Loading…".
+    // itself, and after a change of view it shows no rows. Waiting here would
+    // replace it with "Loading…", or keep the rows of the other view.
     if (
       cause === 'stay' &&
-      queryClient.getQueryData(applicationsQuery(listBefore(deps)).queryKey)
+      (queryClient.getQueryData(before.queryKey) ||
+        !queryClient.getQueryCache().find({
+          queryKey: inPool ? talentPoolKey : tablesKey,
+          exact: false,
+          type: 'active',
+        }))
     ) {
       return
     }
-    const viewer = await queryClient.ensureQueryData(viewerQuery)
+    const list = async () => {
+      const pool =
+        inPool &&
+        (await queryClient.ensureQueryData(talentPoolQuery(poolListOf(deps))))
+      // Null: they have just lost the right to see it.
+      if (!pool) {
+        await queryClient.ensureQueryData(applicationsQuery(listOf(deps)))
+      }
+    }
     await Promise.all([
-      queryClient.ensureQueryData(applicationsQuery(listOf(deps))),
+      list(),
       queryClient.ensureQueryData(jobStagesQuery),
       queryClient.ensureQueryData(tagsQuery),
       // Never fails: the number then stays as it was.
@@ -125,9 +166,17 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
 
 type Search = ReturnType<typeof Route.useSearch>
 
+const poolListOf = ({ q, tag, shown }: Search) => ({
+  q,
+  tag: tag || undefined,
+  size: shown,
+})
+
 /** The first rows, as many as are shown, in the chosen order. */
-const listOf = ({ job, tag, sort, dir, shown, ...filter }: Search) => ({
-  ...filter,
+const listOf = ({ q, stage, status, job, tag, sort, dir, shown }: Search) => ({
+  q,
+  stage,
+  status,
   page: 1,
   jobId: job || undefined,
   tag: tag || undefined,
@@ -135,49 +184,86 @@ const listOf = ({ job, tag, sort, dir, shown, ...filter }: Search) => ({
   sort: { by: sort, dir },
 })
 
-/** The same list before the last "Show more". */
-const listBefore = (search: Search) =>
-  listOf({ ...search, shown: search.shown - STEP })
+/** Before the last "Show more". */
+const beforeMore = (search: Search) => ({
+  ...search,
+  shown: search.shown - STEP,
+})
+
+const listOptions = {
+  // Without a connection, "Show more" fails instead of waiting for one.
+  networkMode: 'always',
+  refetchOnReconnect: true,
+  // The page for errors, when there are no rows to show.
+  throwOnError: (_error: Error, { state }: { state: { data: unknown } }) =>
+    state.data === undefined,
+  // No rows of another list.
+  placeholderData: undefined,
+} as const
 
 const candidates = (count: number) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'candidate' : 'candidates'}`
+const people = (count: number) =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'person' : 'people'}`
 
 function Candidates() {
   const search = Route.useSearch()
-  const { job, tag, ...filter } = search
+  const { q, stage, status, page, job, tag } = search
+  const filter = { q, stage, status, page }
   const navigate = Route.useNavigate()
   // The address has the next filter then, but `search` is still the one before.
   const loading = useRouterState({ select: (state) => state.isLoading })
-  const {
-    data: latest,
-    isPlaceholderData,
-    isFetching,
-  } = useQuery({
-    ...applicationsQuery(listOf(search)),
-    // Without a connection, "Show more" fails instead of waiting for one.
-    networkMode: 'always',
-    refetchOnReconnect: true,
-    // The page for errors, when there are no rows to show.
-    throwOnError: (_error, { state }) => state.data === undefined,
+  const { data: jobs } = useSuspenseQuery(jobStagesQuery)
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
+  const canManage = viewer?.organization?.canManage === true
+  const asksPool = canManage || jobs.some((row) => row.canMove)
+  const { data: latestPool } = useQuery({
+    ...talentPoolQuery(poolListOf(search)),
+    ...listOptions,
+    enabled: asksPool && search.view === 'pool',
   })
-  const loaded = isPlaceholderData ? undefined : latest
-  // Not the placeholder, which does not follow a change of stage.
-  const { data: before } = useQuery({
-    ...applicationsQuery(listBefore(search)),
-    enabled: !loaded && search.shown > STEP,
+  // Null: they have just lost the right to see it.
+  const seesPool = asksPool && latestPool !== null
+  const inPool = seesPool && search.view === 'pool'
+  const view = inPool ? 'pool' : 'jobs'
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    if (latestPool !== null) return
+    // Also the people from before, under other filters.
+    queryClient.removeQueries({
+      queryKey: talentPoolKey,
+      type: 'inactive',
+      fetchStatus: 'idle',
+    })
+    void queryClient.invalidateQueries({ queryKey: jobStagesQuery.queryKey })
+  }, [latestPool, queryClient])
+  const { data: latestList, isFetching } = useQuery({
+    ...applicationsQuery(listOf(search)),
+    ...listOptions,
+    enabled: !inPool,
+  })
+  const latest = inPool ? latestPool : latestList
+  const { data: poolBefore } = useQuery({
+    ...talentPoolQuery(poolListOf(beforeMore(search))),
+    enabled: inPool && !latest && search.shown > STEP,
+    staleTime: Infinity,
+  })
+  const { data: listBefore } = useQuery({
+    ...applicationsQuery(listOf(beforeMore(search))),
+    enabled: !inPool && !latest && search.shown > STEP,
     placeholderData: undefined,
     staleTime: Infinity,
   })
-  const result = loaded ?? before ?? latest
+  const before = (inPool ? poolBefore : listBefore) ?? undefined
+  const pool = inPool ? (latestPool ?? poolBefore) : undefined
+  const list = inPool ? undefined : (latestList ?? listBefore)
+  const result = pool ?? list
   /** For the rows after "Show more". */
-  const waiting = !loaded && before !== undefined
-  const { data: jobs } = useSuspenseQuery(jobStagesQuery)
+  const waiting = !latest && before !== undefined
   const { data: allTags } = useSuspenseQuery(tagsQuery)
   const tags = allTags.filter(
     ({ id, archived, isShown }) => !archived || isShown || id === tag,
   )
-  const { data: viewer } = useSuspenseQuery(viewerQuery)
-  const canManage = viewer?.organization?.canManage === true
   const { data: toReview = 0 } = useQuery({
     ...emailsToReviewCountQuery,
     enabled: canManage,
@@ -215,9 +301,7 @@ function Candidates() {
       .flatMap(({ stages }) => stages.map(({ name }) => name)),
   )
   const open = jobs.filter((row) => row.status === 'open').length
-  const filtered = Boolean(
-    job || tag || filter.q || filter.stage || filter.status,
-  )
+  const filtered = Boolean(q || tag || (!inPool && (job || stage || status)))
   useEffect(() => {
     // On the open page, a filter keeps it in place as long as on other pages.
     Route.update({ pendingMs: undefined, pendingMinMs: undefined })
@@ -307,6 +391,14 @@ function Candidates() {
 
   // Someone lost the tag of the filter, so their row leaves. The focus with it.
   const left = useRef<{ id: string; at: number }>(undefined)
+  const onTagsClose =
+    (rows: { id: string }[]) =>
+    (row: { id: string; tags: { id: string }[] }) => {
+      left.current =
+        tag && !row.tags.some(({ id }) => id === tag)
+          ? { id: row.id, at: rows.findIndex(({ id }) => id === row.id) }
+          : undefined
+    }
   const allButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const shown = result?.rows
@@ -322,20 +414,98 @@ function Candidates() {
     if (place) moves.focusName(place)
   }, [result?.rows])
 
-  if (!result) return null
-  const { rows, total, people, exported } = result
-  const inFile = exported.applications
-  if (total === 0 && !filtered) {
+  const tagFilter = (tags.length > 0 || tag) && (
+    <FilterSelect
+      label="Tag"
+      // Its own width, because the tags change with what people add. On a
+      // phone it fits beside the stages.
+      className="w-30 xl:max-w-30 xl:flex-none"
+      value={tag}
+      onChange={(value) => change({ tag: value })}
+    >
+      <option value="">All tags</option>
+      {tags.map(({ id, name, archived }) => (
+        <option key={id} value={id}>
+          {name}
+          {archived && ' (archived)'}
+        </option>
+      ))}
+      {tag && !tags.some(({ id }) => id === tag) && (
+        <option value={tag}>Deleted tag</option>
+      )}
+    </FilterSelect>
+  )
+  const addButton = useRef<HTMLButtonElement>(null)
+  const [adding, setAdding] = useState(false)
+  if (adding && !inPool) setAdding(false)
+  const addPerson = (
+    <Button ref={addButton} onClick={() => setAdding(true)}>
+      Add person
+    </Button>
+  )
+  const isEmpty = result?.total === 0 && !filtered
+  // The header is lower while there are no candidates. Once it is not, it stays
+  // that way, so that another view does not move the switch.
+  const [isHigh, setHigh] = useState(false)
+  if (result && !isEmpty && !isHigh) setHigh(true)
+  const switchRow = seesPool && (
+    <div key="view" className="flex flex-wrap items-center gap-3">
+      <Segmented
+        label="View"
+        options={views}
+        value={view}
+        onChange={(next) => {
+          if (next === view) return
+          asked.current = undefined
+          left.current = undefined
+          moves.clear()
+          void navigate({ search: { view: next } })
+        }}
+      />
+      {/* Beside the title for others, where the other view has a button too. */}
+      {!canManage && pool && !isEmpty && (
+        <div className="ml-auto">{addPerson}</div>
+      )}
+    </div>
+  )
+  const dialog = adding && (
+    <AddToPoolDialog
+      key="dialog"
+      returnFocus={addButton}
+      onClose={() => setAdding(false)}
+    />
+  )
+  const empty = pool ? (
+    <EmptyState title="The talent pool is empty" action={addPerson}>
+      Add good people from their application, or add someone who never applied.
+    </EmptyState>
+  ) : (
+    <EmptyState title="No candidates yet">
+      {jobs.length > 0 || canManage
+        ? 'People who apply to your jobs will appear here.'
+        : 'You see the people who apply to a job when your role on it includes candidates.'}
+    </EmptyState>
+  )
+  if (!isHigh) {
     return (
       <>
-        <PageHeader title="Candidates" actions={reviewLink} />
-        <EmptyState title="No candidates yet">
-          {jobs.length > 0 || canManage
-            ? 'People who apply to your jobs will appear here.'
-            : 'You see the people who apply to a job when your role on it includes candidates.'}
-        </EmptyState>
+        <PageHeader title="Candidates" actions={!inPool && reviewLink} />
+        {switchRow}
+        {result ? empty : <LoadingPart />}
+        {dialog}
       </>
     )
+  }
+  // Without a text, it keeps the room of one.
+  let summary = '\u00a0'
+  if (pool && !isEmpty) {
+    summary = filtered
+      ? `${people(pool.total)} ${pool.total === 1 ? 'matches' : 'match'}`
+      : `${people(pool.total)} in the talent pool`
+  } else if (list && !isEmpty) {
+    summary = filtered
+      ? `${candidates(list.people)} ${list.people === 1 ? 'matches' : 'match'}`
+      : `${candidates(list.people)} across ${open} open ${open === 1 ? 'job' : 'jobs'}`
   }
   return (
     <>
@@ -358,14 +528,7 @@ function Candidates() {
           )}
         >
           <div className="shrink-0">
-            <PageHeader
-              title="Candidates"
-              description={
-                filtered
-                  ? `${candidates(people)} ${people === 1 ? 'matches' : 'match'}`
-                  : `${candidates(people)} across ${open} open ${open === 1 ? 'job' : 'jobs'}`
-              }
-            />
+            <PageHeader title="Candidates" description={summary} />
           </div>
           {canManage && (
             <div
@@ -388,81 +551,87 @@ function Candidates() {
                     '@md:@max-lg:*:last:px-3.5',
               )}
             >
-              {reviewLink}
-              <ExportMenu
-                filter={filter}
-                jobId={job || undefined}
-                tag={tag || undefined}
-                loading={loading}
-                label={
-                  filtered && inFile > 0
-                    ? `Export ${inFile.toLocaleString('en-US')} ${inFile === 1 ? 'application' : 'applications'} as CSV`
-                    : 'Export CSV'
-                }
-              />
+              {!inPool && reviewLink}
+              {pool && !isEmpty && addPerson}
+              {list && !isEmpty && (
+                <ExportMenu
+                  filter={filter}
+                  jobId={job || undefined}
+                  tag={tag || undefined}
+                  loading={loading}
+                  label={
+                    filtered && list.exported > 0
+                      ? `Export ${list.exported.toLocaleString('en-US')} ${list.exported === 1 ? 'application' : 'applications'} as CSV`
+                      : 'Export CSV'
+                  }
+                />
+              )}
             </div>
           )}
         </div>
       </div>
-      <ApplicationFilters
-        filter={filter}
-        onFilter={change}
-        stageNames={[...stageNames]}
-        onClear={filtered ? clear : undefined}
-      >
-        <FilterSelect
-          label="Job"
-          value={job}
-          // Another job has other stages.
-          onChange={(value) => change({ job: value, stage: '' })}
+      {switchRow}
+      {!result && <LoadingPart />}
+      {isEmpty && empty}
+      {pool && !isEmpty && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <SearchBox
+              id={searchId}
+              label="Search by name or email"
+              value={q}
+              onSearch={(text) => change({ q: text })}
+            />
+            {tagFilter}
+            <ClearFilters onClear={filtered ? clear : undefined} />
+          </div>
+          <p className="text-muted-foreground">
+            Owners, admins and everyone who can hire on a job see these people.
+          </p>
+        </>
+      )}
+      {list && !isEmpty && (
+        <ApplicationFilters
+          filter={filter}
+          onFilter={change}
+          stageNames={[...stageNames]}
+          onClear={filtered ? clear : undefined}
         >
-          <option value="">All jobs</option>
-          {jobs.map(({ id, title }) => (
-            <option key={id} value={id}>
-              {title}
-            </option>
-          ))}
-        </FilterSelect>
-        {(tags.length > 0 || tag) && (
           <FilterSelect
-            label="Tag"
-            // Its own width, because the tags change with what people add. On a
-            // phone it fits beside the stages.
-            className="w-30 xl:max-w-30 xl:flex-none"
-            value={tag}
-            onChange={(value) => change({ tag: value })}
+            label="Job"
+            value={job}
+            // Another job has other stages.
+            onChange={(value) => change({ job: value, stage: '' })}
           >
-            <option value="">All tags</option>
-            {tags.map(({ id, name, archived }) => (
+            <option value="">All jobs</option>
+            {jobs.map(({ id, title }) => (
               <option key={id} value={id}>
-                {name}
-                {archived && ' (archived)'}
+                {title}
               </option>
             ))}
-            {tag && !tags.some(({ id }) => id === tag) && (
-              <option value={tag}>Deleted tag</option>
-            )}
           </FilterSelect>
-        )}
-      </ApplicationFilters>
-      {rows.length > 0 ? (
+          {tagFilter}
+        </ApplicationFilters>
+      )}
+      {pool && pool.rows.length > 0 && (
+        <PoolRows rows={pool.rows} onTagsClose={onTagsClose(pool.rows)} />
+      )}
+      {list && list.rows.length > 0 && (
         <ApplicationRows
-          rows={rows}
+          rows={list.rows}
           allJobs
           stagesOf={(row) => stagesOf.get(row.jobId)}
           changes={moves}
-          onTagsClose={(row) => {
-            left.current =
-              tag && !row.tags.some(({ id }) => id === tag)
-                ? { id: row.id, at: rows.indexOf(row) }
-                : undefined
-          }}
+          onTagsClose={onTagsClose(list.rows)}
           sort={{ by: search.sort, dir: search.dir }}
           onSort={({ by, dir }) => change({ sort: by, dir })}
         />
-      ) : (
+      )}
+      {result?.rows.length === 0 && !isEmpty && (
         <div className="grid justify-items-start gap-2 border-t-[1.5px] border-foreground py-12">
-          <h2 className="text-[22px] font-bold">No candidates match</h2>
+          <h2 className="text-[22px] font-bold">
+            {pool ? 'No people match' : 'No candidates match'}
+          </h2>
           <p className="text-muted-foreground">
             Try part of a name or email, or remove a filter.
           </p>
@@ -473,11 +642,11 @@ function Candidates() {
             className="mt-3"
             onClick={clear}
           >
-            Show all candidates
+            {pool ? 'Show everyone' : 'Show all candidates'}
           </Button>
         </div>
       )}
-      {rows.length < total && (
+      {result && result.rows.length < result.total && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <Button
             ref={moreButton}
@@ -490,20 +659,28 @@ function Candidates() {
             disabled={!waiting && search.shown >= MAX_SHOWN}
             onClick={showMore}
           >
-            Show {Math.min(STEP, total - rows.length)} more
+            Show {Math.min(STEP, result.total - result.rows.length)} more
           </Button>
           <span aria-live="polite" className="text-muted-foreground">
             {waiting && slow && <span className="absolute">Loading…</span>}
             {/* Keeps its room, which is a line of its own on a phone. */}
             <span className={waiting && slow ? 'invisible' : undefined}>
-              Showing {rows.length.toLocaleString('en-US')} of{' '}
-              {total.toLocaleString('en-US')}{' '}
-              {total === 1 ? 'application' : 'applications'}
+              Showing {result.rows.length.toLocaleString('en-US')} of{' '}
+              {pool
+                ? people(pool.total)
+                : `${result.total.toLocaleString('en-US')} ${result.total === 1 ? 'application' : 'applications'}`}
             </span>
           </span>
         </div>
       )}
-      <TableChangeNote changes={moves} rows={rows} loading={isFetching} />
+      {list && !isEmpty && (
+        <TableChangeNote
+          changes={moves}
+          rows={list.rows}
+          loading={isFetching}
+        />
+      )}
+      {dialog}
     </>
   )
 }

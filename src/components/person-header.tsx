@@ -1,6 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import type { ReactNode, Ref } from 'react'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { PageTitle } from '#/components/page.tsx'
+import { jobsKey } from '#/lib/functions/jobs.ts'
 
 /** The look of the link back to a list, for a router `Link`. */
 export const backLinkClass =
@@ -51,4 +54,27 @@ export function PersonHeader({
       </div>
     </div>
   )
+}
+
+/** Goes from the page of someone who can no longer be seen to the candidates, and
+ * forgets them. Whoever did not wait stays where they are. */
+export function useLeavePerson() {
+  const queryClient = useQueryClient()
+  const router = useRouter()
+  return async (candidateId: string, search?: { view: 'pool' }) => {
+    const here = router.latestLocation.pathname.includes(candidateId)
+    if (here) await router.navigate({ to: '/dashboard/candidates', search })
+    // Never what is still loading: the page that waits for it would fail.
+    queryClient.removeQueries({
+      queryKey: jobsKey,
+      type: 'inactive',
+      fetchStatus: 'idle',
+    })
+    // The button had it, and is gone.
+    const title = document.querySelector('h1')
+    if (here && title && document.activeElement === document.body) {
+      title.tabIndex = -1
+      title.focus({ preventScroll: true })
+    }
+  }
 }
