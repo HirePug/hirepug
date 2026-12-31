@@ -1,8 +1,11 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  addCandidate,
+  composer,
   createBoard,
   createDraft,
   expect,
+  openTab,
   queryDatabase,
   signUpWithCompany,
   test,
@@ -190,6 +193,7 @@ for (const size of [phone, wide]) {
             await boxOf(last),
           ] as const
         const before = await places()
+        let atEnd = before
         await say()
         expect(await places()).toEqual(before)
         // "Changes saved" of the time before can be behind it.
@@ -210,13 +214,19 @@ for (const size of [phone, wide]) {
           const front = message(page).first()
           await expectAbove(front, saveBar(page))
           await expectAbove(last, front)
+          atEnd = await places()
         }
         await expect(message(page).first()).toBeVisible()
         await close(page).click()
         await expect(close(page)).toHaveCount(0)
         if (place === 'end') {
-          await expect.poll(async () => (await places())[0]).toBe(before[0])
-          expect(await boxOf(saveBar(page))).toEqual(before[1])
+          // The room for the message stays, until the page scrolls up.
+          await nextPicture(page)
+          expect(await places()).toEqual(atEnd)
+          await page.evaluate(() => window.scrollTo(0, 0))
+          await nextPicture(page)
+          await toEnd(page)
+          await expect.poll(places).toEqual(before)
         }
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
@@ -774,5 +784,265 @@ test('a change with the keyboard keeps its focus above a message', async ({
         }
       })
     }
+  }
+})
+
+const reload = 'Nothing was downloaded. Reload this page and try again.'
+
+/** Refuses each export with this answer. */
+async function refuseExports(page: Page, body = '') {
+  await page.unroute('**/api/export/**')
+  await page.route('**/api/export/**', (route) =>
+    route.fulfill({ status: 403, body }),
+  )
+}
+
+/** Scrolls until it ends this far above the end of the window. */
+const toBottom = (locator: Locator, below: number) =>
+  locator.evaluate((element, room) => {
+    const { bottom } = element.getBoundingClientRect()
+    window.scrollBy(0, bottom + room - window.innerHeight)
+  }, below)
+
+test('a message does not cover the link that was pressed', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Clear Links')
+  await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 30 }, (_, n) => `Person ${n + 1}`),
+  })
+  const [person] = await queryDatabase<{ id: string }>(
+    'open',
+    `select candidate.id from candidate
+     join organization on organization.id = organization_id
+     where name = $1 and full_name = 'Person 1'`,
+    ['Clear Links'],
+  )
+  await refuseExports(page)
+  const data = page.getByRole('link', { name: 'Download data' })
+  const all = page.getByRole('link', { name: 'Export them as CSV' })
+  for (const [path, size, link] of [
+    [`/dashboard/candidates/${person!.id}`, { width: 1234, height: 500 }, data],
+    [`/dashboard/candidates/${person!.id}`, phone, data],
+    ['/settings/organization', phone, all],
+  ] as const) {
+    await page.setViewportSize(size)
+    await page.goto(path, { waitUntil: 'networkidle' })
+    if (link === all) await button(page, 'Delete organization').click()
+    await toBottom(link, 20)
+    const start = await boxOf(link)
+    expect(start.bottom).toBeGreaterThan(size.height - 100)
+    await link.click()
+    await expect(message(page)).toHaveText([reload])
+    await expectAbove(link, message(page))
+    await expectFree(link)
+    // Again, without closing or scrolling.
+    const before = await boxOf(link)
+    const asked = page.waitForRequest('**/api/export/**')
+    // On a phone the link has two lines.
+    await page.mouse.click(before.left + 20, before.bottom - 12)
+    await asked
+    await expect(message(page)).toHaveText([reload])
+    expect(await boxOf(link)).toEqual(before)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(size.width)
+  }
+
+  // For an item of a menu, its button.
+  await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+  const menu = button(page, /^Export .*CSV$/)
+  await toBottom(menu, 20)
+  await menu.click()
+  await page.getByRole('menuitem', { name: /^Candidates/ }).click()
+  await expect(message(page)).toHaveText([reload])
+  await expectAbove(menu, message(page))
+  await expectFree(menu)
+  // Not for someone who has scrolled on.
+  await closeMessage(page)
+  await menu.click()
+  await page.getByRole('menuitem', { name: /^Candidates/ }).focus()
+  const held = Promise.withResolvers<void>()
+  await page.route('**/api/export/**', async (route) => {
+    await held.promise
+    await route.fallback()
+  })
+  const asked = page.waitForRequest('**/api/export/**')
+  await page.keyboard.press('Enter')
+  await asked
+  await page.evaluate(() => window.scrollTo(0, 900))
+  const before = await scrollY(page)
+  expect(before).toBeGreaterThan(500)
+  held.resolve()
+  await expect(message(page)).toHaveText([reload])
+  await nextPicture(page)
+  expect(await scrollY(page)).toBe(before)
+})
+
+test('"Show more" at the end of a list stays above its message', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'More Room')
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await queryDatabase(
+    'open',
+    `insert into notification
+       (organization_id, user_id, application_id, type, created_at)
+     select o.id, member.user_id, application.id, 'application',
+       now() - n * interval '1 minute'
+     from organization o join member on member.organization_id = o.id
+     join application on application.organization_id = o.id,
+     generate_series(1, 200) n where o.name = $1`,
+    ['More Room'],
+  )
+  await page.setViewportSize(phone)
+  await page.goto('/dashboard/feed', { waitUntil: 'networkidle' })
+  const more = button(page, 'Show more')
+  await toEnd(page)
+  let tries = 0
+  await page.route('**/_serverFn/**', (route) => {
+    if (!decodeURIComponent(route.request().url()).includes('"after"'))
+      return route.fallback()
+    tries++
+    return route.abort()
+  })
+  await more.click()
+  await expect(message(page)).toBeVisible()
+  await expectAbove(more, message(page).first())
+  await expectFree(more)
+  expect(tries).toBe(1)
+  const place = await boxOf(more)
+  await more.click()
+  await expect.poll(() => tries).toBe(2)
+  // The messages fade out by themselves, and nothing moves for it.
+  await expect(message(page)).toHaveCount(0, { timeout: 15_000 })
+  await nextPicture(page)
+  expect(await boxOf(more)).toEqual(place)
+})
+
+test('at the end of a page nothing moves when a message goes or gets shorter', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Still Ends')
+  const roomy = page.locator('html[data-room-below]')
+  for (const size of [phone, { width: 1280, height: 600 }]) {
+    await page.setViewportSize(size)
+    await page.goto('/settings/organization', { waitUntil: 'networkidle' })
+    await button(page, 'Delete organization').click()
+    const link = page.getByRole('link', { name: 'Export them as CSV' })
+    await refuseExports(
+      page,
+      'Nothing was downloaded. Start this download from its page in HirePug.',
+    )
+    await link.click()
+    await expect(message(page)).toContainText(['did not tell HirePug'])
+    await toEnd(page)
+    await nextPicture(page)
+    const place = await boxOf(link)
+    await refuseExports(page)
+    await link.dispatchEvent('click')
+    await expect(message(page)).toHaveText([reload])
+    expect(await boxOf(link)).toEqual(place)
+    await closeMessage(page)
+    await nextPicture(page)
+    expect(await boxOf(link)).toEqual(place)
+    await expect(roomy).toHaveCount(1)
+    // Without scrolling up to it first.
+    await nav(page)
+      .getByRole('link', { name: 'Candidates' })
+      .dispatchEvent('click')
+    await expect(
+      page.getByRole('heading', { name: 'Candidates', exact: true }),
+    ).toBeVisible()
+    await toEnd(page)
+    await expect(roomy).toHaveCount(0)
+  }
+})
+
+test('with a question open, Tab reaches the close button of a message', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Keys Only')
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await queryDatabase(
+    'open',
+    `update application
+     set status = 'rejected', applied_at = now() - interval '1 year'
+     from organization where organization.id = organization_id and name = $1`,
+    ['Keys Only'],
+  )
+  await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
+  await page.getByLabel('Delete them automatically').check()
+  await button(page, 'Other').click()
+  await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+  await expect(page.getByText(/1 candidate would be deleted/)).toBeVisible()
+  await button(page, 'Save changes').click()
+  const question = page.getByRole('alertdialog')
+  const link = question.getByRole('link', { name: 'Export them as CSV' })
+  await refuseExports(page)
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await link.focus()
+    await page.keyboard.press('Enter')
+    await expect(message(page)).toHaveText([reload])
+    await expect(link).toBeFocused()
+    // All the way round, and once more.
+    const inside = await question.locator('a, button').count()
+    for (let round = 0; round < 2; round++) {
+      let steps = 0
+      do {
+        await page.keyboard.press(key)
+        steps++
+        await expect(page.locator(':focus')).toHaveCount(1)
+      } while (
+        !(await close(page).evaluate((it) => it === document.activeElement)) &&
+        steps < 10
+      )
+      expect(steps).toBeLessThanOrEqual(inside + 1)
+      if (round) expect(steps).toBe(inside + 1)
+    }
+    await expectFree(close(page))
+    await page.keyboard.press('Enter')
+    await expect(message(page)).toHaveCount(0)
+    await expect(question).toBeVisible()
+    await expect(question.locator(':focus')).toHaveCount(1)
+  }
+  // It still closes.
+  await page.keyboard.press('Escape')
+  await expect(question).toHaveCount(0)
+  await expect(button(page, 'Save changes')).toBeFocused()
+})
+
+test('a press is not lost to a message that slides over the button', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Kept Presses')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await page.setViewportSize(phone)
+  // Without the messages so far.
+  await page.reload({ waitUntil: 'networkidle' })
+  await openTab(page, 'Emails')
+  // Signing out asks about the email that is not sent.
+  page.on('dialog', (question) => question.accept())
+  const mail = composer(page)
+  const emails = page
+    .getByRole('tabpanel', { name: 'Emails' })
+    .getByRole('listitem')
+  for (let n = 1; n <= 3; n++) {
+    await mail.getByLabel('Subject').fill(`Email ${n}`)
+    await mail.getByRole('textbox', { name: 'Message' }).fill('Hi')
+    await mail.getByRole('button', { name: 'Schedule', exact: true }).click()
+    const save = button(mail, 'Schedule email')
+    const say = await failLater(page)
+    await toBottom(save, 20)
+    const { left, right, top, bottom } = await boxOf(save)
+    await page.mouse.move((left + right) / 2, (top + bottom) / 2)
+    await page.mouse.down()
+    const said = say()
+    await page.waitForTimeout(100 + 60 * n)
+    await page.mouse.up()
+    await said
+    await expect(emails).toHaveCount(n)
+    await page.unroute('**/api/auth/sign-out')
+    await closeMessage(page)
   }
 })

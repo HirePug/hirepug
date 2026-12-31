@@ -153,16 +153,25 @@
     ) {
     scroll-padding-bottom: var(--message-top);
   }
-  /* Room below the page, to scroll its end to above a message that stays. Only
-     in the innermost box, which can hold a bar that sticks to the bottom: the bar
-     then stays there. */
-  html[data-message-stays]
+  /* Room below the page, to scroll its end to above a message. Only in the
+     innermost box, which can hold a bar that sticks to the bottom: the bar then
+     stays there. Without the gap of the box, so that it can be any height. */
+  html[data-room-below]
     [data-message-room]:not(:has([data-message-room]))::after {
     content: '';
     flex: none;
-    height: var(--message-room);
+    height: var(--room-below);
+    margin-top: calc(-1 * var(--room-gap));
   }
-  html[data-message-stays] main :is([data-save-bar], [data-table-note]) {
+  /* A press reaches what is under a message that slides, or goes. Not while the
+     pointer spreads the messages out: they would close again under it. */
+  [data-sonner-toast]:is(
+    [data-removed='true'],
+    [data-moving][data-expanded='false']
+  ) {
+    pointer-events: none !important;
+  }
+  html[data-room-below] main :is([data-save-bar], [data-table-note]) {
     top: var(--bar-top);
   }
   /* When a row at the top of the screen changes places with the next one, some
