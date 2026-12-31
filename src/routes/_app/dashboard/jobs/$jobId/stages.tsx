@@ -93,7 +93,7 @@ function Stages() {
             {...panel}
             forStage
             label={`Scorecard of ${stage.name}`}
-            note="This changes only this stage of this job. Without traits, reviews only ask for a verdict and takeaways."
+            note="This changes only this stage of this job. Without traits, reviews only ask for a verdict and takeaways, unless the reviewer chooses a scorecard."
             traits={stage.scorecard}
             save="Save scorecard"
             onSave={(traits, original) =>

@@ -1,0 +1,742 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  addTeammate,
+  closeStage,
+  createBoard,
+  expect,
+  holdScripts,
+  holdSending,
+  openStage,
+  queryDatabase,
+  shareJobs,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const button = (at: Page | Locator, name: string) =>
+  at.getByRole('button', { name, exact: true })
+const row = (page: Page) =>
+  page.getByRole('group', { name: 'Stages', exact: true })
+const drawer = (page: Page) => page.locator('[data-stage-drawer]')
+const current = (page: Page) => row(page).locator('[aria-current=step]')
+/** The part of a stage under "Reviews" on the page. */
+const part = (page: Page, name: string) =>
+  page.getByRole('group', { name, exact: true })
+const chips = (at: Locator) => at.getByText(/^\d+ × /)
+const verdict = (at: Page | Locator, name: string) =>
+  at.getByRole('radio', { name, exact: true })
+const trait = (at: Page | Locator, name: string) =>
+  at.getByRole('group', { name, exact: true })
+const star = (at: Page | Locator, name: string, stars: number) =>
+  trait(at, name).getByRole('radio', {
+    name: stars === 1 ? '1 star' : `${stars} stars`,
+    exact: true,
+  })
+const takeaways = (page: Page) => page.getByLabel('Takeaways (optional)')
+const menu = (page: Page) => page.getByLabel('Scorecard', { exact: true })
+const defaultQuestion = (page: Page) =>
+  page.getByRole('group', {
+    name: 'Set this scorecard as the default for this stage?',
+  })
+const question = 'You have unsaved changes. Leave without saving?'
+const screening = ['Motivation', 'Communication', 'Relevant experience']
+const skills = ['Job knowledge', 'Problem solving', 'Quality of work']
+
+/** Opens a page once React is ready. */
+const open = (page: Page, path: string) =>
+  page.goto(path, { waitUntil: 'networkidle' })
+
+/** Gives a stage traits, as a teammate does meanwhile. */
+const setTraits = (company: string, traits: string[], stage = 'Screening') =>
+  queryDatabase(
+    'open',
+    `update stage set scorecard = string_to_array($2, '|')
+     from organization where organization.id = organization_id
+       and organization.name = $1 and stage.name = $3`,
+    [company, traits.join('|'), stage],
+  )
+
+/** Changes the role of everyone but the lead. */
+const setRole = (company: string, role: string) =>
+  queryDatabase(
+    'open',
+    `update job_member set role = $2 from organization
+     where organization.id = organization_id and organization.name = $1
+       and role <> 'lead'`,
+    [company, role],
+  )
+
+/** A company with one candidate, on the page. Returns the address. */
+async function openCandidate(page: Page, company: string, at = 'Screening') {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Cook', { [at]: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  return page.url()
+}
+
+/** Counts the questions about unsaved changes, and answers them. */
+function watchQuestions(page: Page) {
+  const answers = { leave: false, asked: [] as string[] }
+  page.on('dialog', (dialog) => {
+    answers.asked.push(
+      dialog.type() === 'confirm' ? dialog.message() : dialog.type(),
+    )
+    return answers.leave ? dialog.accept() : dialog.dismiss()
+  })
+  return answers
+}
+
+const wouldAskOnReload = (page: Page) =>
+  page.evaluate(
+    () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+  )
+
+async function submit(page: Page, choice: string) {
+  await verdict(page, choice).check()
+  await button(page, 'Submit review').click()
+  await expect(page.getByText('Review submitted')).toBeVisible()
+}
+
+test('the row opens a stage, and moves nobody', async ({ page }) => {
+  const address = await openCandidate(page, 'Row Of Stages')
+  await expect(row(page).getByRole('button')).toHaveText([
+    'Applied',
+    'Screening',
+    'Interview',
+    'Offer',
+    'Hired',
+  ])
+  await expect(current(page)).toHaveText('Screening')
+  const interview = await openStage(page, 'Interview')
+  await expect(
+    interview.getByRole('heading', { name: 'Interview' }),
+  ).toBeFocused()
+  await expect(interview.getByText('No reviews yet.')).toBeVisible()
+  await expect(takeaways(page)).toHaveCount(0)
+  // Only where the candidate is.
+  for (const name of ['Advance to next stage', 'Reject…']) {
+    await expect(button(interview, name)).toHaveCount(0)
+  }
+  for (const close of ['Escape', 'Close', 'beside']) {
+    if (close === 'Escape') await page.keyboard.press('Escape')
+    else if (close === 'Close') await button(page, 'Close').click()
+    else await page.mouse.click(20, 300)
+    await expect(drawer(page)).toHaveCount(0)
+    await expect(button(row(page), 'Interview')).toBeFocused()
+    await openStage(page, 'Interview')
+  }
+  await page.reload()
+  await expect(current(page)).toHaveText('Screening')
+  await expect(drawer(page)).toHaveCount(0)
+
+  // Not before the scripts of the page have run.
+  const release = await holdScripts(page)
+  await page.goto(address, { waitUntil: 'commit' })
+  await expect(button(row(page), 'Offer')).toBeDisabled()
+  await expect(button(page, 'Add review for Screening')).toBeDisabled()
+  await release()
+  await openStage(page, 'Offer')
+})
+
+test('a stage that the candidate has left can still get a review', async ({
+  page,
+}) => {
+  await openCandidate(page, 'Late Thoughts', 'Offer')
+  await expect(part(page, 'Interview')).toHaveCount(0)
+  const interview = await openStage(page, 'Interview')
+  await button(interview, 'Add review').click()
+  await expect(verdict(interview, 'Strong no')).toBeFocused()
+  await submit(page, 'Yes')
+  await expect(button(interview, 'Edit')).toBeFocused()
+  await closeStage(page)
+  await expect(chips(part(page, 'Interview'))).toHaveText(['1 × Yes'])
+  await expect(button(row(page), 'Interview')).toBeFocused()
+  await button(page, 'Open reviews for Interview').click()
+  await expect(interview.getByText('Olga Owner: Yes')).toBeVisible()
+  await closeStage(page)
+  await expect(button(page, 'Open reviews for Interview')).toBeFocused()
+})
+
+test('closing saves a draft first, and asks when that fails', async ({
+  page,
+}) => {
+  const address = await openCandidate(page, 'Hasty Closing')
+  await open(page, address)
+  const answers = watchQuestions(page)
+  await button(page, 'Add review for Screening').click()
+  const saving = await holdSending(page)
+  await takeaways(page).fill('Typed and gone')
+  await button(page, 'Close').click()
+  await expect(page.getByText('Saving draft…')).toBeVisible()
+  await expect(drawer(page)).toBeVisible()
+  saving.release()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(button(page, 'Continue review for Screening')).toBeFocused()
+  expect(answers.asked).toEqual([])
+  await page.reload()
+  await button(page, 'Continue review for Screening').click()
+  await expect(takeaways(page)).toHaveValue('Typed and gone')
+
+  const failing = await holdSending(page)
+  failing.fail()
+  await takeaways(page).fill('Never saved')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => answers.asked).toEqual([question])
+  await expect(takeaways(page)).toHaveValue('Never saved')
+  await expect(page.getByText(/^Draft not saved\./)).toBeVisible()
+  answers.leave = true
+  await page.keyboard.press('Escape')
+  await expect(drawer(page)).toHaveCount(0)
+  await openStage(page, 'Screening')
+  await expect(takeaways(page)).toHaveValue('Typed and gone')
+})
+
+test('closing waits for a review that is being submitted', async ({ page }) => {
+  await openCandidate(page, 'Patient Closing')
+  const answers = watchQuestions(page)
+  await openStage(page, 'Screening')
+  await verdict(page, 'Yes').check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  const saving = await holdSending(page)
+  await button(page, 'Submit review').click()
+  await expect(takeaways(page)).toBeDisabled()
+  await page.keyboard.press('Escape')
+  saving.release()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(chips(part(page, 'Screening'))).toHaveText(['1 × Yes'])
+  expect(answers.asked).toEqual([])
+})
+
+test('changes to a submitted review ask before they go', async ({ page }) => {
+  const address = await openCandidate(page, 'Second Thoughts')
+  await open(page, address)
+  const answers = watchQuestions(page)
+  await openStage(page, 'Screening')
+  await submit(page, 'Yes')
+  await button(page, 'Edit').click()
+  expect(await wouldAskOnReload(page)).toBe(false)
+  await verdict(page, 'No').check()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => answers.asked).toEqual([question])
+  await expect(verdict(page, 'No')).toBeChecked()
+  await page.evaluate(() => window.history.back())
+  await expect.poll(() => answers.asked).toEqual([question, question])
+  await expect(verdict(page, 'No')).toBeChecked()
+  expect(await wouldAskOnReload(page)).toBe(true)
+  // Also before it moves anyone.
+  for (const name of ['Advance to next stage', 'Reject…']) {
+    answers.asked = []
+    await button(page, name).click()
+    await expect.poll(() => answers.asked).toEqual([question])
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await expect(verdict(page, 'No')).toBeChecked()
+  }
+  answers.leave = true
+  await page.keyboard.press('Escape')
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(chips(part(page, 'Screening'))).toHaveText(['1 × Yes'])
+  await expect(current(page)).toHaveText('Screening')
+})
+
+test('the drawer moves the candidate on, up to Hired', async ({ page }) => {
+  await openCandidate(page, 'Moving Along')
+  const screen = await openStage(page, 'Screening')
+  await expect(screen.getByText('Next: Interview')).toBeVisible()
+  await takeaways(page).fill('Half a thought')
+
+  // Refused, and it stays.
+  const failing = await holdSending(page)
+  failing.fail()
+  const answers = watchQuestions(page)
+  answers.leave = true
+  await button(screen, 'Advance to next stage').click()
+  await expect(
+    page.getByText(/HirePug could not be reached/).first(),
+  ).toBeVisible()
+  await expect(button(screen, 'Advance to next stage')).toBeFocused()
+  await expect(takeaways(page)).toHaveValue('Half a thought')
+  await page.unrouteAll({ behavior: 'wait' })
+
+  // Not with the mouse: that quickly, it would count as a double click.
+  await button(screen, 'Advance to next stage').press('Enter')
+  await expect(page.getByText('Moved to Interview')).toBeVisible()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(current(page)).toHaveText('Interview')
+  await expect(current(page)).toBeFocused()
+  await expect(
+    part(page, 'Screening').getByText('Your draft is not submitted yet.'),
+  ).toBeVisible()
+
+  await openStage(page, 'Interview')
+  await button(page, 'Advance to next stage').click()
+  await expect(current(page)).toHaveText('Offer')
+  const offer = await openStage(page, 'Offer')
+  await expect(offer.getByText(/^Next:/)).toHaveCount(0)
+  await expect(button(offer, 'Advance to next stage')).toHaveCount(0)
+  await button(offer, 'Mark hired').click()
+  await expect(page.getByText('Moved to Hired')).toBeVisible()
+  await expect(current(page)).toHaveText('Hired')
+  await expect(current(page)).toBeFocused()
+  const hired = await openStage(page, 'Hired')
+  await expect(button(hired, 'Mark hired')).toHaveCount(0)
+  await expect(button(hired, 'Reject…')).toBeVisible()
+})
+
+test('rejecting from the drawer closes it, cancelling does not', async ({
+  page,
+}) => {
+  await openCandidate(page, 'Parting Words')
+  await openStage(page, 'Screening')
+  await takeaways(page).fill('Half a thought')
+  await button(page, 'Reject…').click()
+  const dialog = page.getByRole('dialog', { name: 'Reject Ann One?' })
+  await button(dialog, 'Cancel').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(button(page, 'Reject…')).toBeFocused()
+  await expect(takeaways(page)).toHaveValue('Half a thought')
+  await button(page, 'Reject…').click()
+  await button(dialog, 'Reject').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(
+    page.getByText('Rejected', { exact: true }).first(),
+  ).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+
+  // The row stays, and so does the draft.
+  await expect(current(page)).toHaveText('Screening')
+  const screen = await openStage(page, 'Screening')
+  await expect(takeaways(page)).toHaveValue('Half a thought')
+  await expect(button(screen, 'Reject…')).toHaveCount(0)
+  await expect(button(screen, 'Advance to next stage')).toHaveCount(0)
+})
+
+test('both teammates see the averages, once each has submitted', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Two Opinions'
+  const address = await openCandidate(page, company)
+  await setTraits(company, ['Speed', 'Care'])
+  const mate = await addTeammate(page, browser, 'Mia Mate')
+  await shareJobs(company)
+  await setRole(company, 'can_review')
+  await open(page, address)
+  await openStage(page, 'Screening')
+  await star(page, 'Speed', 5).check()
+  await star(page, 'Care', 2).check()
+  await submit(page, 'Yes')
+
+  await open(mate, address)
+  const hidden = '1 review is hidden until you submit yours.'
+  await expect(part(mate, 'Screening').getByText(hidden)).toBeVisible()
+  await expect(chips(mate.locator('body'))).toHaveCount(0)
+  const theirs = await openStage(mate, 'Screening')
+  await expect(theirs.getByText(hidden)).toBeVisible()
+  await expect(theirs.getByText(/ of 5|×/)).toHaveCount(0)
+  for (const name of ['Advance to next stage', 'Reject…']) {
+    await expect(button(mate, name)).toHaveCount(0)
+  }
+  await star(mate, 'Speed', 4).check()
+  await submit(mate, 'No')
+  await page.reload()
+  await openStage(page, 'Screening')
+  for (const viewer of [page, mate]) {
+    const summary = drawer(viewer).getByRole('list').nth(1)
+    await expect(summary.getByRole('listitem')).toHaveText([
+      'Speed4.5 of 52 reviews',
+      'Care2 of 51 review',
+    ])
+    await closeStage(viewer)
+    await expect(chips(part(viewer, 'Screening'))).toHaveText([
+      '1 × No',
+      '1 × Yes',
+    ])
+  }
+  // Someone who can only review has no question about the default.
+  await openStage(mate, 'Interview')
+  await button(mate, 'Add review').click()
+  await menu(mate).selectOption('Skills interview')
+  await submit(mate, 'Yes')
+  await expect(button(mate, 'Edit')).toBeFocused()
+  await expect(defaultQuestion(mate)).toHaveCount(0)
+})
+
+test('the scorecard of a review becomes the default of its stage', async ({
+  page,
+  browser,
+}) => {
+  const company = 'New Defaults'
+  const address = await openCandidate(page, company)
+  await setTraits(company, screening)
+  const mate = await addTeammate(page, browser, 'Mia Mate')
+  await shareJobs(company)
+  await setRole(company, 'can_review')
+  await open(page, address)
+  const mine = await openStage(page, 'Screening')
+  // The one with the traits of the stage is left out.
+  await expect(menu(page).getByRole('option')).toHaveText([
+    'Scorecard of this stage',
+    'Skills interview',
+    'Values interview',
+  ])
+  await menu(page).selectOption('Skills interview')
+  await star(page, 'Job knowledge', 4).check()
+  await submit(page, 'Yes')
+  await expect(defaultQuestion(page)).toBeFocused()
+  await expect(defaultQuestion(page)).toContainText(
+    'New reviews for Screening will start with the traits of Skills interview: Job knowledge, Problem solving, Quality of work. This changes only this job.',
+  )
+  await expect(mine.getByText('Scorecard: Skills interview')).toBeVisible()
+
+  // Someone else was first. Pressing again replaces theirs.
+  await setTraits(company, ['Speed'])
+  await button(page, 'Set as default').click()
+  await expect(
+    defaultQuestion(page).getByText(/^Someone else changed this scorecard\./),
+  ).toBeVisible()
+  await button(page, 'Set as default').click()
+  await expect(page.getByText('Scorecard of Screening saved.')).toBeVisible()
+  await expect(defaultQuestion(page)).toHaveCount(0)
+  await expect(button(page, 'Edit')).toBeFocused()
+
+  await open(mate, address)
+  await openStage(mate, 'Screening')
+  for (const name of skills) await expect(trait(mate, name)).toBeVisible()
+  await expect(menu(mate).getByRole('option').first()).toHaveText(
+    'Scorecard of this stage',
+  )
+  await closeStage(page)
+  await page.getByRole('link', { name: 'Cook' }).first().click()
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('listitem')
+      .filter({ has: button(page, 'Rename Screening') }),
+  ).toContainText(skills.join(', '))
+})
+
+test('"Not now" changes nothing, and is asked once', async ({ page }) => {
+  const company = 'Same As Ever'
+  const address = await openCandidate(page, company)
+  await setTraits(company, screening)
+  await open(page, address)
+  await openStage(page, 'Screening')
+  await menu(page).selectOption('Values interview')
+  await submit(page, 'Yes')
+  await button(page, 'Not now').click()
+  await expect(defaultQuestion(page)).toHaveCount(0)
+  await expect(button(page, 'Edit')).toBeFocused()
+  // Nor after a change, which has the traits but no menu.
+  await button(page, 'Edit').click()
+  await expect(trait(page, 'Takes ownership')).toBeVisible()
+  await expect(trait(page, 'Motivation')).toHaveCount(0)
+  await expect(menu(page)).toHaveCount(0)
+  await star(page, 'Takes ownership', 3).check()
+  await button(page, 'Save changes').click()
+  await expect(page.getByText('Review saved')).toBeVisible()
+  await expect(defaultQuestion(page)).toHaveCount(0)
+  await closeStage(page)
+
+  // Nor with the scorecard of the stage.
+  await openStage(page, 'Interview')
+  await button(page, 'Add review').click()
+  await expect(menu(page).getByRole('option').first()).toHaveText(
+    'No scorecard',
+  )
+  await submit(page, 'Yes')
+  await expect(button(page, 'Edit')).toBeFocused()
+  await expect(defaultQuestion(page)).toHaveCount(0)
+  await closeStage(page)
+  await openStage(page, 'Screening')
+  await expect(defaultQuestion(page)).toHaveCount(0)
+  expect(
+    await queryDatabase<{ scorecard: string[] }>(
+      'open',
+      `select scorecard from stage
+       join organization on organization.id = organization_id
+       where organization.name = $1 and stage.name = 'Screening'`,
+      [company],
+    ),
+  ).toEqual([{ scorecard: screening }])
+})
+
+test('stars stay when another scorecard is chosen', async ({ page }) => {
+  const company = 'Kept Marks'
+  const address = await openCandidate(page, company)
+  await setTraits(company, [...screening, 'Problem solving'])
+  await open(page, address)
+  await openStage(page, 'Screening')
+  // On its own, it is no draft.
+  await menu(page).selectOption('Values interview')
+  await expect(trait(page, 'Takes ownership')).toBeVisible()
+  await expect(trait(page, 'Motivation')).toHaveCount(0)
+  await closeStage(page)
+  await openStage(page, 'Screening')
+  await expect(menu(page)).toHaveValue('')
+
+  await star(page, 'Motivation', 5).check()
+  await star(page, 'Problem solving', 2).check()
+  await star(page, 'Communication', 1).focus()
+  await menu(page).focus()
+  await menu(page).selectOption('Skills interview')
+  await expect(menu(page)).toBeFocused()
+  const off = page.getByText('Not on this scorecard')
+  const expectKept = async () => {
+    await expect(star(page, 'Motivation', 5)).toBeChecked()
+    await expect(star(page, 'Problem solving', 2)).toBeChecked()
+    await expect(trait(page, 'Communication')).toHaveCount(0)
+    await expect(off).toHaveCount(1)
+    await expect(trait(page, 'Motivation')).toContainText(
+      'Not on this scorecard',
+    )
+  }
+  await expectKept()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+
+  // Whatever happens to it in the settings.
+  await queryDatabase(
+    'open',
+    `update scorecard set archived = true, traits = '{Other}'
+     from organization where organization.id = organization_id
+       and organization.name = $1 and scorecard.name = 'Skills interview'`,
+    [company],
+  )
+  await open(page, address)
+  await openStage(page, 'Screening')
+  await expect(menu(page).locator('option:checked')).toHaveText(
+    'Skills interview',
+  )
+  await expectKept()
+  await submit(page, 'Yes')
+  await expect(page.getByText('Motivation', { exact: true })).toHaveCount(2)
+  await button(page, 'Edit').click()
+  await expectKept()
+})
+
+test('a scorecard that left the list is refused, and the form stays', async ({
+  page,
+}) => {
+  const company = 'Gone Cards'
+  await openCandidate(page, company)
+  await openStage(page, 'Screening')
+  await menu(page).selectOption('Values interview')
+  await queryDatabase(
+    'open',
+    `delete from scorecard using organization
+     where organization.id = organization_id and organization.name = $1
+       and scorecard.name = 'Values interview'`,
+    [company],
+  )
+  await star(page, 'Takes ownership', 4).check()
+  const refused =
+    /This scorecard is no longer in the list\. Choose another one\./
+  await expect(page.getByText(refused)).toBeVisible()
+  await submitRefused(page)
+  await expect(star(page, 'Takes ownership', 4)).toBeChecked()
+  await menu(page).selectOption('Skills interview')
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await expect(star(page, 'Takes ownership', 4)).toBeChecked()
+
+  async function submitRefused(at: Page) {
+    await verdict(at, 'Yes').check()
+    await button(at, 'Submit review').click()
+    await expect(at.getByRole('alert').getByText(refused)).toBeVisible()
+  }
+})
+
+test('the form works when the scorecards do not load', async ({ page }) => {
+  await openCandidate(page, 'Lost Menus')
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.continue(),
+  )
+  await openStage(page, 'Screening')
+  await expect(menu(page).getByRole('option')).toHaveText(['Loading…'])
+  await takeaways(page).fill('Fine without')
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await expect(
+    page.getByText('The scorecards could not be loaded.'),
+  ).toBeVisible()
+  await page.unrouteAll({ behavior: 'wait' })
+  await button(page, 'Try again').press('Enter')
+  await expect(menu(page)).toBeFocused()
+  await expect(takeaways(page)).toHaveValue('Fine without')
+})
+
+/** Something in the drawer has the focus, all of it in sight, with an outline
+ * that can be seen. */
+async function expectVisibleFocus(page: Page) {
+  const at = await page.evaluate(() => {
+    const element = document.activeElement
+    const box = element?.closest('label') ?? element
+    const place = box?.getBoundingClientRect()
+    const top = document
+      .querySelector('[data-stage-drawer] > :first-child')!
+      .getBoundingClientRect()
+    return {
+      inside: element?.closest('[data-stage-drawer]') !== null,
+      outline: box && getComputedStyle(box).outlineStyle,
+      isInSight:
+        !!place &&
+        place.top >= 0 &&
+        place.bottom <= window.innerHeight &&
+        // Not behind the title, which stays.
+        (place.bottom <= top.bottom || place.top >= top.bottom - 1),
+    }
+  })
+  expect(at).toEqual({ inside: true, outline: 'solid', isInSight: true })
+}
+
+test('all of it works with only the keyboard', async ({ page }) => {
+  const company = 'Only Keys'
+  const address = await openCandidate(page, company)
+  await setTraits(company, screening)
+  // From a list, so that the arrow keys could go to someone else.
+  await open(page, address)
+  await page.getByRole('link', { name: 'Cook' }).first().click()
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await page.setViewportSize({ width: 1280, height: 500 })
+  await button(row(page), 'Screening').focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    drawer(page).getByRole('heading', { name: 'Screening' }),
+  ).toBeFocused()
+  await expect(menu(page)).toContainText('Skills interview')
+  await page.keyboard.press('ArrowRight')
+  const press = async (key: string) => {
+    await page.keyboard.press(key)
+    await expectVisibleFocus(page)
+  }
+  await press('Tab')
+  await expect(button(page, 'Close')).toBeFocused()
+  await press('Tab')
+  await expect(menu(page)).toBeFocused()
+  // What the arrow keys do in a closed menu depends on the computer.
+  await page.keyboard.type('Skills')
+  await expect(menu(page).locator('option:checked')).toHaveText(
+    'Skills interview',
+  )
+  await expect(trait(page, 'Job knowledge')).toBeVisible()
+  await press('Tab')
+  await press('Space')
+  await press('ArrowRight')
+  await expect(star(page, 'Job knowledge', 2)).toBeChecked()
+  while (!(await verdict(page, 'Strong no').evaluate(isFocused))) {
+    await press('Tab')
+  }
+  await press('Space')
+  await press('ArrowRight')
+  await expect(verdict(page, 'No')).toBeChecked()
+  await press('Tab')
+  await press('Tab')
+  await expect(button(page, 'Submit review')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(defaultQuestion(page)).toBeFocused()
+  await expectVisibleFocus(page)
+  await press('Tab')
+  await expect(button(page, 'Set as default')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Scorecard of Screening saved.')).toBeVisible()
+  await expect(button(page, 'Edit')).toBeFocused()
+  await expectVisibleFocus(page)
+  // Around the end of the drawer, and back.
+  for (let step = 0; step < 6; step++) await press('Tab')
+  for (let step = 0; step < 6; step++) await press('Shift+Tab')
+  await page.keyboard.press('Escape')
+  await expect(button(row(page), 'Screening')).toBeFocused()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+})
+
+const isFocused = (element: Element) => element === document.activeElement
+
+test('the longest names fit a phone, and Close stays', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Narrow Doors'
+  const address = await openCandidate(page, company)
+  const long = 'w'.repeat(60)
+  await setTraits(company, [
+    long,
+    ...Array.from({ length: 9 }, (_, n) => `Trait no. ${n}`),
+  ])
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 from organization
+     where organization.id = organization_id and organization.name = $1
+       and stage.name in ('Screening', 'Interview')`,
+    [company, long],
+  )
+  const mate = await addTeammate(
+    page,
+    browser,
+    'Wolfeschlegelsteinhausenbergerdorffsch',
+  )
+  await shareJobs(company)
+  const fits = async (viewer: Page) => {
+    const wide = await viewer.evaluate(() =>
+      [
+        document.documentElement,
+        ...document.querySelectorAll('[data-stage-drawer], #reviews'),
+      ].map((box) => box.scrollWidth - box.clientWidth),
+    )
+    expect(Math.max(...wide)).toBeLessThanOrEqual(0)
+  }
+  for (const viewer of [mate, page]) {
+    await viewer.setViewportSize({ width: 375, height: 667 })
+    await open(viewer, address)
+    await fits(viewer)
+    await current(viewer).click()
+    await expect(drawer(viewer)).toBeVisible()
+    expect((await drawer(viewer).boundingBox())!.width).toBe(375)
+    await star(viewer, long, 4).check()
+    await menu(viewer).selectOption('Skills interview')
+    await expect(viewer.getByText('Not on this scorecard')).toBeVisible()
+    await fits(viewer)
+    await submit(viewer, 'Yes')
+    await fits(viewer)
+    // At its end too.
+    await drawer(viewer).evaluate((box) => box.scrollTo(0, box.scrollHeight))
+    await expect(button(viewer, 'Close')).toBeInViewport({ ratio: 1 })
+    await fits(viewer)
+  }
+  await expect(drawer(page).getByText('2 reviews')).toBeVisible()
+})
+
+test('a stage that is renamed and moved past keeps its drawer', async ({
+  page,
+}) => {
+  const company = 'Steady Drawers'
+  const address = await openCandidate(page, company)
+  await open(page, address)
+  await openStage(page, 'Screening')
+  await takeaways(page).pressSequentially('Mine')
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await queryDatabase(
+    'open',
+    `update stage set name = 'Call' from organization
+     where organization.id = organization_id and organization.name = $1
+       and stage.name = 'Screening'`,
+    [company],
+  )
+  await queryDatabase(
+    'open',
+    `update application set stage_id = stage.id from stage, organization
+     where stage.job_id = application.job_id and stage.name = 'Offer'
+       and organization.id = stage.organization_id and organization.name = $1`,
+    [company],
+  )
+  await page.clock.setFixedTime(
+    (await page.evaluate(() => Date.now())) + 60_000,
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  const call = page.getByRole('dialog', { name: 'Call' })
+  await expect(call).toBeVisible()
+  await expect(takeaways(page)).toHaveValue('Mine')
+  await expect(takeaways(page)).toBeFocused()
+  await expect(button(call, 'Advance to next stage')).toHaveCount(0)
+  await closeStage(page)
+  await expect(current(page)).toHaveText('Offer')
+})

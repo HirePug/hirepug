@@ -1,10 +1,12 @@
 /** Horizontal bars with their values, readable as a list. */
 export function BarList({
   rows,
+  max = Math.max(...rows.map((row) => row.value), 0),
 }: {
   rows: { label: string; value: number; text: string; note?: string }[]
+  /** What fills a bar. Otherwise the largest value does. */
+  max?: number
 }) {
-  const max = Math.max(...rows.map((row) => row.value), 0)
   return (
     <ul className="flex flex-col gap-[18px]">
       {rows.map(({ label, value, text, note }, index) => (

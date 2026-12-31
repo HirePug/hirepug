@@ -21,6 +21,7 @@ import {
 } from '#/components/sortable-row.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
+import type { ChosenScorecard } from '#/lib/application.ts'
 import { scorecardsQuery } from '#/lib/functions/scorecards.ts'
 import {
   MAX_TRAITS,
@@ -195,16 +196,20 @@ export function TraitsEditor({
           </p>
         )}
         {forStage && (
-          <StartFrom
+          <ScorecardMenu
+            label="Start from"
+            name="start"
+            none="Choose a scorecard"
             value={startedFrom}
             disabled={saving}
             setFocus={setFocus}
-            onChoose={(id, chosen) =>
+            onChoose={(chosen) => {
+              if (!chosen) return
               change(
-                chosen.map((text) => toRow(text)),
-                id,
+                chosen.traits.map((text) => toRow(text)),
+                chosen.id,
               )
-            }
+            }}
           />
         )}
         <div>
@@ -338,17 +343,28 @@ function TraitField({
   )
 }
 
-/** Fills the fields with a scorecard from the settings. */
-function StartFrom({
+/** The scorecards from the settings to choose from. */
+export function ScorecardMenu({
+  label,
+  name,
+  none,
+  choices = (offered) => offered,
   value,
   disabled,
   setFocus,
   onChoose,
 }: {
+  label: string
+  name: string
+  /** What the first choice says, which is none of them. */
+  none: string
+  /** Leaves some out, or adds one that is not in the settings any more. */
+  choices?: (offered: ChosenScorecard[]) => ChosenScorecard[]
+  /** Its id, or empty for none. */
   value: string
-  disabled: boolean
+  disabled?: boolean
   setFocus: (next: string[]) => void
-  onChoose: (id: string, traits: string[]) => void
+  onChoose: (chosen: ChosenScorecard | null) => void
 }) {
   const { data, isError, refetch } = useQuery(scorecardsQuery)
   const [retrying, setRetrying] = useState(false)
@@ -356,8 +372,10 @@ function StartFrom({
     if (!retrying) return
     // Once the result is on the screen. The button is gone if it worked.
     return () => {
-      // Not from somewhere else.
-      if (document.activeElement?.matches('body, [data-retry]')) {
+      // Not from somewhere else. A dialog takes it when the button goes.
+      if (
+        document.activeElement?.matches('body, [role=dialog], [data-retry]')
+      ) {
         setFocus(['[data-retry]', 'select', 'input'])
       }
     }
@@ -386,24 +404,23 @@ function StartFrom({
       </div>
     )
   }
-  const offered = data?.filter(isOffered)
-  if (offered?.length === 0) return null
+  const offered = choices(data?.filter(isOffered) ?? [])
+  if (data && offered.length === 0) return null
   return (
     <div className="max-w-80">
       <NativeSelectField
-        label="Start from"
-        name="start"
+        label={label}
+        name={name}
         disabled={disabled}
         value={value}
-        onChange={(event) => {
-          const chosen = offered?.find(({ id }) => id === event.target.value)
-          if (chosen) onChoose(chosen.id, chosen.traits)
-        }}
+        onChange={(event) =>
+          onChoose(offered.find(({ id }) => id === event.target.value) ?? null)
+        }
       >
-        <option value="">{offered ? 'Choose a scorecard' : 'Loading…'}</option>
-        {offered?.map(({ id, name }) => (
-          <option key={id} value={id}>
-            {name}
+        <option value="">{data || value ? none : 'Loading…'}</option>
+        {offered.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.name}
           </option>
         ))}
       </NativeSelectField>

@@ -147,10 +147,13 @@ const usesArrowKeys = (target: Element) =>
 export const confirmLeaving = () =>
   window.confirm('You have unsaved changes. Leave without saving?')
 
+/** Those of the page, also in the drawer of a stage, which is outside `main`. */
+const pageForms = ':is(main, [data-stage-drawer]) form'
+
 /** Asks when something on the page is not saved. Not about a form that says with
  * `data-saving` that it is being saved, which goes on elsewhere in HirePug. */
 export const wantsToStay = () =>
-  hasUnsavedText('main form:not([data-saving])') && !confirmLeaving()
+  hasUnsavedText(`${pageForms}:not([data-saving])`) && !confirmLeaving()
 
 /** Asks before a link, Back, a reload or closing the tab drops what is typed and
  * not saved. A reload and closing the tab also stop what is being saved, even if
@@ -164,7 +167,7 @@ export const useUnsavedQuestion = (saving?: RefObject<boolean>) =>
 /** Whether a form on the page, or one that `forms` selects, has files or differs
  * from what is saved. React keeps the default values up to date after saving.
  * Nothing is saved any more in a form that says so with `data-lost`. */
-export const hasUnsavedText = (forms = 'main form') =>
+export const hasUnsavedText = (forms = pageForms) =>
   document.querySelector(`${forms} [data-unsaved]`) !== null ||
   [
     ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(

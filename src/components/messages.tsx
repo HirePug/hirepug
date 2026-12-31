@@ -164,7 +164,8 @@ function place(messages: HTMLElement, pressed: HTMLElement | null) {
   const start =
     shown.length > 0 ? window.innerHeight - bottom - height : Infinity
   for (const dialog of document.querySelectorAll<HTMLElement>(dialogSelector))
-    fitDialog(dialog, start)
+    // The drawer is as tall as the window, and has room for a message at its end.
+    if (!dialog.matches('[data-stage-drawer]')) fitDialog(dialog, start)
   if (front && pressed) uncover(pressed, front, start)
 }
 
