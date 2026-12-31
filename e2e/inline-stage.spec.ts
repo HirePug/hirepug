@@ -1244,6 +1244,8 @@ test('the export menu opens where there is room', async ({ page }) => {
   const button = page.getByRole('button', { name: 'Export CSV' })
   const exportMenu = page.getByRole('menu')
   for (const [path, width, side] of [
+    // As wide as the window.
+    ['/dashboard/candidates', 320, 'both'],
     ['/dashboard/candidates', 375, 'left'],
     ['/dashboard/candidates', 768, 'left'],
     ['/dashboard/candidates', 1280, 'right'],
@@ -1266,7 +1268,7 @@ test('the export menu opens where there is room', async ({ page }) => {
       const opened = (await exportMenu.boundingBox())!
       const right = opened.x + opened.width
       if (side === 'left') expect(opened.x).toBeCloseTo(from.x, 0)
-      else expect(right).toBeCloseTo(from.x + from.width, 0)
+      if (side === 'right') expect(right).toBeCloseTo(from.x + from.width, 0)
       expect(opened.x).toBeGreaterThanOrEqual(0)
       expect(right).toBeLessThanOrEqual(width)
       if (width > 375) {

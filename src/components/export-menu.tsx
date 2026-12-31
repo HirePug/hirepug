@@ -70,7 +70,7 @@ export function ExportMenu({
           <span className="min-w-0">{label}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align}>
+      <DropdownMenuContent align={align} className="max-w-[calc(100vw-1rem)]">
         <DropdownMenuItem asChild>
           <ExportLink path="applications" filters={filters}>
             Applications
