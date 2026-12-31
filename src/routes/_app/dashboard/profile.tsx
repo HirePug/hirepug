@@ -99,7 +99,8 @@ function SignatureSection() {
       title="Email signature"
       description="Added below the emails you write to candidates. It is the same in all your organizations, and people who send emails as you use it too."
     >
-      <form {...form} className="grid gap-4">
+      {/* Or Back fills in an older signature, and that looks typed. */}
+      <form {...form} autoComplete="off" className="grid gap-4">
         <TextareaField
           label="Signature"
           name="signature"

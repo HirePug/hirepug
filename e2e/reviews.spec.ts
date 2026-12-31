@@ -168,6 +168,56 @@ test('a draft saves by itself, and only its author ever sees it', async ({
   await expect(mate.getByRole('tabpanel', { name: 'Activity' })).toHaveText('')
 })
 
+test('Back and a reload bring no older draft back', async ({
+  page,
+  context,
+}) => {
+  const address = await openCandidate(page, 'Newer Drafts')
+  const other = await context.newPage()
+  const save = async (text: string, choice: string) => {
+    await open(other, address)
+    await takeaways(other).fill(text)
+    await verdict(other, choice).check()
+    const status = stage(other, 'Screening').getByRole('status')
+    await expect(status).toHaveText('Saving draft…')
+    await expect(status).toHaveText('Draft saved')
+  }
+  const asked = watchQuestions(page)
+  // Which tabs save a draft. Opening the page also sends other things.
+  const saves = new Set<string>()
+  context.on('request', (request) => {
+    if (!request.postData()?.includes('takeaways')) return
+    saves.add(request.frame().page() === page ? 'this tab' : 'the other tab')
+  })
+  const expectDraft = async (text: string, choice: string) => {
+    // React is ready, and has looked for changes.
+    await expect(button(page, 'Submit review')).toBeEnabled()
+    await expect(stage(page, 'Screening').getByRole('status')).toHaveText(
+      'Draft saved',
+    )
+    await expect(takeaways(page)).toHaveValue(text)
+    await expect(verdict(page, choice)).toBeChecked()
+  }
+
+  await save('Old', 'No')
+  await open(page, address)
+  await expectDraft('Old', 'No')
+  await save('New', 'Yes')
+  await page.goto('/settings/team')
+  await page.goBack()
+  await expectDraft('New', 'Yes')
+  await save('Newest', 'Strong yes')
+  await page.reload()
+  await expectDraft('Newest', 'Strong yes')
+
+  await page.goto('/settings/team')
+  expect(asked).toEqual([])
+  expect([...saves]).toEqual(['the other tab'])
+  expect(await reviewsOf('Newer Drafts')).toEqual([
+    { takeaways: 'Newest', status: 'draft' },
+  ])
+})
+
 test('says when a draft is not saved, and asks before leaving', async ({
   page,
 }) => {

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   chooseDepartment,
   chooseLocation,
@@ -781,6 +781,138 @@ test('an intro typed before the careers settings are ready counts', async ({
   await expectNothingToSave(page)
 })
 
+/** Puts the cursor in a text area, or selects a part of it. */
+const select = (field: Locator, from: number, to = from) =>
+  field.evaluate(
+    (element: HTMLTextAreaElement, [start, end]) => {
+      element.focus()
+      element.setSelectionRange(start!, end!)
+    },
+    [from, to],
+  )
+
+async function expectSelected(field: Locator, from: number, to = from) {
+  await expect(field).toBeFocused()
+  expect(
+    await field.evaluate((element: HTMLTextAreaElement) => [
+      element.selectionStart,
+      element.selectionEnd,
+    ]),
+  ).toEqual([from, to])
+}
+
+/** A review with a saved draft: "Half a thought". */
+async function saveDraftOfReview(page: Page, company: string) {
+  await signUpWithCompany(page, 'Owner', company)
+  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const address = page.url()
+  const field = page.getByLabel('Takeaways (optional)')
+  const status = page
+    .getByRole('group', { name: 'Screening', exact: true })
+    .getByRole('status')
+  const openDraft = async (change?: () => Promise<unknown>) => {
+    const release = await holdScripts(page)
+    await page.goto(address, { waitUntil: 'commit' })
+    await change?.()
+    const submit = page.getByRole('button', { name: 'Submit review' })
+    await expect(submit).toBeDisabled()
+    await release()
+    await expect(submit).toBeEnabled()
+  }
+  const expectSaved = async (text: string) => {
+    await expect(field).toHaveValue(text)
+    await expect(status).toHaveText('Saving draft…')
+    await expect(status).toHaveText('Draft saved')
+    await openDraft()
+    await expect(field).toHaveValue(text)
+    await expect(status).toHaveText('Draft saved')
+  }
+  await expect(
+    page.getByRole('button', { name: 'Submit review' }),
+  ).toBeEnabled()
+  await field.fill(half)
+  await expectSaved(half)
+  return { field, openDraft, expectSaved }
+}
+const half = 'Half a thought'
+
+test('a draft of a review replaced before the page is ready is saved', async ({
+  page,
+}) => {
+  const { field, openDraft, expectSaved } = await saveDraftOfReview(
+    page,
+    'Early Reviews',
+  )
+  await openDraft(async () => {
+    await select(field, 0, half.length)
+    await page.keyboard.type('Early text')
+  })
+  await expectSelected(field, 'Early text'.length)
+  await expectSaved('Early text')
+})
+
+test('the cursor and the selection stay in a draft of a review', async ({
+  page,
+}) => {
+  const { field, openDraft, expectSaved } = await saveDraftOfReview(
+    page,
+    'Early Selections',
+  )
+  await openDraft(() => select(field, 'Half a'.length))
+  await expectSelected(field, 'Half a'.length)
+  await page.keyboard.type('!')
+  await expectSaved('Half a! thought')
+
+  await field.fill(half)
+  await expectSaved(half)
+  await openDraft(() => select(field, 0, half.length))
+  await expectSelected(field, 0, half.length)
+  await page.keyboard.type('A whole thought')
+  await expectSaved('A whole thought')
+})
+
+test('the cursor stays in the intro and the signature', async ({ page }) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Early Cursors')
+  await queryDatabase(
+    'open',
+    `update organization set careers_intro = 'We bake bread.' where name = $1`,
+    ['Early Cursors'],
+  )
+  await queryDatabase(
+    'open',
+    `update "user" set email_signature = 'Kind regards' where email = $1`,
+    [email],
+  )
+  const { intro } = look(page)
+  await openCareersEarly(page, () => select(intro, 3, 7))
+  await expectSelected(intro, 3, 7)
+  await expectNothingToSave(page)
+  await page.keyboard.type('sell')
+  await expect(intro).toHaveValue('We sell bread.')
+  await saveCareers(page)
+  await openCareersEarly(page, async () => {
+    await select(intro, 7)
+    await page.keyboard.type(' good')
+  })
+  await expectSelected(intro, 12)
+  await page.keyboard.type(',')
+  await expect(intro).toHaveValue('We sell good, bread.')
+  await expectUnsaved(page)
+  await saveCareers(page)
+
+  const signature = page.getByLabel('Signature')
+  const release = await holdScripts(page)
+  await page.goto('/dashboard/profile', { waitUntil: 'commit' })
+  await select(signature, 0, 4)
+  await release()
+  await expect(signature).toBeEditable()
+  await expectSelected(signature, 0, 4)
+  await page.keyboard.type('Best')
+  await expect(signature).toHaveValue('Best regards')
+})
+
 test('an early brand colour and privacy policy count', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Early Colours')
   const { intro, code, picker, policy, preview } = look(page)
@@ -902,6 +1034,8 @@ test('early choices for the widget count', async ({ page }) => {
   let before: Awaited<ReturnType<typeof places>> = []
   await openCareersEarly(page, async () => {
     for (const button of buttons) await expect(button).toBeDisabled()
+    // From the stylesheet, which can come after the buttons.
+    await expect(theme.first()).toHaveCSS('min-height', '40px')
     await page.evaluate(() => document.fonts.ready)
     before = await places()
   })

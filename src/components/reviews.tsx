@@ -716,6 +716,8 @@ function ReviewForm({
     <form
       {...form}
       ref={box}
+      // Or Back fills in an older draft, and that looks like a change.
+      autoComplete="off"
       onChange={changed}
       data-lost={isLost || undefined}
     >
