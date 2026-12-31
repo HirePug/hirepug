@@ -6,6 +6,7 @@ import {
   isNotFound,
   linkOptions,
   redirect,
+  useLocation,
   useMatch,
   useMatches,
   useParams,
@@ -20,7 +21,7 @@ import { signOut } from '#/components/auth-page.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { GlobalSearch } from '#/components/global-search.tsx'
 import { Messages } from '#/components/messages.tsx'
-import { ProblemPage } from '#/components/problem-page.tsx'
+import { FailedPage, ProblemPage } from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
   BellIcon,
@@ -50,6 +51,7 @@ import {
   switchForAddress,
   viewerQuery,
 } from '#/lib/functions/session.ts'
+import { isPageRefused } from '#/lib/middleware.ts'
 import { shownNumber } from '#/lib/notifications.ts'
 import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
@@ -97,6 +99,7 @@ export const Route = createFileRoute('/_app')({
     void queryClient.prefetchQuery({ ...unreadQuery, staleTime: 0 })
     await checkPage()
   },
+  codeSplitGroupings: [['component']],
   component: App,
   errorComponent: AppError,
 })
@@ -554,6 +557,20 @@ function OrganizationMenu({
 }
 
 function AppError({ error }: { error: unknown }) {
+  const isHome = useLocation({
+    select: ({ pathname }) => pathname === '/dashboard',
+  })
+  if (!isPageRefused(error)) {
+    return (
+      <FailedPage error={error}>
+        {!isHome && (
+          <Button asChild variant="outline">
+            <a href="/dashboard">Go to the dashboard</a>
+          </Button>
+        )}
+      </FailedPage>
+    )
+  }
   return (
     <ProblemPage title="You can’t open this page">
       <p className="leading-normal break-words text-muted-foreground">

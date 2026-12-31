@@ -502,7 +502,7 @@ test('the page stays while more people load slowly', async ({ page }) => {
   await page.route('**/_serverFn/**', (route) => route.abort())
   await more.click()
   await expect(
-    page.getByRole('heading', { name: 'You can’t open this page' }),
+    page.getByRole('heading', { name: 'This page could not be loaded' }),
   ).toBeVisible({ timeout: 15_000 })
 })
 

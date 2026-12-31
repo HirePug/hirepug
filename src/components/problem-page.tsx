@@ -193,16 +193,24 @@ function useTryAgain(error: unknown) {
   }
 }
 
-/** For a page without a dashboard that fails. The server only shows it for a
- * route that names it itself: it does not look at the routes above. Such a route
- * also needs `codeSplitGroupings` without 'errorComponent'. Otherwise this is in
- * a script of its own, which cannot be loaded without a connection. */
-export function FailedPage({ error }: { error: unknown }) {
+/** For a page that fails. The server only shows it for a route that names it
+ * itself: it does not look at the routes above. Such a route also needs
+ * `codeSplitGroupings` without 'errorComponent'. Otherwise this is in a script of
+ * its own, which cannot be loaded without a connection. */
+export function FailedPage({
+  error,
+  children,
+}: {
+  error: unknown
+  /** Another way out, below "Try again". */
+  children?: ReactNode
+}) {
   const { reason, button } = useTryAgain(error)
   return (
     <ProblemPage title={failedTitle}>
       <p className="mb-2 leading-normal text-muted-foreground">{reason}</p>
       {button}
+      {children}
     </ProblemPage>
   )
 }

@@ -26,12 +26,19 @@ export const sendPageOwner = createMiddleware({
 
 const signInFirst = 'Sign in to continue.'
 const notMember = 'You are not a member of an organization.'
+const adminsOnly = 'Only owners and admins can do this.'
+const ownersOnly = 'Only owners can do this.'
 
 /** Whether nobody may answer the page any more: the session ended, or it is now of
  * someone else or for another organization. */
 export const isPageOver = (error: unknown) =>
   isOutdatedError(error) ||
   (error instanceof Error && [signInFirst, notMember].includes(error.message))
+
+/** Whether HirePug refuses a page on purpose. Any other error is a failure. */
+export const isPageRefused = (error: unknown) =>
+  isPageOver(error) ||
+  (error instanceof Error && [adminsOnly, ownersOnly].includes(error.message))
 
 /** Who is signed in. Refuses a page that was opened for someone else. */
 const user = (session: 'extend' | 'only read') =>
@@ -103,7 +110,7 @@ const admin = (base: typeof requireMember) =>
     .server(async ({ next, context }) => {
       if (!canManage(context.membership.role)) {
         setResponseStatus(403)
-        throw new Error('Only owners and admins can do this.')
+        throw new Error(adminsOnly)
       }
       return next()
     })
@@ -117,7 +124,7 @@ const owner = (base: typeof requireMember) =>
     .server(async ({ next, context }) => {
       if (context.membership.role !== 'owner') {
         setResponseStatus(403)
-        throw new Error('Only owners can do this.')
+        throw new Error(ownersOnly)
       }
       return next()
     })

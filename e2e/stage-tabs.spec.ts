@@ -288,7 +288,7 @@ test('keeps the rows and the focus while a slow tab loads', async ({
   await page.route('**/_serverFn/**', (route) => route.abort())
   await tab(page, 'Interview').click()
   await expect(
-    page.getByRole('heading', { name: 'You can’t open this page' }),
+    page.getByRole('heading', { name: 'This page could not be loaded' }),
   ).toBeVisible({ timeout: 15_000 })
 })
 
@@ -401,7 +401,9 @@ test('a view that could not load is tried again the next time', async ({
   test.setTimeout(90_000)
   await signUpWithCompany(page, 'Olga Owner', 'Lost Lines')
   const board = await createTeam(page)
-  const failed = page.getByRole('heading', { name: 'You can’t open this page' })
+  const failed = page.getByRole('heading', {
+    name: 'This page could not be loaded',
+  })
   const column = page.getByRole('region', { name: 'Offer' })
   for (const [from, to, there, back] of [
     ['board', 'Table', names(page).first(), column],
