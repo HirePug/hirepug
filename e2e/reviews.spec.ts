@@ -118,6 +118,19 @@ async function comeBack(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
 }
 
+/** Loads something new, but not for a review. What the page got before that has
+ * done its work by then. */
+async function loadOther(page: Page, company: string) {
+  await queryDatabase(
+    'open',
+    `update candidate set full_name = 'Ann Two' from organization
+     where organization.id = organization_id and organization.name = $1`,
+    [company],
+  )
+  await comeBack(page)
+  await expect(page.getByRole('heading', { name: 'Ann Two' })).toBeVisible()
+}
+
 /** Cuts the connection of one tab. Returns what brings it back. */
 async function cutLine(page: Page) {
   await page.route('**/*', (route) => route.abort())
@@ -1063,15 +1076,7 @@ test('an error stays until another tab turns out to have submitted', async ({
   await page.waitForEvent('requestfailed', (sent) => sends(sent, 'From here'))
   await reconnect()
 
-  // Loads something new, but not for this review.
-  await queryDatabase(
-    'open',
-    `update candidate set full_name = 'Ann Two' from organization
-     where organization.id = organization_id and organization.name = $1`,
-    ['Old Errors'],
-  )
-  await comeBack(page)
-  await expect(page.getByRole('heading', { name: 'Ann Two' })).toBeVisible()
+  await loadOther(page, 'Old Errors')
   await expect(error).toHaveText(/^HirePug could not be reached\./)
 
   const other = await openOther(page)
@@ -1390,4 +1395,162 @@ test('says that an emptied draft is being deleted', async ({ page }) => {
   await expect(here.getByRole('status')).toHaveText('Deleting draft…')
   deleting.release()
   await expect(here).toHaveCount(0)
+})
+
+/** Lets the server do what the next deletion asks, but holds back its answer. */
+async function holdAnswer(page: Page) {
+  const done = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  let isNext = true
+  await page.route('**/_serverFn/**', async (route) => {
+    if (!isNext || !sends(route.request(), 'takeaways')) return route.fallback()
+    isNext = false
+    const response = await route.fetch()
+    done.resolve()
+    await held.promise
+    await route.fulfill({ response })
+  })
+  return { done: done.promise, release: () => held.resolve() }
+}
+
+/** All that a part of the page says from now on, also for a moment: a floating
+ * message goes when the clock is moved. */
+async function watchText(part: Locator) {
+  const texts = await part.evaluateHandle((element) => {
+    const seen = [element.textContent]
+    new MutationObserver(() => seen.push(element.textContent)).observe(
+      element,
+      { childList: true, characterData: true, subtree: true },
+    )
+    return seen
+  })
+  return async () => (await texts.jsonValue()).join('\n')
+}
+
+/** Submits the draft at Screening as it is. */
+async function submitDraft(page: Page) {
+  await button(stage(page, 'Screening'), 'Submit review').click()
+  await expect(page.getByText('Review submitted')).toBeVisible()
+}
+
+for (const [when, company] of [
+  ['before', 'Early Answers'],
+  ['after', 'Late Answers'],
+] as const) {
+  test(`a late deletion leaves a new form alone, ${when} another tab submits`, async ({
+    page,
+  }) => {
+    const { here } = await openEarlierDraft(page, company)
+    const other = await openOther(page)
+    const deletion = page.waitForRequest((sent) => sends(sent, 'takeaways'))
+    let release: () => void
+    if (when === 'before') {
+      const answer = await holdAnswer(page)
+      release = answer.release
+      await deleteDraft(page, 'Screening')
+      await answer.done
+      expect(await reviewsOf(company)).toEqual([])
+    } else {
+      release = (await holdSending(page)).release
+      await deleteDraft(page, 'Screening')
+    }
+    await submitDraft(other)
+    await comeBack(page)
+    await expect(here.getByText('Olga Owner: Yes')).toBeVisible()
+    await button(here, 'Edit').click()
+    await takeaways(here).fill('Half a thought')
+    const line = await watchLine(here)
+    const texts = await watchText(page.locator('body'))
+
+    release()
+    await (await (await deletion).response())?.finished()
+    await loadOther(page, company)
+    await expect(takeaways(here)).toHaveValue('Half a thought')
+    await expect(takeaways(here)).toBeFocused()
+    // Never a draft again, not even for a moment.
+    expect(await line()).toEqual([undefined])
+    expect(await texts()).not.toContain('not deleted')
+    await button(here, 'Save changes').click()
+    await expect(page.getByText('Review saved')).toBeVisible()
+    await expect(button(here, 'Edit')).toBeFocused()
+    expect(await reviewsOf(company)).toEqual([
+      { takeaways: 'Half a thought', status: 'submitted' },
+    ])
+  })
+}
+
+test('a late deletion does not bring back a review from before a change', async ({
+  page,
+}) => {
+  const { here } = await openEarlierDraft(page, 'Older Answers')
+  const other = await openOther(page)
+  await submitDraft(other)
+  const deletion = page.waitForRequest((sent) => sends(sent, 'takeaways'))
+  const answer = await holdAnswer(page)
+  await deleteDraft(page, 'Screening')
+  await answer.done
+  await comeBack(page)
+  await button(here, 'Edit').click()
+  await takeaways(here).fill('Changed')
+  await button(here, 'Save changes').click()
+  await expect(here.getByText('Changed')).toBeVisible()
+  await expect(page.getByText('Review saved')).toBeVisible()
+
+  const texts = await watchText(here)
+  answer.release()
+  await (await (await deletion).response())?.finished()
+  await loadOther(page, 'Older Answers')
+  // Loading again would repair it, so also not for a moment.
+  expect(await texts()).not.toContain('Half')
+  await expect(here.getByText('Changed')).toBeVisible()
+})
+
+test('a deletion that fails says nothing once another tab has submitted', async ({
+  page,
+}) => {
+  const { here } = await openEarlierDraft(page, 'Failed Endings')
+  const other = await openOther(page)
+  const reconnect = await cutLine(page)
+  await takeaways(here).fill('Half a thought')
+  await expect(here.getByRole('status')).toHaveText(/^Draft not saved\./)
+  await reconnect()
+  const deleting = await holdSending(page)
+  await deleteDraft(page, 'Screening')
+  await submitDraft(other)
+  await comeBack(page)
+  await expect(here.getByText('Save changes')).toBeVisible()
+  await expect(takeaways(here)).toBeDisabled()
+
+  const texts = await watchText(page.locator('body'))
+  deleting.fail()
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+  await expect(takeaways(here)).toBeEnabled()
+  await expect(takeaways(here)).toHaveValue('Half a thought')
+  await expect(button(here, 'Cancel')).toBeFocused()
+  await loadOther(page, 'Failed Endings')
+  expect(await texts()).not.toContain('not deleted')
+  await expect(here.getByRole('status')).toHaveText(elsewhere)
+})
+
+test('a deletion that fails says nothing once its form has closed', async ({
+  page,
+}) => {
+  const { here } = await openEarlierDraft(page, 'Failed Closings')
+  const other = await openOther(page)
+  const deleting = await holdSending(page)
+  const failed = page.waitForEvent('requestfailed', (sent) =>
+    sends(sent, 'takeaways'),
+  )
+  await deleteDraft(page, 'Screening')
+  await submitDraft(other)
+  await comeBack(page)
+  await expect(button(here, 'Edit')).toBeFocused()
+
+  const texts = await watchText(page.locator('body'))
+  deleting.fail()
+  await failed
+  await loadOther(page, 'Failed Closings')
+  expect(await texts()).not.toContain('not deleted')
+  await expect(here.getByText('Olga Owner: Yes')).toBeVisible()
+  await expect(button(here, 'Edit')).toBeVisible()
 })
