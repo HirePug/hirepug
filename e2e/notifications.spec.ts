@@ -883,7 +883,7 @@ test('a press takes away the error of an earlier one, whichever button it was', 
   context,
 }) => {
   test.slow()
-  const company = 'Old Errors'
+  const company = 'Button Errors'
   await signUpWithCompany(page, 'Olga Owner', company)
   await createBoard(page, 'Cook', { Applied: ['Ann One', 'New Ned'] })
   await tell(company, 'Ann One', 60)
