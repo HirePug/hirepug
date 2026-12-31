@@ -8,6 +8,7 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   emailSchema,
   notificationSettingsSchema,
+  requestIdSchema,
   signatureSchema,
 } from '#/lib/email-templates.ts'
 import {
@@ -104,6 +105,7 @@ export const sendTemplateTest = ({
 
 const bulkSchema = emailSchema.extend({
   applicationIds: z.array(z.uuid()).min(1).max(PAGE_SIZE),
+  requestId: requestIdSchema,
   files: filesSchema,
 })
 
@@ -112,11 +114,16 @@ const sendBulkWithForm = createServerFn({ method: 'POST' })
   .validator((form: unknown) => bulkSchema.parse(readForm(form)))
   .handler(
     ({
-      data: { applicationIds, files: attached, ...text },
+      data: { applicationIds, requestId, files: attached, ...text },
       context: { membership },
     }) =>
       withUploads(membership, attached, (files) =>
-        emails.sendBulkEmail(membership, applicationIds, { ...text, files }),
+        emails.sendBulkEmail(
+          membership,
+          applicationIds,
+          { ...text, files },
+          requestId,
+        ),
       ),
   )
 

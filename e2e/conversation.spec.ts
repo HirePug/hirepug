@@ -9,6 +9,7 @@ import {
   createDraft,
   emailedLink,
   expect,
+  loseAnswer,
   newVisitor,
   openTab,
   password,
@@ -1349,6 +1350,63 @@ test('the link to new emails works after signing in, and after Back', async ({
     expect((await isRead(id)).at(-1)).toBe(false)
     await visitor.context().close()
   }
+})
+
+test('a second press after a lost answer sends one email', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Echoless Drafts')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await openTab(page, 'Emails')
+  const alert = composer(page).getByRole('alert')
+  const lost =
+    'HirePug could not be reached. Check your connection and try again. Trying again does not send it twice.'
+  const press = (name = 'Send') =>
+    composer(page).getByRole('button', { name, exact: true }).click()
+
+  await subject(page).fill('Hello')
+  await message(page).fill('First text')
+  await loseAnswer(page, 'First text')
+  await press()
+  await expect(alert.last()).toHaveText(lost)
+  await press()
+  await expect(page.getByText('Email queued', { exact: true })).toBeVisible()
+  await expect(message(page)).toHaveValue('')
+  await expect(messages(page)).toHaveCount(1)
+  await page.unroute('**/_serverFn/**')
+
+  await subject(page).fill('Again')
+  await message(page).fill('Second text')
+  await loseAnswer(page, 'Second text')
+  await press()
+  await expect(alert.last()).toHaveText(lost)
+  await message(page).fill('Changed text')
+  await press()
+  await expect(alert.last()).toHaveText(
+    'The first version was already sent. Your changes were not. To send them as a new email, send it again.',
+  )
+  await expect(message(page)).toHaveValue('Changed text')
+  await expect(messages(page)).toHaveCount(2)
+  await press()
+  await expect(message(page)).toHaveValue('')
+  await expect(messages(page)).toHaveCount(3)
+  await expect(messages(page).filter({ hasText: 'Changed text' })).toHaveCount(
+    1,
+  )
+  await page.unroute('**/_serverFn/**')
+
+  // Also when its time has come by the second press.
+  await subject(page).fill('Later')
+  await message(page).fill('Third text')
+  await composer(page)
+    .getByRole('button', { name: 'Schedule', exact: true })
+    .click()
+  await loseAnswer(page, 'Third text')
+  await press('Schedule email')
+  await expect(alert.last()).toHaveText(lost)
+  await page.clock.setFixedTime(Date.now() + 3 * 86_400_000)
+  await press('Schedule email')
+  await expect(page.getByText('Email scheduled', { exact: true })).toBeVisible()
+  await expect(messages(page)).toHaveCount(4)
 })
 
 test('an email that is not sent is not lost', async ({ page }) => {

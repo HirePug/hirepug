@@ -3,7 +3,6 @@ import { useBlocker } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { sayNotSaved } from '#/components/actions.tsx'
 import {
   confirmLeaving,
   hasUnsavedText,
@@ -17,6 +16,9 @@ import {
   EmailFields,
   EmailNotSetUp,
   TemplateField,
+  mayBeSaved,
+  sayNotSent,
+  useSendOnce,
 } from '#/components/email-composer.tsx'
 import {
   FormError,
@@ -35,7 +37,7 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import type { Attachment } from '#/lib/application.ts'
-import { bulkLeftText } from '#/lib/email-limit.ts'
+import { bulkLeftText, emailsLeftText } from '#/lib/email-limit.ts'
 import { emailSchema } from '#/lib/email-templates.ts'
 import {
   emailsLeftQuery,
@@ -45,7 +47,13 @@ import {
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 
-type BulkEmail = { subject: string; body: string; files: Attachment[] }
+type BulkEmail = {
+  subject: string
+  body: string
+  files: Attachment[]
+  /** The same when it is sent again after a failure. */
+  requestId: string
+}
 
 /** Loads what the dialog shows, so that it does not grow while it is open. */
 export function usePreparedEmail(enabled: boolean) {
@@ -80,11 +88,14 @@ export function BulkEmailDialog({
   const { data: left } = useQuery(emailsLeftQuery)
   const [files, setFiles] = useState<Attachment[]>([])
   const attachments = useAttachments(files)
+  const sendOnce = useSendOnce()
   const { form, errors, clearErrors, formError, pending } = useForm(
     emailSchema,
     async (email, _, isOpen) => {
       try {
-        await onSend({ ...email, files })
+        await sendOnce(isOpen, (requestId) =>
+          onSend({ ...email, files, requestId }),
+        )
       } catch (error) {
         const message = errorMessage(error)
         void queryClient.invalidateQueries({ queryKey: jobsKey })
@@ -95,7 +106,7 @@ export function BulkEmailDialog({
       }
       onClose()
     },
-    (message) => sayNotSaved('No email was sent.', message),
+    (message) => sayNotSent('No email was sent.', message),
   )
   const changeFiles = (next: Attachment[]) => {
     setFiles(next)
@@ -103,9 +114,10 @@ export function BulkEmailDialog({
   }
 
   const focused = useRef<HTMLElement>(null)
-  /** Asks first when something would be lost. Returns whether it closes. */
+  /** Asks first when something would be lost, and does nothing while it sends:
+   * the emails would go anyway. Returns whether it closes. */
   function close() {
-    if (hasUnsavedText(ownForm) && !confirmLeaving()) {
+    if (pending || (hasUnsavedText(ownForm) && !confirmLeaving())) {
       // A click beside the dialog has taken the focus out of it.
       if (document.activeElement === document.body)
         focused.current?.focus({ preventScroll: true })
@@ -115,7 +127,9 @@ export function BulkEmailDialog({
     return true
   }
   useBlocker({
-    shouldBlockFn: () => !close(),
+    // Not for a search of the table that takes effect only now.
+    shouldBlockFn: ({ current, next, action }) =>
+      !(action === 'REPLACE' && current.pathname === next.pathname) && !close(),
     enableBeforeUnload: () => hasUnsavedText(ownForm),
   })
 
@@ -128,6 +142,7 @@ export function BulkEmailDialog({
     <Dialog open onOpenChange={close}>
       <DialogContent
         ref={content}
+        showCloseButton={!pending}
         className="max-h-[90svh] overflow-y-auto"
         onFocus={({ target }) => {
           focused.current = target
@@ -173,17 +188,22 @@ export function BulkEmailDialog({
                   : 'text-[15px] text-muted-foreground',
               )}
             >
-              {bulkLeftText(left, count)}
+              {/* After a lost answer, the number can be from after the emails. */}
+              {mayBeSaved(formError)
+                ? emailsLeftText(left)
+                : bulkLeftText(left, count)}
             </p>
           )}
           <FormError>{formError}</FormError>
           <DialogFooter>
             <DialogClose asChild>
-              <Button type="button" variant="outline">
+              <Button type="button" variant="outline" disabled={pending}>
                 Cancel
               </Button>
             </DialogClose>
-            <SubmitButton pending={pending}>Send</SubmitButton>
+            <SubmitButton pending={pending}>
+              {pending ? 'Sending…' : 'Send'}
+            </SubmitButton>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -29,9 +29,9 @@ export const bulkLeftText = (
   if (left >= people) return line
   if (left === 0)
     return `${line} Nobody gets this email now. It is marked "Not sent: daily limit".`
-  const first =
-    left === 1 ? 'person in the table gets' : `${left} people in the table get`
-  return `${line} Only the first ${first} this email. For the others it is marked "Not sent: daily limit".`
+  const [first, get] = left === 1 ? ['first', 'gets'] : [`first ${left}`, 'get']
+  const others = people - left === 1 ? 'other one' : 'others'
+  return `${line} Only the ${first} of the ${people} people you selected ${get} this email, in the order of the table. For the ${others} it is marked "Not sent: daily limit".`
 }
 
 /** What happened to an email to several people. */
@@ -40,7 +40,22 @@ export const bulkSentText = (queued: number, notSent: number) =>
     ? `${emails(queued)} queued`
     : queued === 0
       ? 'No email was sent: daily limit.'
-      : `${queued} of ${emails(queued + notSent)} queued. The others were not sent: daily limit.`
+      : `${queued} of ${emails(queued + notSent)} queued. The ${notSent === 1 ? 'other one was' : 'others were'} not sent: daily limit.`
+
+const firstVersion = 'The first version was already'
+
+/** Why an email does not go that was changed after an earlier press of "Send" had
+ * saved it. Pressing again sends it as a new one. */
+export const savedBeforeText = (isScheduled: boolean) =>
+  `${firstVersion} ${isScheduled ? 'scheduled' : 'sent'}. Your changes were not. To send them as a new email, send it again.`
+
+/** The same for an email to several people. */
+export const bulkSavedBeforeText = (queued: number, notSent: number) =>
+  `${firstVersion} saved: ${bulkSentText(queued, notSent).replace(/\.$/, '')}. Your changes were not sent. To send them as a new email, press Send again.`
+
+/** Whether an error is one of these. */
+export const isSavedBefore = (message: string) =>
+  message.startsWith(firstVersion)
 
 const nothingSent = 'Nothing was sent or saved.'
 

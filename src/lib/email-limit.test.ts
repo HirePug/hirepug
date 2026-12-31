@@ -1,17 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { bulkLeftText, bulkSentText } from '#/lib/email-limit.ts'
+import {
+  bulkLeftText,
+  bulkSavedBeforeText,
+  bulkSentText,
+} from '#/lib/email-limit.ts'
 
 describe('an email to several people and the daily limit', () => {
   it.each([
+    [
+      4,
+      '4 of 50 emails to candidates left today, for your whole company. Only the first 4 of the 5 people you selected get this email, in the order of the table. For the other one it is marked "Not sent: daily limit".',
+    ],
     [48, '48 of 50 emails to candidates left today, for your whole company.'],
     [5, '5 of 50 emails to candidates left today, for your whole company.'],
     [
       3,
-      '3 of 50 emails to candidates left today, for your whole company. Only the first 3 people in the table get this email. For the others it is marked "Not sent: daily limit".',
+      '3 of 50 emails to candidates left today, for your whole company. Only the first 3 of the 5 people you selected get this email, in the order of the table. For the others it is marked "Not sent: daily limit".',
     ],
     [
       1,
-      '1 of 50 emails to candidates left today, for your whole company. Only the first person in the table gets this email. For the others it is marked "Not sent: daily limit".',
+      '1 of 50 emails to candidates left today, for your whole company. Only the first of the 5 people you selected gets this email, in the order of the table. For the others it is marked "Not sent: daily limit".',
     ],
     [
       0,
@@ -21,12 +29,36 @@ describe('an email to several people and the daily limit', () => {
     expect(bulkLeftText({ left, limit: 50 }, 5)).toBe(text)
   })
 
+  it('says who gets the last one of two', () => {
+    expect(bulkLeftText({ left: 1, limit: 50 }, 2)).toBe(
+      '1 of 50 emails to candidates left today, for your whole company. Only the first of the 2 people you selected gets this email, in the order of the table. For the other one it is marked "Not sent: daily limit".',
+    )
+  })
+
   it.each([
     [1, 0, '1 email queued'],
     [3, 0, '3 emails queued'],
+    [1, 1, '1 of 2 emails queued. The other one was not sent: daily limit.'],
+    [4, 1, '4 of 5 emails queued. The other one was not sent: daily limit.'],
+    [1, 4, '1 of 5 emails queued. The others were not sent: daily limit.'],
+    [5, 0, '5 emails queued'],
+    [0, 5, 'No email was sent: daily limit.'],
     [3, 2, '3 of 5 emails queued. The others were not sent: daily limit.'],
     [0, 2, 'No email was sent: daily limit.'],
   ])('says after how many of %i and %i went', (queued, notSent, text) => {
     expect(bulkSentText(queued, notSent)).toBe(text)
   })
+
+  it.each([
+    [3, 0, '3 emails queued.'],
+    [1, 2, '1 of 3 emails queued. The others were not sent: daily limit.'],
+    [0, 2, 'No email was sent: daily limit.'],
+  ])(
+    'repeats that when the text was changed since',
+    (queued, notSent, text) => {
+      expect(bulkSavedBeforeText(queued, notSent)).toBe(
+        `The first version was already saved: ${text} Your changes were not sent. To send them as a new email, press Send again.`,
+      )
+    },
+  )
 })
