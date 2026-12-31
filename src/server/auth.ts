@@ -1,8 +1,17 @@
-import { getCurrentAuthEndpointContext } from '@better-auth/core/context'
+import {
+  defineRequestState,
+  getCurrentAuthEndpointContext,
+} from '@better-auth/core/context'
 import type { MicrosoftEntraIDProfile } from '@better-auth/core/social-providers'
+import { appendQueryParams } from '@better-auth/core/utils/url'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
+import {
+  APIError,
+  createAuthMiddleware,
+  getOAuthState,
+  isAPIError,
+} from 'better-auth/api'
 import { organization } from 'better-auth/plugins'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
 import { and, desc, eq, gt, ne } from 'drizzle-orm'
@@ -103,6 +112,120 @@ function isMicrosoftVerified(profile: MicrosoftEntraIDProfile) {
   return verified.some((address) => address?.toLowerCase() === email)
 }
 
+/** The address in the current answer of Microsoft, if it did not confirm it. */
+const unconfirmedAddress = defineRequestState<string | undefined>(
+  () => undefined,
+)
+
+/** Whether "Verify your email" could not be queued. Better Auth only logs it. */
+const verifyEmailFailed = defineRequestState(() => false)
+
+/** The address of the person who connected this Microsoft account. */
+async function connectedAddress(microsoftId: string) {
+  const { account, user } = schema
+  const [person] = await getDb()
+    .select({ email: user.email })
+    .from(account)
+    .innerJoin(user, eq(user.id, account.userId))
+    .where(
+      and(
+        eq(account.providerId, 'microsoft'),
+        eq(account.accountId, microsoftId),
+      ),
+    )
+  return person?.email
+}
+
+const ifInvited =
+  'If you were invited to a team, open the link in your invitation instead.'
+
+/** What to write to such an address, by the reason why nobody was signed in.
+ * The links never come from the request, because a stranger can choose those. */
+function refusalEmails(appUrl: string) {
+  const someone =
+    'Someone tried to sign in to HirePug with Microsoft, using this email address'
+  const noAccount = 'There is no HirePug account for this email address'
+  const ignore = 'If this was not you, you can ignore this email.'
+  const invited = `${ifInvited} ${ignore}`
+  return new Map([
+    [
+      'account_not_linked',
+      {
+        subject: 'You already have a HirePug account',
+        ...renderEmail({
+          body: `${someone}. It already has an account, but Microsoft did not confirm that the address is theirs, so they were not signed in. If it was you, sign in with your password instead.`,
+          action: { label: 'Sign in', url: `${appUrl}/sign-in` },
+          footer: `If you have no password or forgot it, you can reset it there. ${invited}`,
+        }),
+      },
+    ],
+    [
+      'signup_disabled',
+      {
+        subject: noAccount,
+        ...renderEmail({
+          body: `${someone}, which has no account yet. If it was you, create an account first.`,
+          action: { label: 'Create an account', url: `${appUrl}/sign-up` },
+          footer: invited,
+        }),
+      },
+    ],
+    [
+      'INVITE_ONLY',
+      {
+        subject: noAccount,
+        ...renderEmail({
+          body: `${someone}, which has no account yet. This HirePug is invite-only. If it was you, ask an owner or admin of your team to invite you.`,
+          footer: ignore,
+        }),
+      },
+    ],
+    [
+      'unable_to_create_user',
+      {
+        subject: 'We could not create your HirePug account',
+        ...renderEmail({
+          body: 'Someone tried to create a HirePug account with Microsoft, using this email address, but something went wrong. No account was made. If it was you, please try again.',
+          action: { label: 'Try again', url: `${appUrl}/sign-up` },
+          footer: invited,
+        }),
+      },
+    ],
+  ])
+}
+
+/** Where to go instead when the answer would tell whether an address that
+ * Microsoft did not confirm has an account. An email to the address tells. */
+async function hideRefusal(location: string, appUrl: string) {
+  const to = await unconfirmedAddress.get()
+  const state = await getOAuthState()
+  if (!to || !state?.errorURL) return
+  // The page to return to can have an `error` of its own, before this one.
+  const error = new URL(location, appUrl).searchParams.getAll('error').at(-1)
+  const email = refusalEmails(appUrl).get(error ?? '')
+  // Better Auth has sent "Verify your email" itself.
+  if (!email && error !== 'email_not_verified') return
+  let failed = await verifyEmailFailed.get()
+  try {
+    // When two attempts at once both try to make the account, one of them makes
+    // it and sends the email.
+    const made =
+      error === 'unable_to_create_user' &&
+      (await getDb().$count(schema.user, eq(schema.user.email, to))) > 0
+    if (email && !made) await sendEmail({ to, ...email })
+  } catch (cause) {
+    logError('[auth] could not queue an email:', cause)
+    failed = true
+  }
+  // The same for everyone, and as Better Auth answers after "Verify your email".
+  return appendQueryParams(
+    state.errorURL,
+    new URLSearchParams({
+      error: failed ? 'email_not_sent' : 'email_not_verified',
+    }),
+  )
+}
+
 /** Better Auth's own messages. It passes on failed queries, with values such as
  * the token of a session. */
 function logAuth(level: string, message: string, ...args: unknown[]) {
@@ -175,15 +298,26 @@ function createAuth() {
       // its owner opened the link in the email since. If Microsoft confirms the
       // address, the next sign-in there adds it again.
       onPasswordReset: async ({ user }) => {
-        const { account } = schema
-        await getDb()
-          .delete(account)
-          .where(
-            and(
-              eq(account.userId, user.id),
-              eq(account.providerId, 'microsoft'),
-            ),
-          )
+        const { account, session } = schema
+        try {
+          await getDb()
+            .delete(account)
+            .where(
+              and(
+                eq(account.userId, user.id),
+                eq(account.providerId, 'microsoft'),
+              ),
+            )
+          // Again: someone can have signed in with Microsoft until now.
+          await getDb().delete(session).where(eq(session.userId, user.id))
+        } catch (error) {
+          logError('[auth] could not finish a password reset:', error)
+          throw new APIError('INTERNAL_SERVER_ERROR', {
+            // The link is used by now, so the page cannot try again.
+            code: 'PASSWORD_CHANGED',
+            message: 'Your password is changed, but something went wrong.',
+          })
+        }
       },
       sendResetPassword: ({ user, url }) =>
         sendEmail({
@@ -203,8 +337,7 @@ function createAuth() {
           ...renderEmail({
             body: 'Someone tried to sign up with this email address, which already has an account. If it was you, sign in instead.',
             action: { label: 'Sign in', url: `${env.APP_URL}/sign-in` },
-            footer:
-              'If you forgot your password, you can reset it there. If this was not you, you can ignore this email.',
+            footer: `If you forgot your password, you can reset it there. ${ifInvited} If this was not you, you can ignore this email.`,
           }),
         }),
     },
@@ -212,16 +345,22 @@ function createAuth() {
       sendOnSignUp: verifyEmail,
       sendOnSignIn: verifyEmail,
       autoSignInAfterVerification: true,
-      sendVerificationEmail: ({ user, url }) =>
-        sendEmail({
-          to: user.email,
-          subject: 'Verify your email for HirePug',
-          ...renderEmail({
-            body: 'Confirm this is your email address to finish signing up.',
-            action: { label: 'Verify email', url },
-            footer: 'If you did not sign up, you can ignore this email.',
-          }),
-        }),
+      sendVerificationEmail: async ({ user, url }) => {
+        try {
+          await sendEmail({
+            to: user.email,
+            subject: 'Verify your email for HirePug',
+            ...renderEmail({
+              body: 'Confirm this is your email address to finish signing up.',
+              action: { label: 'Verify email', url },
+              footer: 'If you did not sign up, you can ignore this email.',
+            }),
+          })
+        } catch (error) {
+          await verifyEmailFailed.set(true)
+          throw error
+        }
+      },
     },
     // On HirePug Cloud only the sign-up page, which asks people to agree to the
     // terms, creates accounts.
@@ -246,10 +385,20 @@ function createAuth() {
             scope: ['openid', 'profile', 'email'],
             disableProfilePhoto: true,
             requireEmailVerification: verifyEmail,
-            mapProfileToUser: (profile) => ({
-              image: undefined,
-              emailVerified: isMicrosoftVerified(profile),
-            }),
+            // Unused. Its answers would tell who has an account.
+            disableIdTokenSignIn: true,
+            mapProfileToUser: async (profile) => {
+              const emailVerified = isMicrosoftVerified(profile)
+              // Better Auth refuses everyone without an address, also who is
+              // connected already.
+              const email =
+                profile.email || (await connectedAddress(profile.oid))
+              // Without email there is no other way to tell people.
+              if (verifyEmail && !emailVerified) {
+                await unconfirmedAddress.set(email?.toLowerCase())
+              }
+              return { email, image: undefined, emailVerified }
+            },
           },
         }),
     },
@@ -286,6 +435,32 @@ function createAuth() {
         ) {
           return ctx.json(null)
         }
+        const location = ctx.context.responseHeaders?.get('location')
+        if (ctx.path === '/verify-email' && isAPIError(ctx.context.returned)) {
+          const next: unknown = ctx.query?.callbackURL
+          // Better Auth adds the error to the page that the link was for, which
+          // does not show it. Without that page, it answers with JSON.
+          if (!location || location !== next) {
+            const error =
+              location &&
+              new URL(location, env.APP_URL).searchParams.getAll('error').at(-1)
+            const search = new URLSearchParams({
+              ...(typeof next === 'string' && { redirect: next }),
+              error: error || 'invalid_link',
+            })
+            ctx.setHeader('Location', `/sign-in?${search}`)
+            // Not `ctx.redirect`, which keeps the status of the JSON.
+            return new Response(null, { status: 302 })
+          }
+        }
+        if (
+          ctx.path === '/callback/:id' &&
+          location &&
+          !ctx.context.newSession
+        ) {
+          const instead = await hideRefusal(location, env.APP_URL)
+          if (instead) throw ctx.redirect(instead)
+        }
       }),
     },
     databaseHooks: {
@@ -308,10 +483,12 @@ function createAuth() {
               })
             }
             // Names appear in invitation emails. Cut rather than refuse, so a
-            // long name at Google or Microsoft does not block signing up.
+            // long name at Google or Microsoft does not block signing up. They
+            // can also give none, and nobody can change their name later.
+            const name = user.name.trim() || user.email.split('@')[0]!
             return {
               data: {
-                name: user.name.trim().slice(0, 80),
+                name: name.slice(0, 80),
                 // `hooks.before` made sure that they agreed.
                 ...(getEnv().BILLING_ENABLED && {
                   termsAcceptedAt: new Date(),

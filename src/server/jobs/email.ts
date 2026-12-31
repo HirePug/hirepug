@@ -216,6 +216,19 @@ export async function queueEmail(
   await getBoss().send(QUEUE, data, { db: fromDrizzle(tx, sql) })
 }
 
+/** Records an email that does not go. */
+export async function recordUnsentEmail(
+  tx: Tx,
+  record: EmailRecord & Required<Pick<EmailRecord, 'unsentReason'>>,
+  files: Files,
+): Promise<void> {
+  const [row] = await tx
+    .insert(emailMessage)
+    .values({ ...record, status: 'not_sent' })
+    .returning({ id: emailMessage.id })
+  await addFiles(tx, record.organizationId, row!.id, files)
+}
+
 /** Records an email that waits for its time. An earlier job for the same email
  * then finds that it is not due, or already gone. */
 export async function scheduleEmail(

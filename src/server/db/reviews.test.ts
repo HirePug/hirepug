@@ -6,6 +6,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { beforeEach, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { stageGone } from '#/lib/application.ts'
+import type { Rating } from '#/lib/application.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -102,13 +103,22 @@ beforeEach(async () => {
   stages = await stagesOf(jobId)
 })
 
-const yes = { verdict: 4, takeaways: 'Knows knives' } as const
-const no = { verdict: 2, takeaways: '' } as const
+const yes = { verdict: 4 as const, takeaways: 'Knows knives', ratings: [] }
+const no = { verdict: 2 as const, takeaways: '', ratings: [] }
+const stars = { trait: 'Knife skills', stars: 5, note: '' }
+const remark = { trait: 'Speed', stars: null, note: 'Rather slow' }
 
-const submit = (viewer: Viewer, stage: string, input: typeof yes | typeof no) =>
-  saveReview(viewer, applicationId, stages[stage]!, input)
+const submit = (
+  viewer: Viewer,
+  stage: string,
+  input: Parameters<typeof saveReview>[3],
+) => saveReview(viewer, applicationId, stages[stage]!, input)
 const draft = (viewer: Viewer, stage: string, takeaways: string) =>
-  saveDraft(viewer, applicationId, stages[stage]!, { verdict: null, takeaways })
+  saveDraft(viewer, applicationId, stages[stage]!, {
+    verdict: null,
+    takeaways,
+    ratings: [],
+  })
 const skip = (viewer: Viewer, stage: string) =>
   skipReview(viewer, applicationId, stages[stage]!)
 /** What someone gets of one stage. */
@@ -380,8 +390,19 @@ it('a download has all submitted reviews, and opens the hidden ones', async () =
 
   const { applications: found } = await download(bea)
   const at = { submittedAt: expect.any(String) }
-  const knows = { verdict: 'Strong yes', takeaways: 'Knows knives', ...at }
-  const refuses = { verdict: 'No', takeaways: '', edited: false, ...at }
+  const knows = {
+    verdict: 'Strong yes',
+    ratings: [],
+    takeaways: 'Knows knives',
+    ...at,
+  }
+  const refuses = {
+    verdict: 'No',
+    ratings: [],
+    takeaways: '',
+    edited: false,
+    ...at,
+  }
   expect(found.find((row) => row.job === 'Cook')!.reviews).toEqual([
     { stage: 'Interview', author: 'Cem', edited: false, ...knows },
     { stage: 'Interview', author: 'Dan', edited: true, ...knows },
@@ -459,6 +480,91 @@ it('a draft that is saved while its stage is deleted does not stay', async () =>
   expect(await getDb().select().from(review)).toMatchObject([
     { stageId: null, status: 'submitted' },
   ])
+})
+
+it('hides stars, notes and traits until someone submits or skips', async () => {
+  await submit(cem, 'Interview', { ...yes, ratings: [stars, remark] })
+  for (const viewer of [dan, bea, ada]) {
+    const before = JSON.stringify([
+      await listReviews(viewer, applicationId),
+      await draft(viewer, 'Interview', 'Hm'),
+    ])
+    for (const secret of ['Knife skills', 'Speed', 'Rather slow', 'stars']) {
+      expect(before).not.toContain(secret)
+    }
+  }
+  await submit(dan, 'Interview', no)
+  await submit(ada, 'Interview', no)
+  await skip(bea, 'Interview')
+  for (const viewer of [dan, bea, ada]) {
+    expect((await see(viewer, 'Interview'))!.others).toContainEqual(
+      expect.objectContaining({ author: 'Cem', ratings: [stars, remark] }),
+    )
+  }
+})
+
+it('keeps a draft with one star or one note, and deletes it without', async () => {
+  const save = (ratings: Rating[]) =>
+    saveDraft(cem, applicationId, stages.Interview!, {
+      verdict: null,
+      takeaways: '',
+      ratings,
+    })
+  for (const only of [stars, remark]) {
+    await save([only])
+    expect(await see(cem, 'Interview')).toMatchObject({
+      own: { status: 'draft', ratings: [only] },
+    })
+  }
+  await save([])
+  expect(await getDb().select().from(review)).toEqual([])
+})
+
+it('marks a review as edited after a change of a star or a note', async () => {
+  const both = { ...yes, ratings: [stars, remark] }
+  const isEdited = async () => (await see(cem, 'Interview'))!.own!.isEdited
+  for (const ratings of [
+    [{ ...stars, stars: 1 }, remark],
+    [stars, { ...remark, note: 'Fast' }],
+    [stars],
+  ]) {
+    await getDb().delete(review)
+    await submit(cem, 'Interview', both)
+    await submit(cem, 'Interview', both)
+    // The scorecard has another order by now.
+    await submit(cem, 'Interview', { ...yes, ratings: [remark, stars] })
+    expect(await isEdited()).toBe(false)
+    await submit(cem, 'Interview', { ...yes, ratings })
+    expect(await isEdited()).toBe(true)
+  }
+})
+
+it('keeps the stars of a trait that leaves the scorecard', async () => {
+  const id = stages.Interview!
+  const both = { ...yes, ratings: [stars, remark] }
+  await jobs.saveStageScorecard(ada, id, ['Knife skills', 'Speed'], [])
+  await submit(cem, 'Interview', both)
+  await jobs.saveStageScorecard(ada, id, ['Speed'], ['Knife skills', 'Speed'])
+  expect(await see(cem, 'Interview')).toMatchObject({ own: both })
+  await submit(cem, 'Interview', { ...both, takeaways: 'Knows pans' })
+  expect(await see(cem, 'Interview')).toMatchObject({
+    own: { ...both, takeaways: 'Knows pans' },
+  })
+})
+
+it('a download has stars and notes, and nothing of a draft', async () => {
+  await submit(cem, 'Interview', { ...yes, ratings: [stars, remark] })
+  await saveDraft(dan, applicationId, stages.Interview!, {
+    ...no,
+    ratings: [{ ...remark, trait: 'Unfinished' }],
+  })
+  for (const viewer of [ada, dan]) {
+    const { text, applications: found } = await download(viewer)
+    expect(found[0]!.reviews).toMatchObject([
+      { author: 'Cem', ratings: [stars, remark] },
+    ])
+    expect(text).not.toContain('Unfinished')
+  }
 })
 
 it('nothing is left when the company is deleted', async () => {

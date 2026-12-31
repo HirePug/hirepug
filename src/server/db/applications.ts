@@ -967,7 +967,12 @@ export async function findApplication(
 
   const [stages, answers, notes, timeline, loaded] = await Promise.all([
     db
-      .select({ id: stage.id, name: stage.name, kind: stage.kind })
+      .select({
+        id: stage.id,
+        name: stage.name,
+        kind: stage.kind,
+        scorecard: stage.scorecard,
+      })
       .from(stage)
       .where(eq(stage.jobId, found.job.id))
       .orderBy(asc(stage.position)),

@@ -281,6 +281,13 @@
       "when": 1798648778033,
       "tag": "0039_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798681236098,
+      "tag": "0040_scorecards",
+      "breakpoints": true
     }
   ]
 }

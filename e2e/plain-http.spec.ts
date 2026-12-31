@@ -62,6 +62,29 @@ test('a candidate’s address is shown for copying without HTTPS', async ({
   expect(await page.getByText('Copied the email address').count()).toBe(0)
 })
 
+test('downloads work without HTTPS', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Office Downloads')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const data = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download data' }).click()
+  const zip = await data
+  expect(zip.suggestedFilename()).toMatch(/^candidate-[\d-]+\.zip$/)
+  expect(await zip.failure()).toBeNull()
+
+  const opened = await page.goto('/dashboard/candidates')
+  // Without HTTPS, the browser does not say where a request comes from. For a
+  // download, Playwright does not show what it sent.
+  expect(await opened!.request().headerValue('sec-fetch-site')).toBeNull()
+  await page.getByRole('button', { name: /^Export .*CSV$/ }).click()
+  const table = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: /^Candidates/ }).click()
+  const csv = await table
+  expect(csv.suggestedFilename()).toMatch(/^candidates-[\d-]+\.csv$/)
+  expect(await csv.failure()).toBeNull()
+})
+
 test('a published job is shared without HTTPS', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Office Jobs')
   await createDraft(page, 'Baker', 'Bread')
@@ -83,4 +106,18 @@ test('a published job is shared without HTTPS', async ({ page }) => {
     await click
     await expect(share).toBeVisible()
   }
+})
+
+test('the traits of a scorecard are changed without HTTPS', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Office Traits')
+  await page.goto('/settings/scorecards', { waitUntil: 'networkidle' })
+  await page
+    .getByRole('button', { name: 'Edit traits of Skills interview' })
+    .click()
+  await page.getByRole('button', { name: 'Add trait' }).click()
+  await page.getByLabel('Trait 4', { exact: true }).fill('Speed')
+  await page.getByRole('button', { name: 'Save traits' }).click()
+  await expect(page.getByText('Quality of work, Speed')).toBeVisible()
 })

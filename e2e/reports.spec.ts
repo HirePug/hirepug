@@ -7,6 +7,7 @@ import {
   createDraft,
   expect,
   holdScripts,
+  personId,
   queryDatabase,
   shareJobs,
   signUpWithCompany,
@@ -165,13 +166,26 @@ test('reports and exports show what the filters choose', async ({
   await expect(member.getByRole('button', { name: 'Export CSV' })).toHaveCount(
     0,
   )
+  const mia = await personId(member)
   for (const kind of ['candidates', 'applications']) {
-    const refused = await member.request.get(`/api/export/${kind}`)
+    const refused = await member.request.get(
+      `/api/export/${kind}?person=${mia}`,
+      {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      },
+    )
     expect(refused.status()).toBe(403)
+    expect(await refused.text()).toBe('Only owners and admins can do this.')
   }
+  const olga = await personId(page)
   // A wrong filter must not export everyone.
   for (const filter of ['job=all', 'status=Hired', `q=${'x'.repeat(201)}`]) {
-    const wrong = await page.request.get(`/api/export/applications?${filter}`)
+    const wrong = await page.request.get(
+      `/api/export/applications?person=${olga}&${filter}`,
+      {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      },
+    )
     expect(wrong.status(), filter).toBe(400)
   }
 })
@@ -277,6 +291,18 @@ test('job views stand beside how many people applied', async ({ page }) => {
   ])
 
   await page.setViewportSize({ width: 375, height: 800 })
+  const gaps = await section.getByRole('row').evaluateAll((rows) =>
+    rows.slice(1).map((row) => {
+      const [applied, rate] = [...row.children].slice(2).map((cell) => {
+        const text = document.createRange()
+        text.selectNodeContents(cell)
+        return text.getBoundingClientRect()
+      })
+      return rate!.left - applied!.right
+    }),
+  )
+  expect(gaps).toHaveLength(4)
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(20)
   const lines = await section
     .getByRole('cell', { name: '< 1%' })
     .evaluate((cell) => {
@@ -523,7 +549,7 @@ test('one of many is not 0%, and the label of the chart covers no text', async (
     await chart.scrollIntoViewIfNeeded()
     const box = (await chart.boundingBox())!
     await page.mouse.move(box.x + (10 / 12) * box.width, box.y + 100)
-    await expect(chart.getByText(/^0 applications in the week/)).toBeVisible()
+    await expect(chart.getByText(/^0 applications, week from/)).toBeVisible()
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width)
@@ -543,7 +569,7 @@ test('one of many is not 0%, and the label of the chart covers no text', async (
   ] as const) {
     await page.mouse.move(narrow.x + (week / 12) * narrow.width, narrow.y + 100)
     await expect(
-      chart.getByText(`0 applications in the week from ${day}`, {
+      chart.getByText(`0 applications, week from ${day}`, {
         exact: true,
       }),
     ).toBeVisible()
@@ -568,9 +594,7 @@ test('one of many is not 0%, and the label of the chart covers no text', async (
   const period = page.getByLabel('Period', { exact: true })
   await period.focus()
   await period.selectOption('Last 90 days')
-  await expect(
-    chart.getByText(/^0 applications in the week from/),
-  ).toBeVisible()
+  await expect(chart.getByText(/^0 applications, week from/)).toBeVisible()
   await expect(period).toBeFocused()
   expect(problems).toEqual([])
 
@@ -588,6 +612,97 @@ test('one of many is not 0%, and the label of the chart covers no text', async (
       section(name).getByRole('row').filter({ hasText: row }),
     ).toHaveCount(1)
   }
+})
+
+test('the dates under the chart stand apart, with the first and the last', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Turning Years')
+  const chart = page.getByRole('img', { name: /^Applications per/ })
+  const dates = chart
+    .locator('span')
+    .filter({ hasText: /[A-Z]/, visible: true })
+  const expectApart = async () => {
+    const boxes = await dates.evaluateAll((all) =>
+      all.map((date) => date.getBoundingClientRect()),
+    )
+    for (const [index, box] of boxes.slice(1).entries())
+      expect(box.left - boxes[index]!.right).toBeGreaterThanOrEqual(16)
+  }
+  await page.setViewportSize({ width: 375, height: 900 })
+  for (const [from, to, shown] of [
+    ['2025-10-10', '2026-01-07', ['10 Oct 2025', '2 Jan 2026']],
+    ['2025-12-20', '2026-01-10', ['20 Dec 2025', '10 Jan 2026']],
+    ['2025-12-31', '2026-01-01', ['31 Dec 2025', '1 Jan 2026']],
+    ['2025-12-31', '2026-01-02', ['31 Dec 2025', '2 Jan 2026']],
+    ['2025-11-03', '2025-11-04', ['3 Nov', '4 Nov']],
+    ['2025-11-03', '2025-11-05', ['3 Nov', '4 Nov', '5 Nov']],
+    ['2025-11-03', '2025-11-09', ['3 Nov', '6 Nov', '9 Nov']],
+    ['2025-03-01', '2025-05-29', ['1 Mar', '12 Apr', '24 May']],
+  ] as const) {
+    await page.goto(`/dashboard/reports?period=custom&from=${from}&to=${to}`)
+    await expect(dates).toHaveText([...shown])
+    await expectApart()
+  }
+  await page.goto('/dashboard/reports?period=12m')
+  await expect(dates).toHaveText(Array(3).fill(/^[A-Z][a-z]{2} \d{4}$/))
+  await expectApart()
+
+  await page.goto(
+    '/dashboard/reports?period=custom&from=2025-10-10&to=2026-01-07',
+  )
+  await page.setViewportSize({ width: 640, height: 900 })
+  await expect(dates).toHaveText([
+    '10 Oct 2025',
+    '31 Oct 2025',
+    '21 Nov 2025',
+    '12 Dec 2025',
+    '2 Jan 2026',
+  ])
+})
+
+test('a first week with a thousand applications fits on a phone', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Thousand Letters')
+  await createBoard(page, 'Usher', {
+    Applied: Array.from({ length: 1002 }, (_, index) => `Person ${index}`),
+  })
+  // Two of them in the second week.
+  await queryDatabase(
+    'open',
+    `update application set applied_at = case
+       when full_name in ('Person 0', 'Person 1') then timestamptz '2025-10-18Z'
+       else timestamptz '2025-10-11Z' end
+     from candidate, organization
+     where candidate.id = candidate_id and organization.name = $1
+       and application.organization_id = organization.id`,
+    ['Thousand Letters'],
+  )
+  await page.setViewportSize({ width: 375, height: 900 })
+  await page.goto(
+    '/dashboard/reports?period=custom&from=2025-10-10&to=2026-01-07',
+  )
+  await page.waitForLoadState('networkidle')
+  const chart = page.getByRole('img', {
+    name: 'The highest: 1,000 applications, week from 10 Oct, then 2 applications, week from 17 Oct.',
+  })
+  const label = chart.getByText('1,000 applications, week from 10 Oct', {
+    exact: true,
+  })
+  const expectToFit = async () => {
+    await expect(label).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375)
+  }
+  await expectToFit()
+  await chart.scrollIntoViewIfNeeded()
+  const box = (await chart.boundingBox())!
+  await page.mouse.move(box.x + box.width - 1, box.y + 100)
+  await expect(label).toHaveCount(0)
+  await page.mouse.move(box.x + 1, box.y + 100)
+  await expectToFit()
 })
 
 test('the figures stand in even rows, also with long values', async ({
@@ -638,7 +753,10 @@ test('the figures stand in even rows, also with long values', async ({
 })
 
 test('exports need a session', async ({ request }) => {
-  expect((await request.get('/api/export/candidates')).status()).toBe(401)
+  const refused = await request.get('/api/export/candidates?person=x', {
+    headers: { 'sec-fetch-site': 'same-origin' },
+  })
+  expect(refused.status()).toBe(401)
 })
 
 test('a long job title fits, and so do the names of the columns', async ({
@@ -707,12 +825,20 @@ test('a long job title fits, and so do the names of the columns', async ({
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     const cut = await page
-      .getByRole('columnheader')
+      .locator('th, td')
       .evaluateAll((all) =>
         all
           .filter((cell) => cell.scrollWidth > cell.clientWidth)
           .map((cell) => cell.textContent),
       )
     expect(cut).toEqual([])
+    const lines = await page.getByRole('cell').evaluateAll((all) =>
+      all.map((cell) => {
+        const text = document.createRange()
+        text.selectNodeContents(cell)
+        return text.getClientRects().length
+      }),
+    )
+    expect(new Set(lines)).toEqual(new Set([1]))
   }
 })

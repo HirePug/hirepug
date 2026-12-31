@@ -99,10 +99,19 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
         createdAt,
       })),
       reviews: reviews.map(
-        ({ stageName, author, verdict, takeaways, submittedAt, isEdited }) => ({
+        ({
+          stageName,
+          author,
+          verdict,
+          ratings,
+          takeaways,
+          submittedAt,
+          isEdited,
+        }) => ({
           stage: stageName,
           author,
           verdict: verdict && verdicts[verdict],
+          ratings,
           takeaways,
           submittedAt,
           edited: isEdited,

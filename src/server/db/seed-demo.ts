@@ -6,6 +6,7 @@ import type { Address } from '#/lib/address.ts'
 import { ADDED_BY_TEAM } from '#/lib/application.ts'
 import type { ActivityData, Verdict } from '#/lib/application.ts'
 import { fillTemplate, firstName } from '#/lib/email-templates.ts'
+import { initialStages } from '#/lib/jobs.ts'
 import type { questionTypes } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -13,8 +14,9 @@ import { addDepartment } from '#/server/db/departments.ts'
 import { listTemplates } from '#/server/db/emails.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
 import { addLocation } from '#/server/db/locations.ts'
-import { isSlugTaken } from '#/server/db/organizations.ts'
+import { isSlugTaken, updateDefaultStages } from '#/server/db/organizations.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
+import { listScorecards } from '#/server/db/scorecards.ts'
 import { listSources } from '#/server/db/sources.ts'
 import { addTag } from '#/server/db/tags.ts'
 import {
@@ -354,6 +356,11 @@ const NOTES = [
   'The take-home task was excellent.',
   'Prefers remote. Fine for this role.',
 ]
+/** The scorecards of the default stages, and so of all jobs. */
+const SCORECARDS: Record<string, string> = {
+  Screening: 'Screening interview',
+  Interview: 'Skills interview',
+}
 /** What a review can say, by its verdict. */
 export const TAKEAWAYS: Record<Verdict, string[]> = {
   1: [
@@ -377,6 +384,26 @@ export const TAKEAWAYS: Record<Verdict, string[]> = {
     '',
   ],
 }
+/** The stars for the traits of a scorecard, by the verdict. */
+const STARS: Record<Verdict, number[]> = {
+  1: [1, 2, 1],
+  2: [2, 3, 2],
+  3: [4, 3, 4],
+  4: [5, 4, 5],
+}
+const TRAIT_NOTES: Record<Verdict, string> = {
+  1: 'Had no example of this.',
+  2: 'Gave one example, but it stayed vague.',
+  3: 'Gave a good example from their last job.',
+  4: 'Several clear examples, also of what went wrong.',
+}
+/** Fits the verdict. Not random, or all that comes after it would change. */
+const ratingsFor = (traits: string[], verdict: Verdict, withNote: boolean) =>
+  traits.map((trait, index) => ({
+    trait,
+    stars: STARS[verdict][index % 3]!,
+    note: withNote && index === 1 ? TRAIT_NOTES[verdict] : '',
+  }))
 const COVER_LETTER =
   'Dear Copperleaf team,\n\nI am excited to apply for this role. In my current job I lead projects from idea to release, and I would love to bring that to your team.\n\nBest regards'
 
@@ -518,6 +545,17 @@ export async function seedDemo(login: { email: string; password: string }) {
     const address = ADDRESSES[name]
     locations.set(name, await addLocation(orgId, { name, address }))
   }
+  const scorecards = await listScorecards(orgId)
+  await updateDefaultStages(
+    orgId,
+    initialStages.map((defaults) => ({
+      ...defaults,
+      scorecardId: scorecards.find(
+        ({ name }) => name === SCORECARDS[defaults.name],
+      )?.id,
+    })),
+    initialStages,
+  )
   const reasons = await listReasons(orgId)
   const sources = await listSources(orgId)
   const templates = await listTemplates(orgId)
@@ -556,6 +594,7 @@ export async function seedDemo(login: { email: string; password: string }) {
 
   // The owner has not finished one review.
   let drafted = false
+  let reviewed = 0
   for (const spec of JOBS) {
     const lead = r.pick(team)
     const viewer = { orgId, userId: lead, role: 'member' }
@@ -797,6 +836,11 @@ export async function seedDemo(login: { email: string; password: string }) {
             authorId,
             verdict,
             takeaways: r.pick(TAKEAWAYS[verdict]),
+            ratings: ratingsFor(
+              stages[step]!.scorecard,
+              verdict,
+              reviewed++ % 5 === 0,
+            ),
             status: 'submitted',
             submittedAt: createdAt,
             createdAt,
@@ -820,6 +864,7 @@ export async function seedDemo(login: { email: string; password: string }) {
             authorId: owner.id,
             verdict: 3,
             takeaways: 'Clear answers, and good questions about the team.',
+            ratings: ratingsFor(stage.scorecard, 3, true),
           })
         }
         // An interview after reaching the Interview stage. Those of people who

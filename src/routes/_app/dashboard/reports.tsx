@@ -226,8 +226,8 @@ function OverTime({ report }: { report: Report }) {
   // Without the year of a week, which the description has: with it, the text is
   // wider than a phone.
   const tip = (value: number, day: string) =>
-    `${formatCount(value)} ${value === 1 ? 'application' : 'applications'} ${
-      { day: 'on', week: 'in the week from', month: 'in' }[step]
+    `${formatCount(value)} ${value === 1 ? 'application' : 'applications'}${
+      { day: ' on', week: ', week from', month: ' in' }[step]
     } ${step === 'week' ? shortDay(day) : short(day)}`
   const points = rows.map((row) => ({
     value: row.applications,
@@ -391,7 +391,7 @@ function Bars({ report, oneJob }: { report: Report; oneJob: boolean }) {
         table={
           <DataTable
             columns={['Job', 'Views', 'Applied', 'Rate']}
-            widths={[40, 20, 24, 16]}
+            widths={[37, 19, 22, 22]}
             rows={shownJobs.map(({ title, views, applied }) => [
               title,
               formatCount(views),

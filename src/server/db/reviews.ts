@@ -1,7 +1,12 @@
+import { isDeepStrictEqual } from 'node:util'
 import { and, asc, eq, or } from 'drizzle-orm'
 import type { z } from 'zod'
 import { stageGone } from '#/lib/application.ts'
-import type { reviewDraftSchema, reviewSchema } from '#/lib/application.ts'
+import type {
+  Rating,
+  reviewDraftSchema,
+  reviewSchema,
+} from '#/lib/application.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { record } from '#/server/db/feedback.ts'
@@ -39,6 +44,7 @@ export async function findReviews(
       author: user.name,
       verdict: review.verdict,
       takeaways: review.takeaways,
+      ratings: review.ratings,
       status: review.status,
       submittedAt: review.submittedAt,
       isEdited: review.isEdited,
@@ -109,6 +115,7 @@ export async function listReviews(
         author: own.author,
         verdict: own.verdict,
         takeaways: own.takeaways,
+        ratings: own.ratings,
         status: own.status,
         isEdited: own.isEdited,
         updatedAt: own.updatedAt,
@@ -116,11 +123,12 @@ export async function listReviews(
       hidden: rows.filter((row) => row.isHidden).length,
       others: rows
         .filter((row) => row !== own && !row.isHidden)
-        .map(({ id, author, verdict, takeaways, isEdited }) => ({
+        .map(({ id, author, verdict, takeaways, ratings, isEdited }) => ({
           id,
           author,
           verdict,
           takeaways,
+          ratings,
           isEdited,
         })),
     }
@@ -204,7 +212,11 @@ export function saveDraft(
     const { own } = await lockOwn(tx, viewer, applicationId, stageId)
     const isTheirs = eq(review.id, own.id)
     if (own.status === 'draft') {
-      if (input.verdict === null && !input.takeaways.trim()) {
+      if (
+        input.verdict === null &&
+        !input.takeaways.trim() &&
+        input.ratings.length === 0
+      ) {
         await tx.delete(review).where(isTheirs)
       } else {
         await tx.update(review).set(input).where(isTheirs)
@@ -213,6 +225,10 @@ export function saveDraft(
     return listReviews(viewer, applicationId, tx)
   })
 }
+
+/** Their order says nothing: that of the scorecard can have changed since. */
+const inOrder = (ratings: Rating[]) =>
+  [...ratings].sort((a, b) => (a.trait < b.trait ? -1 : 1))
 
 /** Submits a review, or changes the one that is submitted. */
 export function saveReview(
@@ -234,7 +250,8 @@ export function saveReview(
       })
     } else if (
       own.verdict !== input.verdict ||
-      own.takeaways !== input.takeaways
+      own.takeaways !== input.takeaways ||
+      !isDeepStrictEqual(inOrder(own.ratings), inOrder(input.ratings))
     ) {
       await tx
         .update(review)

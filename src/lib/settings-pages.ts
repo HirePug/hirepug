@@ -19,6 +19,7 @@ const allGroups = [
     heading: 'Hiring',
     pages: linkOptions([
       { to: '/settings/stages', label: 'Default stages' },
+      { to: '/settings/scorecards', label: 'Scorecards' },
       { to: '/settings/templates', label: 'Email templates' },
       { to: '/settings/rejection-reasons', label: 'Rejection reasons' },
       { to: '/settings/sources', label: 'Sources' },

@@ -1,17 +1,23 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
+import { z } from 'zod'
 import { AuthNote, SubmitWithError, authLink } from '#/components/auth-page.tsx'
 import { Field, unwrap, useForm } from '#/components/form.tsx'
 import { AuthPage } from '#/components/problem-page.tsx'
 import { authClient } from '#/lib/auth-client.ts'
-import { forgotPasswordSchema } from '#/lib/schemas.ts'
+import { forgotPasswordSchema, localPathSchema } from '#/lib/schemas.ts'
 
 export const Route = createFileRoute('/_auth/forgot-password')({
+  // Where people were going when they were asked to sign in.
+  validateSearch: z.object({
+    redirect: localPathSchema.optional().catch(undefined),
+  }),
   head: () => ({ meta: [{ title: 'Reset your password · HirePug' }] }),
   component: ForgotPassword,
 })
 
 function ForgotPassword() {
+  const { redirect } = Route.useSearch()
   const [sentTo, setSentTo] = useState<string>()
   const { form, errors, formError, pending } = useForm(
     forgotPasswordSchema,
@@ -19,7 +25,9 @@ function ForgotPassword() {
       await unwrap(
         authClient.requestPasswordReset({
           email,
-          redirectTo: '/reset-password',
+          redirectTo: redirect
+            ? `/reset-password?redirect=${encodeURIComponent(redirect)}`
+            : '/reset-password',
         }),
       )
       setSentTo(email)
@@ -55,7 +63,7 @@ function ForgotPassword() {
         </form>
       </AuthPage>
       <AuthNote>
-        <Link to="/sign-in" className={authLink}>
+        <Link to="/sign-in" search={{ redirect }} className={authLink}>
           Back to sign in
         </Link>
       </AuthNote>

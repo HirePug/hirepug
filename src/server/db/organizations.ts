@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, notLike, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, notLike, sql } from 'drizzle-orm'
 import type { Column } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { DefaultStages } from '#/lib/jobs.ts'
@@ -10,6 +10,7 @@ import {
   job,
   member,
   organization,
+  scorecard,
   user,
 } from '#/server/db/schema.ts'
 
@@ -132,25 +133,52 @@ export async function setEmbedOpen(
 
 /**
  * Replaces the default stages. `original` is the list that the change was made
- * to: if another one is stored, someone else saved first.
+ * to: if another one is stored, someone else saved first. A scorecard that a
+ * stage gets must still be offered, or with `isUndo` only exist.
  */
 export async function updateDefaultStages(
   orgId: string,
   stages: DefaultStages,
   original: DefaultStages,
+  isUndo = false,
 ) {
-  const rows = await getDb()
-    .update(organization)
-    .set({ defaultStages: stages })
-    .where(
-      and(eq(organization.id, orgId), eq(organization.defaultStages, original)),
+  await getDb().transaction(async (tx) => {
+    // From here on, changes to the scorecards wait.
+    const rows = await tx
+      .update(organization)
+      .set({ defaultStages: stages })
+      .where(
+        and(
+          eq(organization.id, orgId),
+          eq(organization.defaultStages, original),
+        ),
+      )
+      .returning({ id: organization.id })
+    if (rows.length === 0) {
+      throw new Error(
+        'Someone else changed these stages, so your change was not saved. The list now shows theirs.',
+      )
+    }
+    const had = original.map((stage) => stage.scorecardId)
+    const added = new Set(
+      stages.flatMap(({ scorecardId }) =>
+        scorecardId && !had.includes(scorecardId) ? scorecardId : [],
+      ),
     )
-    .returning({ id: organization.id })
-  if (rows.length === 0) {
-    throw new Error(
-      'Someone else changed these stages, so your change was not saved. The list now shows theirs.',
+    const found = await tx.$count(
+      scorecard,
+      and(
+        eq(scorecard.organizationId, orgId),
+        inArray(scorecard.id, [...added]),
+        isUndo ? undefined : eq(scorecard.archived, false),
+      ),
     )
-  }
+    if (found < added.size) {
+      throw new Error(
+        'This scorecard is no longer in the list. Choose another one.',
+      )
+    }
+  })
 }
 
 /** How many jobs and candidates an organization has. */

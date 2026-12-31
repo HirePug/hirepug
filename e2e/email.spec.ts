@@ -8,7 +8,9 @@ import {
   expect,
   expectToFit,
   fillSignUp,
+  invite,
   newVisitor,
+  password,
   publishJob,
   queryDatabase,
   script,
@@ -114,6 +116,10 @@ test('a forgotten password is replaced and other sessions end', async ({
   await visitor.getByLabel('New password').fill('a brand new password')
   await visitor.getByRole('button', { name: 'Change password' }).click()
   await expect(visitor.getByText('Your password is changed')).toBeVisible()
+  // This server does not have Microsoft.
+  await expect(
+    visitor.getByText('You have been signed out everywhere.', { exact: true }),
+  ).toBeVisible()
 
   await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/sign-in/)
@@ -126,9 +132,152 @@ test('a forgotten password is replaced and other sessions end', async ({
   await expect(visitor.getByText('This link does not work')).toBeVisible()
 })
 
+test('an invited person who forgot their password ends at the invitation', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const visitor = await newVisitor(browser, baseURL)
+  const email = uniqueEmail('forgot')
+  await visitor.goto('/sign-up')
+  await fillSignUp(visitor, 'Invited', email)
+  await expect(visitor).toHaveURL('/create-organization')
+  await visitor.context().clearCookies()
+
+  await signUpWithCompany(page, 'Owner', 'Forgotten Invite')
+  const invitation = await invite(page, email)
+  await visitor.goto(invitation)
+  await visitor.getByRole('link', { name: 'I already have an account' }).click()
+  await visitor.getByRole('link', { name: 'Forgot your password?' }).click()
+  // Sign in has a field with the same name.
+  await expect(visitor.getByText('Reset your password')).toBeVisible()
+  await visitor.getByLabel('Email').fill(email)
+  const back = visitor.getByRole('link', { name: 'Back to sign in' })
+  const signInAddress = `/sign-in?redirect=${encodeURIComponent(new URL(invitation).pathname)}`
+  await expect(back).toHaveAttribute('href', signInAddress)
+  await visitor.getByRole('button', { name: 'Send link' }).click()
+  await expect(visitor.getByText('Check your inbox')).toBeVisible()
+
+  const other = await newVisitor(browser, baseURL)
+  await other.goto(await emailedLink('open', email, 'Reset'))
+  await other.getByLabel('New password').fill('a brand new password')
+  await other.getByRole('button', { name: 'Change password' }).click()
+  await other.getByRole('link', { name: 'Sign in' }).click()
+  await other.getByLabel('Email').fill(email)
+  await other.getByLabel('Password').fill('a brand new password')
+  await other.getByRole('button', { name: 'Sign in' }).click()
+  await expect(other).toHaveURL(invitation)
+  await expect(
+    other.getByRole('button', { name: 'Accept invitation' }),
+  ).toBeVisible()
+})
+
+test('the pages for a new password lead to pages of this site only', async ({
+  page,
+}) => {
+  for (const [redirect, search] of [
+    ['', ''],
+    ['?redirect=https://evil.example', ''],
+    ['?redirect=//evil.example', ''],
+    ['?redirect=/dashboard/reports', '?redirect=%2Fdashboard%2Freports'],
+  ] as const) {
+    await page.goto(`/forgot-password${redirect}`)
+    await expect(
+      page.getByRole('link', { name: 'Back to sign in' }),
+    ).toHaveAttribute('href', `/sign-in${search}`)
+    await page.goto(`/reset-password${redirect}`)
+    await expect(
+      page.getByRole('link', { name: 'Get a new link' }),
+    ).toHaveAttribute('href', `/forgot-password${search}`)
+  }
+})
+
 test.describe('with a mail server configured', () => {
   const baseURL = 'http://localhost:3102'
   test.use({ baseURL })
+
+  test('a new password says what happened to Microsoft, or what went wrong', async ({
+    page,
+  }) => {
+    const change = async (answer: { status: number; json: object }) => {
+      await page.route('**/api/auth/reset-password', (route) =>
+        route.fulfill(answer),
+      )
+      await page.goto('/reset-password?token=made-up&redirect=/invite/1')
+      await page.getByLabel('New password').fill(password)
+      await page.getByRole('button', { name: 'Change password' }).click()
+      await page.unroute('**/api/auth/reset-password')
+    }
+    const title = page.getByRole('heading', {
+      name: 'Your password is changed',
+    })
+
+    await change({ status: 200, json: { status: true } })
+    await expect(title).toBeVisible()
+    await expect(
+      page.getByText(
+        'You have been signed out everywhere. If Microsoft was connected to your account, it no longer is. Sign in with your new password.',
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/sign-in?redirect=%2Finvite%2F1',
+    )
+
+    await change({ status: 500, json: { code: 'PASSWORD_CHANGED' } })
+    await expect(title).toBeVisible()
+    await expect(
+      page.getByText(
+        'But something went wrong after that. Someone could still be signed in, or sign in with Microsoft. Reset your password once more to be sure.',
+      ),
+    ).toBeVisible()
+    await expect(page.getByLabel('New password')).toHaveCount(0)
+    await expect(
+      page.getByRole('link', { name: 'Get a new link' }),
+    ).toHaveAttribute('href', '/forgot-password?redirect=%2Finvite%2F1')
+
+    // A link that was used: the form stays, with the error below its button.
+    await page.goto('/reset-password?token=used')
+    await page.getByLabel('New password').fill(password)
+    await page.getByRole('button', { name: 'Change password' }).click()
+    await expect(page.getByText('Invalid token')).toBeVisible()
+    await expect(title).toHaveCount(0)
+  })
+
+  test('a link to verify that does not work says so, and signing in goes on', async ({
+    page,
+    browser,
+  }) => {
+    const email = uniqueEmail('late')
+    await page.goto('/sign-up')
+    await fillSignUp(page, 'Late', email)
+    await expect(page.getByText('Check your inbox')).toBeVisible()
+    const link = await emailedLink('verify', email, 'Verify')
+    const broken = link
+      .replace(/token=[^&]+/, '$&x')
+      .replace(/callbackURL=.*/, 'callbackURL=%2Fdashboard%3Ffrom%3Dlink')
+    const message = 'This link is not valid. Sign in to get a new one.'
+    await page.goto(broken)
+    await expect(page.getByText(message)).toBeVisible()
+    await page.goto(link)
+    await expect(page).toHaveURL('/create-organization')
+
+    // Someone who is signed in goes on without a message.
+    const asked = page.waitForRequest('**/dashboard?from=link')
+    await page.goto(broken)
+    await asked
+    await expect(page).toHaveURL('/create-organization')
+
+    const visitor = await newVisitor(browser, baseURL)
+    await visitor.goto(broken)
+    await expect(visitor.getByText(message)).toBeVisible()
+    await visitor.getByLabel('Email').fill(email)
+    await visitor.getByLabel('Password').fill(password)
+    const next = visitor.waitForRequest('**/dashboard?from=link')
+    await visitor.getByRole('button', { name: 'Sign in' }).click()
+    await next
+    await expect(visitor).toHaveURL('/create-organization')
+  })
 
   test('an email address must be verified before signing in', async ({
     page,

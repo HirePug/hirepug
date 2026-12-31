@@ -310,9 +310,44 @@ export const stageNameSchema = z.object({
     .max(60, 'Use at most 60 characters.'),
 })
 
+export const MAX_TRAITS = 10
+
+/** What to look at in a stage. Can be empty: the stage has no scorecard then. */
+export const traitsSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, 'Enter a trait.')
+      .max(60, 'Use at most 60 characters.'),
+  )
+  .max(MAX_TRAITS, `A scorecard has at most ${MAX_TRAITS} traits.`)
+  .superRefine((traits, ctx) => {
+    const names = traits.map((name) => name.toLowerCase())
+    for (const [index, name] of names.entries()) {
+      if (names.indexOf(name) === index) continue
+      ctx.addIssue({
+        code: 'custom',
+        path: [index],
+        message: 'This trait is already on the scorecard.',
+      })
+    }
+  })
+
+export const noTraits = 'Add at least one trait.'
+
+/** Why traits are not saved. */
+export const scorecardChanged = 'Someone else changed this scorecard.'
+
 /** The stages that new jobs of an organization start with. */
 export const defaultStagesSchema = z
-  .array(stageNameSchema.extend({ kind: z.enum(stageKinds) }))
+  .array(
+    stageNameSchema.extend({
+      kind: z.enum(stageKinds),
+      /** One from the settings, whose traits a new job copies. */
+      scorecardId: z.uuid().optional(),
+    }),
+  )
   .max(100, 'Use at most 100 stages.')
   .superRefine((stages, ctx) => {
     const refuse = (message: string) =>

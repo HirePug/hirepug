@@ -2,7 +2,7 @@ import { queryOptions } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { attachmentSchema } from '#/lib/application.ts'
+import { PAGE_SIZE, attachmentSchema } from '#/lib/application.ts'
 import { readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
@@ -19,6 +19,7 @@ import {
 } from '#/lib/middleware.ts'
 import { canManage } from '#/lib/schemas.ts'
 import * as applications from '#/server/db/applications.ts'
+import { findEmailsLeft } from '#/server/db/billing.ts'
 import { discardEmail as deleteEmail } from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import { attachEmail as moveEmail } from '#/server/db/inbound.ts'
@@ -101,6 +102,39 @@ export const sendTemplateTest = ({
 }: {
   data: z.input<typeof testSchema>
 }) => testWithForm({ data: toForm(data) })
+
+const bulkSchema = emailSchema.extend({
+  applicationIds: z.array(z.uuid()).min(1).max(PAGE_SIZE),
+  files: filesSchema,
+})
+
+const sendBulkWithForm = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator((form: unknown) => bulkSchema.parse(readForm(form)))
+  .handler(
+    ({
+      data: { applicationIds, files: attached, ...text },
+      context: { membership },
+    }) =>
+      withUploads(membership, attached, (files) =>
+        emails.sendBulkEmail(membership, applicationIds, { ...text, files }),
+      ),
+  )
+
+/** Writes to several candidates. The first of them get it when the daily limit
+ * has too few places left. */
+export const sendBulkEmail = ({ data }: { data: z.input<typeof bulkSchema> }) =>
+  sendBulkWithForm({ data: toForm(data) })
+
+export const getEmailsLeft = createServerFn()
+  .middleware([requireMember])
+  .handler(({ context }) => findEmailsLeft(context.orgId))
+
+/** To candidates, today. Null: there is no limit. */
+export const emailsLeftQuery = queryOptions({
+  queryKey: [...jobsKey, 'emails-left'],
+  queryFn: () => getEmailsLeft(),
+})
 
 export const deleteTemplate = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])

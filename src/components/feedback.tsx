@@ -196,6 +196,8 @@ function NoteForm({
   const orRefused = useRefusalToast()
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [isPrivate, setIsPrivate] = useState(note?.isPrivate ?? false)
+  // Whether someone changed anything here, also when it is back to what it was.
+  const touched = useRef(false)
   const editing = note !== undefined
   useEffect(() => {
     // Browsers put the cursor before the text.
@@ -213,6 +215,7 @@ function NoteForm({
     const { selectionStart: start, selectionEnd: end, value } = field
     const space = start > 0 && !/\s/.test(value[start - 1]!) ? ' ' : ''
     field.setRangeText(`${space}@${name} `, start, end, 'end')
+    touched.current = true
     setErrors({})
   }
   const { form, errors, setErrors, formError, pending } = useForm(
@@ -250,7 +253,7 @@ function NoteForm({
       ),
   )
   // Changed in another tab meanwhile. Saving would put the old text and setting
-  // back. What someone changed here stays.
+  // back. What someone changed here stays, and is never shared by itself.
   const shown = useRef(note)
   useLayoutEffect(() => {
     const before = shown.current
@@ -258,7 +261,8 @@ function NoteForm({
     if (!note || !before) return
     const field = textarea.current
     if (field?.value === before.body) field.value = note.body
-    setIsPrivate((now) => (now === before.isPrivate ? note.isPrivate : now))
+    if (!touched.current) setIsPrivate(note.isPrivate)
+    else if (note.isPrivate && !before.isPrivate) setIsPrivate(true)
   }, [note])
   return (
     <form
@@ -276,7 +280,10 @@ function NoteForm({
         defaultValue={note?.body}
         disabled={pending}
         className="transition disabled:delay-300"
-        onChange={() => setErrors({})}
+        onChange={() => {
+          touched.current = true
+          setErrors({})
+        }}
         hint={
           isPrivate
             ? 'Only you, the job lead, owners and admins see this. Nobody else gets an email when you mention them.'
@@ -297,6 +304,7 @@ function NoteForm({
               // What the page compares it with before someone leaves.
               defaultChecked={note?.isPrivate}
               onCheckedChange={(checked) => {
+                touched.current = true
                 setIsPrivate(checked)
                 setErrors({})
               }}

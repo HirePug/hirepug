@@ -134,10 +134,10 @@ This setting also makes people agree to HirePug Cloud's Terms of Service when th
 
 With billing on, a company can send a limited number of emails to candidates per day: `EMAIL_DAILY_CAP_TRIAL` until a plan is paid for, then `EMAIL_DAILY_CAP_PAID` on Starter, Growth and Scale, and any number on Unlimited. The whole company shares the limit. A day starts at 00:00 UTC, and a new plan counts as soon as it is paid for.
 
-- What counts: emails that someone writes to a candidate, rejection emails (one per person), and interview invitations, changes and cancellations. An email counts when it is queued, and keeps counting when it fails, is replaced by a newer one, or its candidate is deleted.
+- What counts: emails that someone writes to a candidate or to several (one per person), rejection emails (one per person), and interview invitations, changes and cancellations. An email counts when it is queued, and keeps counting when it fails, is replaced by a newer one, or its candidate is deleted.
 - An email that is scheduled for later counts on the day on which it is to go, from the moment it is scheduled. When it is canceled or moved to another day, or HirePug does not send it, it no longer counts on that day.
 - What does not count: the emails that visitors cause, which have the limit below, tests of a template, and emails to the team or about an account.
-- Above the limit, HirePug refuses the email and saves nothing. Only the cancellation of an interview is always sent.
+- Above the limit, HirePug refuses the email and saves nothing, with two exceptions. An email to several candidates goes to as many as the limit allows, and is marked "Not sent: daily limit" for the others. The cancellation of an interview is always sent.
 
 The emails that visitors cause have a limit of their own with billing on, which is not a setting. These are the confirmation that an applicant gets, "Application received" or the job's own template, and "Email me this link". A company on trial, or whose first payment has not arrived, sends none of them. On every paid plan, Unlimited too, a company sends at most 2,000 in any 24 hours, both kinds together. When a company can send no more:
 
@@ -173,7 +173,7 @@ Register an application in the [Microsoft Entra admin center](https://entra.micr
 - `MICROSOFT_CLIENT_ID` is the application (client) ID.
 - `MICROSOFT_CLIENT_SECRET` is the _value_ of a client secret, not its ID. Replace the secret before it expires, or nobody can sign in with Microsoft.
 
-Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did.
+Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did. When HirePug can send email, the page then does not say whether an address has an account. An email to that address does.
 
 Microsoft is added to an existing HirePug account only if Microsoft confirmed the address and that account's email address was verified. Resetting the password removes Microsoft from the account. If Microsoft confirms the address, the next sign-in adds it again. Otherwise the person signs in with the new password.
 

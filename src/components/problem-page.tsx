@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useRouter } from '@tanstack/react-router'
@@ -131,19 +131,38 @@ function useTryAgain(error: unknown) {
   const [checking, setChecking] = useState(false)
   const [misses, setMisses] = useState(0)
 
+  // React does not take over a page that failed, but puts a new one in its place.
+  // The focus would go with the old link, which is still there at this point.
+  const link = useRef<HTMLAnchorElement>(null)
+  const [hadFocus] = useState(
+    () =>
+      typeof document !== 'undefined' &&
+      document.activeElement?.matches('a[href=""]') === true,
+  )
+  useLayoutEffect(() => {
+    if (
+      hadFocus &&
+      document.activeElement === document.body &&
+      // In the widget, the website around it can have the focus.
+      (window.parent === window || document.hasFocus())
+    ) {
+      link.current?.focus({ preventScroll: true })
+    }
+  }, [hadFocus])
+
   async function tryAgain(event: MouseEvent<HTMLAnchorElement>) {
     // Opens in a new tab or window.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     if (checking) return
-    const link = event.currentTarget
+    const pressed = event.currentTarget
     const address = location.href
     setChecking(true)
     const reachable = await isReachable()
     // Also before the page loads: the Stop button or Back can bring this back.
     setChecking(false)
     // Someone who went to another page meanwhile stays there.
-    if (!link.isConnected || location.href !== address) return
+    if (!pressed.isConnected || location.href !== address) return
     if (reachable) location.reload()
     else setMisses((count) => count + 1)
   }
@@ -161,7 +180,12 @@ function useTryAgain(error: unknown) {
         variant="outline"
         className="aria-disabled:text-muted-foreground"
       >
-        <a href="" aria-disabled={checking || undefined} onClick={tryAgain}>
+        <a
+          ref={link}
+          href=""
+          aria-disabled={checking || undefined}
+          onClick={tryAgain}
+        >
           {checking ? 'Trying again…' : 'Try again'}
         </a>
       </Button>

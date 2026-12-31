@@ -3,12 +3,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useListChanges } from '#/components/sortable-row.tsx'
 import { StageList } from '#/components/stage-list.tsx'
+import { TraitsEditor, traitsLine } from '#/components/traits-editor.tsx'
 import {
   deleteStage,
   jobQuery,
   jobsKey,
   reorder,
   saveStage,
+  saveStageScorecard,
 } from '#/lib/functions/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/stages')({
@@ -36,7 +38,10 @@ function Stages() {
       highlight={highlight}
       title="Pipeline stages"
       description="The steps people go through for this job. Changes are saved as you make them."
-      stages={stages}
+      stages={stages.map((stage) => ({
+        ...stage,
+        scorecard: traitsLine(stage.scorecard),
+      }))}
       changes={changes}
       onAdd={(name) => {
         let stageId = ''
@@ -58,6 +63,30 @@ function Stages() {
       onDelete={({ id }, moveTo) => ({
         save: () => deleteStage({ data: { jobId, stageId: id, moveTo } }),
       })}
+      scorecardPanel={(stageId, { onSave, ...panel }) => {
+        const stage = stages.find(({ id }) => id === stageId)!
+        const save = (traits: string[], original: string[]) => () =>
+          saveStageScorecard({ data: { stageId, traits, original } })
+        return (
+          <TraitsEditor
+            {...panel}
+            forStage
+            label={`Scorecard of ${stage.name}`}
+            note="This changes only this stage of this job. Without traits, reviews only ask for a verdict and takeaways."
+            traits={stage.scorecard}
+            save="Save scorecard"
+            onSave={(traits, original) =>
+              onSave(
+                {
+                  save: save(traits, original),
+                  undo: save(original, traits),
+                },
+                traits.length === 0,
+              )
+            }
+          />
+        )
+      }}
     />
   )
 }

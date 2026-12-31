@@ -48,7 +48,7 @@ export async function startServer(settings: Partial<Env>) {
   }
 
   /** Goes to the provider and back. Returns the address there, and where the
-   * browser ends up. */
+   * browser ends up. `answer` is all that it sees of that. */
   async function signInWith(provider: 'google' | 'microsoft', body: object) {
     const start = await request('/sign-in/social', {
       provider,
@@ -67,6 +67,7 @@ export async function startServer(settings: Partial<Env>) {
       url,
       location: back.headers.get('location'),
       cookie: cookiesOf(back),
+      answer: { status: back.status, headers: [...back.headers] },
     }
   }
 

@@ -6,6 +6,7 @@ import {
   expect,
   holdReload,
   holdSending,
+  personId,
   queryDatabase,
   setStatus,
   shareJobs,
@@ -136,9 +137,20 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
   ).toBeVisible()
   // The files have the same people.
   const id = new URL(page.url()).searchParams.get('tag')!
-  const csv = await page.request.get(`/api/export/candidates?tag=${id}`)
+  const person = await personId(page)
+  const csv = await page.request.get(
+    `/api/export/candidates?person=${person}&tag=${id}`,
+    {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    },
+  )
   expect((await csv.text()).trim().split('\r\n')).toHaveLength(3)
-  const wrong = await page.request.get('/api/export/candidates?tag=x')
+  const wrong = await page.request.get(
+    `/api/export/candidates?person=${person}&tag=x`,
+    {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    },
+  )
   expect(wrong.status()).toBe(400)
 
   await page.goBack()
@@ -264,7 +276,7 @@ test('people who were rejected can be selected and tagged', async ({
     page
       .getByRole('group', { name: 'Selected candidates' })
       .getByRole('button'),
-  ).toHaveText(['Add tag…'])
+  ).toHaveText(['Add tag…', 'Send email…'])
   await page.getByRole('button', { name: 'Add tag…' }).click()
   await field(page).fill('Next time')
   await field(page).press('Enter')

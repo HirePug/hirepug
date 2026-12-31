@@ -36,8 +36,12 @@ export function LineChart({
     .join(' ')
   const highest = max > 0 ? values.indexOf(max) : null
   const shown = hovered === null ? highest : Math.round(hovered * last)
-  // Every other one is left out on small screens, where they would touch.
-  const labels = [0, 1, 2, 3, 4].map((k) => Math.round((k * last) / 4))
+  const labels = new Set([0, 1, 2, 3, 4].map((k) => Math.round((k * last) / 4)))
+  // Fewer on small screens, where they would touch: the ends, and the middle
+  // one unless the labels are as long as "10 Oct 2025".
+  const onPhone = [0, last]
+  if (points.every((point) => point.label.length < 10))
+    onPhone.push(Math.round(last / 2))
   const align = (left: number) =>
     left < 10 ? '0' : left > 90 ? '-100%' : '-50%'
   return (
@@ -86,11 +90,11 @@ export function LineChart({
           vectorEffect="non-scaling-stroke"
         />
       </svg>
-      {labels.map((index, k) => (
+      {[...labels].map((index) => (
         <span
-          key={k}
+          key={index}
           aria-hidden
-          className={`absolute top-full mt-2.5 text-sm whitespace-nowrap text-muted-foreground ${k % 2 ? 'max-sm:hidden' : ''} ${labels.indexOf(index) < k ? 'hidden' : ''}`}
+          className={`absolute top-full mt-2.5 text-sm whitespace-nowrap text-muted-foreground ${onPhone.includes(index) ? '' : 'max-sm:hidden'}`}
           style={{ left: `${x(index)}%`, translate: align(x(index)) }}
         >
           {points[index]!.label}

@@ -227,6 +227,7 @@ describe('deleteCandidate', () => {
       await saveReview(asOwner(orgA, spy), id, stageId, {
         verdict: 4,
         takeaways: `${id} is good`,
+        ratings: [],
       })
       await skipReview(asOwner(orgA, ada), id, stageId)
       await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {

@@ -661,6 +661,18 @@ test('signing out in another tab leads to signing in, and back', async ({
   await expect(row).toBeVisible()
   await offline(page, false)
 
+  // The page finds out by itself that the connection is back. Until then it
+  // keeps asking who is signed in, and would go to Sign in before it is told to.
+  const viewer = page.waitForResponse(
+    async (answer) =>
+      answer.url().includes('/_serverFn/') &&
+      answer.ok() &&
+      (await answer.text()).includes(email),
+  )
+  await comeBack(page)
+  await viewer
+  await expect(row).toBeVisible()
+
   await signOutElsewhere(page)
   await comeBack(page)
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
