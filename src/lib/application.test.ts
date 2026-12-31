@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_RESUME_BYTES,
   answersSchema,
+  applicationFilterSchema,
   applicationSchema,
   attachmentProblem,
   attachmentSchema,
+  exportFilterSchema,
   isAboutAttachments,
   isChanged,
+  isFiltered,
   isGone,
   isWrongContent,
+  noFilter,
   traitAverages,
 } from './application.ts'
 import type { FormSettings, Question } from './application.ts'
@@ -219,4 +223,43 @@ it('has the traits of the scorecard first, then as they appear', () => {
       ['Speed', 'Nobody', 'Care'],
     ).map(({ trait }) => trait),
   ).toEqual(['Speed', 'Care', 'Taste', 'speed', 'Style'])
+})
+
+describe('filters in an address', () => {
+  const tag = crypto.randomUUID()
+  const wrong = {
+    q: 42,
+    status: ['hired', 'bogus', 'hired'],
+    tag: ['x', tag],
+    stage: 'Offer',
+    source: ['team', 7],
+    from: '2026-02-30',
+    to: '0002-01-01',
+    review: [4, '4'],
+    interview: null,
+  }
+
+  it('leave out what means nothing', () => {
+    expect(applicationFilterSchema.parse(wrong)).toEqual({
+      ...noFilter,
+      q: '42',
+      status: ['hired'],
+      tag: [tag],
+      stage: ['Offer'],
+      source: ['team'],
+      review: ['4'],
+    })
+    expect(isFiltered(noFilter)).toBe(false)
+    expect(isFiltered({ ...noFilter, timeZone: 'UTC' })).toBe(false)
+    expect(isFiltered({ jobId: undefined })).toBe(false)
+    expect(isFiltered({ from: '2026-02-03' })).toBe(true)
+  })
+
+  it('are refused for a download', () => {
+    for (const [key, value] of Object.entries(wrong))
+      expect(exportFilterSchema.safeParse({ [key]: value }).success).toBe(
+        key === 'q' || key === 'stage',
+      )
+    expect(exportFilterSchema.parse(noFilter)).toEqual(noFilter)
+  })
 })

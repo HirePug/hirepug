@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
+  addFilter,
   addTeammate,
   createBoard,
   createDraft,
@@ -69,13 +70,13 @@ test('reports and exports show what the filters choose', async ({
 
   // Exactly the rows of the chosen job.
   await page.getByRole('link', { name: 'Candidates' }).click()
-  await page.getByLabel('Job', { exact: true }).selectOption('Counter')
+  await addFilter(page, 'Job', 'Counter')
   await expect(page.getByRole('row', { name: 'Pia Painter' })).toHaveCount(0)
   const people = await download(page, 'Candidates')
   expect(people).toHaveLength(3)
   expect(people.join()).not.toContain('Pia')
   expect(people.join()).toContain('"\'=HYPERLINK(""http://evil.example"")"')
-  await page.getByLabel('Status').selectOption('Hired')
+  await addFilter(page, 'Status', 'Hired')
   await expect(page.getByRole('row')).toHaveCount(2)
   const hired = await download(page, 'Applications')
   expect(hired).toHaveLength(2)

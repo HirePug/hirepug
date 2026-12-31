@@ -166,8 +166,6 @@ describe('who sees it', () => {
     })
     const { rows } = await applications.listApplications(mia, {
       q: '',
-      stage: '',
-      status: '',
       page: 1,
     })
     expect(rows).toHaveLength(1)

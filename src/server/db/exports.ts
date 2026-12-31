@@ -1,10 +1,10 @@
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { applicationStatuses } from '#/lib/application.ts'
+import { applicationStatuses, isFiltered } from '#/lib/application.ts'
+import type { ApplicationConditions } from '#/lib/application.ts'
 import { csvLine } from '#/server/csv.ts'
 import type { CsvValue } from '#/server/csv.ts'
 import { isRealJob, matchingApplications } from '#/server/db/applications.ts'
-import type { ApplicationConditions } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { hasRightOnPerson } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -56,7 +56,7 @@ const before = (time: SQL, id: SQL, row?: { position: string; id: string }) =>
 const isExported = (viewer: Viewer, filter: ApplicationConditions) =>
   and(
     eq(candidate.organizationId, viewer.orgId),
-    Object.values(filter).some(Boolean)
+    isFiltered(filter)
       ? inArray(
           candidate.id,
           getDb()

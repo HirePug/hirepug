@@ -164,7 +164,7 @@ const opinion = {
   takeaways: 'Secret',
   ratings: [{ trait: 'Secret', stars: 2, note: 'Secret' }],
 }
-const everything = { q: '', stage: '', status: '', page: 1 } as const
+const everything = { q: '', page: 1 } as const
 const meeting = {
   date: '2099-01-02',
   time: '10:00',

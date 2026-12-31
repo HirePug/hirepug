@@ -163,8 +163,6 @@ it('counts who has a reason, and shows its new name except in the timeline', asy
   let csv = ''
   for await (const part of exportApplications(asOwner(orgA), {
     q: '',
-    stage: '',
-    status: '',
   })) {
     csv += part
   }

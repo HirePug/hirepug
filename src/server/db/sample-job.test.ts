@@ -127,7 +127,7 @@ const apply = (jobId: string, email: string, fullName = 'Ada Real') =>
     answers: [],
   })
 
-const everything = { q: '', stage: '', status: '' } as const
+const everything = { q: '' } as const
 async function exported(filter: { jobId?: string } = {}) {
   const files = []
   for (const make of [exportApplications, exportCandidates]) {

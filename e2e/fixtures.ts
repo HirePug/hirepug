@@ -563,6 +563,46 @@ export async function holdScripts(page: Page) {
   }
 }
 
+/** The button of a filter above a table, which has its choices. */
+export const filterChip = (page: Page, name: string) =>
+  page
+    .getByRole('group', { name: 'Filters' })
+    .getByRole('button', { name: new RegExp(`^${name}(:|$)`) })
+
+/** Adds a filter above a table, and leaves its choices open. */
+export async function openNewFilter(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Add filter' }).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+  await expect(filterChip(page, name)).toBeVisible()
+  // Until then, there are two menus.
+  await expect(page.getByRole('menu', { name: 'Add filter' })).toHaveCount(0)
+}
+
+/** Adds a filter with these choices. */
+export async function addFilter(
+  page: Page,
+  name: string,
+  ...choices: string[]
+) {
+  await openNewFilter(page, name)
+  for (const choice of choices) {
+    const item = page.getByRole('menuitemcheckbox', {
+      name: choice,
+      exact: true,
+    })
+    await item.click()
+    await expect(item).toBeChecked()
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(filterChip(page, name)).toBeFocused()
+}
+
+export const resetButton = (page: Page) =>
+  page
+    .getByRole('group', { name: 'Filters' })
+    .getByRole('button', { name: 'Reset' })
+
 /** Asks before someone leaves while their application is being sent. */
 export const leaveQuestion = (at: Page | FrameLocator) =>
   at.getByRole('alertdialog', { name: 'Your application is still being sent' })

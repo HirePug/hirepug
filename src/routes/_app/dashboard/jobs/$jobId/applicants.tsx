@@ -3,6 +3,7 @@ import {
   Link,
   createFileRoute,
   stripSearchParams,
+  useRouter,
 } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Suspense, useRef, useState } from 'react'
@@ -11,6 +12,14 @@ import { z } from 'zod'
 import { CopyButton } from '#/components/actions.tsx'
 import { ApplicationTable } from '#/components/application-table.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
+import {
+  canLoadHere,
+  isSamePage,
+  loadChosen,
+  useAddress,
+  useCanLoad,
+  zoneOf,
+} from '#/components/filter-bar.tsx'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { EmptyState, LoadingPart, Tabs, tabLink } from '#/components/page.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
@@ -24,9 +33,11 @@ import {
 import type { StageChanges } from '#/components/stage-change.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
-  applicationFilterSchema,
   applicationTabSchema,
+  noFilter,
+  tableFilterSchema,
 } from '#/lib/application.ts'
+import type { ApplicationConditions } from '#/lib/application.ts'
 import { withAutomaticEmails } from '#/lib/email-limit.ts'
 import {
   applicationsQuery,
@@ -37,7 +48,7 @@ import { keysOf } from '#/lib/jobs.ts'
 import { boardOrders, sortCards } from '#/lib/pipeline.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
-  validateSearch: applicationFilterSchema.pick({ q: true, page: true }).extend({
+  validateSearch: tableFilterSchema.extend({
     tab: applicationTabSchema.default('active').catch('active'),
     view: z.enum(['board', 'table']).default('board').catch('board'),
     order: z.enum(keysOf(boardOrders)).default('wait').catch('wait'),
@@ -45,15 +56,14 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
   search: {
     middlewares: [
       stripSearchParams({
-        q: '',
+        ...tableFilterSchema.parse({}),
         tab: 'active',
-        page: 1,
         view: 'board',
         order: 'wait',
       }),
     ],
   },
-  loaderDeps: ({ search: { order, ...search } }) => search,
+  loaderDeps: ({ search: { order, rows, ...search } }) => search,
   loader: async ({
     context: { queryClient },
     params: { jobId },
@@ -77,7 +87,11 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
         await queryClient.ensureQueryData(pipelineQuery(jobId))
       } else {
         const { stages } = await queryClient.ensureQueryData(jobQuery(jobId))
-        await queryClient.ensureQueryData(tableQuery(jobId, stages, search))
+        await Promise.all([
+          loadChosen(queryClient, search),
+          canLoadHere(search) &&
+            queryClient.ensureQueryData(tableQuery(jobId, stages, search)),
+        ])
       }
     }
     // Resting on a link only starts it. A click would wait for this loader too,
@@ -90,21 +104,36 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
   component: Applicants,
 })
 
+/** Without the ticked rows, which do not change what is loaded. */
+type TableSearch = Omit<z.output<typeof tableFilterSchema>, 'rows'> & {
+  tab: string
+}
+
 /** The people in the chosen tab, or in process if its stage is gone. */
 function tableQuery(
   jobId: string,
   stages: { id: string }[],
-  { q, page, tab }: { q: string; page: number; tab: string },
+  search: TableSearch,
 ) {
   return applicationsQuery({
-    q,
-    page,
-    stage: '',
-    status: '',
-    tab: shownTab(tab, stages),
-    jobId,
+    ...conditionsOf(jobId, stages, search),
+    page: search.page,
     withIds: true,
   })
+}
+
+const conditionsOf = (
+  jobId: string,
+  stages: { id: string }[],
+  search: TableSearch,
+): ApplicationConditions => {
+  const { page, rows, ...filter } = tableFilterSchema.parse(search)
+  return {
+    ...filter,
+    timeZone: zoneOf(filter),
+    jobId,
+    tab: shownTab(search.tab, stages),
+  }
 }
 
 const shownTab = (tab: string, stages: { id: string }[]) =>
@@ -166,7 +195,9 @@ function Applicants() {
           options={views}
           value={view}
           onChange={(value) =>
-            navigate({ search: (previous) => ({ ...previous, view: value }) })
+            navigate({
+              search: (previous) => ({ ...previous, view: value, rows: [] }),
+            })
           }
         />
         {view === 'board' && (
@@ -349,10 +380,36 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
     isPlaceholderData,
   } = useQuery({
     ...tableQuery(jobId, job.stages, search),
+    enabled: useCanLoad(search),
     // The page for errors, unless there is something to show.
     throwOnError: (_, query) => query.state.data === undefined,
   })
   const tab = shownTab(search.tab, job.stages)
+  const router = useRouter()
+  const page = Route.useMatch({ select: ({ pathname }) => pathname })
+  const {
+    rows: picked,
+    page: _,
+    ...filter
+  } = useAddress(tableFilterSchema, search)
+  const pick = (ids: string[], on: boolean) => {
+    // Someone can be on another page by the time that their change is saved, or
+    // have other rows there. Neither is touched.
+    const { pathname, search: latest } = router.latestLocation
+    if (!isSamePage(pathname, page)) return
+    const before = tableFilterSchema.parse(latest).rows
+    if (!on && !ids.some((id) => before.includes(id))) return
+    const others = before.filter((id) => !ids.includes(id))
+    void navigate({
+      search: (previous) => ({
+        ...previous,
+        rows: on ? [...others, ...ids] : others,
+      }),
+      replace: true,
+      resetScroll: false,
+      ignoreBlocker: true,
+    })
+  }
   const tabs = (
     <StageTabs tab={tab} stages={job.stages} counts={result?.tabCounts} />
   )
@@ -368,20 +425,42 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
     <>
       {tabs}
       <ApplicationTable
-        filter={{ q: search.q, page: search.page, stage: '', status: '' }}
+        filter={{ ...noFilter, ...filter }}
+        conditions={conditionsOf(jobId, job.stages, search)}
         tab={tab}
-        onFilter={(changes) =>
+        picked={picked}
+        onPick={pick}
+        onChange={(change, isSameStep) =>
           navigate({
-            search: (previous) => ({ ...previous, ...changes }),
-            replace: 'q' in changes,
-            resetScroll: !('q' in changes),
+            search: (previous) => ({
+              ...previous,
+              ...tableFilterSchema.parse(change({ ...noFilter, ...previous })),
+              page: 1,
+              rows: [],
+            }),
+            replace: isSameStep,
+            resetScroll: false,
+          })
+        }
+        onReset={() =>
+          navigate({
+            search: ({ tab: sameTab, view, order }) => ({
+              tab: sameTab,
+              view,
+              order,
+            }),
+            resetScroll: false,
+          })
+        }
+        onPage={(next) =>
+          navigate({
+            search: (previous) => ({ ...previous, page: next, rows: [] }),
           })
         }
         result={result}
         loading={isPlaceholderData}
         stages={job.stages}
         canWork={job.rights.workWithCandidates}
-        jobId={jobId}
         isSample={job.isSample}
         changes={moves}
       />
@@ -418,7 +497,12 @@ function StageTabs({
         <Link
           key={id}
           from={Route.fullPath}
-          search={(previous) => ({ ...previous, tab: id, page: 1 })}
+          search={(previous) => ({
+            ...previous,
+            tab: id,
+            page: 1,
+            rows: [],
+          })}
           resetScroll={false}
           // The router compares the whole address, also the page.
           activeOptions={{ exact: true }}

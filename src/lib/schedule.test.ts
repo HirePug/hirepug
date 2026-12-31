@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   describeDay,
+  nextDay,
+  startOfDay,
   findOverlaps,
   groupByDay,
   startingSoon,
@@ -109,4 +111,18 @@ describe('startingSoon', () => {
       'Sven started 10 minutes ago',
     )
   })
+})
+
+it('a day begins at its first moment, also when clocks change at midnight', () => {
+  const start = (day: string, zone: string) =>
+    startOfDay(day, zone).toISOString()
+  expect(start('2026-12-02', 'Asia/Tokyo')).toBe('2026-12-01T15:00:00.000Z')
+  // There is no 00:00 on these days.
+  expect(start('2026-09-06', 'America/Santiago')).toBe(
+    '2026-09-06T04:00:00.000Z',
+  )
+  expect(start('2026-03-29', 'Asia/Beirut')).toBe('2026-03-28T22:00:00.000Z')
+  // It is 00:00 twice on this one.
+  expect(start('2026-11-01', 'America/Havana')).toBe('2026-11-01T04:00:00.000Z')
+  expect(nextDay('2026-12-31')).toBe('2027-01-01')
 })
