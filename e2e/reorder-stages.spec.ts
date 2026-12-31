@@ -596,7 +596,8 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
 test('a quick drag near the bottom of the screen lands where it was let go', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 375, height: 667 })
+  // High enough for the four rows between the ends.
+  await page.setViewportSize({ width: 375, height: 900 })
   await signUpWithCompany(page, 'Owner', 'Quick Hands')
   await createDraft(page, 'Gardener', 'Plants')
   const jobId = page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
@@ -795,8 +796,9 @@ test('Edit on a column opens the stage in the list', async ({ page }) => {
 })
 
 test.describe('on a phone', () => {
-  // High enough for the row that Screening goes past.
-  test.use({ viewport: { width: 375, height: 900 }, hasTouch: true })
+  // High enough for the row after the place of Screening. The page scrolls to
+  // show it, which would move the list under the finger.
+  test.use({ viewport: { width: 375, height: 1400 }, hasTouch: true })
 
   test('the list fits, and a finger drags only by the handle', async ({
     page,
@@ -832,6 +834,7 @@ test.describe('on a phone', () => {
     const order = ['Applied', 'Interview', 'Screening', 'Offer', 'Hired']
     await expectStages(page, order)
 
+    await page.setViewportSize({ width: 375, height: 900 })
     // A little above the row, so there is room to scroll down.
     await row(page, 'Screening').evaluate((element) =>
       window.scrollBy(0, element.getBoundingClientRect().top - 300),

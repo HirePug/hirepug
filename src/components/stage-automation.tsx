@@ -101,15 +101,19 @@ export function AutomaticEmailForm({
   const [active, setActive] = useState(start?.active ?? true)
   const [removing, setRemoving] = useState(false)
 
-  async function save(next: AutomaticEmail | null) {
+  /** The second click of a double click does not land on what is below. */
+  function close() {
     takeSecondClick()
+    onCancel()
+  }
+  async function save(next: AutomaticEmail | null) {
     if (
       next &&
       original &&
       !sender.gone &&
       keysOf(next).every((key) => next[key] === original[key])
     ) {
-      return onCancel()
+      return close()
     }
     try {
       // Without what the page adds to it.
@@ -117,6 +121,8 @@ export function AutomaticEmailForm({
         next,
         automaticEmailSchema.nullable().parse(original ?? null),
       )
+      // Not before: after a refusal, the next press must count.
+      takeSecondClick()
     } catch (error) {
       const message = errorMessage(error)
       if (message === senderRefused) throw new Error(sender.refusal)
@@ -247,10 +253,7 @@ export function AutomaticEmailForm({
             variant="ghost"
             size="sm"
             className="px-3.5"
-            onClick={() => {
-              takeSecondClick()
-              onCancel()
-            }}
+            onClick={close}
           >
             Cancel
           </Button>
