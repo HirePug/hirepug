@@ -288,6 +288,8 @@ test.describe('while it is removed', () => {
       // The page handles that answer before the lists arrive.
       await page.waitForTimeout(500)
       lists.resolve()
+      // Or a later request is still in hand when the test ends.
+      await page.unrouteAll({ behavior: 'wait' })
     }
   }
 
