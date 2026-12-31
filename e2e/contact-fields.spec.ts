@@ -133,6 +133,12 @@ test('the new fields go from the settings through the form to the candidate', as
   ]
   await visitor.goto(address.replace('/jobs/', '/embed/'))
   await expect(labels(visitor)).toHaveText(every)
+  await choice(page, 'Pronouns', 'Optional').click()
+  await expect(page.getByText('Pronouns is now optional')).toBeVisible()
+  await visitor.reload()
+  await expect(labels(visitor).nth(3)).toHaveText('Pronouns (optional)')
+  await choice(page, 'Pronouns', 'Required').click()
+  await expect(page.getByText('Pronouns is now required')).toBeVisible()
   await visitor.goto(address)
   await expect(labels(visitor)).toHaveText(every)
 
@@ -154,6 +160,15 @@ test('the new fields go from the settings through the form to the candidate', as
   )
   await expect(wrongLink).toHaveCount(3)
   await expect(field('Pronouns')).toBeFocused()
+  const applications = () =>
+    queryDatabase<{ day: string; website: string | null }>(
+      'open',
+      `select birth_date::text as day, website_url as website
+       from application join candidate on candidate.id = candidate_id
+       where candidate.email = $1`,
+      [email],
+    )
+  expect(await applications()).toEqual([])
 
   // A day without a year reads as empty.
   await field('Date of birth').press('0')
@@ -184,6 +199,36 @@ test('the new fields go from the settings through the form to the candidate', as
   await visitor.setViewportSize({ width: 375, height: 800 })
   await expectNothingWider(visitor.locator('form'))
   await visitor.waitForTimeout(3000)
+  // Past the checks in the browser, the server refuses them too.
+  for (const [name, value] of [
+    ['birthDate', '2999-01-01'],
+    ['birthDate', '1899-12-31'],
+    ['pronouns', 'p'.repeat(41)],
+    ['address', 'a'.repeat(301)],
+    ['xUrl', 'javascript:alert(1)'],
+  ] as const) {
+    await visitor.evaluate(
+      ([key, wrong]) => {
+        const original = window.fetch
+        window.fetch = new Proxy(original, {
+          apply(_, self, args: Parameters<typeof fetch>) {
+            const body = args[1]?.body
+            if (body instanceof FormData) body.set(key, wrong)
+            window.fetch = original
+            return Reflect.apply(original, self, args)
+          },
+        })
+      },
+      [name, value] as const,
+    )
+    const answer = visitor.waitForResponse(
+      (response) => response.request().method() === 'POST',
+    )
+    await send(visitor)
+    expect((await answer).status(), `${name} ${value}`).toBe(400)
+    await expect(visitor.getByText(/This form has changed/)).toBeVisible()
+  }
+  expect(await applications()).toEqual([])
   // Turned off after the form was opened.
   await choice(page, 'Website', 'Off').click()
   await expect(page.getByText('Website is now off')).toBeVisible()
@@ -191,14 +236,7 @@ test('the new fields go from the settings through the form to the candidate', as
   await expect(
     visitor.getByRole('heading', { name: 'Thank you for applying' }),
   ).toBeVisible()
-  const stored = await queryDatabase<{ day: string; website: string | null }>(
-    'open',
-    `select birth_date::text as day, website_url as website
-     from application join candidate on candidate.id = candidate_id
-     where candidate.email = $1`,
-    [email],
-  )
-  expect(stored).toEqual([{ day: '1990-03-04', website: null }])
+  expect(await applications()).toEqual([{ day: '1990-03-04', website: null }])
 
   await page.setViewportSize({ width: 375, height: 800 })
   await page.goto(tab.replace(/form$/, 'applicants'))
@@ -257,7 +295,19 @@ test('the team enters, changes and clears the new details', async ({
   await fillDetails(dialog, 'Ann One')
   await dialog.getByRole('button', { name: 'Add candidate' }).click()
   await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const showsLinks = async () => {
+    for (const [label, address] of [
+      ['GitHub', details['GitHub URL']],
+      ['X', details['X URL']],
+      ['Website', details.Website],
+    ] as const)
+      await expect(detail(page, label).getByRole('link')).toHaveAttribute(
+        'href',
+        address,
+      )
+  }
   await expect(detail(page, 'Address')).toHaveText('Main Street 1\nBerlin')
+  await showsLinks()
 
   await page.goto('/dashboard/candidates?view=pool')
   await expect(async () => {
@@ -268,6 +318,7 @@ test('the team enters, changes and clears the new details', async ({
   await dialog.getByRole('button', { name: 'Add to talent pool' }).click()
   await expect(page.getByRole('heading', { name: 'Ben Two' })).toBeVisible()
   await expect(detail(page, 'Date of birth')).toHaveText('4 Mar 1990')
+  await showsLinks()
 
   // The form follows newer details, except where someone typed.
   const edit = page.getByRole('button', { name: 'Edit details' })
