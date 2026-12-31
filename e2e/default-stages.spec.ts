@@ -3,6 +3,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  queryDatabase,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -279,4 +280,75 @@ test('an admin can change the default stages, and a member cannot', async ({
   await button(helper, 'Delete Interview').click()
   await expect(helper.getByText('Interview deleted.')).toBeVisible()
   await expectStages(helper, ['Applied', 'Offer', 'Hired'])
+})
+
+test('a panel stays closed when its stage comes back', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Returning Names')
+  await openDefaults(page)
+  const panel = page.getByRole('form', { name: 'Scorecard of Interview' })
+  const status = page.getByRole('main').getByRole('status')
+  for (const [change, note] of [
+    [() => rename(page, 'Interview', 'Talk'), 'Interview is now called Talk.'],
+    [() => button(page, 'Delete Interview').click(), 'Interview deleted.'],
+  ] as const) {
+    await button(page, 'Scorecard of Interview').click()
+    await expect(panel).toBeVisible()
+    // It stays open when nothing came of it.
+    await page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    )
+    await change()
+    await expect(status).toContainText('HirePug could not be reached')
+    await expect(panel).toBeVisible()
+    await page.unroute('**/_serverFn/**')
+    if (note.includes('Talk')) await page.keyboard.press('Escape')
+    await change()
+    await expect(status).toContainText(note)
+    await expect(panel).toHaveCount(0)
+    await undo(page)
+    await expectStages(page, five)
+    await expect(status).toBeEmpty()
+    await expect(panel).toHaveCount(0)
+  }
+})
+
+test('a default stage says where to make a scorecard when there is none', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await signUpWithCompany(page, 'Owner', 'Bare Stages')
+  const archive = (archived: boolean, name: string) =>
+    queryDatabase(
+      'open',
+      `update scorecard set archived = $2 from organization
+       where organization.id = organization_id and organization.name = $1
+         and scorecard.name like $3`,
+      ['Bare Stages', String(archived), name],
+    )
+  const line = page.getByText(
+    'There are no scorecards to choose from. Add one with traits in Settings, Scorecards.',
+  )
+  const menu = page.getByLabel('Scorecard', { exact: true })
+  await openDefaults(page)
+  await button(page, 'Scorecard of Interview').click()
+  await expect(menu.getByRole('option')).toHaveCount(4)
+  await expect(line).toHaveCount(0)
+
+  await archive(true, '%')
+  await openDefaults(page)
+  await button(page, 'Scorecard of Interview').click()
+  await expect(line).toBeVisible()
+  await expect(menu.getByRole('option')).toHaveText(['No scorecard'])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  )
+  await line.getByRole('link', { name: 'Settings, Scorecards' }).click()
+  await expect(page).toHaveURL(/settings\/scorecards$/)
+  await expect(button(page, 'Add scorecard')).toBeVisible()
+
+  await archive(false, 'Values%')
+  await openDefaults(page)
+  await button(page, 'Scorecard of Interview').click()
+  await expect(menu.getByRole('option')).toHaveCount(2)
+  await expect(line).toHaveCount(0)
 })

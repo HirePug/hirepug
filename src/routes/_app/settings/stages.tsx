@@ -1,5 +1,5 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import {
@@ -163,6 +163,20 @@ function ScorecardChoice({
         error={
           gone &&
           `"${gone.name}" is no longer in the list. Choose another scorecard.`
+        }
+        hint={
+          items.length === 0 && (
+            <>
+              There are no scorecards to choose from. Add one with traits in{' '}
+              <Link
+                to="/settings/scorecards"
+                className="text-link underline underline-offset-2"
+              >
+                Settings, Scorecards
+              </Link>
+              .
+            </>
+          )
         }
         onChange={(event) => {
           const { value: id } = event.target

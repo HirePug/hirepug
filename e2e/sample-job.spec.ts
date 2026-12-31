@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import {
   addTeammate,
   createDraft,
@@ -260,6 +260,10 @@ test('leaving while it is removed keeps what is typed elsewhere', async ({
 })
 
 test.describe('while it is removed', () => {
+  /** The other changes on these pages all send data. */
+  const isRemoval = (request: Request) =>
+    request.method() === 'POST' && request.postData() === null
+
   /** Holds back the removal, and what the page loads meanwhile, which is then
    * from before the removal. */
   async function hold(page: Page) {
@@ -268,10 +272,8 @@ test.describe('while it is removed', () => {
     let asked = 0
     let answered = 0
     await page.route('**/_serverFn/**', async (route) => {
-      if (route.request().method() === 'POST') {
-        await removal.promise
-        return route.continue()
-      }
+      if (isRemoval(route.request())) await removal.promise
+      if (route.request().method() === 'POST') return route.continue()
       asked++
       const response = await route.fetch()
       answered++
@@ -280,8 +282,8 @@ test.describe('while it is removed', () => {
     })
     return async () => {
       await expect.poll(() => asked > 0 && asked === answered).toBe(true)
-      const removed = page.waitForResponse(
-        (response) => response.request().method() === 'POST',
+      const removed = page.waitForResponse((response) =>
+        isRemoval(response.request()),
       )
       removal.resolve()
       await (await removed).finished()

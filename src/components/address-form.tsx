@@ -1,8 +1,9 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import {
   Field,
   FormError,
   NativeSelectField,
+  SubmitButton,
   useForm,
 } from '#/components/form.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -30,7 +31,10 @@ export function AddressForm({
   onCancel: () => void
 }) {
   const noteId = useId()
-  const { form, errors, formError } = useForm(addressSchema, onSave)
+  const { form, errors, formError, pending } = useForm(addressSchema, onSave)
+  // Undefined until someone chooses, so that it follows a change by someone else.
+  const [chosen, setChosen] = useState<string>()
+  const savedCountry = address?.countryCode ?? ''
   const field = (part: keyof Address) => ({
     name: part,
     defaultValue: address?.[part],
@@ -41,6 +45,7 @@ export function AddressForm({
   return (
     <form
       {...form}
+      data-saving={pending ? '' : undefined}
       aria-label={`Address of ${name}`}
       aria-describedby={noteId}
       onKeyDown={(event) => {
@@ -74,9 +79,21 @@ export function AddressForm({
           {...field('city')}
         />
       </div>
-      <div className={rowClass}>
+      <div
+        className={rowClass}
+        // The text fields tell by themselves.
+        data-unsaved={
+          (chosen ?? savedCountry) === savedCountry ? undefined : ''
+        }
+      >
         <Field label="Region or state" {...field('region')} />
-        <NativeSelectField label="Country" {...field('countryCode')}>
+        <NativeSelectField
+          label="Country"
+          {...field('countryCode')}
+          defaultValue={undefined}
+          value={chosen ?? savedCountry}
+          onChange={(event) => setChosen(event.target.value)}
+        >
           <option value="">No country</option>
           {Object.entries(countries).map(([code, country]) => (
             <option key={code} value={code}>
@@ -86,9 +103,9 @@ export function AddressForm({
         </NativeSelectField>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={busy}>
+        <SubmitButton pending={pending || busy} size="sm">
           Save address
-        </Button>
+        </SubmitButton>
         <Button
           type="button"
           variant="ghost"

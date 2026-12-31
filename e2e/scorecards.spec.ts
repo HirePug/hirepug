@@ -31,6 +31,11 @@ const verdict = (page: Page, name: string) =>
   page.getByRole('radio', { name, exact: true })
 const draftSaved = (page: Page) => page.getByText('Draft saved')
 const skills = 'Job knowledge, Problem solving, Quality of work'
+const question = 'You have unsaved changes. Leave without saving?'
+const link = (page: Page, name: string) =>
+  page.getByRole('link', { name, exact: true })
+const heading = (page: Page, name: string) =>
+  page.getByRole('heading', { name, exact: true, level: 1 })
 
 /** Opens a page once React is ready. */
 const open = (page: Page, path: string) =>
@@ -63,6 +68,29 @@ async function comeBack(page: Page) {
     (await page.evaluate(() => Date.now())) + 60_000,
   )
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+}
+
+/** Answers the questions of the browser, and keeps them. */
+function answerQuestions(page: Page) {
+  const answers = { leave: false, asked: [] as string[] }
+  page.on('dialog', (dialog) => {
+    answers.asked.push(dialog.message())
+    return answers.leave ? dialog.accept() : dialog.dismiss()
+  })
+  return answers
+}
+
+/** Holds back every save. The function it returns lets them work, or fail. */
+async function holdSaves(page: Page) {
+  const held = Promise.withResolvers<boolean>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await ((await held.promise) ? route.continue() : route.abort())
+  })
+  return async (works: boolean) => {
+    held.resolve(works)
+    await page.unrouteAll({ behavior: 'wait' })
+  }
 }
 
 /** Something has the focus, with an outline that can be seen. */
@@ -390,6 +418,318 @@ test('traits can be typed when the scorecards do not load', async ({
   await expect(trait(page, 1)).toHaveValue('Speed')
   await button(page, 'Save scorecard').click()
   await expect(row(page, 'Interview')).toContainText('Speed')
+})
+
+test('a stage opens its scorecard again only after the save', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Slow Cards')
+  await createDraft(page, 'Cook', 'Work')
+  await link(page, 'Stages').click()
+  await page.waitForLoadState('networkidle')
+  const opener = button(page, 'Scorecard of Interview')
+  const panel = form(page, 'Scorecard of Interview')
+  // Another panel stays as it is.
+  await button(page, 'Scorecard of Offer').click()
+  const other = form(page, 'Scorecard of Offer')
+  await trait(other, 1).fill('Salary')
+  for (const [typed, works, kept] of [
+    ['Speed', true, 'Speed'],
+    ['Care', false, 'Speed'],
+  ] as const) {
+    await opener.click()
+    await trait(panel, 1).fill(typed)
+    const release = await holdSaves(page)
+    await button(panel, 'Save scorecard').click()
+    await button(panel, 'Cancel').click()
+    await expect(panel).toHaveCount(0)
+    await expect(opener).toBeDisabled()
+    await release(works)
+    await expect(
+      page.getByText(
+        works
+          ? 'Scorecard of Interview saved.'
+          : /HirePug could not be reached/,
+      ),
+    ).toBeVisible()
+    await expect(opener).toBeFocused()
+    await opener.click()
+    await expect(trait(panel, 1)).toHaveValue(kept)
+    await expect(trait(other, 1)).toHaveValue('Salary')
+    await button(panel, 'Cancel').click()
+  }
+})
+
+test('typed traits are not dropped for another edit unasked', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Asking Cards')
+  await open(page, '/settings/scorecards')
+  const answers = answerQuestions(page)
+  const edit = button(page, 'Edit traits of Skills interview')
+  const editor = form(page, 'Traits of Skills interview')
+  const newName = page.getByLabel('Name of the new scorecard')
+  for (const [opener, opened] of [
+    [
+      'Rename Values interview',
+      page.getByLabel('New name for Values interview'),
+    ],
+    [
+      'Edit traits of Values interview',
+      form(page, 'Traits of Values interview'),
+    ],
+    ['Add scorecard', newName],
+  ] as const) {
+    await edit.click()
+    await trait(editor, 1).fill('Speed')
+    answers.asked = []
+    answers.leave = false
+    await button(page, opener).click()
+    expect(answers.asked).toEqual([question])
+    await expect(trait(editor, 1)).toHaveValue('Speed')
+    await expect(opened).toHaveCount(0)
+    answers.leave = true
+    await button(page, opener).click()
+    await expect(opened).toBeVisible()
+    await expect(editor).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
+
+  // Nothing to lose, so nothing to ask.
+  answers.asked = []
+  await edit.click()
+  await trait(editor, 1).fill('Speed')
+  await trait(editor, 1).fill(' Job knowledge ')
+  await button(editor, 'Move trait 1 down').click()
+  await button(editor, 'Move trait 2 up').click()
+  await button(editor, 'Add trait').click()
+  await button(page, 'Add scorecard').click()
+  await expect(newName).toBeVisible()
+  for (const close of ['Cancel', 'Escape']) {
+    await edit.click()
+    await trait(editor, 1).fill('Speed')
+    if (close === 'Cancel') await button(editor, 'Cancel').click()
+    else await page.keyboard.press('Escape')
+    await button(page, 'Add scorecard').click()
+    await expect(newName).toBeVisible()
+  }
+  await edit.click()
+  await trait(editor, 1).fill('Speed')
+  await button(editor, 'Save traits').click()
+  await expect(row(page, 'Skills interview')).toContainText('Speed, Problem')
+  await edit.click()
+  await link(page, 'Jobs').click()
+  await expect(heading(page, 'Jobs')).toBeVisible()
+  expect(answers.asked).toEqual([])
+})
+
+test('leaving asks once about typed traits', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Leaving Cards')
+  const answers = answerQuestions(page)
+  await createDraft(page, 'Cook', 'Work')
+  await link(page, 'Stages').click()
+  await page.waitForLoadState('networkidle')
+  const names = ['Interview', 'Offer']
+  for (const name of names) {
+    await button(page, `Scorecard of ${name}`).click()
+    await trait(form(page, `Scorecard of ${name}`), 1).fill('Speed')
+  }
+  const stays = async () => {
+    answers.asked = []
+    answers.leave = false
+    await link(page, 'Applicants').click()
+    await expect.poll(() => answers.asked).toEqual([question])
+    await expect(page).toHaveURL(/stages$/)
+    for (const name of names) {
+      await expect(trait(form(page, `Scorecard of ${name}`), 1)).toHaveValue(
+        'Speed',
+      )
+    }
+  }
+  await stays()
+  answers.asked = []
+  await page.goBack()
+  await expect.poll(() => answers.asked).toEqual([question])
+  await expect(page).toHaveURL(/stages$/)
+  await stays()
+  answers.asked = []
+  answers.leave = true
+  await link(page, 'Applicants').click()
+  await expect(page).toHaveURL(/applicants$/)
+  expect(answers.asked).toEqual([question])
+
+  await open(page, '/settings/scorecards')
+  await button(page, 'Edit traits of Skills interview').click()
+  await button(page, 'Remove trait 3').click()
+  answers.asked = []
+  answers.leave = false
+  await link(page, 'Jobs').click()
+  await expect.poll(() => answers.asked).toEqual([question])
+  await expect(trait(page, 2)).toHaveValue('Problem solving')
+  await expect(trait(page, 3)).toHaveCount(0)
+  answers.leave = true
+  await link(page, 'Jobs').click()
+  await expect(heading(page, 'Jobs')).toBeVisible()
+})
+
+test('leaving while traits are saved asks nothing, and says when it fails', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Parting Cards')
+  const answers = answerQuestions(page)
+  // Another page that is open by then, and one that still loads.
+  for (const isLoading of [false, true]) {
+    await open(page, '/settings/scorecards')
+    await button(page, 'Edit traits of Skills interview').click()
+    await trait(page, 1).fill('Speed')
+    const save = Promise.withResolvers<void>()
+    const lists = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') {
+        await save.promise
+        return route.abort()
+      }
+      if (isLoading) await lists.promise
+      await route.continue()
+    })
+    await button(page, 'Save traits').click()
+    await link(page, 'Candidates').click()
+    await expect(page).toHaveURL(/candidates$/)
+    if (!isLoading) await expect(heading(page, 'Candidates')).toBeVisible()
+    save.resolve()
+    // The page asks for its data again before it says so.
+    if (isLoading) {
+      await page.waitForTimeout(500)
+      lists.resolve()
+    }
+    await expect(
+      page
+        .locator('[data-sonner-toast]')
+        .getByText(/^The traits of Skills interview were not saved\. ./),
+    ).toBeVisible()
+    await expect(heading(page, 'Candidates')).toBeVisible()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+  expect(answers.asked).toEqual([])
+})
+
+test('a reload asks while traits are saved, also after "Cancel"', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Reloaded Cards')
+  await open(page, '/settings/scorecards')
+  const wouldAsk = () =>
+    page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    )
+  await button(page, 'Edit traits of Skills interview').click()
+  expect(await wouldAsk()).toBe(false)
+  await trait(page, 1).fill('Speed')
+  expect(await wouldAsk()).toBe(true)
+  const release = await holdSaves(page)
+  await button(page, 'Save traits').click()
+  expect(await wouldAsk()).toBe(true)
+  await button(page, 'Cancel').click()
+  expect(await wouldAsk()).toBe(true)
+  await release(true)
+  await expect(
+    page.getByText('Traits of Skills interview saved.'),
+  ).toBeVisible()
+  await expect.poll(wouldAsk).toBe(false)
+})
+
+test('Undo works while traits are typed, except for the new scorecard', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Undone Cards')
+  await open(page, '/settings/scorecards')
+  const names = page.getByRole('main').locator('ol > [data-item]')
+  const order = (...all: string[]) =>
+    expect(names).toContainText(all.map((name) => new RegExp(name)))
+  const three = ['Screening', 'Skills', 'Values']
+  await order(...three)
+  await button(page, 'Edit traits of Skills interview').click()
+  const editor = form(page, 'Traits of Skills interview')
+  await trait(editor, 1).fill('Speed')
+  await button(page, 'Move Values interview up').click()
+  await expect(page.getByText(/^Values interview moved/)).toBeVisible()
+  await undo(page)
+  await expect(page.getByText(/^Values interview moved/)).toHaveCount(0)
+  await expect(button(page, 'Rename Values interview')).toBeFocused()
+  await expect(trait(editor, 1)).toHaveValue('Speed')
+
+  await button(page, 'Move Skills interview up').click()
+  await expect(page.getByText(/^Skills interview moved/)).toBeVisible()
+  await undo(page)
+  await expect(page.getByText(/^Skills interview moved/)).toHaveCount(0)
+  await expect(button(page, 'Move Skills interview up')).toBeFocused()
+  await expect(trait(editor, 1)).toHaveValue('Speed')
+  await button(editor, 'Cancel').click()
+  await order(...three)
+
+  await button(page, 'Add scorecard').click()
+  await page.getByLabel('Name of the new scorecard').fill('Trial day')
+  await page.keyboard.press('Enter')
+  await expect(trait(page, 1)).toBeFocused()
+  await expect(page.getByText('Trial day added.')).toBeVisible()
+  await expect(button(page, 'Undo')).toHaveCount(0)
+  await button(page, 'Archive Values interview').click()
+  await expect(page.getByText('Values interview archived.')).toBeVisible()
+  await undo(page)
+  await order(...three, 'Trial day')
+})
+
+test('the arrows of a scorecard stand beside its name, above the form', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Level Cards')
+  await open(page, '/settings/scorecards')
+  await button(page, 'Edit traits of Skills interview').click()
+  const editor = form(page, 'Traits of Skills interview')
+  const up = (await button(page, 'Move Skills interview up').boundingBox())!
+  const name = (await page
+    .getByRole('main')
+    .getByText('Skills interview', { exact: true })
+    .boundingBox())!
+  const field = (await trait(editor, 1).boundingBox())!
+  expect(
+    Math.abs(up.y + up.height / 2 - (name.y + name.height / 2)),
+  ).toBeLessThanOrEqual(8)
+  expect(up.y + up.height).toBeLessThanOrEqual(field.y)
+})
+
+test('a late focus after "Remove trait" and "Try again" pulls nobody back', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Late Focus')
+  await createDraft(page, 'Cook', 'Work')
+  await setTraits('Late Focus', ['Speed', 'Care', 'Taste'], 'Interview')
+  await link(page, 'Stages').click()
+  await page.waitForLoadState('networkidle')
+  await page.route('**/_serverFn/**', (route) => route.abort())
+  await button(page, 'Scorecard of Interview').click()
+  await expect(button(page, 'Try again')).toBeVisible()
+  await page.unroute('**/_serverFn/**')
+  // From here on, whatever the page does a moment later waits for `runFor`.
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 60_000)
+
+  await button(page, 'Remove trait 1').press('Enter')
+  await expect(trait(page, 1)).toHaveValue('Care')
+  await button(page, 'Move trait 1 down').focus()
+  await page.clock.runFor(1000)
+  await expect(button(page, 'Move trait 1 down')).toBeFocused()
+
+  const answer = page.waitForResponse('**/_serverFn/**')
+  await button(page, 'Try again').press('Enter')
+  await (await answer).finished()
+  // The page has the answer by then, and waits for its clock.
+  await page.waitForTimeout(500)
+  await button(page, 'Add trait').focus()
+  await page.clock.runFor(1000)
+  await expect(page.getByLabel('Start from')).toBeVisible()
+  await expect(button(page, 'Add trait')).toBeFocused()
 })
 
 test('stars and a note are part of the draft and of the review', async ({
