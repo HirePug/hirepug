@@ -589,21 +589,23 @@ function ReviewForm({
       throw error
     })
 
+  const { queryKey } = applicationQuery(applicationId)
+  const shownReviews = () => queryClient.getQueryData(queryKey)?.reviews ?? []
   /** Shows the answer to a save. A review of theirs for another stage that is not
    * in it went with its stage, or was deleted in another tab. Only all of the
-   * application tells which. */
-  async function show(reviews: ApplicationDetails['reviews']) {
-    const { queryKey } = applicationQuery(applicationId)
-    const isMissing = queryClient
-      .getQueryData(queryKey)
-      ?.reviews.some(
-        (row) =>
-          row.own &&
-          row.stageId !== stage.id &&
-          !reviews.some((now) => now.own && now.stageId === row.stageId),
-      )
-    if (isMissing) await queryClient.invalidateQueries({ queryKey })
-    else showReviews(queryClient, applicationId, reviews)
+   * application tells which, so until that is there, the other stages stay as they
+   * are: the page may have the only copy of a text. */
+  function show(reviews: ApplicationDetails['reviews']) {
+    const others = shownReviews().filter((row) => row.stageId !== stage.id)
+    const isMissing = others.some(
+      (row) =>
+        row.own &&
+        !reviews.some((now) => now.own && now.stageId === row.stageId),
+    )
+    if (!isMissing) return showReviews(queryClient, applicationId, reviews)
+    const here = reviews.filter((row) => row.stageId === stage.id)
+    showReviews(queryClient, applicationId, [...others, ...here])
+    void queryClient.invalidateQueries({ queryKey })
   }
 
   /** The draft that is on its way to the server. */
@@ -630,7 +632,7 @@ function ReviewForm({
       await sending.current
       const reviews = await send(saveReview({ data: { ...to, ...input } }))
       onLeave()
-      await show(reviews)
+      show(reviews)
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success(isSubmitted ? 'Review saved' : 'Review submitted')
       // Gone already after submitting, and they can have pressed "Edit" by now.
@@ -648,12 +650,17 @@ function ReviewForm({
   const [notDeleted, setNotDeleted] = useState('')
   const cancel = useRef<HTMLButtonElement>(null)
   const busy = pending || deleting
-  /** Whether the focus is in the form, or was in a part that is disabled. */
-  const hasFocus = () => box.current?.contains(document.activeElement) === true
-  function leave() {
-    if (busy || hasFocus()) onLeave()
-    onClose()
-  }
+  // However the form goes, such as when its draft was deleted in another tab.
+  const leaveWithFocus = useEffectEvent(() => {
+    const at = document.activeElement
+    const isHere =
+      box.current?.contains(at) ||
+      // The question goes with the form.
+      at?.closest('[role=alertdialog]')
+    // Or it was in a part that is disabled.
+    if (busy || isHere) onLeave()
+  })
+  useLayoutEffect(() => () => leaveWithFocus(), [])
   async function deleteDraft() {
     takeSecondClick()
     clearErrors()
@@ -663,9 +670,7 @@ function ReviewForm({
       try {
         await sending.current
         inDoubt.current = true
-        await show(
-          await orRefused(saveReviewDraft({ data: { ...to, ...empty } })),
-        )
+        show(await orRefused(saveReviewDraft({ data: { ...to, ...empty } })))
       } catch (error) {
         const why = errorMessage(error)
         // Otherwise the draft went with its stage.
@@ -681,6 +686,14 @@ function ReviewForm({
           return
         }
         await queryClient.invalidateQueries({ queryKey: jobsKey })
+        // In case that failed.
+        show(
+          shownReviews().flatMap((row) => {
+            if (row.stageId !== stage.id) return row
+            const isRead = row.hidden > 0 || row.others.length > 0
+            return isRead ? { ...row, own: undefined } : []
+          }),
+        )
       }
     }
     onLeave()
@@ -704,7 +717,7 @@ function ReviewForm({
     clearErrors()
     setNotDeleted('')
     // Nothing is left to copy.
-    if (isLost && !isFilled(read(box.current!))) return leave()
+    if (isLost && !isFilled(read(box.current!))) return onClose()
     setRatings(readRatings(box.current!))
     onChange()
     if (isSubmitted) return
@@ -726,9 +739,10 @@ function ReviewForm({
       const reviews = await send(saveReviewDraft({ data: { ...to, ...data } }))
       inDoubt.current = false
       const latest = reviews.find((row) => row.stageId === stage.id)?.own
-      // Or it was submitted in another tab.
-      if (latest?.status !== 'submitted') setSaved(latest)
-      await show(reviews)
+      show(reviews)
+      // In another tab. `update` says so.
+      if (latest?.status === 'submitted') return
+      setSaved(latest)
       // Another change can be waiting for its turn by now.
       if (isSame(read(element), now)) setDraft(savedLine(latest))
     } catch (error) {
@@ -798,11 +812,18 @@ function ReviewForm({
     // A field that is not there yet starts with what is saved.
     setSaved(own)
     setRatings(next.ratings)
+    // Deleted after all.
+    if (!own) setNotDeleted('')
     const isSaved = isSame(next, own)
     if (isSubmitted && saved?.status !== 'submitted') {
       // Submitted just now, or in another tab.
-      if (isSaved) leave()
-      else setSubmittedElsewhere(true)
+      if (isSaved) onClose()
+      else {
+        setSubmittedElsewhere(true)
+        clearErrors()
+        setNotDeleted('')
+        setAsking(false)
+      }
     } else if (isSaved) setDraft(savedLine(own))
   })
   const known = useRef(own)
@@ -814,7 +835,7 @@ function ReviewForm({
   }, [own])
 
   const leaveIfEmpty = useEffectEvent(() => {
-    if (box.current && !isFilled(read(box.current))) leave()
+    if (box.current && !isFilled(read(box.current))) onClose()
   })
   useLayoutEffect(() => {
     if (isGone) leaveIfEmpty()
@@ -905,12 +926,14 @@ function ReviewForm({
           // Always as tall as one line, so that nothing below it moves.
           <p
             role="status"
-            className={`-my-2 min-h-[1.45em] text-[15px] leading-[1.45] wrap-anywhere ${draft.failed && !isSubmitted ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
+            className={`-my-2 min-h-[1.45em] text-[15px] leading-[1.45] wrap-anywhere ${draft.failed && !isSubmitted && !deleting ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
           >
-            {isSubmitted
-              ? 'You submitted this review in another tab. Your changes here are not saved yet.'
-              : // The error says nearly the same.
-                !(draft.failed && error) && draft.text}
+            {deleting
+              ? 'Deleting draft…'
+              : isSubmitted
+                ? 'You submitted this review in another tab. Your changes here are not saved yet.'
+                : // The error says nearly the same.
+                  !(draft.failed && error) && draft.text}
           </p>
         )}
         <FormError>{isLost ? stageGone : error}</FormError>
