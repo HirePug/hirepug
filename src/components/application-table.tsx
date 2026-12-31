@@ -38,7 +38,7 @@ import {
 import { PAGE_SIZE, applicationStatuses } from '#/lib/application.ts'
 import type { ApplicationFilter, ApplicationStatus } from '#/lib/application.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import { bulkSentText } from '#/lib/email-limit.ts'
+import { bulkSentText, withAutomaticEmails } from '#/lib/email-limit.ts'
 import { changeApplications } from '#/lib/functions/applications.ts'
 import type {
   ApplicationChange,
@@ -743,15 +743,18 @@ function BulkActions({
   /** Reloads the table after a change and says how it went. */
   const report = async (
     people: string[],
-    saved: Promise<number>,
+    saved: ReturnType<typeof changeApplications>,
     done: string,
   ) => {
     const worked = await run(
       () => saved,
-      (changed) =>
-        changed === people.length
-          ? `${candidates(changed)} ${done}`
-          : `${changed} of ${candidates(people.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
+      ({ changed, automatic }) =>
+        withAutomaticEmails(
+          changed === people.length
+            ? `${candidates(changed)} ${done}`
+            : `${changed} of ${candidates(people.length)} ${done}. The others did not need it, or are rejected or withdrawn.`,
+          automatic,
+        ),
     )
     ended()
     if (worked) onDone(people)

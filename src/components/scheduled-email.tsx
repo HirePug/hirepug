@@ -53,7 +53,8 @@ export function ScheduledButtons({
 }: {
   applicationId: string
   emailId: string
-  onEdit: (button: HTMLElement) => void
+  /** Without it, the email can't be edited. */
+  onEdit?: (button: HTMLElement) => void
 }) {
   const run = useAction(jobsKey)
   const [sending, setSending] = useState(false)
@@ -78,14 +79,16 @@ export function ScheduledButtons({
 
   return (
     <div className="-mx-3.5 -mb-1 flex flex-wrap">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="px-3.5"
-        onClick={(event) => onEdit(event.currentTarget)}
-      >
-        Edit
-      </Button>
+      {onEdit && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="px-3.5"
+          onClick={(event) => onEdit(event.currentTarget)}
+        >
+          Edit
+        </Button>
+      )}
       <Button
         variant="ghost"
         size="sm"

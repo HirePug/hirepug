@@ -195,6 +195,7 @@ export async function queueEmail(
     | 'noteId'
     | 'sentBy'
     | 'sendAs'
+    | 'automaticStageId'
     | 'toCandidate'
     | 'body'
     | 'scheduledFor'

@@ -256,10 +256,11 @@ export const sayNotSent = (what: string, message: string) =>
   isSavedBefore(message) ? toast.error(message) : sayNotSaved(what, message)
 
 type Sender = { id: string; name: string; signature?: string }
+type Senders = (Sender & { email: string })[]
 
 /** Whose name an email carries: a choice from who can write to the candidates. */
 export function useSender(
-  senders: ApplicationDetails['senders'],
+  senders: Senders,
   start: Sender,
   /** Says that an email can't carry someone's name. */
   refusalOf = ({ name }: Sender) =>
@@ -300,7 +301,7 @@ export function SenderField({
   onChange,
 }: {
   sender: ReturnType<typeof useSender>
-  senders: ApplicationDetails['senders']
+  senders: Senders
   viewerId: string
   disabled: boolean
   formError?: string

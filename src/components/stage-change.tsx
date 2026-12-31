@@ -14,6 +14,8 @@ import type {
   listApplications,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
+import { withAutomaticEmails } from '#/lib/email-limit.ts'
+import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import type { stageKinds } from '#/lib/jobs.ts'
 
 export type Stage = {
@@ -39,7 +41,7 @@ export type StageChange = {
   undoes?: Last
 }
 /** The last change, which can be undone. */
-type Last = StageChange & { from: Stage }
+type Last = StageChange & { from: Stage; automatic?: AutomaticEmails }
 export type StageChanges = ReturnType<typeof useStageChanges>
 
 const mutationKey = ['move-application']
@@ -102,14 +104,14 @@ export function useStageChanges(
     scope: { id: 'move-application' },
     // Fails without a connection, instead of waiting for one.
     networkMode: 'always',
-    mutationFn: ({ card, to }: StageChange) =>
+    mutationFn: ({ card, to, undoes }: StageChange) =>
       changeApplication(
         card.id,
         to === 'reject'
           ? { action: 'reject', reasonId: '', details: '' }
           : to === 'restore'
             ? { action: 'restore' }
-            : { action: 'move', stageId: to.id },
+            : { action: 'move', stageId: to.id, isUndo: undoes !== undefined },
       ),
     onMutate: async ({ card, to }) => {
       setSaving((ids) => [...ids, card.id])
@@ -132,11 +134,11 @@ export function useStageChanges(
         place(card, to.id)
       }
     },
-    onSuccess: (_, done) => {
+    onSuccess: ({ automatic }, done) => {
       // An undo needs no undo of its own.
       if (done.undoes) return
       const from = stages.find((stage) => stage.id === done.card.stageId)
-      setLast(from && { ...done, from })
+      setLast(from && { ...done, from, automatic })
       // The card has not come into a column: it was rejected, or it is one of
       // those after "Show more".
       const gone = focusNext.current?.id === done.card.id
@@ -335,10 +337,12 @@ function ChangeNote({
   return (
     <div className="flex min-h-12 items-center gap-2 rounded-3xl bg-tint py-0.5 pr-1 pl-[18px]">
       <span className="min-w-0 py-1.5 font-semibold [overflow-wrap:anywhere]">
-        {last.card.fullName}
         {typeof last.to === 'object'
-          ? ` moved to ${last.to.name}`
-          : ' rejected'}
+          ? withAutomaticEmails(
+              `${last.card.fullName} moved to ${last.to.name}`,
+              last.automatic,
+            )
+          : `${last.card.fullName} rejected`}
       </span>
       <Button
         ref={button}

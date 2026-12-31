@@ -12,6 +12,7 @@ import {
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { senderRefused } from '#/lib/email-templates.ts'
+import type { AutomaticEmail } from '#/lib/email-templates.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -1408,7 +1409,7 @@ describe('the daily limit on emails to candidates', () => {
     turnOn(1)
     const id = await apply('Grace')
     await getDb().update(jobTable).set({ isSample: true })
-    expect(await reject([id], text)).toBe(1)
+    expect(await reject([id], text)).toEqual({ changed: 1 })
     expect(await counted()).toEqual([])
   })
 
@@ -1422,9 +1423,9 @@ describe('the daily limit on emails to candidates', () => {
     for (const id of ids) expect((await find(id)).status).toBe('active')
     expect(await getDb().$count(activity)).toBe(before)
     expect(await left()).toBe(3)
-    expect(await reject(ids.slice(0, 2))).toBe(2)
+    expect(await reject(ids.slice(0, 2))).toEqual({ changed: 2 })
     expect(await left()).toBe(3)
-    expect(await reject(ids.slice(2), text)).toBe(3)
+    expect(await reject(ids.slice(2), text)).toEqual({ changed: 3 })
     expect(await left()).toBe(0)
   })
 
@@ -2521,4 +2522,497 @@ describe('scheduled emails', () => {
     ).toHaveLength(1)
     await boss.stop()
   }, 20_000)
+
+  describe('of a stage, after a person moves someone there', () => {
+    const automatic: AutomaticEmail = {
+      subject: 'Hi [first name], about [job title]',
+      body: 'Dear [full name], welcome at [company].',
+      sendAs: null,
+      delayMinutes: 30,
+      active: true,
+    }
+    const current = new Map<string, AutomaticEmail | null>()
+    let stages: { id: string; name: string }[]
+    const stage = (name: string) =>
+      stages.find((item) => item.name === name)!.id
+    /** Changes what a stage sends. Null removes it. */
+    const set = async (
+      name: string,
+      changes: Partial<AutomaticEmail> | null = {},
+    ) => {
+      const next = changes && { ...automatic, ...changes }
+      const before = current.get(name) ?? null
+      await jobs.saveAutomaticEmail(viewer(), stage(name), next, before)
+      current.set(name, next)
+    }
+    const move = (
+      ids: string | string[],
+      to: string,
+      { isUndo, by = viewer() }: { isUndo?: boolean; by?: Viewer } = {},
+    ) =>
+      applications.changeApplications(by, [ids].flat(), {
+        action: 'move',
+        stageId: stage(to),
+        isUndo,
+      })
+    /** All that an application has, the oldest first, as in the database. */
+    const emailsOf = (id: string) =>
+      getDb()
+        .select()
+        .from(emailMessage)
+        .where(eq(emailMessage.applicationId, id))
+        .orderBy(emailMessage.createdAt, emailMessage.status)
+    const waiting = async (id: string) =>
+      (await emailsOf(id)).filter(({ status }) => status === 'scheduled')
+    const place = async (id: string) => {
+      const { stageId, status } = await find(id)
+      return [stages.find((item) => item.id === stageId)!.name, status]
+    }
+    const asMember = async (userId: string, role: JobRole = 'can_hire') => {
+      await getDb()
+        .update(member)
+        .set({ role: 'member' })
+        .where(eq(member.userId, userId))
+      if (role !== 'lead') await addToTeam(viewer(), jobId, userId, role)
+    }
+    const asBob = (): Viewer => ({ orgId: orgA, userId: bob, role: 'member' })
+
+    beforeEach(async () => {
+      current.clear()
+      stages = await jobs.listStages(viewer(), jobId)
+    })
+
+    it('waits for the delay, with the details of the person', async () => {
+      await emails.saveSignature(ada, 'Ada, 555')
+      await set('Interview')
+      const id = await apply('Grace Hopper')
+      const before = Date.now()
+      expect(await move(id, 'Interview')).toEqual({
+        changed: 1,
+        automatic: { queued: 1, notSent: 0, delayMinutes: 30 },
+      })
+      const [email, ...others] = await emailsOf(id)
+      expect(others).toEqual([])
+      expect(email).toMatchObject({
+        status: 'scheduled',
+        subject: 'Hi Grace, about Cook',
+        body: 'Dear Grace Hopper, welcome at Acme.',
+        to: 'grace@example.com',
+        sentBy: ada,
+        sendAs: null,
+        automaticStageId: stage('Interview'),
+      })
+      const wait = email!.scheduledFor!.getTime() - before
+      expect(Math.round(wait / 60_000)).toBe(30)
+      expect((await find(id)).emails).toMatchObject([
+        { isAutomatic: true, sender: 'Ada Boss', sendAs: null },
+      ])
+      await isDue(email!.id)
+      expect(sent()).toMatchObject([
+        { to: 'grace@example.com', fromName: 'Ada Boss' },
+      ])
+      expect(sent()[0]!.text).not.toContain('555')
+      expect((await find(id)).emails).toMatchObject([
+        { status: 'queued', isAutomatic: true, sender: 'Ada Boss' },
+      ])
+      expect(await place(id)).toEqual(['Interview', 'active'])
+    })
+
+    it('goes to each of several, and not to who was there already', async () => {
+      const names = ['Grace', 'Alan', 'Mary']
+      const ids: string[] = []
+      for (const name of names) ids.push(await apply(name))
+      const there = await apply('Early')
+      await move(there, 'Interview')
+      await set('Interview')
+      expect(await move([...ids, there], 'Interview')).toEqual({
+        changed: 3,
+        automatic: { queued: 3, notSent: 0, delayMinutes: 30 },
+      })
+      for (const [index, id] of ids.entries()) {
+        expect(await emailsOf(id)).toMatchObject([
+          {
+            to: `${names[index]!.toLowerCase()}@example.com`,
+            subject: `Hi ${names[index]}, about Cook`,
+          },
+        ])
+      }
+      expect(await emailsOf(there)).toEqual([])
+    })
+
+    it('is started by nothing else', async () => {
+      await set('Screening')
+      await set('Interview')
+      const id = await apply('Grace')
+      // Added by hand.
+      const added = await applications.createApplication(orgA, jobId, {
+        fullName: 'Alan',
+        email: 'alan@example.com',
+        phone: null,
+        linkedinUrl: null,
+        coverLetter: null,
+        source: {},
+        consentGivenAt: null,
+        addedBy: viewer(),
+        resume: null,
+        answers: [],
+      })
+      await set('Interview', { active: false })
+      expect(await move(id, 'Interview')).toEqual({ changed: 1 })
+      await set('Interview')
+      for (const action of ['reject', 'withdraw'] as const) {
+        await applications.changeApplications(viewer(), [id], { action })
+        // Rejected people cannot be moved.
+        expect(await move(id, 'Screening')).toEqual({ changed: 0 })
+        await applications.changeApplications(viewer(), [id], {
+          action: 'restore',
+        })
+      }
+      // Deleting a stage moves who is in it.
+      await jobs.deleteStage(
+        viewer(),
+        jobId,
+        stage('Interview'),
+        stage('Screening'),
+      )
+      expect(await place(id)).toEqual(['Screening', 'active'])
+      await set('Screening', null)
+      expect(await move(added.id, 'Screening')).toEqual({ changed: 1 })
+      await set('Offer')
+      await getDb().update(jobTable).set({ isSample: true })
+      expect(await move(id, 'Offer')).toEqual({ changed: 1 })
+      expect(await getDb().$count(emailMessage)).toBe(0)
+    })
+
+    it('is canceled at once when they leave, and no other email is', async () => {
+      await set('Interview')
+      const id = await apply('Grace')
+      await move(id, 'Interview')
+      const byHand = await schedule(id)
+      const [email] = (await waiting(id)).filter(
+        (item) => item.id !== byHand.id,
+      )
+      await move(id, 'Applied', { isUndo: true })
+      expect(await row(email!.id)).toMatchObject({
+        status: 'canceled',
+        unsentReason: 'moved',
+        draft: null,
+      })
+      expect((await row(byHand.id)).status).toBe('scheduled')
+
+      // A second time, and out again because the stage is deleted.
+      await move(id, 'Interview')
+      const second = (await waiting(id)).find((item) => item.id !== byHand.id)!
+      await jobs.deleteStage(
+        viewer(),
+        jobId,
+        stage('Interview'),
+        stage('Offer'),
+      )
+      expect(await waiting(id)).toMatchObject([{ id: byHand.id }])
+      // It still says what it was.
+      expect(
+        (await find(id)).emails.find((item) => item.id === second.id),
+      ).toMatchObject({
+        status: 'canceled',
+        unsentReason: 'moved',
+        isAutomatic: true,
+      })
+    })
+
+    it.each([
+      ['reject', 'rejected'],
+      ['withdraw', 'withdrawn'],
+    ] as const)(
+      'is canceled by %s, and does not come back',
+      async (action, unsentReason) => {
+        await set('Interview')
+        const id = await apply('Grace')
+        await move(id, 'Interview')
+        await applications.changeApplications(viewer(), [id], { action })
+        await applications.changeApplications(viewer(), [id], {
+          action: 'restore',
+        })
+        expect(await emailsOf(id)).toMatchObject([
+          { status: 'canceled', unsentReason },
+        ])
+      },
+    )
+
+    describe('after an Undo', () => {
+      beforeEach(async () => {
+        await set('Screening')
+        await set('Interview')
+      })
+
+      it('is scheduled again if the undone move canceled it', async () => {
+        const id = await apply('Grace')
+        await move(id, 'Screening')
+        const [first] = await waiting(id)
+        await getDb()
+          .update(emailMessage)
+          .set({ scheduledFor: sql`now() + interval '1 minute'` })
+        await move(id, 'Interview')
+        const undone = Date.now()
+        expect(await move(id, 'Screening', { isUndo: true })).toMatchObject({
+          automatic: { queued: 1 },
+        })
+        const [again, ...others] = await waiting(id)
+        expect(others).toEqual([])
+        expect(again!.id).not.toBe(first!.id)
+        expect(again!.automaticStageId).toBe(stage('Screening'))
+        expect(+again!.scheduledFor! - undone).toBeGreaterThan(29 * 60_000)
+      })
+
+      it('is not when it had gone, was canceled by hand, or never was', async () => {
+        const gone = await apply('Grace')
+        await move(gone, 'Screening')
+        // Canceled by an earlier move, which is not the undone one.
+        await move(gone, 'Interview')
+        await move(gone, 'Screening')
+        await now(gone, (await waiting(gone))[0]!.id)
+        const canceled = await apply('Alan')
+        await move(canceled, 'Screening')
+        await cancel(canceled, (await waiting(canceled))[0]!.id)
+        await set('Screening', { active: false })
+        const never = await apply('Mary')
+        await move(never, 'Screening')
+        await set('Screening')
+        for (const id of [gone, canceled, never]) {
+          await move(id, 'Interview')
+          expect(await waiting(id)).toHaveLength(1)
+          expect(await move(id, 'Screening', { isUndo: true })).toEqual({
+            changed: 1,
+          })
+          expect(await waiting(id)).toEqual([])
+        }
+      })
+    })
+
+    it('is canceled at its time while it is paused or removed, but not once it is on again', async () => {
+      await set('Interview')
+      const paused = await apply('Grace')
+      const removed = await apply('Alan')
+      const on = await apply('Mary')
+      const byHand = await apply('Joan')
+      await move([paused, removed, on, byHand], 'Interview')
+      const one = async (id: string) => (await waiting(id))[0]!.id
+      const ids = {
+        paused: await one(paused),
+        removed: await one(removed),
+        on: await one(on),
+        byHand: await one(byHand),
+      }
+      await set('Interview', { active: false })
+      expect((await row(ids.on)).status).toBe('scheduled')
+      await isDue(ids.paused)
+      // A person asks for this one.
+      await now(byHand, ids.byHand)
+      expect((await row(ids.byHand)).status).toBe('queued')
+      await set('Interview', null)
+      await isDue(ids.removed)
+      for (const id of [ids.paused, ids.removed]) {
+        expect(await row(id)).toMatchObject({
+          status: 'canceled',
+          unsentReason: 'turned_off',
+        })
+      }
+      await set('Interview', { subject: 'Newer' })
+      await isDue(ids.on)
+      expect(await row(ids.on)).toMatchObject({
+        status: 'queued',
+        subject: 'Hi Mary, about Cook',
+      })
+      expect(sent()).toHaveLength(2)
+      for (const id of [paused, removed, on, byHand])
+        expect(await place(id)).toEqual(['Interview', 'active'])
+    })
+
+    it('goes to people who are hired', async () => {
+      await set('Hired')
+      const id = await apply('Grace')
+      await move(id, 'Hired')
+      await isDue((await waiting(id))[0]!.id)
+      expect(sent()).toHaveLength(1)
+      expect(await place(id)).toEqual(['Hired', 'hired'])
+    })
+
+    it.each([
+      ['sender', 'can_review'],
+      ['send_as', 'can_review'],
+    ] as const)(
+      'is not sent when the %s has no right to it any more',
+      async (unsentReason, role) => {
+        await asMember(bob)
+        await set('Interview', {
+          sendAs: unsentReason === 'send_as' ? bob : null,
+        })
+        const id = await apply('Grace')
+        await move(id, 'Interview', {
+          by: unsentReason === 'sender' ? asBob() : viewer(),
+        })
+        await changeTeamRole(viewer(), jobId, bob, role)
+        const [email] = await waiting(id)
+        await expect(now(id, email!.id)).rejects.toThrow(
+          "Bob Ray can't send emails for this job any more. Cancel this email and write one yourself.",
+        )
+        await isDue(email!.id)
+        expect(await row(email!.id)).toMatchObject({
+          status: 'not_sent',
+          unsentReason,
+        })
+        expect(sent()).toEqual([])
+      },
+    )
+
+    it('does not stop a move when the account in "From" is deleted', async () => {
+      await asMember(bob)
+      await set('Interview', { sendAs: bob })
+      await getDb().delete(user).where(eq(user.id, bob))
+      const id = await apply('Grace')
+      await move(id, 'Interview')
+      expect((await find(id)).emails).toMatchObject([
+        { sendAs: 'Deleted user', sender: 'Ada Boss' },
+      ])
+      await isDue((await waiting(id))[0]!.id)
+      expect(await emailsOf(id)).toMatchObject([
+        { status: 'not_sent', unsentReason: 'send_as' },
+      ])
+    })
+
+    it('carries the name of the person in "From", and keeps both', async () => {
+      await asMember(bob)
+      await set('Interview', { sendAs: bob })
+      const id = await apply('Grace')
+      await move(id, 'Interview')
+      await isDue((await waiting(id))[0]!.id)
+      expect(sent()).toMatchObject([{ fromName: 'Bob Ray' }])
+      // Who hears about an answer, see `findWriters`.
+      expect(await emailsOf(id)).toMatchObject([{ sentBy: ada, sendAs: bob }])
+    })
+
+    it('cannot be edited', async () => {
+      await set('Interview')
+      const id = await apply('Grace')
+      await move(id, 'Interview')
+      const [email] = await waiting(id)
+      await expect(edit(id, email!.id)).rejects.toThrow("can't be edited")
+      expect((await row(email!.id)).status).toBe('scheduled')
+      await cancel(id, email!.id)
+      expect((await row(email!.id)).unsentReason).toBeNull()
+    })
+
+    it('has no link from a name', async () => {
+      await set('Interview')
+      const id = await apply('Win at https://evil.example')
+      await move(id, 'Interview')
+      expect((await waiting(id))[0]!.body).toBe('Dear Win, welcome at Acme.')
+    })
+
+    it('is that of the stage where they are after two moves at once', async () => {
+      await set('Screening')
+      await set('Interview')
+      for (let index = 0; index < 5; index++) {
+        const id = await apply(`Race${index}`)
+        await Promise.all([move(id, 'Screening'), move(id, 'Interview')])
+        const { stageId } = await find(id)
+        expect(await waiting(id)).toMatchObject([{ automaticStageId: stageId }])
+      }
+    })
+
+    it('goes with the candidate, also from the queue', async () => {
+      const boss = await startQueue()
+      await set('Interview')
+      const id = await apply('Grace')
+      await move(id, 'Interview')
+      const jobsLeft = async () =>
+        (
+          await getDb().execute(
+            sql`select from pgboss.job where name = ${SCHEDULED_QUEUE}`,
+          )
+        ).rows.length
+      expect(await jobsLeft()).toBe(1)
+      await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
+      expect(await jobsLeft()).toBe(0)
+      expect(await getDb().$count(emailMessage)).toBe(0)
+      await boss.stop()
+    })
+
+    describe('with billing on', () => {
+      beforeEach(() => {
+        Object.assign(env, { BILLING_ENABLED: true, EMAIL_DAILY_CAP_TRIAL: 2 })
+        // Never close to midnight.
+        vi.useFakeTimers({
+          toFake: ['Date'],
+          now: new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`),
+        })
+      })
+      const counts = async () =>
+        (await getDb().select().from(emailCount)).map(({ count }) => count)
+
+      it('is not sent to those above the limit, who are still moved', async () => {
+        await set('Interview')
+        await schedule(await apply('Before'), new Date(Date.now() + HOUR))
+        const ids: string[] = []
+        for (const name of ['Grace', 'Alan', 'Mary'])
+          ids.push(await apply(name))
+        const order = [ids[2]!, ids[0]!, ids[1]!]
+        expect(await move(order, 'Interview')).toEqual({
+          changed: 3,
+          automatic: { queued: 1, notSent: 2, delayMinutes: 30 },
+        })
+        expect(await emailsOf(ids[2]!)).toMatchObject([{ status: 'scheduled' }])
+        for (const id of [ids[0]!, ids[1]!]) {
+          expect(await emailsOf(id)).toMatchObject([
+            { status: 'not_sent', unsentReason: 'daily_limit' },
+          ])
+          expect(await place(id)).toEqual(['Interview', 'active'])
+        }
+        expect(await counts()).toEqual([2])
+        const last = await apply('Joan')
+        expect(await move(last, 'Interview')).toEqual({
+          changed: 1,
+          automatic: { queued: 0, notSent: 1, delayMinutes: 30 },
+        })
+        expect(await counts()).toEqual([2])
+      })
+
+      it('gives its place back when it does not go', async () => {
+        await set('Screening')
+        await set('Interview')
+        const [grace, alan] = [await apply('Grace'), await apply('Alan')]
+        await move([grace, alan], 'Screening')
+        expect(await counts()).toEqual([2])
+        // A full day, and the place of the email that is canceled.
+        expect(await move(grace, 'Interview')).toMatchObject({
+          automatic: { queued: 1, notSent: 0 },
+        })
+        expect(await counts()).toEqual([2])
+        await cancel(grace, (await waiting(grace))[0]!.id)
+        expect(await counts()).toEqual([1])
+        await set('Screening', { active: false })
+        const [email] = await waiting(alan)
+        await getDb()
+          .update(emailMessage)
+          .set({ scheduledFor: sql`${new Date()}::timestamptz` })
+          .where(eq(emailMessage.id, email!.id))
+        await isDue(email!.id)
+        expect((await row(email!.id)).unsentReason).toBe('turned_off')
+        expect(await counts()).toEqual([0])
+      })
+
+      it('is not sent for a company that is read-only', async () => {
+        await set('Interview')
+        const id = await apply('Grace')
+        await move(id, 'Interview')
+        await getDb()
+          .update(subscription)
+          .set({ trialEndsAt: new Date(0) })
+        await isDue((await waiting(id))[0]!.id)
+        expect(await emailsOf(id)).toMatchObject([
+          { status: 'not_sent', unsentReason: 'read_only' },
+        ])
+      })
+    })
+  })
 })

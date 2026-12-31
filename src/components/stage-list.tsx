@@ -36,19 +36,29 @@ type Stage = {
   applicants?: number | null
   /** What to say of its scorecard, below the name. */
   scorecard?: string
+  /** The same of its automatic email. */
+  automaticEmail?: ReactNode
 }
 
 /** A change to save, and how to take it back when that is possible. */
 type Change = { save: () => Promise<unknown>; undo?: () => Promise<unknown> }
 
-/** What the form for the scorecard of a stage gets. */
+/** What a form below a stage gets, such as that for its scorecard. */
 export type ScorecardPanel = {
   /** While something is saved. */
   busy: boolean
   /** Closes the form, unless it throws what went wrong. */
-  onSave: (change: Change, isRemoved: boolean) => Promise<void>
+  onSave: (
+    change: Change,
+    isRemoved: boolean,
+    isPaused?: boolean,
+  ) => Promise<void>
   onCancel: () => void
 }
+
+/** The forms that can open below a stage. */
+const panels = { scorecard: 'Scorecard', email: 'Automatic email' }
+type Panel = keyof typeof panels
 
 const people = (count: number) =>
   `${count} ${count === 1 ? 'applicant' : 'applicants'}`
@@ -69,6 +79,7 @@ export function StageList({
   onReorder,
   onDelete,
   scorecardPanel,
+  emailPanel,
 }: {
   title: string
   description: string
@@ -82,6 +93,8 @@ export function StageList({
   onReorder: (ids: string[]) => Change
   onDelete: (stage: Stage, moveTo?: string) => Change
   scorecardPanel: (stageId: string, panel: ScorecardPanel) => ReactNode
+  /** Leave out for stages that send nothing. */
+  emailPanel?: (stageId: string, panel: ScorecardPanel) => ReactNode
 }) {
   const router = useRouter()
   const { root, focusOn } = useListFocus(changes.busy, '[data-add]')
@@ -115,8 +128,8 @@ export function StageList({
   // The note is in sight on a long list, and never on top of what gets the
   // focus. During a drag it would hide rows and make the page scroll too early.
   const floating = changes.note && !drag.dragging
-  // The stage that was moved, or whose scorecard was saved, while that can be
-  // undone. It gets the focus after Undo.
+  // The stage that was moved, or whose scorecard or automatic email was saved,
+  // while that can be undone. It gets the focus after Undo.
   const movedStage = useRef<string>(undefined)
 
   const [chosen, setMode] = useState<Mode>()
@@ -128,16 +141,16 @@ export function StageList({
   const [draft, setDraft] = useState('')
   const [target, setTarget] = useState('')
   const last = stages.length - 1
-  /** The stages whose scorecard is open. Apart from `mode`, so that what is typed
-   * there stays while the list changes. */
-  const [open, setOpen] = useState<string[]>([])
+  /** The forms that are open below stages. Apart from `mode`, so that what is
+   * typed there stays while the list changes. */
+  const [open, setOpen] = useState<{ id: string; panel: Panel }[]>([])
   // One that is gone would open again by itself with a new stage of that id, which
   // is the name in the default stages.
-  if (open.some((id) => !saved.some((stage) => stage.id === id))) {
-    setOpen(open.filter((id) => saved.some((stage) => stage.id === id)))
-  }
+  const exists = ({ id }: { id: string }) =>
+    saved.some((stage) => stage.id === id)
+  if (!open.every(exists)) setOpen(open.filter(exists))
   const isOpenPage = useIsOpen()
-  /** Whether a scorecard is being saved, also after its panel was closed. */
+  /** Whether such a form is being saved, also after its panel was closed. */
   const saving = useRef(false)
   useUnsavedQuestion(saving)
 
@@ -177,34 +190,45 @@ export function StageList({
     return changes.run(save, text, undo)
   }
 
-  const panelOf = ({ id, name }: Stage): ScorecardPanel => {
+  const isOpenBelow = ({ id }: Stage, panel: Panel) =>
+    open.some((other) => other.id === id && other.panel === panel)
+  const formOf = ({ id }: Stage, panel: Panel) =>
+    `${rowOf(id)} [data-panel=${panel}] form`
+
+  const panelOf = (stage: Stage, panel: Panel): ScorecardPanel => {
+    const { id, name } = stage
     const onCancel = () => {
-      setOpen((now) => now.filter((other) => other !== id))
-      void focusOn(`${rowOf(id)} [data-scorecard]`)
+      setOpen((now) =>
+        now.filter((other) => other.id !== id || other.panel !== panel),
+      )
+      void focusOn(`${rowOf(id)} [data-opens=${panel}]`)
     }
     return {
       busy: changes.busy,
       onCancel,
-      onSave: async ({ save, undo }, isRemoved) => {
+      onSave: async ({ save, undo }, isRemoved, isPaused) => {
         const list = root.current
         let refused = ''
         movedStage.current = id
         saving.current = true
         const done = await changes.run(
           save,
-          `Scorecard of ${name} ${isRemoved ? 'removed' : 'saved'}.`,
+          `${panels[panel]} of ${name} ${isRemoved ? 'removed' : isPaused ? 'paused' : 'saved'}.`,
           undo,
           (message) => (refused = message),
         )
         await dataShown()
         saving.current = false
-        const isOpen = list?.querySelector(`${rowOf(id)} form`)
+        const isOpen = list?.querySelector(formOf(stage, panel))
         if (done) {
           if (isOpen) onCancel()
           return
         }
         if (!isOpenPage(list)) {
-          sayNotSaved(`The scorecard of ${name} was not saved.`, refused)
+          sayNotSaved(
+            `The ${panels[panel].toLowerCase()} of ${name} was not saved.`,
+            refused,
+          )
         }
         // Closed meanwhile, or someone else deleted the stage.
         else if (!isOpen) changes.say(refused)
@@ -212,6 +236,43 @@ export function StageList({
       },
     }
   }
+
+  const panelButton = (stage: Stage, panel: Panel) => (
+    <Button
+      data-opens={panel}
+      variant="ghost"
+      size="sm"
+      className="px-3.5 text-link"
+      aria-label={`${panels[panel]} of ${stage.name}`}
+      aria-expanded={isOpenBelow(stage, panel)}
+      // A form opened during a save would start with the old values.
+      disabled={changes.busy}
+      onClick={() => {
+        if (isOpenBelow(stage, panel)) {
+          return void focusOn(`${formOf(stage, panel)} :is(input, select)`)
+        }
+        changes.say()
+        setOpen([...open, { id: stage.id, panel }])
+      }}
+    >
+      {panels[panel]}
+    </Button>
+  )
+  const panelBox = (
+    stage: Stage,
+    panel: Panel,
+    content: typeof scorecardPanel | undefined,
+  ) =>
+    content &&
+    isOpenBelow(stage, panel) && (
+      <div
+        data-panel={panel}
+        // Narrow on a phone, so that all of a choice in a menu shows.
+        className="mb-3.5 rounded-[14px] bg-tint px-3 py-4 sm:ml-[148px] sm:px-[18px]"
+      >
+        {content(stage.id, panelOf(stage, panel))}
+      </div>
+    )
 
   function saveOrder(next: string[], id: string) {
     const { name } = saved.find((stage) => stage.id === id)!
@@ -418,6 +479,11 @@ export function StageList({
                                 {stage.scorecard}
                               </span>
                             )}
+                            {stage.automaticEmail && (
+                              <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
+                                {stage.automaticEmail}
+                              </span>
+                            )}
                           </div>
                         </div>
                         {typeof stage.applicants === 'number' && (
@@ -441,28 +507,11 @@ export function StageList({
                           >
                             Rename
                           </Button>
-                          <Button
-                            data-scorecard
-                            variant="ghost"
-                            size="sm"
-                            className="px-3.5 text-link"
-                            aria-label={`Scorecard of ${stage.name}`}
-                            aria-expanded={open.includes(stage.id)}
-                            // A form opened during a save would start with the
-                            // old values.
-                            disabled={changes.busy}
-                            onClick={() => {
-                              if (open.includes(stage.id)) {
-                                return void focusOn(
-                                  `${rowOf(stage.id)} form :is(input, select)`,
-                                )
-                              }
-                              changes.say()
-                              setOpen([...open, stage.id])
-                            }}
-                          >
-                            Scorecard
-                          </Button>
+                          {panelButton(stage, 'scorecard')}
+                          {/* Nobody is moved to the first one. */}
+                          {emailPanel &&
+                            index > 0 &&
+                            panelButton(stage, 'email')}
                           {!fixed && (
                             <Button
                               variant="ghost"
@@ -487,11 +536,8 @@ export function StageList({
                       </>
                     )}
                   </div>
-                  {open.includes(stage.id) && (
-                    <div className="mb-3.5 rounded-[14px] bg-tint px-[18px] py-4 sm:ml-[148px]">
-                      {scorecardPanel(stage.id, panelOf(stage))}
-                    </div>
-                  )}
+                  {panelBox(stage, 'scorecard', scorecardPanel)}
+                  {panelBox(stage, 'email', emailPanel)}
                   {removing && (
                     <div className="mb-3.5 flex flex-wrap items-center gap-3 rounded-[14px] bg-cream px-[18px] py-4 sm:ml-[148px]">
                       <label className="flex flex-[1_1_260px] flex-wrap items-center gap-x-3 gap-y-2">

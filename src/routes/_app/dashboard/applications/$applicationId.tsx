@@ -45,6 +45,7 @@ import {
   Conversation,
   EmailStatus,
   OlderEmailsButton,
+  automaticEmailText,
   notLoaded,
   timeOf,
   useOlderEmails,
@@ -94,6 +95,7 @@ import {
   SelectValue,
 } from '#/components/ui/select.tsx'
 import { arrival, resumeTypes } from '#/lib/application.ts'
+import { withAutomaticEmails } from '#/lib/email-limit.ts'
 import { isUnsent } from '#/lib/email-templates.ts'
 import {
   applicationQuery,
@@ -294,9 +296,15 @@ function Header({
     `${added ? 'Added' : 'Applied'} ${formatDate(application.appliedAt, zone)}, ${application.source}`
 
   /** Reloads the page after a change and says how it went. */
-  const report = async (saved: Promise<void>, done: string) => {
+  const report = async (
+    saved: ReturnType<typeof changeApplication>,
+    done: string,
+  ) => {
     setBusy(true)
-    const worked = await run(() => saved, done)
+    const worked = await run(
+      () => saved,
+      ({ automatic }) => withAutomaticEmails(done, automatic),
+    )
     setBusy(false)
     return worked
   }
@@ -868,15 +876,16 @@ function Timeline({
               mailbox={mailbox}
               loadOlder={loadOlder}
               candidateEmail={candidate.email}
-              scheduledButtons={(emailId) =>
+              scheduledButtons={(email) =>
                 canWork && (
                   <ScheduledButtons
                     applicationId={application.id}
-                    emailId={emailId}
-                    onEdit={(button) => {
-                      const email = emails.find(({ id }) => id === emailId)
-                      if (email) setEditing({ email, button })
-                    }}
+                    emailId={email.id}
+                    onEdit={
+                      email.isAutomatic
+                        ? undefined
+                        : (button) => setEditing({ email, button })
+                    }
                   />
                 )
               }
@@ -999,6 +1008,8 @@ function EmailEntry({ email }: { email: Email }) {
     <p className="wrap-anywhere">
       {email.direction === 'in' ? (
         <Correspondent email={email} />
+      ) : email.isAutomatic ? (
+        automaticEmailText(email)
       ) : email.sendAs ? (
         `${personName(email.sender)} ${what} an email as ${email.sendAs}`
       ) : email.sender ? (

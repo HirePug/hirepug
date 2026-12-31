@@ -92,7 +92,7 @@ it('starts with the default reasons, once, and does not bring them back', async 
   expect(await names()).toEqual([])
   // Rejecting still works, with and without details.
   const ids = [await apply('grace'), await apply('alan')]
-  expect(await reject(ids)).toBe(2)
+  expect(await reject(ids)).toEqual({ changed: 2 })
   expect((await find(ids[0]!)).rejectedReason).toBeNull()
 })
 
@@ -204,7 +204,7 @@ it('refuses to delete a reason in use, and archives it instead', async () => {
   expect((await find(alan)).status).toBe('active')
   expect(await getDb().$count(emailMessage)).toBe(0)
   await reasons.setReasonArchived(orgA, reasonId, false)
-  expect(await reject([alan], reasonId)).toBe(1)
+  expect(await reject([alan], reasonId)).toEqual({ changed: 1 })
 
   // Deleting a candidate frees the reason but keeps it.
   await deleteCandidateOf(grace)
@@ -222,14 +222,14 @@ it('changes only the reason of someone who is rejected', async () => {
       action: 'change_reason',
       reasonId,
     })
-  expect(await set(skills.id)).toBe(0)
+  expect(await set(skills.id)).toEqual({ changed: 0 })
   await reject([id], skills.id, 'No sourdough')
   const range = { from: '2000-01-01', to: '2100-01-01', step: 'month' } as const
   const report = await getReport(asOwner(orgA), range)
 
-  expect(await set(other.id)).toBe(1)
+  expect(await set(other.id)).toEqual({ changed: 1 })
   // Twice changes nothing.
-  expect(await set(other.id)).toBe(0)
+  expect(await set(other.id)).toEqual({ changed: 0 })
   expect((await find(id)).rejection).toEqual({
     reasonId: other.id,
     reason: 'Other',
@@ -237,12 +237,12 @@ it('changes only the reason of someone who is rejected', async () => {
   })
   expect((await reason('Missing skills')).inUse).toBe(0)
   expect((await reason('Other')).inUse).toBe(1)
-  expect(await set()).toBe(1)
+  expect(await set()).toEqual({ changed: 1 })
   expect(await find(id)).toMatchObject({
     status: 'rejected',
     rejectedReason: 'No sourdough',
   })
-  expect(await set(skills.id)).toBe(1)
+  expect(await set(skills.id)).toEqual({ changed: 1 })
 
   // None of these can be chosen.
   await reasons.setReasonArchived(orgA, other.id, true)
@@ -269,7 +269,7 @@ it('changes only the reason of someone who is rejected', async () => {
   })
 
   await restore(id)
-  expect(await set(skills.id)).toBe(0)
+  expect(await set(skills.id)).toEqual({ changed: 0 })
   expect((await find(id)).rejection).toEqual({
     reasonId: null,
     reason: null,

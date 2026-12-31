@@ -64,12 +64,14 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       applicationId: _,
       draft: __,
       scheduledFor,
+      isAutomatic,
       unsentReason,
       ...message
     } of found.emails)
       emails.push({
         ...(await exportEmail(message)),
         scheduledFor: scheduledFor ?? undefined,
+        automatic: isAutomatic || undefined,
         unsentReason: unsentReason ?? undefined,
       })
     const reviews = (await findReviews(viewer, id)).filter(

@@ -291,7 +291,11 @@ const emailWithFiles = emailSchema.extend({ files: z.array(attachmentSchema) })
 const changeSchema = z.object({
   ids: z.array(id).min(1).max(PAGE_SIZE),
   change: z.discriminatedUnion('action', [
-    z.object({ action: z.literal('move'), stageId: id }),
+    z.object({
+      action: z.literal('move'),
+      stageId: id,
+      isUndo: z.boolean().optional(),
+    }),
     rejectSchema.extend({
       action: z.literal('reject'),
       email: emailWithFiles.optional(),
@@ -329,7 +333,8 @@ const changeWithForm = createServerFn({ method: 'POST' })
     )
   })
 
-/** Changes one or more applications. Returns how many really changed. */
+/** Changes one or more applications. Returns how many really changed, and which
+ * automatic emails that started. */
 export const changeApplications = ({
   data,
 }: {
@@ -352,12 +357,13 @@ export async function changeApplication(
   applicationId: string,
   change: ApplicationChange,
 ) {
-  const changed = await changeApplications({
+  const result = await changeApplications({
     data: { ids: [applicationId], change },
   })
-  if (!changed) {
+  if (!result.changed) {
     throw new Error(changedFirst)
   }
+  return result
 }
 
 /** Checks what a form without lists sends. */
