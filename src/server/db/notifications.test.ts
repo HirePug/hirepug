@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import {
   afterEach,
   beforeEach,
@@ -15,6 +15,7 @@ import { placeOf } from '#/lib/notifications.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import { getEmailsToReview } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
 import {
   findNotificationSettings,
   saveNotificationSettings,
@@ -766,6 +767,46 @@ describe('two that are saved at almost the same moment', () => {
       [second, true],
       [first, true],
     ])
+  })
+
+  it('do not block a deletion of both applications', async () => {
+    const [a, b] = [first, second].sort()
+    const tell = (tx: Tx, applicationId: string) =>
+      addNotifications(tx, [{ id: ada.userId }], {
+        organizationId: orgId,
+        applicationId,
+        type: 'application',
+      })
+    const expectWaiting = (count: number) =>
+      vi.waitFor(async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        expect(rows).toHaveLength(count)
+      })
+    await getDb().transaction(async (tx) => {
+      await tx
+        .select()
+        .from(application)
+        .where(eq(application.id, b!))
+        .for('no key update')
+      // Has the first one, and waits for the second.
+      const deletion = getDb().transaction((other) =>
+        other
+          .select()
+          .from(application)
+          .where(inArray(application.id, [a!, b!]))
+          .orderBy(asc(application.id))
+          .for('update'),
+      )
+      onTestFinished(async () => void (await deletion))
+      await expectWaiting(1)
+      const told = getDb().transaction((other) => tell(other, a!))
+      onTestFinished(() => told)
+      await expectWaiting(2)
+      await tell(tx, b!)
+    })
+    await vi.waitFor(async () => expect(await shown()).toHaveLength(2))
   })
 })
 

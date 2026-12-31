@@ -69,6 +69,13 @@ export async function addNotifications(
     settingOf[what.type],
   )
   if (wanted.length === 0) return
+  // Waits for a deletion of the application before others wait for this one.
+  // The other way round, the three could block each other.
+  await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(eq(application.id, what.applicationId))
+    .for('key share')
   // One at a time, and with the time of now instead of when the transaction
   // began, so that one that is saved later is always newer in a list.
   await tx.execute(
