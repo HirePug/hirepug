@@ -1,4 +1,4 @@
-import type { Page, Request } from '@playwright/test'
+import type { Page, Request, Route } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -7,8 +7,10 @@ import {
   openTab,
   queryDatabase,
   shareJobs,
+  signIn,
   signUpWithCompany,
   test,
+  withoutSample,
 } from './fixtures.ts'
 
 const path = '/dashboard/notifications'
@@ -30,6 +32,46 @@ const saved = (page: Page) => toasts(page).filter({ hasText: 'Changes saved' })
 /** Not another change that the page may send. */
 const isSave = (request: Request) =>
   /InApp|Emails/.test(request.postData() ?? '')
+
+/** Whether a reload would ask, found out in the way the menu does. */
+const isUnsaved = (page: Page) =>
+  page.evaluate(
+    () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+  )
+
+/** Holds back each save, until the function that it returns lets the next one
+ * go on or fail. */
+async function holdSaves(page: Page) {
+  const held: Route[] = []
+  await page.route('**/_serverFn/**', (route) =>
+    isSave(route.request()) ? void held.push(route) : route.fallback(),
+  )
+  return async (how: 'continue' | 'abort' = 'continue') => {
+    await expect.poll(() => held.length).toBe(1)
+    await held.shift()![how]()
+  }
+}
+
+/** Notes each question, and stays on the page unless `leave` is true. */
+function answerQuestions(page: Page) {
+  const asked: string[] = []
+  const answer = { leave: false }
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type() === 'confirm' ? dialog.message() : dialog.type())
+    return answer.leave ? dialog.accept() : dialog.dismiss()
+  })
+  const expectQuestions = async (...questions: string[]) => {
+    await expect.poll(() => asked).toEqual(questions)
+    asked.length = 0
+  }
+  return { answer, expectQuestions }
+}
+const reload = (page: Page) => page.evaluate(() => window.location.reload())
+async function signOut(page: Page) {
+  await page.getByRole('button', { name: /account menu$/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+}
 
 /** Turns something on or off, and waits until it is saved. */
 async function change(page: Page, name: string) {
@@ -202,9 +244,14 @@ test('quick changes, and those of another tab, do not undo each other', async ({
   })
   await toggle(page, 'Mentions In app').click()
   await toggle(page, 'Answers from candidates Email').click()
-  // Back to how it was.
-  await toggle(page, 'New applications In app').click()
-  await toggle(page, 'New applications In app').click()
+  // Back to how it was, as fast as two presses can follow each other.
+  await toggle(page, 'New applications In app').evaluate(
+    async (element: HTMLElement) => {
+      element.click()
+      await Promise.resolve()
+      element.click()
+    },
+  )
   await expect(toggle(page, 'Mentions In app')).not.toBeChecked()
   await expect(toggle(page, 'New applications In app')).toBeChecked()
   // One after the other, so that the last choice is the last one saved.
@@ -212,6 +259,8 @@ test('quick changes, and those of another tab, do not undo each other', async ({
   held.resolve()
   await expect.poll(() => sent).toBe(4)
   await expect(saved(page).first()).toBeVisible()
+  // Or the reload below asks.
+  await expect.poll(() => isUnsaved(page)).toBe(false)
 
   // The other tab still shows what was there before.
   await expect(toggle(other, 'Mentions In app')).toBeChecked()
@@ -258,6 +307,244 @@ test('an answer from before a save does not bring the old choice back', async ({
   await page.waitForLoadState('networkidle')
   await expect(toggle(page, 'Mentions In app')).not.toBeChecked()
   await expect(toggle(page, 'Mentions Email')).not.toBeChecked()
+})
+
+const [first, second] = ['Mentions In app', 'Mentions Email'] as const
+
+test('a reload asks while a change is not saved yet, and not after that', async ({
+  page,
+}) => {
+  test.slow()
+  const email = await signUpWithCompany(page, 'Olga Owner', 'Asking Settings')
+  await page.goto(path, { waitUntil: 'networkidle' })
+  const next = await holdSaves(page)
+  const { expectQuestions } = answerQuestions(page)
+  const expectBoth = async (checked: boolean) => {
+    for (const name of [first, second])
+      await expect(toggle(page, name)).toBeChecked({ checked })
+  }
+
+  await toggle(page, first).click()
+  await toggle(page, second).click()
+  await expectBoth(false)
+  await reload(page)
+  await expectQuestions('beforeunload')
+  await next()
+  await expect(saved(page)).toHaveCount(1)
+  // The second one is still on its way.
+  await reload(page)
+  await expectQuestions('beforeunload')
+  await expectBoth(false)
+  await next()
+  await expect(saved(page)).toHaveCount(2)
+  await page.reload({ waitUntil: 'networkidle' })
+  await expectBoth(false)
+  await signOut(page)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expectQuestions()
+
+  await signIn(page, email)
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  for (const leave of [
+    () => page.reload({ waitUntil: 'networkidle' }),
+    () => signOut(page),
+  ]) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    await toggle(page, first).click()
+    await expect(toggle(page, first)).toBeChecked()
+    await next('abort')
+    await expect(toasts(page)).toHaveText(/could not be reached/)
+    await expect(toggle(page, first)).not.toBeChecked()
+    await leave()
+  }
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expectQuestions()
+})
+
+for (const { way, company, leave, arrived } of [
+  {
+    way: 'signing out',
+    company: 'Parting Settings',
+    leave: signOut,
+    arrived: (page: Page) =>
+      expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible(),
+  },
+  {
+    way: 'switching company',
+    company: 'Swapped Settings',
+    leave: async (page: Page) => {
+      await page.getByRole('button', { name: /Switch organization/ }).click()
+      await page.getByRole('menuitem', { name: 'Before Swapped' }).click()
+    },
+    arrived: async (page: Page) => {
+      await expect(page).toHaveURL('/dashboard')
+      await expect(
+        page.getByRole('button', { name: /Switch organization/ }),
+      ).toContainText('Before Swapped')
+    },
+  },
+]) {
+  test(`${way} asks once while a change is not saved yet`, async ({ page }) => {
+    test.slow()
+    if (way === 'signing out') {
+      await signUpWithCompany(page, 'Olga Owner', company)
+    } else {
+      await signUpWithCompany(page, 'Olga Owner', 'Before Swapped')
+      await page.goto('/create-organization')
+      const create = page.getByRole('button', { name: 'Continue', exact: true })
+      await expect(create).toBeEnabled()
+      await page.getByLabel('Company name').fill(company)
+      await expect(page.getByText(/is available\./)).toBeVisible()
+      await withoutSample(page, company)
+      await create.click()
+      await expect(
+        page.getByRole('button', { name: /Switch organization/ }),
+      ).toContainText(company)
+    }
+    await page.goto(path, { waitUntil: 'networkidle' })
+    const next = await holdSaves(page)
+    const { answer, expectQuestions } = answerQuestions(page)
+    const question = 'You have unsaved changes. Leave without saving?'
+
+    await toggle(page, first).click()
+    await toggle(page, second).click()
+    await leave(page)
+    await expectQuestions(question)
+    await next()
+    await next()
+    await expect(saved(page)).toHaveCount(2)
+    await expect(page).toHaveURL(path)
+    await page.reload({ waitUntil: 'networkidle' })
+    for (const name of [first, second])
+      await expect(toggle(page, name)).not.toBeChecked()
+
+    await toggle(page, first).click()
+    await toggle(page, second).click()
+    answer.leave = true
+    await leave(page)
+    await arrived(page)
+    await expectQuestions(question)
+  })
+}
+
+test('the saves go on elsewhere in HirePug, and coming back shows them at once', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Wandering Settings')
+  await page.goto(path, { waitUntil: 'networkidle' })
+  const next = await holdSaves(page)
+  const { expectQuestions } = answerQuestions(page)
+  const elsewhere = async () => {
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'Jobs' })
+      .click()
+    await expect(
+      page.getByRole('heading', { name: 'Jobs', exact: true }),
+    ).toBeVisible()
+  }
+  const comeBack = async () => {
+    await page.goBack()
+    await expect(toggle(page, first)).toBeVisible()
+  }
+  const checked = () =>
+    Promise.all([first, second].map((name) => toggle(page, name).isChecked()))
+
+  await toggle(page, first).click()
+  await toggle(page, second).click()
+  await elsewhere()
+  await expectQuestions()
+  await comeBack()
+  expect(await checked()).toEqual([false, false])
+  await reload(page)
+  await expectQuestions('beforeunload')
+  // The first one is saved, and the second one fails.
+  await next()
+  await expect(saved(page)).toHaveCount(1)
+  expect(await checked()).toEqual([false, false])
+  await next('abort')
+  await expect(toasts(page).getByText(/could not be reached/)).toBeVisible()
+  await expect(toggle(page, second)).toBeChecked()
+  await expect(toggle(page, first)).not.toBeChecked()
+
+  await toggle(page, first).click()
+  await toggle(page, second).click()
+  await elsewhere()
+  await next()
+  await next()
+  await expect.poll(() => toasts(page).count()).toBeGreaterThan(1)
+  await expect.poll(() => isUnsaved(page)).toBe(false)
+  await page.goto(path)
+  await expect(toggle(page, first)).toBeChecked()
+  await expect(toggle(page, second)).not.toBeChecked()
+  await expectQuestions()
+})
+
+test('an old answer that comes after they left does not show on the way back', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Stale Settings')
+  await page.clock.install()
+  await page.goto(path, { waitUntil: 'networkidle' })
+  const next = await holdSaves(page)
+  const reads: (() => Promise<void>)[] = []
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') return route.fallback()
+    const response = await route.fetch()
+    if (!(await response.text()).includes('mentionsInApp'))
+      return route.fulfill({ response })
+    // The page may have given up on it.
+    reads.push(() => route.fulfill({ response }).catch(() => {}))
+  })
+  const jobs = page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Jobs' })
+  const heading = page.getByRole('heading', { name: 'Jobs', exact: true })
+
+  await toggle(page, first).click()
+  await jobs.click()
+  await expect(heading).toBeVisible()
+  // Coming back asks for the settings, before the save. Not within a second.
+  await page.clock.fastForward(2000)
+  await page.goBack()
+  await expect.poll(() => reads.length).toBe(1)
+  await jobs.click()
+  await expect(heading).toBeVisible()
+  await next()
+  await expect(saved(page)).toBeVisible()
+  await reads[0]!()
+  await page.goBack()
+  // What is asked for now does not arrive.
+  await expect.poll(() => reads.length).toBe(2)
+  await expect(toggle(page, first)).not.toBeChecked()
+})
+
+test('Tab works right after a choice in a select, and after Escape', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tabbing Settings')
+  await page.goto(path, { waitUntil: 'networkidle' })
+  for (const close of ['Enter', 'Escape']) {
+    for (const [key, name] of [
+      ['Tab', 'Answers from candidates In app'],
+      ['Shift+Tab', 'New applications In app'],
+    ] as const) {
+      await choice(page).focus()
+      await page.keyboard.press('Enter')
+      const options = page.getByRole('option')
+      await expect(options.and(page.locator(':focus'))).toHaveCount(1)
+      await page.keyboard.press('Home')
+      await expect(options.first()).toBeFocused()
+      await page.keyboard.press('ArrowDown')
+      await expect(options.nth(1)).toBeFocused()
+      await page.keyboard.press(close)
+      // As fast as someone who knows the way.
+      await page.waitForTimeout(50)
+      await page.keyboard.press(key)
+      await expect(toggle(page, name)).toBeFocused()
+    }
+  }
 })
 
 test('the controls wait for the scripts, and fit on a phone', async ({
