@@ -343,15 +343,15 @@ test('a link in another tab keeps what was typed, and nothing an open page asks 
         url,
         ...(body && { postData: body }),
       })
-      swapped.push(request.method())
       await route.fulfill({ response })
+      swapped.push(request.method())
     })
   }
   await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
   await swap(inOne.candidate, inTwo.candidate)
   await page.getByRole('link', { name: 'Wes Willow' }).hover()
   await expect.poll(() => swapped).toContain('GET')
-  await page.unroute('**/_serverFn/**')
+  await page.unrouteAll({ behavior: 'wait' })
   await expectCurrent(page, 'Willow One')
 
   await page.goto(inOne.application, { waitUntil: 'networkidle' })
@@ -363,7 +363,7 @@ test('a link in another tab keeps what was typed, and nothing an open page asks 
     page.getByRole('alert').getByText('This application does not exist.'),
   ).toBeVisible()
   expect(swapped).toContain('POST')
-  await page.unroute('**/_serverFn/**')
+  await page.unrouteAll({ behavior: 'wait' })
   await expectCurrent(page, 'Willow One')
   expect(
     await queryDatabase('open', 'select id from note where body like $1', [
