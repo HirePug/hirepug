@@ -6,6 +6,7 @@ import {
 import {
   Link,
   createFileRoute,
+  useHydrated,
   useLocation,
   useRouterState,
 } from '@tanstack/react-router'
@@ -309,6 +310,7 @@ function Header({
   const { id, candidate, job, others, stages, status, stageId, canWork } =
     application
   const run = useAction(jobsKey)
+  const hydrated = useHydrated()
   const timeZone = useTimeZone()
   /** The button that asked to reject, here or in the drawer. */
   const [rejecting, setRejecting] = useState<RefObject<HTMLElement | null>>()
@@ -487,7 +489,12 @@ function Header({
                 </Select>
               )}
               {!job.isSample && (
-                <Button variant="outline" onClick={onWriteEmail}>
+                <Button
+                  variant="outline"
+                  // Before the page is ready, a press would be lost.
+                  disabled={!hydrated}
+                  onClick={onWriteEmail}
+                >
                   Send email
                 </Button>
               )}
