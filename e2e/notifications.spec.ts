@@ -912,11 +912,12 @@ test('a press takes away the error of an earlier one, whichever button it was', 
   await failTo(showNew(page, 1), showMore(page), markAll(page))
   await showNew(page, 1).click()
   await expect(items(page)).toHaveCount(51)
-  expect(await toasts(page).count()).toBe(0)
+  // Gone at once, not because it faded.
+  await expect(toasts(page)).toHaveCount(0, { timeout: 1000 })
   await failTo(markAll(page))
   await showMore(page).click()
   await expect(items(page)).toHaveCount(61)
-  expect(await toasts(page).count()).toBe(0)
+  await expect(toasts(page)).toHaveCount(0, { timeout: 1000 })
 
   for (const button of [showNew(page, 1), showMore(page)]) {
     await open()
