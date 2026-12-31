@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Request } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -661,4 +661,72 @@ test('long traits and notes fit a phone', async ({ page }) => {
   await button(page, 'Save traits').click()
   await expect(row(page, 'Skills interview')).toContainText(long)
   await fits()
+  await button(page, 'Rename Skills interview').click()
+  await page.getByLabel('New name for Skills interview').fill(long)
+  await page.keyboard.press('Enter')
+  await expect(button(page, `Rename ${long}`)).toBeVisible()
+  await fits()
+
+  await open(page, '/settings/stages')
+  await button(page, 'Scorecard of Interview').click()
+  await page.getByLabel('Scorecard', { exact: true }).selectOption(long)
+  await fits()
+  await button(page, 'Save scorecard').click()
+  await expect(row(page, 'Interview')).toContainText(long)
+  await fits()
+})
+
+test('a member can change no scorecard in the settings', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Locked Cards')
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await open(page, '/settings/scorecards')
+  const sent: Request[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/_serverFn/')) {
+      sent.push(request)
+    }
+  })
+  const note = page.getByRole('main').getByRole('status').last()
+  await button(page, 'Add scorecard').click()
+  await page.getByLabel('Name of the new scorecard').fill('Trial day')
+  await page.keyboard.press('Enter')
+  await trait(page, 1).fill('Speed')
+  await page.keyboard.press('Enter')
+  await expect(note).toContainText('Traits of Trial day saved.')
+  await button(page, 'Rename Trial day').click()
+  await page.getByLabel('New name for Trial day').fill('Trial')
+  await page.keyboard.press('Enter')
+  await expect(note).toContainText('Trial day is now called Trial.')
+  await button(page, 'Move Trial up').click()
+  await expect(note).toContainText('Trial moved')
+  await button(page, 'Archive Trial').click()
+  await expect(note).toContainText('Trial archived.')
+  await button(page, 'Delete Trial').click()
+  await expect(note).toContainText('Trial deleted.')
+
+  // The owner's own requests, sent by the member.
+  expect(new Set(sent.map((request) => request.url())).size).toBe(6)
+  for (const request of sent) {
+    const {
+      cookie,
+      'content-length': length,
+      // Or the server refuses it for that already.
+      'x-page-person': person,
+      ...headers
+    } = await request.allHeaders()
+    const answer = await member.request.post(request.url(), {
+      headers: {
+        ...Object.fromEntries(
+          Object.entries(headers).filter(([name]) => !name.startsWith(':')),
+        ),
+        origin: new URL(request.url()).origin,
+      },
+      data: request.postDataBuffer()!,
+    })
+    expect(answer.status()).toBe(403)
+    expect(await answer.text()).toContain('Only owners and admins can do this.')
+  }
 })

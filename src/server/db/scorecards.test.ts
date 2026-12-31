@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, ne } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import {
@@ -15,7 +15,12 @@ import {
   findOrganization,
   updateDefaultStages,
 } from '#/server/db/organizations.ts'
-import { organization, scorecard, user } from '#/server/db/schema.ts'
+import {
+  organization,
+  scorecard,
+  stage as stageTable,
+  user,
+} from '#/server/db/schema.ts'
 import * as scorecards from '#/server/db/scorecards.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
@@ -187,6 +192,7 @@ it('refuses traits that someone else changed meanwhile', async () => {
 
 it('another organization cannot read, change or use them', async () => {
   const mine = await named('Skills interview')
+  const { id: stageId } = await stageOf(await create())
   const before = await listScorecards(orgA)
   for (const attempt of [
     () => scorecards.renameScorecard(orgB, mine.id, 'Stolen'),
@@ -194,6 +200,7 @@ it('another organization cannot read, change or use them', async () => {
     () => scorecards.setScorecardArchived(orgB, mine.id, true),
     () => scorecards.deleteScorecard(orgB, mine.id),
     () => scorecards.reorderScorecards(orgB, [mine.id]),
+    () => jobs.saveStageScorecard(asOwner(orgB, ada), stageId, ['x'], []),
     () =>
       updateDefaultStages(
         orgB,
@@ -211,6 +218,7 @@ it('another organization cannot read, change or use them', async () => {
     await expect(attempt()).rejects.toThrow()
   }
   expect(await listScorecards(orgA)).toEqual(before)
+  expect(await getDb().$count(stageTable, ne(stageTable.scorecard, []))).toBe(0)
   expect(await stagesNow(orgB)).toEqual(initialStages)
   expect((await listScorecards(orgB)).map(({ id }) => id)).not.toContain(
     mine.id,
