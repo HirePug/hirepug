@@ -161,7 +161,8 @@ test('adds someone to another job with their resume', async ({ page }) => {
 
 /** The id of the job of the application that is open. */
 async function jobId(page: Page) {
-  const link = page.locator('a[href*="/applicants"]').first()
+  // Not one of "Your jobs", in the menu.
+  const link = page.getByRole('main').locator('a[href$="/applicants"]')
   return (await link.getAttribute('href'))!.split('/')[3]!
 }
 

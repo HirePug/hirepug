@@ -279,6 +279,11 @@ test('the drawer moves the candidate on, up to Hired', async ({ page }) => {
   await expect(takeaways(page)).toHaveValue('Half a thought')
   await page.unrouteAll({ behavior: 'wait' })
 
+  // It is off until the page has loaded again after the refusal.
+  await expect(button(screen, 'Advance to next stage')).toHaveAttribute(
+    'aria-disabled',
+    'false',
+  )
   // Not with the mouse: that quickly, it would count as a double click.
   await button(screen, 'Advance to next stage').press('Enter')
   await expect(page.getByText('Moved to Interview')).toBeVisible()
