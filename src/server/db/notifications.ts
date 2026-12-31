@@ -54,11 +54,13 @@ const settingOf = {
   mention: 'mentionsInApp',
 } as const
 
-/** Only for who wants them. Nobody gets a second one about the same note. */
+/** Only for who wants them. Nobody gets a second one about the same note. This
+ * must be the last step of a transaction: until it ends, others for the company
+ * wait here. */
 export async function addNotifications(
   tx: Tx,
   people: { id: string }[],
-  what: Omit<typeof notification.$inferInsert, 'userId'>,
+  what: Omit<typeof notification.$inferInsert, 'userId' | 'createdAt'>,
 ) {
   const wanted = await whoWants(
     tx,
@@ -67,9 +69,27 @@ export async function addNotifications(
     settingOf[what.type],
   )
   if (wanted.length === 0) return
+  // Waits for a deletion of the application before others wait for this one.
+  // The other way round, the three could block each other.
+  await tx
+    .select({ id: application.id })
+    .from(application)
+    .where(eq(application.id, what.applicationId))
+    .for('key share')
+  // One at a time, and with the time of now instead of when the transaction
+  // began, so that one that is saved later is always newer in a list.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`notifications:${what.organizationId}`}))`,
+  )
   await tx
     .insert(notification)
-    .values(wanted.map(({ id }) => ({ ...what, userId: id })))
+    .values(
+      wanted.map(({ id }) => ({
+        ...what,
+        userId: id,
+        createdAt: sql`clock_timestamp()`,
+      })),
+    )
     .onConflictDoNothing({ target: [notification.noteId, notification.userId] })
 }
 

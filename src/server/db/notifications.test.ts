@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import {
   afterEach,
   beforeEach,
@@ -15,6 +15,7 @@ import { placeOf } from '#/lib/notifications.ts'
 import { receiveApplication } from '#/server/applications.ts'
 import { getEmailsToReview } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
 import {
   findNotificationSettings,
   saveNotificationSettings,
@@ -31,6 +32,7 @@ import {
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
+  addNotifications,
   countUnread,
   listNotifications,
   markRead,
@@ -499,6 +501,8 @@ it('shows only what the viewer can see now, with the current names', async () =>
     expect(await unread(cem)).toBe(shown.length)
   }
   await expectShown(all)
+  for (const { createdAt } of await items(ada))
+    expect(Math.abs(Date.now() - createdAt.getTime())).toBeLessThan(60_000)
 
   await setRole(cem, 'can_review')
   await expectShown(['mention', 'application'])
@@ -660,6 +664,149 @@ it('ends at a place in the list, also among those of one moment', async () => {
       isUnread: item.id === all[1]!.id,
     })),
     hasMore: false,
+  })
+})
+
+describe('two that are saved at almost the same moment', () => {
+  /** Tells Ada of an application in a transaction that is open already, and stays
+   * open after it. */
+  async function begin(applicationId: string) {
+    const start = Promise.withResolvers<void>()
+    const added = Promise.withResolvers<void>()
+    const end = Promise.withResolvers<void>()
+    const isOpen = Promise.withResolvers<void>()
+    const saved = getDb().transaction(async (tx) => {
+      // The transaction gets its time here.
+      await tx.execute(sql`select now()`)
+      isOpen.resolve()
+      await start.promise
+      await addNotifications(tx, [{ id: ada.userId }], {
+        organizationId: orgId,
+        applicationId,
+        type: 'application',
+      })
+      added.resolve()
+      await end.promise
+    })
+    // Or a test that fails would leave it open.
+    onTestFinished(async () => {
+      start.resolve()
+      end.resolve()
+      await saved
+    })
+    await Promise.race([isOpen.promise, saved])
+    return {
+      add: () => {
+        start.resolve()
+        return Promise.race([added.promise, saved])
+      },
+      save: () => {
+        end.resolve()
+        return saved
+      },
+    }
+  }
+  /** Two in the same millisecond have no order. */
+  const nextMillisecond = () => getDb().execute(sql`select pg_sleep(0.002)`)
+  const shown = async () =>
+    (await items(ada)).map((item) => [item.applicationId, item.isUnread])
+
+  let first: string
+  let second: string
+  beforeEach(async () => {
+    first = await apply('Ann')
+    second = await apply('Ben')
+    await getDb().delete(notification)
+  })
+
+  it('are in the order in which they were saved, not begun', async () => {
+    const early = await begin(first)
+    await nextMillisecond()
+    const late = await begin(second)
+    await late.add()
+    await late.save()
+    const [newest] = await items(ada)
+    expect(await shown()).toEqual([[second, true]])
+
+    await nextMillisecond()
+    await early.add()
+    await early.save()
+    expect(await countUnread(ada, placeOf(newest!))).toEqual({
+      older: 1,
+      newer: 1,
+    })
+    await markRead(ada, { upTo: placeOf(newest!) })
+    expect(await shown()).toEqual([
+      [first, true],
+      [second, false],
+    ])
+  })
+
+  it('wait for each other', async () => {
+    const one = await begin(first)
+    const other = await begin(second)
+    await one.add()
+    const added = other.add()
+    await vi.waitFor(async () => {
+      const { rows } = await getDb().execute(
+        sql`select from pg_stat_activity where datname = current_database() and wait_event = 'advisory'`,
+      )
+      expect(rows).toHaveLength(1)
+    })
+    expect(await shown()).toEqual([])
+    await one.save()
+    await added
+    const [newest] = await items(ada)
+    expect(await shown()).toEqual([[first, true]])
+    await other.save()
+    expect(await countUnread(ada, placeOf(newest!))).toEqual({
+      older: 1,
+      newer: 1,
+    })
+    expect(await shown()).toEqual([
+      [second, true],
+      [first, true],
+    ])
+  })
+
+  it('do not block a deletion of both applications', async () => {
+    const [a, b] = [first, second].sort()
+    const tell = (tx: Tx, applicationId: string) =>
+      addNotifications(tx, [{ id: ada.userId }], {
+        organizationId: orgId,
+        applicationId,
+        type: 'application',
+      })
+    const expectWaiting = (count: number) =>
+      vi.waitFor(async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        expect(rows).toHaveLength(count)
+      })
+    await getDb().transaction(async (tx) => {
+      await tx
+        .select()
+        .from(application)
+        .where(eq(application.id, b!))
+        .for('no key update')
+      // Has the first one, and waits for the second.
+      const deletion = getDb().transaction((other) =>
+        other
+          .select()
+          .from(application)
+          .where(inArray(application.id, [a!, b!]))
+          .orderBy(asc(application.id))
+          .for('update'),
+      )
+      onTestFinished(async () => void (await deletion))
+      await expectWaiting(1)
+      const added = getDb().transaction((other) => tell(other, a!))
+      onTestFinished(() => added)
+      await expectWaiting(2)
+      await tell(tx, b!)
+    })
+    await vi.waitFor(async () => expect(await shown()).toHaveLength(2))
   })
 })
 
