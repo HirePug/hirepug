@@ -62,7 +62,7 @@ type Feed = Part & {
   newest: Place | null
 }
 
-// Both only change in the browser.
+// Both only matter in the browser.
 /** How often something was marked as read. */
 let marks = 0
 /** How often the page was opened. */

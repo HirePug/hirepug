@@ -108,7 +108,7 @@ async function comeBack(page: Page) {
 
 /** Whether a request sends this: `newest` counts, `downTo` loads the list again
  * and `after` loads older ones. */
-const isAbout = (url: string, what: 'newest' | 'downTo' | 'after' | string) =>
+const isAbout = (url: string, what: string) =>
   url.includes('/_serverFn/') && decodeURIComponent(url).includes(`"${what}"`)
 
 /** Holds the first answer to such a request, as the server gave it, until it is
