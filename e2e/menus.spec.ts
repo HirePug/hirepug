@@ -405,6 +405,8 @@ test('a click beside a list in a dialog or a form only closes the list', async (
 
   // High enough to show the end of a long message and the button below it.
   await page.setViewportSize({ width: 1280, height: 1200 })
+  // "Candidate added" would float over Send.
+  await page.addStyleTag({ content: '[data-sonner-toaster] { display: none }' })
   await button(page, 'Send email').click()
   const message = page.getByRole('textbox', { name: 'Message' })
   const send = composer(page).getByRole('button', { name: 'Send' })
