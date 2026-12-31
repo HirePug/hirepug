@@ -9,7 +9,7 @@ import {
 import { cn } from 'cn'
 import { XIcon } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import type { z } from 'zod'
 import { takeSecondClick, useClickBeside } from '#/components/click-beside.ts'
@@ -58,7 +58,12 @@ const labels = {
 type Key = keyof typeof labels
 /** All but the days, which are not chosen from a list. */
 type ListKey = Exclude<Key, 'applied'>
-type Choice = { value: string; name: string }
+type Choice = {
+  value: string
+  name: string
+  /** In the chip, after the name of the filter. */
+  short?: string
+}
 type Jobs = Awaited<ReturnType<typeof listJobStages>>
 /** Gets the filters as they are by then: a change before it can be loading. */
 type Change = (previous: ApplicationFilter) => ApplicationFilter
@@ -191,6 +196,7 @@ function useChoices(key: ListKey, filter: ApplicationFilter, jobs: Jobs) {
       (['waiting', '1', '2', '3', '4'] as const).map((value) => ({
         value,
         name: reviewFilters[value],
+        short: reviewFilters[value].replace(':', ''),
       })),
     interview: () => choicesOf(interviewFilters),
   }
@@ -279,7 +285,7 @@ export function FilterBar({
       ref={bar}
       role="group"
       aria-label="Filters"
-      className="flex min-w-0 flex-[1_1_20rem] flex-wrap items-center gap-3"
+      className="flex flex-wrap items-center gap-3"
     >
       <SearchBox
         id={searchId}
@@ -441,11 +447,16 @@ function ListChip({
 }: ChipProps & { name: ListKey; jobs: Jobs }) {
   const { choices, failed, retry } = useChoices(name, filter, jobs)
   const list = useRef<HTMLDivElement>(null)
+  const isThere = choices !== undefined
+  // "Try again" goes away, and the focus with it.
+  useEffect(() => {
+    if (open && document.activeElement === document.body) list.current?.focus()
+  }, [open, isThere, failed])
   const chosen: string[] = filter[name]
   const names = choices
     ? choices
         .filter(({ value }) => chosen.includes(value))
-        .map((choice) => choice.name)
+        .map((choice) => choice.short ?? choice.name)
     : chosen.length > 0
       ? [`${chosen.length} chosen`]
       : []
@@ -501,8 +512,6 @@ function ListChip({
               <DropdownMenuItem
                 onSelect={(event) => {
                   event.preventDefault()
-                  // The item goes away.
-                  list.current?.focus()
                   retry()
                 }}
               >
@@ -541,7 +550,8 @@ function DaysChip({
   const show = (day: string) => formatDate(new Date(day), 'UTC')
   const days =
     from && to
-      ? `${show(from)} – ${show(to)}`
+      ? // The year once, to fit on a phone.
+        `${from.slice(0, 4) === to.slice(0, 4) ? show(from).slice(0, -5) : show(from)} – ${show(to)}`
       : from
         ? `from ${show(from)}`
         : to && `until ${show(to)}`
@@ -616,6 +626,7 @@ function DayField({
       {label}
       <Input
         type="date"
+        className="font-normal"
         min={min || undefined}
         max={max || undefined}
         value={typed}

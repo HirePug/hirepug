@@ -449,6 +449,7 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
               view,
               order,
             }),
+            resetScroll: false,
           })
         }
         onPage={(next) =>

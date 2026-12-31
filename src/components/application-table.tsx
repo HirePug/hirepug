@@ -311,6 +311,8 @@ export function ApplicationRows({
                 type="checkbox"
                 aria-label="Select all on this page"
                 className="size-4 align-middle accent-primary"
+                // A tick from before the page is ready would be lost.
+                disabled={!hydrated}
                 checked={rows.every((row) => picked.has(row.id))}
                 onChange={(event) =>
                   onPick(
@@ -386,6 +388,7 @@ export function ApplicationRows({
                     aria-label={`Select ${row.fullName}`}
                     // Above the link that covers the row.
                     className="relative z-10 size-4 align-middle accent-primary"
+                    disabled={!hydrated}
                     checked={picked.has(row.id)}
                     onChange={(event) => onPick([row.id], event.target.checked)}
                   />
@@ -592,7 +595,9 @@ export function ApplicationTable({
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <FilterBar filter={filter} onChange={onChange} onReset={onReset} />
+        <div className="min-w-0 flex-[1_1_20rem]">
+          <FilterBar filter={filter} onChange={onChange} onReset={onReset} />
+        </div>
         {!isSample && <ExportMenu filter={conditions} loading={loading} />}
       </div>
       <p aria-live="polite" className="sr-only">
