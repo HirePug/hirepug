@@ -421,7 +421,7 @@ test('lowering your own role ends on a tab that you still have', async ({
   ] as const) {
     await setRole('Step Down', 'full_access')
     await mia.goto(board.replace('applicants', from))
-    await expect(tabLinks(mia)).toHaveCount(4)
+    await expect(tabLinks(mia)).toHaveCount(5)
     await lower(role)
     await expect(mia).toHaveURL(new RegExp(`/${to}$`))
     await expect(
