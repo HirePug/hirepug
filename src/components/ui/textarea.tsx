@@ -1,52 +1,30 @@
-import { useLayoutEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ComponentProps } from 'react'
 import { cn } from 'cn'
 
-/**
- * What was typed and selected before the page's scripts have run. React puts the
- * saved text back while it takes over the page, and moves the cursor. Kept outside
- * the component until then, because React can start over halfway.
- */
-const early = new WeakMap<
-  Element,
-  Pick<
-    HTMLTextAreaElement,
-    'value' | 'selectionStart' | 'selectionEnd' | 'selectionDirection'
-  >
->()
-
-function keepEarly(id?: string) {
-  if (typeof document === 'undefined' || !id) return
+/** Whether the field came with the page, so that React only takes it over. If so,
+ * from now on it keeps its text and its cursor when React sets `defaultValue`. */
+function takeOver(id?: string) {
+  if (typeof document === 'undefined' || !id) return false
   const field = document.getElementById(id)
-  if (!(field instanceof HTMLTextAreaElement)) return
-  // The second time, React may have put the saved text back already.
-  if (early.has(field) && field.value === field.defaultValue) return
-  const { value, selectionStart, selectionEnd, selectionDirection } = field
-  early.set(field, { value, selectionStart, selectionEnd, selectionDirection })
+  if (!(field instanceof HTMLTextAreaElement)) return false
+  // A browser leaves a field alone once its `value` was set, also to the same.
+  const { value } = field
+  field.value = value
+  return true
 }
 
-function giveBack(id?: string) {
-  const field = id && document.getElementById(id)
-  if (!(field instanceof HTMLTextAreaElement)) return
-  const kept = early.get(field)
-  if (!kept) return
-  early.delete(field)
-  if (field.value !== kept.value) field.value = kept.value
-  field.setSelectionRange(
-    kept.selectionStart,
-    kept.selectionEnd,
-    kept.selectionDirection,
-  )
-}
-
-/** Needs an `id` to keep what is typed before the page's scripts have run. With a
- * saved text, it also needs a form with `autoComplete="off"`, or what the browser
+/** Needs an `id` to keep what is typed while the page's scripts take it over. With
+ * a saved text, it also needs a form with `autoComplete="off"`, or what the browser
  * fills in after Back or a reload looks typed. Safari only listens to a form. */
 function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
-  const { id } = props
-  useState(() => keepEarly(id))
-  // Before the effects of what is around it, which read the field.
-  useLayoutEffect(() => giveBack(id), [id])
+  const { id, value, defaultValue } = props
+  const [wasThere] = useState(() => takeOver(id))
+  // While it takes over a field, React writes the saved text into it, over what
+  // was typed meanwhile, but only if that text is a string. A list with the text
+  // means the same everywhere else.
+  const unwritten = (text: typeof value) =>
+    wasThere && text !== undefined ? [String(text)] : text
   return (
     <textarea
       data-slot="textarea"
@@ -55,6 +33,8 @@ function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
         className,
       )}
       {...props}
+      value={unwritten(value)}
+      defaultValue={unwritten(defaultValue)}
     />
   )
 }

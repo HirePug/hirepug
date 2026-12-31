@@ -884,6 +884,80 @@ test('the cursor and the selection stay in a draft of a review', async ({
   await expectSaved('A whole thought')
 })
 
+/** On the next page that loads, changes the draft while React takes over the field:
+ * just before React writes to it, or right after each write. To "type" also sends
+ * the event of a key, which makes React start over. To "replace" does not, as when
+ * a browser extension writes, so nothing hides what React undoes. */
+const duringTakeover = (
+  page: Page,
+  when: 'before' | 'after',
+  what: 'select' | 'type' | 'replace',
+) =>
+  page.addInitScript(
+    ([moment, change]) => {
+      const { prototype } = HTMLTextAreaElement
+      const written = { defaultValue: false, value: false }
+      for (const name of ['defaultValue', 'value'] as const) {
+        const own = Object.getOwnPropertyDescriptor(prototype, name)!
+        Object.defineProperty(prototype, name, {
+          ...own,
+          set(this: HTMLTextAreaElement, text: string) {
+            const act = () => {
+              this.select()
+              if (change === 'type') {
+                document.execCommand('insertText', false, 'Early text')
+              } else if (change === 'replace') this.setRangeText('Early text')
+            }
+            // React starts with `defaultValue`, and writes each at most once.
+            const isReact =
+              this.name === 'takeaways' &&
+              !written[name] &&
+              (name === 'defaultValue' || written.defaultValue)
+            if (isReact) written[name] = true
+            if (isReact && moment === 'before' && name === 'defaultValue') act()
+            own.set!.call(this, text)
+            if (isReact && moment === 'after') act()
+          },
+        })
+      }
+    },
+    [when, what] as const,
+  )
+
+test('a draft selected right after React writes the draft can be replaced', async ({
+  page,
+}) => {
+  const { field, openDraft, expectSaved } = await saveDraftOfReview(
+    page,
+    'Takeover Selections',
+  )
+  const script = await duringTakeover(page, 'after', 'select')
+  await openDraft(() => field.focus())
+  await script.dispose()
+  await expectSelected(field, 0, half.length)
+  await page.keyboard.type('A whole thought')
+  await expectSaved('A whole thought')
+})
+
+for (const [moment, change] of [
+  ['before', 'type'],
+  ['after', 'type'],
+  ['after', 'replace'],
+] as const) {
+  test(`early text is saved: ${change}, right ${moment} React writes the draft`, async ({
+    page,
+  }) => {
+    const { field, openDraft, expectSaved } = await saveDraftOfReview(
+      page,
+      `Takeover ${change} ${moment}`,
+    )
+    const script = await duringTakeover(page, moment, change)
+    await openDraft(() => field.focus())
+    await script.dispose()
+    await expectSaved('Early text')
+  })
+}
+
 test('the cursor stays in the intro and the signature', async ({ page }) => {
   const email = await signUpWithCompany(page, 'Owner', 'Early Cursors')
   await queryDatabase(
