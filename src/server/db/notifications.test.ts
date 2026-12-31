@@ -706,6 +706,19 @@ describe('two that are saved at almost the same moment', () => {
       },
     }
   }
+  const tell = (tx: Tx, applicationId: string) =>
+    addNotifications(tx, [{ id: ada.userId }], {
+      organizationId: orgId,
+      applicationId,
+      type: 'application',
+    })
+  const expectWaiting = (count: number) =>
+    vi.waitFor(async () => {
+      const { rows } = await getDb().execute(
+        sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      )
+      expect(rows).toHaveLength(count)
+    })
   /** Two in the same millisecond have no order. */
   const nextMillisecond = () => getDb().execute(sql`select pg_sleep(0.002)`)
   const shown = async () =>
@@ -771,19 +784,6 @@ describe('two that are saved at almost the same moment', () => {
 
   it('do not block a deletion of both applications', async () => {
     const [a, b] = [first, second].sort()
-    const tell = (tx: Tx, applicationId: string) =>
-      addNotifications(tx, [{ id: ada.userId }], {
-        organizationId: orgId,
-        applicationId,
-        type: 'application',
-      })
-    const expectWaiting = (count: number) =>
-      vi.waitFor(async () => {
-        const { rows } = await getDb().execute(
-          sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
-        )
-        expect(rows).toHaveLength(count)
-      })
     await getDb().transaction(async (tx) => {
       await tx
         .select()
@@ -807,6 +807,28 @@ describe('two that are saved at almost the same moment', () => {
       await tell(tx, b!)
     })
     await vi.waitFor(async () => expect(await shown()).toHaveLength(2))
+  })
+
+  it('do not block a deletion of the company', async () => {
+    const both = await getDb().transaction(async (tx) => {
+      await tell(tx, first)
+      const deletion = getDb().transaction(async (other) => {
+        await other
+          .select()
+          .from(organization)
+          .where(eq(organization.id, orgId))
+          .for('update')
+        await other.delete(organization).where(eq(organization.id, orgId))
+      })
+      onTestFinished(() => deletion)
+      await expectWaiting(1)
+      const added = getDb().transaction((other) => tell(other, second))
+      onTestFinished(() => added)
+      await expectWaiting(2)
+      return [deletion, added]
+    })
+    await Promise.all(both)
+    expect(await shown()).toEqual([])
   })
 })
 
