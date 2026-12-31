@@ -809,7 +809,8 @@ test('the header of Candidates keeps its height', async ({ page, browser }) => {
           expect([await top(search), await top(list)]).toEqual(before)
         }
         const height =
-          (await top(search.locator('..'))) -
+          // The switch comes right below it.
+          (await top(at.getByRole('group', { name: 'View' }))) -
           24 -
           (await top(
             at.getByRole('heading', { name: 'Candidates', exact: true }),

@@ -6,6 +6,7 @@ import {
   expect,
   holdReload,
   holdSending,
+  personId,
   queryDatabase,
   setStatus,
   signUpWithCompany,
@@ -278,6 +279,15 @@ test('adds someone who never applied, with the keyboard', async ({ page }) => {
   await page.keyboard.press('Enter')
   await expect(heading(page, 'Nora Never')).toBeVisible()
   await expect(page.getByRole('link', { name: 'All candidates' })).toBeVisible()
+
+  // They are in the file of all candidates too, and the audit log counts them.
+  const csv = await page.request.get(
+    `/api/export/candidates?person=${await personId(page)}`,
+    { headers: { 'sec-fetch-site': 'same-origin' } },
+  )
+  expect(await csv.text()).toMatch(/Nora Never,Nora@Example\.com,.*,0,/)
+  await page.goto('/settings/audit')
+  await expect(page.getByText('Exported 1 candidate as CSV')).toBeVisible()
 })
 
 test('a member sees and removes someone of another job', async ({
