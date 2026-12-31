@@ -191,7 +191,9 @@ test('the first click beside a button menu only closes it', async ({
   }).toPass()
   await expect(stage).toBeFocused()
   await expect(button(page, 'Mark withdrawn')).toBeEnabled()
-  // Someone can go on writing after closing "Mention".
+  // Someone can go on writing after closing "Mention". High enough to show the
+  // button at the top of the page as well.
+  await page.setViewportSize({ width: 1280, height: 1400 })
   await openTab(page, 'Notes')
   await open(page, button(page, 'Mention'))
   await clickAt(page, button(page, 'Mark withdrawn'))
@@ -401,18 +403,24 @@ test('a click beside a list in a dialog or a form only closes the list', async (
   await expect(dialog).toHaveCount(0)
   await expect(button(page, 'Mark withdrawn')).toBeEnabled()
 
+  // High enough to show the end of a long message and the button below it.
+  await page.setViewportSize({ width: 1280, height: 1200 })
   await button(page, 'Send email').click()
   const message = page.getByRole('textbox', { name: 'Message' })
   const send = composer(page).getByRole('button', { name: 'Send' })
   await page.getByRole('textbox', { name: 'Subject' }).fill('Hello')
   await message.fill('A long line of text. '.repeat(90))
-  for (const target of [send, page.locator('html')]) {
+  await send.scrollIntoViewIfNeeded()
+  // The version, below the menu of the app, is only text.
+  for (const target of [send, page.getByText(/^HirePug \d/)]) {
     await message.pressSequentially('[')
     await expect(options(page)).toHaveCount(4)
     // A long message still scrolls.
     const top = await page.evaluate(() => window.scrollY)
     expect(top).toBeGreaterThan(0)
-    await message.hover()
+    // Not with hover(), which scrolls the page itself.
+    const { x } = (await message.boundingBox())!
+    await page.mouse.move(x + 8, 300)
     await page.mouse.wheel(0, -40)
     await expect
       .poll(() => page.evaluate(() => window.scrollY))
