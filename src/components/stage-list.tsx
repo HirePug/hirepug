@@ -69,6 +69,9 @@ const panels = {
 }
 type Panel = keyof typeof panels
 
+/** Narrow, so that the five buttons of a stage are on one line on a desktop. */
+const rowButton = 'px-2.5 text-[15px]'
+
 const people = (count: number) =>
   `${count} ${count === 1 ? 'applicant' : 'applicants'}`
 
@@ -250,7 +253,7 @@ export function StageList({
       data-opens={panel}
       variant="ghost"
       size="sm"
-      className="px-3.5 text-link"
+      className={`${rowButton} text-link`}
       aria-label={`${panels[panel]} of ${stage.name}`}
       aria-expanded={isOpenBelow(stage, panel)}
       // A form opened during a save would start with the old values.
@@ -504,12 +507,12 @@ export function StageList({
                             {people(applicants)}
                           </span>
                         )}
-                        <div className="-ml-3.5 flex basis-full flex-wrap sm:pl-[148px]">
+                        <div className="-ml-2.5 flex basis-full flex-wrap sm:pl-[148px]">
                           <Button
                             data-rename
                             variant="ghost"
                             size="sm"
-                            className="px-3.5 text-link"
+                            className={`${rowButton} text-link`}
                             aria-label={`Rename ${stage.name}`}
                             onClick={() =>
                               start(
@@ -530,7 +533,7 @@ export function StageList({
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="px-3.5 text-muted-foreground"
+                              className={`${rowButton} text-muted-foreground`}
                               aria-label={`Delete ${stage.name}`}
                               disabled={changes.busy}
                               onClick={() => {
