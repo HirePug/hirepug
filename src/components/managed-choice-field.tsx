@@ -9,6 +9,7 @@ import {
 } from '#/components/form.tsx'
 import type { ManagedItem } from '#/components/managed-list.tsx'
 import { SearchSelect } from '#/components/search-select.tsx'
+import { whyNotLoaded } from '#/lib/page-organization.ts'
 
 export type ManagedListQuery = Pick<
   UseQueryOptions<ManagedItem[], Error, ManagedItem[], string[]>,
@@ -55,7 +56,7 @@ export function ManagedChoiceField({
   onAdding: (adding: boolean) => void
 }) {
   const queryClient = useQueryClient()
-  const { data, isError } = useQuery(query)
+  const { data, error: loadError } = useQuery(query)
   const items = data?.filter((item) => !item.archived)
   const [adding, setAdding] = useState<string>()
   // What screen readers hear about adding.
@@ -66,9 +67,10 @@ export function ManagedChoiceField({
     items,
     saved,
     noun,
-    failed:
-      isError &&
+    failed: whyNotLoaded(
+      loadError,
       `The ${noun}s could not be loaded. You can still save the job.`,
+    ),
     error,
     hint: adding && `Adding "${adding}"…`,
   })

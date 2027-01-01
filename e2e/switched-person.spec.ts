@@ -2,6 +2,9 @@ import type { Browser, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  chooseDepartment,
+  chooseLocation,
+  comeBack,
   composer,
   createDraft,
   expect,
@@ -390,4 +393,100 @@ test('another page, a search and an export are refused, but not "Sign out"', asy
   await expect(old.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await other.goto('/dashboard')
   await expect(other.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+})
+
+test('a list that is refused says why, not that it could not be loaded', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Borrowed Lists'
+  const { bea, signInAs, open } = await shareBrowser(page, browser, company)
+  await createDraft(page, 'Baker', 'Bread')
+  // Added to the lists at once. An empty one has nothing that tells it apart.
+  await chooseDepartment(page, 'Kitchen')
+  await chooseLocation(page, 'Berlin')
+  await button(page, 'Save changes').click()
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible()
+  const job = new URL(page.url()).pathname.replace(/\/details$/, '')
+  await addCandidate(page, 'Rosa Rye')
+  const active = new URL(page.url()).pathname
+  await page.goto(`${job}/details`)
+  await addCandidate(page, 'Remy Oat')
+  const rejected = new URL(page.url()).pathname
+  await button(page, 'Reject…').click()
+  await button(page, 'Reject').click()
+  await expect(button(page, 'Add reason')).toBeVisible()
+
+  /** Opens a place whose lists do not arrive. */
+  const openWithout = async (
+    path: string,
+    go: (tab: Page) => Promise<unknown>,
+  ) => {
+    const tab = await open('/dashboard/reports')
+    await tab.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'POST') return route.continue()
+      const response = await route.fetch()
+      // What only the managed lists and the templates have in them.
+      const isList = /inUse|application_received/.test(await response.text())
+      await (isList ? route.abort() : route.fulfill({ response }))
+    })
+    await tab.goto(path, { waitUntil: 'networkidle' })
+    await go(tab)
+    return tab
+  }
+  const places = [
+    {
+      failed:
+        'The reasons could not be loaded. You can still reject without one.',
+      tab: await openWithout(active, (tab) => button(tab, 'Reject…').click()),
+    },
+    {
+      failed: 'The reasons could not be loaded.',
+      tab: await openWithout(rejected, (tab) =>
+        button(tab, 'Add reason').click(),
+      ),
+    },
+    {
+      failed:
+        'The sources could not be loaded. You can still choose "Added by the team".',
+      tab: await openWithout(`${job}/applicants`, (tab) =>
+        button(tab, 'Add candidate').first().click(),
+      ),
+    },
+    {
+      failed:
+        'The departments could not be loaded. You can still save the job.',
+      also: 'The locations could not be loaded. You can still save the job.',
+      tab: await openWithout('/settings/team', async (tab) => {
+        await mainLink(tab, 'Jobs').click()
+        await tab.getByRole('link', { name: 'New job' }).first().click()
+      }),
+    },
+    {
+      failed:
+        'The templates could not be loaded. Reload the page to try again.',
+      tab: await openWithout(`${job}/details`, (tab) =>
+        tab.getByRole('link', { name: 'Application form' }).click(),
+      ),
+    },
+  ]
+  for (const { tab, failed, also } of places) {
+    // The browser tries a few times first.
+    for (const text of [failed, also])
+      if (text) {
+        await expect(tab.getByText(text, { exact: true })).toBeVisible({
+          timeout: 20_000,
+        })
+      }
+    await expect(tab.getByText(loadRefused)).toHaveCount(0)
+  }
+
+  await signInAs(bea)
+  for (const { tab, failed, also } of places) {
+    await tab.unrouteAll({ behavior: 'ignoreErrors' })
+    await comeBack(tab)
+    await expect(tab.getByText(loadRefused), failed).toHaveCount(also ? 2 : 1)
+    await expect(tab.getByText(/could not be loaded/), failed).toHaveCount(0)
+  }
 })

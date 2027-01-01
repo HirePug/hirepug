@@ -41,6 +41,7 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
 import { isRefusal } from '#/lib/jobs.ts'
+import { whyNotLoaded } from '#/lib/page-organization.ts'
 
 const noFiles: Attachment[] = []
 
@@ -277,14 +278,15 @@ function ReasonField({
   error?: string
 }) {
   const { data: viewer } = useQuery(viewerQuery)
-  const { data, isError } = useQuery(rejectionReasonsQuery)
+  const { data, error: loadError } = useQuery(rejectionReasonsQuery)
   const items = data?.filter((reason) => !reason.archived)
   const { chosen, missing, choose, ...messages } = useManagedChoice({
     items,
     noun: 'reason',
-    failed:
-      isError &&
+    failed: whyNotLoaded(
+      loadError,
       'The reasons could not be loaded. You can still reject without one.',
+    ),
     error,
     hint: 'Never shown to the candidate',
   })

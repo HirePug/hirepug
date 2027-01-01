@@ -1,4 +1,9 @@
-import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import {
   Link,
   createFileRoute,
@@ -147,6 +152,37 @@ function TemplateEditor() {
   const [pending, setPending] = useState(false)
   const editor = useRef<HTMLDivElement>(null)
   const isOpen = useIsOpen()
+  // How many were started here.
+  const saves = useRef(0)
+  // Also of an editor that was left and opened again before the answer.
+  const mutationKey = [...templatesQuery.queryKey, saved.id]
+  const isSaving = useIsMutating({ mutationKey }) > 0
+  // A new one has no id yet, and the next new one is another.
+  const saving = pending || (saved.id !== undefined && isSaving)
+  const { mutateAsync: store } = useMutation({
+    mutationKey,
+    // Without a connection it fails at once, instead of waiting for one.
+    networkMode: 'always',
+    mutationFn: async (template: Draft) => {
+      const { files, ...texts } = template
+      await saveTemplate({
+        data: { templateId: saved.id, template: texts, files },
+      })
+      // Now, because loading them again can fail, and the next save would then
+      // put the old ones back.
+      queryClient.setQueryData(
+        templatesQuery.queryKey,
+        (found) =>
+          found && {
+            ...found,
+            templates: found.templates.map((row) =>
+              row.id === saved.id ? { ...row, ...template } : row,
+            ),
+          },
+      )
+      await queryClient.invalidateQueries(templatesQuery)
+    },
+  })
 
   const own = saved.kind === 'custom'
   const dirty =
@@ -183,16 +219,13 @@ function TemplateEditor() {
   }
 
   async function save() {
+    saves.current++
     setPending(true)
-    // Or why the last save failed stands there until the answer to this one.
-    setStatus(uploading ? { text: 'Saving…' } : undefined)
-    const { files, ...texts } = draft
-    const name = texts.name.trim()
+    // Or why the last save failed stands there instead of "Saving…".
+    setStatus(undefined)
+    const name = draft.name.trim()
     try {
-      await saveTemplate({
-        data: { templateId: saved.id, template: { ...texts, name }, files },
-      })
-      await queryClient.invalidateQueries(templatesQuery)
+      await store({ ...draft, name })
       // They did not wait, and may be typing elsewhere by now.
       if (isOpen(editor.current)) await leave()
       toast.success(`${name} saved`)
@@ -217,16 +250,20 @@ function TemplateEditor() {
 
   async function test() {
     if (attachments.stop()) return
+    const before = saves.current
     setStatus(uploading ? { text: 'Sending the test…' } : undefined)
     try {
       await sendTemplateTest({ data: draft })
+      // What a save says since then matters more.
+      if (saves.current !== before) return
       setStatus({
         text: data.emailIsSetUp
           ? 'Test sent to your email.'
           : "Email isn't set up here, so the test went to the server log.",
       })
     } catch (error) {
-      refuse(error, 'The test was not sent.')
+      if (saves.current === before) refuse(error, 'The test was not sent.')
+      else toast.error(`The test was not sent. ${errorMessage(error)}`)
     }
   }
 
@@ -236,7 +273,11 @@ function TemplateEditor() {
         loud: true,
       }
     : (status ??
-      (dirty ? { text: missing || 'You have unsaved changes.' } : undefined))
+      (saving
+        ? { text: 'Saving…' }
+        : dirty
+          ? { text: missing || 'You have unsaved changes.' }
+          : undefined))
 
   return (
     <div ref={editor} className="flex flex-col gap-5">
@@ -403,7 +444,7 @@ function TemplateEditor() {
         <SaveBar
           className="border-t border-input pt-5"
           label="Save template"
-          ready={ready}
+          ready={ready && !saving}
           dirty={dirty}
           pending={pending}
           onSave={save}
@@ -414,7 +455,7 @@ function TemplateEditor() {
           }}
           note={note}
         >
-          <Button variant="outline" onClick={test}>
+          <Button variant="outline" disabled={saving} onClick={test}>
             Send me a test
           </Button>
         </SaveBar>

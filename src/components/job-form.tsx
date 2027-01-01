@@ -1,5 +1,10 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, useBlocker, useHydrated } from '@tanstack/react-router'
+import {
+  Link,
+  useBlocker,
+  useHydrated,
+  useRouter,
+} from '@tanstack/react-router'
 import {
   createContext,
   useContext,
@@ -278,8 +283,18 @@ function Form({
     setDirty(serialize(formRef.current) !== saved.current)
   }, [hydrated])
 
+  const router = useRouter()
+  // Someone who said so is not asked again while the next page loads.
+  const leaves = useRef(false)
   useBlocker({
-    shouldBlockFn: () => (dirty.current || saving.current) && !confirmLeaving(),
+    shouldBlockFn: () => {
+      const { latestLocation, state } = router
+      if (latestLocation.pathname === state.resolvedLocation?.pathname)
+        leaves.current = false
+      if (!dirty.current && !saving.current) return false
+      leaves.current ||= confirmLeaving()
+      return !leaves.current
+    },
     enableBeforeUnload: () => dirty.current || saving.current,
   })
   const queryClient = useQueryClient()

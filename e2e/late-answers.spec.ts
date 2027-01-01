@@ -2,6 +2,7 @@ import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
   closeJob,
+  composer,
   createBoard,
   createDraft,
   expect,
@@ -98,7 +99,9 @@ test('a late answer to "Add candidate" leaves what was opened since alone', asyn
   const add = async (person: string) => {
     await button(page, 'Add candidate').click()
     await name.fill(person)
-    await dialog.getByLabel('Email').fill(`${person.replace(' ', '.')}@a.com`)
+    await dialog
+      .getByLabel('Email')
+      .fill(`${person.replace(' ', '.')}@example.com`)
     await button(dialog, 'Add candidate').click()
     await expect(button(dialog, 'Add candidate')).toBeDisabled()
   }
@@ -196,20 +199,54 @@ test('a note that is not saved says so after its form has gone', async ({
   }
   await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
   const field = page.getByRole('textbox', { name: 'Edit note' })
+  const failed = toast(page, `The note was not saved. ${wrong}`)
+  const error = page.getByRole('alert').getByText(wrong)
+
+  // In another tab of the timeline, nobody sees the form.
+  const added = page.getByLabel('Add a note')
+  await added.fill('Third')
+  let release = await holdSave(page)
+  await button(page, 'Add note').click()
+  await expect(added).toBeDisabled()
+  await openTab(page, 'Emails')
+  await expect(composer(page)).toBeVisible()
+  release(false)
+  await expect(failed).toBeVisible()
+  await expect(toasts(page)).toHaveCount(1)
+  await openTab(page, 'Notes')
+  await expect(added).toHaveValue('Third')
+  await expect(error).toBeVisible()
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  await button(page, 'Add note').click()
+  await expect(page.getByRole('listitem').getByText('Third')).toBeVisible()
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+
+  // The same for a note that is changed.
   await button(page, 'Edit note').first().click()
   await field.fill('Changed')
+  release = await holdSave(page)
+  await button(page, 'Save').click()
+  await expect(field).toBeDisabled()
+  await openTab(page, 'Activity')
+  release(false)
+  await expect(failed).toBeVisible()
+  await openTab(page, 'Notes')
+  await expect(field).toHaveValue('Changed')
+  await expect(error).toBeVisible()
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
 
-  let release = await holdSave(page)
+  release = await holdSave(page)
   await button(page, 'Save').click()
   await expect(field).toBeDisabled()
   release(false)
-  await expect(page.getByRole('alert').getByText(wrong)).toBeVisible()
+  await expect(field).toBeEnabled()
+  await expect(error).toBeVisible()
   await expect(toasts(page)).toHaveCount(0)
 
   release = await holdSave(page)
   await button(page, 'Save').click()
   await expect(field).toBeDisabled()
-  await button(page, 'Edit note').click()
+  await button(page, 'Edit note').first().click()
   await expect(field).toBeEnabled()
   await field.fill('Typed since')
   release(false)
@@ -320,6 +357,23 @@ test('the title of the tab follows a new name, also after Back', async ({
   await page.goBack()
   await expect(heading(page, 'Ann Married')).toBeVisible()
   await expect(page).toHaveTitle('Ann Married, Baker · HirePug')
+
+  // Saved only once they are back.
+  await page.goForward()
+  const release = await holdSave(page)
+  await button(page, 'Edit details').click()
+  await page.getByRole('dialog').getByLabel('Full name').fill('Ann Again')
+  await button(page.getByRole('dialog'), 'Save').click()
+  await expect(button(page.getByRole('dialog'), 'Save')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.goBack()
+  await expect(heading(page, 'Ann Married')).toBeVisible()
+  await expect(page).toHaveTitle('Ann Married, Baker · HirePug')
+  release()
+  await expect(heading(page, 'Ann Again')).toBeVisible()
+  await expect(page).toHaveTitle('Ann Again, Baker · HirePug')
+  await link(page, 'Reports').click()
+  await expect(page).toHaveTitle('Reports · HirePug')
 })
 
 test('after deleting someone by keyboard, the list has the focus', async ({
@@ -459,6 +513,63 @@ test('leaving a job asks while it is being saved', async ({ page }) => {
   await expectAsked()
 })
 
+test('leaving a job asks once, also when the next page is slow', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tardy Exits')
+  await createDraft(page, 'Baker', 'Bread')
+  const details = page.url()
+  const { answer, expectAsked } = watchQuestions(page)
+  /** Holds what the next pages load. The function it returns ends that. */
+  const slowly = async () => {
+    const loads = Promise.withResolvers<void>()
+    const hold = async (route: Route) => {
+      if (route.request().method() === 'GET') await loads.promise
+      await route.fallback()
+    }
+    await page.route('**/_serverFn/**', hold)
+    return loads.resolve
+  }
+  await open(page, details)
+  // Before the mouse is over a link, which starts to load its page.
+  let load = await slowly()
+  await jobTitle(page).fill('Chef')
+
+  await link(page, 'Reports').click()
+  await expectAsked(question)
+  await link(page, 'Reports').click()
+  await expectAsked(question)
+
+  answer.leave = true
+  await link(page, 'Reports').click()
+  await expectAsked(question)
+  await expect(page).toHaveURL(/\/reports/)
+  await expect(jobTitle(page)).toHaveValue('Chef')
+  await link(page, 'Candidates').click()
+  await expect(page).toHaveURL(/\/candidates/)
+  load()
+  await expect(heading(page, 'Candidates')).toBeVisible()
+  await expect(page).toHaveURL(/\/candidates/)
+  await expectAsked()
+
+  // Back on the form before the next page was there.
+  await open(page, details)
+  load = await slowly()
+  await jobTitle(page).fill('Cook')
+  await link(page, 'Reports').click()
+  await expectAsked(question)
+  await expect(page).toHaveURL(/\/reports/)
+  await page.evaluate(() => window.history.back())
+  await expect(page).toHaveURL(details)
+  load()
+  await expect(jobTitle(page)).toHaveValue('Cook')
+  answer.leave = false
+  await link(page, 'Reports').click()
+  await expectAsked(question)
+  await expect(page).toHaveURL(details)
+  await expect(jobTitle(page)).toHaveValue('Cook')
+})
+
 test('a template that is being saved cannot be changed, and moves nobody', async ({
   page,
 }) => {
@@ -481,6 +592,14 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   const toList = () => page.getByRole('link', { name: /templates/i }).click()
   // Leaves during a save. Before one, it says that there is something to lose.
   const allTemplates = () => button(page, 'All templates').click()
+  const sendTest = button(page, 'Send me a test')
+  const unsaved = page.getByText('You have unsaved changes.')
+  const expectSaving = async () => {
+    await expect(save).toBeDisabled()
+    await expect(sendTest).toBeDisabled()
+    await expect(page.getByText('Saving…', { exact: true })).toBeVisible()
+    await expect(unsaved).toHaveCount(0)
+  }
   await edit()
   await subject.fill('Two')
   const parts = [
@@ -497,12 +616,27 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   let release = await holdSave(page)
   await save.press('Enter')
   for (const part of parts) await expect(part).toBeDisabled()
+  await expectSaving()
   release(false)
   await expect(page.getByRole('status').getByText(wrong)).toBeVisible()
   for (const part of parts) await expect(part).toBeEnabled()
   await expect(subject).toHaveValue('Two')
   await expect(save).toBeFocused()
   await expect(toast(page, `Hello was not saved. ${wrong}`)).toHaveCount(0)
+
+  // A test that was sent before does not hide why the save failed.
+  const answerTest = await holdSave(page)
+  await sendTest.click()
+  release = await holdSave(page)
+  await save.click()
+  await expectSaving()
+  release(false)
+  await expect(page.getByRole('status').getByText(wrong)).toBeVisible()
+  const tested = page.waitForResponse(/_serverFn/)
+  answerTest()
+  await tested
+  await page.waitForTimeout(300)
+  await expect(page.getByRole('status').getByText(wrong)).toBeVisible()
 
   await allTemplates()
   await expect(
@@ -517,11 +651,32 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   await expect(list).toBeVisible()
   await edit()
   await expect(subject).toHaveValue('One')
+  await expectSaving()
+  // Another one is not held back.
+  await allTemplates()
+  await page.getByRole('link', { name: /^Edit Rejection/ }).click()
+  await message.fill('Another text')
+  await expect(save).toBeEnabled()
+  await button(page, 'Discard').click()
+  await allTemplates()
+  await edit()
+  await expectSaving()
+  await message.fill('Typed meanwhile')
+  await expectSaving()
   release()
   await expect(subject).toHaveValue('Two')
+  await expect(message).toHaveValue('Typed meanwhile')
   await expect(toast(page, 'Hello saved').first()).toBeVisible()
-  await expect(page.getByText('You have unsaved changes.')).toHaveCount(0)
+  await expect(unsaved).toBeVisible()
   await expect(list).toHaveCount(0)
+  await save.click()
+  await expect(list).toBeVisible()
+  await open(page, '/settings/templates')
+  await edit()
+  await expect(subject).toHaveValue('Two')
+  await expect(message).toHaveValue('Typed meanwhile')
+  await sendTest.click()
+  await expect(page.getByText(/^Test sent|so the test went to/)).toBeVisible()
 
   await message.fill('New text')
   release = await holdSave(page)
@@ -535,13 +690,39 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   await expect(subject).toHaveValue('Typed since')
   await expect(subject).toBeFocused()
 
+  // The save works, but then nothing can be loaded.
+  await save.click()
+  await expect(list).toBeVisible()
+  await edit()
+  await subject.fill('Three')
+  release = await holdSave(page)
+  await save.click()
+  await allTemplates()
+  await edit()
+  await expect(subject).toHaveValue('Typed since')
+  const noLoads = async (route: Route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback()
+  await page.route('**/_serverFn/**', noLoads)
+  release()
+  await expect(subject).toHaveValue('Three')
+  await page.unroute('**/_serverFn/**', noLoads)
+  await open(page, '/settings/templates')
+  await edit()
+
+  await subject.fill('Four')
   release = await holdSave(page)
   await save.click()
   await expect(save).toBeDisabled()
   await allTemplates()
   await expect(list).toBeVisible()
+  await edit()
+  await message.fill('Typed again')
+  await expectSaving()
   release(false)
   await expect(toast(page, `Hello was not saved. ${wrong}`)).toBeVisible()
+  await expect(save).toBeEnabled()
+  await expect(subject).toHaveValue('Three')
+  await expect(message).toHaveValue('Typed again')
 })
 
 test('a note that is open follows what is saved in another tab', async ({
@@ -1009,6 +1190,80 @@ test('after a failed save, Save and the error are in view', async ({
     (await save.boundingBox())!,
   ]
   expect(last.y + last.height).toBeLessThanOrEqual(box.y + box.height)
+})
+
+test('after a refused note, Save and the error are in view on a phone', async ({
+  page,
+}) => {
+  const company = 'Tardy Heights'
+  await page.setViewportSize({ width: 375, height: 740 })
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await openApplication(page)
+  await openTab(page, 'Notes')
+  await page.getByLabel('Add a note').fill('Old')
+  await button(page, 'Add note').click()
+  const field = page.getByRole('textbox', { name: 'Edit note' })
+  const save = button(page, 'Save')
+  const refusal = page.getByText('This note has changed in the meantime.')
+  const items = page
+    .getByRole('tabpanel', { name: 'Notes' })
+    .getByRole('listitem')
+  let count = 1
+  for (const [add, hide] of [
+    [true, false],
+    [false, true],
+    [true, true],
+  ] as const) {
+    await queryDatabase(
+      'open',
+      `update note set body = 'Old', is_private = false from organization
+       where organization.id = organization_id and organization.name = $1
+         and body like 'O%'`,
+      [company],
+    )
+    await page.reload({ waitUntil: 'networkidle' })
+    await openTab(page, 'Notes')
+    await expect(toasts(page)).toHaveCount(0)
+    await items
+      .filter({ hasText: 'Old' })
+      .getByRole('button', { name: 'Edit note' })
+      .click()
+    await field.fill('Typed')
+    await queryDatabase(
+      'open',
+      `update note set body = 'Other', is_private = $2::boolean
+       from organization
+       where organization.id = organization_id and organization.name = $1
+         and body = 'Old'`,
+      [company, String(hide)],
+    )
+    if (add) {
+      await queryDatabase(
+        'open',
+        `insert into note (organization_id, application_id, author_id, body)
+         select organization_id, application_id, author_id, repeat('New text ', 20)
+         from note join organization on organization.id = organization_id
+         where organization.name = $1 and body = 'Other'`,
+        [company],
+      )
+    }
+    // At the lower edge.
+    await save.evaluate((element) => {
+      document.body.style.paddingBottom = '1000px'
+      element.scrollIntoView({ block: 'end' })
+    })
+    await save.click()
+    await expect(refusal).toBeVisible()
+    if (add) count++
+    await expect(items).toHaveCount(count)
+    if (hide)
+      await expect(page.getByText(/^Only you, the job lead/)).toBeVisible()
+    await inView(refusal, save)
+    // And it stays so.
+    await page.waitForTimeout(300)
+    await inView(refusal, save)
+  }
 })
 
 const notUpdated =

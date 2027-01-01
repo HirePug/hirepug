@@ -218,9 +218,14 @@ function NoteForm({
     touched.current = true
     setErrors({})
   }
+  const sayLost = (message: string) =>
+    sayNotSaved(
+      'The note was not saved.',
+      message === noteChanged ? 'It has changed in the meantime.' : message,
+    )
   const { form, errors, setErrors, formError, pending } = useForm(
     noteSchema,
-    async ({ body }) => {
+    async ({ body }, _, isOpen) => {
       try {
         await orRefused(
           saveNote({
@@ -240,17 +245,16 @@ function NoteForm({
         // The form follows the newer note before Save works again.
         if (errorMessage(error) === noteChanged)
           await queryClient.invalidateQueries({ queryKey: jobsKey })
+        // In another tab of the timeline, nobody sees the form.
+        if (isOpen() && !textarea.current?.checkVisibility())
+          sayLost(errorMessage(error))
         throw error
       }
       await queryClient.invalidateQueries({ queryKey: jobsKey })
       toast.success('Note saved')
       onSaved()
     },
-    (message) =>
-      sayNotSaved(
-        'The note was not saved.',
-        message === noteChanged ? 'It has changed in the meantime.' : message,
-      ),
+    sayLost,
   )
   // Changed in another tab meanwhile. Saving would put the old text and setting
   // back. What someone changed here stays, and is never shared by itself.
