@@ -778,6 +778,13 @@ export async function findPooled(viewer: Viewer, candidateId: string) {
       addedBy: user.name,
       /** Not without an application: nobody would find them any more. */
       canRemove: hasApplication(viewer.orgId),
+      /** Also true when that is only in the sample job, which does not count. */
+      hasAnyApplication: sql<boolean>`${exists(
+        getDb()
+          .select({ id: application.id })
+          .from(application)
+          .where(eq(application.candidateId, candidate.id)),
+      )}`,
     })
     .from(candidate)
     .leftJoin(user, eq(user.id, candidate.pooledBy))
