@@ -22,6 +22,7 @@ const pages = [
   ['Sources', '/settings/sources'],
   ['Tags', '/settings/tags'],
   ['Privacy', '/settings/privacy'],
+  ['Webhooks', '/settings/webhooks'],
   ['Audit log', '/settings/audit'],
 ] as const
 const everything = [
@@ -119,12 +120,12 @@ test.describe('with billing on', () => {
     await page.reload()
     await expectCurrent(page, 'Audit log')
     await page.goBack()
-    await expect(page).toHaveURL('/settings/privacy')
-    await expectCurrent(page, 'Privacy')
+    await expect(page).toHaveURL('/settings/webhooks')
+    await expectCurrent(page, 'Webhooks')
 
     for (const width of [1023, 768, 375]) {
       await resize(page, width, 667)
-      expect(await shown(page)).toEqual(['Privacy'])
+      expect(await shown(page)).toEqual(['Webhooks'])
       expect((await button(page).boundingBox())!.height).toBeGreaterThanOrEqual(
         44,
       )
@@ -152,7 +153,7 @@ test.describe('with billing on', () => {
     await page.reload()
     await expectCurrent(page, 'Audit log')
     await page.goBack()
-    await expectCurrent(page, 'Privacy')
+    await expectCurrent(page, 'Webhooks')
   })
 
   test('the menu shows that it scrolls', async ({ page }) => {
@@ -202,6 +203,8 @@ test.describe('with billing on', () => {
       `insert into department (organization_id, name, position) select id, $2, 0`,
       `insert into location (organization_id, name, position) select id, $2, 0`,
       `insert into tag (organization_id, name, position) select id, $2, 0`,
+      `insert into webhook_endpoint (organization_id, url, secret, events)
+       select id, 'https://example.com/' || replace($2, ' ', ''), 'x', '{application.created}'`,
     ]) {
       await queryDatabase(
         'billing',

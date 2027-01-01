@@ -147,6 +147,8 @@ The emails that visitors cause have a limit of their own with billing on, which 
 
 To count them, HirePug keeps the company's ID and the time of each for 24 hours, and nothing about the visitor.
 
+With billing on, [webhooks](webhooks.md) are only sent to public addresses. HirePug looks the address up again for each attempt, and refuses one that is, or leads to, a loopback, private, link-local or other address that is not on the public internet. When you self-host with billing off, a webhook can go to any address, such as a tool on your own network.
+
 In Creem, create a product for each plan and way of paying, and a webhook to `{APP_URL}/api/webhooks/creem`. HirePug handles the checkout, subscription and payment events, and ignores events it has seen before. Any proxy in between must pass on the `Content-Length` header: without it, the event is refused and the log says `refused an event without a stated size`, with this address.
 
 An organization has one plan: of the subscriptions it paid for, the one that was created last in Creem. If it pays in two open checkouts, or chooses a new plan while the old one is paused, HirePug cancels every older subscription right away, once the new one is paid for. There is no automatic refund. If the older plan was still running, owners see on the Billing page that it was canceled, or that HirePug is still trying. If Creem does not confirm a cancellation, HirePug logs `could not cancel` with the subscription's ID and answers with an HTTP error, so that Creem sends the event again. Every later event about either plan is another try. If all of them fail, the older plan keeps renewing: cancel the logged subscription in Creem yourself.

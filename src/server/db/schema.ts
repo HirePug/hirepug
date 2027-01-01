@@ -53,6 +53,7 @@ import {
 } from '#/lib/jobs.ts'
 import type { DefaultStages, FormSettings } from '#/lib/jobs.ts'
 import { pageSections } from '#/lib/page-sections.ts'
+import { webhookEvents } from '#/lib/webhooks.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
 // drizzle.config.ts). Table and property names must match Better Auth's.
@@ -1035,6 +1036,25 @@ export const notification = pgTable(
     index().on(table.emailMessageId),
     uniqueIndex().on(table.noteId, table.userId),
   ],
+)
+
+/** An address of a company's own that hears what happens to applications. */
+export const webhookEndpoint = pgTable(
+  'webhook_endpoint',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    url: text().notNull(),
+    /** Signs each request. Shown once, and never returned after that. */
+    secret: text().notNull(),
+    events: text({ enum: keysOf(webhookEvents) })
+      .array()
+      .notNull(),
+    active: boolean().notNull().default(true),
+    createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (table) => [index().on(table.organizationId)],
 )
 
 /** What owners can look up later. Never contains anything about candidates. */

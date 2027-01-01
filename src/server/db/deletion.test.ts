@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
 import {
   afterAll,
@@ -49,6 +49,7 @@ import {
   emailMessage,
 } from '#/server/db/schema.ts'
 import { addPersonToPool, addToPool } from '#/server/db/talent-pool.ts'
+import { addWebhook } from '#/server/db/webhooks.ts'
 import {
   organizationMetadata,
   signCreemBody,
@@ -57,6 +58,7 @@ import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
 import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
+import { createWebhookQueue } from '#/server/jobs/webhooks.ts'
 import { runtime } from '#/server/runtime.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
@@ -73,6 +75,7 @@ beforeAll(async () => {
   await boss.start()
   await createEmailQueue(boss)
   await createFileQueue(boss)
+  await createWebhookQueue(boss)
   await registerFileWorker(boss)
   runtime.boss = boss
 })
@@ -95,6 +98,7 @@ async function createTeam(name: string) {
 
 beforeEach(async () => {
   await boss.deleteAllJobs('email')
+  await boss.deleteAllJobs('webhook')
   await getDb().delete(organization)
   await getDb().delete(user)
   ;[orgA, ada] = await createTeam('Acme')
@@ -423,6 +427,71 @@ it('someone who applies while they are deleted is asked to try again', async () 
   await applying
   await apply('Grace')
 })
+
+it('deleting people or a company also deletes what webhooks have of them', async () => {
+  const { secret } = await addWebhook(orgA, ada, {
+    url: 'https://tools.example.com/hook',
+    events: ['application.created', 'application.rejected'],
+  })
+  // Without a resume, whose file the next tests would wait for.
+  const added = async (name: string) => {
+    const { id } = await applications.createApplication(orgA, jobId, {
+      fullName: name,
+      email: `${name}@example.com`,
+      coverLetter: null,
+      source: {},
+      consentGivenAt: null,
+      resume: null,
+      answers: [],
+    })
+    const found = await applications.findApplication(asOwner(orgA), id)
+    return { id, candidateId: found!.candidate.id }
+  }
+  const states = ['created', 'retry', 'active', 'completed', 'failed']
+  const people: { id: string; candidateId: string }[] = []
+  for (const state of states) {
+    const person = await added(`Grace-${state}`)
+    await getDb().execute(
+      sql`update pgboss.job set state = ${state}::pgboss.job_state
+          where name = 'webhook' and data->>'candidateId' = ${person.candidateId}`,
+    )
+    people.push(person)
+  }
+  const linus = await added('Linus')
+  const deliveries = async (text: string) =>
+    (await rowsWith(text)).filter((row) => row.includes('application.created'))
+  const before = await deliveries('linus')
+  expect(before.length).toBeGreaterThan(0)
+  for (const state of states)
+    expect((await deliveries(`grace-${state}`)).length).toBeGreaterThan(0)
+
+  // Three by hand, and the others by the time limit.
+  for (const { candidateId } of people.slice(0, 3))
+    await deletion.deleteCandidate(orgA, ada, candidateId)
+  const others = people.slice(3).map(({ id }) => id)
+  await applications.changeApplications(asOwner(orgA, ada), others, {
+    action: 'reject',
+  })
+  const longAgo = new Date(Date.now() - 200 * 86_400_000)
+  await getDb()
+    .update(application)
+    .set({ appliedAt: longAgo })
+    .where(inArray(application.id, others))
+  await getDb()
+    .update(activity)
+    .set({ createdAt: longAgo })
+    .where(inArray(activity.applicationId, others))
+  await deletion.setRetention(orgA, ada, 30)
+  await deletion.deleteExpiredCandidates()
+  expect(await rowsWith('grace')).toEqual([])
+  expect(await deliveries('linus')).toEqual(before)
+
+  expect((await rowsWith(secret)).length).toBe(1)
+  await deletion.deleteOrganization(orgA, 'Acme')
+  expect(await rowsWith('linus')).toEqual([])
+  expect(await rowsWith(linus.candidateId)).toEqual([])
+  expect(await rowsWith(secret)).toEqual([])
+}, 20_000)
 
 describe('the time limit', () => {
   /** Rejects someone who applied 200 days ago, as if that was `days` ago. */

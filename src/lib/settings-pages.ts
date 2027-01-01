@@ -30,6 +30,7 @@ const allGroups = [
     heading: 'Data',
     pages: linkOptions([
       { to: '/settings/privacy', label: 'Privacy' },
+      { to: '/settings/webhooks', label: 'Webhooks' },
       { to: '/settings/audit', label: 'Audit log' },
     ]),
   },

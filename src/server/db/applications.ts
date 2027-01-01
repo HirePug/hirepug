@@ -93,6 +93,7 @@ import {
 } from '#/server/db/schema.ts'
 import { findSourceForUse, sourceName } from '#/server/db/sources.ts'
 import { tagsOf } from '#/server/db/tags.ts'
+import { queueEvents } from '#/server/jobs/webhooks.ts'
 
 // Data access for candidates, their applications and files. As everywhere,
 // `orgId` never comes from client input.
@@ -260,6 +261,12 @@ async function startApplication(
     // Its own copy, because sources can be renamed.
     data: { origin: values.origin, source: sourceText },
   })
+  await queueEvents(
+    tx,
+    values.organizationId,
+    [created.id],
+    ['application.created'],
+  )
   return created.id
 }
 
@@ -1376,6 +1383,9 @@ export async function lockApplications(tx: Tx, condition: SQL | undefined) {
 
 type Locked = Awaited<ReturnType<typeof lockApplications>>
 
+const isOpen = ({ status }: Locked[number]) =>
+  status === 'active' || status === 'hired'
+
 /** Moves applications to another stage of their job and records it. Cancels the
  * automatic email of the stage they leave, if it still waits. */
 export async function moveApplications(
@@ -1410,6 +1420,14 @@ export async function moveApplications(
     })),
   )
   await cancelScheduledEmails(tx, orgId, ids, 'moved')
+  await queueEvents(
+    tx,
+    orgId,
+    rows.filter(isOpen).map((row) => row.id),
+    kind === 'hired'
+      ? ['application.stage_changed', 'application.hired']
+      : ['application.stage_changed'],
+  )
 }
 
 export type ApplicationChange =
@@ -1457,9 +1475,6 @@ export function changeApplications(
     for (const jobId of new Set(found.map((row) => row.jobId))) {
       await checkRight(tx, viewer, 'workWithCandidates', jobId)
     }
-    const isOpen = ({ status }: Locked[number]) =>
-      status === 'active' || status === 'hired'
-
     if (change.action === 'move') {
       const [target] = await tx
         .select({
@@ -1589,6 +1604,9 @@ export function changeApplications(
         { ...change.email, files },
         { senderId: actorId, signed: true },
       )
+    }
+    if (change.action === 'reject') {
+      await queueEvents(tx, viewer.orgId, changed, ['application.rejected'])
     }
     return { changed: rows.length }
   })
