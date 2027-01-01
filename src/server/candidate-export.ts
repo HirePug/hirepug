@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import { arrival, verdicts } from '#/lib/application.ts'
 import {
   findApplication,
@@ -197,11 +198,16 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
-        const { done, value } = await parts.next().catch((error: unknown) => {
-          logError('[export]', error)
-          // Not the error itself: the web server prints this one as it is.
-          throw new Error('The export failed.')
-        })
+        const { done, value } = await parts
+          .next()
+          .catch(async (error: unknown) => {
+            logError('[export]', error)
+            // Lets the part before it leave. Otherwise Bun sometimes keeps the
+            // connection open, and the browser waits a minute to say it failed.
+            await setTimeout(100)
+            // Not the error itself: the web server prints this one as it is.
+            throw new Error('The export failed.')
+          })
         if (done) controller.close()
         else controller.enqueue(value)
       },
