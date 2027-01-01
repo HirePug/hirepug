@@ -206,6 +206,12 @@ export function updateNote(
   startedFrom?: Pick<Note, 'body' | 'isPrivate'>,
 ) {
   return getDb().transaction(async (tx) => {
+    // Before the note, as when the company is deleted. Or the two could deadlock.
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, viewer.orgId))
+      .for('key share')
     const [before] = await tx
       .select({ body: note.body, isPrivate: note.isPrivate })
       .from(note)

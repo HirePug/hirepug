@@ -830,6 +830,45 @@ describe('two that are saved at almost the same moment', () => {
     await Promise.all(both)
     expect(await shown()).toEqual([])
   })
+
+  it('do not block a deletion of the company while a note is edited', async () => {
+    await feedback.addNote(ada, first, 'Hello')
+    const [saved] = await getDb().select().from(note)
+    const both = await getDb().transaction(async (tx) => {
+      // Holds the edit at the note until the deletion waits too.
+      await tx.select().from(note).where(eq(note.id, saved!.id)).for('update')
+      const edit = feedback.updateNote(ada, saved!.id, 'Hello @Cem')
+      onTestFinished(() => edit)
+      await expectWaiting(1)
+      const deletion = getDb().transaction(async (other) => {
+        const isCompany = eq(organization.id, orgId)
+        await other.select().from(organization).where(isCompany).for('update')
+        await other.delete(organization).where(isCompany)
+      })
+      onTestFinished(() => deletion)
+      await expectWaiting(2)
+      return [edit, deletion]
+    })
+    await Promise.all(both)
+    expect(await getDb().select().from(organization)).toEqual([])
+  })
+
+  it('leave no note to edit after a deletion of the company', async () => {
+    await feedback.addNote(ada, first, 'Hello')
+    const [saved] = await getDb().select().from(note)
+    const isCompany = eq(organization.id, orgId)
+    let edit: Promise<void> | undefined
+    await getDb().transaction(async (tx) => {
+      await tx.select().from(organization).where(isCompany).for('update')
+      edit = expect(
+        feedback.updateNote(ada, saved!.id, 'Hello @Cem'),
+      ).rejects.toThrow('You can only edit your own notes.')
+      onTestFinished(() => edit)
+      await expectWaiting(1)
+      await tx.delete(organization).where(isCompany)
+    })
+    await edit
+  })
 })
 
 it('goes with the person, and stays with who leaves only their job', async () => {
