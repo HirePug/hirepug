@@ -149,6 +149,8 @@ function AddToJobDialog({
     }))
   const free = jobs?.filter((job) => !job.isAdded)
   const isEmpty = free?.length === 0
+  // Forgotten, so that a job that can be chosen again does not choose itself.
+  if (chosen && free && !free.some((job) => job.id === chosen)) setChosen('')
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
@@ -181,8 +183,7 @@ function AddToJobDialog({
           <NativeSelectField
             label="Job"
             name="jobId"
-            // Someone can be in the chosen job by now.
-            value={free?.some((job) => job.id === chosen) ? chosen : ''}
+            value={chosen}
             onChange={(event) => {
               setChosen(event.target.value)
               clearErrors()
