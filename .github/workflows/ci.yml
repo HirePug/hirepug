@@ -62,6 +62,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+        # This database is thrown away after the run, so it need not wait for the
+        # disk: on GitHub, saving sometimes took seconds, probably because of it.
+        # The step "Stop containers" shows what still takes a second or longer,
+        # or waits that long for a lock.
+        command: >-
+          -c fsync=off
+          -c synchronous_commit=off
+          -c log_min_duration_statement=1s
+          -c log_lock_waits=on
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -71,6 +80,13 @@ jobs:
       - run: cp .env.example .env
       - run: bun run build
       - run: bunx playwright install chromium
+      - name: Show the settings of Postgres
+        run: >-
+          docker exec ${{ job.services.postgres.id }} psql -U hirepug
+          -c 'SHOW fsync'
+          -c 'SHOW synchronous_commit'
+          -c 'SHOW log_min_duration_statement'
+          -c 'SHOW log_lock_waits'
       - run: bun run test:e2e --shard=${{ matrix.shard }}/4
       # The recordings of failed tries, also when the next try passed. Anyone can
       # download them, so no step above may get a real secret.
