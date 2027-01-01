@@ -6,13 +6,15 @@ import { jobQuery } from '#/lib/functions/jobs.ts'
 import { requireAdmin, requireMember } from '#/lib/middleware.ts'
 import {
   MAX_PHOTO_BYTES,
+  listSectionSchema,
   photoTooLarge,
-  sectionSchema,
   sectionTypeSchema,
 } from '#/lib/page-sections.ts'
+import { videoAddress } from '#/lib/video.ts'
 import { findJob } from '#/server/db/jobs.ts'
 import * as sections from '#/server/db/page-sections.ts'
 import { storePhoto } from '#/server/section-image.ts'
+import * as video from '#/server/video-poster.ts'
 
 export const getCareersSections = createServerFn()
   .middleware([requireAdmin])
@@ -71,25 +73,48 @@ export const reorderSections = createServerFn({ method: 'POST' })
     sections.reorderSections(context.membership, data.jobId, data.types),
   )
 
+/** Given the schema itself, Start would answer with all issues as JSON. */
+const firstIssueOf =
+  <T extends z.ZodType>(schema: T) =>
+  (data: z.input<T>) => {
+    const { data: change, error } = schema.safeParse(data)
+    if (error) throw new Error(error.issues[0]!.message)
+    return change
+  }
+
 const sectionChange = z.object({
   jobId,
-  section: sectionSchema,
-  original: sectionSchema,
+  section: listSectionSchema,
+  original: listSectionSchema,
 })
 
 export const saveSection = createServerFn({ method: 'POST' })
   .middleware([requireMember])
-  .validator((data: z.input<typeof sectionChange>) => {
-    // Given the schema itself, Start would answer with all issues as JSON.
-    const { data: change, error } = sectionChange.safeParse(data)
-    if (error) throw new Error(error.issues[0]!.message)
-    return change
-  })
+  .validator(firstIssueOf(sectionChange))
   .handler(({ data, context }) =>
     sections.saveSection(
       context.membership,
       data.jobId,
       data.section,
+      data.original,
+    ),
+  )
+
+const videoChange = z.object({
+  jobId,
+  /** Empty to remove the video. */
+  address: videoAddress,
+  original: videoAddress,
+})
+
+export const saveVideo = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(firstIssueOf(videoChange))
+  .handler(({ data, context }) =>
+    video.saveVideo(
+      context.membership,
+      data.jobId,
+      data.address,
       data.original,
     ),
   )

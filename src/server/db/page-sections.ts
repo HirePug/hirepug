@@ -19,6 +19,8 @@ import { file, job, organization, pageSection } from '#/server/db/schema.ts'
 const none: PageSection[] = [
   { type: 'team', enabled: false, content: [] },
   { type: 'perks', enabled: false, content: [] },
+  { type: 'gallery', enabled: false, content: [] },
+  { type: 'video', enabled: false, content: [] },
 ]
 
 const isOfPage = (orgId: string, jobId: string | null) =>
@@ -154,7 +156,6 @@ async function checkPhotos(
   section: Section,
   current: string[],
 ) {
-  if (section.type !== 'team') return
   const added = photosOf(section).filter((id) => !current.includes(id))
   if (added.length === 0) return
   const rows = await tx
@@ -170,15 +171,15 @@ async function checkPhotos(
     )
     .orderBy(asc(file.id))
     .for('key share')
-  const gone = section.content.find(
-    ({ photo }) =>
-      photo && added.includes(photo) && !rows.some(({ id }) => id === photo),
+  const gone = added.find((photo) => !rows.some(({ id }) => id === photo))
+  if (!gone) return
+  const what =
+    section.type === 'team'
+      ? `The photo of ${section.content.find(({ photo }) => photo === gone)!.name}`
+      : `Image ${photosOf(section).indexOf(gone) + 1}`
+  throw new Error(
+    `${what} is no longer there. Remove it or choose another one.`,
   )
-  if (gone) {
-    throw new Error(
-      `The photo of ${gone.name} is no longer there. Remove it or choose another one.`,
-    )
-  }
 }
 
 /** Saves what is in a section. `original` is what the change was made to: if

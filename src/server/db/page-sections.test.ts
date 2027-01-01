@@ -29,6 +29,7 @@ import { createEmailQueue } from '#/server/jobs/email.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import { runtime } from '#/server/runtime.ts'
 import { storePhoto } from '#/server/section-image.ts'
+import { saveVideo } from '#/server/video-poster.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let boss: PgBoss
@@ -89,6 +90,20 @@ const perks = (...titles: string[]): Section => ({
   content: titles.map((title) => ({ title, text: '' })),
 })
 
+const gallery = (
+  ...images: [photo: string, description: string][]
+): Section => ({
+  type: 'gallery',
+  content: images.map(([photo, description]) => ({ photo, description })),
+})
+const video = (...photos: string[]): Section => ({
+  type: 'video',
+  content: photos.map((photo) => ({
+    address: 'https://vimeo.com/76979871',
+    photo,
+  })),
+})
+
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==',
   'base64',
@@ -119,6 +134,8 @@ it('starts with empty sections that are off', async () => {
     expect(await sections.getSections(owner, of)).toEqual([
       { type: 'team', enabled: false, content: [] },
       { type: 'perks', enabled: false, content: [] },
+      { type: 'gallery', enabled: false, content: [] },
+      { type: 'video', enabled: false, content: [] },
     ])
   }
 })
@@ -139,12 +156,22 @@ it('shows what is on and has entries, and keeps what is off', async () => {
 
 it('saves a new order, which must have every section once', async () => {
   await save(null, perks('Dogs'))
-  await sections.reorderSections(owner, null, ['perks', 'team'])
+  await sections.reorderSections(owner, null, [
+    'video',
+    'perks',
+    'team',
+    'gallery',
+  ])
   expect(await sections.getSections(owner, null)).toMatchObject([
+    { type: 'video' },
     { type: 'perks', content: [{ title: 'Dogs' }] },
     { type: 'team' },
+    { type: 'gallery' },
   ])
-  for (const types of [['team'], ['team', 'team']] as const) {
+  for (const types of [
+    ['team', 'perks'],
+    ['team', 'team', 'perks', 'gallery'],
+  ] as const) {
     await expect(
       sections.reorderSections(owner, null, [...types]),
     ).rejects.toThrow('The list has changed meanwhile')
@@ -163,6 +190,8 @@ it('does not overwrite what someone else saved meanwhile', async () => {
   expect(await sections.getSections(owner, null)).toMatchObject([
     {},
     { content: [{ title: 'Cats' }] },
+    {},
+    {},
   ])
 })
 
@@ -178,6 +207,29 @@ it('deletes a photo that is replaced or removed', async () => {
   await save(null, team())
   await expectDeleted(second)
 }, 20_000)
+
+it('deletes an image of a gallery and the preview of a video the same way', async () => {
+  const [first, second, poster, next] = [
+    await addPhoto(),
+    await addPhoto(),
+    await addPhoto(),
+    await addPhoto(),
+  ]
+  await save(null, gallery([first, 'The oven'], [second, 'The shop']))
+  await save(null, video(poster))
+  await save(null, gallery([second, 'The shop']))
+  await expectDeleted(first)
+  await save(null, video(next))
+  await expectDeleted(poster)
+  expect(await isStored(second)).toBe(true)
+  // A file that two sections have goes with the last of them.
+  await save(null, gallery([next, 'The film']))
+  await expectDeleted(second)
+  await save(null, video())
+  expect(await isStored(next)).toBe(true)
+  await save(null, gallery())
+  await expectDeleted(next)
+}, 30_000)
 
 it('takes only photos, and only from who uploaded them', async () => {
   const [resume] = await getDb()
@@ -197,6 +249,10 @@ it('takes only photos, and only from who uploaded them', async () => {
     await expect(save(null, team({ photo }))).rejects.toThrow(
       'The photo of Ann is no longer there.',
     )
+    await expect(
+      save(null, gallery([await addPhoto(), 'Ours'], [photo, 'Theirs'])),
+    ).rejects.toThrow('Image 2 is no longer there.')
+    await expect(save(null, video(photo))).rejects.toThrow('no longer there')
   }
   // One that is in the section already can stay, whoever uploaded it.
   const photo = await addPhoto()
@@ -207,13 +263,17 @@ it('takes only photos, and only from who uploaded them', async () => {
 })
 
 it('deletes a photo that was never saved after a day', async () => {
-  const [saved, forgotten, recent] = [
+  const [saved, image, poster, forgotten, recent] = [
+    await addPhoto(),
+    await addPhoto(),
     await addPhoto(),
     await addPhoto(),
     await addPhoto(),
   ]
   await save(jobId, team({ photo: saved }))
-  for (const id of [saved, forgotten]) {
+  await save(jobId, gallery([image, 'The oven']))
+  await save(jobId, video(poster))
+  for (const id of [saved, image, poster, forgotten]) {
     await getDb()
       .update(file)
       .set({ createdAt: new Date(Date.now() - 2 * 86_400_000) })
@@ -221,16 +281,27 @@ it('deletes a photo that was never saved after a day', async () => {
   }
   await deleteLeftoverFiles()
   await expectDeleted(forgotten)
-  expect(await isStored(saved)).toBe(true)
-  expect(await isStored(recent)).toBe(true)
+  for (const id of [saved, image, poster, recent])
+    expect(await isStored(id)).toBe(true)
 })
 
 it('copies the sections of a job, whose photos do not depend on it', async () => {
-  const photo = await addPhoto()
+  const [photo, image, poster] = [
+    await addPhoto(),
+    await addPhoto(),
+    await addPhoto(),
+  ]
   await sections.chooseSections(owner, jobId, true)
   await sections.switchSection(owner, jobId, 'team', true)
-  await sections.reorderSections(owner, jobId, ['perks', 'team'])
+  await sections.reorderSections(owner, jobId, [
+    'perks',
+    'video',
+    'gallery',
+    'team',
+  ])
   await save(jobId, team({ photo }))
+  await save(jobId, gallery([image, 'The oven']))
+  await save(jobId, video(poster))
   const copyId = await jobs.duplicateJob(owner, jobId)
   const before = await sections.getSections(owner, jobId)
   expect(await sections.getSections(owner, copyId)).toEqual(before)
@@ -242,7 +313,19 @@ it('copies the sections of a job, whose photos do not depend on it', async () =>
   expect(await sections.findPhotoKey(photo)).toBe(keyOf(photo))
   await save(jobId, team())
   await expectDeleted(photo)
-})
+
+  // The copy keeps what the original no longer has.
+  await save(jobId, gallery())
+  await save(jobId, video())
+  expect((await sections.getSections(owner, copyId)).flatMap(photosOf)).toEqual(
+    [poster, image],
+  )
+  for (const id of [image, poster]) expect(await isStored(id)).toBe(true)
+  await save(copyId, gallery())
+  await save(copyId, video())
+  await expectDeleted(image)
+  await expectDeleted(poster)
+}, 30_000)
 
 it('keeps the own sections of a job that shows those of the careers page', async () => {
   expect((await jobs.findJob(owner, jobId))?.hasOwnSections).toBe(false)
@@ -254,6 +337,8 @@ it('keeps the own sections of a job that shows those of the careers page', async
   expect(await sections.getSections(owner, jobId)).toMatchObject([
     {},
     { content: [{ title: 'Dogs' }] },
+    {},
+    {},
   ])
 })
 
@@ -262,8 +347,11 @@ const attempts = (viewer: Viewer, of: string | null) => [
   () => sections.getSections(viewer, of),
   () => sections.checkEditor(viewer, of),
   () => sections.switchSection(viewer, of, 'team', true),
-  () => sections.reorderSections(viewer, of, ['perks', 'team']),
+  () =>
+    sections.reorderSections(viewer, of, ['video', 'gallery', 'perks', 'team']),
   () => sections.saveSection(viewer, of, perks('x'), perks()),
+  () => sections.saveSection(viewer, of, gallery(), gallery()),
+  () => saveVideo(viewer, of, 'https://vimeo.com/76979871', ''),
   ...(of ? [() => sections.chooseSections(viewer, of, true)] : []),
 ]
 
@@ -297,32 +385,39 @@ it('is only for who may edit the post, or for owners and admins', async () => {
   await refused(null, mia, 'Only owners and admins')
   // Their own careers page is another one.
   await save(null, perks('Theirs'), stranger)
-  expect(await sections.getSections(owner, null)).toMatchObject([
-    { content: [] },
-    { content: [] },
-  ])
+  for (const { content } of await sections.getSections(owner, null))
+    expect(content).toEqual([])
 })
 
 it('goes away with the sample data and with the organization', async () => {
-  const [ofSample, ofJob, ofCompany] = [
-    await addPhoto(),
-    await addPhoto(),
-    await addPhoto(),
-  ]
+  const [ofSample, sampleImage, samplePoster, ofJob, ofCompany, image, poster] =
+    [
+      await addPhoto(),
+      await addPhoto(),
+      await addPhoto(),
+      await addPhoto(),
+      await addPhoto(),
+      await addPhoto(),
+      await addPhoto(),
+    ]
   const sampleId = await jobs.createJob(owner, { ...newJob, title: 'Sample' })
   await getDb().update(job).set({ isSample: true }).where(eq(job.id, sampleId))
   await save(sampleId, team({ photo: ofSample }))
+  await save(sampleId, gallery([sampleImage, 'The oven']))
+  await save(sampleId, video(samplePoster))
   await save(jobId, team({ photo: ofJob }))
   await save(null, team({ photo: ofCompany }))
+  await save(null, gallery([image, 'The oven']))
+  await save(null, video(poster))
   await removeSampleData(owner.orgId)
-  await expectDeleted(ofSample)
-  expect(await getDb().$count(pageSection)).toBe(4)
+  for (const id of [ofSample, sampleImage, samplePoster])
+    await expectDeleted(id)
+  expect(await getDb().$count(pageSection)).toBe(8)
   for (const of of [jobId, null]) {
     const kept = (await sections.getSections(owner, of)).flatMap(photosOf)
     expect(await isStored(kept[0]!)).toBe(true)
   }
   await deleteOrganization(owner.orgId, 'Acme')
   expect(await getDb().$count(pageSection)).toBe(0)
-  await expectDeleted(ofJob)
-  await expectDeleted(ofCompany)
-}, 20_000)
+  for (const id of [ofJob, ofCompany, image, poster]) await expectDeleted(id)
+}, 30_000)

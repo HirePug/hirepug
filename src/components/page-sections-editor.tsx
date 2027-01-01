@@ -2,6 +2,7 @@ import { useHydrated } from '@tanstack/react-router'
 import { XIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode, SubmitEvent } from 'react'
+import { z } from 'zod'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
@@ -34,26 +35,28 @@ import { Switch } from '#/components/ui/switch.tsx'
 import {
   reorderSections,
   saveSection,
+  saveVideo,
   switchSection,
   uploadPhoto,
 } from '#/lib/functions/page-sections.ts'
 import { detectImage } from '#/lib/image-type.ts'
 import {
-  MAX_ENTRIES,
   MAX_PHOTO_BYTES,
+  listSchemas,
   pageSections,
   photoTooLarge,
   sectionChanged,
-  sectionSchema,
   wrongPhotoType,
 } from '#/lib/page-sections.ts'
 import type {
+  GalleryImage,
+  ListSection,
   PageSection,
   Perk,
   Person,
-  Section,
   SectionType,
 } from '#/lib/page-sections.ts'
+import { videoAddress } from '#/lib/video.ts'
 
 const editButton = (type: SectionType) => `${rowOf(type)} [data-edit]`
 
@@ -130,15 +133,14 @@ export function PageSectionsEditor({
   }
 
   /** Saves what was typed in the form of a section, then closes it. */
-  async function save(section: Section, original: Section) {
-    const { type } = section
+  async function save(type: SectionType, send: () => Promise<unknown>) {
     const { label } = pageSections[type]
     const isOn = sections.find((other) => other.type === type)?.enabled
     const list = root.current
     let refused = ''
     saving.current = true
     const done = await changes.run(
-      () => saveSection({ data: { jobId, section, original } }),
+      send,
       // Only the switch puts it on the page.
       isOn ? `${label} saved.` : `${label} saved. Switch it on to show it.`,
       undefined,
@@ -158,7 +160,15 @@ export function PageSectionsEditor({
     throw new Error(refused)
   }
 
-  const upload = (photo: File) => {
+  const saveList = (section: ListSection, original: ListSection) =>
+    save(section.type, () =>
+      saveSection({ data: { jobId, section, original } }),
+    )
+
+  const upload = async (photo: File) => {
+    if (photo.size > MAX_PHOTO_BYTES) throw new Error(photoTooLarge)
+    const start = new Uint8Array(await photo.slice(0, 8).arrayBuffer())
+    if (!detectImage(start)) throw new Error(wrongPhotoType)
     const form = new FormData()
     form.set('photo', photo)
     if (jobId) form.set('jobId', jobId)
@@ -170,28 +180,74 @@ export function PageSectionsEditor({
     const shared = {
       startsWithNew: open[type] === 'add',
       busy: changes.busy,
-      onSave: save,
       onCancel: () => close(type),
     }
-    return type === 'team' ? (
-      <SectionForm
-        {...shared}
-        type={type}
-        saved={section.content}
-        blank={blankPerson}
-        toSection={(content) => ({ type, content })}
-        fields={(props) => <PersonFields {...props} upload={upload} />}
-      />
-    ) : (
-      <SectionForm
-        {...shared}
-        type={type}
-        saved={section.content}
-        blank={blankPerk}
-        toSection={(content) => ({ type, content })}
-        fields={(props) => <PerkFields {...props} />}
-      />
-    )
+    switch (type) {
+      case 'team':
+        return (
+          <SectionForm
+            {...shared}
+            type={type}
+            saved={section.content}
+            blank={blankPerson}
+            schema={listSchemas.team}
+            onSave={(content, original) =>
+              saveList({ type, content }, { type, content: original })
+            }
+            fields={(props) => <PersonFields {...props} upload={upload} />}
+          />
+        )
+      case 'perks':
+        return (
+          <SectionForm
+            {...shared}
+            type={type}
+            saved={section.content}
+            blank={blankPerk}
+            schema={listSchemas.perks}
+            onSave={(content, original) =>
+              saveList({ type, content }, { type, content: original })
+            }
+            fields={(props) => <PerkFields {...props} />}
+          />
+        )
+      case 'gallery':
+        return (
+          <SectionForm
+            {...shared}
+            type={type}
+            saved={section.content}
+            blank={blankImage}
+            schema={listSchemas.gallery}
+            onSave={(content, original) =>
+              saveList({ type, content }, { type, content: original })
+            }
+            fields={(props) => <ImageFields {...props} upload={upload} />}
+          />
+        )
+      case 'video':
+        return (
+          <SectionForm
+            {...shared}
+            type={type}
+            saved={section.content.map(({ address }) => ({ address }))}
+            blank={blankVideo}
+            schema={videoForm}
+            onSave={([video = blankVideo], [original = blankVideo]) =>
+              save(type, () =>
+                saveVideo({
+                  data: {
+                    jobId,
+                    address: video.address,
+                    original: original.address,
+                  },
+                }),
+              )
+            }
+            fields={(props) => <VideoFields {...props} />}
+          />
+        )
+    }
   }
 
   return (
@@ -199,7 +255,7 @@ export function PageSectionsEditor({
       <ol className="border-t-[1.5px] border-foreground">
         {toTypes(drag.order).map((type, index) => {
           const section = sections.find((other) => other.type === type)!
-          const { label, entry, entries } = pageSections[type]
+          const { label, entry, one, entries } = pageSections[type]
           const count = section.content.length
           const enabled = turned[type] ?? section.enabled
           const { className, ...rest } = drag.row(type)
@@ -235,7 +291,7 @@ export function PageSectionsEditor({
                   <h3 className="text-[17px] font-semibold">{label}</h3>
                   <p className="text-[15px] leading-[1.45] text-muted-foreground">
                     {count === 0
-                      ? `No ${entries} yet.${enabled ? ` This section does not show until it has a ${entry}.` : ''}`
+                      ? `No ${entries} yet.${enabled ? ` This section does not show until it has ${one}.` : ''}`
                       : `${count} ${count === 1 ? entry : entries}`}
                   </p>
                 </div>
@@ -329,14 +385,15 @@ type FieldsProps<T> = {
 
 let made = 0
 
-/** What is in one section: add, remove, change and move entries, then save. */
-function SectionForm<T extends Person | Perk>({
+/** What is in one section: add, remove, change and move entries, then save. Of a
+ * section with at most one, only its fields. */
+function SectionForm<T extends object>({
   type,
   saved,
   blank,
   startsWithNew,
   busy,
-  toSection,
+  schema,
   fields,
   onSave,
   onCancel,
@@ -348,21 +405,28 @@ function SectionForm<T extends Person | Perk>({
   startsWithNew: boolean
   /** While something else is saved. */
   busy: boolean
-  toSection: (content: T[]) => Section
+  schema: z.ZodType<T[]>
   fields: (props: FieldsProps<T>) => ReactNode
   /** Throws what went wrong. */
-  onSave: (section: Section, original: Section) => Promise<void>
+  onSave: (content: T[], original: T[]) => Promise<void>
   onCancel: () => void
 }) {
-  const { label, entry: noun, entries } = pageSections[type]
+  const { label, entry: noun, entries, max } = pageSections[type]
+  const isSingle = max === 1
   const newRow = () => ({ id: `new-${type}-${++made}`, entry: blank })
   // Empty until something is changed, so that the form follows what someone else
   // saves. `original` is what the change was made to.
   const [draft, setDraft] = useState<
     { rows: Row<T>[]; original: T[] } | undefined
-  >(() => (startsWithNew ? { rows: [newRow()], original: saved } : undefined))
+  >(() =>
+    startsWithNew && !isSingle
+      ? { rows: [newRow()], original: saved }
+      : undefined,
+  )
   const { rows, original } = draft ?? {
-    rows: saved.map((entry, at) => ({ id: `${type}-${at}`, entry })),
+    rows: (isSingle && saved.length === 0 ? [blank] : saved).map(
+      (entry, at) => ({ id: `${type}-${at}`, entry }),
+    ),
     original: saved,
   }
   const latest = useRef(saved)
@@ -379,7 +443,12 @@ function SectionForm<T extends Person | Perk>({
   const [waiting, setWaiting] = useState(0)
   const { root, setFocus } = useListFocus(false)
   const firstField = (id?: string) =>
-    `${id ? rowOf(id) : ''} :is(input:not([type=file]), textarea)`
+    `${id ? rowOf(id) : ''} ${
+      // A person's photo is optional, so their name comes first.
+      type === 'gallery'
+        ? '[name=photo]'
+        : ':is(input:not([type=file]), textarea)'
+    }`
 
   function change(edit: (now: Row<T>[]) => Row<T>[]) {
     setDraft((now = { rows, original }) => ({ ...now, rows: edit(now.rows) }))
@@ -424,13 +493,11 @@ function SectionForm<T extends Person | Perk>({
     event.preventDefault()
     if (isSaving || busy || waiting > 0) return
     const form = event.currentTarget
-    const { data, error } = sectionSchema.safeParse(
-      toSection(rows.map(({ entry }) => entry)),
-    )
+    const { data, error } = schema.safeParse(rows.map(({ entry }) => entry))
     if (error) {
       const found: typeof errors = {}
       for (const { path, message } of error.issues) {
-        const [, at, field] = path
+        const [at, field] = path
         const row = rows[Number(at)]
         if (row) (found[row.id] ??= {})[String(field)] ??= message
         else setFormError(message)
@@ -445,13 +512,13 @@ function SectionForm<T extends Person | Perk>({
       return
     }
     takeSecondClick()
-    if (JSON.stringify(data.content) === JSON.stringify(original))
-      return onCancel()
+    const content = isSingle ? data.filter((entry) => !isBlank(entry)) : data
+    if (JSON.stringify(content) === JSON.stringify(original)) return onCancel()
     setErrors({})
     setFormError('')
     setIsSaving(true)
     try {
-      await onSave(data, toSection(original))
+      await onSave(content, original)
     } catch (failed) {
       const message = errorMessage(failed)
       if (message === sectionChanged) {
@@ -462,7 +529,30 @@ function SectionForm<T extends Person | Perk>({
     setIsSaving(false)
   }
 
-  const isFull = rows.length >= MAX_ENTRIES
+  const fieldsOf = ({ id, entry }: Row<T>) =>
+    fields({
+      entry,
+      errors: errors[id],
+      readOnly: isSaving,
+      onChange: (changes) =>
+        change((now) =>
+          now.map((row) =>
+            row.id === id ? { id, entry: { ...row.entry, ...changes } } : row,
+          ),
+        ),
+      waitFor: async (work) => {
+        // From here on the form no longer follows what is saved.
+        change((now) => now)
+        setWaiting((count) => count + 1)
+        try {
+          return await work
+        } finally {
+          setWaiting((count) => count - 1)
+        }
+      },
+    })
+
+  const isFull = rows.length >= max
   const title = `${noun[0]!.toUpperCase()}${noun.slice(1)}`
   return (
     <form
@@ -478,7 +568,13 @@ function SectionForm<T extends Person | Perk>({
         data-unsaved={isChanged ? '' : undefined}
         className="flex flex-col gap-4"
       >
-        {rows.length > 0 && (
+        {isSingle &&
+          rows.map((row) => (
+            <div key={row.id} data-item={row.id}>
+              {fieldsOf(row)}
+            </div>
+          ))}
+        {!isSingle && rows.length > 0 && (
           <ol className="flex flex-col gap-3">
             {rows.map(({ id, entry }, index) => (
               <li
@@ -520,50 +616,30 @@ function SectionForm<T extends Person | Perk>({
                       </Button>
                     </div>
                   </div>
-                  {fields({
-                    entry,
-                    errors: errors[id],
-                    readOnly: isSaving,
-                    onChange: (changes) =>
-                      change((now) =>
-                        now.map((row) =>
-                          row.id === id
-                            ? { id, entry: { ...row.entry, ...changes } }
-                            : row,
-                        ),
-                      ),
-                    waitFor: async (work) => {
-                      // From here on the form no longer follows what is saved.
-                      change((now) => now)
-                      setWaiting((count) => count + 1)
-                      try {
-                        return await work
-                      } finally {
-                        setWaiting((count) => count - 1)
-                      }
-                    },
-                  })}
+                  {fieldsOf({ id, entry })}
                 </div>
               </li>
             ))}
           </ol>
         )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Button
-            data-add-entry
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={isFull || isSaving}
-            onClick={add}
-          >
-            <PlusIcon />
-            Add {noun}
-          </Button>
-          <p role="status" className="text-[15px] text-muted-foreground">
-            {isFull && `A section has at most ${MAX_ENTRIES} ${entries}.`}
-          </p>
-        </div>
+        {!isSingle && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Button
+              data-add-entry
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isFull || isSaving}
+              onClick={add}
+            >
+              <PlusIcon />
+              Add {noun}
+            </Button>
+            <p role="status" className="text-[15px] text-muted-foreground">
+              {isFull && `A section has at most ${max} ${entries}.`}
+            </p>
+          </div>
+        )}
         <FormError>{formError}</FormError>
         <div className="flex flex-wrap items-center gap-2">
           <SubmitButton pending={isSaving || busy || waiting > 0} size="sm">
@@ -633,16 +709,88 @@ function PersonFields({
   )
 }
 
+const blankImage: GalleryImage = { photo: '', description: '' }
+
+function ImageFields({
+  entry: { photo, description },
+  errors,
+  readOnly,
+  onChange,
+  waitFor,
+  upload,
+}: FieldsProps<GalleryImage> & {
+  /** Stores an image and returns its id. */
+  upload: (photo: File) => Promise<string>
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <PhotoField
+        noun="image"
+        name=""
+        photo={photo || null}
+        size="h-[72px] w-24"
+        required
+        problem={errors?.photo}
+        disabled={readOnly}
+        upload={(file) => waitFor(upload(file))}
+        onChange={(next) => onChange({ photo: next ?? '' })}
+      />
+      <TextareaField
+        label="Description of the image"
+        name="description"
+        rows={2}
+        hint="Read out to people who cannot see it."
+        error={errors?.description}
+        readOnly={readOnly}
+        value={description}
+        onChange={(event) => onChange({ description: event.target.value })}
+      />
+    </div>
+  )
+}
+
+const blankVideo = { address: '' }
+const videoForm = z.array(z.object({ address: videoAddress }))
+
+const VideoFields = ({
+  entry: { address },
+  errors,
+  readOnly,
+  onChange,
+}: FieldsProps<typeof blankVideo>) => (
+  <Field
+    label="Video address"
+    name="address"
+    inputMode="url"
+    autoComplete="off"
+    hint="A YouTube or Vimeo link."
+    error={errors?.address}
+    readOnly={readOnly}
+    value={address}
+    onChange={(event) => onChange({ address: event.target.value })}
+  />
+)
+
 /** Stores a photo as soon as it is chosen. It counts once the form is saved. */
 function PhotoField({
+  noun = 'photo',
   name,
   photo,
+  size = 'size-16 text-xl',
+  required,
+  problem,
   disabled,
   upload,
   onChange,
 }: {
+  noun?: 'photo' | 'image'
   name: string
   photo: string | null
+  /** Of the preview. */
+  size?: string
+  required?: boolean
+  /** Why the form is not saved. */
+  problem?: string
   disabled: boolean
   upload: (photo: File) => Promise<string>
   onChange: (photo: string | null) => void
@@ -661,9 +809,6 @@ function PhotoField({
     let failed = ''
     let id: string | undefined
     try {
-      if (file.size > MAX_PHOTO_BYTES) throw new Error(photoTooLarge)
-      const start = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-      if (!detectImage(start)) throw new Error(wrongPhotoType)
       id = await upload(file)
     } catch (reason) {
       failed = errorMessage(reason)
@@ -674,9 +819,10 @@ function PhotoField({
     setIsUploading(false)
   }
 
+  const shownError = problem || error
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <Photo name={name} photo={photo} size="size-16 text-xl" />
+      <Photo name={name} photo={photo} size={size} />
       <div className="flex min-w-0 flex-[1_1_170px] flex-col items-start gap-1.5">
         <div className="flex flex-wrap gap-2">
           <label
@@ -684,11 +830,13 @@ function PhotoField({
             className="relative flex h-11 cursor-pointer items-center gap-2 rounded-full bg-tint-strong px-[18px] pl-3.5 font-semibold text-link focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-ring hover:bg-[#c9e0f8] aria-disabled:cursor-default aria-disabled:opacity-60"
           >
             <UploadIcon />
-            {photo ? 'Replace photo' : 'Choose photo'}
+            {photo ? 'Replace' : 'Choose'} {noun}
             <input
               ref={input}
+              name="photo"
               type="file"
               accept="image/png,image/jpeg"
+              aria-invalid={problem ? true : undefined}
               aria-describedby={errorId}
               disabled={disabled}
               className="sr-only"
@@ -716,18 +864,19 @@ function PhotoField({
                 input.current?.focus({ preventScroll: true })
               }}
             >
-              Remove photo
+              Remove {noun}
             </Button>
           )}
         </div>
         <p
           id={errorId}
           role="status"
-          className={`text-[15px] leading-[1.45] ${error ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
+          className={`text-[15px] leading-[1.45] ${shownError ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
         >
           {isUploading
-            ? 'Uploading the photo…'
-            : error || 'PNG or JPEG, up to 5\u00a0MB. Optional.'}
+            ? `Uploading the ${noun}…`
+            : shownError ||
+              `PNG or JPEG, up to 5\u00a0MB.${required ? '' : ' Optional.'}`}
         </p>
       </div>
     </div>

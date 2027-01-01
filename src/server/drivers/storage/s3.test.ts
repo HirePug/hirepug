@@ -266,6 +266,8 @@ it('leads from the frame on an application back to that application', async () =
 it('does not name the storage in the policy of a page', async () => {
   const page = await server.fetch(new Request('http://localhost:3000/'))
   const policy = page.headers.get('Content-Security-Policy')
-  expect(policy?.split('; ')).toContain("frame-src 'self'")
+  expect(policy?.split('; ')).toContain(
+    "frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com",
+  )
   expect(policy).not.toContain(storage.url.host)
 })
