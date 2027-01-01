@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { automaticEmailChanged, senderRefused } from '#/lib/email-templates.ts'
 import type { AutomaticEmail } from '#/lib/email-templates.ts'
+import { defaultFormSettings } from '#/lib/jobs.ts'
 import type { JobInput, JobRole } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import { changeApplications } from '#/server/db/applications.ts'
@@ -113,7 +114,9 @@ it('another organization cannot read or change a job', async () => {
     ],
     [
       () =>
-        jobs.updateFormSettings(asOwner(orgB), jobId, { phoneField: 'hidden' }),
+        jobs.updateFormSettings(asOwner(orgB), jobId, {
+          formFields: { phone: 'hidden' },
+        }),
       missing,
     ],
     [() => jobs.duplicateJob(asOwner(orgB, userId), jobId), missing],
@@ -163,7 +166,7 @@ describe('updateJob', () => {
     const jobId = await jobs.createJob(asOwner(orgA, userId), input)
     await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
     await jobs.updateFormSettings(asOwner(orgA), jobId, {
-      phoneField: 'required',
+      formFields: { phone: 'required' },
     })
     await jobs.updateJob(
       asOwner(orgA),
@@ -341,6 +344,9 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
   await jobs.updateFormSettings(asOwner(orgA), jobId, {
     confirmationTemplateId,
   })
+  await jobs.updateFormSettings(asOwner(orgA), jobId, {
+    formFields: { birthDate: 'required', phone: 'hidden' },
+  })
   await jobs.changeJobStatus(asOwner(orgA), jobId, 'publish')
 
   const copyId = await jobs.duplicateJob(asOwner(orgA, userId), jobId)
@@ -351,6 +357,11 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     visibility: 'unlisted',
     experienceLevel: 'senior',
     confirmationTemplateId,
+    formFields: {
+      ...defaultFormSettings,
+      birthDate: 'required',
+      phone: 'hidden',
+    },
     slug: null,
     publishedAt: null,
   })
@@ -359,6 +370,26 @@ it('duplicates a job with its stages and questions as a new draft', async () => 
     { label: 'Pick', options: ['a', 'b'], required: true },
   ])
   expect((await jobs.findJob(asOwner(orgA), jobId))?.status).toBe('open')
+})
+
+it('keeps all form settings that change at the same time', async () => {
+  const jobId = await jobs.createJob(asOwner(orgA, userId), input)
+  const settings = async () =>
+    (await jobs.findJob(asOwner(orgA), jobId))!.formFields
+  expect(await settings()).toEqual(defaultFormSettings)
+  const changed = {
+    address: 'required',
+    xUrl: 'optional',
+    resume: 'hidden',
+  } as const
+  await Promise.all(
+    Object.entries(changed).map(([field, setting]) =>
+      jobs.updateFormSettings(asOwner(orgA), jobId, {
+        formFields: { [field]: setting },
+      }),
+    ),
+  )
+  expect(await settings()).toEqual({ ...defaultFormSettings, ...changed })
 })
 
 describe('the closing date', () => {

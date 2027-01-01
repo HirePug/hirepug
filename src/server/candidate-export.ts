@@ -16,7 +16,6 @@ import { zip } from '#/server/zip.ts'
 export async function exportCandidate(viewer: Viewer, candidateId: string) {
   const person = await findCandidate(viewer, candidateId)
   if (!person) return undefined
-  const { fullName, email, phone, location, linkedinUrl, websiteUrl } = person
 
   const files: { name: string; content: Uint8Array }[] = []
   /** Adds a file to a folder. Returns its path, or null if there is no such
@@ -146,12 +145,17 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
   const data = {
     exportedAt: new Date(),
     candidate: {
-      fullName,
-      email,
-      phone,
-      location,
-      linkedinUrl,
-      websiteUrl,
+      fullName: person.fullName,
+      email: person.email,
+      phone: person.phone,
+      pronouns: person.pronouns,
+      birthDate: person.birthDate,
+      location: person.location,
+      address: person.address,
+      linkedinUrl: person.linkedinUrl,
+      githubUrl: person.githubUrl,
+      xUrl: person.xUrl,
+      websiteUrl: person.websiteUrl,
       tags: person.tags.map(({ name }) => name),
       addedAt: person.createdAt,
       talentPool: person.pool && {

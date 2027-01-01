@@ -82,3 +82,24 @@ it('fails when the organization is deleted between two batches', async () => {
   await deleteOrganization(orgId, 'Acme')
   await expect(readRest(parts)).rejects.toThrow('deleted during an export')
 })
+
+it('exports the contact details of candidates', async () => {
+  await getDb().update(candidate).set({
+    phone: '1',
+    pronouns: 'she/her',
+    birthDate: '1990-03-04',
+    location: 'Berlin',
+    address: 'Main Street 1\nBerlin',
+    linkedinUrl: 'https://linkedin.com/in/ann',
+    githubUrl: 'https://github.com/ann',
+    xUrl: 'https://x.com/ann',
+    websiteUrl: 'https://ann.example.com',
+  })
+  const lines = await readRest(exportCandidates(asOwner(orgId), everything))
+  expect(lines).toEqual([
+    'Name,Email,Phone,Pronouns,Date of birth,Location,Address,LinkedIn,GitHub,X,Website,Applications,Added at (UTC)',
+    expect.stringContaining(
+      'Ann One,ann@x.com,1,she/her,1990-03-04,Berlin,"Main Street 1\nBerlin",https://linkedin.com/in/ann,https://github.com/ann,https://x.com/ann,https://ann.example.com,1,',
+    ),
+  ])
+})

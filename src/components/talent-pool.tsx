@@ -39,6 +39,7 @@ import {
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
+  DialogBottom,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -175,7 +176,7 @@ export function AddToPoolDialog({
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="max-h-[90svh] overflow-y-auto"
+        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
@@ -187,15 +188,17 @@ export function AddToPoolDialog({
         </DialogHeader>
         <form {...form} ref={formRef} className="grid gap-4">
           <CandidateFields errors={errors} />
-          <FormError>{formError}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <SubmitButton pending={pending}>Add to talent pool</SubmitButton>
-          </DialogFooter>
+          <DialogBottom>
+            <FormError>{formError}</FormError>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <SubmitButton pending={pending}>Add to talent pool</SubmitButton>
+            </DialogFooter>
+          </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>

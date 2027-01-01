@@ -3,20 +3,27 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
+import type { z } from 'zod'
 import { sayNotSaved, useRefusalToast } from '#/components/actions.tsx'
-import { acceptedFiles } from '#/components/application-form.tsx'
+import {
+  BirthDateField,
+  acceptedFiles,
+} from '#/components/application-form.tsx'
 import {
   Field,
   FormError,
   ManagedSelectField,
   SubmitButton,
+  TextareaField,
   errorMessage,
   useForm,
 } from '#/components/form.tsx'
 import { TextOrLink } from '#/components/page.tsx'
+import { formatDate } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
+  DialogBottom,
   DialogClose,
   DialogContent,
   DialogFooter,
@@ -38,14 +45,7 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 import { sourcesQuery } from '#/lib/functions/sources.ts'
 import { detailsRefused, isRefusal, keysOf, roleRefused } from '#/lib/jobs.ts'
 
-type Details = {
-  fullName: string
-  email: string
-  phone: string | null
-  location: string | null
-  linkedinUrl: string | null
-  websiteUrl: string | null
-}
+type Details = z.output<typeof candidateSchema>
 
 export function CandidateFields({
   candidate,
@@ -67,8 +67,26 @@ export function CandidateFields({
       <Field label="Email" type="email" {...field('email')} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Phone (optional)" type="tel" {...field('phone')} />
+        <Field label="Pronouns (optional)" {...field('pronouns')} />
+        <BirthDateField
+          label="Date of birth (optional)"
+          {...field('birthDate')}
+        />
         <Field label="Location (optional)" {...field('location')} />
+        <div className="sm:col-span-2">
+          <TextareaField
+            label="Address (optional)"
+            {...field('address')}
+            // The browser shows only the line with the cursor.
+            onKeyUp={({ key, currentTarget }) => {
+              if (key === 'Tab')
+                currentTarget.scrollIntoView({ block: 'nearest' })
+            }}
+          />
+        </div>
         <Field label="LinkedIn URL (optional)" {...field('linkedinUrl')} />
+        <Field label="GitHub URL (optional)" {...field('githubUrl')} />
+        <Field label="X URL (optional)" {...field('xUrl')} />
         <Field label="Website (optional)" {...field('websiteUrl')} />
       </div>
     </>
@@ -124,7 +142,7 @@ export function AddCandidateDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90svh] overflow-y-auto"
+        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
@@ -159,15 +177,17 @@ export function AddCandidateDialog({
             hint="The candidate does not get an email."
             error={errors.sourceId}
           />
-          <FormError>{formError}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <SubmitButton pending={pending}>Add candidate</SubmitButton>
-          </DialogFooter>
+          <DialogBottom>
+            <FormError>{formError}</FormError>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <SubmitButton pending={pending}>Add candidate</SubmitButton>
+            </DialogFooter>
+          </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>
@@ -240,7 +260,10 @@ export function EditCandidateDialog({
     for (const name of keysOf(candidateSchema.shape)) {
       const field = formRef.current?.elements.namedItem(name)
       if (
-        field instanceof HTMLInputElement &&
+        (field instanceof HTMLInputElement ||
+          field instanceof HTMLTextAreaElement) &&
+        // Of a half-typed date, the value is empty.
+        !field.validity.badInput &&
         field.value === (shown.current[name] ?? '')
       )
         field.value = candidate[name] ?? ''
@@ -259,7 +282,7 @@ export function EditCandidateDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90svh] overflow-y-auto"
+        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
@@ -270,15 +293,17 @@ export function EditCandidateDialog({
         </DialogHeader>
         <form {...form} ref={formRef} className="grid gap-4">
           <CandidateFields candidate={candidate} errors={errors} />
-          <FormError>{formError}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <SubmitButton pending={saving}>Save</SubmitButton>
-          </DialogFooter>
+          <DialogBottom>
+            <FormError>{formError}</FormError>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <SubmitButton pending={saving}>Save</SubmitButton>
+            </DialogFooter>
+          </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>
@@ -291,7 +316,8 @@ const link = (url: string) => (
 
 /** A candidate's details, without the empty ones. */
 export function CandidateDetails({ candidate }: { candidate: Details }) {
-  const { email, phone, location, linkedinUrl, websiteUrl } = candidate
+  const { email, birthDate, address } = candidate
+  const { linkedinUrl, githubUrl, xUrl, websiteUrl } = candidate
   const rows = [
     [
       'Email',
@@ -306,9 +332,22 @@ export function CandidateDetails({ candidate }: { candidate: Details }) {
         {email}
       </a>,
     ],
-    ['Phone', phone],
-    ['Location', location],
+    ['Phone', candidate.phone],
+    ['Pronouns', candidate.pronouns],
+    // A day, not a moment: the same in every time zone.
+    ['Date of birth', birthDate && formatDate(new Date(birthDate), 'UTC')],
+    ['Location', candidate.location],
+    [
+      'Address',
+      address && (
+        <span key="address" className="whitespace-pre-line">
+          {address}
+        </span>
+      ),
+    ],
     ['LinkedIn', linkedinUrl && link(linkedinUrl)],
+    ['GitHub', githubUrl && link(githubUrl)],
+    ['X', xUrl && link(xUrl)],
     ['Website', websiteUrl && link(websiteUrl)],
   ] as const
   return (

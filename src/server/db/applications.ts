@@ -29,18 +29,13 @@ import {
 } from '#/lib/application.ts'
 import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import type {
-  ApplicationConditions,
-  SystemSource,
-  candidateSchema,
-} from '#/lib/application.ts'
+import type { ApplicationConditions, SystemSource } from '#/lib/application.ts'
 import {
   detailsRefused,
   keysOf,
   roleRefused,
   sampleRefused,
 } from '#/lib/jobs.ts'
-import type { z } from 'zod'
 import { nextDay, startOfDay } from '#/lib/schedule.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { contains, getDb } from '#/server/db/client.ts'
@@ -102,13 +97,22 @@ import { tagsOf } from '#/server/db/tags.ts'
 // Data access for candidates, their applications and files. As everywhere,
 // `orgId` never comes from client input.
 
-export type NewApplication = {
-  fullName: string
-  email: string
-  phone: string | null
-  linkedinUrl: string | null
-  location?: string | null
-  websiteUrl?: string | null
+export type Person = Pick<
+  typeof candidate.$inferInsert,
+  | 'fullName'
+  | 'email'
+  | 'phone'
+  | 'pronouns'
+  | 'birthDate'
+  | 'location'
+  | 'address'
+  | 'linkedinUrl'
+  | 'githubUrl'
+  | 'xUrl'
+  | 'websiteUrl'
+>
+
+export type NewApplication = Person & {
   coverLetter: string | null
   /** The page someone applied on, or what the team chose, which may be none. */
   source: SystemSource | { id?: string }
@@ -147,11 +151,6 @@ async function lockCandidate(
   return person
 }
 
-type Person = Pick<
-  typeof candidate.$inferSelect,
-  'fullName' | 'email' | 'phone' | 'location' | 'linkedinUrl' | 'websiteUrl'
->
-
 /** Adds someone, or completes the candidate who has this email already.
  * `keptDetails`: whether something that the team entered was not stored, because
  * they may not change the details that this person already had. */
@@ -162,32 +161,38 @@ export async function savePerson(
   /** The team member who entered it. Empty when someone applied. */
   addedBy?: Viewer,
 ) {
-  const { fullName, email, phone, location, linkedinUrl, websiteUrl } = typed
   await tx
     .insert(candidate)
     .values({ organizationId: orgId, ...typed })
     .onConflictDoNothing()
   const isPerson = and(
     eq(candidate.organizationId, orgId),
-    eq(sql`lower(${candidate.email})`, sql`lower(${email})`),
+    eq(sql`lower(${candidate.email})`, sql`lower(${typed.email})`),
   )
   // Anyone can type in any email address, so an application only completes a
   // returning candidate's details. What the team enters replaces them, if it
   // comes from someone who may edit them.
   const replaces =
     addedBy && (await lockCandidate(tx, addedBy, isPerson))?.canEdit
-  const merge = (column: Column, value: string | null) =>
-    replaces
+  const merge = (key: Exclude<keyof Person, 'fullName' | 'email'>) => {
+    const [column, value] = [candidate[key], typed[key] ?? null]
+    return replaces
       ? sql`coalesce(${value}, ${column})`
       : sql`coalesce(${column}, ${value})`
+  }
   const [person] = await tx
     .update(candidate)
     .set({
-      fullName: replaces ? fullName : undefined,
-      phone: merge(candidate.phone, phone),
-      location: merge(candidate.location, location),
-      linkedinUrl: merge(candidate.linkedinUrl, linkedinUrl),
-      websiteUrl: merge(candidate.websiteUrl, websiteUrl),
+      fullName: replaces ? typed.fullName : undefined,
+      phone: merge('phone'),
+      pronouns: merge('pronouns'),
+      birthDate: merge('birthDate'),
+      location: merge('location'),
+      address: merge('address'),
+      linkedinUrl: merge('linkedinUrl'),
+      githubUrl: merge('githubUrl'),
+      xUrl: merge('xUrl'),
+      websiteUrl: merge('websiteUrl'),
       // Someone real stays when the sample is removed.
       isSample: false,
     })
@@ -200,7 +205,7 @@ export async function savePerson(
     keysOf(typed).some(
       (key) =>
         // Found by it, also in other capitals.
-        key !== 'email' && typed[key] !== null && typed[key] !== person[key],
+        key !== 'email' && typed[key] && typed[key] !== person[key],
     )
   return { id: person.id, keptDetails }
 }
@@ -263,29 +268,35 @@ async function startApplication(
 export function createApplication(
   orgId: string,
   jobId: string,
-  input: NewApplication,
+  {
+    source: cameFrom,
+    coverLetter,
+    consentGivenAt,
+    addedBy,
+    resume: upload,
+    answers,
+    ...person
+  }: NewApplication,
 ) {
-  const { fullName, email, phone, linkedinUrl, addedBy } = input
   const actorId = addedBy?.userId
   return getDb().transaction(async (tx) => {
     const stageId = await findFirstStage(tx, orgId, jobId, addedBy)
-    const origin = typeof input.source === 'string' ? 'applied' : 'sourced'
-    const from = await findSourceForUse(tx, orgId, input.source)
-    const { location = null, websiteUrl = null } = input
+    const origin = typeof cameFrom === 'string' ? 'applied' : 'sourced'
+    const from = await findSourceForUse(tx, orgId, cameFrom)
     const { id: candidateId, keptDetails } = await savePerson(
       tx,
       orgId,
-      { fullName, email, phone, location, linkedinUrl, websiteUrl },
+      person,
       addedBy,
     )
 
-    const [resume] = input.resume
+    const [resume] = upload
       ? await tx
           .insert(file)
           .values({
             organizationId: orgId,
             uploadedBy: actorId,
-            ...input.resume,
+            ...upload,
           })
           .returning({ id: file.id })
       : []
@@ -299,8 +310,8 @@ export function createApplication(
         origin,
         sourceId: from?.id,
         resumeFileId: resume?.id,
-        coverLetter: input.coverLetter,
-        consentGivenAt: input.consentGivenAt,
+        coverLetter,
+        consentGivenAt,
       },
       actorId
         ? 'This candidate has already applied for this job.'
@@ -308,9 +319,9 @@ export function createApplication(
       actorId,
       from?.name,
     )
-    if (input.answers.length > 0) {
+    if (answers.length > 0) {
       await tx.insert(applicationAnswer).values(
-        input.answers.map((answer) => ({
+        answers.map((answer) => ({
           ...answer,
           applicationId,
           organizationId: orgId,
@@ -807,7 +818,7 @@ export async function findCandidate(viewer: Viewer, candidateId: string) {
 export async function updateCandidate(
   viewer: Viewer,
   candidateId: string,
-  input: z.output<typeof candidateSchema>,
+  input: Person,
 ) {
   await getDb().transaction(async (tx) => {
     // First, or the message below would tell who else is a candidate.

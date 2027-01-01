@@ -38,9 +38,9 @@ import type { EmailDelay, EmailDraft } from '#/lib/email-templates.ts'
 import { interviewStatuses } from '#/lib/interviews.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
+  defaultFormSettings,
   employmentTypes,
   experienceLevels,
-  fieldSettings,
   initialStages,
   jobRoles,
   jobStatuses,
@@ -51,7 +51,7 @@ import {
   stageKinds,
   workplaceTypes,
 } from '#/lib/jobs.ts'
-import type { DefaultStages } from '#/lib/jobs.ts'
+import type { DefaultStages, FormSettings } from '#/lib/jobs.ts'
 import { pageSections } from '#/lib/page-sections.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
@@ -300,8 +300,6 @@ export const location = pgTable(
   ],
 )
 
-const fieldSetting = () => text({ enum: keysOf(fieldSettings) }).notNull()
-
 export const job = pgTable(
   'job',
   {
@@ -335,10 +333,10 @@ export const job = pgTable(
     closesAt: timestamp({ withTimezone: true }),
     closesAtTimeZone: text(),
     createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
-    resumeField: fieldSetting().default('required'),
-    phoneField: fieldSetting().default('optional'),
-    linkedinField: fieldSetting().default('optional'),
-    coverLetterField: fieldSetting().default('optional'),
+    formFields: jsonb()
+      .$type<FormSettings>()
+      .notNull()
+      .default(defaultFormSettings),
     // Sent to whoever applies. Empty: the standard "Application received". No
     // cascade: one in use cannot be deleted.
     confirmationTemplateId: uuid().references(() => emailTemplate.id),
@@ -490,8 +488,13 @@ export const candidate = pgTable(
     fullName: text().notNull(),
     email: text().notNull(),
     phone: text(),
+    pronouns: text(),
+    birthDate: date(),
     location: text(),
+    address: text(),
     linkedinUrl: text(),
+    githubUrl: text(),
+    xUrl: text(),
     websiteUrl: text(),
     // Made up, and only in the sample job. In a real job, they are real.
     isSample: boolean().notNull().default(false),

@@ -1,5 +1,6 @@
-import { useRouter } from '@tanstack/react-router'
+import { useHydrated, useRouter } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ComponentProps } from 'react'
 import { takeRestOfClick } from '#/components/click-beside.ts'
 import {
   Field,
@@ -21,21 +22,51 @@ import {
   AlertDialogTitle,
 } from '#/components/ui/alert-dialog.tsx'
 import {
+  FIRST_BIRTH_DATE,
   TRAP_FIELD,
   answersSchema,
   applicationSchema,
   resumeTypes,
+  today,
 } from '#/lib/application.ts'
-import type { FormSettings, Question } from '#/lib/application.ts'
+import type { Question } from '#/lib/application.ts'
 import { addSolution } from '#/lib/captcha.ts'
 import { tellWebsite } from '#/lib/careers.ts'
 import { submitApplication } from '#/lib/functions/careers.ts'
-import type { JobStatus } from '#/lib/jobs.ts'
+import type { FormField, FormSettings, JobStatus } from '#/lib/jobs.ts'
 
 export const acceptedFiles = [
   ...Object.keys(resumeTypes).map((extension) => `.${extension}`),
   ...Object.values(resumeTypes),
 ].join(',')
+
+export function BirthDateField(props: ComponentProps<typeof Field>) {
+  // The server can be a day ahead or behind.
+  const hydrated = useHydrated()
+  return (
+    <Field
+      {...props}
+      type="date"
+      min={FIRST_BIRTH_DATE}
+      max={hydrated ? today() : undefined}
+    />
+  )
+}
+
+const links = [
+  {
+    name: 'linkedinUrl',
+    label: 'LinkedIn URL',
+    placeholder: 'linkedin.com/in/your-name',
+  },
+  {
+    name: 'githubUrl',
+    label: 'GitHub URL',
+    placeholder: 'github.com/your-name',
+  },
+  { name: 'xUrl', label: 'X URL', placeholder: 'x.com/your-name' },
+  { name: 'websiteUrl', label: 'Website', placeholder: undefined },
+] as const
 
 /** Hidden from people and screen readers. Bots fill it in. */
 export function SpamTrap() {
@@ -91,7 +122,7 @@ export function ApplicationForm({
   source,
   onApplied,
 }: {
-  job: FormSettings & { id: string; status: JobStatus }
+  job: { id: string; status: JobStatus; formFields: FormSettings }
   questions: Question[]
   organization: { name: string; privacyPolicyUrl: string | null }
   openedAt: number
@@ -118,7 +149,7 @@ export function ApplicationForm({
    * since the form was sent, or when they chose to leave. */
   const askedFrom = useRef<Element | null>(undefined)
   const { form, errors, formError, pending } = useForm(
-    applicationSchema(job).and(answersSchema(questions)),
+    applicationSchema(job.formFields).and(answersSchema(questions)),
     async (_, raw) => {
       const { pathname } = router.latestLocation
       setAsking(false)
@@ -242,6 +273,9 @@ export function ApplicationForm({
     required,
     error: errors[name],
   })
+  const isShown = (name: FormField) => job.formFields[name] !== 'hidden'
+  const standard = (name: FormField, label: string) =>
+    field(name, label, job.formFields[name] === 'required')
 
   return (
     <form {...form}>
@@ -259,41 +293,55 @@ export function ApplicationForm({
           type="email"
           autoComplete="email"
         />
-        {job.phoneField !== 'hidden' && (
+        {isShown('phone') && (
           <Field
-            {...field('phone', 'Phone', job.phoneField === 'required')}
+            {...standard('phone', 'Phone')}
             type="tel"
             autoComplete="tel"
           />
         )}
-        {job.linkedinField !== 'hidden' && (
+        {isShown('pronouns') && (
           <Field
-            {...field(
-              'linkedinUrl',
-              'LinkedIn URL',
-              job.linkedinField === 'required',
-            )}
-            inputMode="url"
-            autoCapitalize="none"
-            placeholder="linkedin.com/in/your-name"
+            {...standard('pronouns', 'Pronouns')}
+            placeholder="For example, she/her"
           />
         )}
-        {job.resumeField !== 'hidden' && (
+        {isShown('birthDate') && (
+          <BirthDateField
+            {...standard('birthDate', 'Date of birth')}
+            autoComplete="bday"
+          />
+        )}
+        {isShown('address') && (
+          <TextareaField
+            {...standard('address', 'Address')}
+            autoComplete="street-address"
+          />
+        )}
+        {links.map(
+          ({ name, label, placeholder }) =>
+            isShown(name) && (
+              <Field
+                key={name}
+                {...standard(name, label)}
+                inputMode="url"
+                autoCapitalize="none"
+                placeholder={placeholder}
+              />
+            ),
+        )}
+        {isShown('resume') && (
           <Field
-            {...field('resume', 'Resume', job.resumeField === 'required')}
+            {...standard('resume', 'Resume')}
             type="file"
             accept={acceptedFiles}
             className="py-[7px]"
             hint="PDF, DOC or DOCX, up to 10 MB."
           />
         )}
-        {job.coverLetterField !== 'hidden' && (
+        {isShown('coverLetter') && (
           <TextareaField
-            {...field(
-              'coverLetter',
-              'Cover letter',
-              job.coverLetterField === 'required',
-            )}
+            {...standard('coverLetter', 'Cover letter')}
             className="min-h-32"
           />
         )}

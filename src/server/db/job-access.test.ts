@@ -905,10 +905,7 @@ describe('a member who is not on a job', () => {
       () => jobs.updateJob(cem, jobB, { ...input, title: 'x' }, input),
       () =>
         jobs.updateFormSettings(cem, jobB, {
-          resumeField: 'hidden',
-          phoneField: 'hidden',
-          linkedinField: 'hidden',
-          coverLetterField: 'hidden',
+          formFields: { resume: 'hidden', phone: 'hidden' },
         }),
       () => jobs.changeJobStatus(cem, jobB, 'publish'),
       () => jobs.changeJobStatus(cem, jobB, 'archive'),
@@ -1566,7 +1563,10 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
     [
       'editPost',
       'form settings',
-      (by) => jobs.updateFormSettings(by, jobB, { phoneField: 'required' }),
+      (by) =>
+        jobs.updateFormSettings(by, jobB, {
+          formFields: { phone: 'required' },
+        }),
     ],
     [
       'editPost',
@@ -2039,15 +2039,25 @@ describe('what a role allows on a job', () => {
     const typed = {
       fullName: 'Changed',
       phone: '2',
+      pronouns: 'she/her',
+      birthDate: '1990-03-04',
       location: 'Rome',
+      address: 'Via Roma 1\nRome',
       linkedinUrl: 'https://linkedin.com/in/changed',
+      githubUrl: 'https://github.com/changed',
+      xUrl: 'https://x.com/changed',
       websiteUrl: 'https://changed.example.com',
     }
     const stored = {
       fullName: 'Bob',
       phone: '1',
+      pronouns: 'he/him',
+      birthDate: '1985-12-31',
       location: 'Paris',
+      address: '1 Rue de Paris',
       linkedinUrl: 'https://linkedin.com/in/bob',
+      githubUrl: 'https://github.com/bob',
+      xUrl: 'https://x.com/bob',
       websiteUrl: 'https://bob.example.com',
     }
     const add = async (by: Viewer, input: Partial<typeof typed>, email = '') =>

@@ -308,18 +308,20 @@ export function updateJob(
 export async function updateFormSettings(
   viewer: Viewer,
   jobId: string,
-  settings: z.output<typeof formTabSchema>,
+  { formFields, confirmationTemplateId }: z.output<typeof formTabSchema>,
 ) {
   await getDb().transaction(async (tx) => {
-    await lockJob(tx, viewer, jobId, 'editPost')
-    if (settings.confirmationTemplateId) {
-      await lockConfirmationForUse(
-        tx,
-        viewer.orgId,
-        settings.confirmationTemplateId,
-      )
+    const current = await lockJob(tx, viewer, jobId, 'editPost')
+    if (confirmationTemplateId) {
+      await lockConfirmationForUse(tx, viewer.orgId, confirmationTemplateId)
     }
-    await tx.update(job).set(settings).where(eq(job.id, jobId))
+    await tx
+      .update(job)
+      .set({
+        confirmationTemplateId,
+        formFields: formFields && { ...current.formFields, ...formFields },
+      })
+      .where(eq(job.id, jobId))
   })
 }
 

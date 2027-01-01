@@ -111,6 +111,20 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   )
 }
 
+/** Around the error and the footer of a dialog that can scroll, so that they stay
+ * in sight. The dialog itself needs `pb-0`, and with fields to type in also
+ * `scroll-pb-36`: room for this, and for an error below a field. */
+function DialogBottom({ children }: React.ComponentProps<'div'>) {
+  return (
+    // As wide as the dialog, with its padding below. The line tells that there can
+    // be more behind it, and the shadow hides a last line of that below. The
+    // margin is because this is in sight already, in the room kept for it.
+    <div className="sticky bottom-0 -mx-7 grid gap-4 border-t border-input bg-background px-7 pt-3 pb-7 shadow-[0_1px_var(--background)] [&_*]:-scroll-mb-36">
+      {children}
+    </div>
+  )
+}
+
 function DialogFooter({
   className,
   showCloseButton = false,
@@ -166,6 +180,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBottom,
   DialogClose,
   DialogContent,
   DialogDescription,

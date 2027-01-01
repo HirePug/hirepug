@@ -202,7 +202,7 @@ test('a double click that opens a form leaves the focus in its first field', asy
   page,
 }) => {
   // The whole dialog fits, so nothing in it scrolls.
-  await page.setViewportSize({ width: 1280, height: 1000 })
+  await page.setViewportSize({ width: 1280, height: 1200 })
   await signUpWithCompany(page, 'Olga Owner', 'Twice Opened')
   await createBoard(page, 'Potter', { Applied: ['Ann One'] })
   await page.waitForLoadState('networkidle')
@@ -212,6 +212,12 @@ test('a double click that opens a form leaves the focus in its first field', asy
   const place = dialog.getByLabel('Location (optional)')
   await open.click()
   await name.click({ trial: true })
+  expect(
+    await dialog.evaluate((element) => [
+      element.scrollTop,
+      element.scrollHeight - element.clientHeight,
+    ]),
+  ).toEqual([0, 0])
   const box = (await dialog.boundingBox())!
   const heading = await middle(
     dialog.getByRole('heading', { name: 'Add candidate' }),
