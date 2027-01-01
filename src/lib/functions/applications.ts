@@ -642,23 +642,28 @@ export function showReviews(
   }
 }
 
-/** Adds an interview, or changes the one with `interviewId`. */
+/** Adds an interview, or changes `interview`, given as the form last showed it.
+ * Strict, or a change that does not say what it started from would add one. */
 export const saveInterview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(
-    interviewSchema.extend({
+    z.strictObject({
+      ...interviewSchema.shape,
       applicationId: id,
-      interviewId: id.optional(),
+      interview: interviewSchema
+        .extend({ id, interviewerIds: z.array(id) })
+        .optional(),
       interviewerIds: z.array(id).max(100),
       sendEmail: z.boolean(),
     }),
   )
-  .handler(({ data: { applicationId, interviewId, ...input }, context }) =>
+  .handler(({ data: { applicationId, interview, ...input }, context }) =>
     feedback.saveInterview(
       context.membership,
       applicationId,
-      interviewId,
+      interview?.id,
       input,
+      interview,
     ),
   )
 

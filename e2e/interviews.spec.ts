@@ -1,8 +1,11 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  addTeammate,
   createBoard,
   expect,
   expectConfirmedFocus,
+  holdSending,
+  loseAnswer,
   openTab,
   queryDatabase,
   signUpWithCompany,
@@ -12,6 +15,9 @@ import {
 
 const wrong = 'Something went wrong. Please try again.'
 const notSaved = `The interview with Ann One was not saved. ${wrong}`
+const notUpdated =
+  'This page could not be updated. Reload it to see the change.'
+const outdated = `Interview saved. ${notUpdated}`
 
 const button = (at: Page | Locator, name: string) =>
   at.getByRole('button', { name, exact: true })
@@ -84,6 +90,27 @@ const setInterview = (page: Page, to: string, note = '') =>
      where application_id = $1 and notes like $3 || '%'`,
     [page.url().split('/').at(-1)!, to, note],
   )
+
+/** A teammate changes the length of all interviews. */
+const setMinutes = (page: Page, to: string) =>
+  queryDatabase(
+    'open',
+    'update interview set duration_minutes = $2 where application_id = $1',
+    [page.url().split('/').at(-1)!, to],
+  )
+
+/** Lets the page load nothing, until the function that it returns says so. */
+async function cutReloads(page: Page) {
+  let works = false
+  await page.route('**/_serverFn/**', (route) =>
+    works || route.request().method() !== 'GET'
+      ? route.fallback()
+      : route.abort(),
+  )
+  return (next = true) => {
+    works = next
+  }
+}
 
 /** What the database has, the first planned one first. */
 const saved = (page: Page) =>
@@ -184,6 +211,7 @@ test('an interview cannot be edited while it is being saved', async ({
     await expect(edit).toHaveAttribute('aria-disabled', 'true')
     await page.keyboard.press('Enter')
     await expect(dialog(page)).toHaveCount(0)
+    await expect(toasts(page).getByText(notUpdated)).toHaveCount(0)
     // The other one is free.
     const other = button(planned(page).filter({ hasText: 'Second' }), 'Edit')
     await other.click()
@@ -247,14 +275,7 @@ test('an interview is not edited with old values after a reload that fails', asy
   await plan(page, 'First')
   await plan(page, 'Second', '2099-01-04')
   const edit = button(row(page, 'First'), 'Edit')
-  let loads = false
-  await page.route('**/_serverFn/**', (route) =>
-    loads || route.request().method() !== 'GET'
-      ? route.fallback()
-      : route.abort(),
-  )
-  const outdated =
-    'Interview saved. This page could not be updated. Reload it to see the change.'
+  const letLoad = await cutReloads(page)
   /** The page asks a few times before it gives up. */
   const expectOutdated = () =>
     expect(async () => {
@@ -273,6 +294,18 @@ test('an interview is not edited with old values after a reload that fails', asy
   await expect(edit).toBeFocused()
   await expect(edit).toHaveAttribute('aria-disabled', 'true')
   await page.keyboard.press('Enter')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(toasts(page)).toHaveText([outdated])
+  // It says why, once.
+  await button(page, 'Close message').click()
+  await expect(toasts(page)).toHaveCount(0)
+  for (const key of ['Enter', 'Space']) {
+    await edit.press(key)
+    await expect(toasts(page)).toHaveText([notUpdated])
+    await expect(edit).toBeFocused()
+  }
+  await page.clock.runFor(10_000)
+  await expect(toasts(page)).toHaveText([notUpdated])
   await expect(dialog(page)).toHaveCount(0)
   // These write no old values.
   for (const name of ['Mark completed', 'Cancel interview']) {
@@ -294,15 +327,22 @@ test('an interview is not edited with old values after a reload that fails', asy
   await expect(planned(page)).toHaveCount(2)
 
   // The same after another page.
-  loads = true
+  letLoad()
   await page.getByRole('link', { name: 'Reports', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
-  loads = false
+  // Nothing here is from before the change.
+  await expect(toasts(page)).toHaveCount(0)
+  letLoad(false)
   await page.goBack()
   await expect(row(page, 'First')).toContainText('60 minutes')
   await expect(edit).toHaveAttribute('aria-disabled', 'true')
+  await expect(async () => {
+    await page.clock.runFor(1000)
+    await edit.click({ force: true })
+    await expect(toasts(page)).toHaveText([notUpdated], { timeout: 500 })
+  }).toPass()
 
-  loads = true
+  letLoad()
   await comeBack(page, async () => {
     await page.clock.runFor(2000)
     await expect(row(page, 'First')).toContainText('45 minutes', {
@@ -310,6 +350,7 @@ test('an interview is not edited with old values after a reload that fails', asy
     })
   })
   await expect(planned(page)).toHaveCount(3)
+  await expect(toasts(page)).toHaveCount(0)
   await expect(edit).toHaveAttribute('aria-disabled', 'false')
   await edit.click()
   await expect(minutes(page)).toHaveValue('45')
@@ -376,6 +417,8 @@ test('an interview is not completed or canceled while it is being saved', async 
     const release = await holdSave(page)
     await button(row(page, 'First'), 'Edit').click()
     await saveAndLeave(page)
+    // It comes back a moment after the dialog is gone.
+    await expect(button(row(page, 'First'), 'Edit')).toBeFocused()
     for (const name of names) {
       const pressed = button(row(page, 'First'), name)
       await expect(pressed).toHaveAttribute('aria-disabled', 'true')
@@ -406,12 +449,238 @@ test('an interview is not completed or canceled while it is being saved', async 
       )
     }
     await button(row(page, 'First'), 'Cancel interview').click()
-    await expect(question).toBeVisible()
-    await page.keyboard.press('Escape')
+    await expect(question.getByRole('button')).toHaveText([
+      'Keep it',
+      'Cancel interview',
+    ])
+    await button(question, 'Keep it').click()
     await expect(question).toHaveCount(0)
+    expect((await saved(page))[0]).toMatchObject({ status: 'scheduled' })
   }
   await button(row(page, 'First'), 'Mark completed').click()
   await expect(row(page, 'First')).toContainText('Completed')
+})
+
+test('an interview whose answer was lost is edited with what was saved', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await openPerson(page, 'Lost Talks')
+  await plan(page, 'First')
+  await expect(async () => {
+    await page.clock.runFor(1000)
+    await expect(toasts(page)).toHaveCount(0, { timeout: 500 })
+  }).toPass()
+  const edit = button(planned(page), 'Edit')
+  const letLoad = await cutReloads(page)
+  await loseAnswer(page, 'durationMinutes')
+  await edit.click()
+  await minutes(page).fill('45')
+  await save(page).click()
+  await expect(dialog(page).getByRole('alert')).not.toBeEmpty()
+  await expect(save(page)).toBeEnabled()
+  await expect(minutes(page)).toHaveValue('45')
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(edit).toBeFocused()
+  await expect(edit).toHaveAttribute('aria-disabled', 'true')
+  await expect(async () => {
+    await page.clock.runFor(1000)
+    await edit.press('Enter')
+    await expect(toasts(page)).toHaveText([notUpdated], { timeout: 500 })
+  }).toPass()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await saved(page)).toMatchObject([{ duration_minutes: 45 }])
+
+  letLoad()
+  await comeBack(page, async () => {
+    await page.clock.runFor(2000)
+    await expect(planned(page)).toContainText('45 minutes', { timeout: 500 })
+  })
+  await expect(toasts(page)).toHaveCount(0)
+  await edit.click()
+  await expect(minutes(page)).toHaveValue('45')
+})
+
+test('an interview is completed or canceled once', async ({ page }) => {
+  await openPerson(page, 'Hasty Talks')
+  await plan(page, 'First')
+  await plan(page, 'Second', '2099-01-04')
+  const question = page.getByRole('alertdialog')
+  const names = ['Edit', 'Mark completed', 'Cancel interview']
+  for (const [note, pressed, done] of [
+    ['First', 'Mark completed', 'Completed'],
+    ['Second', 'Cancel interview', 'Canceled'],
+  ] as const) {
+    await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+    const { release } = await holdSending(page)
+    await button(row(page, note), pressed).click()
+    if (pressed === 'Cancel interview')
+      await button(question, 'Cancel interview').click()
+    await expect(question).toHaveCount(0)
+    await expect(button(row(page, note), pressed)).toBeFocused()
+    for (const name of names) {
+      const one = button(row(page, note), name)
+      await expect(one).toHaveAttribute('aria-disabled', 'true')
+      // Forced, as it is disabled.
+      await one.click({ force: true })
+      await expect(one).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(question).toHaveCount(0)
+      await expect(dialog(page)).toHaveCount(0)
+    }
+    await expect(toasts(page)).toHaveCount(0)
+    if (note === 'First') {
+      // The other one is free.
+      await button(row(page, 'Second'), 'Edit').click()
+      await expect(notes(page)).toHaveValue('Second')
+      await page.keyboard.press('Escape')
+      await expect(dialog(page)).toHaveCount(0)
+    }
+    release()
+    await expect(row(page, note)).toContainText(done)
+    await expect(toasts(page)).toHaveText([`Interview ${done.toLowerCase()}`])
+    await expect(row(page, note).getByRole('button')).toHaveCount(0)
+  }
+
+  // After a failure they work again.
+  await plan(page, 'Third', '2099-01-03')
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  const { fail } = await holdSending(page)
+  const complete = button(row(page, 'Third'), 'Mark completed')
+  await complete.press('Enter')
+  await expect(complete).toHaveAttribute('aria-disabled', 'true')
+  fail()
+  await expect(toasts(page)).toHaveCount(1)
+  await expect(complete).toHaveAttribute('aria-disabled', 'false')
+  await expect(complete).toBeFocused()
+})
+
+test('an open interview follows what a teammate changes', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Shared Talks')
+  await addTeammate(page, browser, 'Mia Mate')
+  await queryDatabase(
+    'open',
+    `update member set role = 'admin' from organization
+     where organization.id = organization_id and name = $1 and role = 'member'`,
+    ['Shared Talks'],
+  )
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await plan(page, 'First')
+  const box = (name: string | RegExp) =>
+    dialog(page).getByRole('checkbox', { name })
+  const zone = dialog(page).getByLabel('Time zone')
+  // A name that not every browser lists: the menu has it only while it is chosen.
+  await queryDatabase(
+    'open',
+    `update interview set time_zone = 'Asia/Kolkata' where application_id = $1`,
+    [page.url().split('/').at(-1)!],
+  )
+  await page.reload({ waitUntil: 'networkidle' })
+  await button(planned(page), 'Edit').click()
+  await notes(page).fill('Typed')
+  await expect(box('Mia Mate')).not.toBeChecked()
+  await expect(box(/^Email the candidate/)).not.toBeChecked()
+
+  await queryDatabase(
+    'open',
+    `with changed as (
+       update interview set duration_minutes = 30, notes = 'Theirs',
+         location_or_link = 'Room 2', time_zone = 'Asia/Tokyo', invites_sent = 1,
+         starts_at = '2099-02-03 04:15Z'
+       where application_id = $1 returning id, organization_id
+     )
+     insert into interview_interviewer (interview_id, organization_id, user_id)
+     select changed.id, changed.organization_id, "user".id
+     from changed join member on member.organization_id = changed.organization_id
+       join "user" on "user".id = member.user_id and "user".name = $2`,
+    [page.url().split('/').at(-1)!, 'Mia Mate'],
+  )
+  await comeBack(page, () =>
+    expect(minutes(page)).toHaveValue('30', { timeout: 500 }),
+  )
+  await expect(notes(page)).toHaveValue('Typed')
+  await expect(notes(page)).toBeFocused()
+  await expect(dialog(page).getByLabel('Date', { exact: true })).toHaveValue(
+    '2099-02-03',
+  )
+  await expect(dialog(page).getByLabel('Start time')).toHaveValue('13:15')
+  await expect(zone).toHaveValue('Asia/Tokyo')
+  await expect(dialog(page).getByLabel(/^Location/)).toHaveValue('Room 2')
+  await expect(box('Olga Owner')).toBeChecked()
+  await expect(box('Mia Mate')).toBeChecked()
+  await expect(box(/^Email the candidate/)).toBeChecked()
+
+  // What was chosen here stays.
+  await zone.selectOption('Europe/Paris')
+  await box('Olga Owner').uncheck()
+  await box(/^Email the candidate/).uncheck()
+  await queryDatabase(
+    'open',
+    `update interview set duration_minutes = 35, time_zone = 'America/Lima'
+     where application_id = $1`,
+    [page.url().split('/').at(-1)!],
+  )
+  await comeBack(page, () =>
+    expect(minutes(page)).toHaveValue('35', { timeout: 500 }),
+  )
+  await expect(zone).toHaveValue('Europe/Paris')
+  await expect(box('Olga Owner')).not.toBeChecked()
+  await expect(box(/^Email the candidate/)).not.toBeChecked()
+  await save(page).click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 35, notes: 'Typed' },
+  ])
+  await expect(planned(page)).toContainText('35 minutes with Mia Mate')
+})
+
+test('an interview that a teammate changed is not written over unseen', async ({
+  page,
+}) => {
+  const changed =
+    'This interview has changed in the meantime. Check the details. If you save again, this version replaces the newer one.'
+  await openPerson(page, 'Crossed Talks')
+  await plan(page, 'First')
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  const edit = button(planned(page), 'Edit')
+  await edit.click()
+  await notes(page).fill('Typed')
+  await setMinutes(page, '30')
+  await save(page).click()
+  await expect(dialog(page).getByRole('alert')).toHaveText(changed)
+  await expect(toasts(page)).toHaveCount(0)
+  await expect(minutes(page)).toHaveValue('30')
+  await expect(notes(page)).toHaveValue('Typed')
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 30, notes: 'First' },
+  ])
+  await save(page).click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 30, notes: 'Typed' },
+  ])
+
+  // With the dialog closed before the answer.
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  const release = await holdSave(page)
+  await edit.click()
+  await notes(page).fill('Typed again')
+  await saveAndLeave(page)
+  await setMinutes(page, '20')
+  release()
+  await expect(toasts(page)).toHaveText([
+    'The interview with Ann One was not saved. It has changed in the meantime.',
+  ])
+  await expect(planned(page)).toContainText('20 minutes')
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 20, notes: 'Typed' },
+  ])
 })
 
 test('the focus stays at an interview that is completed', async ({ page }) => {

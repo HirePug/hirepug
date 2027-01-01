@@ -5,6 +5,7 @@ import {
   ConfirmButton,
   sayNotSaved,
   useAction,
+  useNotUpdated,
   useRefusalToast,
   useReport,
   whileBusy,
@@ -15,6 +16,7 @@ import {
   FormError,
   SubmitButton,
   TextareaField,
+  errorMessage,
   useForm,
 } from '#/components/form.tsx'
 import { PlusIcon, VideoIcon } from '#/components/icons.tsx'
@@ -39,14 +41,16 @@ import {
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
+  interviewChanged,
   interviewSchema,
   interviewStatuses,
   toZonedTime,
 } from '#/lib/interviews.ts'
+import { keysOf } from '#/lib/jobs.ts'
 
 type Interview = ApplicationDetails['interviews'][number] & {
-  /** It was changed since it was loaded. Kept with what the browser remembers of
-   * the page, so it is gone once that is loaded again. */
+  /** It was changed since it was loaded, or may have been. Kept with what the
+   * browser remembers of the page, so it is gone once that is loaded again. */
   isOutdated?: boolean
 }
 
@@ -57,21 +61,47 @@ export function Interviews({
 }) {
   const { canWork, job } = application
   const interviews: Interview[] = application.interviews
+  const queryClient = useQueryClient()
   const run = useAction(jobsKey)
+  const sayNotUpdated = useNotUpdated()
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
   // The interviews with a change on its way. Their dialog can be closed by now.
   const [saving, setSaving] = useState<string[]>([])
   // What opened the dialog, and gets the focus back.
   const opener = useRef<HTMLButtonElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
-  const close = (interviewId: string, status: 'completed' | 'canceled') =>
-    run(
+  const markSaving = (id: string) => setSaving((ids) => [...ids, id])
+  const unmarkSaving = (id: string) =>
+    // Once the page shows what the answer changed.
+    setTimeout(() => setSaving((ids) => ids.filter((other) => other !== id)))
+  const close = async (
+    interviewId: string,
+    status: 'completed' | 'canceled',
+  ) => {
+    markSaving(interviewId)
+    await run(
       () =>
         closeInterview({
           data: { applicationId: application.id, interviewId, status },
         }),
       status === 'completed' ? 'Interview completed' : 'Interview canceled',
     )
+    unmarkSaving(interviewId)
+  }
+  const edit = (interview: Interview, button: HTMLButtonElement) => {
+    if (saving.includes(interview.id)) return
+    if (interview.isOutdated) {
+      // Its dialog would start with the old values.
+      const { queryKey } = applicationQuery(application.id)
+      const state = queryClient.getQueryState(queryKey)
+      // Without an error, the reload after the change is still on its way.
+      if (state?.error || state?.fetchStatus === 'idle')
+        sayNotUpdated(queryClient.getQueryCache().findAll({ queryKey }))
+      return
+    }
+    opener.current = button
+    setDialog({ interview })
+  }
 
   return (
     <Section id="interviews" title="Interviews">
@@ -123,16 +153,7 @@ export function Interviews({
                         interview.isOutdated === true
                       }
                       className={whileBusy}
-                      onClick={(event) => {
-                        // Its dialog would start with the old values.
-                        if (
-                          saving.includes(interview.id) ||
-                          interview.isOutdated
-                        )
-                          return
-                        opener.current = event.currentTarget
-                        setDialog({ interview })
-                      }}
+                      onClick={(event) => edit(interview, event.currentTarget)}
                     >
                       Edit
                     </Button>
@@ -152,6 +173,7 @@ export function Interviews({
                       label="Cancel interview"
                       ariaLabel="Cancel interview"
                       title="Cancel this interview?"
+                      cancelLabel="Keep it"
                       description={
                         interview.invited
                           ? `${job.isSample ? 'The interviewers' : 'The candidate and the interviewers'} get an email that takes it out of their calendars.`
@@ -187,12 +209,12 @@ export function Interviews({
       {canWork && dialog && (
         <InterviewDialog
           application={application}
-          interview={dialog.interview}
-          onSaving={(id, isSaving) =>
-            setSaving((ids) =>
-              isSaving ? [...ids, id] : ids.filter((other) => other !== id),
-            )
+          interview={
+            interviews.find(({ id }) => id === dialog.interview?.id) ??
+            dialog.interview
           }
+          onSaving={markSaving}
+          onAnswer={unmarkSaving}
           returnFocus={() =>
             // "Edit" is gone once the interview is completed or canceled.
             (opener.current?.isConnected ? opener : addButton).current?.focus()
@@ -226,29 +248,79 @@ function InterviewButtons({ children }: { children: ReactNode }) {
   )
 }
 
+/** What the form of an interview starts with. */
+const fieldsOf = (interview: Interview) => ({
+  ...toZonedTime(interview.startsAt, interview.timeZone),
+  timeZone: interview.timeZone,
+  durationMinutes: String(interview.durationMinutes),
+  locationOrLink: interview.locationOrLink,
+  notes: interview.notes,
+})
+
 function InterviewDialog({
   application: { id: applicationId, candidate, job, team, viewerId },
   interview,
   onSaving,
+  onAnswer,
   returnFocus,
   onClose,
 }: {
   application: ApplicationDetails
   interview?: Interview
-  /** Says when a change of an interview is on its way, and when it no longer is.
-   * Kept by the page, because this dialog can be closed before the answer. */
-  onSaving: (interviewId: string, isSaving: boolean) => void
+  /** Called when a change of an interview is on its way. Kept by the page, because
+   * this dialog can be closed before the answer. */
+  onSaving: (interviewId: string) => void
+  /** Called when it no longer is. */
+  onAnswer: (interviewId: string) => void
   returnFocus: () => void
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
   const report = useReport(jobsKey)
-  const start = interview && toZonedTime(interview.startsAt, interview.timeZone)
+  const fields = interview && fieldsOf(interview)
   const chosen = interview?.interviewers.map((person) => person.id) ?? [
     viewerId,
   ]
   const formRef = useRef<HTMLFormElement>(null)
+  // A teammate changed it meanwhile. Saving would put the old values back. What
+  // someone changed here stays.
+  const shown = useRef(interview)
+  useLayoutEffect(() => {
+    const before = shown.current
+    shown.current = interview
+    const form = formRef.current
+    if (!interview || !before || !form) return
+    const was = fieldsOf(before)
+    const now = fieldsOf(interview)
+    for (const name of keysOf(was)) {
+      const field = form.querySelector<HTMLInputElement>(`[name=${name}]`)
+      if (field?.value === was[name] && now[name] !== was[name])
+        field.value = now[name]
+    }
+    for (const box of form.querySelectorAll<HTMLInputElement>(
+      '[type=checkbox]',
+    )) {
+      const isOn = ({ invited, interviewers }: Interview) =>
+        box.name === 'sendEmail'
+          ? invited
+          : interviewers.some(({ id }) => id === box.value)
+      if (box.checked === isOn(before)) box.checked = isOn(interview)
+    }
+  }, [interview])
+  /** Until the page has loaded it again. */
+  const markOutdated = () =>
+    interview &&
+    queryClient.setQueryData(
+      applicationQuery(applicationId).queryKey,
+      (found) =>
+        found && {
+          ...found,
+          interviews: found.interviews.map((row) =>
+            row.id === interview.id ? { ...row, isOutdated: true } : row,
+          ),
+        },
+    )
   const { form, errors, formError, pending } = useForm(
     interviewSchema,
     async (input, raw) => {
@@ -256,38 +328,35 @@ function InterviewDialog({
       if (interviewerIds.length === 0) {
         throw new Error('Choose at least one interviewer.')
       }
-      if (interview) onSaving(interview.id, true)
+      if (interview) onSaving(interview.id)
       try {
         await orRefused(
           saveInterview({
             data: {
               ...input,
               applicationId,
-              interviewId: interview?.id,
+              interview: interview && {
+                ...fieldsOf(interview),
+                id: interview.id,
+                interviewerIds: chosen,
+              },
               interviewerIds,
               sendEmail: raw.has('sendEmail'),
             },
           }),
         )
         // Before the reload, which can fail.
-        if (interview) {
-          queryClient.setQueryData(
-            applicationQuery(applicationId).queryKey,
-            (found) =>
-              found && {
-                ...found,
-                interviews: found.interviews.map((row) =>
-                  row.id === interview.id ? { ...row, isOutdated: true } : row,
-                ),
-              },
-          )
-        }
+        markOutdated()
       } catch (error) {
+        // It can be saved all the same, when only the answer was lost.
+        markOutdated()
         // A teammate may have closed it. The error does not wait for that.
-        void queryClient.invalidateQueries({ queryKey: jobsKey })
+        const reload = queryClient.invalidateQueries({ queryKey: jobsKey })
+        // But the form follows a newer version before Save works again.
+        if (errorMessage(error) === interviewChanged) await reload
         throw error
       } finally {
-        if (interview) onSaving(interview.id, false)
+        if (interview) onAnswer(interview.id)
       }
       await report('Interview saved')
       // Without its form, this dialog is closed. Another can be open by now.
@@ -296,7 +365,9 @@ function InterviewDialog({
     (message) =>
       sayNotSaved(
         `The interview with ${candidate.fullName} was not saved.`,
-        message,
+        message === interviewChanged
+          ? 'It has changed in the meantime.'
+          : message,
       ),
   )
   const content = useRef<HTMLDivElement>(null)
@@ -326,14 +397,14 @@ function InterviewDialog({
               label="Date"
               name="date"
               type="date"
-              defaultValue={start?.date}
+              defaultValue={fields?.date}
               error={errors.date}
             />
             <Field
               label="Start time"
               name="time"
               type="time"
-              defaultValue={start?.time}
+              defaultValue={fields?.time}
               error={errors.time}
             />
             <Field

@@ -5,10 +5,12 @@ import {
   createBoard,
   expect,
   holdReload,
+  holdSending,
   queryDatabase,
   recordedEmails,
   signUpWithCompany,
   test,
+  watchFocus,
 } from './fixtures.ts'
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
@@ -292,6 +294,80 @@ test('the focus stays in the header after withdrawing, and after undoing it', as
   release()
   await expect(undo).toBeVisible()
   await expect(details).toBeFocused()
+})
+
+test('the focus stays in the header after someone is hired', async ({
+  page,
+}) => {
+  await watchFocus(page)
+  await openPerson(page, 'Hired Focus', 'Offer')
+  const stage = page.getByRole('combobox', { name: 'Stage' })
+  const hire = page.getByRole('button', { name: 'Mark hired' })
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 600 })
+    await page.reload({ waitUntil: 'networkidle' })
+    await hire.focus()
+    const scrolled = await page.evaluate(() => window.scrollY)
+    await page.keyboard.press('Enter')
+    await expect(stage).toHaveText('Hired')
+    await expect(stage).toBeFocused()
+    await expect(stage).toHaveAttribute('aria-disabled', 'false')
+    await expect(stage).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('option')).toHaveCount(0)
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+    await stage.press('Enter')
+    await page.getByRole('option', { name: 'Offer' }).press('Enter')
+    await expect(stage).toHaveText('Offer')
+  }
+
+  // Someone who is somewhere else by then stays there.
+  const release = await holdReload(page)
+  await hire.click()
+  const details = page.getByRole('link', { name: /^Edit details/ })
+  await details.focus()
+  release()
+  await expect(hire).toHaveCount(0)
+  await expect(details).toBeFocused()
+})
+
+test('a button of the header keeps the focus while it saves, and saves once', async ({
+  page,
+}) => {
+  await openPerson(page, 'Held Headers', 'Offer')
+  await page.waitForLoadState('networkidle')
+  let sent = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/_serverFn/'))
+      sent++
+  })
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const press = async (name: string, others: string[]) => {
+    const { release, fail } = await holdSending(page)
+    const before = sent
+    await button(name).focus()
+    await page.keyboard.press('Enter')
+    for (const one of [name, ...others]) {
+      await expect(button(one)).toHaveAttribute('aria-disabled', 'true')
+      // Forced, as it is disabled.
+      await button(one).click({ force: true })
+      await expect(button(one)).toBeFocused()
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await button(name).focus()
+    await page.keyboard.press('Enter')
+    fail()
+    await expect(button(name)).toHaveAttribute('aria-disabled', 'false')
+    await expect(button(name)).toBeFocused()
+    expect(sent).toBe(before + 1)
+    await page.unrouteAll({ behavior: 'wait' })
+    release()
+  }
+  await press('Mark hired', ['Mark withdrawn', 'Reject…'])
+  await press('Mark withdrawn', ['Mark hired', 'Reject…'])
+  await button('Mark withdrawn').click()
+  await expect(button('Undo withdrawal')).toBeVisible()
+  await press('Undo withdrawal', [])
 })
 
 test('says what went wrong, and shows what is saved', async ({

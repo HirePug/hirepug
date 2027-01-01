@@ -1,4 +1,5 @@
 import { useHydrated } from '@tanstack/react-router'
+import { useState } from 'react'
 import { NativeSelectField } from '#/components/form.tsx'
 import { isTimeZone } from '#/lib/interviews.ts'
 import { daysSince } from '#/lib/pipeline.ts'
@@ -96,11 +97,14 @@ export function TimeZoneField({
 }) {
   const hydrated = useHydrated()
   const chosen = timeZone || (hydrated ? viewerTimeZone() : 'UTC')
+  // The order of the choices never changes. Moving or removing the selected one
+  // when another zone is given would select something else.
+  const [first] = useState(chosen)
   return (
     <NativeSelectField
       // Starts again when the browser fills in the viewer's zone. A given zone
       // stays, and so does what someone chose before the page was ready.
-      key={chosen}
+      key={timeZone ? undefined : chosen}
       label="Time zone"
       name={name}
       defaultValue={chosen}
@@ -109,9 +113,10 @@ export function TimeZoneField({
       {/* Browsers leave out UTC, and some names of the same zone. */}
       {[
         ...new Set([
-          chosen,
+          first,
           'UTC',
           ...(hydrated ? Intl.supportedValuesOf('timeZone') : []),
+          chosen,
         ]),
       ].map((zone) => (
         <option key={zone} value={zone}>

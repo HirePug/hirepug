@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
+  comeBack,
   composer,
   createDraft,
   expect,
@@ -440,6 +441,37 @@ test.describe('with billing on', () => {
     await expect(box(page, 'Wanda Wheat')).toBeChecked()
     await expect(box(page, 'Rosa Rye')).toBeChecked()
     expect(await countOf('Capped Silence')).toEqual([{ count: 2 }])
+  })
+
+  test('a failure is still said once the page is updated', async ({ page }) => {
+    test.slow()
+    const { send: button } = await writeToTwo(page, 'Capped Hush', 2)
+    let loads = false
+    await page.route('**/_serverFn/**', (route) =>
+      loads || route.request().method() !== 'GET'
+        ? route.fallback()
+        : route.abort(),
+    )
+    await button.click()
+    // The page asks a few times before it gives up.
+    await expect(toasts(page)).toHaveText(
+      'No email was sent: daily limit. This page could not be updated. Reload it to see the change.',
+      { timeout: 20_000 },
+    )
+    loads = true
+    await expect(async () => {
+      await comeBack(page)
+      await expect(toasts(page)).toHaveText('No email was sent: daily limit.', {
+        timeout: 500,
+      })
+    }).toPass()
+    const close = toasts(page).getByRole('button', { name: 'Close message' })
+    await expect(close).toBeVisible()
+    await close.click()
+    await expect(toasts(page)).toHaveCount(0)
+    await comeBack(page)
+    await page.waitForLoadState('networkidle')
+    await expect(toasts(page)).toHaveCount(0)
   })
 
   test('the message says what happened when a teammate was faster', async ({
