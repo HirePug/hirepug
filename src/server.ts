@@ -9,7 +9,8 @@ const pagePolicy = [
   // Components set sizes and colours with inline styles.
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
-  "frame-src 'self'",
+  // The players of videos on careers pages.
+  "frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",

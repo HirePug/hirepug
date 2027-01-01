@@ -68,7 +68,7 @@ test('a visitor applies without noticing the check, also after an error', async 
     'content-security-policy'
   ]!
   expect(policy.replace(/nonce-[\w-]+/, 'nonce')).toBe(
-    "script-src 'self' 'nonce'; default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "script-src 'self' 'nonce'; default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   )
 
   const email = uniqueEmail('prover')
