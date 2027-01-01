@@ -577,9 +577,10 @@ test('owners and admins give the feed an email, and take it out', async ({
     await member.evaluate(() => document.documentElement.scrollWidth),
   ).toBe(375)
   for (const name of ['Save email', 'Discard']) {
-    await expect(boards(member).getByRole('button', { name })).toBeInViewport({
-      ratio: 1,
-    })
+    await member.keyboard.press('Tab')
+    const control = boards(member).getByRole('button', { name })
+    await expect(control).toBeFocused()
+    await expect(control).toBeInViewport({ ratio: 1 })
   }
   await saveEmail(member).click()
   await expect(boards(member)).toContainText('Saved.')
