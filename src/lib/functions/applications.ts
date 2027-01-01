@@ -262,6 +262,11 @@ export function forgetOlderEmails(
     })
     return { ...found, emails: newest }
   })
+  // What is on its way was asked for with the older ones. Asked again, although
+  // the page is closed, so that it has what was just saved when it opens again.
+  if (queryClient.isFetching({ queryKey }) > 0) {
+    void queryClient.invalidateQueries({ queryKey, refetchType: 'all' })
+  }
 }
 
 const emailWithFiles = emailSchema.extend({ files: z.array(attachmentSchema) })
