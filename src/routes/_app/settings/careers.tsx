@@ -333,7 +333,9 @@ function LookSection() {
     setDone(false)
     setFailure(undefined)
   }
-  const tidy = () =>
+  const tidy = () => {
+    // Until the answer, a value that is back to the old one is a change too.
+    if (pending) return
     setChanges({
       ...differences(tidied, saved),
       // Its spaces stay until it is saved.
@@ -341,6 +343,7 @@ function LookSection() {
         careersIntro: changes.careersIntro,
       }),
     })
+  }
 
   async function save() {
     setPending(true)
@@ -414,8 +417,8 @@ function LookSection() {
     >
       <div className="flex flex-wrap gap-x-8 gap-y-6">
         <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-5">
-          {/* Or Back fills in what this field had before, also for another company,
-              and that looks typed. Safari only listens to a form. */}
+          {/* Or Back fills in what these fields had before, also for another
+              company, and that looks typed. Safari only listens to a form. */}
           <form autoComplete="off" className="contents">
             <label className="flex flex-col gap-1.5">
               <span className="text-[15px] font-semibold">Intro text</span>
@@ -428,39 +431,39 @@ function LookSection() {
                 onChange={(event) => set({ careersIntro: event.target.value })}
               />
             </label>
-          </form>
-          <ColourField
-            id="hex"
-            label="Brand colour"
-            pickLabel="Pick a brand colour"
-            value={form.brandColor}
-            picked={brand}
-            note={tone}
-            pickerRef={pickerRef}
-            codeRef={codeRef}
-            onChange={(brandColor) => set({ brandColor })}
-            onBlur={tidy}
-          />
-          {urlField(
-            'privacyPolicyUrl',
-            'Privacy policy',
-            'Linked where candidates agree to the use of their details.',
-          )}
-          <div
-            role="group"
-            aria-labelledby="social-links"
-            className="flex flex-col gap-4"
-          >
-            <div>
-              <h3 id="social-links" className="text-[17px] font-bold">
-                Social links
-              </h3>
-              <p className="text-[15px] leading-[1.45] text-muted-foreground">
-                Shown at the bottom of your careers page and job pages.
-              </p>
+            <ColourField
+              id="hex"
+              label="Brand colour"
+              pickLabel="Pick a brand colour"
+              value={form.brandColor}
+              picked={brand}
+              note={tone}
+              pickerRef={pickerRef}
+              codeRef={codeRef}
+              onChange={(brandColor) => set({ brandColor })}
+              onBlur={tidy}
+            />
+            {urlField(
+              'privacyPolicyUrl',
+              'Privacy policy',
+              'Linked where candidates agree to the use of their details.',
+            )}
+            <div
+              role="group"
+              aria-labelledby="social-links"
+              className="flex flex-col gap-4"
+            >
+              <div>
+                <h3 id="social-links" className="text-[17px] font-bold">
+                  Social links
+                </h3>
+                <p className="text-[15px] leading-[1.45] text-muted-foreground">
+                  Shown at the bottom of your careers page and job pages.
+                </p>
+              </div>
+              {socialNetworks.map(({ key, name }) => urlField(key, name))}
             </div>
-            {socialNetworks.map(({ key, name }) => urlField(key, name))}
-          </div>
+          </form>
         </div>
         <div
           role="img"

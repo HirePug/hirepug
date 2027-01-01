@@ -1139,6 +1139,36 @@ test('what is typed while the careers settings are saved stays', async ({
   ).toBeVisible()
   await page.reload()
   await expect(x).toHaveValue('https://x.com/acme')
+
+  // More of the text that is being saved, and a field put back to what it was.
+  const intro = page.getByLabel('Intro text')
+  const policy = page.getByLabel('Privacy policy')
+  const code = page.getByLabel('Brand colour', { exact: true })
+  const again = await holdSending(page)
+  await intro.fill('We bake.')
+  await policy.fill('example.com/privacy')
+  await x.fill('x.com/other')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await intro.fill('We bake bread.')
+  await code.fill('#2C715F')
+  await x.fill('x.com/acme')
+  await x.blur()
+  again.release()
+  await expect(policy).toHaveValue('https://example.com/privacy')
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible()
+  await expect(page.getByText(/^Saved\./)).toHaveCount(0)
+  await expect(intro).toHaveValue('We bake bread.')
+  await expect(code).toHaveValue('#2C715F')
+  await expect(x).toHaveValue(/x\.com\/acme$/)
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  await page.reload()
+  await expect(intro).toHaveValue('We bake bread.')
+  await expect(code).toHaveValue('#2C715F')
+  await expect(x).toHaveValue('https://x.com/acme')
+  await expect(policy).toHaveValue('https://example.com/privacy')
 })
 
 test('jobs are filtered by department', async ({ page, browser, baseURL }) => {
