@@ -1773,7 +1773,7 @@ test('the line about the limit leaves the email on the screen in its place', asy
 test('the line about the limit does not move what someone writes below all emails', async ({
   page,
 }) => {
-  const id = await openLong(page, 'Steady Letters', 49, true)
+  const id = await openLong(page, 'Unmoved Letters', 49, true)
   await queryDatabase(
     'open',
     `update email_message set created_at = created_at + interval '2 hours'
@@ -1811,7 +1811,7 @@ test('the line about the limit does not move what someone writes below all email
 test('the error about older emails stays when another email comes', async ({
   page,
 }) => {
-  const id = await openLong(page, 'Stubborn Letters', 45, true)
+  const id = await openLong(page, 'Lasting Letters', 45, true)
   await openTab(page, 'Emails')
   await olderButton(page).click()
   await expect(messages(page)).toHaveText(mails(26, 45))
