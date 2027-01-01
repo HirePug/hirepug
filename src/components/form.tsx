@@ -247,7 +247,7 @@ export function useManagedChoice({
   /** What one of them is called, such as "reason". */
   noun: string
   /** Says that the list could not be loaded, if so. */
-  failed?: string | false
+  failed?: string
 }) {
   const [chosen, setChosen] = useState(saved)
   const current = [...(items ?? []), ...(saved ? [saved] : [])].find(

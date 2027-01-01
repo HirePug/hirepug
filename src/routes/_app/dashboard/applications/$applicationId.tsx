@@ -127,6 +127,10 @@ import {
   showAsRead as showNotificationsAsRead,
 } from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
+import { whyNotLoaded } from '#/lib/page-organization.ts'
+
+const titleOf = ({ candidate, job }: ApplicationDetails) =>
+  `${candidate.fullName}, ${job.title} · HirePug`
 
 export const Route = createFileRoute(
   '/_app/dashboard/applications/$applicationId',
@@ -149,7 +153,7 @@ export const Route = createFileRoute(
           match.status === 'notFound'
             ? notFoundTitle
             : loaderData
-              ? `${loaderData.candidate.fullName}, ${loaderData.job.title} · HirePug`
+              ? titleOf(loaderData)
               : 'Application · HirePug',
       },
     ],
@@ -163,6 +167,11 @@ function Application() {
   const query = applicationQuery(applicationId)
   const { data: application } = useSuspenseQuery(query)
   const loadOlder = useOlderEmails(query.queryKey, applicationId)
+  // The route sets its title only when it loads, not when the name changes.
+  const title = titleOf(application)
+  useEffect(() => {
+    document.title = title
+  }, [title])
   useUnsavedQuestion()
   // A new key empties the forms when going to another application.
   return (
@@ -624,7 +633,7 @@ function RejectionBanner({
   onReason: (reasonId: string) => void
   onRequalify: () => void
 }) {
-  const { data: reasons, isError } = useQuery(rejectionReasonsQuery)
+  const { data: reasons, error } = useQuery(rejectionReasonsQuery)
   const [choosing, setChoosing] = useState(false)
   const choices = [
     { id: '', name: 'No reason' },
@@ -679,9 +688,8 @@ function RejectionBanner({
                   disabled
                   className="data-[disabled]:opacity-100"
                 >
-                  {isError
-                    ? 'The reasons could not be loaded.'
-                    : 'Loading the reasons…'}
+                  {whyNotLoaded(error, 'The reasons could not be loaded.') ??
+                    'Loading the reasons…'}
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>

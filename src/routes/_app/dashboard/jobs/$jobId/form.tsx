@@ -39,6 +39,7 @@ import {
   questionTypes,
 } from '#/lib/jobs.ts'
 import type { FormField, QuestionInput } from '#/lib/jobs.ts'
+import { whyNotLoaded } from '#/lib/page-organization.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/form')({
   component: ApplicationForm,
@@ -162,7 +163,7 @@ function StandardFields({
 function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
-  const { data, isError } = useQuery(templatesQuery)
+  const { data, error } = useQuery(templatesQuery)
   const onTrial = useOnTrial()
   const queryClient = useQueryClient()
   const run = useAction(jobsKey)
@@ -218,9 +219,12 @@ function ConfirmationEmail() {
         name="confirmationTemplateId"
         hint="Owners and admins write the templates in Settings."
         error={
-          !ready && isError
-            ? 'The templates could not be loaded. Reload the page to try again.'
-            : undefined
+          ready
+            ? undefined
+            : whyNotLoaded(
+                error,
+                'The templates could not be loaded. Reload the page to try again.',
+              )
         }
         // Not while a newer list loads, which would lose the focus.
         disabled={!templates}
@@ -229,7 +233,7 @@ function ConfirmationEmail() {
       >
         {!ready && (
           <option value={value}>
-            {isError ? 'Not loaded' : 'Loading the templates…'}
+            {error ? 'Not loaded' : 'Loading the templates…'}
           </option>
         )}
         {templates && (

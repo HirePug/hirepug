@@ -48,6 +48,11 @@ export const isOutdatedError = (error: unknown): error is Error =>
   isOtherPersonError(error) ||
   (error instanceof Error && error.message === outdatedMessage)
 
+/** Why a list is not there: `failed`, unless the tab is out of date. Nothing when
+ * there is no error. */
+export const whyNotLoaded = (error: Error | null, failed: string) =>
+  error ? (isOutdatedError(error) ? error.message : failed) : undefined
+
 let headers: Record<string, string> | undefined
 
 /** Only in the browser, and only once: signing in or switching loads a new

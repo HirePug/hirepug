@@ -44,6 +44,7 @@ import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { sourcesQuery } from '#/lib/functions/sources.ts'
 import { detailsRefused, isRefusal, keysOf, roleRefused } from '#/lib/jobs.ts'
+import { whyNotLoaded } from '#/lib/page-organization.ts'
 
 type Details = z.output<typeof candidateSchema>
 
@@ -106,7 +107,7 @@ export function AddCandidateDialog({
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
   const navigate = useNavigate()
-  const { data: sources, isError } = useQuery(sourcesQuery)
+  const { data: sources, error: loadError } = useQuery(sourcesQuery)
   const formRef = useRef<HTMLFormElement>(null)
   const { form, errors, formError, pending } = useForm(
     addCandidateSchema,
@@ -170,10 +171,10 @@ export function AddCandidateDialog({
             items={sources?.filter(
               (source) => !source.system && !source.archived,
             )}
-            failed={
-              isError &&
-              `The sources could not be loaded. You can still choose "${ADDED_BY_TEAM}".`
-            }
+            failed={whyNotLoaded(
+              loadError,
+              `The sources could not be loaded. You can still choose "${ADDED_BY_TEAM}".`,
+            )}
             hint="The candidate does not get an email."
             error={errors.sourceId}
           />
