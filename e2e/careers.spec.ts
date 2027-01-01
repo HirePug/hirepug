@@ -1411,12 +1411,11 @@ test('spaces around the intro keep no old text', async ({ page }) => {
   for (const leave of [true, false]) {
     await intro.fill('Three')
     const release = await holdReload(page)
-    const reload = page.waitForRequest(
-      (request) =>
-        request.method() === 'GET' && request.url().includes('/_serverFn/'),
+    const stored = page.waitForResponse((response) =>
+      Boolean(response.request().postData()?.includes('Three')),
     )
     await save.click()
-    await reload
+    await stored
     await store('Four')
     await intro.fill('Three ')
     if (leave) await intro.blur()

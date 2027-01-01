@@ -758,12 +758,11 @@ test('a space in the email of the feed keeps no old address', async ({
   // Typed while the page reloads after a save.
   await boardEmail(page).fill('ours@example.com')
   const showReload = await holdReload(page)
-  const reading = page.waitForRequest(
-    (request) =>
-      request.method() === 'GET' && request.url().includes('/_serverFn/'),
+  const stored = page.waitForResponse((response) =>
+    Boolean(response.request().postData()?.includes('ours@example.com')),
   )
   await saveEmail(page).click()
-  await reading
+  await stored
   await store('theirs@example.com')
   await boardEmail(page).fill('ours@example.com ')
   await boardEmail(page).blur()
