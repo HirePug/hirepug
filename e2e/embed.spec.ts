@@ -833,7 +833,7 @@ test.describe('with the options for colours, groups and layout', () => {
     await expect(send).toHaveCSS('background-color', green)
     await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
     // With the keyboard, or there is no ring after a click.
-    await frame.getByRole('link', { name: 'privacy policy' }).focus()
+    await frame.getByRole('checkbox', { name: /^Keep my details/ }).focus()
     await visitor.keyboard.press('Tab')
     await expect(send).toBeFocused()
     await expect(send).toHaveCSS('outline-color', green)

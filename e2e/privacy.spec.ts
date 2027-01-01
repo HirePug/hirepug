@@ -6,6 +6,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  holdScripts,
   keepFor,
   personId,
   queryDatabase,
@@ -189,7 +190,7 @@ test('the two periods are saved together, and counted for who they are for', asy
   const chosen = (period: Locator) =>
     period.getByRole('button', { pressed: true })
   await expect(chosen(withConsent)).toHaveText('1 year')
-  await expect(page.getByText(/^Someone rejected today/)).toHaveText(
+  await expect(page.getByText(/^Someone rejected today/).first()).toHaveText(
     /^Someone rejected today would be deleted on \d+ \w+ \d{4} with consent, and on \d+ \w+ \d{4} without, unless there is contact again\. Nobody would be deleted tonight\. Nobody in the next 30 days, including tonight\.$/,
   )
   await keepFor(page, '20')
@@ -304,6 +305,24 @@ test('the box to be kept for longer is saved on its own, by owners and admins', 
   await text.blur()
   await expect(text).toHaveValue(usual)
   await expect(save).toBeDisabled()
+
+  // Changed before the page is ready.
+  await must.uncheck()
+  await save.click()
+  await expect(saved).toBeVisible()
+  const release = await holdScripts(page)
+  await page.goto('/settings/privacy', { waitUntil: 'commit' })
+  await text.fill('Typed early')
+  await must.check()
+  await release()
+  await expect(save).toBeEnabled()
+  await expect(text).toHaveValue('Typed early')
+  await expect(must).toBeChecked()
+  await save.click()
+  await expect(saved).toBeVisible()
+  await page.reload()
+  await expect(text).toHaveValue('Typed early')
+  await expect(must).toBeChecked()
 })
 
 test('a time limit cannot be saved while it is being counted', async ({

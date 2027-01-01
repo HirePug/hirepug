@@ -435,6 +435,15 @@ function PrivacySettings() {
   )
 }
 
+/** What someone changed, without what is as it was. */
+const changed = (
+  { text, required }: Partial<RetentionConsent>,
+  before: RetentionConsent,
+): Partial<RetentionConsent> => ({
+  ...(text !== undefined && text !== before.text && { text }),
+  ...(required !== undefined && required !== before.required && { required }),
+})
+
 /** The box on the apply form that lets people be kept for the longer period. */
 function ConsentSection() {
   const {
@@ -451,19 +460,15 @@ function ConsentSection() {
   const requiredRef = useRef<HTMLInputElement>(null)
   // What someone changed before the page was ready, which is still there.
   useLayoutEffect(() => {
-    const text = textRef.current!.value
-    const required = requiredRef.current!.checked
-    setChanges({
-      ...(text !== saved.text && { text }),
-      ...(required !== saved.required && { required }),
-    })
+    const now = {
+      text: textRef.current!.value,
+      required: requiredRef.current!.checked,
+    }
+    setChanges(changed(now, saved))
   }, [])
 
   const text = retentionConsentSchema.shape.text.safeParse(form.text)
-  const unsaved: Partial<RetentionConsent> = {
-    ...(text.data !== saved.text && { text: text.data }),
-    ...(form.required !== saved.required && { required: form.required }),
-  }
+  const unsaved = changed({ ...form, text: text.data ?? form.text }, saved)
   const dirty = Object.keys(unsaved).length > 0
 
   const set = (next: typeof changes) => {
@@ -483,10 +488,7 @@ function ConsentSection() {
           before && { ...before, consent: { ...before.consent, ...unsaved } },
       )
       // What was changed in the meantime stays.
-      setChanges((now) => ({
-        ...(now.text !== form.text && { text: now.text }),
-        ...(now.required !== form.required && { required: now.required }),
-      }))
+      setChanges((now) => changed(now, form))
       await queryClient.invalidateQueries(privacySettingsQuery)
       setDone(true)
     } catch (error) {
