@@ -204,9 +204,9 @@ for (const [when, company] of [
   })
 }
 
-test('a draft that is saved last does not hide another save', async ({
-  page,
-}, { repeatEachIndex }) => {
+test('a draft that is saved last does not hide another save', async ({ page }, {
+  repeatEachIndex,
+}) => {
   page.on('dialog', (dialog) => dialog.accept())
   // Another company each time with --repeat-each.
   const company = `Outrun Drafts ${repeatEachIndex}`
