@@ -1,3 +1,4 @@
+import { useMutation } from '@tanstack/react-query'
 import {
   useBlocker,
   useHydrated,
@@ -150,10 +151,26 @@ export const confirmLeaving = () =>
 /** Those of the page, also in the drawer of a stage, which is outside `main`. */
 const pageForms = ':is(main, [data-stage-drawer]) form'
 
-/** Asks when something on the page is not saved. Not about a form that says with
- * `data-saving` that it is being saved, which goes on elsewhere in HirePug. */
-export const wantsToStay = () =>
-  hasUnsavedText(`${pageForms}:not([data-saving])`) && !confirmLeaving()
+/** Whether something on the page is lost when someone leaves it. Not a form that
+ * says with `data-saving` that it is being saved, which goes on elsewhere in
+ * HirePug. */
+export const losesText = () => hasUnsavedText(`${pageForms}:not([data-saving])`)
+
+/** Asks when something on the page is not saved. */
+export const wantsToStay = () => losesText() && !confirmLeaving()
+
+/** By which `_app.tsx` finds what `useFormSave` runs. */
+export const formSaveKey = ['form-save']
+
+/** Runs the save of a form. Until it ends, a reload and closing the tab ask, on
+ * every page of HirePug, and also when the form is closed by now. */
+export const useFormSave = () =>
+  useMutation({
+    mutationKey: formSaveKey,
+    // Fails without a connection, instead of waiting for one.
+    networkMode: 'always',
+    mutationFn: (save: () => Promise<unknown>) => save(),
+  }).mutateAsync
 
 /** Asks before a link, Back, a reload or closing the tab drops what is typed and
  * not saved. A reload and closing the tab also stop what is being saved, even if

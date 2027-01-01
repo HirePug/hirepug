@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { AddressForm } from '#/components/address-form.tsx'
 import {
+  useFormSave,
   useUnsavedQuestion,
   wantsToStay,
 } from '#/components/candidate-stepper.tsx'
@@ -137,9 +138,8 @@ export function ManagedList({
   // The item that the note is about.
   const changed = useRef('')
   const isOpenPage = useIsOpen()
-  /** Whether a form is being saved, also after it was closed. */
-  const saving = useRef(false)
-  useUnsavedQuestion(saving)
+  const askDuring = useFormSave()
+  useUnsavedQuestion()
 
   const active = items.filter((item) => !item.system && !item.archived)
   const archived = items.filter((item) => !item.system && item.archived)
@@ -212,15 +212,13 @@ export function ManagedList({
   ) {
     const list = root.current
     let refused = ''
-    saving.current = true
     const done = await run(
-      change,
+      () => askDuring(change),
       `${what} of ${name} saved.`,
       undefined,
       (message) => (refused = message),
     )
     await dataShown()
-    saving.current = false
     const isOpen = list?.querySelector(`${rowOf(id)} form`)
     if (done) {
       if (isOpen) close()

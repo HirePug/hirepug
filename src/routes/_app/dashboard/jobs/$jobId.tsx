@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useAction } from '#/components/actions.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
+import { confirmLeaving, losesText } from '#/components/candidate-stepper.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
@@ -127,6 +128,7 @@ function JobLayout() {
     document.title = `${job.title} · HirePug`
   }, [job.title])
   const navigate = Route.useNavigate()
+  const router = useRouter()
   const runAction = useAction(jobsKey)
   const [unsaved, setUnsaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -161,6 +163,22 @@ function JobLayout() {
     const done = await runAction(...args)
     setBusy(false)
     return done
+  }
+  function duplicate() {
+    const asks = losesText()
+    if (asks && !confirmLeaving()) return
+    const { pathname } = router.latestLocation
+    void run(async () => {
+      const copyId = await duplicateJob({ data: { jobId } })
+      // They may be typing elsewhere by now.
+      if (router.latestLocation.pathname !== pathname) return
+      await navigate({
+        to: '/dashboard/jobs/$jobId/details',
+        params: { jobId: copyId },
+        // Asked above.
+        ignoreBlocker: asks,
+      })
+    }, 'Copied to a new draft')
   }
   const { rights } = job
   // Their role can change while the page is open.
@@ -218,18 +236,7 @@ function JobLayout() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-50">
-                  <DropdownMenuItem
-                    disabled={disabled}
-                    onSelect={() =>
-                      run(async () => {
-                        const copyId = await duplicateJob({ data: { jobId } })
-                        await navigate({
-                          to: '/dashboard/jobs/$jobId/details',
-                          params: { jobId: copyId },
-                        })
-                      }, 'Copied to a new draft')
-                    }
-                  >
+                  <DropdownMenuItem disabled={disabled} onSelect={duplicate}>
                     Duplicate job
                   </DropdownMenuItem>
                   {can('close') && (

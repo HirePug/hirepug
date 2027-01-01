@@ -2,7 +2,10 @@ import { useRouter } from '@tanstack/react-router'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { sayNotSaved } from '#/components/actions.tsx'
-import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
+import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import { nativeSelectClass, useIsOpen } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
@@ -150,9 +153,8 @@ export function StageList({
     saved.some((stage) => stage.id === id)
   if (!open.every(exists)) setOpen(open.filter(exists))
   const isOpenPage = useIsOpen()
-  /** Whether such a form is being saved, also after its panel was closed. */
-  const saving = useRef(false)
-  useUnsavedQuestion(saving)
+  const saveForm = useFormSave()
+  useUnsavedQuestion()
 
   const start = (next: Mode | undefined, text = '') => {
     setMode(next)
@@ -210,15 +212,13 @@ export function StageList({
         const list = root.current
         let refused = ''
         movedStage.current = id
-        saving.current = true
         const done = await changes.run(
-          save,
+          () => saveForm(save),
           `${panels[panel]} of ${name} ${isRemoved ? 'removed' : isPaused ? 'paused' : 'saved'}.`,
           undo,
           (message) => (refused = message),
         )
         await dataShown()
-        saving.current = false
         const isOpen = list?.querySelector(formOf(stage, panel))
         if (done) {
           if (isOpen) onCancel()
