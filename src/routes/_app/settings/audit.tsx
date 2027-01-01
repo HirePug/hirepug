@@ -1,9 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { Chip } from '#/components/save-bar.tsx'
-import { TimeZoneNote } from '#/components/time.tsx'
+import {
+  RoomForAnyDay,
+  TimeZoneNote,
+  formatAgo,
+  useTimeZone,
+} from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Table,
@@ -30,17 +35,13 @@ export const Route = createFileRoute('/_app/settings/audit')({
 const groups = Object.keys(auditGroups) as AuditGroup[]
 
 /** "Today, 17:52" and "21 Dec 2026", in the viewer's time zone. */
-function when(at: Date) {
-  const midnight = (date: Date) =>
-    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-  const ago = Math.round((midnight(new Date()) - midnight(at)) / 86_400_000)
+function when(at: Date, timeZone: string) {
   const time = at.toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
   })
-  const day = ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : `${ago} days ago`
   return {
-    when: `${day}, ${time}`,
+    when: `${formatAgo(at, timeZone)}, ${time}`,
     date: at.toLocaleDateString('en-GB', {
       day: 'numeric',
       month: 'short',
@@ -54,11 +55,27 @@ function AuditLog() {
   const [actor, setActor] = useState('')
   const [limit, setLimit] = useState(PAGE)
   const hydrated = useHydrated()
-  const { data } = useQuery({
+  const timeZone = useTimeZone()
+  const { data, isPlaceholderData } = useQuery({
     ...auditLogQuery({ group, actor: actor || undefined, limit }),
     // The page for errors, unless there is something to show.
     throwOnError: (_, query) => query.state.data === undefined,
   })
+  const body = useRef<HTMLTableSectionElement>(null)
+  /** The last entry when "Show older" was pressed, until the older ones come. */
+  const lastBefore = useRef<string>(undefined)
+  // With the last ones the button goes away, and the focus with it. It goes to
+  // the first new entry, unless someone has gone on to another control.
+  useLayoutEffect(() => {
+    if (isPlaceholderData) return
+    const last = lastBefore.current
+    lastBefore.current = undefined
+    // The first page: they chose another type or person meanwhile.
+    if (!last || !data || data.more || limit === PAGE) return
+    if (document.activeElement !== document.body) return
+    const at = data.rows.findIndex(({ id }) => id === last)
+    body.current?.rows[at + 1]?.focus({ preventScroll: true })
+  }, [data, isPlaceholderData, limit])
   if (!data) return null
   const filtered = group !== undefined || actor !== ''
   const empty = !filtered && data.rows.length === 0
@@ -159,18 +176,27 @@ function AuditLog() {
                     <TableHead className="w-[16%]">Type</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody ref={body}>
                   {data.rows.map((row) => {
-                    const time = hydrated ? when(row.createdAt) : undefined
+                    const time = hydrated
+                      ? when(row.createdAt, timeZone)
+                      : undefined
                     return (
-                      <TableRow key={row.id}>
+                      <TableRow key={row.id} tabIndex={-1}>
                         <TableCell className="py-[11px] pr-3">
                           <time
                             dateTime={row.createdAt.toISOString()}
                             className="flex flex-col gap-px"
                           >
-                            <span>{time?.when}</span>
-                            <span className="text-sm text-muted-foreground">
+                            <span className="grid *:[grid-area:1/1]">
+                              <RoomForAnyDay
+                                text={(zone) =>
+                                  `${formatAgo(row.createdAt, zone)}, 00:00`
+                                }
+                              />
+                              <span>{time?.when}</span>
+                            </span>
+                            <span className="min-h-[1lh] text-sm text-muted-foreground">
                               {time?.date}
                             </span>
                           </time>
@@ -198,7 +224,10 @@ function AuditLog() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => setLimit(limit + PAGE)}
+                    onClick={() => {
+                      lastBefore.current = data.rows.at(-1)?.id
+                      setLimit(limit + PAGE)
+                    }}
                   >
                     Show older
                   </Button>

@@ -6,6 +6,7 @@ import {
 import {
   Link,
   createFileRoute,
+  useHydrated,
   useLocation,
   useRouterState,
 } from '@tanstack/react-router'
@@ -127,6 +128,12 @@ import {
 } from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
 
+/** Ends after 2 seconds, but never on the server, whose pages are complete. */
+const longEnough = () =>
+  new Promise<void>((resolve) => {
+    if (typeof document !== 'undefined') setTimeout(resolve, 2000)
+  })
+
 export const Route = createFileRoute(
   '/_app/dashboard/applications/$applicationId',
 )({
@@ -139,9 +146,9 @@ export const Route = createFileRoute(
       queryClient.ensureQueryData(applicationQuery(params.applicationId)),
       // Says whether email is set up. Never fails: without it, the page still
       // works. Only the first time, or the next page would wait while this one
-      // tries again.
+      // tries again. An answer that takes too long still shows when it comes.
       queryClient.getQueryState(templatesQuery.queryKey) ??
-        queryClient.prefetchQuery(templatesQuery),
+        Promise.race([queryClient.prefetchQuery(templatesQuery), longEnough()]),
     ])
     return application
   },
@@ -303,6 +310,7 @@ function Header({
   const { id, candidate, job, others, stages, status, stageId, canWork } =
     application
   const run = useAction(jobsKey)
+  const hydrated = useHydrated()
   const timeZone = useTimeZone()
   /** The button that asked to reject, here or in the drawer. */
   const [rejecting, setRejecting] = useState<RefObject<HTMLElement | null>>()
@@ -481,7 +489,12 @@ function Header({
                 </Select>
               )}
               {!job.isSample && (
-                <Button variant="outline" onClick={onWriteEmail}>
+                <Button
+                  variant="outline"
+                  // Before the page is ready, a press would be lost.
+                  disabled={!hydrated}
+                  onClick={onWriteEmail}
+                >
                   Send email
                 </Button>
               )}

@@ -141,7 +141,8 @@ async function withoutScripts(
 }
 
 /** Compares the server's page, before its scripts run, with the loaded one.
- * Returns where something in it has another place or height. */
+ * Returns where something in it has another place or height, or a column another
+ * width. */
 async function whatGrows(
   page: Page,
   browser: Browser,
@@ -164,8 +165,9 @@ async function whatGrows(
         await one.setViewportSize({ width, height: 800 })
         const all = await one.locator(selector).evaluateAll((found) =>
           found.map((e) => {
-            const { top, height } = e.getBoundingClientRect()
-            return `${Math.round((top + scrollY) * 10) / 10}+${height}`
+            const box = e.getBoundingClientRect()
+            const column = e.tagName === 'TH' ? ` ${box.left}+${box.width}` : ''
+            return `${Math.round((box.top + scrollY) * 10) / 10}+${box.height}${column}`
           }),
         )
         expect(all, `${selector} on ${path}`).not.toEqual([])
@@ -446,6 +448,123 @@ test('an application opens when nobody knows whether email is set up', async ({
   await composer(page).getByLabel('Message').fill('Hello Ben')
   await composer(page).getByRole('button', { name: 'Send' }).click()
   await expect(page.getByText('Email queued')).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('an application opens when nobody answers whether email is set up', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Silent Mail Server')
+  await createBoard(page, 'Judge', { Applied: ['Ann One'] })
+  const errors = watchErrors(page)
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if ((await response.text()).includes('"templates"')) await answered
+    await route.fulfill({ response })
+  })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible({
+    timeout: 5000,
+  })
+  await openTab(page, 'Emails')
+  await expect(page.getByText('Email is not set up')).toHaveCount(0)
+  const subject = composer(page).getByLabel('Subject')
+  await subject.fill('Our talk')
+  await composer(page).getByLabel('Message').fill('Hello Ann')
+  await composer(page).getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Email queued')).toBeVisible()
+  // Late, and nothing that someone writes is lost.
+  await subject.fill('One more thing')
+  answer()
+  await expect(composer(page)).toContainText('Email is not set up')
+  await expect(subject).toHaveValue('One more thing')
+  expect(errors).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+/** Entries for the audit log of a company, one for each of these ages. */
+const addAuditEntries = (company: string, ages: string[]) =>
+  queryDatabase(
+    'open',
+    `insert into audit_log (organization_id, type, created_at)
+     select id, 'sign_in_failed', now() - age::interval
+     from organization, unnest(string_to_array($2, ',')) as age
+     where name = $1`,
+    [company, ages.join()],
+  )
+const minutes = (count: number) =>
+  Array.from({ length: count }, (_, index) => `${index + 1} minutes`)
+
+test('the rows of the audit log keep their size when the browser fills in the times', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Audit Heights')
+  await addAuditEntries('Audit Heights', [
+    '1 minute',
+    '1 day',
+    '45 days',
+    '400 days',
+    '1500 days',
+  ])
+  const errors = watchErrors(page)
+  expect(
+    await whatGrows(page, browser, baseURL, [
+      ['/settings/audit', 'main tr, main th'],
+    ]),
+  ).toEqual([])
+  await expect(row(page, '1500 days ago')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('the last "Show older" of the audit log hands the focus to the first new entry', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Audit Focus')
+  await addAuditEntries('Audit Focus', minutes(70))
+  const errors = watchErrors(page)
+  const rows = page.getByRole('row')
+  const older = page.getByRole('button', { name: 'Show older' })
+  await page.goto('/settings/audit', { waitUntil: 'networkidle' })
+  // The first row has the names of the columns.
+  await expect(rows).toHaveCount(51)
+  await older.focus()
+  const place = (await rows.nth(50).boundingBox())!.y
+  await page.keyboard.press('Enter')
+  await expect(older).toHaveCount(0)
+  await expect(rows.nth(51)).toBeFocused()
+  await expect(rows.nth(51)).toBeInViewport({ ratio: 0.5 })
+  await expect(rows.nth(51)).toHaveCSS('outline-style', 'solid')
+  expect((await rows.nth(50).boundingBox())!.y).toBe(place)
+  // The keyboard goes on from there, not from the top of the page.
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByLabel('Person')).toBeFocused()
+
+  await addAuditEntries('Audit Focus', minutes(50))
+  await page.reload({ waitUntil: 'networkidle' })
+  await older.focus()
+  await page.keyboard.press('Enter')
+  await expect(rows).toHaveCount(101)
+  await expect(older).toBeFocused()
+
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    const response = await route.fetch()
+    if ((await response.text()).includes('"people"')) await answered
+    await route.fulfill({ response })
+  })
+  await page.keyboard.press('Enter')
+  await page.getByLabel('Person').focus()
+  answer()
+  await expect(older).toHaveCount(0)
+  await expect(page.getByLabel('Person')).toBeFocused()
+  expect(errors).toEqual([])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
