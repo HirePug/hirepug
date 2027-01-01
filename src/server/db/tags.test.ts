@@ -29,7 +29,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import * as tags from '#/server/db/tags.ts'
-import { daysPass, deleteForGood } from '../../../test/deletion.ts'
+import { samePeriod, daysPass, deleteForGood } from '../../../test/deletion.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 
 let orgA: string
@@ -361,7 +361,7 @@ describe('deleting', () => {
       .update(activity)
       .set({ createdAt: longAgo })
       .where(eq(activity.applicationId, alan.id))
-    await setRetention(orgA, ada.userId, 30)
+    await setRetention(orgA, ada.userId, samePeriod(30))
     await deleteExpiredCandidates()
     await daysPass(31)
     expect(await getDb().$count(candidate)).toBe(1)

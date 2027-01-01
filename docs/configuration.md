@@ -212,7 +212,16 @@ A candidate whom an owner or admin deletes moves to Recently deleted, which has 
 
 When someone asks you to erase their data, delete them, and then choose "Delete permanently" in Recently deleted. That does not wait for the 30 days.
 
-Owners and admins can also set a time limit for candidates under Settings, Privacy. The same job then moves people without an active application to Recently deleted, also when they are in the talent pool. So HirePug keeps them for up to 30 days longer than the limit. The days of the limit start when a person's last application is closed, or when they were added to the talent pool or restored, if that is later.
+Owners and admins can also have candidates deleted automatically, under Settings, Privacy. They set two periods, in days: one for people who agreed to be kept for future openings, and one for everyone else, including people whom the team added. The same job then moves people whose period has passed to Recently deleted, also when they are in the talent pool, but never someone with an active application. So HirePug keeps them for up to 30 days longer than the period.
+
+The days start at the last contact with a person, which is the latest of these:
+
+- when their last application was closed: rejected, withdrawn or hired
+- the last email that was sent to them, also an automatic one. An email that is scheduled, was canceled or failed does not count.
+- the last email from them that HirePug kept, also one under "Needs review"
+- when they were added to the talent pool, or restored from Recently deleted
+
+People agree with a second box on the apply form, "Keep my details for future openings", which starts unticked. Every company has it, also while automatic deletion is off. Settings, Privacy has its text, and whether people must tick it to apply. HirePug keeps the date when someone last ticked it. Applying again without the tick does not take it back. Forms on which the team adds a candidate do not ask.
 
 Files are removed from the storage shortly after the database entries, and retried for about 17 hours if the storage is down.
 

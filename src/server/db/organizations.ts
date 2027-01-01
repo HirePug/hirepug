@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray, notLike, sql } from 'drizzle-orm'
 import type { Column } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { DefaultStages } from '#/lib/jobs.ts'
-import type { careersSettingsSchema } from '#/lib/schemas.ts'
+import type { RetentionConsent, careersSettingsSchema } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
@@ -176,6 +176,17 @@ export async function setEmbedOpen(
   await getDb()
     .update(organization)
     .set({ embedOpen })
+    .where(eq(organization.id, orgId))
+}
+
+/** Changes the box on the apply form that lets people be kept for longer. */
+export async function setRetentionConsent(
+  orgId: string,
+  { text, required }: Partial<RetentionConsent>,
+) {
+  await getDb()
+    .update(organization)
+    .set({ retentionConsentText: text, retentionConsentRequired: required })
     .where(eq(organization.id, orgId))
 }
 

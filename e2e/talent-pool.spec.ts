@@ -125,7 +125,7 @@ test('adds someone on their application, and removes them again', async ({
     'Remove Ann One from the talent pool?',
   )
   await expect(question(page)).toContainText(
-    'Their applications stay. If your company deletes candidates automatically, the days count from their last application again.',
+    'Their applications stay. If your company deletes candidates automatically, the days count from their last contact again.',
   )
   await button(question(page), 'Cancel').click()
   await expect(question(page)).toHaveCount(0)

@@ -947,6 +947,7 @@ export async function seedDemo(login: { email: string; password: string }) {
           body: fillTemplate(body, values),
           status: 'sent' as const,
           createdAt,
+          updatedAt: createdAt,
         }
       }
       const emails = [
@@ -975,6 +976,7 @@ export async function seedDemo(login: { email: string; password: string }) {
               body,
               status: 'sent' as const,
               createdAt: daysAgo(days),
+              updatedAt: daysAgo(days),
             }),
           ),
         )

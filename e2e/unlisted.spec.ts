@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+  agreeBox,
   chooseDepartment,
   chooseLocation,
   closeJob,
@@ -157,7 +158,7 @@ test('an unlisted job works by its link and is in no public list', async ({
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   await visitor.waitForTimeout(3000)
   await visitor.getByRole('button', { name: 'Send application' }).click()
   await expect(

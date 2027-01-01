@@ -393,6 +393,13 @@
       "when": 1798794632294,
       "tag": "0055_job_board_email",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798817538302,
+      "tag": "0056_retention_consent",
+      "breakpoints": true
     }
   ]
 }

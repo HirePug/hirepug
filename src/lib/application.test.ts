@@ -45,7 +45,7 @@ const empty = {
 }
 
 const problems = (changes: Partial<FormSettings>, input: object) =>
-  applicationSchema({ ...settings, ...changes })
+  applicationSchema({ ...settings, ...changes }, false)
     .safeParse({ ...empty, ...input })
     .error?.issues.map((issue) => issue.path[0])
 
@@ -101,7 +101,7 @@ it('files travel in their places in a form', async () => {
 
 describe('applicationSchema', () => {
   it('turns empty optional fields into null', () => {
-    expect(applicationSchema(settings).parse(empty)).toMatchObject({
+    expect(applicationSchema(settings, false).parse(empty)).toMatchObject({
       phone: null,
       pronouns: null,
       birthDate: null,
@@ -126,8 +126,22 @@ describe('applicationSchema', () => {
     ).toEqual(['fullName', 'email', ...keysOf(formFields), 'consent'])
   })
 
+  it('needs the box to be kept only when it is mandatory', () => {
+    const parse = (mustBeKept: boolean, retentionConsent?: string) =>
+      applicationSchema(settings, mustBeKept).safeParse({
+        ...empty,
+        retentionConsent,
+      })
+    expect(parse(false).success).toBe(true)
+    expect(parse(false, 'on').data?.retentionConsent).toBe('on')
+    expect(parse(true, 'on').success).toBe(true)
+    expect(parse(true).error?.issues[0]?.message).toBe(
+      'Tick this box to apply.',
+    )
+  })
+
   it('needs nothing for hidden fields, and ignores what is sent', () => {
-    const schema = applicationSchema(all('hidden'))
+    const schema = applicationSchema(all('hidden'), false)
     const visible = { fullName: 'Ada', email: 'ada@example.com', consent: 'on' }
     const result = {
       ...visible,
@@ -153,8 +167,8 @@ describe('applicationSchema', () => {
 
   it('accepts web addresses without https, but no other links', () => {
     const parse = (linkedinUrl: string) =>
-      applicationSchema(settings).safeParse({ ...empty, linkedinUrl }).data
-        ?.linkedinUrl
+      applicationSchema(settings, false).safeParse({ ...empty, linkedinUrl })
+        .data?.linkedinUrl
     expect(parse('linkedin.com/in/ada')).toBe('https://linkedin.com/in/ada')
     expect(parse('HTTP://example.com')).toBe('HTTP://example.com')
     for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'ada']) {
@@ -165,10 +179,10 @@ describe('applicationSchema', () => {
   it.each(['required', 'optional'] as const)(
     'says what a web address looks like when it is %s',
     (setting) => {
-      const { error } = applicationSchema({
-        ...settings,
-        xUrl: setting,
-      }).safeParse({ ...empty, xUrl: 'ada' })
+      const { error } = applicationSchema(
+        { ...settings, xUrl: setting },
+        false,
+      ).safeParse({ ...empty, xUrl: 'ada' })
       expect(error?.issues.map(({ message }) => message)).toEqual([
         'Enter a web address, such as https://example.com.',
       ])
@@ -197,7 +211,7 @@ describe('applicationSchema', () => {
   it('limits the pronouns and the address, with a line break as one', () => {
     const address = `${'a'.repeat(149)}\r\n${'b'.repeat(150)}`
     expect(
-      applicationSchema(settings).parse({ ...empty, address }).address,
+      applicationSchema(settings, false).parse({ ...empty, address }).address,
     ).toBe(address.replace('\r', ''))
     expect(problems({}, { address: `${address}b` })).toEqual(['address'])
     expect(problems({}, { pronouns: 'a'.repeat(40) })).toBeUndefined()

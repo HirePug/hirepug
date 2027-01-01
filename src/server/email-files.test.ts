@@ -805,12 +805,17 @@ describe('deleting', () => {
     'by hand': async (candidateId: string) =>
       deleteForGood(orgA, ada, candidateId),
     'through the time limit': async () => {
-      await getDb().update(organization).set({ candidateRetentionDays: 30 })
+      await getDb()
+        .update(organization)
+        .set({ retentionDaysWithConsent: 30, retentionDaysWithoutConsent: 30 })
       await getDb().execute(
         sql`update application set applied_at = now() - interval '99 days'`,
       )
       await getDb().execute(
         sql`update activity set created_at = now() - interval '99 days'`,
+      )
+      await getDb().execute(
+        sql`update email_message set updated_at = now() - interval '99 days'`,
       )
       await deleteExpiredCandidates()
       await daysPass(31)

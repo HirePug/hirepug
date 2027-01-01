@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  agreeBox,
   createBoard,
   expect,
   newVisitor,
@@ -147,7 +148,7 @@ test('the new fields go from the settings through the form to the candidate', as
   await field('Full name').fill('Ada Byron')
   await field('Email').fill(email)
   await field('Resume').setInputFiles(pdf)
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   await send(visitor)
   for (const message of [
     'Enter your pronouns.',

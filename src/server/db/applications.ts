@@ -114,6 +114,7 @@ export type Person = Pick<
   | 'githubUrl'
   | 'xUrl'
   | 'websiteUrl'
+  | 'retentionConsentAt'
 >
 
 export type NewApplication = Person & {
@@ -180,7 +181,9 @@ export async function savePerson(
   // comes from someone who may edit them.
   const replaces =
     addedBy && (await lockCandidate(tx, addedBy, isPerson(candidate)))?.canEdit
-  const merge = (key: Exclude<keyof Person, 'fullName' | 'email'>) => {
+  const merge = (
+    key: Exclude<keyof Person, 'fullName' | 'email' | 'retentionConsentAt'>,
+  ) => {
     const [column, value] = [candidateTable[key], typed[key] ?? null]
     return replaces
       ? sql`coalesce(${value}, ${column})`
@@ -199,6 +202,8 @@ export async function savePerson(
       githubUrl: merge('githubUrl'),
       xUrl: merge('xUrl'),
       websiteUrl: merge('websiteUrl'),
+      // An application without it does not take back an earlier one.
+      retentionConsentAt: typed.retentionConsentAt ?? undefined,
       // Someone real stays when the sample is removed.
       isSample: false,
     })

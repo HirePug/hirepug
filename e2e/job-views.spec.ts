@@ -1,5 +1,6 @@
 import type { FrameLocator, Page } from '@playwright/test'
 import {
+  agreeBox,
   closeJob,
   createDraft,
   expect,
@@ -208,7 +209,7 @@ test('a count that cannot be saved stops nobody from applying', async ({
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF-1.7'),
     })
-    await visitor.getByRole('checkbox').check()
+    await agreeBox(visitor).check()
     // Faster than any person, the form counts as spam.
     await visitor.waitForTimeout(3000)
     await visitor.getByRole('button', { name: 'Send application' }).click()

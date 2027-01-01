@@ -12,38 +12,62 @@ import {
   requireOwner,
   requireOwnerEvenIfReadOnly,
 } from '#/lib/middleware.ts'
-import { canManage, retentionSchema } from '#/lib/schemas.ts'
+import {
+  canManage,
+  retentionConsentSchema,
+  retentionSchema,
+} from '#/lib/schemas.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import type { AuditFilters } from '#/server/db/audit.ts'
 import * as deletion from '#/server/db/deletion.ts'
-import { findOrganization } from '#/server/db/organizations.ts'
+import {
+  findOrganization,
+  setRetentionConsent,
+} from '#/server/db/organizations.ts'
 
 export const getPrivacySettings = createServerFn()
   .middleware([requireAdmin])
-  .handler(async ({ context: { orgId } }) => ({
-    days: (await findOrganization(orgId))!.candidateRetentionDays,
-  }))
+  .handler(async ({ context: { orgId } }) => {
+    const organization = (await findOrganization(orgId))!
+    return {
+      periods: deletion.periodsOf(organization),
+      consent: {
+        text: organization.retentionConsentText,
+        required: organization.retentionConsentRequired,
+      },
+    }
+  })
 
 export const privacySettingsQuery = queryOptions({
   queryKey: ['privacy-settings'],
   queryFn: () => getPrivacySettings(),
 })
 
-/** How many candidates a limit would delete the next time the job runs. */
+/** How many candidates the periods would delete the next time the job runs, and
+ * in the next 30 days. */
 export const countExpired = createServerFn()
   .middleware([requireAdmin])
-  .validator(retentionSchema)
-  .handler(({ data: { days }, context }) =>
-    // The job runs once a day.
-    days ? deletion.countExpiring(context.orgId, days, 1) : 0,
-  )
+  .validator(retentionSchema.unwrap())
+  .handler(async ({ data, context: { orgId } }) => {
+    const [tonight, soon] = await Promise.all([
+      // The job runs once a day.
+      deletion.countExpiring(orgId, data, 1),
+      deletion.countExpiring(orgId, data, 30),
+    ])
+    return { tonight, soon }
+  })
 
 export const saveRetention = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
   .validator(retentionSchema)
   .handler(({ data, context }) =>
-    deletion.setRetention(context.orgId, context.user.id, data.days),
+    deletion.setRetention(context.orgId, context.user.id, data),
   )
+
+export const saveRetentionConsent = createServerFn({ method: 'POST' })
+  .middleware([requireAdmin])
+  .validator(retentionConsentSchema.partial())
+  .handler(({ data, context }) => setRetentionConsent(context.orgId, data))
 
 export const deleteCandidate = createServerFn({ method: 'POST' })
   .middleware([requireAdminEvenIfReadOnly])

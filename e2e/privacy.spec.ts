@@ -1,15 +1,18 @@
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import type { Page, Route } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
   createDraft,
   expect,
+  keepFor,
   personId,
+  queryDatabase,
   shareJobs,
   signUpWithCompany,
   test,
+  withoutConsent,
 } from './fixtures.ts'
 
 test('an owner downloads and deletes a candidate, a member cannot', async ({
@@ -100,11 +103,12 @@ test('a time limit warns before it deletes anyone', async ({ page }, {
 
   await page.goto('/settings/privacy')
   const automatic = page.getByLabel('Delete them automatically')
-  const other = page.getByRole('button', { name: 'Other' })
-  const days = page.getByRole('textbox', { name: 'Delete after' })
+  const other = withoutConsent(page).getByRole('button', { name: 'Other' })
+  const days = withoutConsent(page).getByRole('textbox')
   const save = page.getByRole('button', { name: 'Save changes' })
   for (const text of [
-    "The days start when a person's last application is closed, or when they were added to the talent pool, if that is later.",
+    'The days start at the last contact with a person: when their last application was closed, or when you last emailed them or they emailed you. Adding them to the talent pool or restoring them starts the days again.',
+    "Every night, once a person's period has passed.",
     'Only people without an active application, also when they are in the talent pool.',
   ]) {
     await expect(page.getByText(text)).toBeVisible()
@@ -124,14 +128,14 @@ test('a time limit warns before it deletes anyone', async ({ page }, {
   const warning = page.getByRole('alertdialog')
   await expect(warning).toContainText('Delete 1 candidate tonight?')
   await expect(warning).toContainText(
-    'They have no active application, and it is 1 or more days since their last one was closed or they were added to the talent pool. They move to Recently deleted, where you can restore them for 30 days. After that their details and files are deleted for good.',
+    'They have no active application, and their last contact was longer ago than the period for them. They move to Recently deleted, where you can restore them for 30 days. After that their details and files are deleted for good.',
   )
   await warning.getByRole('button', { name: 'Go back' }).click()
   await page.reload()
   await expect(page.getByLabel('Keep them until I delete them')).toBeChecked()
 
   await automatic.check()
-  await page.getByRole('button', { name: '90 days' }).click()
+  await without(page, '90 days').click()
   await expect(page.getByText(/Nobody would be deleted tonight/)).toBeVisible()
   await save.click()
   await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
@@ -154,7 +158,7 @@ async function openTimeLimit(page: Page, company: string) {
   await expect(page.getByText('Olga Owner rejected Rita')).toBeVisible()
   await page.goto('/settings/privacy')
   await page.getByLabel('Delete them automatically').check()
-  await page.getByRole('button', { name: '90 days' }).click()
+  await without(page, '90 days').click()
   await expect(nobody(page)).toBeVisible()
 }
 
@@ -168,16 +172,139 @@ const notCounted = (page: Page) =>
 const saveButton = (page: Page) =>
   page.getByRole('button', { name: 'Save changes' })
 
-async function choose(page: Page, days: string) {
-  await page.getByRole('button', { name: 'Other' }).click()
-  await page.getByRole('textbox', { name: 'Delete after' }).fill(days)
-}
+const without = (page: Page, name: string) =>
+  withoutConsent(page).getByRole('button', { name })
 
 /** Handles only the counting, which is all this page loads by itself. */
 const onCount = (page: Page, handle: (route: Route) => unknown) =>
   page.route('**/_serverFn/**', (route) =>
     route.request().method() === 'GET' ? handle(route) : route.continue(),
   )
+
+test('the two periods are saved together, and counted for who they are for', async ({
+  page,
+}) => {
+  await openTimeLimit(page, 'Two Periods')
+  const withConsent = page.getByRole('group', { name: 'With consent' })
+  const chosen = (period: Locator) =>
+    period.getByRole('button', { pressed: true })
+  await expect(chosen(withConsent)).toHaveText('1 year')
+  await expect(page.getByText(/^Someone rejected today/)).toHaveText(
+    /^Someone rejected today would be deleted on \d+ \w+ \d{4} with consent, and on \d+ \w+ \d{4} without, unless there is contact again\. Nobody would be deleted tonight\. Nobody in the next 30 days, including tonight\.$/,
+  )
+  await keepFor(page, '20')
+  const soon = page.getByText(
+    /Nobody would be deleted tonight\. 1 candidate in the next 30 days, including tonight\.$/,
+  )
+  await expect(soon).toBeVisible()
+
+  // Rita gets the other period once she agrees.
+  await queryDatabase(
+    'open',
+    `update candidate set retention_consent_at = now() from organization
+     where organization.id = organization_id and name = $1`,
+    ['Two Periods'],
+  )
+  await without(page, '90 days').click()
+  await expect(nobody(page)).toBeVisible()
+  await expect(soon).toHaveCount(0)
+  await withConsent.getByRole('button', { name: 'Other' }).click()
+  await expect(saveButton(page)).toBeDisabled()
+  await expect(
+    page.getByText('Enter how many days to keep them.'),
+  ).toBeVisible()
+  await withConsent.getByRole('textbox').fill('20')
+  await expect(soon).toBeVisible()
+  await saveButton(page).click()
+  await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
+  await page.reload()
+  await expect(withConsent.getByRole('textbox')).toHaveValue('20')
+  await expect(chosen(withoutConsent(page))).toHaveText('90 days')
+
+  await page.goto('/settings/audit')
+  await expect(page.getByRole('row').nth(1)).toContainText(
+    'Changed the time limits for candidates from no limit to 20 days with consent and 90 days without',
+  )
+})
+
+test('the box to be kept for longer is saved on its own, by owners and admins', async ({
+  page,
+  browser,
+}) => {
+  await openTimeLimit(page, 'Kept Longer')
+  const member = await addTeammate(page, browser, 'Mia Member')
+  await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
+  const usual = 'Keep my details for future openings'
+  const text = page.getByLabel('Text next to the box')
+  const must = page.getByRole('checkbox', {
+    name: 'Applicants must tick it to apply',
+  })
+  const save = page.getByRole('button', { name: 'Save checkbox' })
+  const saved = page.getByText('Saved.', { exact: true })
+  await expect(text).toHaveValue(usual)
+  await expect(must).not.toBeChecked()
+
+  // The owner's request, stopped on its way and sent by the member instead.
+  await text.fill('  Keep me\non your list ')
+  await page.route('**/_serverFn/**', (route) => route.abort(), { times: 1 })
+  const stopped = page.waitForRequest(
+    (request) =>
+      request.url().includes('/_serverFn/') && request.method() === 'POST',
+  )
+  await save.click()
+  const original = await stopped
+  const { cookie: _, 'x-page-person': __, ...headers } = original.headers()
+  const attempt = await member.request.post(original.url(), {
+    data: original.postDataBuffer() ?? undefined,
+    headers: { ...headers, 'sec-fetch-site': 'same-origin' },
+  })
+  expect(attempt.status()).toBe(403)
+  await expect(page.getByText('HirePug could not be reached.')).toBeVisible()
+  await expect(text).toHaveValue('  Keep me\non your list ')
+
+  // Nobody is asked, also with a period above that was not saved.
+  await page.getByLabel('Delete them automatically').check()
+  await keepFor(page, '1')
+  await expect(
+    page.getByText(/1 candidate would be deleted tonight/),
+  ).toBeVisible()
+  await must.check()
+  await save.click()
+  await expect(saved).toBeVisible()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(text).toHaveValue('Keep me on your list')
+  await expect(withoutConsent(page).getByRole('textbox')).toHaveValue('1')
+  await page.reload({ waitUntil: 'networkidle' })
+  await expect(page.getByLabel('Keep them until I delete them')).toBeChecked()
+  await expect(text).toHaveValue('Keep me on your list')
+  await expect(must).toBeChecked()
+
+  await text.fill('a'.repeat(301))
+  await expect(page.getByText('Use at most 300 characters.')).toBeVisible()
+  await expect(save).toBeDisabled()
+  await text.fill('a'.repeat(300))
+  await save.click()
+  await expect(saved).toBeVisible()
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.getByLabel('Delete them automatically').check()
+  await keepFor(page, '3650')
+  await expect(nobody(page)).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true)
+
+  await text.fill(' ')
+  await save.click()
+  await expect(saved).toBeVisible()
+  await expect(text).toHaveValue(usual)
+  // Emptied again, there is nothing to save.
+  await text.fill('')
+  await text.blur()
+  await expect(text).toHaveValue(usual)
+  await expect(save).toBeDisabled()
+})
 
 test('a time limit cannot be saved while it is being counted', async ({
   page,
@@ -192,7 +319,7 @@ test('a time limit cannot be saved while it is being counted', async ({
     await promise
     await route.continue()
   })
-  await choose(page, '1')
+  await keepFor(page, '1')
   await expect(counting(page)).toBeVisible()
   await expect(nobody(page)).toHaveCount(0)
   await expect(saveButton(page)).toBeDisabled()
@@ -214,7 +341,7 @@ test('a choice made during a save does not count as saved', async ({
     await route.continue()
   })
   await saveButton(page).click()
-  await page.getByRole('button', { name: '1 year' }).click()
+  await without(page, '1 year').click()
   await expect(nobody(page)).toBeVisible()
   await expect(saveButton(page)).toBeDisabled()
   resolve()
@@ -222,10 +349,7 @@ test('a choice made during a save does not count as saved', async ({
   await expect(page.getByText('You have unsaved changes.')).toBeVisible()
   await expect(page.getByText(/^Saved\./)).toHaveCount(0)
   await page.reload()
-  await expect(page.getByRole('button', { name: '90 days' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  await expect(without(page, '90 days')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('after a failed save of a time limit, the focus is back on Save', async ({
@@ -249,7 +373,7 @@ test('after a failed save of a time limit, the focus is back on Save', async ({
   await expect(save).toBeFocused()
 
   // Through the question, with an answer at once and one after it has closed.
-  await choose(page, '1')
+  await keepFor(page, '1')
   await expect(save).toBeEnabled()
   const { promise, resolve } = Promise.withResolvers<void>()
   for (const until of [undefined, promise]) {
@@ -283,14 +407,14 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
   const again = page.getByRole('button', { name: 'Try again' })
   const fail = () => onCount(page, (route) => route.abort())
   await fail()
-  await choose(page, '1')
+  await keepFor(page, '1')
   // After a few more attempts.
   await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
   await expect(nobody(page)).toHaveCount(0)
   await expect(saveButton(page)).toBeDisabled()
 
   // It was counted before, but that number is old.
-  await page.getByRole('button', { name: '90 days' }).click()
+  await without(page, '90 days').click()
   await expect(counting(page)).toBeVisible()
   await expect(saveButton(page)).toBeDisabled()
   await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
@@ -305,7 +429,7 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
 
   await page.unroute('**/_serverFn/**')
   await page.getByLabel('Delete them automatically').check()
-  await page.getByRole('button', { name: '90 days' }).click()
+  await without(page, '90 days').click()
   await saveButton(page).click()
   await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
   await fail()
@@ -316,7 +440,7 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
       exact: true,
     }),
   ).toBeVisible({ timeout: 15_000 })
-  await choose(page, '1')
+  await keepFor(page, '1')
   await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
   await page.unroute('**/_serverFn/**')
   await again.click()
@@ -328,7 +452,7 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
 
   // Keeping everyone needs no count.
   await fail()
-  await choose(page, '2')
+  await keepFor(page, '2')
   await expect(notCounted(page)).toBeVisible({ timeout: 15_000 })
   await keep.check()
   await expect(saveButton(page)).toBeEnabled()
