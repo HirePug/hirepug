@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { cn } from 'cn'
+import { showFocused } from '#/components/page.tsx'
 
 /** With an `aria-label`, the keyboard can scroll it when it is too wide. */
 function Table({
@@ -27,7 +28,12 @@ function Table({
       ref={box}
       data-slot="table-container"
       // The room is for the focus ring of what is at the edges.
-      className="relative -m-1.5 overflow-x-auto p-1.5"
+      className="relative -m-1.5 scroll-px-1.5 overflow-x-auto p-1.5"
+      // Only after Tab. A menu that a click has opened gives the focus back too.
+      onFocus={(event) => {
+        if (document.documentElement.matches('[data-tabbing]'))
+          showFocused(event)
+      }}
       {...(scrolls && { role: 'region', 'aria-label': label, tabIndex: 0 })}
     >
       <table

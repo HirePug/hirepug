@@ -693,7 +693,8 @@ function Form({
       </Section>
       <div
         data-save-bar
-        className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5"
+        // The shadow covers the focus ring of what runs on under the bar.
+        className="sticky bottom-0 z-[1] -mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-input bg-background pt-4 pb-5 shadow-[-6px_0_var(--background),6px_0_var(--background)]"
       >
         <p
           role="status"

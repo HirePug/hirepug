@@ -55,10 +55,14 @@ export function PageHeader({
 export const tabRow =
   'flex gap-2 overflow-x-auto border-b border-input [scrollbar-width:none]'
 
-/** Only the row scrolls. scrollIntoView would also move the page. */
+/** Only the row scrolls. scrollIntoView would also move the page. The padding of
+ * the row is room for a focus ring. */
 function showInRow(row: Element, tab: Element) {
   const link = tab.getBoundingClientRect()
-  const { left, right } = row.getBoundingClientRect()
+  const edge = row.getBoundingClientRect()
+  const room = parseFloat(getComputedStyle(row).paddingLeft)
+  const left = edge.left + room
+  const right = edge.right - room
   if (link.left < left) row.scrollLeft += link.left - left
   else if (link.right > right) {
     // The start of a name that is longer than the row stays in view.
@@ -66,24 +70,33 @@ function showInRow(row: Element, tab: Element) {
   }
 }
 
-/** For a row of tabs: browsers leave a tab that shows in part where it is. Not
- * for a press, which must not move what is under the finger. */
-export function showFocusedTab({
+/** For a row that scrolls sideways: browsers leave what shows in part where it
+ * is. Not for a press, which must not move what is under the finger. */
+export function showFocused({
   currentTarget,
   target,
 }: FocusEvent<HTMLElement>) {
-  if (target.matches(':focus-visible')) showInRow(currentTarget, target)
+  if (
+    target !== currentTarget &&
+    // React also tells of the focus in a dialog that was opened from the row.
+    currentTarget.contains(target) &&
+    target.matches(':focus-visible')
+  )
+    showInRow(currentTarget, target)
 }
 
-/** A row of tabs with a line under it. The chosen one is kept in view. */
+/** A row of tabs, with a line under it unless it has a class of its own. The
+ * chosen one is kept in view. */
 export function Tabs({
   label,
   layout,
+  className = tabRow,
   children,
 }: {
   label: string
   /** Changes when a tab is chosen or gets wider without a new address. */
   layout?: string
+  className?: string
   children: ReactNode
 }) {
   const nav = useRef<HTMLElement>(null)
@@ -104,8 +117,8 @@ export function Tabs({
     <nav
       ref={nav}
       aria-label={label}
-      className={tabRow}
-      onFocus={showFocusedTab}
+      className={className}
+      onFocus={showFocused}
     >
       {children}
     </nav>
