@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   createBoard,
   expect,
   holdReload,
@@ -20,6 +21,7 @@ const dialog = (page: Page) => page.getByRole('dialog')
 const field = (page: Page) => dialog(page).getByLabel('Job', { exact: true })
 const send = (page: Page) => button(page, 'Add to job')
 const choices = (page: Page) => field(page).locator('option')
+const chosen = (page: Page) => field(page).locator('option:checked')
 const toast = (page: Page, text: string) =>
   page.locator('[data-sonner-toast]', { hasText: text })
 const heading = (page: Page, name: string) =>
@@ -28,6 +30,10 @@ const banner = (page: Page) => page.getByText('Also applied to')
 const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 const jobOf = (board: string) => board.split('/')[3]!
+const peopleIn = (board: string) =>
+  queryDatabase('open', 'select id from application where job_id = $1', [
+    jobOf(board),
+  ])
 
 /** Gives the members of a job's company a role on it, and no other. */
 async function setRole(
@@ -67,6 +73,14 @@ const join = (board: string, name: string) =>
      where job.id = $1 and candidate.full_name = $2`,
     [jobOf(board), name],
   )
+
+/** The open page finds someone in this job. Within a second after it was loaded, it
+ * does not load again. */
+const seeJoined = (page: Page, title: string) =>
+  expect(async () => {
+    await comeBack(page)
+    await expect(banner(page)).toContainText(title, { timeout: 500 })
+  }).toPass({ timeout: 10_000 })
 
 async function openPerson(page: Page, board: string, name: string) {
   await page.goto(board)
@@ -198,6 +212,21 @@ test('says why someone is not added', async ({ page, browser }) => {
   await expect(dialog(mia).getByText(role)).toBeVisible()
   await send(mia).click()
   await expect(dialog(mia).getByText('Choose a job.')).toHaveCount(0)
+  // Also not once there is a job to choose.
+  await setRole(waiter, 'can_hire')
+  await comeBack(mia)
+  await expect(choices(mia)).toHaveText(['Choose a job', 'Waiter · Draft'])
+  await expect(dialog(mia).getByText('Choose a job.')).toHaveCount(0)
+
+  // Taken off the job.
+  await field(mia).selectOption({ label: 'Waiter · Draft' })
+  await setRole(waiter)
+  await send(mia).click()
+  const off = 'You can no longer add people to this job.'
+  await expect(dialog(mia).getByText(off)).toBeVisible()
+  await expect(choices(mia)).toHaveText(['Choose a job'])
+  await expect(dialog(mia).getByText(off)).toBeVisible()
+  expect(await peopleIn(waiter)).toHaveLength(0)
   await mia.keyboard.press('Escape')
   await expect(dialog(mia)).toHaveCount(0)
   await expect(heading(mia, 'Ann One')).toBeFocused()
@@ -214,19 +243,55 @@ test('says why someone is not added', async ({ page, browser }) => {
   await expect(choices(mia).last()).toHaveText('Waiter · Draft · Already added')
   await expect(banner(mia)).toHaveText('Also applied to Waiter')
   await expect(dialog(mia).getByText(already)).toBeVisible()
-  const rows = await queryDatabase(
-    'open',
-    'select id from application where job_id = $1',
-    [jobOf(waiter)],
+  await expect(chosen(mia)).toHaveText('Choose a job')
+  expect(await peopleIn(waiter)).toHaveLength(1)
+})
+
+test('a job that turns "Already added" is no longer chosen', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Emptied Elm')
+  const waiter = await createBoard(page, 'Waiter', {})
+  const baker = await createBoard(page, 'Baker', {})
+  await createBoard(page, 'Runner', {})
+  const cook = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await openPerson(page, cook, 'Ann One')
+  await another(page).click()
+
+  // The page updates itself.
+  await field(page).selectOption({ label: 'Waiter · Draft' })
+  await join(waiter, 'Ann One')
+  await seeJoined(page, 'Waiter')
+  await expect(choices(page).last()).toHaveText(
+    'Waiter · Draft · Already added',
   )
-  expect(rows).toHaveLength(1)
+  await expect(chosen(page)).toHaveText('Choose a job')
+  await expect(dialog(page).getByText('Choose a job.')).toHaveCount(0)
+
+  // During a save, the choice stays until the answer.
+  await field(page).selectOption({ label: 'Baker · Draft' })
+  await join(baker, 'Ann One')
+  const sending = await holdSending(page)
+  await send(page).click()
+  await seeJoined(page, 'Baker')
+  await expect(chosen(page)).toHaveText('Baker · Draft')
+  sending.release()
+  const already = 'This candidate already has an application for this job.'
+  await expect(dialog(page).getByText(already)).toBeVisible()
+  await expect(chosen(page)).toHaveText('Choose a job')
+  await expect(choices(page).nth(1)).toHaveText('Baker · Draft · Already added')
+  await send(page).click()
+  await expect(dialog(page).getByText('Choose a job.')).toBeVisible()
+  await expect(field(page)).toBeFocused()
+  await expect(dialog(page).getByText(already)).toHaveCount(0)
+  expect(await peopleIn(baker)).toHaveLength(1)
 })
 
 test('without a connection, nothing is added until it is there again', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Offline Oak')
-  await createBoard(page, 'Waiter', {})
+  const waiter = await createBoard(page, 'Waiter', {})
   const cook = await createBoard(page, 'Cook', {
     Applied: ['Ann One', 'Ben Two'],
   })
@@ -239,7 +304,11 @@ test('without a connection, nothing is added until it is there again', async ({
   await expect(dialog(page).getByText('Choose a job.')).toHaveCount(0)
   release()
   await expect(choices(page)).toHaveCount(3)
+  await expect(dialog(page).getByText('Choose a job.')).toHaveCount(0)
   await page.unrouteAll({ behavior: 'wait' })
+  expect(await peopleIn(waiter)).toHaveLength(0)
+  await send(page).click()
+  await expect(dialog(page).getByText('Choose a job.')).toBeVisible()
 
   const sending = await holdSending(page)
   sending.fail()
@@ -249,9 +318,7 @@ test('without a connection, nothing is added until it is there again', async ({
     dialog(page).getByText(/HirePug could not be reached/),
   ).toBeVisible()
   await expect(send(page)).toBeFocused()
-  await expect(field(page).locator('option:checked')).toHaveText(
-    'Waiter · Draft',
-  )
+  await expect(chosen(page)).toHaveText('Waiter · Draft')
   await page.unrouteAll({ behavior: 'wait' })
 
   // Whoever is somewhere else by the time of the answer stays there.
@@ -273,6 +340,7 @@ test('without a connection, nothing is added until it is there again', async ({
 
 test('the list of jobs can fail', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Failing Fir')
+  await createBoard(page, 'Waiter', {})
   const cook = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
   await openPerson(page, cook, 'Ann One')
   await page.route('**/_serverFn/**', (route) => route.abort())
@@ -286,12 +354,13 @@ test('the list of jobs can fail', async ({ page }) => {
   ).toBeVisible()
   await expect(dialog(page).getByText('Choose a job.')).toHaveCount(0)
   await page.unrouteAll({ behavior: 'wait' })
-  await page.keyboard.press('Escape')
-  await another(page).click()
-  await expect(
-    dialog(page).getByText('There is no other job you can add them to.'),
-  ).toBeVisible()
-  await expect(choices(page).last()).toHaveText('Cook · Draft · Already added')
+  await comeBack(page)
+  await expect(choices(page)).toHaveText([
+    'Choose a job',
+    'Cook · Draft · Already added',
+    'Waiter · Draft',
+  ])
+  await expect(dialog(page).getByText('Choose a job.')).toHaveCount(0)
 })
 
 test('someone in the talent pool gets a first job', async ({ page }) => {

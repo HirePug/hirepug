@@ -664,7 +664,7 @@ test('an open job goes away for someone who was taken off it', async ({
         fill('Email', 'dee@example.com'),
       ],
       act: inDialog('Add candidate'),
-      message: noJob,
+      message: 'You can no longer add people to this job.',
     },
     { what: 'open the team', at: board, act: button(/^Hiring team of /) },
     {
@@ -800,4 +800,12 @@ test('an open job goes away for someone who was taken off it', async ({
       }
     })
   }
+  const added = await queryDatabase(
+    'open',
+    `select candidate.id from candidate
+     join organization on organization.id = organization_id
+     where organization.name = 'Off Board' and email = 'dee@example.com'`,
+    [],
+  )
+  expect(added).toHaveLength(0)
 })
