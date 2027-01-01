@@ -22,6 +22,7 @@ import {
 } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { EmptyState, Section } from '#/components/page.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Switch } from '#/components/ui/switch.tsx'
 import {
@@ -45,8 +46,8 @@ import type { WebhookInput } from '#/lib/webhooks.ts'
 
 export const Route = createFileRoute('/_app/settings/webhooks')({
   // Always asks the server, which keeps members out.
-  loader: async ({ context }) => {
-    await context.queryClient.fetchQuery(webhooksQuery)
+  loader: async ({ context, cause }) => {
+    await context.queryClient.fetchQuery(webhooksQuery).catch(keepOpen(cause))
   },
   head: () => ({ meta: [{ title: 'Webhooks · HirePug' }] }),
   component: Webhooks,
