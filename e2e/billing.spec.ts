@@ -1755,8 +1755,9 @@ test.describe('with billing on', () => {
 
     // Two minutes after the checkout, the page stops asking for the plan. The
     // menu goes on asking for the number of unread notifications.
-    const asks = [(await plan).request()]
-    const { pathname } = new URL(asks[0].url())
+    const answer = await plan
+    const { pathname } = new URL(answer.url())
+    const asks = [answer.request()]
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === pathname) asks.push(request)
     })
