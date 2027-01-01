@@ -10,8 +10,8 @@ import { seedDemo } from '#/server/db/seed-demo.ts'
 import {
   account,
   activity,
-  application,
-  candidate,
+  applicationTable as application,
+  candidateTable as candidate,
   job,
   member,
   organization,

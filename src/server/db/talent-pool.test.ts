@@ -5,18 +5,14 @@ import { roleRefused } from '#/lib/jobs.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
-import {
-  deleteCandidate,
-  deleteOrganization,
-  removeSampleData,
-} from '#/server/db/deletion.ts'
+import { deleteOrganization, removeSampleData } from '#/server/db/deletion.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { createSampleJob } from '#/server/db/sample-job.ts'
 import {
-  application,
-  candidate,
+  applicationTable as application,
+  candidateTable as candidate,
   job,
   jobMember,
   member,
@@ -31,6 +27,7 @@ import {
   listTalentPool,
   removeFromPool,
 } from '#/server/db/talent-pool.ts'
+import { deleteForGood } from '../../../test/deletion.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 
 // Ada owns the company. Mia, a member, is on job Cook with the role of each test.
@@ -386,7 +383,7 @@ it('nobody is removed who has no application', async () => {
     'They have no application',
   )
   expect(await namesFor(ada)).toEqual(['Alone'])
-  await deleteCandidate(orgA, ada.userId, id)
+  await deleteForGood(orgA, ada.userId, id)
   expect(await people()).toBe(0)
 })
 

@@ -6,7 +6,7 @@ import {
   desc,
   eq,
   exists,
-  getTableColumns,
+  getViewSelectedFields,
   gte,
   inArray,
   isNotNull,
@@ -75,7 +75,9 @@ import {
   activity,
   application,
   applicationAnswer,
+  applicationTable,
   candidate,
+  candidateTable,
   candidateTag,
   emailAttachment,
   emailMessage,
@@ -99,7 +101,7 @@ import { queueEvents } from '#/server/jobs/webhooks.ts'
 // `orgId` never comes from client input.
 
 export type Person = Pick<
-  typeof candidate.$inferInsert,
+  typeof candidateTable.$inferInsert,
   | 'fullName'
   | 'email'
   | 'phone'
@@ -163,26 +165,28 @@ export async function savePerson(
   addedBy?: Viewer,
 ) {
   await tx
-    .insert(candidate)
+    .insert(candidateTable)
     .values({ organizationId: orgId, ...typed })
     .onConflictDoNothing()
-  const isPerson = and(
-    eq(candidate.organizationId, orgId),
-    eq(sql`lower(${candidate.email})`, sql`lower(${typed.email})`),
-  )
+  const isPerson = (table: typeof candidate | typeof candidateTable) =>
+    and(
+      eq(table.organizationId, orgId),
+      eq(sql`lower(${table.email})`, sql`lower(${typed.email})`),
+      isNull(table.deletedAt),
+    )
   // Anyone can type in any email address, so an application only completes a
   // returning candidate's details. What the team enters replaces them, if it
   // comes from someone who may edit them.
   const replaces =
-    addedBy && (await lockCandidate(tx, addedBy, isPerson))?.canEdit
+    addedBy && (await lockCandidate(tx, addedBy, isPerson(candidate)))?.canEdit
   const merge = (key: Exclude<keyof Person, 'fullName' | 'email'>) => {
-    const [column, value] = [candidate[key], typed[key] ?? null]
+    const [column, value] = [candidateTable[key], typed[key] ?? null]
     return replaces
       ? sql`coalesce(${value}, ${column})`
       : sql`coalesce(${column}, ${value})`
   }
   const [person] = await tx
-    .update(candidate)
+    .update(candidateTable)
     .set({
       fullName: replaces ? typed.fullName : undefined,
       phone: merge('phone'),
@@ -197,7 +201,7 @@ export async function savePerson(
       // Someone real stays when the sample is removed.
       isSample: false,
     })
-    .where(isPerson)
+    .where(isPerson(candidateTable))
     .returning()
   // Deleted at this very moment. The next attempt adds a new candidate.
   if (!person) throw new Error('Something went wrong. Please try again.')
@@ -241,16 +245,16 @@ async function findFirstStage(
  * the person has one for this job. */
 async function startApplication(
   tx: Tx,
-  values: typeof application.$inferInsert,
+  values: typeof applicationTable.$inferInsert,
   refusal: string,
   actorId?: string,
   sourceText = ADDED_BY_TEAM,
 ) {
   const [created] = await tx
-    .insert(application)
+    .insert(applicationTable)
     .values(values)
     .onConflictDoNothing()
-    .returning({ id: application.id })
+    .returning({ id: applicationTable.id })
   // Also undoes what the transaction did before.
   if (!created) throw new Error(refusal)
   await tx.insert(activity).values({
@@ -753,12 +757,16 @@ const canEdit = (viewer: Viewer) =>
 const canAddToJob = (viewer: Viewer) =>
   sql<boolean>`(${and(seesPool(viewer), eq(candidate.isSample, false))})`
 
-// Not whether they are in the talent pool, which not everyone may know.
+// Not whether they are in the talent pool, which not everyone may know. Nor that
+// they were in Recently deleted.
 const {
   pooledAt: _,
   pooledBy: __,
+  deletedAt: ___,
+  deletedBy: ____,
+  restoredAt: _____,
   ...candidateColumns
-} = getTableColumns(candidate)
+} = getViewSelectedFields(candidate)
 
 /** For who sees the talent pool: when someone was added to it, and by whom. Null
  * if they are not in it. */
@@ -849,7 +857,10 @@ export async function updateCandidate(
     if (others.some((other) => other.id !== candidateId)) {
       throw new Error('Another candidate has this email address.')
     }
-    await tx.update(candidate).set(input).where(eq(candidate.id, candidateId))
+    await tx
+      .update(candidateTable)
+      .set(input)
+      .where(eq(candidateTable.id, candidateId))
   })
 }
 
@@ -1129,7 +1140,10 @@ export const listOlderEmails = (
 export const isToReview = (viewer: Viewer) =>
   and(
     eq(emailMessage.organizationId, viewer.orgId),
-    isNotNull(emailMessage.candidateId),
+    inArray(
+      emailMessage.candidateId,
+      getDb().select({ id: candidate.id }).from(candidate),
+    ),
     canManage(viewer.role) ? undefined : sql`false`,
   )
 
@@ -1352,30 +1366,35 @@ export async function findApplication(
 
 type Stage = Pick<typeof stage.$inferSelect, 'id' | 'name' | 'kind'>
 
-/** Reads applications for a change and makes other changes to them wait. */
-export async function lockApplications(tx: Tx, condition: SQL | undefined) {
+/** Reads applications for a change and makes other changes to them wait. The
+ * condition is about `table`. */
+export async function lockApplications(
+  tx: Tx,
+  condition: SQL | undefined,
+  table: typeof application | typeof applicationTable = application,
+) {
   const locked = await tx
-    .select({ id: application.id })
-    .from(application)
+    .select({ id: table.id })
+    .from(table)
     .where(condition)
     // Always in the same order, so two changes cannot block each other.
-    .orderBy(asc(application.id))
+    .orderBy(asc(table.id))
     .for('update')
   // Not in one query: Postgres would leave out applications that moved to
   // another stage while this waited for the lock.
   return tx
     .select({
-      id: application.id,
-      organizationId: application.organizationId,
-      jobId: application.jobId,
-      status: application.status,
+      id: table.id,
+      organizationId: table.organizationId,
+      jobId: table.jobId,
+      status: table.status,
       stage: { id: stage.id, name: stage.name, kind: stage.kind },
     })
-    .from(application)
-    .innerJoin(stage, eq(stage.id, application.stageId))
+    .from(table)
+    .innerJoin(stage, eq(stage.id, table.stageId))
     .where(
       inArray(
-        application.id,
+        table.id,
         locked.map((row) => row.id),
       ),
     )
@@ -1397,17 +1416,17 @@ export async function moveApplications(
   if (rows.length === 0) return
   const ids = rows.map((row) => row.id)
   await tx
-    .update(application)
+    .update(applicationTable)
     .set({ stageId: id })
-    .where(inArray(application.id, ids))
+    .where(inArray(applicationTable.id, ids))
   // Rejected and withdrawn people keep their status.
   await tx
-    .update(application)
+    .update(applicationTable)
     .set({ status: kind === 'hired' ? 'hired' : 'active' })
     .where(
       and(
-        inArray(application.id, ids),
-        inArray(application.status, ['active', 'hired']),
+        inArray(applicationTable.id, ids),
+        inArray(applicationTable.status, ['active', 'hired']),
       ),
     )
   await tx.insert(activity).values(
@@ -1513,19 +1532,19 @@ export function changeApplications(
       const chosen =
         reasonId && (await lockReasonForUse(tx, viewer.orgId, reasonId))
       const rows = await tx
-        .update(application)
+        .update(applicationTable)
         .set({ rejectedReasonId: reasonId ?? null })
         .where(
           and(
             inArray(
-              application.id,
+              applicationTable.id,
               found.map((row) => row.id),
             ),
-            eq(application.status, 'rejected'),
-            sql`${application.rejectedReasonId} is distinct from ${reasonId ?? null}::uuid`,
+            eq(applicationTable.status, 'rejected'),
+            sql`${applicationTable.rejectedReasonId} is distinct from ${reasonId ?? null}::uuid`,
           ),
         )
-        .returning({ id: application.id })
+        .returning({ id: applicationTable.id })
       if (rows.length === 0) return { changed: 0 }
       await tx.insert(activity).values(
         rows.map((row) => ({
@@ -1557,14 +1576,14 @@ export function changeApplications(
     )[change.action]
     const update = (
       targets: Locked,
-      values: Partial<typeof application.$inferInsert>,
+      values: Partial<typeof applicationTable.$inferInsert>,
     ) =>
       tx
-        .update(application)
+        .update(applicationTable)
         .set(values)
         .where(
           inArray(
-            application.id,
+            applicationTable.id,
             targets.map((row) => row.id),
           ),
         )
@@ -1625,6 +1644,7 @@ export async function findFileForUser(userId: string, fileId: string) {
     .innerJoin(member, eq(member.organizationId, file.organizationId))
     .leftJoin(emailAttachment, eq(emailAttachment.fileId, file.id))
     .leftJoin(emailMessage, eq(emailMessage.id, emailAttachment.emailMessageId))
+    .leftJoin(candidate, eq(candidate.id, emailMessage.candidateId))
     .leftJoin(
       application,
       or(
@@ -1646,7 +1666,7 @@ export async function findFileForUser(userId: string, fileId: string) {
           isNotNull(application.id),
           isTemplateFile(),
           // Under "Needs review".
-          and(isNotNull(emailMessage.candidateId), memberManages),
+          and(isNotNull(candidate.id), memberManages),
         ),
       ),
     )

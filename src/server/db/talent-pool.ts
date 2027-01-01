@@ -15,7 +15,7 @@ import {
   seesPool,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
-import { candidate, user } from '#/server/db/schema.ts'
+import { candidate, candidateTable, user } from '#/server/db/schema.ts'
 import { holdCandidates, tagsOf } from '#/server/db/tags.ts'
 
 // The people a company wants to remember, whether they applied or not. Everyone
@@ -76,16 +76,16 @@ export const addToPool = (viewer: Viewer, candidateIds: string[]) =>
   getDb().transaction(async (tx) => {
     await holdCandidates(tx, viewer, candidateIds, 'no key update')
     const added = await tx
-      .update(candidate)
+      .update(candidateTable)
       .set({ pooledAt: sql`now()`, pooledBy: viewer.userId })
       .where(
         and(
-          eq(candidate.organizationId, viewer.orgId),
-          inArray(candidate.id, candidateIds),
-          isNull(candidate.pooledAt),
+          eq(candidateTable.organizationId, viewer.orgId),
+          inArray(candidateTable.id, candidateIds),
+          isNull(candidateTable.pooledAt),
         ),
       )
-      .returning({ id: candidate.id })
+      .returning({ id: candidateTable.id })
     return added.length
   })
 
@@ -96,10 +96,12 @@ export async function addPersonToPool(viewer: Viewer, input: Person) {
   return getDb().transaction(async (tx) => {
     const person = await savePerson(tx, viewer.orgId, input, viewer)
     const added = await tx
-      .update(candidate)
+      .update(candidateTable)
       .set({ pooledAt: sql`now()`, pooledBy: viewer.userId })
-      .where(and(eq(candidate.id, person.id), isNull(candidate.pooledAt)))
-      .returning({ id: candidate.id })
+      .where(
+        and(eq(candidateTable.id, person.id), isNull(candidateTable.pooledAt)),
+      )
+      .returning({ id: candidateTable.id })
     // Also undoes the changes to their details.
     if (added.length === 0) {
       throw new Error('This person is already in the talent pool.')
@@ -112,10 +114,6 @@ export async function addPersonToPool(viewer: Viewer, input: Person) {
  * because of a job. */
 export const removeFromPool = (viewer: Viewer, candidateId: string) =>
   getDb().transaction(async (tx) => {
-    const isPerson = and(
-      eq(candidate.id, candidateId),
-      eq(candidate.organizationId, viewer.orgId),
-    )
     await holdCandidates(tx, viewer, [candidateId], 'no key update')
     const [person] = await tx
       .select({
@@ -124,7 +122,12 @@ export const removeFromPool = (viewer: Viewer, candidateId: string) =>
         isVisible: sql<boolean>`${hasRightOnCandidate(viewer, 'seeCandidates', candidate.id)}`,
       })
       .from(candidate)
-      .where(isPerson)
+      .where(
+        and(
+          eq(candidate.id, candidateId),
+          eq(candidate.organizationId, viewer.orgId),
+        ),
+      )
     if (!person?.seesPool) throw new Error(roleRefused)
     // Nobody would find them any more.
     if (!person.hasApplication) {
@@ -133,8 +136,8 @@ export const removeFromPool = (viewer: Viewer, candidateId: string) =>
       )
     }
     await tx
-      .update(candidate)
+      .update(candidateTable)
       .set({ pooledAt: null, pooledBy: null })
-      .where(isPerson)
+      .where(eq(candidateTable.id, candidateId))
     return { isVisible: person.isVisible }
   })

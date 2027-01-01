@@ -7,6 +7,9 @@ export const auditTypes = [
   'candidate_exported',
   'candidate_deleted',
   'candidates_expired',
+  'candidate_restored',
+  'candidate_purged',
+  'candidates_purged',
   'retention_changed',
 ] as const
 export type AuditType = (typeof auditTypes)[number]
@@ -15,7 +18,14 @@ export type AuditType = (typeof auditTypes)[number]
 export const auditGroups = {
   'Sign-ins': ['signed_in', 'sign_in_failed'],
   'Role changes': ['role_changed', 'member_removed'],
-  Deletions: ['candidate_deleted', 'candidates_expired', 'retention_changed'],
+  Deletions: [
+    'candidate_deleted',
+    'candidates_expired',
+    'candidate_restored',
+    'candidate_purged',
+    'candidates_purged',
+    'retention_changed',
+  ],
   Exports: ['csv_exported', 'candidate_exported'],
 } satisfies Record<string, AuditType[]>
 export type AuditGroup = keyof typeof auditGroups
@@ -81,6 +91,12 @@ export function describeAudit(
       return 'Deleted 1 candidate'
     case 'candidates_expired':
       return `Deleted ${count} ${count === 1 ? 'candidate' : 'candidates'} automatically`
+    case 'candidate_restored':
+      return 'Restored 1 candidate'
+    case 'candidate_purged':
+      return 'Permanently deleted 1 candidate'
+    case 'candidates_purged':
+      return `Permanently deleted ${count} ${count === 1 ? 'candidate' : 'candidates'} automatically`
     case 'retention_changed':
       return `Changed the time limit for candidates from ${days(from)} to ${days(to)}`
   }

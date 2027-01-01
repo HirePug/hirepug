@@ -49,6 +49,7 @@ import { isMember } from '#/server/db/organizations.ts'
 import {
   activity,
   application,
+  applicationTable,
   candidate,
   emailAttachment,
   emailMessage,
@@ -394,10 +395,12 @@ async function replyHeaders(tx: Tx, applicationId: string, domain: string) {
   // so that they get the same token and find this one.
   const token = randomBytes(16).toString('hex')
   const [row] = await tx
-    .update(application)
-    .set({ replyToken: sql`coalesce(${application.replyToken}, ${token})` })
-    .where(eq(application.id, applicationId))
-    .returning({ token: application.replyToken })
+    .update(applicationTable)
+    .set({
+      replyToken: sql`coalesce(${applicationTable.replyToken}, ${token})`,
+    })
+    .where(eq(applicationTable.id, applicationId))
+    .returning({ token: applicationTable.replyToken })
   const earlier = await tx
     .select({ id: emailMessage.messageId })
     .from(emailMessage)
@@ -1047,14 +1050,14 @@ async function stopScheduled(
   )
 }
 
-/** Cancels what waits for people who were rejected or withdrew. For people who
- * were moved, only the automatic email of the stage that they left. The caller has
- * locked their applications. */
+/** Cancels what waits for people who were rejected, withdrew or were deleted. For
+ * people who were moved, only the automatic email of the stage that they left. The
+ * caller has locked their applications. */
 export const cancelScheduledEmails = (
   tx: Tx,
   orgId: string,
   applicationIds: string[],
-  unsentReason: 'rejected' | 'withdrawn' | 'moved',
+  unsentReason: 'rejected' | 'withdrawn' | 'moved' | 'deleted',
 ) =>
   stopScheduled(
     tx,

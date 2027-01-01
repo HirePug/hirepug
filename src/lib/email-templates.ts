@@ -264,6 +264,8 @@ export const isUnsent = (status: string) =>
 export const unsentReasons = [
   'rejected',
   'withdrawn',
+  /** They were moved to Recently deleted, and restored since. */
+  'deleted',
   /** Who scheduled it can't write to the candidate any more. */
   'sender',
   /** The same for the person whose name it carries. */

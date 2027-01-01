@@ -32,9 +32,10 @@ import * as jobs from '#/server/db/jobs.ts'
 import { saveReview, skipReview } from '#/server/db/reviews.ts'
 import {
   activity,
-  application,
+  applicationTable as application,
   billingEvent,
-  candidate,
+  candidate as liveCandidate,
+  candidateTable as candidate,
   deletedOrganization,
   emailCount,
   file,
@@ -60,6 +61,7 @@ import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import { createWebhookQueue } from '#/server/jobs/webhooks.ts'
 import { runtime } from '#/server/runtime.ts'
+import { daysPass, deleteForGood } from '../../../test/deletion.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let boss: PgBoss
@@ -310,7 +312,7 @@ describe('deleteCandidate', () => {
     await expect(
       deletion.deleteCandidate(orgB, spy, grace.candidateId),
     ).rejects.toThrow('does not exist')
-    await deletion.deleteCandidate(orgA, ada, grace.candidateId)
+    await deleteForGood(orgA, ada, grace.candidateId)
 
     expect(await rowsWith(later!.id)).toEqual([])
     expect(await rowsWith('grace')).toEqual([])
@@ -330,6 +332,7 @@ describe('deleteCandidate', () => {
     expect(await storage.get(linus.key)).not.toBeNull()
     expect(await storage.get(plum)).not.toBeNull()
     expect((await listAuditLog(orgA)).rows).toMatchObject([
+      { type: 'candidate_purged', actor: 'Acme owner', data: {} },
       { type: 'candidate_deleted', actor: 'Acme owner', data: {} },
     ])
   }, 20_000)
@@ -366,7 +369,7 @@ it('someone in two jobs with one resume can be downloaded and deleted', async ()
     expect(readFileSync(join(folder, resume.file), 'utf8')).toBe('%PDF Grace')
   }
 
-  await deletion.deleteCandidate(orgA, ada, candidateId)
+  await deleteForGood(orgA, ada, candidateId)
   expect(await rowsWith('grace')).toEqual([])
   expect(await rowsWith('hopper')).toEqual([])
   expect(await rowsWith(candidateId)).toEqual([])
@@ -387,7 +390,7 @@ it('deleteCandidate deletes emails that belong to no application', async () => {
     .update(candidate)
     .set({ email: 'new@example.com' })
     .where(eq(candidate.id, grace.candidateId))
-  await deletion.deleteCandidate(orgA, ada, grace.candidateId)
+  await deleteForGood(orgA, ada, grace.candidateId)
   expect(await rowsWith('fig')).toEqual([])
   expect(await rowsWith('grace@')).toEqual([])
   expect(await rowsWith('lime')).toEqual(limeBefore)
@@ -406,7 +409,7 @@ it('deleteCandidate waits for an email that is being written', async () => {
   await getDb().transaction(async (tx) => {
     const text = { subject: 'Hi', body: 'Dear Grace' }
     await emails.emailCandidates(tx, orgA, [id], text, { senderId: ada })
-    deleting = deletion.deleteCandidate(orgA, ada, candidateId)
+    deleting = deleteForGood(orgA, ada, candidateId)
     // Enough to reach the lock.
     await new Promise((resolve) => setTimeout(resolve, 300))
   })
@@ -483,6 +486,9 @@ it('deleting people or a company also deletes what webhooks have of them', async
     .where(inArray(activity.applicationId, others))
   await deletion.setRetention(orgA, ada, 30)
   await deletion.deleteExpiredCandidates()
+  // At once, and not only after 30 days.
+  expect(await deliveries('grace')).toEqual([])
+  await daysPass(31)
   expect(await rowsWith('grace')).toEqual([])
   expect(await deliveries('linus')).toEqual(before)
 
@@ -513,9 +519,9 @@ describe('the time limit', () => {
   const names = async () =>
     (
       await getDb()
-        .select({ name: candidate.fullName })
-        .from(candidate)
-        .orderBy(candidate.fullName)
+        .select({ name: liveCandidate.fullName })
+        .from(liveCandidate)
+        .orderBy(liveCandidate.fullName)
     ).map((row) => row.name)
 
   it('deletes closed candidates after it, and nobody else', async () => {
@@ -564,6 +570,17 @@ describe('the time limit', () => {
     expect(await deletion.countExpiring(orgB, 30, 30)).toBe(0)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Again', 'Both', 'Recent'])
+    // Nothing of theirs is gone yet.
+    expect(await rowsWith('From Old')).toHaveLength(4)
+    expect((await deletion.listDeletedCandidates(orgA, 1)).rows).toMatchObject([
+      { fullName: 'Old', isAutomatic: true, deletedBy: null, daysLeft: 30 },
+    ])
+    await daysPass(29)
+    expect(await rowsWith('From Old')).toHaveLength(4)
+    expect(await deletion.listDeletedCandidates(orgA, 1)).toMatchObject({
+      rows: [{ daysLeft: 1 }],
+    })
+    await daysPass(2)
     expect(await rowsWith('From Old')).toEqual([])
     expect(await rowsWith('From Recent')).toHaveLength(4)
     expect(await notified()).toHaveLength(1)
@@ -574,6 +591,7 @@ describe('the time limit', () => {
 
     const { rows } = await listAuditLog(orgA)
     expect(rows).toMatchObject([
+      { type: 'candidates_purged', actor: null, data: { count: 1 } },
       { type: 'candidates_expired', actor: null, data: { count: 1 } },
       { type: 'retention_changed', data: { from: null, to: 30 } },
     ])
@@ -629,6 +647,7 @@ describe('the time limit', () => {
     const key = await receiveNew('old@example.com', 'quince')
     await deletion.setRetention(orgA, ada, 30)
     await deletion.deleteExpiredCandidates()
+    await daysPass(31)
     expect(await rowsWith('quince')).toEqual([])
     await expect
       .poll(() => getStorageDriver().get(key), { timeout: 10_000 })

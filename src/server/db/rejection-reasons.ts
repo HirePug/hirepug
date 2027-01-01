@@ -1,10 +1,11 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq, isNull, sql } from 'drizzle-orm'
 import { defaultRejectionReasons, reasonNameSchema } from '#/lib/application.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { managedList } from '#/server/db/managed-list.ts'
 import {
   application,
+  applicationTable,
   organization,
   rejectionReason,
 } from '#/server/db/schema.ts'
@@ -49,8 +50,9 @@ async function lockReasons(tx: Tx, orgId: string) {
 
 const reasons = managedList({
   table: rejectionReason,
-  usedIn: application,
-  usedBy: application.rejectedReasonId,
+  usedIn: applicationTable,
+  usedBy: applicationTable.rejectedReasonId,
+  isShown: isNull(applicationTable.deletedAt),
   noun: 'reason',
   nameSchema: reasonNameSchema,
   lock: lockReasons,

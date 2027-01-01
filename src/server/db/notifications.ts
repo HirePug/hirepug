@@ -78,7 +78,7 @@ export async function addNotifications(
     .from(organization)
     .innerJoin(application, eq(application.organizationId, organization.id))
     .where(eq(application.id, what.applicationId))
-    .for('key share', { of: [organization, application] })
+    .for('key share')
   // One at a time, and with the time of now instead of when the transaction
   // began, so that one that is saved later is always newer in a list.
   await tx.execute(
@@ -101,33 +101,28 @@ const isShown = (viewer: Viewer) =>
   and(
     eq(notification.organizationId, viewer.orgId),
     eq(notification.userId, viewer.userId),
+    seesApplication(viewer, notification.applicationId),
     canManage(viewer.role)
       ? undefined
-      : and(
-          seesApplication(viewer, notification.applicationId),
-          or(
-            eq(notification.type, 'application'),
-            and(
-              eq(notification.type, 'answer'),
-              seesApplication(
-                viewer,
-                notification.applicationId,
-                'workWithCandidates',
-              ),
+      : or(
+          eq(notification.type, 'application'),
+          and(
+            eq(notification.type, 'answer'),
+            seesApplication(
+              viewer,
+              notification.applicationId,
+              'workWithCandidates',
             ),
-            and(
-              eq(notification.type, 'mention'),
-              inArray(
-                notification.noteId,
-                getDb()
-                  .select({ id: note.id })
-                  .from(note)
-                  .innerJoin(
-                    application,
-                    eq(application.id, note.applicationId),
-                  )
-                  .where(seesNote(viewer, application.jobId)),
-              ),
+          ),
+          and(
+            eq(notification.type, 'mention'),
+            inArray(
+              notification.noteId,
+              getDb()
+                .select({ id: note.id })
+                .from(note)
+                .innerJoin(application, eq(application.id, note.applicationId))
+                .where(seesNote(viewer, application.jobId)),
             ),
           ),
         ),

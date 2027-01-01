@@ -78,21 +78,19 @@ export const seesJob = (viewer: Viewer, jobId: SQLWrapper) =>
   hasRight(viewer, undefined, jobId)
 
 /** Whether they can see an application, for a column with its id, or have another
- * right on its job. */
+ * right on its job. For nobody when it is in Recently deleted. */
 export const seesApplication = (
   viewer: Viewer,
   applicationId: Column,
   right: JobRight = 'seeCandidates',
 ) =>
-  canManage(viewer.role)
-    ? undefined
-    : inArray(
-        applicationId,
-        getDb()
-          .select({ id: application.id })
-          .from(application)
-          .where(hasRight(viewer, right, application.jobId)),
-      )
+  inArray(
+    applicationId,
+    getDb()
+      .select({ id: application.id })
+      .from(application)
+      .where(hasRight(viewer, right, application.jobId)),
+  )
 
 /** For queries with `note`: whether someone who can see its application, which
  * is for this job, can see the note too. */

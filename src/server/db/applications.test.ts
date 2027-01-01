@@ -16,10 +16,10 @@ import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
 import { createSampleJob } from '#/server/db/sample-job.ts'
 import {
   activity,
-  application,
+  applicationTable as application,
   applicationAnswer,
   applicationAttempt,
-  candidate,
+  candidateTable as candidate,
   emailCount,
   emailMessage,
   file,

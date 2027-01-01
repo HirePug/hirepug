@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import {
   ADDED_BY_TEAM,
   defaultSources,
@@ -10,7 +10,7 @@ import { keysOf } from '#/lib/jobs.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { managedList } from '#/server/db/managed-list.ts'
-import { application, organization, source } from '#/server/db/schema.ts'
+import { applicationTable, organization, source } from '#/server/db/schema.ts'
 
 // Data access for where candidates come from. As everywhere, `orgId` never
 // comes from client input.
@@ -53,8 +53,9 @@ async function lockSources(tx: Tx, orgId: string) {
 
 const sources = managedList({
   table: source,
-  usedIn: application,
-  usedBy: application.sourceId,
+  usedIn: applicationTable,
+  usedBy: applicationTable.sourceId,
+  isShown: isNull(applicationTable.deletedAt),
   noun: 'source',
   nameSchema: sourceNameSchema,
   system: sql<boolean>`(${source.system} is not null)`,

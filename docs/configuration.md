@@ -122,7 +122,7 @@ What to expect:
 - An application stores at most 50 received emails in 24 hours. HirePug drops further ones, with their files, and the application says so for 30 days. An email that someone attaches from "Needs review" is always kept, and counts too.
 - PDF, DOC and DOCX files of up to 10 MB are saved with the answer, at most 20 per email. Other files are listed by name as "Not saved", up to 100 per email. If HirePug still cannot get a file from Resend after its last try, it stores the answer without it.
 - An email that answers none of HirePug's, but comes from the address of a candidate, goes to "Needs review". Owners and admins find that list through a link on the Candidates page, which is there while the list is not empty. They attach each email to one of the candidate's applications, or discard it. Nobody is emailed about the list, and it holds at most 20 emails per candidate: further ones are dropped until some are attached or discarded.
-- HirePug also drops: emails from an address that is no candidate's, or that is a candidate's in more than one organization, answers to an application that was deleted, automatic replies, and mailing lists.
+- HirePug also drops: emails from an address that is no candidate's, or that is a candidate's in more than one organization, answers to an application that was permanently deleted, automatic replies, and mailing lists. An answer to one in Recently deleted is kept with it, and nobody hears of it. It is there when the candidate is restored.
 - If HirePug cannot get an email from Resend, it tries again for about 17 hours. Each failure is in the log.
 - An email to a candidate that did not arrive shows "Not delivered". An email that could not even be sent always does. A bounce after that shows only with `EMAIL_DRIVER=resend`, with an API key of the same Resend account as the webhook. With SMTP, the message about a bounce goes to the address in `EMAIL_FROM`.
 - Resend keeps its own copy for 30 days, also after the candidate is deleted in HirePug.
@@ -208,6 +208,12 @@ SQL
 
 ## Deleting candidates
 
-Owners and admins can set a time limit for candidates under Settings, Privacy. A background job then deletes people without an active application every night at 03:00 UTC, with their files, also when they are in the talent pool. The days start when a person's last application is closed, or when they were added to the talent pool, if that is later. Files are removed from the storage shortly after the database entries, and retried for about 17 hours if the storage is down.
+A candidate whom an owner or admin deletes moves to Recently deleted, which has a link on the Candidates page. Everywhere else they are gone at once, also from counts and exports. Emails to them that were scheduled are canceled, and events that still waited for a webhook are not sent. For 30 days, owners and admins can restore them there with everything they had. A background job then deletes them for good, with their files, every night at 03:00 UTC.
+
+When someone asks you to erase their data, delete them, and then choose "Delete permanently" in Recently deleted. That does not wait for the 30 days.
+
+Owners and admins can also set a time limit for candidates under Settings, Privacy. The same job then moves people without an active application to Recently deleted, also when they are in the talent pool. So HirePug keeps them for up to 30 days longer than the limit. The days of the limit start when a person's last application is closed, or when they were added to the talent pool or restored, if that is later.
+
+Files are removed from the storage shortly after the database entries, and retried for about 17 hours if the storage is down.
 
 Deleting does not reach your backups. Decide how long you keep those, too.

@@ -10,8 +10,8 @@ import { getJobsOverview, listYourJobs } from '#/server/db/home.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { addLocation } from '#/server/db/locations.ts'
 import {
-  application,
-  candidate,
+  applicationTable as application,
+  candidateTable as candidate,
   jobMember,
   organization,
   user,

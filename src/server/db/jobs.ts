@@ -65,6 +65,7 @@ import {
 import { checkTraits } from '#/server/db/scorecards.ts'
 import {
   application,
+  applicationTable,
   department,
   job,
   jobMember,
@@ -656,7 +657,8 @@ export async function saveAutomaticEmail(
   })
 }
 
-/** Deletes a stage. Its applications, if any, move to `moveTo` first. */
+/** Deletes a stage. Its applications, if any, move to `moveTo` first. Without it,
+ * only those of candidates in Recently deleted do, to the Applied stage. */
 export function deleteStage(
   viewer: Viewer,
   jobId: string,
@@ -680,20 +682,30 @@ export function deleteStage(
       throw new Error('The Applied and Hired stages cannot be deleted.')
     }
 
-    if (moveTo) {
-      const next = stages.find((row) => row.id === moveTo)
-      if (!next || next === target) {
-        throw new Error('Choose another stage of this job.')
-      }
-      const rows = await lockApplications(tx, eq(application.stageId, stageId))
-      await moveApplications(tx, viewer, rows, next)
+    const next = stages.find((row) =>
+      moveTo ? row.id === moveTo : row.kind === 'applied',
+    )
+    if (!next || next === target) {
+      throw new Error('Choose another stage of this job.')
     }
-    const [remaining] = await tx
-      .select({ id: application.id })
-      .from(application)
-      .where(eq(application.stageId, stageId))
-      .limit(1)
-    if (remaining) throw new Error('Choose where to move the applications.')
+    const rows = await lockApplications(
+      tx,
+      eq(applicationTable.stageId, stageId),
+      applicationTable,
+    )
+    // Nobody is asked about candidates in Recently deleted.
+    if (
+      !moveTo &&
+      (await tx.$count(application, eq(application.stageId, stageId)))
+    ) {
+      throw new Error('Choose where to move the applications.')
+    }
+    await moveApplications(tx, viewer, rows, next)
+    // One that someone moved here while this ran.
+    if (
+      await tx.$count(applicationTable, eq(applicationTable.stageId, stageId))
+    )
+      throw new Error('Choose where to move the applications.')
     // From here on nobody can add a review for it.
     const [deleted] = await tx
       .select({ name: stage.name })

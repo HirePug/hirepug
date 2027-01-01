@@ -16,6 +16,7 @@ const tags = managedList({
   table: tag,
   usedIn: candidateTag,
   usedBy: candidateTag.tagId,
+  isShown: sql`${candidateTag.candidateId} in (select ${candidate.id} from ${candidate})`,
   noun: 'tag',
   nameSchema: tagNameSchema,
 })

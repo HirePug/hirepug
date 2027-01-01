@@ -12,8 +12,8 @@ import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
-  application,
-  candidate,
+  applicationTable as application,
+  candidateTable as candidate,
   emailMessage,
   emailTemplate,
   job,

@@ -16,9 +16,9 @@ import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { getReport } from '#/server/db/reports.ts'
 import {
   activity,
-  application,
+  applicationTable as application,
   applicationAnswer,
-  candidate,
+  candidateTable as candidate,
   emailMessage,
   jobViewDaily,
   organization,

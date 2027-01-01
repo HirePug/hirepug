@@ -59,6 +59,10 @@ beforeAll(async () => {
     }
   }
   await database.migrate()
+  // What today's queries read, which came later.
+  await client.query(
+    'create view live_application as select * from application',
+  )
 }, 30_000)
 afterAll(() => client.end())
 

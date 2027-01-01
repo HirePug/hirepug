@@ -187,7 +187,7 @@ function PrivacySettings() {
             {radio(
               false,
               'Keep them until I delete them',
-              'Nothing is deleted on its own.',
+              'Nobody is deleted on their own. People you delete stay in Recently deleted for 30 days.',
             )}
           </div>
           <div className="border-b">
@@ -273,7 +273,7 @@ function PrivacySettings() {
                     text:
                       days !== null
                         ? 'Saved. Automatic deletion is on.'
-                        : 'Saved. Nothing will be deleted on its own.',
+                        : 'Saved. Nobody will be deleted automatically.',
                   }
                 : dirty
                   ? { text: 'You have unsaved changes.' }
@@ -293,7 +293,7 @@ function PrivacySettings() {
             ],
             [
               'What',
-              "Their details, applications, notes, reviews, emails and files. They're gone for good from HirePug, but what webhooks already sent stays with whoever received it.",
+              "Their details, applications, notes, reviews, emails and files. They stay in Recently deleted for 30 days, then they're gone for good. What webhooks already sent stays with whoever received it.",
             ],
             ['When', 'Every night, once the days you chose have passed.'],
           ].map(([title, text]) => (
@@ -321,8 +321,9 @@ function PrivacySettings() {
             <AlertDialogDescription>
               They have no active application, and it is {days} or more days
               since their last one was closed or they were added to the talent
-              pool. All their details and files will be removed. You can't undo
-              this.
+              pool. They move to Recently deleted, where you can restore them
+              for 30 days. After that their details and files are deleted for
+              good.
             </AlertDialogDescription>
             <p className={noteClass()}>
               Need them later?{' '}
