@@ -394,8 +394,9 @@ function takePlace(oldId: string, made: Session, expiresAt: Date) {
       )
     const end = replacedBy()
     const lasting = working.find((row) => row.expiresAt > end)
-    // Answers with the lasting one can still be on their way, and the last to
-    // arrive decides which cookie the browser keeps. So they all have the same.
+    // One was replaced within the last 30 seconds. Answers with the lasting one can
+    // still be on their way, and the last to arrive decides which cookie the browser
+    // keeps. So they all have the same.
     if (lasting && working.length > 1) {
       await tx.delete(session).where(eq(session.id, made.id))
       return lasting
