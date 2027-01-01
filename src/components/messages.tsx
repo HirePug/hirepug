@@ -90,6 +90,24 @@ function fitDialog(dialog: HTMLElement, start: number) {
   for (const { box: part, scrollTop } of scrolled) part.scrollTop = scrollTop
 }
 
+/** Scrolls by `distance`, also past the end of the page. */
+function scrollOn(distance: number) {
+  const needed = room
+  // More than enough, also for a page that is lower than the window.
+  setRoom(room + window.innerHeight)
+  window.scrollBy({ top: distance, behavior: 'instant' })
+  trimRoom(needed)
+}
+
+/** Scrolls a whole box to above the messages, which start at `start`. Its top wins
+ * when there is no room for all of it. */
+function showWhole(box: HTMLElement, start: number) {
+  const { top, bottom } = box.getBoundingClientRect()
+  const below = bottom > start ? bottom + peek + 2 - start : 0
+  const distance = Math.min(below, top)
+  if (distance !== 0) scrollOn(distance)
+}
+
 /** Scrolls what was pressed to above the messages, which start at `start`: they can
  * ask to press it again. */
 function uncover(pressed: HTMLElement, front: HTMLElement, start: number) {
@@ -120,17 +138,16 @@ function uncover(pressed: HTMLElement, front: HTMLElement, start: number) {
   if (box.bottom <= start) return
   // With room for one more message behind the front one, so that the page stays
   // where it is when the next press brings one.
-  const distance = Math.min(box.bottom + peek + 2 - start, box.top)
-  const needed = room
-  // More than enough, also for a page that is lower than the window.
-  setRoom(room + window.innerHeight)
-  window.scrollBy({ top: distance, behavior: 'instant' })
-  trimRoom(needed)
+  scrollOn(Math.min(box.bottom + peek + 2 - start, box.top))
 }
 
 /** Puts the messages above what sticks to the bottom of the window, and makes
  * room for them. The rest is in `src/styles.css`. */
-function place(messages: HTMLElement, pressed: HTMLElement | null) {
+function place(
+  messages: HTMLElement,
+  pressed: HTMLElement | null,
+  whole: HTMLElement | null,
+) {
   const root = document.documentElement
   const front = messages.querySelector<HTMLElement>('[data-front=true]')
   const shown = messages.querySelectorAll('[data-removed=false]')
@@ -166,7 +183,8 @@ function place(messages: HTMLElement, pressed: HTMLElement | null) {
   for (const dialog of document.querySelectorAll<HTMLElement>(dialogSelector))
     // The drawer is as tall as the window, and has room for a message at its end.
     if (!dialog.matches('[data-stage-drawer]')) fitDialog(dialog, start)
-  if (front && pressed) uncover(pressed, front, start)
+  if (whole) showWhole(whole, start)
+  else if (front && pressed) uncover(pressed, front, start)
 }
 
 /** The messages that float over the page. At the bottom, because the page
@@ -221,6 +239,8 @@ export function Messages() {
     let known = new Set<Element>()
     let height = 0
     let isNew = false
+    /** What must be seen whole, once the page has scrolled to it. */
+    let seen: Element | null = null
     const update = () => {
       // Once more after the last message has gone, and while its room is left.
       const using = messages.childElementCount > 0 || room > 0
@@ -231,7 +251,23 @@ export function Messages() {
         if (shown.some((one) => !known.has(one) || isHigher)) isNew = true
         known = new Set(shown)
         height = front?.offsetHeight ?? 0
-        place(messages, isNew && !isDown ? pressed : null)
+        const whole = document.querySelector<HTMLElement>('[data-show-whole]')
+        const isUnseen =
+          whole !== seen &&
+          shown.length > 0 &&
+          !isDown &&
+          // The page does not scroll behind a dialog.
+          !document.querySelector(dialogSelector)
+        if (isUnseen) {
+          seen = whole
+          // For the next message, until something is pressed.
+          pressed = whole ?? pressed
+        }
+        place(
+          messages,
+          isNew && !isDown ? pressed : null,
+          isUnseen ? whole : null,
+        )
         if (!isDown) isNew = false
       }
       used = using

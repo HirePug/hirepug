@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addTeammate,
   expect,
@@ -48,6 +48,15 @@ const queued = async (company: string) =>
       [company],
     )
   ).map(({ type }) => type)
+
+const insertWebhooks = (company: string, count: number) =>
+  queryDatabase(
+    'open',
+    `insert into webhook_endpoint (organization_id, url, secret, events)
+     select id, 'https://example.com/' || n, 'x', '{application.created}'
+     from organization, generate_series(1, $2::int) n where name = $1`,
+    [company, String(count)],
+  )
 
 test('an owner adds, edits, tests, switches off and deletes a webhook', async ({
   page,
@@ -178,21 +187,13 @@ test('a save that fails keeps what was typed, and leaving asks first', async ({
 
 test('the eleventh webhook is refused', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Eleven Hooks')
-  const insert = (count: string) =>
-    queryDatabase(
-      'open',
-      `insert into webhook_endpoint (organization_id, url, secret, events)
-       select id, 'https://example.com/' || n, 'x', '{application.created}'
-       from organization, generate_series(1, $2::int) n where name = $1`,
-      ['Eleven Hooks', count],
-    )
-  await insert('9')
+  await insertWebhooks('Eleven Hooks', 9)
   await open(page)
   await expect(rows(page)).toHaveCount(9)
   await button(page, 'Add webhook').click()
   await address(page).fill(url)
   // A teammate is faster.
-  await insert('1')
+  await insertWebhooks('Eleven Hooks', 1)
   await button(page, 'Add webhook').click()
   const refusal = page.getByText('You can have up to 10 webhooks.')
   await expect(refusal).toBeVisible()
@@ -202,6 +203,220 @@ test('the eleventh webhook is refused', async ({ page }) => {
   await expect(rows(page)).toHaveCount(10)
   await expect(refusal).toBeVisible()
   await expect(button(page, 'Add webhook')).toHaveCount(0)
+})
+
+const phone = { width: 375, height: 667 }
+const wide = { width: 1280, height: 900 }
+const message = (page: Page) => page.locator('[data-sonner-toast]')
+const secretBox = (page: Page) => page.locator('[data-show-whole]')
+const scrollY = (page: Page) => page.evaluate(() => window.scrollY)
+const boxOf = async (locator: Locator) => {
+  const { x, y, width, height } = (await locator.boundingBox())!
+  return { left: x, right: x + width, top: y, bottom: y + height }
+}
+
+/** All of the secret is in the window and above the message, and can be pressed. */
+async function expectWholeSecret(page: Page, text: string) {
+  await expect(toast(page, text)).toBeVisible()
+  await expect(secretBox(page).getByText('This is the secret')).toBeVisible()
+  await expect(secretBox(page).locator('p:has(strong)')).toBeFocused()
+  for (const part of [
+    secretBox(page),
+    secretOf(page),
+    button(page, 'Copy secret'),
+    button(page, 'Done'),
+  ])
+    await expect(part).toBeInViewport({ ratio: 1 })
+  // It slides in from below.
+  await expect
+    .poll(
+      async () =>
+        (await boxOf(message(page))).top -
+        (await boxOf(secretBox(page))).bottom,
+    )
+    .toBeGreaterThanOrEqual(0)
+  await button(page, 'Copy secret').click({ trial: true })
+  await button(page, 'Done').click({ trial: true })
+  await expect(message(page)).toHaveCount(1)
+}
+
+for (const [size, name] of [
+  [phone, 'a phone'],
+  [wide, 'a computer'],
+] as const)
+  for (const count of [0, 6])
+    test(`the new secret is all in sight on ${name}, after ${count} webhooks`, async ({
+      page,
+    }) => {
+      const company = `Secret Sight ${size.width} ${count}`
+      await signUpWithCompany(page, 'Olga Owner', company)
+      await insertWebhooks(company, count)
+      await page.setViewportSize(size)
+      await open(page)
+      await button(page, 'Add webhook').click()
+      await address(page).fill(url)
+      await button(page, 'Add webhook').click()
+      await expectWholeSecret(page, 'Webhook added')
+      const place = await scrollY(page)
+      if (size === wide && count === 0) expect(place).toBe(0)
+      // It does not jump back when the message goes.
+      await expect(message(page)).toHaveCount(0, { timeout: 10_000 })
+      expect(await scrollY(page)).toBe(place)
+      await expect(secretBox(page)).toBeInViewport({ ratio: 1 })
+    })
+
+test('the new secret is above a message that stays', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Secret Stays')
+  await insertWebhooks('Secret Stays', 3)
+  await page.setViewportSize(phone)
+  await open(page)
+  await button(page, 'Add webhook').click()
+  await address(page).fill(url)
+  // The webhook is saved, and then the list cannot be loaded.
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.continue(),
+  )
+  await button(page, 'Add webhook').click()
+  await expect(secretBox(page)).toBeVisible({ timeout: 20_000 })
+  await expectWholeSecret(
+    page,
+    'Webhook added. This page could not be updated. Reload it to see the change.',
+  )
+  const place = await scrollY(page)
+  await button(page, 'Close message').click()
+  await expect(message(page)).toHaveCount(0)
+  expect(await scrollY(page)).toBe(place)
+})
+
+test('a low window shows the start of the new secret', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Secret Low')
+  await page.setViewportSize({ width: 375, height: 260 })
+  await open(page)
+  await button(page, 'Add webhook').click()
+  await address(page).fill(url)
+  await button(page, 'Add webhook').click()
+  await expect(toast(page, 'Webhook added')).toBeVisible()
+  await expect
+    .poll(async () => Math.abs((await boxOf(secretBox(page))).top))
+    .toBeLessThan(1)
+})
+
+test('the switch is below a long address on a phone, and beside it on a computer', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Switch Line')
+  const long = `https://tools.example.com/${'a'.repeat(124)}`
+  await open(page)
+  await add(page, long)
+  const row = rows(page)
+  const label = row.locator('label')
+  const text = row.getByText(long, { exact: true })
+  const events = row.getByText('Someone is hired')
+  const edit = button(page, `Edit ${long}`)
+
+  await page.setViewportSize(phone)
+  const line = await boxOf(row)
+  const place = await boxOf(label)
+  expect((await boxOf(text)).right - (await boxOf(text)).left).toBe(
+    line.right - line.left,
+  )
+  expect(place.top).toBeGreaterThanOrEqual((await boxOf(events)).bottom)
+  expect(place.bottom).toBeLessThanOrEqual((await boxOf(edit)).top)
+  expect(place.bottom - place.top).toBeGreaterThanOrEqual(44)
+  // "Active" and "Edit" start below the address.
+  const padding = (of: Locator) =>
+    of.evaluate((one) => parseFloat(getComputedStyle(one).paddingLeft))
+  expect(place.left + (await padding(label))).toBe(line.left)
+  expect((await boxOf(edit)).left + (await padding(edit))).toBe(line.left)
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375)
+
+  // With the keyboard. The outline is inside the label, which is in sight.
+  await activeSwitch(page, long).focus()
+  await page.keyboard.press('Space')
+  await expect(toast(page, 'Webhook switched off')).toBeVisible()
+  await expect(activeSwitch(page, long)).not.toBeChecked()
+  await expect(label).toHaveCSS('outline-style', 'solid')
+  await expect(label).toHaveCSS('outline-offset', '-3px')
+  await expect(label).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Space')
+  await expect(toast(page, 'Webhook switched on')).toBeVisible()
+  await expect(activeSwitch(page, long)).toBeChecked()
+  await page.keyboard.press('Tab')
+  await expect(edit).toBeFocused()
+
+  for (const width of [640, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    const beside = await boxOf(label)
+    expect(beside.left).toBeGreaterThan((await boxOf(text)).right)
+    expect(beside.top).toBeLessThan((await boxOf(text)).bottom)
+    expect(beside.right).toBe((await boxOf(row)).right)
+  }
+})
+
+test('the outline around the events has room, and moves nothing', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Roomy Events')
+  await insertWebhooks('Roomy Events', 1)
+  await open(page)
+  const events = page.getByRole('group', { name: 'Send an event when' })
+  const parts = events.locator('legend, label, input')
+  for (const size of [phone, wide])
+    for (const [opener, save] of [
+      ['Add webhook', 'Add webhook'],
+      ['Edit https://example.com/1', 'Save'],
+    ] as const) {
+      await page.setViewportSize(size)
+      await button(page, opener).click()
+      await address(page).fill(url)
+      for (const box of await page.getByRole('checkbox').all())
+        await box.uncheck()
+      /** Where each part is in the form. */
+      const places = () =>
+        parts.evaluateAll((all) =>
+          all.map((one) => {
+            const { x, y } = one.getBoundingClientRect()
+            const form = one.closest('form')!.getBoundingClientRect()
+            return [x - form.x, y - form.y]
+          }),
+        )
+      const before = await places()
+      await button(page, save).focus()
+      await page.keyboard.press('Enter')
+      await expect(events).toBeFocused()
+      await expect(events).toHaveCSS('outline-style', 'solid')
+      expect(await places()).toEqual(before)
+      const { room, sides, isWide } = await events.evaluate((fieldset) => {
+        const { outlineOffset, outlineWidth } = getComputedStyle(fieldset)
+        const edge = parseFloat(outlineOffset)
+        const box = fieldset.getBoundingClientRect()
+        const { scrollWidth, clientWidth } = document.documentElement
+        return {
+          room: [...fieldset.querySelectorAll('legend, label, input, p')].map(
+            (part) => {
+              const { left, right, top, bottom } = part.getBoundingClientRect()
+              return Math.min(
+                left - box.left + edge,
+                box.right + edge - right,
+                top - box.top + edge,
+                box.bottom + edge - bottom,
+              )
+            },
+          ),
+          sides: Math.min(
+            box.left - edge - parseFloat(outlineWidth),
+            clientWidth - box.right - edge - parseFloat(outlineWidth),
+          ),
+          isWide: scrollWidth > clientWidth,
+        }
+      })
+      expect(Math.min(...room)).toBeGreaterThanOrEqual(6)
+      expect(sides).toBeGreaterThanOrEqual(0)
+      expect(isWide).toBe(false)
+      await button(page, 'Cancel').click()
+    }
 })
 
 test('a long address fits on a phone', async ({ page }) => {
