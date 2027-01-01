@@ -133,7 +133,8 @@ test('an owner adds, edits, tests, switches off and deletes a webhook', async ({
   expect(await queued('Hooked Up')).toEqual([])
   await page.reload()
   await expect(activeSwitch(page)).not.toBeChecked()
-  await activeSwitch(page).press('Space')
+  // A key press does not wait until the switch is enabled, a click does.
+  await activeSwitch(page).click()
   await expect(toast(page, 'Webhook switched on')).toBeVisible()
   await expect(activeSwitch(page)).toBeChecked()
   await expect(sendTest).toBeEnabled()
