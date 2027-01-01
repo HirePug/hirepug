@@ -48,7 +48,7 @@ export function AutomaticEmailLine({
 }) {
   const isGone = email.sendAs && !senders.some(({ id }) => id === email.sendAs)
   return (
-    <span className={isGone ? undefined : 'line-clamp-2'}>
+    <span className={isGone ? undefined : 'lg:line-clamp-2'}>
       {!email.active && (
         <>
           <Badge variant="outline" className="align-middle">
@@ -56,9 +56,15 @@ export function AutomaticEmailLine({
           </Badge>{' '}
         </>
       )}
-      {isGone
-        ? `Automatic email: ${cannotSendText(nameOf(email))}`
-        : `Automatic email after ${emailDelays[email.delayMinutes]}: ${email.subject}`}
+      {isGone ? (
+        `Automatic email: ${cannotSendText(nameOf(email))}`
+      ) : (
+        <>
+          {`Automatic email after ${emailDelays[email.delayMinutes]}: `}
+          {/* On lines of its own where the row is narrow, so that its start shows. */}
+          <span className="max-lg:line-clamp-2">{email.subject}</span>
+        </>
+      )}
     </span>
   )
 }
