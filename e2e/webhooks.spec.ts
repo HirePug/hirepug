@@ -290,6 +290,7 @@ test('the new secret is above a message that stays', async ({ page }) => {
 
 test('a low window shows the start of the new secret', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Secret Low')
+  await insertWebhooks('Secret Low', 3)
   await page.setViewportSize({ width: 375, height: 260 })
   await open(page)
   await button(page, 'Add webhook').click()
