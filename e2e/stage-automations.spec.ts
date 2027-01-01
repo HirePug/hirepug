@@ -545,6 +545,19 @@ test('long names and subjects fit on a phone', async ({ page }) => {
   await button(page, 'Undo').click()
   await expect(page.getByText(/paused\.$/)).toHaveCount(0)
 
+  // The long name is a choice in the question before another stage is deleted.
+  await queryDatabase(
+    'open',
+    `update application set stage_id = stage.id from stage, organization
+     where organization.id = stage.organization_id and organization.name = $1
+       and stage.job_id = application.job_id and stage.name = 'Screening'`,
+    ['Narrow Stage Letters'],
+  )
+  await page.reload({ waitUntil: 'networkidle' })
+  await button(page, 'Delete Screening').click()
+  await expect(button(page, 'Move and delete')).toBeVisible()
+  expect(await scrollsSideways(page)).toBe(false)
+
   for (const view of ['board', 'table']) {
     await page.goto(`${board}?view=${view}`, { waitUntil: 'networkidle' })
     if (view === 'board') {
