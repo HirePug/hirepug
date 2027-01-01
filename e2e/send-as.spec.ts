@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import {
   addCandidate,
   composer,
@@ -26,6 +26,10 @@ const signature = (page: Page) => page.getByLabel('Signature')
 const saveSignature = (page: Page) =>
   page.getByRole('button', { name: 'Save', exact: true })
 const template = (page: Page) => page.getByLabel('Template')
+const isTemplateSave = (request: Request) =>
+  !!request.postData()?.includes('confirmationTemplateId')
+/** As fast as people type, so that an answer can come between two letters. */
+const atTypingSpeed = { delay: 150 }
 
 async function expectNoSidewaysScroll(page: Page) {
   await page.setViewportSize({ width: 375, height: 800 })
@@ -318,17 +322,25 @@ test('a job has a confirmation email of its own', async ({
        and email_template.name = 'Blank'`,
     ['Own Welcome'],
   )
+  let saves = 0
+  page.on('request', (request) => {
+    if (isTemplateSave(request)) saves++
+  })
   await template(page).focus()
-  await page.keyboard.type('Blank')
-  await expect(
-    page.getByText('This template cannot be used any more.'),
-  ).toBeVisible()
+  await page.keyboard.type('Blank', atTypingSpeed)
+  const refused = page.getByText(
+    'This template cannot be used any more. Choose another one.',
+  )
+  // The message stays while the pointer is on it.
+  await refused.first().hover()
   await expect(template(page).locator('option:checked')).toHaveText(name)
   await expect(template(page).getByRole('option')).toHaveText([
     'Application received',
     name,
   ])
   await expect(template(page)).toBeFocused()
+  await expect(refused).toHaveCount(1)
+  expect(saves).toBe(1)
 
   const visitor = await newVisitor(browser, baseURL)
   await visitor.goto(job)
@@ -373,6 +385,82 @@ test('a job has a confirmation email of its own', async ({
     page.getByText('The templates could not be loaded.'),
   ).toBeVisible({ timeout: 15_000 })
   await expect(template(page)).toBeDisabled()
+})
+
+test('a confirmation email that cannot be saved is tried once, and only a stored one is called saved', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Once Welcome')
+  await page.goto('/settings/templates')
+  await queryDatabase(
+    'open',
+    `insert into email_template (organization_id, kind, name, subject, body)
+     select id, 'custom', 'Welcome aboard', 'Ahoy', 'Ahoy'
+     from organization where name = $1`,
+    ['Once Welcome'],
+  )
+  await createDraft(page, 'Sailor', 'Sail')
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(template(page)).toBeEnabled()
+  const checked = template(page).locator('option:checked')
+  const saved = page.getByText('Confirmation email saved')
+  const problem = page.locator('[data-sonner-toast][data-type="error"]')
+
+  let saves = 0
+  await page.route('**/_serverFn/**', (route) => {
+    if (!isTemplateSave(route.request())) return route.continue()
+    saves++
+    return route.abort()
+  })
+  await template(page).focus()
+  await page.keyboard.type('Blank', atTypingSpeed)
+  // The message stays while the pointer is on it.
+  await problem.first().hover()
+  await expect(checked).toHaveText('Application received')
+  await expect(problem).toHaveCount(1)
+  await expect(problem).toContainText('HirePug could not be reached.')
+  expect(saves).toBe(1)
+  await expect(template(page)).toBeFocused()
+
+  await page.unroute('**/_serverFn/**')
+  await page.keyboard.type('Blank', atTypingSpeed)
+  await expect(saved).toBeVisible()
+  await page.reload()
+  await expect(checked).toHaveText('Blank')
+
+  // A second choice before the first is saved. Each save waits for its answer.
+  const held: ((then: 'continue' | 'abort') => void)[] = []
+  await page.route('**/_serverFn/**', async (route) => {
+    if (!isTemplateSave(route.request())) return route.continue()
+    const then = await new Promise<'continue' | 'abort'>((resolve) =>
+      held.push(resolve),
+    )
+    await route[then]()
+  })
+  const chooseTwo = async (first: string, second: string) => {
+    held.length = 0
+    await template(page).selectOption(first)
+    await expect.poll(() => held.length).toBe(1)
+    await template(page).selectOption(second)
+    held[0]!('continue')
+    await expect.poll(() => held.length).toBe(2)
+    await expect(saved).toHaveCount(0)
+    await expect(checked).toHaveText(second)
+  }
+  await chooseTwo('Application received', 'Welcome aboard')
+  held[1]!('continue')
+  await expect(saved).toHaveCount(1)
+  await page.reload()
+  await expect(checked).toHaveText('Welcome aboard')
+
+  await chooseTwo('Blank', 'Application received')
+  held[1]!('abort')
+  await expect(problem).toContainText('HirePug could not be reached.')
+  await expect(checked).toHaveText('Blank')
+  await expect(problem).toHaveCount(1)
+  await expect(saved).toHaveCount(0)
+  await page.reload()
+  await expect(checked).toHaveText('Blank')
 })
 
 test("a teammate's new template shows as the choice for the job", async ({

@@ -171,6 +171,7 @@ function ConfirmationEmail() {
   const [chosen, setChosen] = useState<string>()
   // One after the other, so that the last choice is what stays.
   const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const lastTyped = useRef(-Infinity)
   const value = chosen ?? job.confirmationTemplateId ?? ''
   const templates = data?.templates.filter(
     ({ kind, subject, body }) => kind === 'custom' && subject && body,
@@ -186,19 +187,32 @@ function ConfirmationEmail() {
       void queryClient.invalidateQueries({ queryKey, exact: true })
   }, [outdated, value, jobId, queryClient])
 
+  /** The browser takes letters less than a second apart as one word. If the
+   * field goes back before its end, the next letter chooses the same again. */
+  async function wordTyped() {
+    for (;;) {
+      const left = lastTyped.current + 1050 - performance.now()
+      if (left <= 0) return
+      await new Promise((resolve) => setTimeout(resolve, left))
+    }
+  }
+
   async function choose(id: string) {
     setChosen(id)
-    const save = saving.current.then(() =>
+    const save: Promise<boolean> = saving.current.then(() =>
       run(
         () =>
           updateFormSettings({
             data: { jobId, settings: { confirmationTemplateId: id || null } },
           }),
-        'Confirmation email saved',
+        // The field already shows a newer choice, which reports itself.
+        () =>
+          saving.current === save ? 'Confirmation email saved' : undefined,
       ),
     )
     saving.current = save
     const saved = await save
+    await wordTyped()
     if (saving.current === save) setChosen(undefined)
     // Perhaps it can no longer be used, and leaves the list.
     if (!saved)
@@ -229,6 +243,9 @@ function ConfirmationEmail() {
         // Not while a newer list loads, which would lose the focus.
         disabled={!templates}
         value={value}
+        onKeyDown={(event) => {
+          if (event.key.length === 1) lastTyped.current = event.timeStamp
+        }}
         onChange={(event) => choose(event.target.value)}
       >
         {!ready && (
