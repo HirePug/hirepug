@@ -73,6 +73,17 @@ async function signOut(page: Page) {
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
 }
 
+/** Opens another page of HirePug without a new load, so the saves go on. */
+async function openJobs(page: Page) {
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Jobs' })
+    .click()
+  await expect(
+    page.getByRole('heading', { name: 'Jobs', exact: true }),
+  ).toBeVisible()
+}
+
 /** Turns something on or off, and waits until it is saved. */
 async function change(page: Page, name: string) {
   await expect(saved(page)).toHaveCount(0, { timeout: 10_000 })
@@ -367,6 +378,44 @@ test('a reload asks while a change is not saved yet, and not after that', async 
   await expectQuestions()
 })
 
+test('a reload asks on another page too while a change is not saved yet', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Distant Settings')
+  await page.goto(path, { waitUntil: 'networkidle' })
+  const next = await holdSaves(page)
+  const { expectQuestions } = answerQuestions(page)
+
+  await toggle(page, first).click()
+  await toggle(page, second).click()
+  await openJobs(page)
+  await expectQuestions()
+  await reload(page)
+  await expectQuestions('beforeunload')
+  await next()
+  await expect(saved(page)).toBeVisible()
+  // The second one is still on its way.
+  await reload(page)
+  await expectQuestions('beforeunload')
+  await next()
+  await expect.poll(() => isUnsaved(page)).toBe(false)
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.goto(path, { waitUntil: 'networkidle' })
+  for (const name of [first, second])
+    await expect(toggle(page, name)).not.toBeChecked()
+
+  await toggle(page, first).click()
+  await openJobs(page)
+  await expect.poll(() => isUnsaved(page)).toBe(true)
+  await next('abort')
+  await expect(toasts(page)).toHaveText(/could not be reached/)
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.goto(path)
+  await expect(toggle(page, first)).not.toBeChecked()
+  await expectQuestions()
+})
+
 for (const { way, company, leave, arrived } of [
   {
     way: 'signing out',
@@ -426,6 +475,27 @@ for (const { way, company, leave, arrived } of [
 
     await toggle(page, first).click()
     await toggle(page, second).click()
+    await openJobs(page)
+    await leave(page)
+    await expectQuestions(question)
+    await expect(page).toHaveURL('/dashboard/jobs')
+    // Once, also when the page has something unsaved of its own.
+    await page.getByRole('button', { name: /account menu$/ }).click()
+    await page.getByRole('menuitem', { name: 'My profile' }).click()
+    const signature = page.getByLabel('Signature', { exact: true })
+    await signature.fill('Olga')
+    await leave(page)
+    await expectQuestions(question)
+    await signature.fill('')
+    await next()
+    await next()
+    await expect.poll(() => isUnsaved(page)).toBe(false)
+    await page.goto(path, { waitUntil: 'networkidle' })
+    for (const name of [first, second])
+      await expect(toggle(page, name)).toBeChecked()
+
+    await toggle(page, first).click()
+    await toggle(page, second).click()
     answer.leave = true
     await leave(page)
     await arrived(page)
@@ -441,15 +511,6 @@ test('the saves go on elsewhere in HirePug, and coming back shows them at once',
   await page.goto(path, { waitUntil: 'networkidle' })
   const next = await holdSaves(page)
   const { expectQuestions } = answerQuestions(page)
-  const elsewhere = async () => {
-    await page
-      .getByRole('navigation', { name: 'Main' })
-      .getByRole('link', { name: 'Jobs' })
-      .click()
-    await expect(
-      page.getByRole('heading', { name: 'Jobs', exact: true }),
-    ).toBeVisible()
-  }
   const comeBack = async () => {
     await page.goBack()
     await expect(toggle(page, first)).toBeVisible()
@@ -459,7 +520,7 @@ test('the saves go on elsewhere in HirePug, and coming back shows them at once',
 
   await toggle(page, first).click()
   await toggle(page, second).click()
-  await elsewhere()
+  await openJobs(page)
   await expectQuestions()
   await comeBack()
   expect(await checked()).toEqual([false, false])
@@ -476,10 +537,10 @@ test('the saves go on elsewhere in HirePug, and coming back shows them at once',
 
   await toggle(page, first).click()
   await toggle(page, second).click()
-  await elsewhere()
+  await openJobs(page)
   await next()
   await next()
-  await expect.poll(() => toasts(page).count()).toBeGreaterThan(1)
+  // Not the notes, which can be those of before.
   await expect.poll(() => isUnsaved(page)).toBe(false)
   await page.goto(path)
   await expect(toggle(page, first)).toBeChecked()
@@ -503,20 +564,14 @@ test('an old answer that comes after they left does not show on the way back', a
     // The page may have given up on it.
     reads.push(() => route.fulfill({ response }).catch(() => {}))
   })
-  const jobs = page
-    .getByRole('navigation', { name: 'Main' })
-    .getByRole('link', { name: 'Jobs' })
-  const heading = page.getByRole('heading', { name: 'Jobs', exact: true })
 
   await toggle(page, first).click()
-  await jobs.click()
-  await expect(heading).toBeVisible()
+  await openJobs(page)
   // Coming back asks for the settings, before the save. Not within a second.
   await page.clock.fastForward(2000)
   await page.goBack()
   await expect.poll(() => reads.length).toBe(1)
-  await jobs.click()
-  await expect(heading).toBeVisible()
+  await openJobs(page)
   await next()
   await expect(saved(page)).toBeVisible()
   await reads[0]!()

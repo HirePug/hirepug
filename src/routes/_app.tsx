@@ -1,5 +1,6 @@
 import {
   onlineManager,
+  useIsMutating,
   useQuery,
   useSuspenseQuery,
 } from '@tanstack/react-query'
@@ -10,6 +11,7 @@ import {
   isNotFound,
   linkOptions,
   redirect,
+  useBlocker,
   useLocation,
   useMatch,
   useMatches,
@@ -53,6 +55,7 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import { billingPageQuery } from '#/lib/functions/billing.ts'
+import { notificationSettingsQuery } from '#/lib/functions/emails.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { unreadQuery } from '#/lib/functions/notifications.ts'
 import {
@@ -221,6 +224,14 @@ function AppLayout() {
     select: ({ search }) => search.checkout,
   })
   const outside = !viewer?.organization
+  const savingSettings = useIsMutating({
+    mutationKey: notificationSettingsQuery.queryKey,
+  })
+  // Here, because the saves go on elsewhere in HirePug, which asks nothing.
+  useBlocker({
+    shouldBlockFn: () => false,
+    disabled: savingSettings === 0 || outside,
+  })
   // Signed out in another tab, or no longer in any organization. The server then
   // sends them to the right page, and nothing of the account stays in memory. In
   // an effect, because the page would ask about unsaved changes until it is gone.

@@ -5,11 +5,7 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query'
 import type { Mutation } from '@tanstack/react-query'
-import {
-  createFileRoute,
-  useBlocker,
-  useHydrated,
-} from '@tanstack/react-router'
+import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useReducer } from 'react'
 import type { ReactNode } from 'react'
 import { useAction } from '#/components/actions.tsx'
@@ -57,18 +53,14 @@ type Change = Partial<NotificationSettings>
 function useSettings() {
   const queryClient = useQueryClient()
   const { data: stored } = useSuspenseQuery(notificationSettingsQuery)
-  // Also those from before they left the page and came back.
+  // Also those from before they left the page and came back. The layout finds
+  // them by this key too, and asks before they are lost.
   const mutationKey = queryKey
   const saving = useMutationState({
     filters: { mutationKey, status: 'pending' },
     select: ({ state }: Mutation<unknown, Error, Change>) => state.variables,
   })
   const [, showNow] = useReducer((times: number) => times + 1, 0)
-  useBlocker({
-    // On another page of HirePug the saves go on.
-    shouldBlockFn: () => false,
-    enableBeforeUnload: () => queryClient.isMutating({ mutationKey }) > 0,
-  })
   const run = useAction(queryKey)
   const { mutateAsync } = useMutation({
     mutationKey,
