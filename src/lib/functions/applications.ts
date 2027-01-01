@@ -246,26 +246,31 @@ export function addOlderEmails(
   }
 }
 
-/** Leaves only the emails that a page starts with. */
+/** For a page that closes: leaves only the emails that it starts with. */
 export function forgetOlderEmails(
   queryClient: QueryClient,
   queryKey: QueryKey,
 ) {
-  queryClient.setQueryData<WithEmails>(queryKey, (found) => {
-    if (!found) return undefined
-    const kept = new Map<string, number>()
-    const newest = found.emails.filter(({ applicationId, status }) => {
-      if (status === 'scheduled') return true
-      const count = (kept.get(applicationId) ?? 0) + 1
-      kept.set(applicationId, count)
-      return count <= EMAILS_AT_ONCE
-    })
-    return { ...found, emails: newest }
+  const found = queryClient.getQueryData<WithEmails>(queryKey)
+  if (!found) return
+  const isOutdated =
+    queryClient.isFetching({ queryKey }) > 0 ||
+    queryClient.getQueryState(queryKey)?.isInvalidated
+  // What is on its way was asked for with the older ones. It can also be from
+  // before a save that ends later, and would count as new all the same. This
+  // also takes back what changed here meanwhile, so `found` was read before.
+  void queryClient.cancelQueries({ queryKey })
+  const kept = new Map<string, number>()
+  const newest = found.emails.filter(({ applicationId, status }) => {
+    if (status === 'scheduled') return true
+    const count = (kept.get(applicationId) ?? 0) + 1
+    kept.set(applicationId, count)
+    return count <= EMAILS_AT_ONCE
   })
-  // What is on its way was asked for with the older ones. Asked again, although
-  // the page is closed, so that it has what was just saved when it opens again.
-  if (queryClient.isFetching({ queryKey }) > 0) {
-    void queryClient.invalidateQueries({ queryKey, refetchType: 'all' })
+  queryClient.setQueryData<WithEmails>(queryKey, { ...found, emails: newest })
+  // Otherwise what was just set counts as new, and is not loaded again.
+  if (isOutdated) {
+    void queryClient.invalidateQueries({ queryKey, refetchType: 'none' })
   }
 }
 
@@ -638,12 +643,14 @@ export function showReviews(
   saved: ApplicationDetails['reviews'],
 ) {
   const { queryKey } = applicationQuery(applicationId)
+  // Of another save. The reviews alone would make the page count as new.
+  const isOutdated = queryClient.getQueryState(queryKey)?.isInvalidated
   queryClient.setQueryData(
     queryKey,
     (found) => found && { ...found, reviews: saved },
   )
   // What is on its way may have been read before the save.
-  if (queryClient.isFetching({ queryKey }) > 0) {
+  if (isOutdated || queryClient.isFetching({ queryKey }) > 0) {
     void queryClient.invalidateQueries({ queryKey })
   }
 }
