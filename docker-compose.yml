@@ -30,6 +30,8 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    # The default of 100 runs out when tests run from several folders at once.
+    command: postgres -c max_connections=300
     environment:
       POSTGRES_USER: hirepug
       POSTGRES_PASSWORD: hirepug
