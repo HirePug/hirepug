@@ -683,6 +683,8 @@ test('the question before a deletion closes when a teammate saves other time lim
   await keepFor(page, '1')
   await expect(saveButton(page)).toBeEnabled()
   await saveButton(page).focus()
+  // At the edge of the window, so that there is no room yet for a note below it.
+  await saveButton(page).evaluate((save) => save.scrollIntoView(false))
   await page.keyboard.press('Enter')
   const question = page.getByRole('alertdialog')
   await expect(question).toContainText('Delete 1 candidate tonight?')

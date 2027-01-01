@@ -7,7 +7,7 @@ import {
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ExportLink } from '#/components/export-link.tsx'
-import { TextareaField, errorMessage } from '#/components/form.tsx'
+import { TextareaField, errorMessage, ringRoom } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
 import { Chip, SaveBar } from '#/components/save-bar.tsx'
@@ -425,6 +425,7 @@ function PrivacySettings() {
         </div>
         <SaveBar
           saveRef={saveButton}
+          className={ringRoom}
           ready={ready}
           dirty={dirty}
           pending={pending}
