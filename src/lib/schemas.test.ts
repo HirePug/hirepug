@@ -60,6 +60,19 @@ it.each(['linkedinUrl', 'xUrl', 'instagramUrl', 'facebookUrl'] as const)(
   },
 )
 
+it('takes an email for job boards, or none', () => {
+  const { jobBoardEmail } = careersSettingsSchema.shape
+  const long = (parts: number) => `a@${'b.'.repeat(parts)}com`
+  expect(jobBoardEmail.parse('  ')).toBe('')
+  expect(jobBoardEmail.parse(' hiring@example.com ')).toBe('hiring@example.com')
+  expect(jobBoardEmail.parse(long(97))).toHaveLength(199)
+  const problem = (text: string) =>
+    jobBoardEmail.safeParse(text).error?.issues[0]?.message
+  expect(problem('abc')).toBe('Enter a valid email address.')
+  expect(problem('a@b.com\n<c>')).toBe('Enter a valid email address.')
+  expect(problem(long(98))).toBe('Use at most 200 characters.')
+})
+
 it.each([
   ['', null],
   [null, null],

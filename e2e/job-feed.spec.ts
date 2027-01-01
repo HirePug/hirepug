@@ -6,6 +6,8 @@ import {
   createCompany,
   createDraft,
   expect,
+  holdScripts,
+  holdSending,
   locationField,
   publishJob,
   queryDatabase,
@@ -69,6 +71,18 @@ const setAddress = (
      set region = $3, postal_code = $4, country_code = $5`,
     [company, name, region, postalCode, country],
   )
+
+/** The section "Job boards" in the settings of the careers page. */
+const boards = (page: Page) =>
+  page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Job boards' }) })
+const boardEmail = (page: Page) =>
+  page.getByLabel('Email of your account at the job board')
+const saveEmail = (page: Page) =>
+  page.getByRole('button', { name: 'Save email' })
+const publicNote =
+  'Optional. It is public: anyone who opens the feed can see it.'
 
 /** What an XML parser reads in the feed. */
 async function readFeed(page: Page, slug: string) {
@@ -402,9 +416,7 @@ test('the address of the feed is copied in the settings', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 375, height: 700 })
   await page.goto('/settings/careers')
-  const section = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Job boards' }) })
+  const section = boards(page)
   await expect(section).toContainText(
     `localhost:3100/api/public/${slug}/jobs.xml`,
   )
@@ -429,7 +441,241 @@ test('the address of the feed is copied in the settings', async ({ page }) => {
     navigator.clipboard.writeText = () => Promise.reject(new Error('no'))
   })
   await copied.click()
-  await expect(section.getByRole('status')).toHaveText(
-    /^Your browser didn't allow copying\./,
+  await expect(
+    section.getByRole('status').getByText(/^Your browser didn't allow copying/),
+  ).toBeVisible()
+})
+
+test('owners and admins give the feed an email, and take it out', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Mailed Boards'
+  await signUpWithCompany(page, 'Owner', company)
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  const jobs = [await publishJob(page, 'Cook'), await publishJob(page, 'Baker')]
+  const emails = async (slug = 'mailed-boards') =>
+    (await readFeed(page, slug)).jobs.map((job) =>
+      job.filter(([name]) => name === 'email').map(([, text]) => text),
+    )
+  expect(await emails()).toEqual([[], []])
+
+  const section = boards(page)
+  await page.goto('/settings/careers')
+  await expect(boardEmail(page)).toHaveValue('')
+  await expect(boardEmail(page)).not.toHaveAttribute('placeholder')
+  await expect(boardEmail(page)).toHaveAccessibleDescription(publicNote)
+  await expect(section).toContainText('Many boards also want the email address')
+  await expect(section).not.toContainText('The feed has no email address')
+  await expect(saveEmail(page)).toBeDisabled()
+
+  // Works once React is ready.
+  await expect(async () => {
+    await boardEmail(page).fill('abc')
+    await expect(section).toContainText('You have unsaved changes.', {
+      timeout: 1000,
+    })
+  }).toPass()
+  await expect(boardEmail(page)).toHaveAccessibleDescription(
+    `${publicNote} Enter a valid email address.`,
   )
+  await expect(saveEmail(page)).toBeDisabled()
+  await boardEmail(page).fill(`a@${'b.'.repeat(98)}com`)
+  await expect(section).toContainText('Use at most 200 characters.')
+  await expect(saveEmail(page)).toBeDisabled()
+
+  // The form above has its own button, and keeps what is typed in it.
+  const intro = page.getByLabel('Intro text')
+  const saveLook = page.getByRole('button', { name: 'Save changes' })
+  await intro.fill('Not yet')
+  await boardEmail(page).fill('  hiring@example.com ')
+  await boardEmail(page).press('Enter')
+  await expect(boardEmail(page)).toHaveValue('  hiring@example.com ')
+  const sent = page.waitForRequest(
+    (request) => request.postData()?.includes('hiring@example.com') ?? false,
+  )
+  await saveEmail(page).click()
+  await expect(section).toContainText(
+    'Saved. The feed updates within five minutes.',
+  )
+  await expect(boardEmail(page)).toHaveValue('hiring@example.com')
+  await expect(saveEmail(page)).toBeDisabled()
+  await expect(intro).toHaveValue('Not yet')
+  expect(await emails()).toEqual([
+    ['hiring@example.com'],
+    ['hiring@example.com'],
+  ])
+
+  // And the other way around.
+  await boardEmail(page).fill('other@example.com')
+  await saveLook.click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  await expect(boardEmail(page)).toHaveValue('other@example.com')
+  expect((await emails())[0]).toEqual(['hiring@example.com'])
+  await section.getByRole('button', { name: 'Discard' }).click()
+  await expect(boardEmail(page)).toHaveValue('hiring@example.com')
+  await expect(section).not.toContainText('unsaved')
+
+  // No other public place has it.
+  for (const url of [
+    '/api/public/mailed-boards/jobs.json',
+    '/jobs/mailed-boards',
+    '/embed/mailed-boards',
+    ...jobs,
+  ]) {
+    const response = await page.request.get(url)
+    expect(response.status(), url).toBe(200)
+    const text = await response.text()
+    expect(text, url).toMatch(/Cook|Baker/)
+    expect(text, url).not.toContain('hiring@example.com')
+  }
+
+  // The same request with other text in it, also with the member's session.
+  const request = await sent
+  const {
+    cookie: _,
+    'x-page-person': person,
+    ...headers
+  } = await request.allHeaders()
+  const send = (from: Page, email: string) =>
+    from.request.post(request.url(), {
+      headers: {
+        ...Object.fromEntries(
+          Object.entries(headers).filter(
+            ([name]) => !name.startsWith(':') && name !== 'content-length',
+          ),
+        ),
+        ...(from === page && person && { 'x-page-person': person }),
+      },
+      data: request.postData()!.replace('hiring@example.com', email),
+    })
+  const refused = await send(member, 'mia@example.com')
+  expect(refused.status()).toBe(403)
+  expect(await refused.text()).toContain('Only owners and admins')
+  const invalid = await send(page, 'abc')
+  expect(await invalid.text()).toContain('Enter a valid email address.')
+  expect((await emails())[0]).toEqual(['hiring@example.com'])
+
+  await queryDatabase(
+    'open',
+    `update member set role = 'admin' where role = 'member' and organization_id =
+       (select id from organization where name = $1)`,
+    [company],
+  )
+  await member.setViewportSize({ width: 375, height: 720 })
+  await member.goto('/settings/careers')
+  await expect(boardEmail(member)).toHaveValue('hiring@example.com')
+  const long = `${'recruiting.team.'.repeat(2)}berlin@careers.mailed-boards.com`
+  await expect(async () => {
+    await boardEmail(member).fill(long)
+    await expect(saveEmail(member)).toBeEnabled({ timeout: 1000 })
+  }).toPass()
+  expect(
+    await member.evaluate(() => document.documentElement.scrollWidth),
+  ).toBe(375)
+  for (const name of ['Save email', 'Discard']) {
+    await member.keyboard.press('Tab')
+    const control = boards(member).getByRole('button', { name })
+    await expect(control).toBeFocused()
+    await expect(control).toBeInViewport({ ratio: 1 })
+  }
+  await saveEmail(member).click()
+  await expect(boards(member)).toContainText('Saved.')
+  expect((await emails())[0]).toEqual([long])
+  await boardEmail(member).fill('')
+  await saveEmail(member).click()
+  await expect(boards(member)).toContainText('Saved.')
+  expect(await emails()).toEqual([[], []])
+  await member.reload()
+  await expect(boardEmail(member)).toHaveValue('')
+
+  // Another company has its own.
+  await createCompany(page, 'Unmailed Boards')
+  await publishJob(page, 'Cook')
+  await queryDatabase(
+    'open',
+    `update organization set job_board_email = 'hiring@example.com'
+     where name = $1`,
+    [company],
+  )
+  expect(await emails()).toEqual([
+    ['hiring@example.com'],
+    ['hiring@example.com'],
+  ])
+  expect(await emails('unmailed-boards')).toEqual([[]])
+})
+
+test('what is typed for the email of the feed is not lost', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Kept Boards')
+  const section = boards(page)
+  const release = await holdScripts(page)
+  await page.goto('/settings/careers', { waitUntil: 'commit' })
+  await boardEmail(page).fill('early@example.com')
+  await boardEmail(page).press('Enter')
+  await expect(saveEmail(page)).toBeDisabled()
+  await release()
+  await expect(saveEmail(page)).toBeEnabled()
+  await expect(boardEmail(page)).toHaveValue('early@example.com')
+
+  const failing = await holdSending(page)
+  await saveEmail(page).click()
+  await expect(saveEmail(page)).toBeDisabled()
+  await expect(section.getByRole('button', { name: 'Discard' })).toBeDisabled()
+  failing.fail()
+  const problem = section.getByText(/HirePug/)
+  await expect(problem).toBeVisible()
+  await expect(saveEmail(page)).toBeEnabled()
+  await expect(boardEmail(page)).toHaveValue('early@example.com')
+  await boardEmail(page).fill('first@example.com')
+  await expect(problem).toHaveCount(0)
+  await page.unrouteAll()
+
+  // Typed during a save.
+  const slow = await holdSending(page)
+  await saveEmail(page).click()
+  await boardEmail(page).fill('second@example.com')
+  slow.release()
+  await expect(saveEmail(page)).toBeEnabled()
+  await expect(boardEmail(page)).toHaveValue('second@example.com')
+  await expect(section).toContainText('You have unsaved changes.')
+  await section.getByRole('button', { name: 'Discard' }).click()
+  await expect(boardEmail(page)).toHaveValue('first@example.com')
+  await page.unrouteAll()
+
+  // The page reads its data before a save, and gets the answer after it.
+  const read = Promise.withResolvers<void>()
+  const late = Promise.withResolvers<void>()
+  const arrived = Promise.withResolvers<void>()
+  let caught = false
+  await page.route('**/_serverFn/**', async (route) => {
+    if (caught || route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    const body = await response.text()
+    if (!body.includes('boardsFeed')) return route.fulfill({ response, body })
+    caught = true
+    expect(body).toContain('first@example.com')
+    read.resolve()
+    await late.promise
+    await route.fulfill({ response, body })
+    arrived.resolve()
+  })
+  await page
+    .getByRole('link', { name: 'Careers page', exact: true })
+    .first()
+    .click()
+  await read.promise
+  await boardEmail(page).fill('third@example.com')
+  await saveEmail(page).click()
+  await expect(section).toContainText('Saved.')
+  late.resolve()
+  await arrived.promise
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  await expect(boardEmail(page)).toHaveValue('third@example.com')
+  await expect(saveEmail(page)).toBeDisabled()
 })

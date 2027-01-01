@@ -18,7 +18,11 @@ export const Route = createFileRoute('/api/public/$orgSlug/jobs.xml')({
         const jobs = await listFeedJobs(organization.id)
         return new Response(
           jobFeed(
-            { name: organization.name, url: careersUrl(organization.slug) },
+            {
+              name: organization.name,
+              url: careersUrl(organization.slug),
+              email: organization.jobBoardEmail,
+            },
             jobs.map(({ job, slug, ...place }) => ({
               ...job,
               ...place,
