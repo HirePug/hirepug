@@ -155,8 +155,10 @@ class HoldBelow extends Component<{ children: ReactNode }> {
     const box = this.box.current
     const last = box?.querySelector(':scope > ol > li:last-child')
     const { bottom = 0, height = 0 } = last?.getBoundingClientRect() ?? {}
-    // Nothing has a height in a tab that is not open.
+    // Nothing has a height in a tab that is not open. In a closed <details> it
+    // has one all the same, and what comes below it does not move.
     if (!box || height === 0 || bottom > 0) return null
+    if (box.closest('details:not([open])')) return null
     const before = box.offsetHeight
     const restore = rememberPlace(box, 'bottom')
     return () => {

@@ -2158,3 +2158,37 @@ test.describe('with billing on', () => {
     await expect(emailsTab(page)).toHaveText('Emails')
   })
 })
+
+test('an email that comes into a closed conversation does not move the page', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Closed Letters', 1, true)
+  await page.setViewportSize({ width: 375, height: 300 })
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const conversation = page.getByRole('group').filter({ hasText: /\d emails?/ })
+  await expect(conversation).toBeVisible()
+  // Room to scroll past the end of the closed conversation, which has its size
+  // all the same.
+  await page.addStyleTag({ content: 'body { padding-bottom: 100vh }' })
+  const last = conversation.locator('ol > li[id]').last()
+  await last.evaluate((element) =>
+    window.scrollBy(0, element.getBoundingClientRect().bottom + 5),
+  )
+  await expect
+    .poll(() => last.evaluate((li) => li.getBoundingClientRect().bottom))
+    .toBeLessThan(0)
+  // Not the scroll position, which the browser changes when something above gets
+  // taller.
+  const below = page.getByRole('heading', { name: 'Personal data' })
+  const y = async () => (await below.boundingBox())!.y
+  const before = await y()
+  await addEmails(id, [
+    { from: 'ann.one@example.com', subject: 'Mail 2.', read: true },
+  ])
+  await expect(async () => {
+    await comeBack(page)
+    await expect(conversation).toContainText('2 emails', { timeout: 500 })
+  }).toPass()
+  await lookAtIt(page)
+  expect(Math.abs((await y()) - before)).toBeLessThan(2)
+})
