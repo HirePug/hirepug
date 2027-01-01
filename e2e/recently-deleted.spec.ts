@@ -86,6 +86,7 @@ test('someone who was deleted is restored with their application, note and resum
     'Deleted today by Olga Owner',
   ])
     await expect(list(page)).toContainText(text)
+  await expect(restore(page, 'Flora Field')).toBeEnabled()
   await restore(page, 'Flora Field').press('Enter')
   await expect(page.getByText('Flora Field was restored')).toBeVisible()
   await expect(page.getByText('Nothing here')).toBeVisible()
@@ -200,6 +201,7 @@ test('a failed change leaves the person there and says why', async ({
     [company],
   )
   await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
   // Not with the mouse: a click on another row right after it is ignored, as the
   // second one of a double click.
   await restore(page, 'Ann One').press('Enter')

@@ -44,7 +44,8 @@ const fillPool = (board: string, ...people: string[]) =>
        now() - interval '1 day' - interval '1 minute' * place, job.created_by
      from job, unnest(string_to_array($2, ',')) with ordinality as t (name, place)
      where job.id = $1
-     on conflict (organization_id, lower(email)) do update
+     on conflict (organization_id, lower(email)) where deleted_at is null
+     do update
        set pooled_at = excluded.pooled_at, pooled_by = excluded.pooled_by`,
     [jobOf(board), people.join(',')],
   )
@@ -203,6 +204,10 @@ test('adds someone who never applied, with the keyboard', async ({ page }) => {
 
   const person = button(page, 'Add person')
   const dialog = page.getByRole('dialog', { name: 'Add to talent pool' })
+  await page.keyboard.press('Tab')
+  await expect(
+    page.getByRole('link', { name: 'Recently deleted' }),
+  ).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(person).toBeFocused()
   await person.press('Enter')
