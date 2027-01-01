@@ -231,7 +231,9 @@ test('a draft that is saved last does not hide another save', async ({
   const sending = page.waitForRequest(sent('Half a thought'))
   await stage.getByLabel('Takeaways (optional)').fill('Half a thought')
   await sending
-  await page.goBack()
+  // To the board, as from the browser's list of pages. One Back would only close
+  // the drawer, which stays with the candidate until the draft is saved.
+  await page.evaluate(() => window.history.go(-2))
   await expect(heading(page, 'Baker')).toBeVisible()
   // Whoever comes back does that within a second.
   await page.clock.setFixedTime(await page.evaluate(() => Date.now()))
