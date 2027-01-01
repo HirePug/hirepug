@@ -26,6 +26,7 @@ import {
   desc,
   eq,
   gt,
+  isNotNull,
   isNull,
   lte,
   ne,
@@ -288,7 +289,8 @@ function refusalEmails(appUrl: string) {
   ])
 }
 
-/** Whether another request has just saved this person, but no way to sign in. */
+/** Whether another request has just saved this person, without a password. Their
+ * Microsoft account does not count: it can be saved at any moment until here. */
 async function isBeingMade(email: string) {
   const { account, user } = schema
   const db = getDb()
@@ -298,7 +300,12 @@ async function isBeingMade(email: string) {
       eq(user.email, email),
       eq(user.emailVerified, false),
       gt(user.createdAt, new Date(Date.now() - 60_000)),
-      notExists(db.select().from(account).where(eq(account.userId, user.id))),
+      notExists(
+        db
+          .select()
+          .from(account)
+          .where(and(eq(account.userId, user.id), isNotNull(account.password))),
+      ),
     ),
   )
   return count > 0
@@ -323,7 +330,7 @@ async function hideRefusal(location: string, appUrl: string) {
   let failed = await verifyEmailFailed.get()
   try {
     // Of two attempts at once, the one that makes the account sends the email.
-    // The other could not make it too, or found it without a way to sign in.
+    // The other could not make it too, or found it without a password.
     const made =
       (error === 'unable_to_create_user' &&
         (await getDb().$count(schema.user, eq(schema.user.email, to))) > 0) ||
