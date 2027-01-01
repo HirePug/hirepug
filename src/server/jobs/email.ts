@@ -19,6 +19,9 @@ import { getBoss } from '#/server/runtime.ts'
 const QUEUE = 'email'
 /** Has only the id of an email that waits for its time. */
 export const SCHEDULED_QUEUE = 'scheduled-email'
+/** Gets a copy of each job of that queue that failed for the last time, also when
+ * its worker was killed and could not say so. */
+export const GIVEN_UP_QUEUE = 'scheduled-email-given-up'
 const YEAR = 365 * 24 * 60 * 60
 
 export async function createEmailQueue(boss: PgBoss): Promise<void> {
@@ -29,13 +32,20 @@ export async function createEmailQueue(boss: PgBoss): Promise<void> {
     retryBackoff: true,
   }
   await boss.createQueue(QUEUE, retries)
-  await boss.createQueue(SCHEDULED_QUEUE, {
+  const scheduled = {
     ...retries,
     // Counted from its time, or a longer stop of the worker would lose it.
     retentionSeconds: YEAR,
     // When a worker is killed, another one tries again after this. The job only
     // changes the database, so it never needs that long.
     expireInSeconds: 60,
+  }
+  await boss.createQueue(GIVEN_UP_QUEUE, scheduled)
+  await boss.createQueue(SCHEDULED_QUEUE)
+  // Also a queue that is there already, which `createQueue` leaves as it is.
+  await boss.updateQueue(SCHEDULED_QUEUE, {
+    ...scheduled,
+    deadLetter: GIVEN_UP_QUEUE,
   })
 }
 
@@ -159,6 +169,20 @@ export async function forgetInvitations(tx: Tx, orgId: string): Promise<void> {
     delete from pgboss.job using ${invitation}
     where name = ${QUEUE} and ${eq(invitation.organizationId, orgId)}
       and data->>'text' like '%/invite/' || ${invitation.id} || '%'`)
+}
+
+/** Whether the queue still has an attempt to send a scheduled email. One that was
+ * moved to another time has a job for each time. */
+export async function hasAttemptLeft(
+  tx: Tx,
+  recordId: string,
+): Promise<boolean> {
+  const { rows } = await tx.execute(sql`
+    select from pgboss.job where name = ${SCHEDULED_QUEUE}
+      and state in ('created', 'retry', 'active')
+      and data->>'recordId' = ${recordId}
+    limit 1`)
+  return rows.length > 0
 }
 
 type EmailRecord = typeof emailMessage.$inferInsert

@@ -16,6 +16,7 @@ vi.mock('pg-boss', () => {
         calls.push(`stop ${this.id}`)
       }
       async createQueue() {}
+      async updateQueue() {}
       async work() {}
       async schedule() {}
       async send() {}
