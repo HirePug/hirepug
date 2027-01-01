@@ -1,8 +1,9 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { wantsToStay } from '#/components/candidate-stepper.tsx'
+import { UnsavedContext } from '#/components/job-form.tsx'
 import { PageSectionsEditor } from '#/components/page-sections-editor.tsx'
 import { Section } from '#/components/page.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
@@ -45,6 +46,7 @@ function Sections({ jobId }: { jobId: string }) {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const hydrated = useHydrated()
   const run = useAction(jobsKey)
+  const setUnsaved = useContext(UnsavedContext)
   // Shows at once, before the server has it.
   const [chosen, setChosen] = useState<boolean>()
   // One after the other, so that the last choice is what stays.
@@ -84,18 +86,22 @@ function Sections({ jobId }: { jobId: string }) {
           value={own ? 'own' : 'same'}
           onChange={(value) => void choose(value === 'own')}
         />
-        {own ? (
+        {/* Not before it is saved: the editor would go away with what is typed. */}
+        {chosen === undefined && data.hasOwn ? (
           <PageSectionsEditor
             jobId={jobId}
             sections={data.own}
             queryKey={jobsKey}
+            onUnsaved={setUnsaved}
           />
         ) : (
           <div className="flex flex-col items-start gap-1">
             <p className="text-[17px] leading-normal">
-              {data.careers.length > 0
-                ? `This job shows the sections that are on for the careers page: ${namesOf(data.careers)}.`
-                : 'No section is on for the careers page, so this job shows none.'}
+              {data.careers.length === 0
+                ? 'No section is on for the careers page, so this job shows none.'
+                : data.careers.every(({ isEmpty }) => isEmpty)
+                  ? `This job shows no sections yet. Still empty on the careers page: ${namesOf(data.careers)}.`
+                  : `This job shows the sections that are on for the careers page: ${namesOf(data.careers, ' (still empty, so not shown)')}.`}
             </p>
             {viewer?.organization?.canManage && (
               <Link
@@ -115,10 +121,13 @@ function Sections({ jobId }: { jobId: string }) {
 
 const list = new Intl.ListFormat('en')
 
-const namesOf = (sections: { type: SectionType; isEmpty: boolean }[]) =>
+const namesOf = (
+  sections: { type: SectionType; isEmpty: boolean }[],
+  ifEmpty = '',
+) =>
   list.format(
     sections.map(
       ({ type, isEmpty }) =>
-        `${pageSections[type].label}${isEmpty ? ' (still empty, so not shown)' : ''}`,
+        `${pageSections[type].label}${isEmpty ? ifEmpty : ''}`,
     ),
   )

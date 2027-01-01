@@ -38,7 +38,7 @@ const open = (page: Page, path: string) =>
 /** Switches a section on, fills it and saves it. */
 async function fillTeam(page: Page, ...people: [string, string][]) {
   await show(page, 'Team').click()
-  await saved(page, 'Team is on.')
+  await saved(page, 'The Team section is on.')
   await button(page, 'Add person').click()
   for (const [index, [name, role]] of people.entries()) {
     const form = page.getByRole('form', { name: 'Team' })
@@ -51,7 +51,7 @@ async function fillTeam(page: Page, ...people: [string, string][]) {
 }
 async function fillPerks(page: Page, ...perks: [string, string][]) {
   await show(page, 'Perks').click()
-  await saved(page, 'Perks is on.')
+  await saved(page, 'The Perks section is on.')
   await button(page, 'Add perk').click()
   for (const [index, [title, text]] of perks.entries()) {
     const form = page.getByRole('form', { name: 'Perks' })
@@ -82,6 +82,16 @@ async function save(
     page.getByRole('status').getByText(new RegExp(`^${section} saved\\.`)),
   ).toBeVisible()
   await expect(page.getByRole('form', { name: section })).toHaveCount(0)
+}
+
+/** Holds everything that the page sends to change something, until `go`. */
+async function holdChanges(page: Page) {
+  const { promise, resolve: go } = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await promise
+    await route.fallback()
+  })
+  return go
 }
 
 const headings = (page: Page) => page.getByRole('heading', { level: 2 })
@@ -187,11 +197,11 @@ test('a careers page and its jobs show the team and the perks', async ({
 
   // Off and on again keeps what is in it.
   await show(page, 'Team').click()
-  await saved(page, 'Team is off.')
+  await saved(page, 'The Team section is off.')
   await visitor.goto(job)
   await expect(headings(visitor)).toHaveText(['Perks and benefits', 'Apply'])
   await show(page, 'Team').click()
-  await saved(page, 'Team is on.')
+  await saved(page, 'The Team section is on.')
   await visitor.reload()
   await expect(visitor.getByText('Ann Oven')).toBeVisible()
 })
@@ -283,10 +293,19 @@ test('a job shows the sections of the careers page, or its own', async ({
   await expect(same).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByText(/No section is on/)).toBeVisible()
   await page.getByRole('link', { name: /Change them in Settings/ }).click()
+  await show(page, 'Team').click()
+  await saved(page, 'The Team section is on.')
+  await page.goto(tab)
+  await expect(
+    page.getByText(
+      'This job shows no sections yet. Still empty on the careers page: Team.',
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await expect(page.getByText('This job shows the sections')).toHaveCount(0)
+  await open(page, '/settings/careers')
   await fillPerks(page, ['Company perk', ''])
   await save(page, 'Perks')
-  await show(page, 'Team').click()
-  await saved(page, 'Team is on.')
   await page.goto(tab)
   await expect(
     page.getByText('Team (still empty, so not shown) and Perks.'),
@@ -299,11 +318,15 @@ test('a job shows the sections of the careers page, or its own', async ({
   await expect(
     page.getByText('This job now has its own sections'),
   ).toBeVisible()
-  await expect(show(page, 'Team')).not.toBeChecked()
-  await expect(show(page, 'Perks')).not.toBeChecked()
+  // A copy, so nothing changes in public.
+  await expect(show(page, 'Team')).toBeChecked()
+  await expect(show(page, 'Perks')).toBeChecked()
+  await expect(show(page, 'Gallery')).not.toBeChecked()
   await visitor.reload()
-  await expect(headings(visitor)).toHaveText(['Apply'])
-  await fillPerks(page, ['Kitchen perk', ''])
+  await expect(headings(visitor)).toHaveText(['Perks and benefits', 'Apply'])
+  await expect(visitor.getByText('Company perk')).toBeVisible()
+  await button(page, 'Edit Perks').click()
+  await page.getByLabel('Title').fill('Kitchen perk')
 
   // It would drop what is typed.
   page.once('dialog', (dialog) => dialog.dismiss())
@@ -554,7 +577,7 @@ test('a careers page and its jobs show photos and a video', async ({
     ['Video', 'a video'],
   ] as const) {
     await show(page, name).click()
-    await saved(page, `${name} is on.`)
+    await saved(page, `The ${name} section is on.`)
     await expect(
       page.getByText(`This section does not show until it has ${one}.`),
     ).toBeVisible()
@@ -672,13 +695,19 @@ test('a careers page and its jobs show photos and a video', async ({
   await open(page, tab)
   await expect(page.getByText('Gallery and Video.')).toBeVisible()
   await button(page, 'Its own').click()
-  await show(page, 'Gallery').click()
-  await saved(page, 'Gallery is on.')
-  await button(page, 'Add image').click()
-  await fillGallery(page, 'The kitchen')
+  await button(page, 'Edit Gallery').click()
+  // The X is enough to remove an image, which an entry cannot do without.
+  await expect(
+    entry(page, 'Image 2').getByLabel('Replace image'),
+  ).toBeAttached()
+  await expect(button(page, 'Remove image')).toHaveCount(0)
+  await button(page, 'Remove image 2').click()
+  await entry(page, 'Image 1')
+    .getByLabel('Description of the image')
+    .fill('The kitchen')
   await save(page, 'Gallery')
   await visitor.goto(job)
-  await expect(headings(visitor)).toHaveText(['Photos', 'Apply'])
+  await expect(headings(visitor)).toHaveText(['Photos', 'Video', 'Apply'])
   await expect(visitor.getByAltText('The kitchen')).toBeVisible()
   await expect(visitor.getByAltText(long)).toHaveCount(0)
 
@@ -687,10 +716,170 @@ test('a careers page and its jobs show photos and a video', async ({
   await button(page, 'Edit Video').click()
   await expect(page.getByLabel('Video address')).toHaveValue(vimeo)
   await page.getByLabel('Video address').fill('')
-  await save(page, 'Video')
+  await button(page, 'Save video').click()
+  await saved(page, 'Video removed.')
   await expect(page.getByText('No video yet.')).toBeVisible()
   await visitor.goto('/jobs/section-photos')
   await expect(headings(visitor)).toHaveText(['Photos'])
+  await expect(visitor.getByAltText(long)).toBeVisible()
+  await visitor.goto(job)
+  await expect(headings(visitor)).toHaveText(['Photos', 'Video', 'Apply'])
+})
+
+test('a job gets its editor only once its choice is saved', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Section Choice')
+  await createDraft(page, 'Cook', 'Food')
+  await open(page, new URL(page.url()).pathname.replace(/[a-z]+$/, 'sections'))
+  const own = button(page, 'Its own')
+  const same = button(page, 'Same as the careers page')
+  const note = page.getByText(/No section is on/)
+  const expectNoEditor = async () => {
+    await expect(note).toBeVisible()
+    await expect(
+      page.getByRole('main').getByRole('button', { name: /^(Add|Edit) / }),
+    ).toHaveCount(0)
+  }
+  const answer = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await answer.promise
+    await route.fulfill({ status: 500 })
+  })
+  await own.click()
+  await expect(own).toHaveAttribute('aria-pressed', 'true')
+  await expectNoEditor()
+  answer.resolve()
+  await expect(page.getByText(/went wrong/)).toBeVisible()
+  await expect(same).toHaveAttribute('aria-pressed', 'true')
+  await expectNoEditor()
+
+  // Two choices at once: only the last one counts.
+  await page.unrouteAll()
+  const go = await holdChanges(page)
+  await own.click()
+  await same.click()
+  await own.click()
+  await expectNoEditor()
+  go()
+  await expect(button(page, 'Add person')).toBeVisible()
+  await expect(note).toHaveCount(0)
+  await expect(own).toHaveAttribute('aria-pressed', 'true')
+})
+
+test("unsaved sections turn off the job's actions", async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Section Unsaved')
+  await createDraft(page, 'Cook', 'Food')
+  await open(page, new URL(page.url()).pathname.replace(/[a-z]+$/, 'sections'))
+  const expectActions = async (isOn: boolean) => {
+    await expect(page.getByText('Save your changes first.')).toHaveCount(
+      isOn ? 0 : 1,
+    )
+    await expect(button(page, 'Publish job')).toBeEnabled({ enabled: isOn })
+    await expect(
+      page.getByRole('button', { name: /hiring team/i }),
+    ).toBeEnabled({ enabled: isOn })
+    await button(page, 'More').click()
+    for (const name of ['Duplicate job', 'Archive job'])
+      await expect(page.getByRole('menuitem', { name })).toBeEnabled({
+        enabled: isOn,
+      })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  }
+  await button(page, 'Its own').click()
+  await button(page, 'Add person').click()
+  await expectActions(true)
+  await page.getByLabel('Name', { exact: true }).fill('Ann')
+  await expectActions(false)
+  await button(page, 'Add perk').click()
+  await page.getByLabel('Title').fill('Dogs')
+  await save(page, 'Team')
+  await expectActions(false)
+  await button(page, 'Cancel').click()
+  await expectActions(true)
+
+  // An image that is still on its way counts too.
+  await button(page, 'Add image').click()
+  const go = await holdChanges(page)
+  await page.getByLabel('Choose image').setInputFiles(photo)
+  await expect(page.getByText('Uploading the image…')).toBeVisible()
+  await expectActions(false)
+  go()
+  await expect(page.getByLabel('Replace image')).toBeAttached()
+  await page.unrouteAll({ behavior: 'wait' })
+  await expectActions(false)
+
+  page.on('dialog', (dialog) => dialog.accept())
+  await button(page, 'Same as the careers page').click()
+  await expect(page.getByText(/now has the same sections/)).toBeVisible()
+  await expectActions(true)
+  await button(page, 'Its own').click()
+  await button(page, 'Add perk').click()
+  await page.getByLabel('Title').fill('Dogs')
+  await expectActions(false)
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(page).toHaveURL(/stages$/)
+  await expectActions(true)
+})
+
+test('a section that is switched on during its save is not asked to be', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Section Switch')
+  await open(page, '/settings/careers')
+  await button(page, 'Add perk').click()
+  await page.getByLabel('Title').fill('Dogs')
+  const answer = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().postData()?.includes('Dogs')) await answer.promise
+    await route.fallback()
+  })
+  await button(page, 'Save perks').click()
+  await expect(button(page, 'Save perks')).toBeDisabled()
+  await show(page, 'Perks').click()
+  await saved(page, 'The Perks section is on.')
+  answer.resolve()
+  await saved(page, 'Perks saved.')
+  await button(page, 'Edit Perks').click()
+  await page.getByLabel('Title').fill('Cats')
+  await show(page, 'Perks').click()
+  await saved(page, 'The Perks section is off.')
+  await button(page, 'Save perks').click()
+  await saved(page, 'Perks saved. Switch it on to show it.')
+})
+
+test('someone who uploads too many photos has to wait', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Section Uploads')
+  await queryDatabase(
+    'open',
+    `insert into application_attempt (ip)
+     select 'photo-upload:' || user_id
+     from member join organization on organization.id = organization_id,
+       generate_series(1, 49)
+     where name = $1`,
+    ['Section Uploads'],
+  )
+  await open(page, '/settings/careers')
+  await button(page, 'Add person').click()
+  await page.getByLabel('Choose photo').setInputFiles(photo)
+  const replace = page.getByLabel('Replace photo')
+  await expect(replace).toBeAttached()
+  await replace.setInputFiles(photo)
+  await expect(replace).toHaveAccessibleDescription(
+    'Too many uploads in a short time. Try again in a few minutes.',
+  )
+  expect(
+    await queryDatabase(
+      'open',
+      `select file.id from file
+       join organization on organization.id = organization_id
+       where name = $1`,
+      ['Section Uploads'],
+    ),
+  ).toHaveLength(1)
 })
 
 test('a gallery needs an image and a description for each, and takes eight', async ({
@@ -787,10 +976,15 @@ test.describe('with careers pages on their own hostname', () => {
       'Enter the address of a YouTube or Vimeo video.',
     )
     await address.fill('youtu.be/jNQXAC9IVRw')
+    const go = await holdChanges(page)
     await button(page, 'Save video').click()
+    const saving = page.getByRole('status').getByText('Saving the video…')
+    await expect(saving).toBeVisible()
+    go()
     await expect(
       page.getByRole('alert').getByText(/^Could not get this video\./),
     ).toBeVisible()
+    await expect(saving).toHaveCount(0)
     await expect(address).toHaveValue('youtu.be/jNQXAC9IVRw')
     await page.reload()
     await expect(page.getByText('No video yet.')).toBeVisible()

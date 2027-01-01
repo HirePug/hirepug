@@ -343,7 +343,8 @@ export function useListChanges(queryKey: string[]) {
   }
   async function run(
     change: () => Promise<unknown>,
-    text: string,
+    /** A function can look at the page, which then shows the new data. */
+    text: string | (() => string),
     undo?: () => Promise<unknown>,
     /** Shows what went wrong somewhere else than in the note. */
     onError?: (message: string) => void,
@@ -357,6 +358,7 @@ export function useListChanges(queryKey: string[]) {
     }
     // Reload first, so the note never appears next to outdated data.
     const gone = await reload()
+    if (typeof text === 'function') await dataShown()
     end()
     const message = errorMessage(failed)
     if (failed && (gone || message === roleRefused)) toast.error(message)
@@ -364,7 +366,11 @@ export function useListChanges(queryKey: string[]) {
       setNote(undefined)
       onError(message)
     } else {
-      setNote(failed ? { text: message } : { text, undo })
+      setNote(
+        failed
+          ? { text: message }
+          : { text: typeof text === 'string' ? text : text(), undo },
+      )
     }
     return !failed
   }

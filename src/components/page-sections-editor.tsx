@@ -65,12 +65,15 @@ export function PageSectionsEditor({
   jobId,
   sections,
   queryKey,
+  onUnsaved,
 }: {
   /** Null for the careers page. */
   jobId: string | null
   sections: PageSection[]
   /** What to load again after a change. */
   queryKey: string[]
+  /** Gets whether a form has unsaved changes. */
+  onUnsaved?: (unsaved: boolean) => void
 }) {
   const hydrated = useHydrated()
   const changes = useListChanges(queryKey)
@@ -102,7 +105,7 @@ export function PageSectionsEditor({
     const turning = switching.current.then(() =>
       changes.run(
         () => switchSection({ data: { jobId, type, enabled } }),
-        `${pageSections[type].label} is ${enabled ? 'on' : 'off'}.`,
+        `The ${pageSections[type].label} section is ${enabled ? 'on' : 'off'}.`,
       ),
     )
     switching.current = turning
@@ -133,16 +136,25 @@ export function PageSectionsEditor({
   }
 
   /** Saves what was typed in the form of a section, then closes it. */
-  async function save(type: SectionType, send: () => Promise<unknown>) {
+  async function save(
+    type: SectionType,
+    send: () => Promise<unknown>,
+    isRemoved?: boolean,
+  ) {
     const { label } = pageSections[type]
-    const isOn = sections.find((other) => other.type === type)?.enabled
     const list = root.current
     let refused = ''
     saving.current = true
     const done = await changes.run(
       send,
-      // Only the switch puts it on the page.
-      isOn ? `${label} saved.` : `${label} saved. Switch it on to show it.`,
+      () => {
+        if (isRemoved) return `${label} removed.`
+        // Only the switch puts it on the page. It can be pressed during the save.
+        const isOff = list?.querySelector(
+          `${rowOf(type)} [role=switch][aria-checked=false]`,
+        )
+        return `${label} saved.${isOff ? ' Switch it on to show it.' : ''}`
+      },
       undefined,
       (message) => (refused = message),
     )
@@ -180,6 +192,7 @@ export function PageSectionsEditor({
     const shared = {
       startsWithNew: open[type] === 'add',
       busy: changes.busy,
+      onUnsaved,
       onCancel: () => close(type),
     }
     switch (type) {
@@ -234,14 +247,17 @@ export function PageSectionsEditor({
             blank={blankVideo}
             schema={videoForm}
             onSave={([video = blankVideo], [original = blankVideo]) =>
-              save(type, () =>
-                saveVideo({
-                  data: {
-                    jobId,
-                    address: video.address,
-                    original: original.address,
-                  },
-                }),
+              save(
+                type,
+                () =>
+                  saveVideo({
+                    data: {
+                      jobId,
+                      address: video.address,
+                      original: original.address,
+                    },
+                  }),
+                !video.address,
               )
             }
             fields={(props) => <VideoFields {...props} />}
@@ -396,6 +412,7 @@ function SectionForm<T extends object>({
   schema,
   fields,
   onSave,
+  onUnsaved,
   onCancel,
 }: {
   type: SectionType
@@ -409,6 +426,7 @@ function SectionForm<T extends object>({
   fields: (props: FieldsProps<T>) => ReactNode
   /** Throws what went wrong. */
   onSave: (content: T[], original: T[]) => Promise<void>
+  onUnsaved?: (unsaved: boolean) => void
   onCancel: () => void
 }) {
   const { label, entry: noun, entries, max } = pageSections[type]
@@ -469,6 +487,13 @@ function SectionForm<T extends object>({
     JSON.stringify(
       rows.flatMap(({ entry }) => (isBlank(entry) ? [] : [entry])),
     ) !== JSON.stringify(original)
+  useEffect(() => {
+    // Another form can have changes too. Also once this one is gone.
+    const tell = () =>
+      onUnsaved?.(document.querySelector('main form [data-unsaved]') !== null)
+    tell()
+    return tell
+  }, [isChanged, onUnsaved])
 
   const move = (index: number, by: 1 | -1) => () => {
     const ids = rows.map(({ id }) => id)
@@ -763,7 +788,13 @@ const VideoFields = ({
     name="address"
     inputMode="url"
     autoComplete="off"
-    hint="A YouTube or Vimeo link."
+    hint={
+      <span role="status">
+        {readOnly && address.trim()
+          ? 'Saving the video…'
+          : 'A YouTube or Vimeo link.'}
+      </span>
+    }
     error={errors?.address}
     readOnly={readOnly}
     value={address}
@@ -848,7 +879,7 @@ function PhotoField({
               }}
             />
           </label>
-          {photo && (
+          {photo && !required && (
             <Button
               type="button"
               variant="ghost"

@@ -13,6 +13,7 @@ import {
 import { videoAddress } from '#/lib/video.ts'
 import { findJob } from '#/server/db/jobs.ts'
 import * as sections from '#/server/db/page-sections.ts'
+import { allowPhotoUpload } from '#/server/db/rate-limit.ts'
 import { storePhoto } from '#/server/section-image.ts'
 import * as video from '#/server/video-poster.ts'
 
@@ -138,6 +139,11 @@ export const uploadPhoto = createServerFn({ method: 'POST' })
   })
   .handler(async ({ data, context: { membership } }) => {
     await sections.checkEditor(membership, data.jobId)
+    if (!(await allowPhotoUpload(membership.userId))) {
+      throw new Error(
+        'Too many uploads in a short time. Try again in a few minutes.',
+      )
+    }
     return storePhoto(
       membership,
       new Uint8Array(await data.photo.arrayBuffer()),

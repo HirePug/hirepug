@@ -6,17 +6,22 @@ import type { Tx } from '#/server/db/client.ts'
 import { applicationAttempt } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
-// `application_attempt.ip` holds five kinds of keys: the bare IP address of an
+// `application_attempt.ip` holds seven kinds of keys: the bare IP address of an
 // application, two for "Email me this link", one for a used solution of the spam
-// check, and one for the emails that visitors of a company cause. No IP address
-// starts with one of these.
+// check, one for the emails that visitors of a company cause, and two for what
+// someone who is signed in adds to page sections. No IP address starts with one of
+// these.
 const LINK_FROM = 'link-from:'
 const LINK_TO = 'link-to:'
 const SOLUTION = 'solution:'
 const VISITOR_EMAIL = 'visitor-email:'
+const PHOTO_UPLOAD = 'photo-upload:'
+const VIDEO_SAVE = 'video-save:'
 
 const MAX_PER_IP = 5
 const MAX_PER_EMAIL = 3
+const MAX_PHOTO_UPLOADS = 50
+const MAX_VIDEO_SAVES = 20
 
 /** Deletes what no longer counts: after a day for `VISITOR_EMAIL`, after an
  * hour for `LINK_TO`, and after ten minutes for the others. So no challenge may
@@ -48,18 +53,30 @@ async function isUsedUp(tx: Tx, key: string, max: number) {
   return attempts >= max
 }
 
+/** Counts one for this key. False when there were already `max`. */
+const allow = (key: string, max: number): Promise<boolean> =>
+  getDb().transaction(async (tx) => {
+    await forgetOld(tx)
+    if (await isUsedUp(tx, key, max)) return false
+    await tx.insert(applicationAttempt).values({ ip: key })
+    return true
+  })
+
 /**
  * Counts an application from this IP address. False when there were already
  * five in the last ten minutes.
  */
-export function allowApplication(ip: string): Promise<boolean> {
-  return getDb().transaction(async (tx) => {
-    await forgetOld(tx)
-    if (await isUsedUp(tx, ip, MAX_PER_IP)) return false
-    await tx.insert(applicationAttempt).values({ ip })
-    return true
-  })
-}
+export const allowApplication = (ip: string) => allow(ip, MAX_PER_IP)
+
+/** Counts a photo that someone uploads for a page section. False when there were
+ * already fifty in the last ten minutes. */
+export const allowPhotoUpload = (userId: string) =>
+  allow(PHOTO_UPLOAD + userId, MAX_PHOTO_UPLOADS)
+
+/** Counts a video that someone saves and that has to be fetched. False when there
+ * were already twenty in the last ten minutes. */
+export const allowVideoSave = (userId: string) =>
+  allow(VIDEO_SAVE + userId, MAX_VIDEO_SAVES)
 
 /**
  * Counts an email to a visitor that is about to be sent for this company. False
@@ -111,12 +128,5 @@ export function refuseJobLink(
  * Remembers that the solution of a challenge was used, by the challenge's
  * signature. False when it already was.
  */
-export function claimSolution(signature: string): Promise<boolean> {
-  const key = SOLUTION + signature
-  return getDb().transaction(async (tx) => {
-    await forgetOld(tx)
-    if (await isUsedUp(tx, key, 1)) return false
-    await tx.insert(applicationAttempt).values({ ip: key })
-    return true
-  })
-}
+export const claimSolution = (signature: string) =>
+  allow(SOLUTION + signature, 1)

@@ -11,6 +11,7 @@ const { getSections, saveSection, storeSmallPhoto } = vi.hoisted(() => ({
   storeSmallPhoto: vi.fn(),
 }))
 vi.mock('#/server/db/page-sections.ts', () => ({ getSections, saveSection }))
+vi.mock('#/server/db/rate-limit.ts', () => ({ allowVideoSave: () => true }))
 vi.mock('#/server/section-image.ts', async (load) => ({
   ...(await load<typeof sectionImage>()),
   storeSmallPhoto,
@@ -29,10 +30,12 @@ const jpeg = await new Bun.Image(
 /** What the services answer, by address. Any other is not found. */
 let answers: Record<string, () => Response | Promise<Response>>
 const asked: string[] = []
+const log = vi.spyOn(console, 'error')
 beforeEach(() => {
   answers = {}
   asked.length = 0
   vi.clearAllMocks()
+  log.mockImplementation(() => {})
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
     asked.push(url)
     // Never to where a service sends it.
@@ -112,6 +115,38 @@ it('fails without an image of a video that others may see', async () => {
     await fails(vimeo)
     expect(asked).toEqual([aboutVimeo])
   }
+})
+
+it('logs why there is no image, without the address', async () => {
+  const { fetch } = Bun
+  const server = Bun.serve({
+    port: 0,
+    fetch: ({ url }) =>
+      url.endsWith('/slow')
+        ? new Promise<Response>(() => {})
+        : new Response(null, { status: 302, headers: { Location: '/' } }),
+  })
+  for (const [why, answer] of [
+    [
+      'TimeoutError',
+      () => fetch(`${server.url}slow`, { signal: AbortSignal.timeout(10) }),
+    ],
+    // Real errors, whose message or other fields have the address.
+    ['ECONNREFUSED', () => fetch(`http://localhost:1/?${vimeo}`)],
+    [
+      'UnexpectedRedirect',
+      () => fetch(`${server.url}?${vimeo}`, { redirect: 'error' }),
+    ],
+    ['The answer was 403.', () => new Response(vimeo, { status: 403 })],
+    ['SyntaxError', () => new Response(vimeo)],
+    ['ZodError', () => Response.json({ thumbnail_url: vimeo })],
+  ] as const) {
+    log.mockClear()
+    answers = { [aboutVimeo]: answer }
+    await expect(fetchPoster(vimeo)).rejects.toThrow(failed)
+    expect(log.mock.calls).toEqual([[`[video] could not fetch (${why})`]])
+  }
+  await server.stop(true)
 })
 
 const viewer = asOwner('org', 'user')
