@@ -45,5 +45,9 @@ export function forBrowser(error: unknown): unknown {
   else if (!isAPIError(error) || error.statusCode !== 500) {
     return error
   }
-  return new Error('Something went wrong. Please try again.')
+  return hiddenError()
 }
+
+/** In place of an error that only the log may have. */
+export const hiddenError = () =>
+  new Error('Something went wrong. Please try again.')

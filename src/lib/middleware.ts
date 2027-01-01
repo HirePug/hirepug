@@ -1,4 +1,5 @@
-import { createMiddleware } from '@tanstack/react-start'
+import { isNotFound, isRedirect } from '@tanstack/react-router'
+import { createMiddleware, createServerOnlyFn } from '@tanstack/react-start'
 import {
   getRequest,
   getRequestHeaders,
@@ -11,10 +12,12 @@ import {
   refuseOtherPerson,
   sessionOrganization,
 } from '#/lib/page-organization.ts'
+import { isRefusal } from '#/lib/jobs.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getAuth } from '#/server/auth.ts'
 import { isReadOnly } from '#/server/db/billing.ts'
 import { findMembership } from '#/server/db/organizations.ts'
+import { forBrowser, hiddenError, logError } from '#/server/log-error.ts'
 
 // Every server function that touches private data uses one of these. Route
 // guards only decide what the browser shows.
@@ -39,6 +42,24 @@ export const isPageOver = (error: unknown) =>
 export const isPageRefused = (error: unknown) =>
   isPageOver(error) ||
   (error instanceof Error && [adminsOnly, ownersOnly].includes(error.message))
+
+/** What the browser gets of an error while a page opens, or loads more. Its source
+ * holds that error, so only what HirePug worded itself stays: any other text can
+ * be one of the database, with its address. */
+export const forPage = createServerOnlyFn((error: unknown): unknown => {
+  if (
+    isRedirect(error) ||
+    isNotFound(error) ||
+    isPageRefused(error) ||
+    (error instanceof Error && isRefusal(error.message))
+  ) {
+    return error
+  }
+  const shown = forBrowser(error)
+  // Not hidden, so not logged either.
+  if (shown === error) logError('[page]', error)
+  return hiddenError()
+})
 
 /** Who is signed in. Refuses a page that was opened for someone else. */
 const user = (session: 'extend' | 'only read') =>

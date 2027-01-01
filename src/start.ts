@@ -3,15 +3,17 @@ import {
   createMiddleware,
   createStart,
 } from '@tanstack/react-start'
+import { getRequest } from '@tanstack/react-start/server'
+import { forPage } from '#/lib/middleware.ts'
 import { forBrowser } from '#/server/log-error.ts'
 
-/** Other server errors reach the browser as they are. */
+/** Other errors of a change reach the browser as they are. */
 const hideInternalErrors = createMiddleware({ type: 'function' }).server(
   async ({ next }) => {
     try {
       return await next()
     } catch (error) {
-      throw forBrowser(error)
+      throw getRequest().method === 'POST' ? forBrowser(error) : forPage(error)
     }
   },
 )
