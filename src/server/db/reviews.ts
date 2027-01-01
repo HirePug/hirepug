@@ -199,12 +199,15 @@ async function lockOwn(
 }
 
 /** The scorecard for a review: that of its stage without an id. One that it has
- * already stays as it was when it was chosen. */
+ * already stays as it was when it was chosen. One that it `had` before can be
+ * archived since. Only the author's own browser remembers that one, so this trusts
+ * it: every member can see the archived ones of their company. */
 async function copyScorecard(
   tx: Tx,
   { orgId }: Viewer,
   { scorecard: current }: Locked['own'],
   id: string | null,
+  had: boolean,
 ) {
   if (id === null) return null
   if (current?.id === id) return current
@@ -219,7 +222,7 @@ async function copyScorecard(
       and(
         eq(scorecard.id, id),
         eq(scorecard.organizationId, orgId),
-        eq(scorecard.archived, false),
+        had ? undefined : eq(scorecard.archived, false),
         sql`cardinality(${scorecard.traits}) > 0`,
       ),
     )
@@ -237,6 +240,7 @@ export function saveDraft(
   stageId: string,
   input: z.output<typeof reviewDraftSchema>,
   scorecardId: string | null = null,
+  hadScorecard = false,
 ) {
   return getDb().transaction(async (tx) => {
     const { own } = await lockOwn(tx, viewer, applicationId, stageId)
@@ -249,7 +253,13 @@ export function saveDraft(
       ) {
         await tx.delete(review).where(isTheirs)
       } else {
-        const chosen = await copyScorecard(tx, viewer, own, scorecardId)
+        const chosen = await copyScorecard(
+          tx,
+          viewer,
+          own,
+          scorecardId,
+          hadScorecard,
+        )
         await tx
           .update(review)
           .set({ ...input, scorecard: chosen })
@@ -272,12 +282,19 @@ export function saveReview(
   stageId: string,
   input: z.output<typeof reviewSchema>,
   scorecardId: string | null = null,
+  hadScorecard = false,
 ) {
   return getDb().transaction(async (tx) => {
     const { own, stageName } = await lockOwn(tx, viewer, applicationId, stageId)
     const isTheirs = eq(review.id, own.id)
     if (own.status === 'draft') {
-      const chosen = await copyScorecard(tx, viewer, own, scorecardId)
+      const chosen = await copyScorecard(
+        tx,
+        viewer,
+        own,
+        scorecardId,
+        hadScorecard,
+      )
       await tx
         .update(review)
         .set({

@@ -127,6 +127,10 @@ import {
   showAsRead as showNotificationsAsRead,
 } from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
+import {
+  askForScorecards,
+  scorecardsQuery,
+} from '#/lib/functions/scorecards.ts'
 import { whyNotLoaded } from '#/lib/page-organization.ts'
 
 const titleOf = ({ candidate, job }: ApplicationDetails) =>
@@ -143,6 +147,7 @@ export const Route = createFileRoute(
     const [application] = await Promise.all([
       queryClient.ensureQueryData(applicationQuery(params.applicationId)),
       askIfEmailIsSetUp(queryClient),
+      askForScorecards(queryClient),
     ])
     return application
   },
@@ -167,6 +172,9 @@ function Application() {
   const query = applicationQuery(applicationId)
   const { data: application } = useSuspenseQuery(query)
   const loadOlder = useOlderEmails(query.queryKey, applicationId)
+  // For the form in the drawer of a stage: what nothing on the page uses would be
+  // forgotten after a while, and the form would move when it has loaded again.
+  useQuery(scorecardsQuery)
   // The route sets its title only when it loads, not when the name changes.
   const title = titleOf(application)
   useEffect(() => {

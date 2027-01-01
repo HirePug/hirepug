@@ -587,20 +587,25 @@ export const deleteNote = createServerFn({ method: 'POST' })
 
 const reviewed = z.object({ applicationId: id, stageId: id })
 /** With the scorecard from the settings that its author chose, if any. */
-const authored = reviewed.extend({ scorecardId: id.nullable() })
+const authored = reviewed.extend({
+  scorecardId: id.nullable(),
+  /** Whether the draft had this scorecard before. */
+  hadScorecard: z.boolean().default(false),
+})
 
 /** Submits the viewer's review for a stage, or changes the submitted one. */
 export const saveReview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(authored.extend(reviewSchema.shape))
   .handler(({ data, context }) => {
-    const { applicationId, stageId, scorecardId, ...input } = data
+    const { applicationId, stageId, scorecardId, hadScorecard, ...input } = data
     return reviews.saveReview(
       context.membership,
       applicationId,
       stageId,
       input,
       scorecardId,
+      hadScorecard,
     )
   })
 
@@ -608,13 +613,14 @@ export const saveReviewDraft = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(authored.extend(reviewDraftSchema.shape))
   .handler(({ data, context }) => {
-    const { applicationId, stageId, scorecardId, ...input } = data
+    const { applicationId, stageId, scorecardId, hadScorecard, ...input } = data
     return reviews.saveDraft(
       context.membership,
       applicationId,
       stageId,
       input,
       scorecardId,
+      hadScorecard,
     )
   })
 
