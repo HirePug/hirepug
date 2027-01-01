@@ -1741,17 +1741,25 @@ test.describe('with billing on', () => {
     await second.goto(growth)
     await expect(second.getByText('Growth, paid monthly')).toBeVisible()
     await page.bringToFront()
+    // Only the answer with the plan has this.
+    const plan = page.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') &&
+        (await response.text()).includes('replacedPlans'),
+    )
     await page.clock.runFor(4000)
     await expect(page.getByText('Growth, paid monthly')).toBeVisible()
     await expect(message).toContainText(
       /We canceled Starter, paid monthly, on \d+ \w+ \d{4}\. Your current plan keeps running\. The plan we canceled is not refunded automatically\./,
     )
 
-    // Two minutes after the checkout, the page stops asking.
+    // Two minutes after the checkout, the page stops asking for the plan. The
+    // menu goes on asking for the number of unread notifications.
+    const { pathname } = new URL((await plan).url())
     await page.clock.runFor(120_000)
     let asked = 0
     page.on('request', (request) => {
-      if (request.url().includes('/_serverFn/')) asked++
+      if (new URL(request.url()).pathname === pathname) asked++
     })
     await page.clock.runFor(30_000)
     expect(asked).toBe(0)
