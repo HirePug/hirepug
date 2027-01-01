@@ -58,6 +58,15 @@ export const KEPT_DAYS = 30
 export const noLongerDeleted =
   'This candidate is no longer in Recently deleted.'
 
+const emailTaken = 'Another candidate has this email address, so'
+
+/** Why someone in Recently deleted cannot be restored. */
+export const emailTakenText = (name: string) =>
+  `${emailTaken} ${name} cannot be restored. Delete that one first, or delete this one permanently.`
+
+/** Whether an error is `emailTakenText`. */
+export const isEmailTaken = (message: string) => message.startsWith(emailTaken)
+
 /** What a company starts with. It can change them in the settings. */
 export const defaultScorecards = [
   {

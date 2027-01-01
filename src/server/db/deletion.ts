@@ -10,9 +10,12 @@ import {
   sql,
 } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import { DrizzleQueryError } from 'drizzle-orm/errors'
+import { DatabaseError } from 'pg'
 import {
   KEPT_DAYS,
   PAGE_SIZE,
+  emailTakenText,
   noLongerDeleted,
   noLongerListed,
 } from '#/lib/application.ts'
@@ -255,6 +258,12 @@ async function lockDeleted(tx: Tx, orgId: string, candidateId: string) {
   if (found.length === 0) throw new Error(noLongerDeleted)
 }
 
+/** Whether a query failed because a candidate has the same email address. */
+const isDuplicate = (error: unknown) =>
+  error instanceof DrizzleQueryError &&
+  error.cause instanceof DatabaseError &&
+  error.cause.constraint === 'candidate_organization_id_email_index'
+
 /** Brings someone back with all that they had, except emails that were to go out
  * at a later time. */
 export function restoreCandidate(
@@ -278,15 +287,16 @@ export function restoreCandidate(
       })
       .from(candidateTable)
       .where(isPerson)
-    if (person!.emailTaken) {
-      throw new Error(
-        `Another candidate has this email address, so ${person!.name} cannot be restored. Delete that one first, or delete this one permanently.`,
-      )
-    }
+    const refusal = new Error(emailTakenText(person!.name))
+    if (person!.emailTaken) throw refusal
     await tx
       .update(candidateTable)
       .set({ deletedAt: null, deletedBy: null, restoredAt: sql`now()` })
       .where(isPerson)
+      .catch((error: unknown) => {
+        // Someone else got the address after the check above.
+        throw isDuplicate(error) ? refusal : error
+      })
     await tx
       .update(applicationTable)
       .set({ deletedAt: null })

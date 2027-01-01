@@ -6,8 +6,15 @@ import {
   useHydrated,
 } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { z } from 'zod'
-import { ConfirmButton, useAction, whileBusy } from '#/components/actions.tsx'
+import {
+  ConfirmButton,
+  untilClosed,
+  useAction,
+  whileBusy,
+} from '#/components/actions.tsx'
+import { errorMessage } from '#/components/form.tsx'
 import { BackIcon } from '#/components/icons.tsx'
 import {
   EmptyState,
@@ -20,7 +27,7 @@ import { backLinkClass } from '#/components/person-header.tsx'
 import { ignoreDoubleClick } from '#/components/stage-change.tsx'
 import { formatAgo, useTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { KEPT_DAYS, PAGE_SIZE } from '#/lib/application.ts'
+import { KEPT_DAYS, PAGE_SIZE, isEmailTaken } from '#/lib/application.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   deletePermanently,
@@ -53,6 +60,30 @@ export const Route = createFileRoute('/_app/dashboard/candidates/deleted')({
   notFoundComponent: NotFoundPart,
 })
 
+/** The messages that someone cannot be restored, by the id of that person. They
+ * stay when the viewer leaves this page and comes back. */
+const refusals = new Map<string, string | number>()
+
+/** Not undefined, which would dismiss all messages. */
+const closeRefusal = (id: string) => toast.dismiss(refusals.get(id) ?? '')
+
+/** Returns whether it worked. Says itself that the email address is taken. */
+async function restore(id: string) {
+  closeRefusal(id)
+  try {
+    await restoreCandidate({ data: { candidateId: id } })
+    return true
+  } catch (error) {
+    const message = errorMessage(error)
+    if (!isEmailTaken(message)) throw error
+    // Another press can have been refused too, after a visit to another page.
+    closeRefusal(id)
+    // Always a new one: with the same id, it would go away with the old one.
+    refusals.set(id, toast.error(message, untilClosed))
+    return false
+  }
+}
+
 function RecentlyDeleted() {
   const { page } = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -69,19 +100,26 @@ function RecentlyDeleted() {
   const [busy, setBusy] = useState<string[]>([])
   const title = useRef<HTMLHeadingElement>(null)
   const list = useRef<HTMLUListElement>(null)
-  /** Whom someone is dealing with, and their place in the list. */
-  const current = useRef<{ id: string; index: number }>(undefined)
+  /** Who had the focus last, also in their dialog, and who was above them. */
+  const focused = useRef<{ id: string; above: string[] }>(undefined)
+  /** Everyone whom the viewer has tried to restore or remove. */
+  const tried = useRef(new Set<string>())
   const rows = data?.rows
 
   // Once they have left the list, and the focus with them: to the one that took
   // their place.
   useEffect(() => {
-    const from = current.current
+    const from = focused.current
     if (!rows || !from || rows.some(({ id }) => id === from.id)) return
-    current.current = undefined
+    // Not when the list shows another page.
+    if (!tried.current.has(from.id)) return
+    focused.current = undefined
     // Someone can have gone on to another control.
     if (document.activeElement !== document.body) return
-    const next = list.current?.children[Math.min(from.index, rows.length - 1)]
+    // Those above can have left too.
+    const index =
+      rows.map(({ id }) => from.above.includes(id)).lastIndexOf(true) + 1
+    const next = list.current?.children[Math.min(index, rows.length - 1)]
     const place = next instanceof HTMLElement ? next : title.current
     place?.focus({ preventScroll: true })
   }, [rows])
@@ -89,14 +127,19 @@ function RecentlyDeleted() {
   if (!data) return null
 
   async function change(
-    row: { id: string; index: number },
-    save: () => Promise<unknown>,
+    id: string,
+    /** Returns false when it has said itself that it failed. */
+    save: () => Promise<boolean | void>,
     done: string,
   ) {
-    current.current = row
-    setBusy((ids) => [...ids, row.id])
-    await run(save, done)
-    setBusy((ids) => ids.filter((id) => id !== row.id))
+    tried.current.add(id)
+    setBusy((ids) => [...ids, id])
+    await run(save, (result) => {
+      if (result === false) return
+      closeRefusal(id)
+      return done
+    })
+    setBusy((ids) => ids.filter((other) => other !== id))
   }
 
   return (
@@ -131,6 +174,10 @@ function RecentlyDeleted() {
               <li
                 key={id}
                 tabIndex={-1}
+                onFocus={() => {
+                  const above = data.rows.slice(0, index).map((one) => one.id)
+                  focused.current = { id, above }
+                }}
                 className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border py-4"
               >
                 <div className="grid min-w-0 flex-[2_1_240px] gap-0.5 wrap-anywhere">
@@ -178,11 +225,7 @@ function RecentlyDeleted() {
                           (other) => !other.contains(event.currentTarget),
                         ),
                       )
-                      void change(
-                        { id, index },
-                        () => restoreCandidate({ data: { candidateId: id } }),
-                        `${name} was restored`,
-                      )
+                      void change(id, () => restore(id), `${name} was restored`)
                     }}
                   >
                     Restore<span className="sr-only"> {name}</span>
@@ -195,7 +238,7 @@ function RecentlyDeleted() {
                     busy={isBusy}
                     onConfirm={() =>
                       void change(
-                        { id, index },
+                        id,
                         () => deletePermanently({ data: { candidateId: id } }),
                         `${name} was permanently deleted`,
                       )
