@@ -1,4 +1,5 @@
 import { eq, inArray, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import ICAL from 'ical.js'
 import { PgBoss } from 'pg-boss'
 import {
@@ -48,6 +49,7 @@ import { listSources } from '#/server/db/sources.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { getEnv } from '#/server/env.ts'
 import {
+  GIVEN_UP_QUEUE,
   SCHEDULED_QUEUE,
   createEmailQueue,
   deliver,
@@ -550,6 +552,7 @@ async function startQueue() {
   await createEmailQueue(boss)
   await boss.deleteAllJobs('email')
   await boss.deleteAllJobs(SCHEDULED_QUEUE)
+  await boss.deleteAllJobs(GIVEN_UP_QUEUE)
   runtime.boss = boss
   return boss
 }
@@ -2524,6 +2527,32 @@ describe('scheduled emails', () => {
     }
   }, 20_000)
 
+  /** The places that are taken in the daily limit. */
+  const counted = async () =>
+    (await getDb().select().from(emailCount)).reduce(
+      (sum, { count }) => sum + count,
+      0,
+    )
+  /** Their time comes, and with it the day that they count on. */
+  const comes = (emailIds: string[]) =>
+    getDb().transaction(async (tx) => {
+      const aSecondAgo = sql`now() - interval '1 second'`
+      await tx
+        .update(emailMessage)
+        .set({ scheduledFor: aSecondAgo })
+        .where(inArray(emailMessage.id, emailIds))
+      await tx
+        .update(emailCount)
+        .set({ day: sql`((${aSecondAgo}) at time zone 'UTC')::date` })
+    })
+  /** Changes the jobs of an email that are still to come. */
+  const setJobs = (emailId: string, values: SQL) =>
+    getDb().execute(
+      sql`update pgboss.job set ${values} where name = ${SCHEDULED_QUEUE}
+          and state = 'created' and data->>'recordId' = ${emailId}`,
+    )
+  const statusOf = async ({ id }: { id: string }) => (await row(id)).status
+
   it('are given up after the last attempt, unless they were moved', async () => {
     Object.assign(env, { BILLING_ENABLED: true })
     const boss = await startQueue()
@@ -2532,40 +2561,24 @@ describe('scheduled emails', () => {
       await schedule(await apply('Again')),
       await schedule(await apply('Moved')),
     ]
-    const counted = async () =>
-      (await getDb().select().from(emailCount)).reduce(
-        (sum, { count }) => sum + count,
-        0,
-      )
     expect(await counted()).toBe(3)
-    // Their time comes, and with it the day that they count on.
-    await getDb().transaction(async (tx) => {
-      const aSecondAgo = sql`now() - interval '1 second'`
-      await tx
-        .update(emailMessage)
-        .set({ scheduledFor: aSecondAgo })
-        .where(inArray(emailMessage.id, [last.id, again.id]))
-      await tx
-        .update(emailCount)
-        .set({ day: sql`((${aSecondAgo}) at time zone 'UTC')::date` })
-    })
+    await comes([last.id, again.id])
     await getDb().execute(
       sql`alter table email_message add constraint broken check (status <> 'queued')`,
     )
     try {
-      const job = (recordId: string, retryLimit: number) =>
-        boss.send(SCHEDULED_QUEUE, { recordId }, { retryLimit, retryDelay: 60 })
-      await job(last.id, 0)
-      await job(again.id, 1)
-      await job(moved.id, 0)
+      await setJobs(last.id, sql`start_after = now(), retry_limit = 0`)
+      await setJobs(again.id, sql`start_after = now(), retry_limit = 1`)
+      await boss.send(SCHEDULED_QUEUE, { recordId: moved.id })
       await registerScheduledEmails(boss)
       await vi.waitFor(
         async () => {
           const { rows } = await getDb().execute(
-            sql`select from pgboss.job where name = 'scheduled-email'
+            sql`select from pgboss.job where name = ${SCHEDULED_QUEUE}
                 and state in ('failed', 'retry', 'completed')`,
           )
           expect(rows).toHaveLength(3)
+          expect(await statusOf(last)).toBe('not_sent')
         },
         { timeout: 10_000, interval: 200 },
       )
@@ -2580,16 +2593,80 @@ describe('scheduled emails', () => {
       unsentReason: 'error',
       draft: null,
     })
-    expect((await row(again.id)).status).toBe('scheduled')
-    expect((await row(moved.id)).status).toBe('scheduled')
+    expect(await statusOf(again)).toBe('scheduled')
+    expect(await statusOf(moved)).toBe('scheduled')
     expect(await counted()).toBe(2)
   }, 20_000)
 
-  it('are tried again soon after their worker was killed', async () => {
+  it('are given up when the worker was killed during the last attempt', async () => {
+    Object.assign(env, { BILLING_ENABLED: true })
     const boss = await startQueue()
-    const found = await boss.getQueue(SCHEDULED_QUEUE)
+    const ids: string[] = []
+    const add = async (name: string) => {
+      const id = await apply(name)
+      ids.push(id)
+      return schedule(id)
+    }
+    const last = await add('Last')
+    const again = await add('Again')
+    const later = await add('Later')
+    const sooner = await add('Sooner')
+    const sending = await add('Sending')
+    const gone = await add('Gone')
+    const all = [last, again, later, sooner, sending, gone]
+    for (const { id } of all)
+      await setJobs(
+        id,
+        sql`state = 'active', started_on = now() - interval '2 minutes',
+            start_after = now() - interval '2 minutes',
+            retry_count = retry_limit - ${id === again.id ? 1 : 0}::int`,
+      )
+    // These have a second job since.
+    await edit(ids[2]!, later.id)
+    await edit(ids[3]!, sooner.id)
+    await comes([last, again, sooner, sending, gone].map(({ id }) => id))
+    await now(ids[4]!, sending.id)
+    await now(ids[5]!, gone.id)
+    await getDb()
+      .update(emailMessage)
+      .set({ status: 'sent' })
+      .where(eq(emailMessage.id, gone.id))
+    const before = await counted()
+
+    await registerScheduledEmails(boss)
+    await boss.supervise(SCHEDULED_QUEUE)
+    await vi.waitFor(
+      async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pgboss.job
+              where name = ${GIVEN_UP_QUEUE} and state = 'completed'`,
+        )
+        expect(rows).toHaveLength(5)
+      },
+      { timeout: 10_000, interval: 200 },
+    )
     await boss.stop()
-    expect(found!.expireInSeconds).toBeLessThanOrEqual(120)
+    expect(await row(last.id)).toMatchObject({
+      status: 'not_sent',
+      unsentReason: 'error',
+      draft: null,
+    })
+    for (const email of [again, later, sooner])
+      expect(await statusOf(email)).toBe('scheduled')
+    expect(await statusOf(sending)).toBe('queued')
+    expect(await statusOf(gone)).toBe('sent')
+    expect(await counted()).toBe(before - 1)
+  }, 20_000)
+
+  it('are tried again soon after their worker was killed, also by a queue from before', async () => {
+    const boss = await startQueue()
+    const wait = async () =>
+      (await boss.getQueue(SCHEDULED_QUEUE))!.expireInSeconds
+    await boss.updateQueue(SCHEDULED_QUEUE, { expireInSeconds: 900 })
+    expect(await wait()).toBe(900)
+    await createEmailQueue(boss)
+    expect(await wait()).toBe(60)
+    await boss.stop()
   })
 
   it('never go to sample candidates', async () => {

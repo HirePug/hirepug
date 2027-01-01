@@ -2,7 +2,15 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { useHydrated } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Component,
+  createRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { flushSync } from 'react-dom'
 import type { ReactNode, RefObject } from 'react'
 import { personName } from '#/components/feedback.tsx'
@@ -114,15 +122,66 @@ export function isOnScreen(element: HTMLElement) {
   return top >= 0 && bottom <= window.innerHeight
 }
 
+/** Remembers where an edge of an element is on the screen. Returns what moves the
+ * page so that it is there again. */
+function rememberPlace(element: HTMLElement, edge: 'top' | 'bottom') {
+  const before = element.getBoundingClientRect()[edge]
+  const restore = () => {
+    const now = element.getBoundingClientRect()
+    // Not when it is gone or hidden by then, which would move another page.
+    if (now.height > 0) window.scrollBy(0, now[edge] - before)
+  }
+  return () => {
+    restore()
+    // Some browsers have moved the page by themselves by then.
+    requestAnimationFrame(restore)
+  }
+}
+
 /** Changes the page without moving an element that someone is looking at. */
 export function keepInPlace(element: HTMLElement, change: () => void) {
-  const { top } = element.getBoundingClientRect()
+  const restore = rememberPlace(element, 'top')
   flushSync(change)
-  const restore = () =>
-    window.scrollBy(0, element.getBoundingClientRect().top - top)
   restore()
-  // Some browsers have moved the page by themselves by then.
-  requestAnimationFrame(restore)
+}
+
+/** Holds what comes below a conversation in place when the conversation changes
+ * while all its emails are above the screen: someone can be writing there. Only a
+ * class can look at the page right before React changes it. */
+class HoldBelow extends Component<{ children: ReactNode }> {
+  box = createRef<HTMLDivElement>()
+
+  override getSnapshotBeforeUpdate() {
+    const box = this.box.current
+    const last = box?.querySelector(':scope > ol > li:last-child')
+    const { bottom = 0, height = 0 } = last?.getBoundingClientRect() ?? {}
+    // Nothing has a height in a tab that is not open. In a closed <details> it
+    // has one all the same, and what comes below it does not move.
+    if (!box || height === 0 || bottom > 0) return null
+    if (box.closest('details:not([open])')) return null
+    const before = box.offsetHeight
+    const restore = rememberPlace(box, 'bottom')
+    return () => {
+      // Otherwise it could only undo a scroll that starts now.
+      if (box.offsetHeight !== before) restore()
+    }
+  }
+
+  override componentDidUpdate(
+    _props: unknown,
+    _state: unknown,
+    restore: (() => void) | null,
+  ) {
+    restore?.()
+  }
+
+  override render() {
+    return (
+      <div ref={this.box} className="grid scroll-mt-3 grid-cols-1 gap-3">
+        {this.props.children}
+      </div>
+    )
+  }
 }
 
 /** A value that the page follows a moment later, without moving the element that
@@ -241,8 +300,8 @@ export function OlderEmailsButton({
   const hydrated = useHydrated()
   const [state, setState] = useState<'loading' | 'slow'>()
   const loading = state !== undefined
-  /** How many were not loaded then. Fewer since: the error is not true any
-   * more. */
+  /** How many were not loaded then. With fewer, the error is not true any more.
+   * More is no reason: an old email can be attached by hand. */
   const [failedAt, setFailedAt] = useState<number>()
   async function press(button: HTMLElement) {
     if (loading) return
@@ -280,7 +339,9 @@ export function OlderEmailsButton({
         {state === 'slow' && 'Loading…'}
       </span>
       <FormError>
-        {failedAt === count && 'Could not load older emails. Try again.'}
+        {failedAt !== undefined &&
+          count >= failedAt &&
+          'Could not load older emails. Try again.'}
       </FormError>
     </div>
   )
@@ -373,7 +434,8 @@ export function Conversation({
   async function showOlder() {
     const [email] = emails
     const oldest = email && oldestEmail(emails, email.applicationId)
-    if (hidden > 0 || !oldest) return showAll
+    // Unread ones come with the same press, because the button counts them.
+    if (!oldest || (hidden > 0 && older.unread <= 0)) return showAll
     const add = await loadOlder(oldest)
     return () => {
       add()
@@ -382,7 +444,7 @@ export function Conversation({
   }
 
   return (
-    <div className="grid scroll-mt-3 grid-cols-1 gap-3">
+    <HoldBelow>
       {limitReachedAt && (
         <Warning>
           This application reached the limit of {MAX_RECEIVED} received emails
@@ -412,7 +474,7 @@ export function Conversation({
         ))}
       </ol>
       {emails.some((email) => email.direction === 'in') && <AddressNote />}
-    </div>
+    </HoldBelow>
   )
 }
 

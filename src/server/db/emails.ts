@@ -69,6 +69,7 @@ import { renderEmail } from '#/server/email-layout.ts'
 import type { EmailAction } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
 import {
+  hasAttemptLeft,
   queueEmail,
   recordUnsentEmail,
   scheduleEmail,
@@ -1126,11 +1127,11 @@ export const sendDueEmail = (emailId: string) =>
     } else await sendScheduled(tx, email)
   })
 
-/** Records that this failed for the last time. */
+/** Records that this failed for the last time, unless another attempt comes. */
 export const giveUpDueEmail = (emailId: string) =>
   getDb().transaction(async (tx) => {
     const email = await lockDue(tx, emailId)
-    if (!email) return
+    if (!email || (await hasAttemptLeft(tx, emailId))) return
     await stopScheduled(
       tx,
       email.organizationId,

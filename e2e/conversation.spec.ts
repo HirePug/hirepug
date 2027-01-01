@@ -1028,11 +1028,10 @@ test('new emails that are not loaded stay new, and are counted', async ({
   await expectMark(1)
 
   await openTab(page, 'Emails')
-  await olderButton(page).click()
-  await expect(messages(page)).toHaveText(mails(31, 50))
+  await expect(messages(page)).toHaveText(mails(46, 50))
   // On a phone, "Loading…" has a line of its own beside this button.
   await page.setViewportSize({ width: 375, height: 700 })
-  const seen = messages(page).filter({ hasText: 'Mail 32.' })
+  const seen = messages(page).filter({ hasText: 'Mail 47.' })
   await seen.scrollIntoViewIfNeeded()
   await olderButton(page).scrollIntoViewIfNeeded()
   const { y } = (await seen.boundingBox())!
@@ -1055,6 +1054,8 @@ test('new emails that are not loaded stay new, and are counted', async ({
   await expectMark(0)
 })
 
+/** The request of "Show older emails". */
+const isForOlder = (url: URL) => url.href.includes('oldestId')
 const olderNote = (page: Page) => page.getByText(/still unread\./)
 const limitLine = (page: Page) =>
   page.getByText('This application reached the limit of 50')
@@ -1214,18 +1215,41 @@ test('a note by the reply box says that older emails are unread', async ({
   await expect(emailsTab(page)).toHaveText('Emails 30 new')
   await expect(olderNote(page)).toHaveText(thirty)
 
-  // The first press shows the rest of those that are loaded.
-  for (const [from, left] of [
-    [31, 30],
-    [11, 10],
-  ] as const) {
-    await olderButton(page).click()
-    await expect(messages(page)).toHaveText(mails(from, 50))
-    await expect(olderNote(page)).toHaveText(new RegExp(`^${left} older`))
-  }
+  // One press shows the rest of those that are loaded, and brings the next.
+  await expect(messages(page)).toHaveText(mails(46, 50))
+  const error = page.getByText('Could not load older emails. Try again.')
+  await page.route(isForOlder, (route) => route.abort())
+  await olderButton(page).click()
+  await expect(error).toBeVisible()
+  await expect(messages(page)).toHaveText(mails(46, 50))
+  await page.unrouteAll({ behavior: 'wait' })
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(11, 50))
+  await expect(messages(page).first()).toBeFocused()
+  await expect(error).toHaveCount(0)
+  await expect(olderNote(page)).toHaveText(/^10 older/)
+  await expect(olderButton(page)).toHaveText('Show older emails (10 new)')
   await olderButton(page).click()
   await expect(messages(page)).toHaveText(mails(1, 50))
   await expect(olderNote(page)).toHaveCount(0)
+
+  // The same on the page of the candidate.
+  await queryDatabase(
+    'open',
+    `update email_message set read_at = null where application_id = $1
+     and substring(subject from '[0-9]+')::int <= 30`,
+    [id],
+  )
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const conversation = page.getByRole('group').filter({ hasText: '50 emails' })
+  await conversation.locator('summary').click()
+  const shown = conversation.locator('ol > li[id]')
+  await expect(shown).toHaveText(mails(46, 50))
+  await expect(olderButton(page)).toHaveText('Show older emails (30 new)')
+  await olderButton(page).click()
+  await expect(shown).toHaveText(mails(11, 50))
+  await expect(shown.first()).toBeFocused()
+  await expect(olderButton(page)).toHaveText('Show older emails (10 new)')
 })
 
 // With 40, so many come above the form that it is off the screen for a moment.
@@ -1746,6 +1770,102 @@ test('the line about the limit leaves the email on the screen in its place', asy
   expect(Math.abs((await y()) - before)).toBeLessThan(2)
 })
 
+test('the line about the limit does not move what someone writes below all emails', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Unmoved Letters', 49, true)
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = created_at + interval '2 hours'
+     where application_id = $1`,
+    [id],
+  )
+  await page.reload()
+  await openTab(page, 'Emails')
+  // As in Safari, which does not hold the page by itself.
+  await page.addStyleTag({ content: '* { overflow-anchor: none }' })
+  await message(page).fill('Dear Ann')
+  await composer(page).evaluate((form) => form.scrollIntoView())
+  await expect(messages(page).last()).not.toBeInViewport()
+  await expect(message(page)).toBeInViewport({ ratio: 1 })
+  const y = async () => (await message(page).boundingBox())!.y
+  const before = await y()
+  await addEmails(id, [{ from: 'ann.one@example.com', subject: 'Mail 50.' }])
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = now()
+     where application_id = $1 and subject = 'Mail 50.'`,
+    [id],
+  )
+  await expect(async () => {
+    await comeBack(page)
+    await expect(messages(page)).toHaveCount(6, { timeout: 500 })
+  }).toPass()
+  await expect(limitLine(page)).toBeAttached()
+  await lookAtIt(page)
+  expect(Math.abs((await y()) - before)).toBeLessThan(2)
+  await expect(message(page)).toBeFocused()
+  await expect(message(page)).toHaveValue('Dear Ann')
+})
+
+test('the error about older emails stays when another email comes', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Lasting Letters', 45, true)
+  await openTab(page, 'Emails')
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(26, 45))
+  const error = page.getByText('Could not load older emails. Try again.')
+  const held = Promise.withResolvers<void>()
+  await page.route(isForOlder, async (route) => {
+    await held.promise
+    await route.abort()
+  })
+  await olderButton(page).click()
+  await expect(page.getByText('Loading…', { exact: true })).toBeVisible()
+
+  // Attached by hand, they can be older than all that are loaded.
+  const comes = async (count: number) => {
+    const old = `Old ${count}.`
+    await addEmails(id, [{ from: 'ann.one@example.com', subject: old }])
+    await queryDatabase(
+      'open',
+      `update email_message set created_at = created_at - interval '2 days'
+       where application_id = $1 and subject = $2`,
+      [id, old],
+    )
+    await expect(async () => {
+      await comeBack(page)
+      await expect(olderButton(page)).toHaveText(
+        `Show older emails (${count} new)`,
+        { timeout: 500 },
+      )
+    }).toPass()
+  }
+  await comes(1)
+  held.resolve()
+  await expect(error).toBeVisible()
+  await comes(2)
+  await expect(error).toBeVisible()
+  await addEmails(id, [{ from: 'ann.one@example.com', subject: 'Mail 46.' }])
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = now()
+     where application_id = $1 and subject = 'Mail 46.'`,
+    [id],
+  )
+  await expect(async () => {
+    await comeBack(page)
+    await expect(messages(page)).toHaveText(mails(26, 46), { timeout: 500 })
+  }).toPass()
+  await expect(error).toBeVisible()
+
+  await page.unrouteAll({ behavior: 'wait' })
+  await olderButton(page).click()
+  await expect(messages(page)).toHaveText(mails(6, 46))
+  await expect(error).toHaveCount(0)
+})
+
 test('older emails that come on Activity are found, and end an old error', async ({
   page,
 }) => {
@@ -2037,4 +2157,38 @@ test.describe('with billing on', () => {
     await openTab(page, 'Emails')
     await expect(emailsTab(page)).toHaveText('Emails')
   })
+})
+
+test('an email that comes into a closed conversation does not move the page', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Closed Letters', 1, true)
+  await page.setViewportSize({ width: 375, height: 300 })
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const conversation = page.getByRole('group').filter({ hasText: /\d emails?/ })
+  await expect(conversation).toBeVisible()
+  // Room to scroll past the end of the closed conversation, which has its size
+  // all the same.
+  await page.addStyleTag({ content: 'body { padding-bottom: 100vh }' })
+  const last = conversation.locator('ol > li[id]').last()
+  await last.evaluate((element) =>
+    window.scrollBy(0, element.getBoundingClientRect().bottom + 5),
+  )
+  await expect
+    .poll(() => last.evaluate((li) => li.getBoundingClientRect().bottom))
+    .toBeLessThan(0)
+  // Not the scroll position, which the browser changes when something above gets
+  // taller.
+  const below = page.getByRole('heading', { name: 'Personal data' })
+  const y = async () => (await below.boundingBox())!.y
+  const before = await y()
+  await addEmails(id, [
+    { from: 'ann.one@example.com', subject: 'Mail 2.', read: true },
+  ])
+  await expect(async () => {
+    await comeBack(page)
+    await expect(conversation).toContainText('2 emails', { timeout: 500 })
+  }).toPass()
+  await lookAtIt(page)
+  expect(Math.abs((await y()) - before)).toBeLessThan(2)
 })
