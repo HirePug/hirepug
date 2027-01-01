@@ -81,6 +81,8 @@ export const updateOrganizationSchema = createOrganizationSchema.extend({
   website: optionalUrl,
 })
 
+const email = z.email('Enter a valid email address.')
+
 export const careersSettingsSchema = z.object({
   careersIntro: z.string().trim().max(2000, 'Use at most 2,000 characters.'),
   brandColor: z
@@ -92,6 +94,12 @@ export const careersSettingsSchema = z.object({
   xUrl: optionalUrl,
   instagramUrl: optionalUrl,
   facebookUrl: optionalUrl,
+  jobBoardEmail: z
+    .string()
+    .trim()
+    .pipe(
+      z.union([z.literal(''), email.max(200, 'Use at most 200 characters.')]),
+    ),
 })
 
 /** For how many days closed candidates are kept. Null: for good. */
@@ -106,7 +114,6 @@ export const retentionSchema = z.object({
     ),
 })
 
-const email = z.email('Enter a valid email address.')
 const newPassword = z
   .string()
   .min(8, 'Use at least 8 characters.')

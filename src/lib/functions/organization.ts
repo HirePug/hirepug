@@ -77,6 +77,7 @@ export const getCareersSettings = createServerFn()
       xUrl: organization.xUrl ?? '',
       instagramUrl: organization.instagramUrl ?? '',
       facebookUrl: organization.facebookUrl ?? '',
+      jobBoardEmail: organization.jobBoardEmail ?? '',
       embedOpen: organization.embedOpen,
       // Null when billing is off: SHOW_POWERED_BY decides for the instance.
       branding: await brandingOf(organization),

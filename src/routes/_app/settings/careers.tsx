@@ -150,13 +150,118 @@ function CareersSettings() {
         </div>
         <p className="text-[15px] leading-[1.45] text-muted-foreground">
           To submit it, look for “XML feed” in the board's help for employers,
-          or ask their support, and give them this address. The feed has no
-          email address: if the board asks for one to check who you are, give it
-          to them yourself. The board decides which jobs it shows and how soon.
-          Changes reach the feed within five minutes.
+          or ask their support, and give them this address. Many boards also
+          want the email address of your account with them, to check who you
+          are. The board decides which jobs it shows and how soon. Changes reach
+          the feed within five minutes.
         </p>
+        <BoardEmail />
       </Section>
       <DevelopersSection copies={copies} />
+    </>
+  )
+}
+
+function BoardEmail() {
+  const { data } = useSuspenseQuery(careersSettingsQuery)
+  const queryClient = useQueryClient()
+  const saved = data.jobBoardEmail
+  // Only what someone typed, so that an untouched field follows newer data.
+  const [typed, setTyped] = useState<string>()
+  const value = typed ?? saved
+  const [done, setDone] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  const field = useRef<HTMLInputElement>(null)
+  // What someone typed before the page was ready, which is still in the field.
+  useLayoutEffect(() => {
+    if (field.current!.value !== saved) setTyped(field.current!.value)
+  }, [])
+
+  const dirty = value.trim() !== saved
+  const problem =
+    careersSettingsSchema.shape.jobBoardEmail.safeParse(value).error?.issues[0]
+      ?.message
+
+  const set = (next: string | undefined) => {
+    setTyped(next)
+    setDone(false)
+    setFailure(undefined)
+  }
+
+  async function save() {
+    setPending(true)
+    setFailure(undefined)
+    try {
+      const jobBoardEmail = value.trim()
+      await saveCareersSettings({ data: { jobBoardEmail } })
+      queryClient.setQueryData(
+        careersSettingsQuery.queryKey,
+        (before) => before && { ...before, jobBoardEmail },
+      )
+      // What was typed in the meantime stays.
+      setTyped((now) => (now === value ? undefined : now))
+      await queryClient.invalidateQueries(careersSettingsQuery)
+      setDone(true)
+    } catch (error) {
+      setFailure(errorMessage(error))
+    }
+    setPending(false)
+  }
+
+  return (
+    <>
+      {/* Or Back fills in what the field had before, see LookSection. */}
+      <form autoComplete="off" className="flex max-w-[520px] flex-col gap-1.5">
+        {/* Without it, Enter loads the page again and drops what was typed. */}
+        <button type="submit" disabled hidden />
+        <label htmlFor="board-email" className="text-[15px] font-semibold">
+          Email of your account at the job board
+        </label>
+        <Input
+          ref={field}
+          id="board-email"
+          inputMode="email"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={value}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby="board-email-hint board-email-problem"
+          onChange={({ target }) =>
+            // Until the answer, a value that is back to the old one is a change.
+            set(target.value === saved && !pending ? undefined : target.value)
+          }
+        />
+        <span id="board-email-hint" className={noteClass()}>
+          Optional. It is public: anyone who opens the feed can see it.
+        </span>
+        {/* Always with its room: the buttons below stay where they are. */}
+        <span
+          id="board-email-problem"
+          role="status"
+          className={`min-h-[1.45em] ${noteClass(true)}`}
+        >
+          {problem}
+        </span>
+      </form>
+      <SaveBar
+        label="Save email"
+        ready={dirty && !problem}
+        dirty={dirty}
+        pending={pending}
+        onSave={save}
+        onDiscard={() => set(undefined)}
+        note={
+          failure
+            ? { text: failure, loud: true }
+            : done && !dirty
+              ? { text: 'Saved. The feed updates within five minutes.' }
+              : dirty
+                ? { text: 'You have unsaved changes.' }
+                : undefined
+        }
+      />
     </>
   )
 }
@@ -266,7 +371,9 @@ const urlFields = [
 ] as const
 type UrlKey = (typeof urlFields)[number]['key']
 
-const lookKeys = careersSettingsSchema.keyof().options
+const lookKeys = careersSettingsSchema
+  .omit({ jobBoardEmail: true })
+  .keyof().options
 type Look = Record<(typeof lookKeys)[number], string>
 
 /** The fields of `now` that are not as in `before`. */

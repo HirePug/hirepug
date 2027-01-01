@@ -48,7 +48,7 @@ type FeedJob = Pick<
 }
 
 export function jobFeed(
-  company: { name: string; url: string },
+  company: { name: string; url: string; email: string | null },
   jobs: FeedJob[],
 ): string {
   const element = (name: string, xml: string) =>
@@ -64,6 +64,8 @@ export function jobFeed(
       requisitionid: job.id,
       url: job.url,
       company: company.name,
+      // Unlike the others: an empty one says nothing about who a company is.
+      ...(company.email && { email: company.email }),
       city: remote ? 'Remote' : address?.city || job.location,
       state: remote ? '' : address?.region,
       country: address?.countryCode,

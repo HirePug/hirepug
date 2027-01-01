@@ -4,7 +4,7 @@ import { jobFeed } from './job-feed.ts'
 
 // e2e/job-feed.spec.ts reads the feed with a real XML parser.
 
-const company = { name: 'Acme', url: 'https://x.com/jobs/acme' }
+const company = { name: 'Acme', url: 'https://x.com/jobs/acme', email: null }
 const job = {
   ...newJob,
   id: '1',
@@ -56,4 +56,20 @@ it('drops what XML does not allow, before it looks for the end of CDATA', () => 
   expect(xml).toContain(
     '<description><![CDATA[a]]]]><![CDATA[>bc & <d> \u{1f415}\t\n]]></description>',
   )
+})
+
+it('has an email only when the company gave one', () => {
+  const withEmail = (email: string | null) =>
+    jobFeed({ ...company, email }, [job, job])
+  expect(withEmail('a&b@example.com').split('\n')).toEqual(
+    withEmail(null)
+      .split('\n')
+      .flatMap((line) =>
+        line === '<company>Acme</company>'
+          ? [line, '<email>a&amp;b@example.com</email>']
+          : line,
+      ),
+  )
+  expect(withEmail(null)).not.toContain('email')
+  expect(withEmail('')).not.toContain('email')
 })

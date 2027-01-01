@@ -111,6 +111,8 @@ export const organization = pgTable('organization', {
   xUrl: text(),
   instagramUrl: text(),
   facebookUrl: text(),
+  // Public in the XML job feed: a board checks a company by its account there.
+  jobBoardEmail: text(),
   // Where the widget opens a job: inside itself, or on the careers page.
   embedOpen: text({ enum: ['widget', 'page'] })
     .notNull()
