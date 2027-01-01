@@ -38,6 +38,7 @@ import { z } from 'zod'
 import { AddToJob } from '#/components/add-to-job.tsx'
 import { useAction, whileBusy } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
+import { useBackCloses } from '#/components/back-closes.ts'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
 import {
   CandidateStepper,
@@ -379,6 +380,14 @@ function Header({
     toStageMenu.current = undefined
     ending.current = false
   }, [status, open])
+  const stopRejecting = () => {
+    ending.current = true
+    setRejecting(undefined)
+  }
+  const closeDrawer = useRef<() => void>(null)
+  useBackCloses(drawer !== undefined, () =>
+    canWork && rejecting ? stopRejecting() : closeDrawer.current?.(),
+  )
   const bringBack = async (focus: FocusOptions) => {
     toStageMenu.current = focus
     const worked = await change({ action: 'restore' }, 'Back in the pipeline')
@@ -605,6 +614,7 @@ function Header({
           application={application}
           opened={drawer}
           busy={busy}
+          close={closeDrawer}
           focusNext={focusNext}
           onMove={moveTo}
           onReject={setRejecting}
@@ -638,10 +648,7 @@ function Header({
               flushSync(() => setRejecting((from) => from && { current: null }))
             void report(saved, 'Rejected')
           }}
-          onClose={() => {
-            ending.current = true
-            setRejecting(undefined)
-          }}
+          onClose={stopRejecting}
         />
       )}
     </>
