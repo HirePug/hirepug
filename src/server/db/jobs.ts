@@ -701,6 +701,11 @@ export function deleteStage(
       throw new Error('Choose where to move the applications.')
     }
     await moveApplications(tx, viewer, rows, next)
+    // One that someone moved here while this ran.
+    if (
+      await tx.$count(applicationTable, eq(applicationTable.stageId, stageId))
+    )
+      throw new Error('Choose where to move the applications.')
     // From here on nobody can add a review for it.
     const [deleted] = await tx
       .select({ name: stage.name })
