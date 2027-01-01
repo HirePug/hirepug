@@ -575,6 +575,13 @@ test('an open interview follows what a teammate changes', async ({
   const box = (name: string | RegExp) =>
     dialog(page).getByRole('checkbox', { name })
   const zone = dialog(page).getByLabel('Time zone')
+  // A name that not every browser lists: the menu has it only while it is chosen.
+  await queryDatabase(
+    'open',
+    `update interview set time_zone = 'Asia/Kolkata' where application_id = $1`,
+    [page.url().split('/').at(-1)!],
+  )
+  await page.reload({ waitUntil: 'networkidle' })
   await button(planned(page), 'Edit').click()
   await notes(page).fill('Typed')
   await expect(box('Mia Mate')).not.toBeChecked()
