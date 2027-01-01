@@ -1396,7 +1396,7 @@ test('a file that HirePug could not fetch is not called refused', async ({
   await expect(page.getByText('Attached to Baker')).toBeVisible()
   await page.goto(application)
   await openTab(page, 'Emails')
-  await expect(messages(page).filter({ hasText: 'cv.pdf' })).toContainText(
+  await expect(files.filter({ hasText: 'cv.pdf' })).toHaveText(
     'cv.pdf Not fetched',
   )
   await expect(notFetched).toHaveCount(2)
