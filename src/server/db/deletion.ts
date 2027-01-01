@@ -26,6 +26,7 @@ import {
   job,
   organization,
   subscription,
+  webhookEndpoint,
 } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 import { deleteFiles } from '#/server/jobs/files.ts'
@@ -34,11 +35,12 @@ import {
   forgetInvitations,
   forgetSentDailyEmails,
 } from '#/server/jobs/email.ts'
+import { forgetCandidates, forgetWebhooks } from '#/server/jobs/webhooks.ts'
 import { logError } from '#/server/log-error.ts'
 
 // Deleting candidates and organizations for good. Most tables follow by
-// themselves (`on delete cascade`). Files and queued emails do not, so those
-// are handled here. As everywhere, `orgId` never comes from client input.
+// themselves (`on delete cascade`). Files, queued emails and webhook deliveries do
+// not, so those are handled here. As everywhere, `orgId` never comes from client input.
 
 const BATCH = 500
 
@@ -77,6 +79,7 @@ async function deleteLocked(tx: Tx, orgId: string, ids: string[]) {
   )
   await forgetEmails(tx, isEmailOfTheirs)
   await forgetSentDailyEmails(tx, orgId)
+  await forgetCandidates(tx, ids)
   // Before the candidates, whose rows lead to the files.
   const resumes = await tx
     .select({ id: application.resumeFileId })
@@ -330,6 +333,7 @@ export async function deleteOrganization(orgId: string, name: string) {
       .where(eq(file.organizationId, orgId))
     await forgetEmails(tx, eq(emailMessage.organizationId, orgId))
     await forgetInvitations(tx, orgId)
+    await forgetWebhooks(tx, eq(webhookEndpoint.organizationId, orgId))
     await tx.delete(organization).where(eq(organization.id, orgId))
     await deleteFiles(tx, [
       ...files.map((row) => row.key),

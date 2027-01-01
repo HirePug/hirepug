@@ -43,6 +43,12 @@ it.each(['owner', 'admin', 'member'] as const)(
   },
 )
 
+it('finds Webhooks for owners and admins', () => {
+  expect(found('owner', 'webhook')).toEqual(['Webhooks'])
+  expect(found('admin', 'webhook')).toEqual(['Webhooks'])
+  expect(found('member', 'webhook')).toEqual([])
+})
+
 it('finds Billing and the audit log only for who has them', () => {
   expect(found('owner', 'billing', true)).toEqual(['Billing'])
   expect(found('owner', 'billing')).toEqual([])

@@ -41,6 +41,7 @@ import { Route as AppSettingsSourcesRouteImport } from './routes/_app/settings/s
 import { Route as AppSettingsStagesRouteImport } from './routes/_app/settings/stages'
 import { Route as AppSettingsTagsRouteImport } from './routes/_app/settings/tags'
 import { Route as AppSettingsTeamRouteImport } from './routes/_app/settings/team'
+import { Route as AppSettingsWebhooksRouteImport } from './routes/_app/settings/webhooks'
 import { Route as AuthInviteInvitationIdRouteImport } from './routes/_auth/invite.$invitationId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
 import { Route as ApiAvatarCandidateIdRouteImport } from './routes/api/avatar.$candidateId'
@@ -234,6 +235,11 @@ const AppSettingsTagsRoute = AppSettingsTagsRouteImport.update({
 const AppSettingsTeamRoute = AppSettingsTeamRouteImport.update({
   id: '/team',
   path: '/team',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsWebhooksRoute = AppSettingsWebhooksRouteImport.update({
+  id: '/webhooks',
+  path: '/webhooks',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const AuthInviteInvitationIdRoute = AuthInviteInvitationIdRouteImport.update({
@@ -452,6 +458,7 @@ export interface FileRoutesByFullPath {
   '/settings/stages': typeof AppSettingsStagesRoute
   '/settings/tags': typeof AppSettingsTagsRoute
   '/settings/team': typeof AppSettingsTeamRoute
+  '/settings/webhooks': typeof AppSettingsWebhooksRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
@@ -516,6 +523,7 @@ export interface FileRoutesByTo {
   '/settings/stages': typeof AppSettingsStagesRoute
   '/settings/tags': typeof AppSettingsTagsRoute
   '/settings/team': typeof AppSettingsTeamRoute
+  '/settings/webhooks': typeof AppSettingsWebhooksRoute
   '/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
@@ -584,6 +592,7 @@ export interface FileRoutesById {
   '/_app/settings/stages': typeof AppSettingsStagesRoute
   '/_app/settings/tags': typeof AppSettingsTagsRoute
   '/_app/settings/team': typeof AppSettingsTeamRoute
+  '/_app/settings/webhooks': typeof AppSettingsWebhooksRoute
   '/_auth/invite/$invitationId': typeof AuthInviteInvitationIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/avatar/$candidateId': typeof ApiAvatarCandidateIdRoute
@@ -652,6 +661,7 @@ export interface FileRouteTypes {
     | '/settings/stages'
     | '/settings/tags'
     | '/settings/team'
+    | '/settings/webhooks'
     | '/invite/$invitationId'
     | '/api/auth/$'
     | '/api/avatar/$candidateId'
@@ -716,6 +726,7 @@ export interface FileRouteTypes {
     | '/settings/stages'
     | '/settings/tags'
     | '/settings/team'
+    | '/settings/webhooks'
     | '/invite/$invitationId'
     | '/api/auth/$'
     | '/api/avatar/$candidateId'
@@ -783,6 +794,7 @@ export interface FileRouteTypes {
     | '/_app/settings/stages'
     | '/_app/settings/tags'
     | '/_app/settings/team'
+    | '/_app/settings/webhooks'
     | '/_auth/invite/$invitationId'
     | '/api/auth/$'
     | '/api/avatar/$candidateId'
@@ -1072,6 +1084,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsTeamRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/webhooks': {
+      id: '/_app/settings/webhooks'
+      path: '/webhooks'
+      fullPath: '/settings/webhooks'
+      preLoaderRoute: typeof AppSettingsWebhooksRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_auth/invite/$invitationId': {
       id: '/_auth/invite/$invitationId'
       path: '/invite/$invitationId'
@@ -1327,6 +1346,7 @@ interface AppSettingsRouteChildren {
   AppSettingsStagesRoute: typeof AppSettingsStagesRoute
   AppSettingsTagsRoute: typeof AppSettingsTagsRoute
   AppSettingsTeamRoute: typeof AppSettingsTeamRoute
+  AppSettingsWebhooksRoute: typeof AppSettingsWebhooksRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppSettingsTemplatesTemplateIdRoute: typeof AppSettingsTemplatesTemplateIdRoute
   AppSettingsTemplatesIndexRoute: typeof AppSettingsTemplatesIndexRoute
@@ -1346,6 +1366,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsStagesRoute: AppSettingsStagesRoute,
   AppSettingsTagsRoute: AppSettingsTagsRoute,
   AppSettingsTeamRoute: AppSettingsTeamRoute,
+  AppSettingsWebhooksRoute: AppSettingsWebhooksRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppSettingsTemplatesTemplateIdRoute: AppSettingsTemplatesTemplateIdRoute,
   AppSettingsTemplatesIndexRoute: AppSettingsTemplatesIndexRoute,

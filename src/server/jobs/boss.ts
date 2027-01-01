@@ -11,6 +11,10 @@ import {
 } from '#/server/jobs/inbound.ts'
 import { registerRetention } from '#/server/jobs/retention.ts'
 import { registerScheduledEmails } from '#/server/jobs/scheduled-emails.ts'
+import {
+  createWebhookQueue,
+  registerWebhookWorker,
+} from '#/server/jobs/webhooks.ts'
 import { runtime } from '#/server/runtime.ts'
 
 export async function startBoss(): Promise<void> {
@@ -21,6 +25,9 @@ export async function startBoss(): Promise<void> {
     connectionString: DATABASE_URL,
     supervise: worker,
     schedule: worker,
+    // How often finished jobs are deleted, once they are old enough for it. They
+    // can name candidates.
+    maintenanceIntervalSeconds: 60 * 60,
   })
   boss.on('error', (error) => console.error('[worker]', error.message))
 
@@ -33,6 +40,7 @@ export async function startBoss(): Promise<void> {
   await createEmailQueue(boss)
   await createFileQueue(boss)
   await createInboundQueue(boss)
+  await createWebhookQueue(boss)
 
   if (worker) {
     await registerHeartbeat(boss)
@@ -41,6 +49,7 @@ export async function startBoss(): Promise<void> {
     await registerDailyEmails(boss)
     await registerFileWorker(boss)
     await registerInboundWorker(boss)
+    await registerWebhookWorker(boss)
     await registerRetention(boss)
     await registerClosingDates(boss)
     runtime.workerRunning = true
