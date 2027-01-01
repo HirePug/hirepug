@@ -234,7 +234,7 @@ export function PersonCell({
       <div className="flex items-center gap-3.5">
         <CandidateAvatar id={row.candidateId} />
         <div className="grid min-w-0 gap-px">
-          <div className="flex min-w-0 items-center">
+          <div className="flex items-center">
             {link}
             {canTag && (
               <TagPicker

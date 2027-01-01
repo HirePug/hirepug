@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useHydrated, useNavigate } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { Bookmark, BookmarkPlus } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useId, useRef, useState } from 'react'
@@ -105,7 +106,9 @@ export function PoolRows({
                   to="/dashboard/candidates/$candidateId"
                   params={{ candidateId: row.id }}
                   state={{ fromPool: true }}
-                  className={personLinkClass}
+                  // Not in the tables whose columns follow their content: a name
+                  // would get no room there.
+                  className={cn(personLinkClass, 'wrap-anywhere')}
                 >
                   {row.fullName}
                 </Link>
