@@ -116,10 +116,10 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
  * `scroll-pb-36`: room for this, and for an error below a field. */
 function DialogBottom({ children }: React.ComponentProps<'div'>) {
   return (
-    // As wide as the dialog, with its padding below. What scrolls behind it
-    // fades out above, and the shadow hides a last line of it below. The margin
-    // is because this is in sight already, in the room that is kept for it.
-    <div className="sticky bottom-0 -mx-7 grid gap-4 bg-background px-7 pb-7 shadow-[0_1px_var(--background)] before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2.5 before:bg-linear-to-t before:from-background [&_*]:-scroll-mb-36">
+    // As wide as the dialog, with its padding below. The line tells that there can
+    // be more behind it, and the shadow hides a last line of that below. The
+    // margin is because this is in sight already, in the room kept for it.
+    <div className="sticky bottom-0 -mx-7 grid gap-4 border-t border-input bg-background px-7 pt-3 pb-7 shadow-[0_1px_var(--background)] [&_*]:-scroll-mb-36">
       {children}
     </div>
   )
