@@ -479,7 +479,7 @@ function Candidates() {
       {canManage && (
         <Link
           to="/dashboard/candidates/deleted"
-          className="ml-auto flex min-h-11 items-center font-semibold text-link hover:text-primary"
+          className="flex min-h-11 items-center font-semibold text-link hover:text-primary sm:ml-auto"
         >
           Recently deleted
         </Link>

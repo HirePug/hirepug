@@ -116,7 +116,7 @@ test('a time limit warns before it deletes anyone', async ({ page }, {
   const warning = page.getByRole('alertdialog')
   await expect(warning).toContainText('Delete 1 candidate tonight?')
   await expect(warning).toContainText(
-    "They have no active application, and it is 1 or more days since their last one was closed or they were added to the talent pool. All their details and files will be removed. You can't undo this.",
+    'They have no active application, and it is 1 or more days since their last one was closed or they were added to the talent pool. They move to Recently deleted, where you can restore them for 30 days. After that their details and files are deleted for good.',
   )
   await warning.getByRole('button', { name: 'Go back' }).click()
   await page.reload()
@@ -328,7 +328,7 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
   await page.unroute('**/_serverFn/**')
   await saveButton(page).click()
   await expect(
-    page.getByText('Saved. Nothing will be deleted on its own.'),
+    page.getByText('Saved. Nobody will be deleted automatically.'),
   ).toBeVisible()
 })
 

@@ -1050,9 +1050,9 @@ async function stopScheduled(
   )
 }
 
-/** Cancels what waits for people who were rejected, withdrew or were deleted. For people who
- * were moved, only the automatic email of the stage that they left. The caller has
- * locked their applications. */
+/** Cancels what waits for people who were rejected, withdrew or were deleted. For
+ * people who were moved, only the automatic email of the stage that they left. The
+ * caller has locked their applications. */
 export const cancelScheduledEmails = (
   tx: Tx,
   orgId: string,
