@@ -495,6 +495,23 @@ test('a template that is opened again during its save keeps the files of both', 
   await button(page, 'Discard').click()
   await reload()
 
+  // A file that is chosen again in its own place stays.
+  const answered = await holdReload(page)
+  await button(page, 'Remove f.pdf').click()
+  await choose(page, page, pdf('f.pdf'))
+  // The list is loaded again only once the answer is in the page.
+  const loading = page.waitForRequest(
+    (sent) => sent.method() === 'GET' && sent.url().includes('/_serverFn/'),
+  )
+  await save.click()
+  await loading
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'f.pdf')
+  answered()
+  await expect(link(page, 'Edit Visit')).toBeVisible()
+  await edit()
+  await reload()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'f.pdf')
+
   // Too large together: nothing is dropped.
   await choose(page, page, pdf('big.pdf', 6 * MB))
   held = await holdSending(page)

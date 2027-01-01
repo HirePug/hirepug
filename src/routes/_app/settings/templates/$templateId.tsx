@@ -112,7 +112,8 @@ function followFiles(
   const isIn = (files: Attachment[], { id }: Attachment) =>
     files.some((file) => file.id === id)
   const kept = saved.filter((file, index) => {
-    if (isIn(shown, file)) return isIn(draft, file)
+    if (isIn(draft, file)) return true
+    if (isIn(shown, file)) return false
     // One that was just saved gets another id when the list is loaded again.
     const before = shown[index]
     return (
