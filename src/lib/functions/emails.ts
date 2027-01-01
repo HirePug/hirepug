@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -41,6 +42,20 @@ export const templatesQuery = queryOptions({
   queryKey: ['templates'],
   queryFn: () => listTemplates(),
 })
+
+/** Ends after 2 seconds, but never on the server, whose pages are complete. */
+const longEnough = () =>
+  new Promise<void>((resolve) => {
+    if (typeof document !== 'undefined') setTimeout(resolve, 2000)
+  })
+
+/** Loads whether email is set up, for a page that opens. Never fails: without it,
+ * the page still works. Only the first time, or the next page would wait while
+ * this one tries again. An answer that takes too long still shows when it comes. */
+export const askIfEmailIsSetUp = (queryClient: QueryClient) =>
+  queryClient.getQueryState(templatesQuery.queryKey)
+    ? undefined
+    : Promise.race([queryClient.prefetchQuery(templatesQuery), longEnough()])
 
 const filesSchema = z.array(attachmentSchema)
 

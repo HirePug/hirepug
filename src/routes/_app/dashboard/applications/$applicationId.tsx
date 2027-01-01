@@ -120,19 +120,13 @@ import type {
   ApplicationDetails,
   ApplicationEmail as Email,
 } from '#/lib/functions/applications.ts'
-import { templatesQuery } from '#/lib/functions/emails.ts'
+import { askIfEmailIsSetUp } from '#/lib/functions/emails.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   markRead,
   showAsRead as showNotificationsAsRead,
 } from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
-
-/** Ends after 2 seconds, but never on the server, whose pages are complete. */
-const longEnough = () =>
-  new Promise<void>((resolve) => {
-    if (typeof document !== 'undefined') setTimeout(resolve, 2000)
-  })
 
 export const Route = createFileRoute(
   '/_app/dashboard/applications/$applicationId',
@@ -144,11 +138,7 @@ export const Route = createFileRoute(
   loader: async ({ context: { queryClient }, params }) => {
     const [application] = await Promise.all([
       queryClient.ensureQueryData(applicationQuery(params.applicationId)),
-      // Says whether email is set up. Never fails: without it, the page still
-      // works. Only the first time, or the next page would wait while this one
-      // tries again. An answer that takes too long still shows when it comes.
-      queryClient.getQueryState(templatesQuery.queryKey) ??
-        Promise.race([queryClient.prefetchQuery(templatesQuery), longEnough()]),
+      askIfEmailIsSetUp(queryClient),
     ])
     return application
   },

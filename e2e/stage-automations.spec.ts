@@ -166,6 +166,34 @@ test('a stage gets an automatic email with the keyboard, and Undo brings back wh
   await expect(row(page, 'Offer')).not.toContainText('Automatic email after')
 })
 
+test('the stages open when nobody answers whether email is set up', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Silent Stages')
+  await createBoard(page, 'Designer', {})
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if ((await response.text()).includes('"templates"')) await answered
+    await route.fulfill({ response })
+  })
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(opener(page)).toBeVisible({ timeout: 5000 })
+  await opener(page).click()
+  await expect(panel(page)).not.toContainText('Email is not set up')
+  await subject(page).fill('Our talk')
+  // Late, and nothing that someone writes is lost.
+  answer()
+  await expect(panel(page)).toContainText('Email is not set up on this server')
+  await expect(subject(page)).toHaveValue('Our talk')
+  await message(page).fill('Hello')
+  await button(panel(page), 'Save').click()
+  await expect(row(page, 'Interview')).toContainText('after 30 minutes')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('what is typed stays after a refused save, and saving again works', async ({
   page,
 }) => {

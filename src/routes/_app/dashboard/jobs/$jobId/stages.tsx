@@ -9,7 +9,7 @@ import {
 import { StageList } from '#/components/stage-list.tsx'
 import { TraitsEditor, traitsLine } from '#/components/traits-editor.tsx'
 import type { AutomaticEmail } from '#/lib/email-templates.ts'
-import { templatesQuery } from '#/lib/functions/emails.ts'
+import { askIfEmailIsSetUp } from '#/lib/functions/emails.ts'
 import {
   deleteStage,
   jobQuery,
@@ -23,12 +23,8 @@ import {
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/stages')({
   // The stage to show first, for links from the board.
   validateSearch: z.object({ stage: z.uuid().optional().catch(undefined) }),
-  // Says whether email is set up, for the form of an automatic email. Never fails,
-  // and only the first time: without it, the page still works.
-  loader: ({ context: { queryClient } }) =>
-    queryClient.getQueryState(templatesQuery.queryKey)
-      ? undefined
-      : queryClient.prefetchQuery(templatesQuery),
+  // For the form of an automatic email.
+  loader: ({ context: { queryClient } }) => askIfEmailIsSetUp(queryClient),
   component: Stages,
 })
 
