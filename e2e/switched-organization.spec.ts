@@ -489,7 +489,10 @@ async function expectNoFile(page: Page, click: () => Promise<void>) {
   page.on('download', count)
   // Without the message of a refusal before this one.
   await expect(page.getByText(message)).toHaveCount(0, { timeout: 10_000 })
+  const refused = page.waitForResponse((response) => response.status() === 409)
   await click()
+  // The short time after it is for the page, not for the server to answer.
+  await refused
   await expectRefusal(page)
   expect(files).toBe(0)
   page.off('download', count)
