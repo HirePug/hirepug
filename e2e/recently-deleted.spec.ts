@@ -236,7 +236,7 @@ test('a failed change leaves the person there and says why', async ({
 
   // Without an answer.
   const sending = await holdSending(page)
-  await restore(page, 'Dee Four').click()
+  await restore(page, 'Dee Four').press('Enter')
   await expect(restore(page, 'Dee Four')).toHaveAttribute(
     'aria-disabled',
     'true',

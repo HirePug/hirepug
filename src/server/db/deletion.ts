@@ -309,8 +309,8 @@ export function deletePermanently(
 }
 
 /** Deletes the sample job and its candidates for good, with all that the team added
- * to them, also those in Recently deleted. Does nothing when they are gone already. Not in the audit log: these are
- * nobody's personal data. */
+ * to them, also those in Recently deleted. Does nothing when they are gone already.
+ * Not in the audit log: these are nobody's personal data. */
 export function removeSampleData(orgId: string) {
   return getDb().transaction(async (tx) => {
     const [sample] = await tx
