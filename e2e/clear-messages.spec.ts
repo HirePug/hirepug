@@ -1368,9 +1368,9 @@ test('after a failed save in the settings, the focus is back on Save', async ({
     await expect(field).toHaveValue(typed)
 
     // Someone who went on to another control stays there. The fields of a
-    // template are off meanwhile.
+    // template and its test are off meanwhile.
     const other =
-      name === 'Save template' ? button(page, 'Send me a test') : field
+      name === 'Save template' ? button(page, 'All templates') : field
     const { promise, resolve } = Promise.withResolvers<void>()
     held = promise
     await page.keyboard.press('Enter')
