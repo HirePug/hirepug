@@ -3,15 +3,15 @@ import { crc32 } from 'node:zlib'
 type ZipFile = { name: string; content: Uint8Array }
 
 /**
- * A zip file. Does not compress, because PDF and DOCX files already are.
- * shortcut: all in memory and at most 4 GB. Stream it if it ever holds more
- * than one person's resumes.
+ * A zip file, in parts. Asks for a file only once the parts before it are taken,
+ * and does not keep it. Does not compress, because PDF and DOCX files already are.
+ * shortcut: fails above 4 GB. Add ZIP64 if one person ever has more.
  */
-export function zip(files: ZipFile[]): Uint8Array<ArrayBuffer> {
-  const parts: Uint8Array[] = []
-  const directory: Uint8Array[] = []
+export async function* zip(files: AsyncIterable<ZipFile>) {
+  const directory: Buffer[] = []
+  let count = 0
   let offset = 0
-  for (const { name, content } of files) {
+  for await (const { name, content } of files) {
     const path = Buffer.from(name)
     // The fields that a file's own header and its directory entry share.
     const shared = Buffer.alloc(26)
@@ -29,18 +29,18 @@ export function zip(files: ZipFile[]): Uint8Array<ArrayBuffer> {
     // Made on Unix: some programs misread accents in names from elsewhere.
     directory.push(Buffer.from('PK\x01\x02\x14\x03'), shared, entry, path)
 
-    const local = [Buffer.from('PK\x03\x04'), shared, path, content]
-    parts.push(...local)
-    offset += local.reduce((sum, part) => sum + part.length, 0)
+    const header = Buffer.concat([Buffer.from('PK\x03\x04'), shared, path])
+    yield header
+    yield content
+    offset += header.length + content.length
+    count++
   }
+  const list = Buffer.concat(directory)
   const end = Buffer.alloc(22)
   end.write('PK\x05\x06')
-  end.writeUInt16LE(files.length, 8)
-  end.writeUInt16LE(files.length, 10)
-  end.writeUInt32LE(
-    directory.reduce((sum, part) => sum + part.length, 0),
-    12,
-  )
+  end.writeUInt16LE(count, 8)
+  end.writeUInt16LE(count, 10)
+  end.writeUInt32LE(list.length, 12)
   end.writeUInt32LE(offset, 16)
-  return new Uint8Array(Buffer.concat([...parts, ...directory, end]))
+  yield Buffer.concat([list, end])
 }

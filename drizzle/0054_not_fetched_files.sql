@@ -1,0 +1,1 @@
+ALTER TABLE "email_attachment" ADD COLUMN "not_fetched" boolean DEFAULT false NOT NULL;

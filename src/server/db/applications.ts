@@ -939,10 +939,15 @@ const emailColumns = {
   isUnread: sql<boolean>`(${isUnread})`,
   /** In the order of the email. Without a `fileId` if it was not saved. */
   attachments: sql<
-    { name: string; fileId: string | null; size: number | null }[]
+    {
+      name: string
+      fileId: string | null
+      notFetched: boolean
+      size: number | null
+    }[]
   >`(
     select coalesce(
-      json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}, 'size', ${file.sizeBytes}) order by ${emailAttachment.position}),
+      json_agg(json_build_object('name', ${emailAttachment.name}, 'fileId', ${emailAttachment.fileId}, 'notFetched', ${emailAttachment.notFetched}, 'size', ${file.sizeBytes}) order by ${emailAttachment.position}),
       '[]'
     )
     from ${emailAttachment} left join ${file} on ${file.id} = ${emailAttachment.fileId}

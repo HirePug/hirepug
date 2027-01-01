@@ -1021,6 +1021,9 @@ export const emailAttachment = pgTable(
       .references(() => emailMessage.id, { onDelete: 'cascade' }),
     // Empty when it was not saved.
     fileId: uuid().references(() => file.id, { onDelete: 'set null' }),
+    /** HirePug could not get or store it. Otherwise, one that was not saved was
+     * refused. */
+    notFetched: boolean().notNull().default(false),
     name: text().notNull(),
     // Within the email.
     position: integer().notNull(),

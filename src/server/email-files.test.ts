@@ -310,15 +310,15 @@ describe('an email to a candidate', () => {
     // Also for the one above the limit.
     expect(await attachments(ids[2]!)).toEqual(['a.pdf'])
     const { candidate } = await find(ids[2]!)
-    const download = Buffer.from(
-      (await exportCandidate(viewer(), candidate.id))!,
-    )
+    const download = await new Response(
+      await exportCandidate(viewer(), candidate.id),
+    ).text()
     for (const part of [
       '"status": "not_sent"',
       '"unsentReason": "daily_limit"',
       'attachments/1 a.pdf',
     ])
-      expect(download.includes(part)).toBe(true)
+      expect(download).toContain(part)
 
     for (const [index, left] of [1, 1, 0].entries()) {
       const person = (await find(ids[index]!)).candidate.id
@@ -352,11 +352,55 @@ describe('an email to a candidate', () => {
     await send(id, [pdf('a.pdf')])
     await schedule(id, [pdf('b.pdf')])
     const { candidate } = await find(id)
-    const download = Buffer.from(
-      (await exportCandidate(viewer(), candidate.id))!,
-    )
+    const download = await new Response(
+      await exportCandidate(viewer(), candidate.id),
+    ).text()
     for (const part of ['attachments/1 b.pdf', 'attachments/2 a.pdf'])
-      expect(download.includes(part)).toBe(true)
+      expect(download).toContain(part)
+  })
+})
+
+describe('the download of the data', () => {
+  /** Starts the download of someone with three files. */
+  async function start() {
+    const id = await apply('Grace')
+    await send(id, [pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf')])
+    const { candidate } = await find(id)
+    const get = vi.spyOn(localDriver, 'get')
+    onTestFinished(() => get.mockRestore())
+    const download = (await exportCandidate(viewer(), candidate.id))!
+    return { get, reader: download.getReader() }
+  }
+  async function readAll(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+  ): Promise<void> {
+    while (!(await reader.read()).done);
+  }
+
+  it('reads a file only when it gets to it', async () => {
+    const { get, reader } = await start()
+    expect(get).not.toHaveBeenCalled()
+    await reader.read()
+    expect(get).toHaveBeenCalledTimes(1)
+    await readAll(reader)
+    expect(get).toHaveBeenCalledTimes(3)
+  })
+
+  it('fails when the storage does, without private data in the log', async () => {
+    const { get, reader } = await start()
+    await reader.read()
+    get.mockRejectedValueOnce(new Error('disk'))
+    await expect(readAll(reader)).rejects.toThrow('The export failed.')
+    const log = vi.mocked(console.error).mock.calls
+    expect(log).toEqual([['[export]', new Error('disk')]])
+  })
+
+  it('fails when its files are deleted meanwhile', async () => {
+    const { reader } = await start()
+    await reader.read()
+    await deleteOrganization(orgA, 'Acme')
+    expect(await stored()).toBe(0)
+    await expect(readAll(reader)).rejects.toThrow('The export failed.')
   })
 })
 

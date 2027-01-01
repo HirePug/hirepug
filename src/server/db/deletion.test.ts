@@ -297,11 +297,11 @@ describe('deleteCandidate', () => {
       .where(eq(application.id, grace.id))
     // The application, and the emails in the queue.
     expect((await rowsWith(replyToken!)).length).toBeGreaterThan(1)
-    const exported = await exportCandidate(
-      asOwner(orgA, ada),
-      grace.candidateId,
-    )
-    expect(Buffer.from(exported!).includes(replyToken!)).toBe(false)
+    const exported = await new Response(
+      await exportCandidate(asOwner(orgA, ada), grace.candidateId),
+    ).text()
+    expect(exported).toContain('"fullName": "Grace"')
+    expect(exported).not.toContain(replyToken)
 
     const [later] = (await applications.findApplication(
       asOwner(orgA, ada),
@@ -360,7 +360,10 @@ it('someone in two jobs with one resume can be downloaded and deleted', async ()
   })
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
   const path = join(folder, 'export.zip')
-  writeFileSync(path, (await exportCandidate(viewer, candidateId))!)
+  writeFileSync(
+    path,
+    await new Response(await exportCandidate(viewer, candidateId)).bytes(),
+  )
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
   expect(data.candidate).toMatchObject(details)
@@ -1219,7 +1222,12 @@ it('exportCandidate has the data and the resume, and only for the team', async (
 
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
   const path = join(folder, 'export.zip')
-  writeFileSync(path, (await exportCandidate(asOwner(orgA, ada), candidateId))!)
+  writeFileSync(
+    path,
+    await new Response(
+      await exportCandidate(asOwner(orgA, ada), candidateId),
+    ).bytes(),
+  )
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
   expect(data).toMatchObject({
@@ -1331,7 +1339,12 @@ it('exportCandidate has every email of a long conversation', async () => {
     )
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-export-'))
   const path = join(folder, 'export.zip')
-  writeFileSync(path, (await exportCandidate(asOwner(orgA, ada), candidateId))!)
+  writeFileSync(
+    path,
+    await new Response(
+      await exportCandidate(asOwner(orgA, ada), candidateId),
+    ).bytes(),
+  )
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
   expect(data.applications[0].emails).toHaveLength(45)
