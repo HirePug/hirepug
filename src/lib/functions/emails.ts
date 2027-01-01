@@ -44,7 +44,7 @@ export const templatesQuery = queryOptions({
 })
 
 /** Ends after 2 seconds, but never on the server, whose pages are complete. */
-const longEnough = () =>
+export const longEnough = () =>
   new Promise<void>((resolve) => {
     if (typeof document !== 'undefined') setTimeout(resolve, 2000)
   })

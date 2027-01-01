@@ -24,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { untilClosed } from '#/components/actions.tsx'
 import { signOut } from '#/components/auth-page.tsx'
-import { confirmLeaving } from '#/components/candidate-stepper.tsx'
+import { confirmLeaving, formSaveKey } from '#/components/candidate-stepper.tsx'
 import { GlobalSearch } from '#/components/global-search.tsx'
 import { Messages } from '#/components/messages.tsx'
 import {
@@ -227,10 +227,11 @@ function AppLayout() {
   const savingSettings = useIsMutating({
     mutationKey: notificationSettingsQuery.queryKey,
   })
+  const savingForms = useIsMutating({ mutationKey: formSaveKey })
   // Here, because the saves go on elsewhere in HirePug, which asks nothing.
   useBlocker({
     shouldBlockFn: () => false,
-    disabled: savingSettings === 0 || outside,
+    disabled: savingSettings + savingForms === 0 || outside,
   })
   // Signed out in another tab, or no longer in any organization. The server then
   // sends them to the right page, and nothing of the account stays in memory. In

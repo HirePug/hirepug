@@ -1,6 +1,8 @@
 import { queryOptions } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { longEnough } from '#/lib/functions/emails.ts'
 import { defaultStagesQuery } from '#/lib/functions/organization.ts'
 import { requireAdmin, requireMember } from '#/lib/middleware.ts'
 import { forRole } from '#/server/db/managed-list.ts'
@@ -31,6 +33,18 @@ export const scorecardsQuery = queryOptions({
   // land on what takes its place.
   refetchOnReconnect: false,
 })
+
+/** Loads them for a page that opens. Never fails, and never takes long: without
+ * them, the page still works. Waits also for what started when the pointer came to
+ * the link, but not again after a failure. */
+export function askForScorecards(queryClient: QueryClient) {
+  const known = queryClient.getQueryState(scorecardsQuery.queryKey)
+  if (known?.data || known?.errorUpdateCount) return
+  return Promise.race([
+    queryClient.prefetchQuery(scorecardsQuery),
+    longEnough(),
+  ])
+}
 
 export const addScorecard = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])

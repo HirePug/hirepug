@@ -1,7 +1,8 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
   closeStage,
+  comeBack,
   createBoard,
   expect,
   holdScripts,
@@ -554,6 +555,121 @@ test('stars stay when another scorecard is chosen', async ({ page }) => {
   await expectKept()
 })
 
+test('stars that are not saved keep their scorecard when the draft is deleted', async ({
+  page,
+}) => {
+  const company = 'Left Stars'
+  const address = await openCandidate(page, company)
+  await open(page, address)
+  await openStage(page, 'Screening')
+  /** As another tab does, until this star goes. */
+  const deleteDraft = async (going: Locator) => {
+    await queryDatabase(
+      'open',
+      `delete from review using organization
+       where organization.id = organization_id and organization.name = $1`,
+      [company],
+    )
+    // The page does not ask again within a second.
+    await expect(async () => {
+      await comeBack(page)
+      await expect(going).not.toBeChecked({ timeout: 500 })
+    }).toPass()
+  }
+  await menu(page).selectOption('Skills interview')
+  await star(page, 'Job knowledge', 3).check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+  await star(page, 'Problem solving', 4).check()
+  await expect(page.getByText(/^Draft not saved\./)).toBeVisible()
+  await deleteDraft(star(page, 'Job knowledge', 3))
+  await expect(star(page, 'Problem solving', 4)).toBeChecked()
+  await expect(menu(page).locator('option:checked')).toHaveText(
+    'Skills interview',
+  )
+  await expect(page.getByText('Not on this scorecard')).toHaveCount(0)
+
+  // Nothing is left of a draft that was saved.
+  await page.unrouteAll({ behavior: 'wait' })
+  await star(page, 'Problem solving', 5).check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await deleteDraft(star(page, 'Problem solving', 5))
+  await expect(menu(page)).toHaveValue('')
+})
+
+test('a review goes back to a scorecard that was archived since', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Returned Cards'
+  const address = await openCandidate(page, company)
+  await setTraits(company, screening)
+  await open(page, address)
+  await openStage(page, 'Screening')
+  const saved = async () => {
+    const [review] = await queryDatabase<{ name: string | null }>(
+      'open',
+      `select scorecard->>'name' as name from review
+       join organization on organization.id = organization_id
+       where organization.name = $1`,
+      [company],
+    )
+    return review?.name
+  }
+  const chosen = menu(page).locator('option:checked')
+  await menu(page).selectOption('Skills interview')
+  await star(page, 'Job knowledge', 3).check()
+  await expect.poll(saved).toBe('Skills interview')
+  await queryDatabase(
+    'open',
+    `update scorecard set archived = true from organization
+     where organization.id = organization_id and organization.name = $1
+       and scorecard.name = 'Skills interview'`,
+    [company],
+  )
+  await open(page, address)
+  await openStage(page, 'Screening')
+  const refused = page.getByText(/no longer in the list/)
+  /** Chooses another one, and this one again while that is being saved. */
+  const goBack = async (other: string) => {
+    const { release } = await holdSending(page)
+    const sent = page.waitForRequest((request) => request.method() === 'POST')
+    await menu(page).selectOption(other)
+    await sent
+    await menu(page).selectOption('Skills interview')
+    return release
+  }
+  for (const other of ['Values interview', 'Scorecard of this stage']) {
+    const release = await goBack(other)
+    release()
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await expect(chosen).toHaveText('Skills interview')
+    await expect.poll(saved).toBe('Skills interview')
+    await page.unrouteAll({ behavior: 'wait' })
+
+    // Also once that is saved.
+    await menu(page).selectOption(other)
+    await expect.poll(saved).toBe(other.startsWith('Values') ? other : null)
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await menu(page).selectOption('Skills interview')
+    await expect.poll(saved).toBe('Skills interview')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await expect(refused).toHaveCount(0)
+    await expect(star(page, 'Job knowledge', 3)).toBeChecked()
+  }
+
+  const release = await goBack('Values interview')
+  await verdict(page, 'Yes').check()
+  await button(page, 'Submit review').click()
+  release()
+  await expect(page.getByText('Review submitted')).toBeVisible()
+  await expect(page.getByText('Scorecard: Skills interview')).toBeVisible()
+  await expect(page.getByText('3 of 5')).toHaveCount(2)
+  await expect(refused).toHaveCount(0)
+})
+
 test('a scorecard that left the list is refused, and the form stays', async ({
   page,
 }) => {
@@ -585,11 +701,96 @@ test('a scorecard that left the list is refused, and the form stays', async ({
   }
 })
 
-test('the form works when the scorecards do not load', async ({ page }) => {
-  await openCandidate(page, 'Lost Menus')
-  await page.route('**/_serverFn/**', (route) =>
-    route.request().method() === 'GET' ? route.abort() : route.continue(),
+/** Whether these are the scorecards of the settings: only they have the names. */
+const hasScorecards = async (answer: { text: () => Promise<string> }) =>
+  (await answer.text()).includes('Values interview')
+
+/** Says what happens when the page asks for them. */
+const loadScorecards = (page: Page, handle: (route: Route) => Promise<void>) =>
+  page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    return (await hasScorecards(response))
+      ? handle(route)
+      : route.fulfill({ response })
+  })
+
+test('the stars do not move when there is no scorecard to choose', async ({
+  page,
+}) => {
+  const company = 'Steady Forms'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  await setTraits(company, screening)
+  // A company gets its first ones when someone asks for them.
+  await page.goto('/settings/scorecards')
+  await queryDatabase(
+    'open',
+    `update scorecard set archived = true from organization
+     where organization.id = organization_id and organization.name = $1`,
+    [company],
   )
+  // A connection that is not quick.
+  await loadScorecards(page, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await route.continue()
+  })
+  await open(page, board)
+  const expectStill = async () => {
+    const seen = await page.evaluateHandle(() => {
+      const all = { menus: 0, places: new Set<number>() }
+      new MutationObserver(() => {
+        const form = document.querySelector('[data-stage-drawer] form')
+        const first = form?.querySelector('[type=radio]')
+        if (form?.querySelector('[name=scorecard]')) all.menus++
+        if (first) all.places.add(first.getBoundingClientRect().top)
+      }).observe(document.body, { childList: true, subtree: true })
+      return all
+    })
+    // The form asks again, for what changed since.
+    const answer = page.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') && hasScorecards(response),
+    )
+    await openStage(page, 'Screening')
+    await expect(star(page, 'Motivation', 1)).toBeVisible()
+    await answer
+    await expect(menu(page)).toHaveCount(0)
+    expect(
+      await seen.evaluate(({ menus, places }) => [menus, places.size]),
+    ).toEqual([0, 1])
+  }
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await expectStill()
+  await page.reload()
+  await expect(button(row(page), 'Screening')).toBeEnabled()
+  await expectStill()
+})
+
+test('a page opens although the scorecards take long', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Late Menus')
+  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  const held = Promise.withResolvers<void>()
+  await loadScorecards(page, async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openStage(page, 'Screening')
+  await expect(menu(page).getByRole('option')).toHaveText(['Loading…'])
+  await verdict(page, 'Yes').check()
+  held.resolve()
+  await expect(menu(page).getByRole('option')).not.toHaveText(['Loading…'])
+  await expect(verdict(page, 'Yes')).toBeChecked()
+})
+
+test('the form works when the scorecards do not load', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Lost Menus')
+  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  await loadScorecards(page, (route) => route.abort())
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
   await openStage(page, 'Screening')
   await expect(menu(page).getByRole('option')).toHaveText(['Loading…'])
   await takeaways(page).fill('Fine without')

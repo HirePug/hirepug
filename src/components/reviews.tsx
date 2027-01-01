@@ -773,6 +773,16 @@ function ReviewForm({
     setChoice(next)
   }
   const scorecard = choice?.traits ?? stage.scorecard
+  /** The scorecards that the draft had while the form is open. They can be chosen
+   * again, also when they were archived since. */
+  const [had, setHad] = useState<ChosenScorecard[]>([])
+  const last = saved?.scorecard
+  if (last && !had.some(({ id }) => id === last.id)) setHad([...had, last])
+  /** What the server needs to know of the one that is chosen. */
+  const chosenCard = () => {
+    const id = chosen.current?.id ?? null
+    return { scorecardId: id, hadScorecard: had.some((row) => row.id === id) }
+  }
   const { root, setFocus } = useListFocus(false)
   /** What someone can choose. What the draft was saved with stays the same, also
    * when it was changed or archived in the settings since then. */
@@ -783,11 +793,12 @@ function ReviewForm({
     const all = [
       ...inSettings.map((row) => kept.find(({ id }) => id === row.id) ?? row),
       ...kept,
+      ...had,
     ]
     return all.filter(
       (row, index) =>
         all.findIndex(({ id }) => id === row.id) === index &&
-        (kept.includes(row) || isOther(row)),
+        (kept.includes(row) || had.includes(row) || isOther(row)),
     )
   }
   /** All that is in the form. */
@@ -863,7 +874,7 @@ function ReviewForm({
     async () => {
       const input = {
         ...reviewSchema.parse(read(box.current!)),
-        scorecardId: chosen.current?.id ?? null,
+        ...chosenCard(),
       }
       // Keeps the form when the stage turns out to be deleted.
       onChange()
@@ -987,9 +998,8 @@ function ReviewForm({
         )
       }
       inDoubt.current = true
-      const scorecardId = now.scorecard?.id ?? null
       const reviews = await send(
-        saveReviewDraft({ data: { ...to, ...data, scorecardId } }),
+        saveReviewDraft({ data: { ...to, ...data, ...chosenCard() } }),
       )
       inDoubt.current = false
       const latest = reviews.find((row) => row.stageId === stage.id)?.own
@@ -1089,6 +1099,8 @@ function ReviewForm({
     const next = merge(filledIn(box.current), saved ?? empty, own ?? empty)
     // Nobody can change it any more.
     if (isSubmitted) next.scorecard = own.scorecard
+    // What is left here stays with its traits.
+    if (!own && isFilled(next)) next.scorecard = chosen.current
     /** Not when it is the same, or the cursor would move. */
     const fill = (field: HTMLTextAreaElement | null, text: string) => {
       if (field && field.value.trim() !== text) field.value = text

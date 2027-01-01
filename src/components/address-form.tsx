@@ -10,6 +10,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { addressSchema } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
 import { countries } from '#/lib/countries.ts'
+import { keysOf } from '#/lib/jobs.ts'
 
 /** Two fields next to each other, where there is room. */
 const rowClass = 'flex flex-wrap items-start gap-4 *:min-w-0 *:flex-[1_1_200px]'
@@ -32,15 +33,25 @@ export function AddressForm({
 }) {
   const noteId = useId()
   const { form, errors, formError, pending } = useForm(addressSchema, onSave)
-  // Undefined until someone chooses, so that it follows a change by someone else.
-  const [chosen, setChosen] = useState<string>()
-  const savedCountry = address?.countryCode ?? ''
+  // Only what someone changed here, so that the rest follows a change by someone
+  // else.
+  const [changed, setChanged] = useState<Partial<Address>>({})
+  const savedPart = (part: keyof Address) => address?.[part] ?? ''
+  const isUnsaved = keysOf(changed).some(
+    (part) => changed[part]?.trim() !== savedPart(part),
+  )
   const field = (part: keyof Address) => ({
     name: part,
-    defaultValue: address?.[part],
+    value: changed[part] ?? savedPart(part),
+    onChange: ({ target: { value } }: { target: { value: string } }) =>
+      setChanged((now) => ({ ...now, [part]: value })),
     error: errors[part],
     // Not the home address of whoever fills this in.
     autoComplete: 'off',
+  })
+  const textField = (part: keyof Address) => ({
+    ...field(part),
+    readOnly: pending,
   })
   return (
     <form
@@ -70,29 +81,21 @@ export function AddressForm({
           job here is not remote. For a remote job they see only the country.
         </p>
       </div>
-      <Field label="Street and number" autoFocus {...field('address')} />
+      <Field label="Street and number" autoFocus {...textField('address')} />
       <div className={rowClass}>
-        <Field label="Postal code" {...field('postalCode')} />
+        <Field label="Postal code" {...textField('postalCode')} />
         <Field
           label="City"
           hint="If you leave this empty, job sites get the name of the location as the city."
-          {...field('city')}
+          {...textField('city')}
         />
       </div>
-      <div
-        className={rowClass}
-        // The text fields tell by themselves.
-        data-unsaved={
-          (chosen ?? savedCountry) === savedCountry ? undefined : ''
-        }
-      >
-        <Field label="Region or state" {...field('region')} />
+      <div className={rowClass} data-unsaved={isUnsaved ? '' : undefined}>
+        <Field label="Region or state" {...textField('region')} />
         <NativeSelectField
           label="Country"
+          disabled={pending}
           {...field('countryCode')}
-          defaultValue={undefined}
-          value={chosen ?? savedCountry}
-          onChange={(event) => setChosen(event.target.value)}
         >
           <option value="">No country</option>
           {Object.entries(countries).map(([code, country]) => (
