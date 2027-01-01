@@ -654,33 +654,75 @@ describe('signing in', () => {
   )
 })
 
-/** Each ends with the cookies from before it, and those of its answer. */
-const changes = {
+/** Each is ready to be done with the cookies that it gives. */
+const starts = {
   on: async () => {
     const server = await startServer({})
-    const { cookie, id, orgId } = await signUp(server)
-    const { cookie: now } = await turnOn(server, cookie, { password })
-    return { server, id, orgId, old: cookie, now }
+    const person = await signUp(server)
+    const { key } = await startSetup(server, person.cookie, { password })
+    const submit = (cookie: string) =>
+      server.request('/two-factor/verify-totp', { code: totp(key) }, cookie)
+    return { server, ...person, submit }
   },
   off: async () => {
     const { server, id, orgId, cookie } = await withTwoFactor()
     // The one from before turning it on.
     await goBy(31)
-    const off = await server.request(
-      '/two-factor/disable',
-      { password },
-      cookie,
-    )
-    expect(off.status).toBe(200)
-    return { server, id, orgId, old: cookie, now: cookiesOf(off) }
+    const submit = (now: string) =>
+      server.request('/two-factor/disable', { password }, now)
+    return { server, id, orgId, cookie, submit }
   },
 }
 
-describe.each(Object.entries(changes))(
+/** Ends with the cookies from before the change, and those of its answer. */
+async function change(start: (typeof starts)[keyof typeof starts]) {
+  const { submit, cookie: old, ...rest } = await start()
+  const answer = await submit(old)
+  expect(answer.status).toBe(200)
+  return { ...rest, old, now: cookiesOf(answer) }
+}
+
+async function joinOther(userId: string) {
+  const [other] = await getDb()
+    .insert(organization)
+    .values({ name: 'Other', slug: 'other' })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId, organizationId: other!.id, role: 'member' })
+  return other!.id
+}
+
+const companyOf = async ({ request }: Server, cookie: string) => {
+  const answer = await json(await request('/get-session', undefined, cookie))
+  return (answer as { session: { activeOrganizationId: string } }).session
+    .activeOrganizationId
+}
+
+/** The switch of the menu, and that of an address of another company. */
+const switches = {
+  'the menu': async (server: Server, cookie: string, _: string, to: string) => {
+    const answer = await server.request(
+      '/organization/set-active',
+      { organizationId: to },
+      cookie,
+    )
+    expect(answer.status).toBe(200)
+    return answer
+  },
+  'an address': async (
+    server: Server,
+    cookie: string,
+    userId: string,
+    to: string,
+  ) => switchOrganization(userId, await sessionId(server, cookie), to),
+}
+
+describe.each(Object.entries(starts))(
   'the session from before turning it %s',
-  (_, change) => {
+  (_, start) => {
     it('works for 30 seconds, however often it is used', async () => {
-      const { server, orgId, old, now } = await change()
+      const { server, orgId, old, now } = await change(start)
       const { request } = server
       const use = async () => {
         const answers = [
@@ -710,7 +752,7 @@ describe.each(Object.entries(changes))(
     })
 
     it('is in no list, and ends with the others', async () => {
-      const { server, id, old, now } = await change()
+      const { server, id, old, now } = await change(start)
       const current = await sessionId(server, now)
       // Also while the browser does not have the new one yet.
       for (const cookie of [now, old]) {
@@ -726,7 +768,7 @@ describe.each(Object.entries(changes))(
     })
 
     it('ends no later when it is replaced again', async () => {
-      const { server, old } = await change()
+      const { server, old } = await change(start)
       await goBy(25)
       if (await stored()) {
         await server.request('/two-factor/disable', { password }, old)
@@ -737,8 +779,118 @@ describe.each(Object.entries(changes))(
       await goBy(6)
       expect(await signedIn(server, old)).toBe(false)
     })
+
+    it.each(Object.entries(switches))(
+      'still switches company for both, by %s',
+      async (__, switchTo) => {
+        const { server, id, orgId, old, now } = await change(start)
+        const other = await joinOther(id)
+        const [elsewhere] = await getDb()
+          .insert(session)
+          .values({
+            userId: id,
+            token: 'x',
+            activeOrganizationId: orgId,
+            expiresAt: new Date(Date.now() + 60_000),
+          })
+          .returning()
+        await switchTo(server, old, id, other)
+        expect(await companyOf(server, now)).toBe(other)
+        expect(await sessions()).toContainEqual(elsewhere)
+        // The later choice.
+        await switchTo(server, now, id, orgId)
+        expect(await companyOf(server, now)).toBe(orgId)
+      },
+    )
+
+    it.each(Object.entries(switches))(
+      'keeps a switch that comes while it is replaced, by %s',
+      async (__, switchTo) => {
+        const { server, id, orgId, cookie, submit } = await start()
+        await switchTo(server, cookie, id, orgId)
+        const other = await joinOther(id)
+        const done = beforeQuery('insert into "session"', async () =>
+          switchTo(server, cookie, id, other),
+        )
+        const answer = await submit(cookie)
+        done()
+        expect(await companyOf(server, cookiesOf(answer))).toBe(other)
+      },
+    )
+
+    it.each(['/get-session', '/organization/set-active'])(
+      'ends, also when %s read it before and extends it after',
+      async (path) => {
+        const { server, orgId, cookie, submit } = await start()
+        await goBy(2 * 60 * 60)
+        let now = ''
+        const done = beforeQuery('update "session"', async () => {
+          now = cookiesOf(await submit(cookie))
+        })
+        const body = path.includes('set-active')
+          ? { organizationId: orgId }
+          : undefined
+        const late = await server.request(path, body, cookie)
+        done()
+        expect(late.status).toBe(200)
+        expect(await late.text()).not.toBe('null')
+        expect(cookiesOf(late)).not.toContain('session_token')
+        await goBy(31)
+        expect(await signedIn(server, cookie)).toBe(false)
+        expect(await signedIn(server, now)).toBe(true)
+      },
+    )
   },
 )
+
+describe('changing it twice from one browser', () => {
+  /** One session, and every answer has its cookie. */
+  async function expectOne(server: Server, id: string, answers: Response[]) {
+    await goBy(31)
+    for (const answer of answers) {
+      expect(answer.status).toBe(200)
+      const cookie = cookiesOf(answer)
+      expect(await signedIn(server, cookie)).toBe(true)
+      const list = await listSessions(id, await sessionId(server, cookie))
+      expect(list).toMatchObject([{ current: true }])
+    }
+  }
+
+  it('with the cookie from before leaves one session', async () => {
+    const { server, id, cookie, submit } = await starts.on()
+    const on = await submit(cookie)
+    const off = await server.request(
+      '/two-factor/disable',
+      { password },
+      cookie,
+    )
+    await expectOne(server, id, [on, off])
+  })
+
+  it('with the new cookie leaves one session too', async () => {
+    const { server, id, cookie, submit } = await starts.on()
+    const on = await submit(cookie)
+    const off = await server.request(
+      '/two-factor/disable',
+      { password },
+      cookiesOf(on),
+    )
+    await expectOne(server, id, [on, off])
+  })
+
+  it('at once leaves one session', async () => {
+    const { server, id, cookie, submit } = await starts.off()
+    let second: Response | undefined
+    // Both have seen that it is on.
+    const query = 'update "user" set "two_factor_enabled"'
+    const done = beforeQuery(query, async () => {
+      second = await submit(cookie)
+    })
+    const first = await submit(cookie)
+    done()
+    await expectOne(server, id, [first, second!])
+  })
+})
 
 describe('turning it off', () => {
   it('needs the password, and then deletes the key', async () => {
