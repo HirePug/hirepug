@@ -413,7 +413,8 @@ export function ApplicationRows({
                           params: { applicationId: row.id },
                           state: { steps },
                         })}
-                    className={personLinkClass}
+                    // The columns of this table are never wider than their share.
+                    className={cn(personLinkClass, allJobs && 'wrap-anywhere')}
                   >
                     {row.fullName}
                   </Link>

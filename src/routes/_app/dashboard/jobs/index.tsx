@@ -172,7 +172,7 @@ function JobList() {
                   className="min-h-12 px-2"
                   onClick={reset}
                 >
-                  Clear filters
+                  Reset
                 </Button>
               )}
               <select

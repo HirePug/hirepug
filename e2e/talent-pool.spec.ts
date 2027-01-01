@@ -437,6 +437,49 @@ test('whoever gets the right back sees the switch again', async ({
   }
 })
 
+test('the switch is there as soon as the page shows', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Prompt')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await setRole(board, 'can_review')
+  const open = (name: string) =>
+    mia.getByRole('link', { name, exact: true }).click()
+  await mia.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+  await expect(switches(mia)).toHaveCount(0)
+  await open('Home')
+  await expect(heading(mia, 'Home')).toBeVisible()
+  await mia.waitForLoadState('networkidle')
+  await setRole(board, 'can_hire')
+
+  // Without an answer, the page opens as it was.
+  await mia.route('**/_serverFn/**', (route) => route.abort())
+  await open('Candidates')
+  await expect(names(mia)).toHaveText(['Ann One'])
+  await expect(switches(mia)).toHaveCount(0)
+  await open('Home')
+  await expect(heading(mia, 'Home')).toBeVisible()
+  await mia.unroute('**/_serverFn/**')
+
+  const shown = mia.evaluate(
+    () =>
+      new Promise<boolean>((resolve) =>
+        new MutationObserver((_, observer) => {
+          if (!document.querySelector('[role=group][aria-label=Filters]'))
+            return
+          observer.disconnect()
+          resolve(
+            document.querySelector('[role=group][aria-label=View]') !== null,
+          )
+        }).observe(document, { childList: true, subtree: true }),
+      ),
+  )
+  await open('Candidates')
+  expect(await shown).toBe(true)
+})
+
 test('someone of whom only the sample job has an application', async ({
   page,
 }) => {
