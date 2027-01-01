@@ -151,11 +151,21 @@ export async function setLogoKey(orgId: string, logoKey: string | null) {
 
 export async function updateCareersSettings(
   orgId: string,
-  settings: Partial<z.output<typeof careersSettingsSchema>>,
+  {
+    defaultBrandColor,
+    ...settings
+  }: Partial<z.output<typeof careersSettingsSchema>> & {
+    defaultBrandColor?: string
+  },
 ) {
   await getDb()
     .update(organization)
-    .set(settings)
+    .set({
+      ...(defaultBrandColor && {
+        brandColor: sql`coalesce(${organization.brandColor}, ${defaultBrandColor})`,
+      }),
+      ...settings,
+    })
     .where(eq(organization.id, orgId))
 }
 

@@ -24,7 +24,9 @@ export function SaveBar({
   pending?: boolean
   onSave: () => void
   onDiscard: () => void
-  note?: FieldNote
+  /** `room` is a longer text that it can get when a field loses the focus: with
+   * its room kept, a click below the bar still lands. */
+  note?: FieldNote & { room?: string }
   label?: string
   /** The Save button. */
   saveRef?: Ref<HTMLButtonElement>
@@ -88,9 +90,16 @@ export function SaveBar({
         </Button>
       )}
       {children}
-      <span ref={status} role="status" className={noteClass(note?.loud)}>
-        {note?.text}
-      </span>
+      <div className="grid *:[grid-area:1/1]">
+        <span ref={status} role="status" className={noteClass(note?.loud)}>
+          {note?.text}
+        </span>
+        {note?.room && (
+          <span aria-hidden className={`invisible ${noteClass()}`}>
+            {note.room}
+          </span>
+        )}
+      </div>
     </div>
   )
 }

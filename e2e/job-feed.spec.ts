@@ -679,3 +679,78 @@ test('what is typed for the email of the feed is not lost', async ({
   await expect(boardEmail(page)).toHaveValue('third@example.com')
   await expect(saveEmail(page)).toBeDisabled()
 })
+
+test('a space in the email of the feed keeps no old address', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Spaced Boards')
+  const store = (address: string) =>
+    queryDatabase(
+      'open',
+      `update organization set job_board_email = $1 where name = 'Spaced Boards'`,
+      [address],
+    )
+  const ready = () =>
+    expect(
+      page.getByRole('group', { name: 'Theme' }).getByRole('button').first(),
+    ).toBeEnabled()
+  /** Makes the page read its data again. */
+  const saveIntro = async (text: string) => {
+    await page.getByLabel('Intro text').fill(text)
+    await press(page, 'Save changes')
+    await expect(
+      page.getByText('Saved. Your careers page is up to date.'),
+    ).toBeVisible()
+  }
+  await store('old@example.com')
+  await page.goto('/settings/careers')
+  await ready()
+  await boardEmail(page).fill('old@example.com ')
+  await expect(boardEmail(page)).toHaveValue('old@example.com ')
+  await boardEmail(page).blur()
+  await expect(boardEmail(page)).toHaveValue('old@example.com')
+  await store('new@example.com')
+  await saveIntro('One')
+  await expect(boardEmail(page)).toHaveValue('new@example.com')
+  await expect(saveEmail(page)).toBeDisabled()
+
+  // A space that was typed before the page was ready.
+  const release = await holdScripts(page)
+  await page.goto('/settings/careers', { waitUntil: 'commit' })
+  await boardEmail(page).fill('new@example.com ')
+  await page.getByLabel('Intro text').focus()
+  await release()
+  await ready()
+  await expect(boardEmail(page)).toHaveValue('new@example.com')
+  await store('newer@example.com')
+  await saveIntro('Two')
+  await expect(boardEmail(page)).toHaveValue('newer@example.com')
+
+  // Put back while another address is being saved: that is a change.
+  const sending = await holdSending(page)
+  await boardEmail(page).fill('other@example.com')
+  await saveEmail(page).click()
+  await boardEmail(page).fill('newer@example.com ')
+  await boardEmail(page).blur()
+  sending.release()
+  await expect(saveEmail(page)).toBeEnabled()
+  await expect(boardEmail(page)).toHaveValue('newer@example.com ')
+  await expect(boards(page)).toContainText('You have unsaved changes.')
+  await page.unrouteAll()
+
+  // But when that save fails, it is the saved address again.
+  await saveEmail(page).click()
+  await expect(boards(page)).toContainText('Saved.')
+  const failing = await holdSending(page)
+  await boardEmail(page).fill('other@example.com')
+  await saveEmail(page).click()
+  await boardEmail(page).fill('newer@example.com ')
+  await boardEmail(page).blur()
+  failing.fail()
+  await expect(boards(page).getByText(/HirePug/)).toBeVisible()
+  await expect(boardEmail(page)).toHaveValue('newer@example.com')
+  await page.unrouteAll()
+  await store('last@example.com')
+  await saveIntro('Three')
+  await expect(boardEmail(page)).toHaveValue('last@example.com')
+})

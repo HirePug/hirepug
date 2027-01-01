@@ -3,12 +3,15 @@ import type { Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  chooseDepartment,
   createCompany,
   createDraft,
   expect,
   expectNoAnswersKept,
+  holdScripts,
   invite,
   personId,
+  publishDraft,
   publishJob,
   queryDatabase,
   signUpWithCompany,
@@ -418,6 +421,62 @@ test('Back after a switch opens the page for the current organization', async ({
   await sidebar(page).getByRole('link', { name: 'Home', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
   await expect(page.getByText(message)).toHaveCount(0)
+})
+
+test('Back after a switch does not fill in the widget of the other organization', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Widget One')
+  await createCompany(page, 'Widget Two')
+  for (const company of ['Widget One', 'Widget Two']) {
+    await switchTo(page, company)
+    await createDraft(page, 'Cook', 'Text')
+    await chooseDepartment(page, 'Kitchen')
+    await button(page, 'Save changes').click()
+    await expect(button(page, 'Publish')).toBeEnabled()
+    await publishDraft(page)
+  }
+  await switchTo(page, 'Widget One')
+
+  // Chosen and left before the scripts have run.
+  const accent = page.getByLabel('Accent colour', { exact: true })
+  const picker = page.getByLabel('Pick a link colour')
+  const first = page.getByLabel('Show this department first')
+  const shown = page.getByLabel('Preview department')
+  const release = await holdScripts(page)
+  await page.goto('/settings/careers', { waitUntil: 'commit' })
+  await accent.fill('#14213D')
+  await accent.press('Enter')
+  await picker.fill('#800080')
+  await first.selectOption('Kitchen')
+  await shown.selectOption('Kitchen')
+  await expect(accent).toHaveValue('#14213D')
+  await page.goto('/dashboard/reports', { waitUntil: 'commit' })
+  await release()
+  await switchTo(page, 'Widget Two')
+  // Over the home page of the company and the reports.
+  await expect(async () => {
+    await page.goBack()
+    await expect(page).toHaveURL('/settings/careers', { timeout: 500 })
+  }).toPass()
+  const theme = page.getByRole('group', { name: 'Theme' }).getByRole('button')
+  await expect(theme.first()).toBeEnabled()
+  await expect(switcher(page)).toContainText('Widget Two')
+  await expect(accent).toHaveValue('')
+  await expect(first).toHaveValue('')
+  await expect(shown).toHaveValue('')
+  const code = page.locator('code').filter({ hasText: 'data-org' })
+  await expect(code).toContainText('data-org="widget-two"')
+  await expect(code).not.toContainText(/data-(accent|link-color|department)/)
+
+  // Enter in a colour field loads nothing again.
+  await accent.fill('#2C715F')
+  await accent.press('Enter')
+  await expect(code).toContainText('data-accent="#2C715F"')
+  await first.selectOption('Kitchen')
+  await expect(code).toContainText(
+    'data-department="Kitchen" data-accent="#2C715F"',
+  )
 })
 
 const exportsMenu = (page: Page) =>
