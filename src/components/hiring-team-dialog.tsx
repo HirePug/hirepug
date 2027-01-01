@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, isNotFound, useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { useRef, useState } from 'react'
+import type { ComponentProps } from 'react'
 import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
@@ -115,8 +116,6 @@ function Team({
   const run = useAction(jobsKey)
   /** While a role is saved, the id of that person: their row keeps the focus. */
   const [saving, setSaving] = useState<boolean | string>(false)
-  /** Whose menu with roles is open. */
-  const [choosing, setChoosing] = useState('')
   const [inviting, setInviting] = useState(false)
   const root = useRef<HTMLDivElement>(null)
 
@@ -320,12 +319,9 @@ function Team({
               <div className="flex min-h-11 flex-wrap items-center gap-2 sm:w-62">
                 {canChange && person.role !== 'lead' ? (
                   <>
-                    <Select
+                    <RoleMenu
+                      busy={busy}
                       value={person.role}
-                      open={choosing === person.id}
-                      onOpenChange={(open) =>
-                        setChoosing(open && !busy ? person.id : '')
-                      }
                       onValueChange={(value) => setRole(person, value)}
                     >
                       <SelectTrigger
@@ -348,7 +344,7 @@ function Team({
                             </SelectItem>
                           ))}
                       </SelectContent>
-                    </Select>
+                    </RoleMenu>
                     <ConfirmButton
                       {...removalText(person, person.id === viewerId)}
                       busy={busy}
@@ -417,6 +413,22 @@ function Team({
         </p>
       </div>
     </div>
+  )
+}
+
+/** Each menu knows itself whether it is open, so one that goes away, such as
+ * when a teammate removes the person, is closed when it comes back. */
+function RoleMenu({
+  busy,
+  ...props
+}: ComponentProps<typeof Select> & { busy: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Select
+      {...props}
+      open={open}
+      onOpenChange={(next) => setOpen(next && !busy)}
+    />
   )
 }
 
