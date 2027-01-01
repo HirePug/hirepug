@@ -8,9 +8,10 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import { applicationFilterSchema } from '#/lib/application.ts'
+import { applicationFilterSchema, emailTakenText } from '#/lib/application.ts'
 import { describeAudit } from '#/lib/audit.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -498,6 +499,52 @@ describe('the same email address', () => {
     ])
     await restore(grace.candidateId)
     expect(await find(grace.id)).toMatchObject({ notes: [{}] })
+  })
+
+  it('that someone gets while a restore is going on refuses it', async () => {
+    const grace = await apply('Grace')
+    await remove(grace.candidateId)
+    let restoring: Promise<unknown> | undefined
+    await getDb().transaction(async (tx) => {
+      // Nobody else sees it yet, but the restore must wait for it.
+      await tx.insert(candidateTable).values({
+        organizationId: orgA,
+        fullName: 'Grace New',
+        email: 'GRACE@example.com',
+      })
+      restoring = restore(grace.candidateId).catch((error: unknown) => error)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(sql`
+          select from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and query like 'update "candidate"%'`)
+        expect(rows).toHaveLength(1)
+      })
+    })
+    expect(await restoring).toEqual(new Error(emailTakenText('Grace')))
+    expect((await deleted()).map((row) => row.fullName)).toEqual(['Grace'])
+    const { rows } = await listAuditLog(orgA, { group: 'Deletions' })
+    expect(rows.map(({ type }) => type)).toEqual(['candidate_deleted'])
+  })
+
+  it('of two who are restored at once brings back one', async () => {
+    const first = await apply('Grace')
+    await remove(first.candidateId)
+    const second = await apply('grace')
+    await remove(second.candidateId)
+    const results = await Promise.allSettled([
+      restore(first.candidateId),
+      restore(second.candidateId),
+    ])
+    const left = await deleted()
+    expect(left).toHaveLength(1)
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+      1,
+    )
+    expect(results).toContainEqual({
+      status: 'rejected',
+      reason: new Error(emailTakenText(left[0]!.fullName)),
+    })
   })
 
   it('can be given to someone else', async () => {

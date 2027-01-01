@@ -4,6 +4,7 @@ import {
   addTeammate,
   createDraft,
   expect,
+  holdReload,
   holdSending,
   openTab,
   queryDatabase,
@@ -247,6 +248,158 @@ test('a failed change leaves the person there and says why', async ({
     'false',
   )
   await expect(list(page)).toHaveCount(2)
+})
+
+test('a refused restore says so until it is closed or no longer true', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Taken Addresses'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await addDeleted(company, ['Ann One', 'Bob Two'])
+  await queryDatabase(
+    'open',
+    `insert into candidate (organization_id, full_name, email)
+     select id, person || ' New', lower(person) || '@example.com'
+     from organization, unnest(array['Ann.One', 'Bob.Two']) as person
+     where organization.name = $1`,
+    [company],
+  )
+  const deleteNew = (name: string) =>
+    queryDatabase(
+      'open',
+      `update candidate set deleted_at = now() - interval '1 hour'
+       from organization
+       where organization.id = organization_id and organization.name = $1
+         and full_name = $2`,
+      [company, name],
+    )
+  const refusal = (name: string) =>
+    page.locator('[data-sonner-toast]').filter({
+      hasText: `Another candidate has this email address, so ${name} cannot be restored.`,
+    })
+  const refused = async (name: string) => {
+    const answer = page.waitForResponse((response) =>
+      Boolean(response.request().postData()?.includes('candidateId')),
+    )
+    await restore(page, name).press('Enter')
+    await answer
+    await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'false')
+    await expect(refusal(name)).toHaveCount(1)
+  }
+  await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
+  await page.mouse.move(0, 0)
+  await refused('Ann One')
+  await page.waitForTimeout(10_000)
+  await expect(refusal('Ann One')).toBeVisible()
+  await refusal('Ann One')
+    .getByRole('button', { name: 'Close message' })
+    .click()
+  await expect(refusal('Ann One')).toHaveCount(0)
+  await page.mouse.move(0, 0)
+
+  // One for each person, also after a visit to another page.
+  await refused('Ann One')
+  await refused('Ann One')
+  await refused('Bob Two')
+  await expect(refusal('Ann One')).toHaveCount(1)
+  await page.getByRole('link', { name: 'All candidates' }).press('Enter')
+  await page.getByRole('link', { name: 'Recently deleted' }).press('Enter')
+  await refused('Ann One')
+  await expect(refusal('Bob Two')).toHaveCount(1)
+
+  await deleteNew('Ann.One New')
+  await restore(page, 'Ann One').press('Enter')
+  await expect(page.getByText('Ann One was restored')).toBeVisible()
+  await expect(refusal('Ann One')).toHaveCount(0)
+  await expect(refusal('Bob Two')).toHaveCount(1)
+
+  await page
+    .getByRole('button', { name: 'Delete permanently Bob Two' })
+    .press('Enter')
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete permanently' })
+    .press('Enter')
+  await expect(page.getByText('Bob Two was permanently deleted')).toBeVisible()
+  await expect(refusal('Bob Two')).toHaveCount(0)
+})
+
+test('the focus stays in the list when two people leave it', async ({
+  page,
+}) => {
+  const company = 'Two Goodbyes'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await addDeleted(company, ['Ann One', 'Bob Two', 'Cem Three', 'Dee Four'])
+  const people = await queryDatabase<{ id: string; full_name: string }>(
+    'open',
+    `select candidate.id, full_name from candidate
+     join organization on organization.id = organization_id
+     where organization.name = $1`,
+    [company],
+  )
+  /** Keeps the request to restore someone until the function is called. */
+  const hold = async (name: string) => {
+    const { id } = people.find((person) => person.full_name === name)!
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (!route.request().postData()?.includes(id)) return route.fallback()
+      await held.promise
+      await route.continue()
+    })
+    return held.resolve
+  }
+  const press = async (name: string) => {
+    await restore(page, name).press('Enter')
+    await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'true')
+  }
+  await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
+
+  // One after the other, with the focus on the one that was pressed first.
+  const letAnn = await hold('Ann One')
+  const letBob = await hold('Bob Two')
+  await press('Ann One')
+  await press('Bob Two')
+  await restore(page, 'Ann One').focus()
+  letAnn()
+  await expect(list(page)).toHaveCount(3)
+  await expect(list(page).filter({ hasText: 'Bob Two' })).toBeFocused()
+  // Someone who is on another row stays there.
+  await restore(page, 'Dee Four').focus()
+  letBob()
+  await expect(list(page)).toHaveCount(2)
+  await expect(page.getByText('Bob Two was restored')).toBeVisible()
+  await expect(restore(page, 'Dee Four')).toBeFocused()
+
+  // Both at once, with the focus on the second one.
+  await addDeleted(company, ['Eva Five', 'Fay Six'])
+  await page.reload()
+  await expect(restore(page, 'Cem Three')).toBeEnabled()
+  const names = ['Eva Five', 'Fay Six', 'Cem Three', 'Dee Four']
+  for (const [index, name] of names.entries())
+    await expect(list(page).nth(index)).toContainText(name)
+  const release = await holdReload(page)
+  await press('Eva Five')
+  await press('Fay Six')
+  await expect
+    .poll(() =>
+      queryDatabase(
+        'open',
+        `select full_name from candidate
+         join organization on organization.id = organization_id
+         where organization.name = $1 and deleted_at is not null
+         order by full_name`,
+        [company],
+      ),
+    )
+    .toEqual([{ full_name: 'Cem Three' }, { full_name: 'Dee Four' }])
+  await expect(list(page)).toHaveCount(4)
+  release()
+  await expect(list(page)).toHaveCount(2)
+  await expect(list(page).first()).toBeFocused()
+  await expect(list(page).first()).toContainText('Cem Three')
 })
 
 test('a long list has pages, and long names fit on a phone', async ({
