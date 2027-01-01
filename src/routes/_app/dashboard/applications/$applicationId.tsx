@@ -624,6 +624,10 @@ function Header({
               focusNext.current = title.current
               onDrawer(undefined)
             }
+            // "Reject…" goes away, so the name gets the focus at once. Now, or the
+            // dialog closes before it knows.
+            if (!drawer)
+              flushSync(() => setRejecting((from) => from && { current: null }))
             void report(saved, 'Rejected')
           }}
           onClose={() => {
