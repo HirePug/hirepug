@@ -758,7 +758,9 @@ test('settings that load during a save of a time limit do not look like a teamma
   await comeBackUntil(page, settings.hasArrived)
   await saveButton(page).click()
   await expect(saved).toBeVisible()
-  const late = page.waitForEvent('requestfinished')
+  const late = page.waitForEvent('requestfinished', (request) =>
+    request.url().includes('/_serverFn/'),
+  )
   settings.release()
   await late
   await expect(saved).toBeVisible()
