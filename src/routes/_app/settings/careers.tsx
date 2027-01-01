@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, Ref } from 'react'
 import { toast } from 'sonner'
 import { errorMessage, nativeSelectClass } from '#/components/form.tsx'
@@ -38,8 +38,8 @@ import {
   withProtocol,
 } from '#/lib/settings.ts'
 
-// The colour of public pages until a company picks one, see styles.css.
-const DEFAULT_BRAND_COLOR = '#2F170E'
+// The colour of public pages until a company picks one: --primary in styles.css.
+const DEFAULT_BRAND_COLOR = '#1D5BD0'
 
 export const Route = createFileRoute('/_app/settings/careers')({
   // As for job details: the form keeps the values it starts with.
@@ -216,9 +216,12 @@ function BoardEmail() {
         careersSettingsQuery.queryKey,
         (before) => before && { ...before, jobBoardEmail },
       )
-      // What was typed in the meantime stays.
-      setTyped((now) => (now?.trim() === jobBoardEmail ? undefined : now))
+      // What was typed in the meantime stays, but not spaces alone.
+      const dropSpaces = () =>
+        setTyped((now) => (now?.trim() === jobBoardEmail ? undefined : now))
+      dropSpaces()
       await queryClient.invalidateQueries(careersSettingsQuery)
+      dropSpaces()
       setDone(true)
     } catch (error) {
       // What was put back in the meantime is no change any more.
@@ -490,6 +493,21 @@ function LookSection() {
     ])
   const markedUrls = wrongUrls.filter(({ key }) => marked[key])
 
+  /** Spaces around `text` alone are no change of the intro. If they stayed, it
+   * would not follow a newer one that someone else saves. */
+  const dropSpaces = (text: string) =>
+    setChanges(({ careersIntro, ...others }) =>
+      careersIntro === undefined || careersIntro.trim() === text
+        ? others
+        : { ...others, careersIntro },
+    )
+  // Typed before the page was ready, or during a save. While the cursor is still
+  // there, the next word may follow.
+  useEffect(() => {
+    if (!pending && document.activeElement !== introRef.current)
+      dropSpaces(saved.careersIntro)
+  }, [pending])
+
   const set = (change: Partial<Look>) => {
     setChanges({ ...changes, ...change })
     setDone(false)
@@ -511,13 +529,7 @@ function LookSection() {
     setPending(true)
     setFailure(undefined)
     try {
-      await saveCareersSettings({
-        data: {
-          ...unsaved,
-          // The page only has the colour shown here once it is saved.
-          defaultBrandColor: DEFAULT_BRAND_COLOR,
-        },
-      })
+      await saveCareersSettings({ data: unsaved })
       queryClient.setQueryData(
         careersSettingsQuery.queryKey,
         (before) => before && { ...before, ...unsaved },
@@ -525,6 +537,9 @@ function LookSection() {
       // What was typed in the meantime stays.
       setChanges((now) => differences(now, form))
       await queryClient.invalidateQueries(careersSettingsQuery)
+      const newest = queryClient.getQueryData(careersSettingsQuery.queryKey)
+      if (newest?.careersIntro !== tidied.careersIntro)
+        dropSpaces(tidied.careersIntro)
       setDone(true)
     } catch (error) {
       setFailure(errorMessage(error))
@@ -555,6 +570,9 @@ function LookSection() {
             set({ [key]: target.value })
             // Once shown, it stays until the address is right.
             if (marked[key]) mark(target.value)
+          }}
+          onKeyDown={({ key: pressed, nativeEvent }) => {
+            if (pressed === 'Enter' && !nativeEvent.isComposing) mark(form[key])
           }}
           onBlur={() => {
             tidy()
@@ -608,6 +626,10 @@ function LookSection() {
                 className="field-sizing-fixed leading-normal"
                 value={form.careersIntro}
                 onChange={(event) => set({ careersIntro: event.target.value })}
+                onBlur={() => {
+                  // Until the answer, the old text is a change too.
+                  if (!pending) dropSpaces(saved.careersIntro)
+                }}
               />
             </label>
             <ColourField
@@ -674,7 +696,8 @@ function LookSection() {
                 </span>
               </div>
               <p className="leading-normal [overflow-wrap:anywhere] whitespace-pre-line text-[#333333]">
-                {form.careersIntro}
+                {/* As it will be saved, so that nothing moves when its spaces go. */}
+                {tidied.careersIntro}
               </p>
               <div className="flex items-center justify-between gap-3 border-t border-[#dddddd] pt-3.5 text-[#222222]">
                 <span className="flex flex-col gap-px">
