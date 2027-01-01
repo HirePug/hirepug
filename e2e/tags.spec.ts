@@ -114,6 +114,21 @@ test('tags two people in bulk with a new tag, and finds them by it', async ({
       '1 of 3 candidates tagged Silver medalist. The others had it already.',
     ),
   ).toBeVisible()
+  // When nobody gets it, it does not count them.
+  for (const [who, text] of [
+    ['Select all on this page', 'All 3 candidates have'],
+    ['Select Ann One', '1 candidate has'],
+  ] as const) {
+    await expect(page.getByText('Nobody selected')).toBeVisible()
+    await page.getByLabel(who).check()
+    await add.click()
+    await option(page, 'Silver medalist').click()
+    await expect(
+      page.getByText(`${text} the tag Silver medalist already`),
+    ).toBeVisible()
+  }
+  await expect(page.getByText('0 of')).toHaveCount(0)
+  await expect(page.getByText('Nobody selected')).toBeVisible()
   await openTags(page, 'Cas Three')
   await option(page, 'Silver medalist', true).click()
   await expect(option(page, 'Silver medalist', false)).toBeVisible()
@@ -841,6 +856,8 @@ test('the menu of the pool shows which of two similar tags is chosen', async ({
   await signUpWithCompany(page, 'Olga Owner', 'Tag Alike')
   const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
   await giveTags(board, 'Ann One', 'Speaks German', 'Speaks Dutch')
+  const long = 'Open to relocation'
+  await giveTags(board, 'Ann One', long)
   await queryDatabase(
     'open',
     `update candidate set pooled_at = now() from application
@@ -864,13 +881,10 @@ test('the menu of the pool shows which of two similar tags is chosen', async ({
   for (const [width, atLeast] of [
     [360, 140],
     [375, 140],
-    [768, 176],
-    [1024, 176],
-    [1279, 176],
-    [1280, 144],
-    [1365, 144],
-    [1366, 176],
-    [1920, 176],
+    [768, 240],
+    [1024, 240],
+    [1280, 240],
+    [1920, 240],
   ] as const) {
     await page.setViewportSize({ width, height: 800 })
     for (const name of ['Speaks German', 'Speaks Dutch']) {
@@ -879,9 +893,13 @@ test('the menu of the pool shows which of two similar tags is chosen', async ({
       const box = (await poolFilter(page).boundingBox())!
       expect(box.width).toBeGreaterThanOrEqual(atLeast)
       // The first letter that differs is in view.
-      expect(await fits(atLeast === 176 ? name : `${name.slice(0, 8)}…`)).toBe(
+      expect(await fits(atLeast === 240 ? name : `${name.slice(0, 8)}…`)).toBe(
         true,
       )
+    }
+    if (atLeast === 240) {
+      await poolFilter(page).selectOption(long)
+      expect(await fits(long)).toBe(true)
     }
     expect(await sideways(page)).toBeLessThanOrEqual(0)
   }

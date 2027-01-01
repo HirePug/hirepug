@@ -83,6 +83,36 @@ describe('what is said about a move', () => {
       ).toBe(text)
   })
 
+  it.each([
+    [1, 0, 'The email will not be sent: WHY'],
+    [3, 0, 'The 3 emails will not be sent: WHY'],
+    [
+      2,
+      1,
+      'The 2 emails will not be sent: WHY The other one was not sent: daily limit.',
+    ],
+    [
+      1,
+      2,
+      'The email will not be sent: WHY The others were not sent: daily limit.',
+    ],
+    [0, 1, 'No email: daily limit.'],
+    [0, 3, 'No emails: daily limit.'],
+  ])(
+    'with %i emails of someone who cannot send, and %i over the limit',
+    (queued, notSent, text) => {
+      const why = "Grace Hopper can't send emails for this job any more."
+      expect(
+        withAutomaticEmails('Moved', {
+          queued,
+          notSent,
+          delayMinutes: 60,
+          cannotSend: 'Grace Hopper',
+        }),
+      ).toBe(`Moved. ${text.replace('WHY', why)}`)
+    },
+  )
+
   it('is as before without an automatic email', () => {
     expect(withAutomaticEmails('Moved', undefined)).toBe('Moved')
   })

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
   and,
@@ -79,6 +79,7 @@ import {
   stageAutomation,
   user,
 } from '#/server/db/schema.ts'
+import { getEnv } from '#/server/env.ts'
 
 // Data access for jobs, their stages and questions. The viewer always
 // comes from the caller's verified membership.
@@ -618,21 +619,46 @@ export const listAutomaticEmails = (viewer: Viewer, jobId: string) =>
       ),
     )
 
+/** Proves that a change of a stage's automatic email replaced `before` with
+ * `after`, so that only an Undo of it can bring back who can't send any more.
+ * shortcut: it also works later, once the stage has `after` again. Store the
+ * changes if that ever matters. */
+const undoKeyOf = (
+  stageId: string,
+  before: AutomaticEmail | null,
+  after: AutomaticEmail | null,
+) =>
+  createHmac('sha256', getEnv().AUTH_SECRET)
+    .update(
+      `automatic-email:${JSON.stringify([
+        stageId,
+        // Always with the fields in the same order.
+        ...automaticEmailSchema.nullable().array().parse([before, after]),
+      ])}`,
+    )
+    .digest('hex')
+
+function isSame(given: string, expected: string) {
+  const [a, b] = [Buffer.from(given), Buffer.from(expected)]
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 /** Gives a stage an automatic email, or takes it away with null. `original` is
- * what the change was made to. */
+ * what the change was made to. Returns the `undoKey` for the change back. */
 export async function saveAutomaticEmail(
   viewer: Viewer,
   stageId: string,
   input: AutomaticEmail | null,
   original: AutomaticEmail | null,
-) {
-  await getDb().transaction(async (tx) => {
+  undoKey = '',
+): Promise<string | undefined> {
+  return getDb().transaction(async (tx) => {
     const { kind, jobId } = await lockStage(tx, viewer, stageId)
     if (kind === 'applied') {
       throw new Error('The Applied stage cannot have an automatic email.')
     }
     const next = automaticEmailSchema.nullable().parse(input)
-    if (next?.sendAs) {
+    if (next?.sendAs && !isSame(undoKey, undoKeyOf(stageId, next, original))) {
       const senders = await listTeamSenders(viewer, jobId, tx)
       if (!senders.some(({ id }) => id === next.sendAs)) {
         throw new Error(senderRefused)
@@ -644,7 +670,7 @@ export async function saveAutomaticEmail(
       .from(stageAutomation)
       .where(isIt)
     // Saved before, and the answer was lost.
-    if (isDeepStrictEqual(current, next)) return
+    if (isDeepStrictEqual(current, next)) return undefined
     if (!isDeepStrictEqual(current, original)) {
       throw new Error(automaticEmailChanged)
     }
@@ -654,6 +680,7 @@ export async function saveAutomaticEmail(
         .insert(stageAutomation)
         .values({ ...next, stageId, organizationId: viewer.orgId })
     }
+    return undoKeyOf(stageId, current, next)
   })
 }
 

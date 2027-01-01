@@ -259,7 +259,7 @@ describe('someone seen only through the pool', () => {
       canEdit: true,
       canTag: true,
       applications: [],
-      pool: { canRemove: false },
+      pool: { canRemove: false, hasAnyApplication: false },
     })
     await applications.updateCandidate(mia, id, details('Alona'))
     await tagCandidates(mia, [id], { name: 'Dutch' })
@@ -303,7 +303,12 @@ describe('adding', () => {
     expect(await applications.findApplication(ada, id)).toEqual({
       ...before,
       candidate: { ...before!.candidate, updatedAt: expect.any(Date) },
-      pool: { addedAt: expect.any(Date), addedBy: 'ada', canRemove: true },
+      pool: {
+        addedAt: expect.any(Date),
+        addedBy: 'ada',
+        canRemove: true,
+        hasAnyApplication: true,
+      },
     })
   })
 
@@ -413,6 +418,11 @@ it('the sample job and the company leave nothing of it', async () => {
     ...details('Real Rita'),
     email: samples[0]!.email,
   })
+  // Only the sample job has an application of her.
+  expect(await applications.findCandidate(ada, samples[0]!.id)).toMatchObject({
+    pool: { canRemove: false, hasAnyApplication: true },
+  })
+  await expect(removeFromPool(ada, samples[0]!.id)).rejects.toThrow()
   await removeSampleData(orgA)
   expect(await namesFor(ada)).toEqual(['Real Rita'])
   expect(await getDb().$count(application)).toBe(0)

@@ -108,8 +108,7 @@ export function FilterSelect({
       onChange={(event) => onChange(event.target.value)}
       className={cn(
         nativeSelectClass,
-        // On a wide screen, menus with long names share what the others leave.
-        'max-w-full min-w-28 rounded-full xl:max-w-max xl:flex-1',
+        'max-w-full min-w-28 rounded-full',
         value && 'bg-tint-strong',
         className,
       )}
@@ -678,6 +677,9 @@ export function ApplicationTable({
 
 const candidates = (count: number) =>
   count === 1 ? '1 candidate' : `${count} candidates`
+/** For a change that none of them needed. */
+const allHave = (count: number, one: string, more: string) =>
+  count === 1 ? `1 candidate ${one}` : `All ${count} candidates ${more}`
 
 function BulkActions({
   people: selected,
@@ -778,7 +780,9 @@ function BulkActions({
       ({ name, added }) =>
         added === ids.length
           ? `${candidates(added)} tagged ${name}`
-          : `${added} of ${candidates(ids.length)} tagged ${name}. The others had it already.`,
+          : added === 0
+            ? `${allHave(ids.length, 'has', 'have')} the tag ${name} already`
+            : `${added} of ${candidates(ids.length)} tagged ${name}. The others had it already.`,
     )
     ended()
     if (worked) onDone(ids)
@@ -792,7 +796,9 @@ function BulkActions({
       (added) =>
         added === ids.length
           ? `${candidates(added)} added to the talent pool`
-          : `${added} of ${candidates(ids.length)} added to the talent pool. The others were in it already.`,
+          : added === 0
+            ? `${allHave(ids.length, 'is', 'are')} in the talent pool already`
+            : `${added} of ${candidates(ids.length)} added to the talent pool. The others were in it already.`,
     )
     ended()
     if (worked) onDone(ids)
@@ -802,7 +808,7 @@ function BulkActions({
     <div
       role="group"
       aria-label="Selected candidates"
-      className="flex flex-wrap items-center gap-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:py-3"
+      className="flex flex-wrap items-center gap-x-2 gap-y-3 rounded-3xl bg-tint py-1 pr-1 pl-[18px] font-semibold max-sm:py-3"
     >
       {/* On a phone always above the buttons, and as wide for any number, so that
           the bar keeps its height. */}

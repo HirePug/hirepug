@@ -540,14 +540,14 @@ export function StageList({
                   {panelBox(stage, 'email', emailPanel)}
                   {removing && (
                     <div className="mb-3.5 flex flex-wrap items-center gap-3 rounded-[14px] bg-cream px-[18px] py-4 sm:ml-[148px]">
-                      <label className="flex flex-[1_1_260px] flex-wrap items-center gap-x-3 gap-y-2">
+                      <label className="flex min-w-0 flex-[1_1_260px] flex-wrap items-center gap-x-3 gap-y-2">
                         <span className="font-semibold">
                           Move {people(applicants)} to
                         </span>
                         <select
                           value={target}
                           onChange={(event) => setTarget(event.target.value)}
-                          className={nativeSelectClass}
+                          className={`${nativeSelectClass} max-w-full`}
                         >
                           {others.map((other) => (
                             <option key={other.id} value={other.id}>
@@ -556,9 +556,18 @@ export function StageList({
                           ))}
                         </select>
                       </label>
+                      {stage.automaticEmail && (
+                        <p id="canceled-emails" className="basis-full">
+                          Automatic emails of this stage that are still waiting
+                          will be canceled.
+                        </p>
+                      )}
                       <Button
                         variant="destructive"
                         size="sm"
+                        aria-describedby={
+                          stage.automaticEmail ? 'canceled-emails' : undefined
+                        }
                         disabled={changes.busy}
                         onClick={() => remove(target)}
                       >
