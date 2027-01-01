@@ -1,8 +1,13 @@
+import { isDeepStrictEqual } from 'node:util'
 import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import { noteChanged } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
-import { fromZonedTime } from '#/lib/interviews.ts'
+import {
+  fromZonedTime,
+  interviewChanged,
+  toZonedTime,
+} from '#/lib/interviews.ts'
 import type { InterviewInput } from '#/lib/interviews.ts'
 import { renderCalendar } from '#/server/calendar.ts'
 import { isNotOver } from '#/server/db/applications.ts'
@@ -312,6 +317,19 @@ export function listUpcomingInterviews(viewer: Viewer) {
     .orderBy(asc(interview.startsAt))
 }
 
+const notScheduled = 'This interview is no longer scheduled.'
+
+type InterviewVersion = InterviewInput & { interviewerIds: string[] }
+
+const comparable = (version: InterviewVersion) => [
+  fromZonedTime(version.date, version.time, version.timeZone).getTime(),
+  version.timeZone,
+  version.durationMinutes,
+  version.locationOrLink,
+  version.notes,
+  ...[...version.interviewerIds].sort(),
+]
+
 /** Updates an interview, or adds one when there is no id. */
 export function saveInterview(
   viewer: Viewer,
@@ -323,11 +341,13 @@ export function saveInterview(
     date,
     time,
     ...input
-  }: InterviewInput & {
-    interviewerIds: string[]
+  }: InterviewVersion & {
     /** Invites the candidate and the interviewers, or tells them what changed. */
     sendEmail: boolean
   },
+  /** The interview as the form last showed it. Refused when it has changed
+   * since. */
+  startedFrom?: InterviewVersion,
 ) {
   return getDb().transaction(async (tx) => {
     const jobId = await checkApplication(
@@ -349,6 +369,30 @@ export function saveInterview(
 
     const startsAt = fromZonedTime(date, time, input.timeZone)
     const values = { ...input, startsAt }
+    if (interviewId && startedFrom) {
+      const [row] = await tx
+        .select()
+        .from(interview)
+        .where(isScheduled(viewer, applicationId, interviewId))
+      if (!row) throw new Error(notScheduled)
+      const people = await tx
+        .select({ userId: interviewInterviewer.userId })
+        .from(interviewInterviewer)
+        .where(eq(interviewInterviewer.interviewId, interviewId))
+      const stored = comparable({
+        ...row,
+        ...toZonedTime(row.startsAt, row.timeZone),
+        interviewerIds: people.map(({ userId }) => userId),
+      })
+      const next = { ...input, date, time, interviewerIds }
+      // Not when it was saved already, and only the answer got lost.
+      if (
+        ![startedFrom, next].some((version) =>
+          isDeepStrictEqual(comparable(version), stored),
+        )
+      )
+        throw new Error(interviewChanged)
+    }
     const [saved] = interviewId
       ? await tx
           .update(interview)
@@ -364,7 +408,7 @@ export function saveInterview(
             createdBy: viewer.userId,
           })
           .returning({ id: interview.id })
-    if (!saved) throw new Error('This interview is no longer scheduled.')
+    if (!saved) throw new Error(notScheduled)
 
     const before = await tx
       .delete(interviewInterviewer)
@@ -568,7 +612,7 @@ export function closeInterview(
         startsAt: interview.startsAt,
         invitesSent: interview.invitesSent,
       })
-    if (!row) throw new Error('This interview is no longer scheduled.')
+    if (!row) throw new Error(notScheduled)
     await record(tx, viewer, applicationId, `interview_${status}`, {
       startsAt: row.startsAt.toISOString(),
     })

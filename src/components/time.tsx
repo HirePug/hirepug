@@ -100,7 +100,7 @@ export function TimeZoneField({
     <NativeSelectField
       // Starts again when the browser fills in the viewer's zone. A given zone
       // stays, and so does what someone chose before the page was ready.
-      key={chosen}
+      key={timeZone ? undefined : chosen}
       label="Time zone"
       name={name}
       defaultValue={chosen}

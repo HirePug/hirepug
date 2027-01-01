@@ -3,6 +3,7 @@ import type { PgBoss } from 'pg-boss'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { noteChanged, saveNoteSchema } from '#/lib/application.ts'
+import { interviewChanged, toZonedTime } from '#/lib/interviews.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { exportApplications } from '#/server/db/exports.ts'
@@ -536,6 +537,87 @@ it('interviews are listed for their interviewers until they end', async () => {
     })
     .where(eq(interview.id, latest!.id))
   expect(await upcoming(bob)).toHaveLength(1)
+})
+
+describe('an interview that changed since it was opened', () => {
+  let id: string
+  const stored = async () => {
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
+    const { interviewers, ...rest } = row!
+    return {
+      ...rest,
+      ...toZonedTime(rest.startsAt, rest.timeZone),
+      interviewerIds: interviewers.map((person) => person.id),
+    }
+  }
+  const emails = () => getDb().select().from(emailMessage)
+  const save = async (
+    input: Partial<typeof meeting & { interviewerIds: string[] }>,
+    startedFrom: Partial<Awaited<ReturnType<typeof stored>>> = {},
+  ) =>
+    feedback.saveInterview(
+      asOwner(orgA, ada),
+      id,
+      (await stored()).id,
+      { ...meeting, interviewerIds: [ada], sendEmail: true, ...input },
+      { ...(await stored()), ...startedFrom },
+    )
+
+  beforeEach(async () => {
+    id = await apply('Grace')
+    await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
+      ...meeting,
+      interviewerIds: [ada],
+    })
+  })
+
+  it('is refused, and nothing is stored or sent', async () => {
+    const before = [await stored(), await emails(), await find(id)]
+    for (const older of [
+      { date: '2099-01-03' },
+      { time: '10:01' },
+      { timeZone: 'Asia/Calcutta' },
+      { durationMinutes: 15 },
+      { interviewerIds: [bob] },
+      { interviewerIds: [ada, bob] },
+      { locationOrLink: 'Elsewhere' },
+      { notes: 'Older' },
+    ]) {
+      await expect(save({ durationMinutes: 90 }, older)).rejects.toThrow(
+        interviewChanged,
+      )
+    }
+    expect([await stored(), await emails(), await find(id)]).toEqual(before)
+  })
+
+  it('is saved again when it is the same', async () => {
+    await save({}, { notes: 'Older', interviewerIds: [bob] })
+    expect(await stored()).toMatchObject({ interviewerIds: [ada] })
+  })
+
+  it('is saved from what is stored, in any order of its interviewers', async () => {
+    const interviewerIds = [bob, ada]
+    await save({ interviewerIds })
+    await save({ interviewerIds, notes: 'New' }, { interviewerIds })
+    await save({ notes: 'Newer' }, { interviewerIds: [ada, bob] })
+    expect(await stored()).toMatchObject({
+      notes: 'Newer',
+      interviewerIds: [ada],
+    })
+  })
+
+  it('says so when it is no longer scheduled', async () => {
+    const { id: interviewId } = await stored()
+    await feedback.closeInterview(
+      asOwner(orgA, ada),
+      id,
+      interviewId,
+      'completed',
+    )
+    await expect(save({}, { notes: 'Older' })).rejects.toThrow(
+      'no longer scheduled',
+    )
+  })
 })
 
 it('puts the next interview of each application on its card', async () => {

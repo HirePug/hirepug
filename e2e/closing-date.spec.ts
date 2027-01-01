@@ -4,6 +4,7 @@ import {
   addTeammate,
   chooseDepartment,
   closeJob,
+  comeBack,
   createDraft,
   departmentField,
   expect,
@@ -233,6 +234,52 @@ test('nothing typed is lost while a job is reopened', async ({ page }) => {
   await expect(
     page.getByText('Saved. Your careers page is up to date.'),
   ).toBeVisible()
+})
+
+test('the closing date of a reopened job goes once the page is updated', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Late Chance')
+  await publishJob(page, 'Baker')
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  // Only now, or the background job can close it first.
+  await expire(jobIdOf(page))
+  await page.reload()
+  await ready(page)
+  const { date } = fields(page)
+  await expect(date).not.toHaveValue('')
+  let loads = false
+  await page.route('**/_serverFn/**', (route) =>
+    loads || route.request().method() !== 'GET'
+      ? route.fallback()
+      : route.abort(),
+  )
+  await choose(page, 'Reopen job')
+  const message = page.locator('[data-sonner-toast]')
+  // The page asks a few times before it gives up.
+  await expect(message).toContainText(
+    /^Job reopened\. .*This page could not be updated\./,
+    { timeout: 20_000 },
+  )
+  const title = page.getByLabel('Job title')
+  await title.fill('Night baker')
+
+  loads = true
+  await expect(async () => {
+    await comeBack(page)
+    await expect(message).toHaveCount(0, { timeout: 500 })
+  }).toPass()
+  await expect(date).toHaveValue('')
+  await expect(title).toHaveValue('Night baker')
+  await saveButton(page).click()
+  await expect(
+    page.getByText('Saved. Your careers page is up to date.'),
+  ).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Night baker',
+  )
 })
 
 test('a menu that is still closing leaves the focus in the next field', async ({

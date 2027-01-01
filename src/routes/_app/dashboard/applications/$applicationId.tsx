@@ -352,27 +352,29 @@ function Header({
   const hired = stages.find((stage) => stage.kind === 'hired')
 
   // The button that brings someone back goes away, and the focus with it. So do
-  // "Mark withdrawn", and "Reject…" just after its dialog gave it the focus.
+  // "Mark hired", "Mark withdrawn", and "Reject…" just after its dialog gave it
+  // the focus.
   const stageMenu = useRef<HTMLButtonElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
-  const bringingBack = useRef<FocusOptions>(undefined)
+  /** How the stage menu gets the focus. */
+  const toStageMenu = useRef<FocusOptions>(undefined)
   const ending = useRef(false)
   /** What gets the focus after the drawer, if not what opened it. */
   const focusNext = useRef<HTMLElement>(null)
   useEffect(() => {
     // Someone can be somewhere else by now.
     if (document.activeElement === document.body) {
-      if (bringingBack.current && open)
-        stageMenu.current?.focus(bringingBack.current)
+      if (toStageMenu.current && open)
+        stageMenu.current?.focus(toStageMenu.current)
       if (ending.current && !open) title.current?.focus({ preventScroll: true })
     }
-    bringingBack.current = undefined
+    toStageMenu.current = undefined
     ending.current = false
-  }, [open])
+  }, [status, open])
   const bringBack = async (focus: FocusOptions) => {
-    bringingBack.current = focus
+    toStageMenu.current = focus
     const worked = await change({ action: 'restore' }, 'Back in the pipeline')
-    if (!worked) bringingBack.current = undefined
+    if (!worked) toStageMenu.current = undefined
   }
 
   return (
@@ -501,8 +503,10 @@ function Header({
                 <>
                   <Button
                     variant="outline"
-                    disabled={busy}
+                    aria-disabled={busy}
+                    className={whileBusy}
                     onClick={async () => {
+                      if (busy) return
                       ending.current = true
                       const worked = await change(
                         { action: 'withdraw' },
@@ -516,13 +520,25 @@ function Header({
                   <Button
                     ref={rejectButton}
                     variant="destructive-outline"
-                    disabled={busy}
-                    onClick={() => setRejecting(rejectButton)}
+                    aria-disabled={busy}
+                    className={whileBusy}
+                    onClick={() => {
+                      if (!busy) setRejecting(rejectButton)
+                    }}
                   >
                     Reject…
                   </Button>
                   {hired && status === 'active' && (
-                    <Button disabled={busy} onClick={() => moveTo(hired)}>
+                    <Button
+                      aria-disabled={busy}
+                      className={whileBusy}
+                      onClick={async () => {
+                        if (busy) return
+                        toStageMenu.current = { preventScroll: true }
+                        if (!(await moveTo(hired)))
+                          toStageMenu.current = undefined
+                      }}
+                    >
                       Mark hired
                     </Button>
                   )}
@@ -530,8 +546,11 @@ function Header({
               ) : (
                 status === 'withdrawn' && (
                   <Button
-                    disabled={busy}
-                    onClick={() => bringBack({ preventScroll: true })}
+                    aria-disabled={busy}
+                    className={whileBusy}
+                    onClick={() => {
+                      if (!busy) void bringBack({ preventScroll: true })
+                    }}
                   >
                     Undo withdrawal
                   </Button>
