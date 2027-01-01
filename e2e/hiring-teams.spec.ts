@@ -6,6 +6,7 @@ import {
   createDraft,
   expect,
   fillSignUp,
+  holdSending,
   newVisitor,
   openTab,
   publishDraft,
@@ -692,6 +693,78 @@ test('the dialog works with the keyboard and on a phone', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(teamButton(page)).toBeFocused()
+})
+
+test('Tab works right after a role is chosen, also during the save', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Quick Tabs')
+  await createDraft(page, 'Cook', 'Food')
+  await addPeople('Quick Tabs', ['Ann One'], page.url().split('/')[5])
+  await addPeople('Quick Tabs', ['Ben Two'])
+  await page.reload({ waitUntil: 'networkidle' })
+  await teamButton(page).click()
+  const dialog = teamDialog(page)
+  const role = dialog.getByRole('combobox', { name: 'Role of Ann One' })
+  const remove = dialog.getByRole('button', { name: 'Remove Ann One' })
+  const chooseRole = async (name: string) => {
+    await role.press('Enter')
+    await page.getByRole('option', { name }).press('Enter')
+  }
+  for (const [name, ends] of [
+    ['Can hire', 'release'],
+    ['Full access', 'fail'],
+  ] as const) {
+    await test.step(ends, async () => {
+      const sending = await holdSending(page)
+      await chooseRole(name)
+      // The closed menu gives the focus back a moment later.
+      await expect(role).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(remove).toBeFocused()
+      // Nothing can be changed until it ends.
+      await page.keyboard.press('Enter')
+      await remove.click({ force: true })
+      await role.click({ force: true })
+      await role.press('Enter')
+      await expect(page.getByRole('alertdialog')).toHaveCount(0)
+      await expect(page.locator('[data-slot=select-content]')).toHaveCount(0)
+      expect(
+        await dialog
+          .getByLabel('Person', { exact: true })
+          .evaluate((element) => element.closest('[inert]') !== null),
+      ).toBe(true)
+      await remove.focus()
+      sending[ends]()
+      await expect(page.locator('[data-sonner-toast]').first()).toContainText(
+        ends === 'release' ? 'now has the role Can hire' : /connect/i,
+      )
+      await expect(role).toHaveAttribute('aria-disabled', 'false')
+      await expect(role).toHaveText('Can hire')
+      await expect(remove).toBeFocused()
+
+      // Who does not move on stays on the menu.
+      const again = await holdSending(page)
+      await chooseRole('Can review')
+      await expect(role).toBeFocused()
+      again[ends]()
+      await expect(role).toHaveAttribute('aria-disabled', 'false')
+      await expect(role).toHaveText(
+        ends === 'release' ? 'Can review' : 'Can hire',
+      )
+      await expect(role).toBeFocused()
+      if (ends === 'release') {
+        await chooseRole('Can hire')
+        await expect(role).toHaveText('Can hire')
+      }
+    })
+  }
+  await page.unroute('**/_serverFn/**')
+  await chooseRole('Job lead')
+  await expect(role).toHaveCount(0)
+  await expect(
+    dialog.getByRole('heading', { name: 'Hiring team' }),
+  ).toBeFocused()
 })
 
 test('the dialog says when the team cannot be loaded', async ({ page }) => {

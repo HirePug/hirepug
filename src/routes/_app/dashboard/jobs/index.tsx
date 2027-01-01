@@ -10,12 +10,7 @@ import { cn } from 'cn'
 import { z } from 'zod'
 import { nativeSelectClass } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
-import {
-  EmptyState,
-  PageHeader,
-  showFocusedTab,
-  tabLink,
-} from '#/components/page.tsx'
+import { EmptyState, PageHeader, Tabs, tabLink } from '#/components/page.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -149,16 +144,18 @@ function JobList() {
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <nav
-              aria-label="Job status"
+            <Tabs
+              label="Job status"
+              // The count makes the first one wider.
+              layout={`${status} ${overview?.openJobs}`}
               className="-ml-4 flex max-w-[calc(100%+1rem)] gap-2 overflow-x-auto [scrollbar-width:none]"
-              onFocus={showFocusedTab}
             >
               {keysOf(jobStatuses).map((key) => (
                 <Link
                   key={key}
                   from={Route.fullPath}
                   search={(previous) => ({ ...previous, status: key })}
+                  resetScroll={false}
                   {...tabLink}
                   // Otherwise the default status always counts as active.
                   activeOptions={{ exact: true }}
@@ -167,7 +164,7 @@ function JobList() {
                   {key === 'open' && overview && ` (${overview.openJobs})`}
                 </Link>
               ))}
-            </nav>
+            </Tabs>
             <div className="flex max-w-full flex-wrap gap-3">
               {filtered && (
                 <Button

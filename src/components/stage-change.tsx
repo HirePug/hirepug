@@ -66,6 +66,10 @@ export function useStageChanges(
   const focusNext = useRef<{ id: string; backTo?: string }>(undefined)
   // The card whose Undo gets the focus once it can be clicked.
   const undoNext = useRef<string>(undefined)
+  // The card that had the focus when its change was refused. It gets it once more
+  // when the reload puts it in another column, where a teammate has moved it.
+  const refused = useRef<string>(undefined)
+  const [reloaded, setReloaded] = useState<string>()
 
   const update = (jobId: string, change: (cards: BoardCard[]) => BoardCard[]) =>
     queryClient.setQueryData(
@@ -151,6 +155,7 @@ export function useStageChanges(
       if (menu && menu === document.activeElement) {
         // It loses the focus when it goes back to its column.
         focusNext.current = { id: card.id }
+        refused.current = card.id
         focusMenu(menu)
       }
       if (rejected) {
@@ -176,7 +181,11 @@ export function useStageChanges(
         // Rows still loading for the first time can be from before the change,
         // and invalidating does not ask for those again.
         void queryClient.cancelQueries({ queryKey: tablesKey, type: 'active' })
-        void queryClient.invalidateQueries({ queryKey: jobsKey })
+        const id = refused.current
+        refused.current = undefined
+        void queryClient
+          .invalidateQueries({ queryKey: jobsKey })
+          .then(() => setReloaded(id))
       }
       setSaving((ids) =>
         ids.filter((_id, index) => index !== ids.indexOf(card.id)),
@@ -278,6 +287,13 @@ export function useStageChanges(
       focusMenu(undoButton.current)
     }
   }, [saving, undoButton])
+
+  useEffect(() => {
+    if (!reloaded) return
+    setReloaded(undefined)
+    const menu = document.getElementById(stageMenuId(reloaded))
+    if (menu && document.activeElement === document.body) focusMenu(menu)
+  }, [reloaded])
 
   return {
     last,

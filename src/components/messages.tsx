@@ -272,6 +272,13 @@ export function Messages() {
       },
       capture,
     )
+    // When the person comes back, what had the focus gets it again, and the page
+    // stays where they left it.
+    window.addEventListener(
+      'blur',
+      () => root.removeAttribute('data-tabbing'),
+      { signal },
+    )
     for (const type of ['pointerup', 'pointercancel'])
       window.addEventListener(
         type,
