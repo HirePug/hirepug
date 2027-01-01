@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import {
+  keepFor,
   createBoard,
   expect,
   queryDatabase,
@@ -192,8 +193,7 @@ test('a download that works says nothing, also a minute later', async ({
       '/settings/privacy',
       async () => {
         await page.getByLabel('Delete them automatically').check()
-        await button(page, 'Other').click()
-        await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+        await keepFor(page, '1')
         await expect(
           page.getByText(/1 candidate would be deleted/),
         ).toBeVisible()

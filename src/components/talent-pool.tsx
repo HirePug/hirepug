@@ -379,7 +379,7 @@ export function PoolButton({
             </AlertDialogTitle>
             <AlertDialogDescription>
               Their applications stay. If your company deletes candidates
-              automatically, the days count from their last application again.
+              automatically, the days count from their last contact again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

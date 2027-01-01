@@ -138,6 +138,11 @@ async function publicJob({
     organization: shown,
     job: { ...details, department, location },
     questions: await listPublicQuestions(job.id),
+    /** The box to be kept for future openings. */
+    retentionConsent: {
+      text: organization.retentionConsentText,
+      required: organization.retentionConsentRequired,
+    },
     // Sent back with the form, see MIN_FILL_MS.
     openedAt: Date.now(),
     /** Whether the forms need a solution, see lib/captcha.ts. */
@@ -300,7 +305,10 @@ export const submitApplication = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const { job, organization } = await findJobOfForm(data, 'application')
 
-    const form = applicationSchema(job.formFields).safeParse(data)
+    const form = applicationSchema(
+      job.formFields,
+      organization.retentionConsentRequired,
+    ).safeParse(data)
     const answers = answersSchema(await listPublicQuestions(job.id)).safeParse(
       data,
     )
@@ -312,7 +320,7 @@ export const submitApplication = createServerFn({ method: 'POST' })
       )
     }
 
-    const { resume, consent, ...fields } = form.data
+    const { resume, consent, retentionConsent, ...fields } = form.data
     const upload = await readResume(resume)
 
     if (!(await allowApplication(requestIp()))) {
@@ -326,6 +334,7 @@ export const submitApplication = createServerFn({ method: 'POST' })
       ...fields,
       source: data.source === 'embed' ? 'embed' : 'careers_page',
       consentGivenAt: new Date(),
+      retentionConsentAt: retentionConsent && new Date(),
       resume: upload,
       answers: Object.entries(answers.data).flatMap(([questionId, value]) =>
         value ? [{ questionId, value }] : [],

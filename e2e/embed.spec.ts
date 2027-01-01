@@ -1,4 +1,5 @@
 import {
+  agreeBox,
   addTeammate,
   chooseDepartment,
   chooseLocation,
@@ -77,7 +78,12 @@ test('a company website shows jobs and takes applications', async ({
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await frame.getByRole('checkbox').check()
+  await agreeBox(frame).check()
+  const keep = frame.getByRole('checkbox', {
+    name: 'Keep my details for future openings (optional)',
+  })
+  await expect(keep).not.toBeChecked()
+  await keep.check()
   await visitor.waitForTimeout(3000)
   await button.click()
   await expect(
@@ -93,6 +99,14 @@ test('a company website shows jobs and takes applications', async ({
   await page.getByRole('link', { name: 'Applicants' }).click()
   await page.getByRole('button', { name: 'Table' }).click()
   await expect(page.getByRole('row', { name: email })).toContainText('Widget')
+  expect(
+    await queryDatabase(
+      'open',
+      `select retention_consent_at is not null as agreed from candidate
+       where email = $1`,
+      [email],
+    ),
+  ).toEqual([{ agreed: true }])
 
   // A closed job disappears.
   await closeJob(page)
@@ -124,7 +138,7 @@ test('an application that fails takes no focus from the website around it', asyn
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await frame.getByRole('checkbox').check()
+  await agreeBox(frame).check()
   let held = Promise.withResolvers<void>()
   await visitor.route('**/_serverFn/**', async (route) => {
     if (route.request().method() === 'GET') return route.fallback()
@@ -178,7 +192,7 @@ test('the question before leaving is where the visitor looks', async ({
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await frame.getByRole('checkbox').check()
+  await agreeBox(frame).check()
   await visitor.waitForTimeout(3000)
   let sending = await holdSending(visitor)
   await frame.getByRole('button', { name: 'Send application' }).click()
@@ -819,7 +833,7 @@ test.describe('with the options for colours, groups and layout', () => {
     await expect(send).toHaveCSS('background-color', green)
     await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
     // With the keyboard, or there is no ring after a click.
-    await frame.getByRole('link', { name: 'privacy policy' }).focus()
+    await frame.getByRole('checkbox', { name: /^Keep my details/ }).focus()
     await visitor.keyboard.press('Tab')
     await expect(send).toBeFocused()
     await expect(send).toHaveCSS('outline-color', green)

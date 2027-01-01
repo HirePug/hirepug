@@ -30,11 +30,12 @@ import {
   isNull,
   like,
   lte,
-  ne,
   notExists,
+  notInArray,
   or,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { z } from 'zod'
 import { deviceName } from '#/lib/device.ts'
 import { invitedJobSchema } from '#/lib/jobs.ts'
@@ -355,6 +356,30 @@ const signedIn = defineRequestState(() => false)
 
 /** Whether it turned two-factor on or off, which replaces the session. */
 const replacedSession = defineRequestState(() => false)
+
+/** How long the old session then still works. The browser sends it until it has the
+ * answer with the new one, so a page opened meanwhile would be refused. */
+const replacedFor = 30_000
+
+/** The end of a session that is replaced now. One that ends before it was replaced
+ * already, or is about to end by itself. */
+const replacedBy = () => new Date(Date.now() + replacedFor)
+
+/** The token of this request's session, when that one was replaced. */
+const replacedToken = defineRequestState<string | undefined>(() => undefined)
+
+/** Better Auth sets the cookie again when it writes to a session. For one that was
+ * replaced, that could reach the browser after the new cookie, and undo it. */
+async function keepNewCookie(name: string, headers?: Headers) {
+  const token = await replacedToken.get()
+  if (!token || !headers) return
+  const cookies = headers.getSetCookie()
+  headers.delete('set-cookie')
+  for (const cookie of cookies) {
+    if (!cookie.startsWith(`${name}=${token}.`))
+      headers.append('set-cookie', cookie)
+  }
+}
 
 /** Wrong codes that end one sign-in. Better Auth has no setting for it. */
 const triesPerSignIn = 5
@@ -802,6 +827,10 @@ function createAuth() {
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
+        await keepNewCookie(
+          ctx.context.authCookies.sessionToken.name,
+          ctx.context.responseHeaders,
+        )
         if (
           ctx.path === '/sign-in/email' &&
           isAPIError(ctx.context.returned) &&
@@ -897,10 +926,33 @@ function createAuth() {
           // Covers the menu, a new organization and an invitation. Not `after`,
           // which cannot tell a switch from a session that is only extended.
           before: async ({ activeOrganizationId }, ctx) => {
-            const person = ctx?.context.session?.user
+            const { user: person, session } = ctx?.context.session ?? {}
             if (person && typeof activeOrganizationId === 'string') {
               await setLastOrganization(person.id, activeOrganizationId)
             }
+            // Or using a session that was replaced makes it last.
+            if (session && session.expiresAt <= replacedBy()) {
+              await replacedToken.set(session.token)
+              return { data: { expiresAt: session.expiresAt } }
+            }
+          },
+        },
+        delete: {
+          before: async ({ token }) => {
+            if (!(await replacedSession.get())) return
+            const { session } = schema
+            await getDb()
+              .update(session)
+              .set({ expiresAt: replacedBy() })
+              .where(
+                // Replaced twice, it still ends when it would have.
+                and(
+                  eq(session.token, token),
+                  gt(session.expiresAt, replacedBy()),
+                ),
+              )
+            // Better Auth then does not delete it.
+            return false
           },
         },
       },
@@ -1071,9 +1123,34 @@ export async function isWaitingForCode(headers: Headers) {
 // list a day after signing in, and look at 100 sessions at most, also when they
 // have to end all of them.
 
-/** Where someone is signed in, the current session first. Without tokens. */
-export async function listSessions(userId: string, currentId: string) {
+/** The session of this browser. When it was replaced and the browser does not have
+ * the new one yet, that is the new one. It keeps the time of signing in. */
+async function findCurrent(userId: string, id: string) {
   const { session } = schema
+  const old = alias(session, 'old')
+  const [replacement] = await getDb()
+    .select({ id: session.id })
+    .from(session)
+    .innerJoin(
+      old,
+      and(
+        eq(old.id, id),
+        lte(old.expiresAt, replacedBy()),
+        eq(old.userId, session.userId),
+        eq(old.createdAt, session.createdAt),
+      ),
+    )
+    .where(and(eq(session.userId, userId), gt(session.expiresAt, replacedBy())))
+    .orderBy(desc(session.updatedAt))
+    .limit(1)
+  return replacement?.id ?? id
+}
+
+/** Where someone is signed in, the current session first. Without tokens, and
+ * without sessions that were replaced. */
+export async function listSessions(userId: string, sessionId: string) {
+  const { session } = schema
+  const currentId = await findCurrent(userId, sessionId)
   const rows = await getDb()
     .select({
       id: session.id,
@@ -1083,7 +1160,7 @@ export async function listSessions(userId: string, currentId: string) {
       updatedAt: session.updatedAt,
     })
     .from(session)
-    .where(and(eq(session.userId, userId), gt(session.expiresAt, new Date())))
+    .where(and(eq(session.userId, userId), gt(session.expiresAt, replacedBy())))
     .orderBy(desc(eq(session.id, currentId)), desc(session.updatedAt))
   return rows.map(({ userAgent, ipAddress, ...row }) => ({
     ...row,
@@ -1101,9 +1178,15 @@ export async function endSession(userId: string, id: string) {
     .where(and(eq(session.userId, userId), eq(session.id, id)))
 }
 
-export async function endOtherSessions(userId: string, currentId: string) {
+export async function endOtherSessions(userId: string, sessionId: string) {
   const { session } = schema
+  const currentId = await findCurrent(userId, sessionId)
   await getDb()
     .delete(session)
-    .where(and(eq(session.userId, userId), ne(session.id, currentId)))
+    .where(
+      and(
+        eq(session.userId, userId),
+        notInArray(session.id, [sessionId, currentId]),
+      ),
+    )
 }

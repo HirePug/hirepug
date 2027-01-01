@@ -33,6 +33,7 @@ import * as sources from '#/server/db/sources.ts'
 import { createEmailQueue } from '#/server/jobs/email.ts'
 import { createFileQueue } from '#/server/jobs/files.ts'
 import { runtime } from '#/server/runtime.ts'
+import { samePeriod } from '../../../test/deletion.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
 let boss: PgBoss
@@ -498,12 +499,12 @@ it('the time limit counts it for sample candidates only', async () => {
     .update(activity)
     .set({ createdAt: sql`now() - interval '400 days'` })
   // Amara, still active in the sample job, and Liam, rejected in it.
-  expect(await countExpiring(orgId, 30, 0)).toBe(2)
+  expect(await countExpiring(orgId, samePeriod(30), 0)).toBe(2)
   // Nor does a rejection there make Amara's data stay longer.
   await applications.changeApplications(viewer, [amara!.id, liam!.id], {
     action: 'withdraw',
   })
-  expect(await countExpiring(orgId, 30, 0)).toBe(2)
+  expect(await countExpiring(orgId, samePeriod(30), 0)).toBe(2)
 })
 
 it('does not count as a first step or as a job', async () => {

@@ -1,6 +1,6 @@
 import { useHydrated, useRouter } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { takeRestOfClick } from '#/components/click-beside.ts'
 import {
   Field,
@@ -34,6 +34,7 @@ import { addSolution } from '#/lib/captcha.ts'
 import { tellWebsite } from '#/lib/careers.ts'
 import { submitApplication } from '#/lib/functions/careers.ts'
 import type { FormField, FormSettings, JobStatus } from '#/lib/jobs.ts'
+import type { RetentionConsent } from '#/lib/schemas.ts'
 
 export const acceptedFiles = [
   ...Object.keys(resumeTypes).map((extension) => `.${extension}`),
@@ -67,6 +68,42 @@ const links = [
   { name: 'xUrl', label: 'X URL', placeholder: 'x.com/your-name' },
   { name: 'websiteUrl', label: 'Website', placeholder: undefined },
 ] as const
+
+function ConsentField({
+  name,
+  error,
+  required,
+  children,
+}: {
+  name: string
+  error?: string
+  required: boolean
+  children: ReactNode
+}) {
+  return (
+    <div className="grid gap-2">
+      <label className="flex items-start gap-3 text-[15px] leading-[1.45]">
+        <input
+          type="checkbox"
+          name={name}
+          required={required}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${name}-message` : undefined}
+          className="mt-px size-5 shrink-0 accent-primary disabled:opacity-50"
+        />
+        <span className="min-w-0 wrap-anywhere">{children}</span>
+      </label>
+      {error && (
+        <p
+          id={`${name}-message`}
+          className="text-[15px] leading-[1.45] font-semibold text-destructive"
+        >
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
 
 /** Hidden from people and screen readers. Bots fill it in. */
 export function SpamTrap() {
@@ -116,6 +153,7 @@ async function findMiddle() {
 export function ApplicationForm({
   job,
   questions,
+  retentionConsent,
   organization,
   openedAt,
   captcha,
@@ -124,6 +162,7 @@ export function ApplicationForm({
 }: {
   job: { id: string; status: JobStatus; formFields: FormSettings }
   questions: Question[]
+  retentionConsent: RetentionConsent
   organization: { name: string; privacyPolicyUrl: string | null }
   openedAt: number
   captcha: boolean
@@ -149,7 +188,9 @@ export function ApplicationForm({
    * since the form was sent, or when they chose to leave. */
   const askedFrom = useRef<Element | null>(undefined)
   const { form, errors, formError, pending } = useForm(
-    applicationSchema(job.formFields).and(answersSchema(questions)),
+    applicationSchema(job.formFields, retentionConsent.required).and(
+      answersSchema(questions),
+    ),
     async (_, raw) => {
       const { pathname } = router.latestLocation
       setAsking(false)
@@ -375,45 +416,33 @@ export function ApplicationForm({
 
         <SpamTrap />
 
-        <div className="grid gap-2">
-          <label className="flex items-start gap-3 text-[15px] leading-[1.45]">
-            <input
-              type="checkbox"
-              name="consent"
-              required
-              aria-invalid={errors.consent ? true : undefined}
-              aria-describedby={errors.consent ? 'consent-message' : undefined}
-              className="mt-px size-5 shrink-0 accent-primary disabled:opacity-50"
-            />
-            <span>
-              I agree that {organization.name} stores and uses the details in
-              this form to handle my application.
-              {organization.privacyPolicyUrl && (
-                <>
-                  {' '}
-                  Read the{' '}
-                  <a
-                    href={organization.privacyPolicyUrl}
-                    target="_blank"
-                    rel="noopener"
-                    className="font-semibold text-(--link-text) underline underline-offset-2"
-                  >
-                    privacy policy
-                  </a>
-                  .
-                </>
-              )}
-            </span>
-          </label>
-          {errors.consent && (
-            <p
-              id="consent-message"
-              className="text-[15px] leading-[1.45] font-semibold text-destructive"
-            >
-              {errors.consent}
-            </p>
+        <ConsentField name="consent" error={errors.consent} required>
+          I agree that {organization.name} stores and uses the details in this
+          form to handle my application.
+          {organization.privacyPolicyUrl && (
+            <>
+              {' '}
+              Read the{' '}
+              <a
+                href={organization.privacyPolicyUrl}
+                target="_blank"
+                rel="noopener"
+                className="font-semibold text-(--link-text) underline underline-offset-2"
+              >
+                privacy policy
+              </a>
+              .
+            </>
           )}
-        </div>
+        </ConsentField>
+        <ConsentField
+          name="retentionConsent"
+          error={errors.retentionConsent}
+          required={retentionConsent.required}
+        >
+          {retentionConsent.text}
+          {!retentionConsent.required && ' (optional)'}
+        </ConsentField>
 
         <FormError ref={errorLine}>{formError}</FormError>
         <div

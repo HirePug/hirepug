@@ -1,3 +1,5 @@
+import type { RetentionPeriods } from '#/lib/schemas.ts'
+
 export const auditTypes = [
   'signed_in',
   'sign_in_failed',
@@ -41,8 +43,8 @@ export type AuditData = {
   member?: string
   /** Their user id, to count failed sign-ins on one entry. */
   memberId?: string
-  from?: string | number | null
-  to?: string | number | null
+  from?: string | RetentionPeriods | null
+  to?: string | RetentionPeriods | null
   /** What a CSV file contains. */
   kind?: 'applications' | 'candidates'
   /** The title of the job that a CSV file is limited to. */
@@ -51,8 +53,10 @@ export type AuditData = {
   count?: number
 }
 
-const days = (value: AuditData['from']) =>
-  value ? `${value} days` : 'no limit'
+const limits = (value: AuditData['from']) =>
+  value && typeof value === 'object'
+    ? `${value.withConsent} days with consent and ${value.withoutConsent} days without`
+    : 'no limit'
 
 const roleNames: Record<string, string> = {
   owner: 'an owner',
@@ -98,6 +102,6 @@ export function describeAudit(
     case 'candidates_purged':
       return `Permanently deleted ${count} ${count === 1 ? 'candidate' : 'candidates'} automatically`
     case 'retention_changed':
-      return `Changed the time limit for candidates from ${days(from)} to ${days(to)}`
+      return `Changed the time limits for candidates from ${limits(from)} to ${limits(to)}`
   }
 }

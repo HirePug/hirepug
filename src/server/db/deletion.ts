@@ -20,6 +20,7 @@ import {
   noLongerListed,
 } from '#/lib/application.ts'
 import { photosOf } from '#/lib/page-sections.ts'
+import type { RetentionPeriods } from '#/lib/schemas.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import {
   cancelSubscriptions,
@@ -355,25 +356,49 @@ export function removeSampleData(orgId: string) {
   })
 }
 
-/** When the last of a candidate's applications was closed. */
-const closedAt = (orgId: string) => sql`(
-  select max(greatest(${application.appliedAt}, (
-    select max(${activity.createdAt}) from ${activity}
-    where ${activity.applicationId} = ${application.id} and (
-      ${activity.type} in ('rejected', 'withdrawn')
-      or ${activity.data}->'to'->>'kind' = 'hired'
-    )
-  )))
-  from ${application}
-  where ${application.candidateId} = ${candidate.id} and ${isAboutThem(orgId)}
+/** When an email was received or sent. One that was sent changes only then. */
+const emailedAt = sql`case when ${emailMessage.direction} = 'in'
+  then ${emailMessage.createdAt} else ${emailMessage.updatedAt} end`
+
+/** The last contact with a candidate. The second part has their emails under "Needs
+ * review". `greatest` leaves out a moment that is empty. */
+const lastContactAt = (orgId: string) => sql`greatest(
+  (
+    select max(greatest(
+      ${application.appliedAt},
+      (
+        select max(${activity.createdAt}) from ${activity}
+        where ${activity.applicationId} = ${application.id} and (
+          ${activity.type} in ('rejected', 'withdrawn')
+          or ${activity.data}->'to'->>'kind' = 'hired'
+        )
+      ),
+      (
+        select max(${emailedAt}) from ${emailMessage}
+        where ${emailMessage.applicationId} = ${application.id} and (
+          ${emailMessage.direction} = 'in'
+          or ${emailMessage.toCandidate} and ${emailMessage.status} = 'sent'
+        )
+      )
+    ))
+    from ${application}
+    where ${application.candidateId} = ${candidate.id} and ${isAboutThem(orgId)}
+  ),
+  (
+    select max(${emailMessage.createdAt}) from ${emailMessage}
+    where ${emailMessage.candidateId} = ${candidate.id}
+  ),
+  ${candidate.pooledAt},
+  ${candidate.restoredAt}
 )`
 
-/**
- * Candidates without active applications, the last of which was closed at least
- * `days` ago, or will have been in `ahead` days. Being added to the talent pool or
- * restored after that starts the days again.
- */
-const isExpired = (orgId: string, days: number, ahead = 0) =>
+/** Candidates without active applications, whose period has passed since the last
+ * contact, or will have in `ahead` days. */
+const isExpired = (
+  orgId: string,
+  { withConsent, withoutConsent }: RetentionPeriods,
+  ahead = 0,
+) =>
   and(
     eq(candidate.organizationId, orgId),
     sql`not exists (
@@ -381,39 +406,74 @@ const isExpired = (orgId: string, days: number, ahead = 0) =>
       where ${application.candidateId} = ${candidate.id}
         and ${application.status} = 'active' and ${isAboutThem(orgId)}
     )`,
-    // Leaves out a moment that is empty.
-    sql`greatest(${closedAt(orgId)}, ${candidate.pooledAt}, ${candidate.restoredAt}) <= now() - make_interval(days => ${days - ahead})`,
+    sql`${lastContactAt(orgId)} <= now() - make_interval(days =>
+      case when ${candidate.retentionConsentAt} is null
+        then ${withoutConsent - ahead}::int else ${withConsent - ahead}::int end)`,
   )
 
-/** How many candidates a limit would delete within the next `ahead` days. */
-export const countExpiring = (orgId: string, days: number, ahead: number) =>
-  getDb().$count(candidate, isExpired(orgId, days, ahead))
+/** How many candidates the periods would delete within the next `ahead` days. */
+export const countExpiring = (
+  orgId: string,
+  periods: RetentionPeriods,
+  ahead: number,
+) => getDb().$count(candidate, isExpired(orgId, periods, ahead))
+
+/** The periods of an organization. Null without any. */
+export const periodsOf = ({
+  retentionDaysWithConsent: withConsent,
+  retentionDaysWithoutConsent: withoutConsent,
+}: Pick<
+  typeof organization.$inferSelect,
+  'retentionDaysWithConsent' | 'retentionDaysWithoutConsent'
+>): RetentionPeriods | null =>
+  withConsent && withoutConsent ? { withConsent, withoutConsent } : null
+
+/** Reads them, and makes a change or the nightly job wait for the other. */
+async function lockPeriods(
+  tx: Tx,
+  orgId: string,
+  strength: 'no key update' | 'share',
+) {
+  const [found] = await tx
+    .select({
+      retentionDaysWithConsent: organization.retentionDaysWithConsent,
+      retentionDaysWithoutConsent: organization.retentionDaysWithoutConsent,
+    })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    .for(strength)
+  return found && periodsOf(found)
+}
 
 export function setRetention(
   orgId: string,
   actorId: string,
-  days: number | null,
+  periods: RetentionPeriods | null,
 ) {
   return getDb().transaction(async (tx) => {
-    const [before] = await tx
-      .select({ days: organization.candidateRetentionDays })
-      .from(organization)
-      .where(eq(organization.id, orgId))
-      .for('no key update')
-    if (!before || before.days === days) return
+    const before = await lockPeriods(tx, orgId, 'no key update')
+    if (
+      before === undefined ||
+      (before?.withConsent === periods?.withConsent &&
+        before?.withoutConsent === periods?.withoutConsent)
+    )
+      return
     await tx
       .update(organization)
-      .set({ candidateRetentionDays: days })
+      .set({
+        retentionDaysWithConsent: periods?.withConsent ?? null,
+        retentionDaysWithoutConsent: periods?.withoutConsent ?? null,
+      })
       .where(eq(organization.id, orgId))
     await addAuditEntry(tx, orgId, actorId, 'retention_changed', {
-      from: before.days,
-      to: days,
+      from: before,
+      to: periods,
     })
   })
 }
 
 /** Runs every night. Deletes who has been in Recently deleted for 30 days, and
- * moves those there whom the time limit of their organization picks. */
+ * moves those there whose period has passed. */
 export async function deleteExpiredCandidates(): Promise<void> {
   const withDeleted = await getDb()
     .selectDistinct({ id: candidateTable.organizationId })
@@ -423,7 +483,7 @@ export async function deleteExpiredCandidates(): Promise<void> {
   const withLimit = await getDb()
     .select({ id: organization.id })
     .from(organization)
-    .where(isNotNull(organization.candidateRetentionDays))
+    .where(isNotNull(organization.retentionDaysWithoutConsent))
   await inEach(withLimit, deleteExpiredBatch)
 }
 
@@ -459,14 +519,9 @@ const purgeBatch = (orgId: string) =>
 
 const deleteExpiredBatch = (orgId: string) =>
   getDb().transaction(async (tx) => {
-    const [setting] = await tx
-      .select({ days: organization.candidateRetentionDays })
-      .from(organization)
-      .where(eq(organization.id, orgId))
-      // Someone who turns the limit off now waits until this is done.
-      .for('share')
-    if (!setting?.days) return 0
-    const expired = isExpired(orgId, setting.days)
+    const periods = await lockPeriods(tx, orgId, 'share')
+    if (!periods) return 0
+    const expired = isExpired(orgId, periods)
     const locked = await lockCandidates(tx, candidate, expired)
     // Look again: a teammate may have undone a rejection just now.
     const rows = await tx
