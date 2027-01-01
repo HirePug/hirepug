@@ -22,7 +22,6 @@ import * as applications from '#/server/db/applications.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
-  deleteCandidate,
   deleteExpiredCandidates,
   deleteOrganization,
 } from '#/server/db/deletion.ts'
@@ -48,6 +47,7 @@ import { withUploads } from '#/server/email-files.ts'
 import { getEnv } from '#/server/env.ts'
 import { deliver } from '#/server/jobs/email.ts'
 import { runtime } from '#/server/runtime.ts'
+import { daysPass, deleteForGood } from '../../test/deletion.ts'
 import { createQueueTables } from '../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../test/viewer.ts'
 
@@ -322,7 +322,7 @@ describe('an email to a candidate', () => {
 
     for (const [index, left] of [1, 1, 0].entries()) {
       const person = (await find(ids[index]!)).candidate.id
-      await deleteCandidate(orgA, ada, person)
+      await deleteForGood(orgA, ada, person)
       expect(await stored()).toBe(left)
     }
   })
@@ -588,7 +588,7 @@ describe('a template', () => {
     // They still get what they saw.
     await deleteLeftoverFiles()
     await send(id, own.files)
-    await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
+    await deleteForGood(orgA, ada, (await find(id)).candidate.id)
     await twoDaysPass()
     await deleteLeftoverFiles()
     const other = await apply('Alan')
@@ -759,7 +759,7 @@ describe('a scheduled email', () => {
 describe('deleting', () => {
   const remove = {
     'by hand': async (candidateId: string) =>
-      deleteCandidate(orgA, ada, candidateId),
+      deleteForGood(orgA, ada, candidateId),
     'through the time limit': async () => {
       await getDb().update(organization).set({ candidateRetentionDays: 30 })
       await getDb().execute(
@@ -769,6 +769,7 @@ describe('deleting', () => {
         sql`update activity set created_at = now() - interval '99 days'`,
       )
       await deleteExpiredCandidates()
+      await daysPass(31)
     },
   }
   it.each(Object.entries(remove))(
@@ -795,7 +796,7 @@ describe('deleting', () => {
       expect(await delivered()).toContainEqual(['alan@example.com', 'both.pdf'])
       expect(await template('Own')).toEqual(own)
       // The last one who had it.
-      await deleteCandidate(orgA, ada, (await find(other)).candidate.id)
+      await deleteForGood(orgA, ada, (await find(other)).candidate.id)
       expect(await stored()).toBe(1)
     },
   )

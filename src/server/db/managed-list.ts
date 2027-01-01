@@ -9,7 +9,7 @@ import type { Tx } from '#/server/db/client.ts'
 import { organization } from '#/server/db/schema.ts'
 import type { defaultScorecard } from '#/server/db/scorecards.ts'
 import type {
-  application,
+  applicationTable,
   candidateTag,
   department,
   job,
@@ -52,6 +52,7 @@ export function managedList({
   table,
   usedIn,
   usedBy,
+  isShown,
   noun,
   nameSchema,
   system,
@@ -66,18 +67,20 @@ export function managedList({
     | typeof scorecard
   /** What has the items. */
   usedIn:
-    | typeof application
+    | typeof applicationTable
     | typeof job
     | typeof candidateTag
     | typeof defaultScorecard
   /** Its column that points to an item. */
   usedBy:
-    | typeof application.rejectedReasonId
-    | typeof application.sourceId
+    | typeof applicationTable.rejectedReasonId
+    | typeof applicationTable.sourceId
     | typeof job.departmentId
     | typeof job.locationId
     | typeof candidateTag.tagId
     | typeof defaultScorecard.scorecardId
+  /** For what can be in Recently deleted: whether a row of `usedIn` is not. */
+  isShown?: SQL
   /** Such as "reason". */
   noun: string
   nameSchema: z.ZodType<string>
@@ -115,7 +118,10 @@ export function managedList({
       .from(table)
       .leftJoin(
         usedIn,
-        sql`${usedBy} = ${table.id} and ${usedIn.organizationId} = ${orgId}`,
+        and(
+          sql`${usedBy} = ${table.id} and ${usedIn.organizationId} = ${orgId}`,
+          isShown,
+        ),
       )
       .where(eq(table.organizationId, orgId))
       .groupBy(table.id)
@@ -285,9 +291,13 @@ export function managedList({
         // Waits for anything with this item that is being saved.
         .for('update')
       if (!item) throw gone()
-      if (await tx.$count(usedIn, sql`${usedBy} = ${id}`)) {
+      const isUsed = sql`${usedBy} = ${id}`
+      if (await tx.$count(usedIn, isUsed)) {
+        const refusal = (await tx.$count(usedIn, and(isUsed, isShown)))
+          ? `"${item.name}" is in use now, so it cannot be deleted.`
+          : `Only candidates in Recently deleted have “${item.name}”, so it cannot be deleted yet.`
         throw new Error(
-          `"${item.name}" is in use now, so it cannot be deleted.${item.archived ? '' : ' You can archive it instead.'}`,
+          refusal + (item.archived ? '' : ' You can archive it instead.'),
         )
       }
       await tx.delete(table).where(isItem(orgId, id))

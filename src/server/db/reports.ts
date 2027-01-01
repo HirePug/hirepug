@@ -6,6 +6,7 @@ import { isRealJob } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { hasRight } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { application } from '#/server/db/schema.ts'
 
 // The figures of the reports page. As everywhere, the viewer comes from the
 // caller's verified membership.
@@ -51,23 +52,23 @@ async function headline(scope: Scope) {
     with hired as (
       select a.applied_at,
         ${lastTime('moved', sql`and e.data->'to'->>'kind' = 'hired'`)} as at
-      from application a where ${inScope(scope)} and a.status = 'hired'
+      from ${application} a where ${inScope(scope)} and a.status = 'hired'
     ), rejected as (
       select ${lastTime('rejected')} as at
-      from application a where ${inScope(scope)} and a.status = 'rejected'
+      from ${application} a where ${inScope(scope)} and a.status = 'rejected'
     ), replied as (
       -- A scheduled email is stored anew when it is sent.
       select a.applied_at, min(e.created_at) as at
-      from application a join email_message e on e.application_id = a.id
+      from ${application} a join email_message e on e.application_id = a.id
       where ${inScope(scope)} and a.origin = 'applied'
         and e.to_candidate and e.sent_by is not null and e.status = 'sent'
-      group by a.id
+      group by a.id, a.applied_at
     )
     select
       (select count(*)::int from job j
         where ${ofJobs(scope, sql`j.organization_id`, sql`j.id`)}
           and j.status = 'open') as "openJobs",
-      (select count(*)::int from application a
+      (select count(*)::int from ${application} a
         where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}) as "applications",
       (select count(*)::int from hired where ${inRange(scope, sql`at`)}) as "hires",
       (select avg(extract(epoch from at - applied_at) / 86400)::float8
@@ -97,7 +98,7 @@ const applicationsOverTime = (scope: Scope) => {
       ${to}::timestamp,
       ${`1 ${step}`}::interval
     ) start
-    left join application a
+    left join ${application} a
       on ${startOf(sql`a.applied_at at time zone 'UTC'`)} = start
       and ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
     group by start order by start`)
@@ -119,7 +120,7 @@ const funnel = (scope: Scope) =>
           count(a.id) filter (
             where current.id = s.id and a.status in ('active', 'hired'))::int as now
         from stage s
-        left join application a on a.job_id = s.job_id
+        left join ${application} a on a.job_id = s.job_id
           and ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
         left join stage current on current.id = a.stage_id
         where ${ofJobs(scope, sql`s.organization_id`, sql`s.job_id`)}
@@ -131,7 +132,7 @@ const funnel = (scope: Scope) =>
           count(a.id) filter (
             where current.kind = k.kind and a.status in ('active', 'hired'))::int as now
         from unnest(${KINDS}) with ordinality k (kind, position)
-        left join application a
+        left join ${application} a
           on ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
         left join stage current on current.id = a.stage_id
         group by k.kind, k.position order by k.position`,
@@ -145,7 +146,7 @@ const sources = (scope: Scope) =>
     applications: number
   }>(sql`
     select s.name, s.system, count(*)::int as applications
-    from application a left join source s on s.id = a.source_id
+    from ${application} a left join source s on s.id = a.source_id
     where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
     group by s.id order by count(*) desc, lower(s.name)`)
 
@@ -160,7 +161,7 @@ const jobViews = (scope: Scope) =>
       group by job_id
     ) v
     join job j on j.id = v.job_id
-    left join application a on a.job_id = j.id and a.origin = 'applied'
+    left join ${application} a on a.job_id = j.id and a.origin = 'applied'
       and ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
     group by j.id, v.views order by v.views desc, lower(j.title), j.id`)
 
@@ -168,7 +169,7 @@ async function origins(scope: Scope) {
   const [row] = await query<Record<ApplicationOrigin, number>>(sql`
     select count(*) filter (where a.origin = 'applied')::int as applied,
       count(*) filter (where a.origin = 'sourced')::int as sourced
-    from application a
+    from ${application} a
     where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}`)
   return row!
 }
@@ -185,7 +186,7 @@ const daysInStage = (scope: Scope) => {
     with events as (
       select a.id as application, a.applied_at as at, 0 as place,
         s.${sql.raw(key)}::text as stage, true as open
-      from application a
+      from ${application} a
       join stage s on s.job_id = a.job_id and s.kind = 'applied'
       where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
       union all
@@ -193,7 +194,7 @@ const daysInStage = (scope: Scope) => {
         e.data->'to'->>${key},
         case when e.type = 'restored' then true
           when e.type in ('rejected', 'withdrawn') then false end
-      from activity e join application a on a.id = e.application_id
+      from activity e join ${application} a on a.id = e.application_id
       where ${inScope(scope)} and ${inRange(scope, sql`a.applied_at`)}
         and e.type in ('moved', 'rejected', 'withdrawn', 'restored')
     ), numbered as (

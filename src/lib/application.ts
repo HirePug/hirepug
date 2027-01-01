@@ -53,6 +53,11 @@ export const defaultRejectionReasons = [
 /** Why an email under "Needs review" cannot be attached or discarded. */
 export const noLongerListed = 'This email is no longer on the list.'
 
+/** How long someone stays in Recently deleted. */
+export const KEPT_DAYS = 30
+export const noLongerDeleted =
+  'This candidate is no longer in Recently deleted.'
+
 /** What a company starts with. It can change them in the settings. */
 export const defaultScorecards = [
   {

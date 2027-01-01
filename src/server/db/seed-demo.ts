@@ -22,9 +22,9 @@ import { addTag } from '#/server/db/tags.ts'
 import {
   account,
   activity,
-  application,
+  applicationTable as application,
   applicationAnswer,
-  candidate,
+  candidateTable as candidate,
   candidateTag,
   emailMessage,
   file,

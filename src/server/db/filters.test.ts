@@ -17,7 +17,7 @@ import { findMembership } from '#/server/db/organizations.ts'
 import { listReasons } from '#/server/db/rejection-reasons.ts'
 import { saveDraft, saveReview, skipReview } from '#/server/db/reviews.ts'
 import {
-  application,
+  applicationTable as application,
   interview,
   jobMember,
   member,

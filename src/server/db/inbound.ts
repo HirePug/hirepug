@@ -20,6 +20,7 @@ import type { Viewer } from '#/server/db/job-access.ts'
 import { addNotifications, whoWants } from '#/server/db/notifications.ts'
 import {
   application,
+  applicationTable,
   candidate,
   emailAttachment,
   emailMessage,
@@ -143,13 +144,14 @@ const isToCandidate = and(
   eq(emailMessage.toCandidate, true),
 )
 
-/** The applications that an email may belong to, the best match first. */
+/** The applications that an email may belong to, the best match first. Also of a
+ * candidate in Recently deleted, who may be restored. */
 async function findMatches(tx: Tx, email: ReceivedEmail) {
-  const token = oneOf(application.replyToken, replyTokens(email))
+  const token = oneOf(applicationTable.replyToken, replyTokens(email))
   const answered = answeredBy(email)
   const byToken = await tx
-    .select({ id: application.id })
-    .from(application)
+    .select({ id: applicationTable.id })
+    .from(applicationTable)
     .where(token.isListed)
     .orderBy(token.position)
   const byMessage = await tx
@@ -199,7 +201,8 @@ async function findWriters(
 
 /** Tells the team about an answer that an application just got. Nothing that the email
  * says is in it: a copy would stay in their inboxes after the candidate is
- * deleted, and anyone could put links in an email from HirePug. */
+ * deleted, and anyone could put links in an email from HirePug. Nobody hears of one
+ * in Recently deleted. */
 async function notifyTeam(
   tx: Tx,
   applicationId: string,
@@ -212,19 +215,19 @@ async function notifyTeam(
 ) {
   const [about] = await tx
     .select({
-      orgId: application.organizationId,
-      jobId: application.jobId,
+      orgId: applicationTable.organizationId,
+      jobId: applicationTable.jobId,
       jobTitle: job.title,
       name: candidate.fullName,
       email: candidate.email,
     })
-    .from(application)
-    .innerJoin(job, eq(job.id, application.jobId))
-    .innerJoin(candidate, eq(candidate.id, application.candidateId))
-    .where(eq(application.id, applicationId))
+    .from(applicationTable)
+    .innerJoin(job, eq(job.id, applicationTable.jobId))
+    .innerJoin(candidate, eq(candidate.id, applicationTable.candidateId))
+    .where(eq(applicationTable.id, applicationId))
     // Two answers at once count each other. Whoever only refers to the
     // application can go on.
-    .for('no key update', { of: application })
+    .for('no key update', { of: applicationTable })
   const recent = await tx.$count(
     emailMessage,
     and(
@@ -259,19 +262,24 @@ async function notifyTeam(
   })
 }
 
-/** Finds an application, which then stays until `tx` ends. */
-export async function holdApplication(tx: Tx, condition: SQL | undefined) {
+/** Finds an application, which then stays until `tx` ends. The condition is about
+ * `table`. */
+export async function holdApplication(
+  tx: Tx,
+  condition: SQL | undefined,
+  table: typeof application | typeof applicationTable = application,
+) {
   const [found] = await tx
     .select({
       organizationId: organization.id,
-      applicationId: application.id,
+      applicationId: table.id,
     })
     .from(organization)
-    .innerJoin(application, eq(application.organizationId, organization.id))
+    .innerJoin(table, eq(table.organizationId, organization.id))
     .where(condition)
     // Waits for a deletion, and then finds nothing. In the order in which
     // deleting an organization locks them, or the two could deadlock.
-    .for('key share', { of: [organization, application] })
+    .for('key share')
   return found
 }
 
@@ -293,7 +301,7 @@ async function findSender(tx: Tx, email: ReceivedEmail) {
     )
     .limit(2)
     // As in `holdApplication`.
-    .for('key share', { of: [organization, candidate] })
+    .for('key share')
   if (!found || another) return undefined
   // Two emails at once count each other.
   await tx
@@ -322,9 +330,9 @@ const answersDeleted = (email: ReceivedEmail) =>
 async function isFull(tx: Tx, applicationId: string, receivedAt: Date) {
   // Several emails at once count each other.
   await tx
-    .select({ id: application.id })
-    .from(application)
-    .where(eq(application.id, applicationId))
+    .select({ id: applicationTable.id })
+    .from(applicationTable)
+    .where(eq(applicationTable.id, applicationId))
     .for('no key update')
   const at = sql`${receivedAt.toISOString()}::timestamptz`
   // Each email with the one that makes it `MAX_RECEIVED`.
@@ -369,7 +377,11 @@ async function findTarget(
 ): Promise<Target | undefined> {
   if (isAutomatic(email.headers)) return undefined
   for (const applicationId of await findMatches(tx, email)) {
-    const found = await holdApplication(tx, eq(application.id, applicationId))
+    const found = await holdApplication(
+      tx,
+      eq(applicationTable.id, applicationId),
+      applicationTable,
+    )
     // Above the limit, it does not go to the next match either.
     if (found)
       return (await isFull(tx, applicationId, email.receivedAt))

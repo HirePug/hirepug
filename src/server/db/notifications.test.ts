@@ -39,8 +39,8 @@ import {
 } from '#/server/db/notifications.ts'
 import { findMembership, listMembers } from '#/server/db/organizations.ts'
 import {
-  application,
-  candidate,
+  applicationTable as application,
+  candidateTable as candidate,
   emailMessage,
   jobMember,
   member,

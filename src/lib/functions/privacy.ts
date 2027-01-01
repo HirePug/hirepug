@@ -1,15 +1,18 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { auditGroups } from '#/lib/audit.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import {
   requireAdmin,
   requireAdminEvenIfReadOnly,
+  requireMember,
   requireOwner,
   requireOwnerEvenIfReadOnly,
 } from '#/lib/middleware.ts'
-import { retentionSchema } from '#/lib/schemas.ts'
+import { canManage, retentionSchema } from '#/lib/schemas.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import type { AuditFilters } from '#/server/db/audit.ts'
 import * as deletion from '#/server/db/deletion.ts'
@@ -47,6 +50,38 @@ export const deleteCandidate = createServerFn({ method: 'POST' })
   .validator(z.object({ candidateId: z.uuid() }))
   .handler(({ data, context }) =>
     deletion.deleteCandidate(context.orgId, context.user.id, data.candidateId),
+  )
+
+export const getDeletedCandidates = createServerFn()
+  .middleware([requireMember])
+  .validator(z.object({ page: z.int().min(1) }))
+  .handler(({ data, context: { orgId, membership } }) => {
+    if (!canManage(membership.role)) throw notFound()
+    return deletion.listDeletedCandidates(orgId, data.page)
+  })
+
+export const deletedCandidatesQuery = (page: number) =>
+  queryOptions({
+    queryKey: [...jobsKey, 'deleted-candidates', page],
+    queryFn: () => getDeletedCandidates({ data: { page } }),
+  })
+
+export const restoreCandidate = createServerFn({ method: 'POST' })
+  .middleware([requireAdmin])
+  .validator(z.object({ candidateId: z.uuid() }))
+  .handler(({ data, context }) =>
+    deletion.restoreCandidate(context.orgId, context.user.id, data.candidateId),
+  )
+
+export const deletePermanently = createServerFn({ method: 'POST' })
+  .middleware([requireAdminEvenIfReadOnly])
+  .validator(z.object({ candidateId: z.uuid() }))
+  .handler(({ data, context }) =>
+    deletion.deletePermanently(
+      context.orgId,
+      context.user.id,
+      data.candidateId,
+    ),
   )
 
 export const deleteOrganization = createServerFn({ method: 'POST' })

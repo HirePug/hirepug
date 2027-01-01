@@ -5,7 +5,11 @@ import { getDb } from '#/server/db/client.ts'
 import { deleteOrganization } from '#/server/db/deletion.ts'
 import { exportApplications, exportCandidates } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
-import { candidate, organization, user } from '#/server/db/schema.ts'
+import {
+  candidateTable as candidate,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 

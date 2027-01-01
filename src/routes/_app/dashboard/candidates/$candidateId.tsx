@@ -386,7 +386,7 @@ function PersonalData({ id, name }: { id: string; name: string }) {
           label="Delete candidate"
           ariaLabel={`Delete candidate ${name}`}
           title={`Delete ${name}?`}
-          description="This deletes their details, applications, notes, reviews, emails and files for good. Cancel planned interviews first, so that everyone is told."
+          description="They move to Recently deleted, where owners and admins can restore them for 30 days. After that their details, applications, notes, reviews, emails and files are deleted for good. Cancel planned interviews first, so that everyone is told."
           onConfirm={remove}
         />
       </div>

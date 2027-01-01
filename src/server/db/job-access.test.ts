@@ -45,9 +45,9 @@ import {
 } from '#/server/db/reviews.ts'
 import {
   activity,
-  application,
+  applicationTable as application,
   applicationAnswer,
-  candidate,
+  candidateTable as candidate,
   emailAttachment,
   emailMessage,
   emailTemplateFile,

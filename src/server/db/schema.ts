@@ -1,11 +1,13 @@
-import { sql } from 'drizzle-orm'
+import { isNull, sql } from 'drizzle-orm'
 import {
+  QueryBuilder,
   boolean,
   date,
   index,
   integer,
   jsonb,
   pgTable,
+  pgView,
   primaryKey,
   text,
   timestamp,
@@ -57,6 +59,9 @@ import { webhookEvents } from '#/lib/webhooks.ts'
 
 // Column names are snake_case in Postgres (see `casing` in client.ts and
 // drizzle.config.ts). Table and property names must match Better Auth's.
+
+/** The one that `pgView` has does not know of `casing`. */
+const forViews = new QueryBuilder({ casing: 'snake_case' })
 
 const timestamps = {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -481,7 +486,9 @@ export const pageSection = pgTable(
   ],
 )
 
-export const candidate = pgTable(
+/** Also those in Recently deleted, for what writes candidates, and for the few
+ * places that must not overlook them. Everything else reads `candidate`. */
+export const candidateTable = pgTable(
   'candidate',
   {
     id: uuid().primaryKey().defaultRandom(),
@@ -502,16 +509,30 @@ export const candidate = pgTable(
     /** When they were added to the talent pool. Empty: they are not in it. */
     pooledAt: timestamp({ withTimezone: true }),
     pooledBy: uuid().references(() => user.id, { onDelete: 'set null' }),
+    /** Since when they are in Recently deleted. Their applications have the same. */
+    deletedAt: timestamp({ withTimezone: true }),
+    // A user's id, or empty for the time limit. Not a reference, which would also
+    // become empty when that account is deleted.
+    deletedBy: uuid(),
+    restoredAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex('candidate_organization_id_email_index').on(
-      table.organizationId,
-      sql`lower(${table.email})`,
-    ),
+    uniqueIndex('candidate_organization_id_email_index')
+      .on(table.organizationId, sql`lower(${table.email})`)
+      .where(sql`${table.deletedAt} is null`),
+    index().on(table.organizationId, table.deletedAt),
     // For who sent an email, which can be a candidate of any organization.
     index('candidate_email_index').on(sql`lower(${table.email})`),
   ],
+)
+
+/** The candidates that exist for everyone: not those in Recently deleted. */
+export const candidate = pgView('live_candidate').as(
+  forViews
+    .select()
+    .from(candidateTable)
+    .where(isNull(candidateTable.deletedAt)),
 )
 
 /** What a team remembers about people. Like `department`. */
@@ -539,7 +560,7 @@ export const candidateTag = pgTable(
     organizationId: organizationId(),
     candidateId: uuid()
       .notNull()
-      .references(() => candidate.id, { onDelete: 'cascade' }),
+      .references(() => candidateTable.id, { onDelete: 'cascade' }),
     // No cascade: one in use cannot be deleted, only archived.
     tagId: uuid()
       .notNull()
@@ -637,7 +658,8 @@ export const source = pgTable(
   ],
 )
 
-export const application = pgTable(
+/** Also those of candidates in Recently deleted, see `candidateTable`. */
+export const applicationTable = pgTable(
   'application',
   {
     id: uuid().primaryKey().defaultRandom(),
@@ -645,7 +667,7 @@ export const application = pgTable(
     jobId: jobId(),
     candidateId: uuid()
       .notNull()
-      .references(() => candidate.id, { onDelete: 'cascade' }),
+      .references(() => candidateTable.id, { onDelete: 'cascade' }),
     // No cascade: a stage with applications cannot be deleted by accident.
     stageId: uuid()
       .notNull()
@@ -669,6 +691,9 @@ export const application = pgTable(
     /** In the address that candidates answer to. Made for the first email. */
     replyToken: text(),
     appliedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** That of the candidate. Here too, so that whoever waited to lock an
+     * application finds nothing once it is deleted. */
+    deletedAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -687,10 +712,18 @@ export const application = pgTable(
   ],
 )
 
+/** The applications that exist for everyone, like `candidate`. */
+export const application = pgView('live_application').as(
+  forViews
+    .select()
+    .from(applicationTable)
+    .where(isNull(applicationTable.deletedAt)),
+)
+
 const applicationId = () =>
   uuid()
     .notNull()
-    .references(() => application.id, { onDelete: 'cascade' })
+    .references(() => applicationTable.id, { onDelete: 'cascade' })
 
 export const applicationAnswer = pgTable(
   'application_answer',
@@ -912,12 +945,12 @@ export const emailMessage = pgTable(
     organizationId: organizationId(),
     // Empty for daily emails, which are about several applications, and while
     // `candidateId` is set.
-    applicationId: uuid().references(() => application.id, {
+    applicationId: uuid().references(() => applicationTable.id, {
       onDelete: 'cascade',
     }),
     // Only while a received email is under "Needs review": whose address it came
     // from. Not the address alone, which can change before they are deleted.
-    candidateId: uuid().references(() => candidate.id, {
+    candidateId: uuid().references(() => candidateTable.id, {
       onDelete: 'cascade',
     }),
     // Set for invitations, so that a newer one can replace those still waiting.

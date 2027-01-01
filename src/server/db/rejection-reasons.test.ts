@@ -5,7 +5,7 @@ import { defaultRejectionReasons } from '#/lib/application.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
-import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
+import { deleteOrganization } from '#/server/db/deletion.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import * as reasons from '#/server/db/rejection-reasons.ts'
@@ -16,6 +16,7 @@ import {
   rejectionReason,
   user,
 } from '#/server/db/schema.ts'
+import { deleteForGood } from '../../../test/deletion.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
@@ -355,5 +356,5 @@ it('deleting a company removes its reasons, also those in use', async () => {
 
 async function deleteCandidateOf(applicationId: string) {
   const { candidate } = await find(applicationId)
-  await deleteCandidate(orgA, ada, candidate.id)
+  await deleteForGood(orgA, ada, candidate.id)
 }

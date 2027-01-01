@@ -6,7 +6,7 @@ import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
-import { deleteCandidate, deleteOrganization } from '#/server/db/deletion.ts'
+import { deleteOrganization } from '#/server/db/deletion.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { forRole } from '#/server/db/managed-list.ts'
@@ -20,6 +20,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import * as sources from '#/server/db/sources.ts'
+import { deleteForGood } from '../../../test/deletion.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
@@ -259,7 +260,7 @@ describe('refuses', () => {
     await expect(
       getDb().delete(source).where(eq(source.id, event.id)),
     ).rejects.toThrow()
-    await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
+    await deleteForGood(orgA, ada, (await find(id)).candidate.id)
     expect((await listSources(orgA)).map((row) => row.name)).toEqual(names)
     await remove()
     expect(await own()).not.toContain('Event')

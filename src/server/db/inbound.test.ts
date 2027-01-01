@@ -19,11 +19,7 @@ import { newJob } from '#/components/job-form.tsx'
 import * as applications from '#/server/db/applications.ts'
 import { isReadOnly } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
-import {
-  deleteCandidate,
-  deleteOrganization,
-  discardEmail,
-} from '#/server/db/deletion.ts'
+import { deleteOrganization, discardEmail } from '#/server/db/deletion.ts'
 import {
   sendCandidateEmail,
   sendDueEmail,
@@ -33,9 +29,9 @@ import { attachEmail } from '#/server/db/inbound.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
-  application,
+  applicationTable as application,
   auditLog,
-  candidate as candidateTable,
+  candidateTable,
   emailAttachment,
   emailMessage,
   file,
@@ -64,6 +60,7 @@ import {
 } from '#/server/jobs/inbound.ts'
 import { runtime } from '#/server/runtime.ts'
 import { MAX_RECEIVED, noLongerListed } from '#/lib/application.ts'
+import { deleteForGood } from '../../../test/deletion.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // The rest of the driver is the real one.
@@ -1112,7 +1109,7 @@ describe('attachments', () => {
       ann,
     ))!
     fetchFile.mockResolvedValueOnce(pdf).mockImplementationOnce(async () => {
-      await deleteCandidate(orgA, ada, candidate.id)
+      await deleteForGood(orgA, ada, candidate.id)
       return pdf
     })
     fetchEmail.mockResolvedValueOnce(
@@ -1237,7 +1234,7 @@ describe('attachments', () => {
       async () => {
         const found = await applications.findApplication(asOwner(orgA), ann)
         fetchFile.mockImplementationOnce(async () => {
-          await deleteCandidate(orgA, ada, found!.candidate.id)
+          await deleteForGood(orgA, ada, found!.candidate.id)
           return pdf
         })
       },
@@ -1511,7 +1508,7 @@ describe('an email that comes in during a deletion', () => {
     })
   const removeAnn = async () => {
     const found = await applications.findApplication(asOwner(orgA), ann)
-    await deleteCandidate(orgA, ada, found!.candidate.id)
+    await deleteForGood(orgA, ada, found!.candidate.id)
   }
 
   it('is dropped when the candidate goes while it is fetched', async () => {
@@ -1811,7 +1808,7 @@ describe('"Needs review"', () => {
         .update(emailMessage)
         .set({ messageId: null })
         .where(eq(emailMessage.applicationId, inB))
-      await deleteCandidate(orgA, ada, candidateId)
+      await deleteForGood(orgA, ada, candidateId)
       await arrive({ ...changes, attachments: [attachment('cv.pdf')] })
       expect(await received()).toEqual([])
       await nothingSaved()

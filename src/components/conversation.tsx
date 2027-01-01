@@ -57,6 +57,8 @@ function whyNotSent({ unsentReason, sender, sendAs }: Email) {
       return 'because the candidate was rejected'
     case 'withdrawn':
       return 'because the application was withdrawn'
+    case 'deleted':
+      return 'because the candidate was deleted'
     case 'sender':
     case 'send_as':
       return `${personName((unsentReason === 'sender' ? sender : sendAs) ?? null)} can't send emails for this job any more.`

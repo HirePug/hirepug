@@ -17,7 +17,7 @@ import { getReport } from '#/server/db/reports.ts'
 import { saveDraft, saveReview, skipReview } from '#/server/db/reviews.ts'
 import {
   activity,
-  application,
+  applicationTable as application,
   candidate,
   emailMessage,
   job,

@@ -476,6 +476,14 @@ function Candidates() {
       {!canManage && pool && !isEmpty && (
         <div className="ml-auto">{addPerson}</div>
       )}
+      {canManage && (
+        <Link
+          to="/dashboard/candidates/deleted"
+          className="ml-auto flex min-h-11 items-center font-semibold text-link hover:text-primary"
+        >
+          Recently deleted
+        </Link>
+      )}
     </div>
   )
   const dialog = adding && (

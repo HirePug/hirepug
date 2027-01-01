@@ -14,7 +14,7 @@ import { attachmentProblem, isGone } from '#/lib/application.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
-  application,
+  applicationTable,
   emailAttachment,
   emailTemplateFile,
   file,
@@ -65,9 +65,9 @@ const isUnused = () =>
     ),
     notExists(
       getDb()
-        .select({ id: application.id })
-        .from(application)
-        .where(eq(application.resumeFileId, file.id)),
+        .select({ id: applicationTable.id })
+        .from(applicationTable)
+        .where(eq(applicationTable.resumeFileId, file.id)),
     ),
     notExists(
       getDb()

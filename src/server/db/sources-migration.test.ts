@@ -2,7 +2,11 @@ import { asc, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Client } from 'pg'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { application, candidate, source } from '#/server/db/schema.ts'
+import {
+  applicationTable as application,
+  candidateTable as candidate,
+  source,
+} from '#/server/db/schema.ts'
 import { sourceName } from '#/server/db/sources.ts'
 import { databaseBefore } from '../../../test/database.ts'
 

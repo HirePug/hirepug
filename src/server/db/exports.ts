@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, getViewSelectedFields, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { applicationStatuses, isFiltered } from '#/lib/application.ts'
 import type { ApplicationConditions } from '#/lib/application.ts'
@@ -101,37 +101,29 @@ export async function* exportCandidates(
     'Applications',
     'Added at (UTC)',
   ])
-  const batches = inBatches<
-    typeof candidate.$inferSelect & { applications: number; position: string }
-  >(viewer, async (last) => {
-    const rows = await getDb()
+  const batches = inBatches(viewer, (last?: { id: string; position: string }) =>
+    getDb()
       .select({
-        candidate,
-        applications: count(application.id),
+        ...getViewSelectedFields(candidate),
+        applications: getDb().$count(
+          application,
+          and(
+            eq(application.candidateId, candidate.id),
+            isRealJob(viewer.orgId, application.jobId),
+          ),
+        ),
         position: sql<string>`${candidate.createdAt}::text`,
       })
       .from(candidate)
-      .leftJoin(
-        application,
-        and(
-          eq(application.candidateId, candidate.id),
-          isRealJob(viewer.orgId, application.jobId),
-        ),
-      )
       .where(
         and(
           isExported(viewer, filter),
           before(sql`${candidate.createdAt}`, sql`${candidate.id}`, last),
         ),
       )
-      .groupBy(candidate.id)
       .orderBy(desc(candidate.createdAt), desc(candidate.id))
-      .limit(BATCH)
-    return rows.map(({ candidate: person, ...rest }) => ({
-      ...person,
-      ...rest,
-    }))
-  })
+      .limit(BATCH),
+  )
   for await (const rows of batches) {
     yield rows
       .map((row) =>

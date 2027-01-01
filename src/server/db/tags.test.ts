@@ -8,7 +8,6 @@ import type { ApplicationConditions } from '#/lib/application.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import {
-  deleteCandidate,
   deleteExpiredCandidates,
   deleteOrganization,
   removeSampleData,
@@ -30,6 +29,7 @@ import {
   user,
 } from '#/server/db/schema.ts'
 import * as tags from '#/server/db/tags.ts'
+import { daysPass, deleteForGood } from '../../../test/deletion.ts'
 import { createQueueTables } from '../../../test/queue.ts'
 
 let orgA: string
@@ -346,7 +346,7 @@ describe('deleting', () => {
     await tagCandidates(ada, [grace.candidateId, alan.candidateId], {
       name: 'Dutch',
     })
-    await deleteCandidate(orgA, ada.userId, grace.candidateId)
+    await deleteForGood(orgA, ada.userId, grace.candidateId)
     expect(await find('Dutch')).toMatchObject({ inUse: 1 })
 
     // The time limit does the same.
@@ -363,6 +363,7 @@ describe('deleting', () => {
       .where(eq(activity.applicationId, alan.id))
     await setRetention(orgA, ada.userId, 30)
     await deleteExpiredCandidates()
+    await daysPass(31)
     expect(await getDb().$count(candidate)).toBe(1)
     expect(await find('Dutch')).toMatchObject({ inUse: 0, isShown: false })
     expect(await getDb().$count(candidateTag)).toBe(0)

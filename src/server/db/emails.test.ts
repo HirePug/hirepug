@@ -19,7 +19,6 @@ import * as applications from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { findEmailsLeft } from '#/server/db/billing.ts'
 import { getDb } from '#/server/db/client.ts'
-import { deleteCandidate } from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { markNotDelivered } from '#/server/db/inbound.ts'
@@ -33,8 +32,8 @@ import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import {
   activity,
-  application,
-  candidate,
+  applicationTable as application,
+  candidateTable as candidate,
   emailCount,
   emailMessage,
   interview,
@@ -58,6 +57,7 @@ import {
 import { registerScheduledEmails } from '#/server/jobs/scheduled-emails.ts'
 import { logError } from '#/server/log-error.ts'
 import { runtime } from '#/server/runtime.ts'
+import { deleteForGood } from '../../../test/deletion.ts'
 import { asOwner } from '../../../test/viewer.ts'
 
 const driver = vi.hoisted(() => ({
@@ -1526,7 +1526,7 @@ describe('the daily limit on emails to candidates', () => {
       'replaced',
     ])
     const boss = await startQueue()
-    await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
+    await deleteForGood(orgA, ada, (await find(id)).candidate.id)
     await boss.stop()
     expect(await counted()).toEqual([3])
   })
@@ -3037,7 +3037,7 @@ describe('scheduled emails', () => {
           )
         ).rows.length
       expect(await jobsLeft()).toBe(1)
-      await deleteCandidate(orgA, ada, (await find(id)).candidate.id)
+      await deleteForGood(orgA, ada, (await find(id)).candidate.id)
       expect(await jobsLeft()).toBe(0)
       expect(await getDb().$count(emailMessage)).toBe(0)
       await boss.stop()

@@ -1,7 +1,11 @@
 import { systemSources } from '#/lib/application.ts'
 import { getDb } from '#/server/db/client.ts'
 import { insertJob } from '#/server/db/jobs.ts'
-import { activity, application, candidate } from '#/server/db/schema.ts'
+import {
+  activity,
+  applicationTable as application,
+  candidateTable as candidate,
+} from '#/server/db/schema.ts'
 import { listSources } from '#/server/db/sources.ts'
 
 // The job that every new organization starts with, to look around before the
