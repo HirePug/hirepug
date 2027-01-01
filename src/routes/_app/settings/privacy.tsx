@@ -8,6 +8,7 @@ import { useRef, useState } from 'react'
 import { ExportLink } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { Chip, SaveBar } from '#/components/save-bar.tsx'
 import { noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
@@ -35,8 +36,10 @@ export const Route = createFileRoute('/_app/settings/privacy')({
   // As for job details: the form keeps the values it starts with.
   loader: {
     staleReloadMode: 'blocking',
-    handler: async ({ context }) => {
-      await context.queryClient.fetchQuery(privacySettingsQuery)
+    handler: async ({ context, cause }) => {
+      await context.queryClient
+        .fetchQuery(privacySettingsQuery)
+        .catch(keepOpen(cause))
     },
   },
   head: () => ({ meta: [{ title: 'Privacy · HirePug' }] }),

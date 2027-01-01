@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import { errorMessage } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import {
   dataShown,
   keepNoteRoom,
@@ -31,11 +32,11 @@ import type { Template } from '#/lib/functions/emails.ts'
 import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
 
 export const Route = createFileRoute('/_app/settings/templates/')({
-  loader: ({ context: { queryClient } }) =>
+  loader: ({ context: { queryClient }, cause }) =>
     Promise.all([
       queryClient.ensureQueryData(templatesQuery),
       // Only owners and admins may load this, which keeps members out.
-      queryClient.fetchQuery(organizationSettingsQuery),
+      queryClient.fetchQuery(organizationSettingsQuery).catch(keepOpen(cause)),
     ]),
   head: () => ({ meta: [{ title: 'Email templates · HirePug' }] }),
   component: Templates,

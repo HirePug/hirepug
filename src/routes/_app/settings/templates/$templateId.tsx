@@ -19,6 +19,7 @@ import {
   PlaceholderInput,
   PlaceholderTextarea,
 } from '#/components/placeholder-picker.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
 import { useOnTrial } from '#/components/trial.ts'
@@ -43,12 +44,12 @@ import { organizationSettingsQuery } from '#/lib/functions/organization.ts'
 import { keysOf } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/settings/templates/$templateId')({
-  loader: async ({ context: { queryClient }, params }) => {
+  loader: async ({ context: { queryClient }, params, cause }) => {
     const [{ templates }] = await Promise.all([
       queryClient.ensureQueryData(templatesQuery),
       queryClient.ensureQueryData(templateSampleQuery),
       // Only owners and admins may load this, which keeps members out.
-      queryClient.fetchQuery(organizationSettingsQuery),
+      queryClient.fetchQuery(organizationSettingsQuery).catch(keepOpen(cause)),
     ])
     if (
       params.templateId !== 'new' &&

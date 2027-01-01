@@ -301,6 +301,13 @@ const networkErrors = [
 export const isUnreachable = (error: unknown) =>
   error instanceof TypeError && networkErrors.includes(error.message)
 
+/** For a loader that asks again each time its page opens. A press on the link of
+ * the page that is open then leaves it there when HirePug cannot be reached: the
+ * failed page would take away what was typed. */
+export const keepOpen = (cause: string) => (error: unknown) => {
+  if (cause !== 'stay' || !isUnreachable(error)) throw error
+}
+
 /** Whether this is `errorMessage` of such an error, also with more after it. */
 export const isAnswerLost = (message: string) => message.startsWith(unreachable)
 

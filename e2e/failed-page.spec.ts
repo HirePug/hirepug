@@ -539,6 +539,58 @@ test('a page that is open stays without a connection, and is up to date after it
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
 })
 
+test('a press on the link of the open page leaves it there without a connection', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Same Doors')
+  const board = await createBoard(page, 'Doorman', {})
+  const open = async (path: string) => {
+    await page.goto('about:blank')
+    await page.goto(path)
+    await page.waitForLoadState('networkidle')
+  }
+  const failed = page.getByText(words[0]!)
+  const title = page.getByLabel('Job title')
+  for (const isOffline of [true, false]) {
+    await open(board.replace('applicants', 'details'))
+    await title.fill('Typed by me')
+    const details = page.getByRole('link', { name: 'Details', exact: true })
+    if (isOffline) await page.context().setOffline(true)
+    // The browser thinks that it is online.
+    else await page.route('**/_serverFn/**', (route) => route.abort())
+    const fails = page.waitForEvent('requestfailed')
+    await details.click()
+    await fails
+    // Time for what failed to replace the page.
+    await setTimeout(1000)
+    await expect(failed).toHaveCount(0)
+    await expect(title).toHaveValue('Typed by me')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.context().setOffline(false)
+    page.once('dialog', (dialog) => dialog.accept())
+  }
+
+  await open('/settings/organization')
+  const settings = page.getByRole('navigation', { name: 'Settings' })
+  const count = await settings.getByRole('link').count()
+  expect(count).toBeGreaterThan(8)
+  for (let index = 0; index < count; index++) {
+    const link = settings.getByRole('link').nth(index)
+    await link.click()
+    await expect(link).toHaveAttribute('aria-current', 'page')
+    await page.waitForLoadState('networkidle')
+    await page.context().setOffline(true)
+    const fails = page.waitForEvent('requestfailed')
+    await link.click()
+    await fails
+    await setTimeout(500)
+    await expect(failed).toHaveCount(0)
+    await expect(link).toHaveAttribute('aria-current', 'page')
+    await page.context().setOffline(false)
+  }
+})
+
 test('"Go to the dashboard" stays without a connection', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Homeless Doors')
   await page.setViewportSize({ width: 375, height: 700 })

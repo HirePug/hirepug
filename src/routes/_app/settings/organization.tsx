@@ -6,6 +6,7 @@ import { ExportLink, useIsDownloadWaiting } from '#/components/export-link.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import { UploadIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import { SlugField, noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
@@ -25,8 +26,10 @@ export const Route = createFileRoute('/_app/settings/organization')({
   // As for job details: the form keeps the values it starts with.
   loader: {
     staleReloadMode: 'blocking',
-    handler: async ({ context }) => {
-      await context.queryClient.fetchQuery(organizationSettingsQuery)
+    handler: async ({ context, cause }) => {
+      await context.queryClient
+        .fetchQuery(organizationSettingsQuery)
+        .catch(keepOpen(cause))
     },
   },
   head: () => ({ meta: [{ title: 'Organization settings · HirePug' }] }),
