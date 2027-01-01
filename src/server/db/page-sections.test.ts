@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { JobRole } from '#/lib/jobs.ts'
 import { isShown, photosOf, sectionChanged } from '#/lib/page-sections.ts'
@@ -15,6 +15,7 @@ import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import * as sections from '#/server/db/page-sections.ts'
 import {
+  applicationAttempt,
   file,
   job,
   jobMember,
@@ -333,13 +334,133 @@ it('keeps the own sections of a job that shows those of the careers page', async
   await save(jobId, perks('Dogs'))
   await sections.chooseSections(owner, jobId, false)
   expect((await jobs.findJob(owner, jobId))?.hasOwnSections).toBe(false)
+  await save(null, perks('Cats'))
+  await sections.switchSection(owner, null, 'perks', true)
+  const before = await sections.getSections(owner, jobId)
+  expect(before[1]).toMatchObject({
+    enabled: false,
+    content: [{ title: 'Dogs' }],
+  })
   await sections.chooseSections(owner, jobId, true)
-  expect(await sections.getSections(owner, jobId)).toMatchObject([
-    {},
-    { content: [{ title: 'Dogs' }] },
-    {},
-    {},
+  expect(await sections.getSections(owner, jobId)).toEqual(before)
+
+  // Also when nothing is left in them.
+  await save(jobId, perks())
+  await sections.chooseSections(owner, jobId, false)
+  await sections.chooseSections(owner, jobId, true)
+  expect((await sections.getSections(owner, jobId))[1]).toEqual({
+    type: 'perks',
+    enabled: false,
+    content: [],
+  })
+})
+
+it('starts the own sections of a job as a copy of those of the careers page', async () => {
+  const [photo, image, poster] = [
+    await addPhoto(),
+    await addPhoto(),
+    await addPhoto(),
+  ]
+  await save(null, team({ photo }))
+  await save(null, perks('Dogs'))
+  await save(null, gallery([image, 'The oven']))
+  await save(null, video(poster))
+  await sections.switchSection(owner, null, 'team', true)
+  await sections.switchSection(owner, null, 'video', true)
+  await sections.reorderSections(owner, null, [
+    'video',
+    'perks',
+    'team',
+    'gallery',
   ])
+  const before = await sections.getSections(owner, null)
+  await sections.chooseSections(owner, jobId, true)
+  expect(await sections.getSections(owner, jobId)).toEqual(before)
+  expect(await shown(jobId)).toEqual(before.filter(isShown))
+
+  // A change on one side stays there, and a file goes with the last of them.
+  await save(jobId, team())
+  await save(jobId, perks('Cats'))
+  expect(await sections.getSections(owner, null)).toEqual(before)
+  await save(null, gallery())
+  await save(null, video())
+  expect((await sections.getSections(owner, jobId)).flatMap(photosOf)).toEqual([
+    poster,
+    image,
+  ])
+  for (const id of [photo, image, poster]) expect(await isStored(id)).toBe(true)
+  await save(null, team())
+  await expectDeleted(photo)
+  await save(jobId, gallery())
+  await expectDeleted(image)
+}, 30_000)
+
+it('copies no photo that is being removed from the careers page', async () => {
+  await save(null, team({ photo: await addPhoto() }))
+  let choosing: Promise<unknown> | undefined
+  // The removal has the lock and is not done yet.
+  await getDb().transaction(async (tx) => {
+    await tx
+      .select()
+      .from(organization)
+      .where(eq(organization.id, owner.orgId))
+      .for('no key update')
+    await tx
+      .delete(pageSection)
+      .where(eq(pageSection.organizationId, owner.orgId))
+    choosing = sections.chooseSections(owner, jobId, true)
+    // Enough to reach the lock.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  })
+  await choosing
+  expect((await sections.getSections(owner, jobId)).flatMap(photosOf)).toEqual(
+    [],
+  )
+})
+
+it('copies nothing that is not there, or to a job that has its own', async () => {
+  await sections.chooseSections(owner, jobId, true)
+  expect(await getDb().$count(pageSection)).toBe(0)
+  await save(null, perks('Dogs'))
+  await save(null, perks('Theirs'), stranger)
+  await sections.chooseSections(owner, jobId, true)
+  expect(await getDb().$count(pageSection, eq(pageSection.jobId, jobId))).toBe(
+    0,
+  )
+})
+
+it('fetches twenty videos per person in ten minutes, and removes any', async () => {
+  await getDb().delete(applicationAttempt)
+  await save(null, video(await addPhoto()))
+  const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(async () => new Response('', { status: 404 }), {
+      preconnect: () => {},
+    }),
+  )
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const saved = 'https://vimeo.com/76979871'
+  const other = 'https://vimeo.com/1'
+  for (let n = 0; n < 20; n++) {
+    await expect(saveVideo(owner, null, other, saved)).rejects.toThrow(
+      'Could not get this video.',
+    )
+    // Asks nobody, so it does not count.
+    await saveVideo(owner, null, saved, saved)
+  }
+  expect(fetching).toHaveBeenCalledTimes(20)
+  await expect(saveVideo(owner, null, other, saved)).rejects.toThrow(
+    'Too many video saves in a short time. Try again in a few minutes.',
+  )
+  expect(fetching).toHaveBeenCalledTimes(20)
+  await saveVideo(owner, null, '', saved)
+  expect((await sections.getSections(owner, null)).flatMap(photosOf)).toEqual(
+    [],
+  )
+  await expect(saveVideo(stranger, null, other, '')).rejects.toThrow(
+    'Could not get this video.',
+  )
+  fetching.mockRestore()
+  log.mockRestore()
 })
 
 /** All ways to read or change the sections of a page. */

@@ -3,10 +3,20 @@ import { sectionChanged } from '#/lib/page-sections.ts'
 import { readVideo } from '#/lib/video.ts'
 import { getSections, saveSection } from '#/server/db/page-sections.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { allowVideoSave } from '#/server/db/rate-limit.ts'
 import { shrinkPhoto, storeSmallPhoto } from '#/server/section-image.ts'
 
 const TIMEOUT_MS = 5000
 const LONGEST_SIDE = 1280
+
+/** For the log. The message of an error of `fetch` can have the address in it, so
+ * of those only the code or the name. Plain errors are from here and from
+ * `shrinkPhoto`. */
+function reasonOf(error: unknown) {
+  if (!(error instanceof Error)) return 'unknown error'
+  if ('code' in error && typeof error.code === 'string') return error.code
+  return error.name === 'Error' ? error.message : error.name
+}
 
 /**
  * A copy of a video's preview image. Asks only YouTube or Vimeo, and never goes
@@ -52,7 +62,8 @@ export async function fetchPoster(address: string): Promise<Uint8Array> {
       new Uint8Array(await image.arrayBuffer()),
       LONGEST_SIDE,
     )
-  } catch {
+  } catch (error) {
+    console.error(`[video] could not fetch (${reasonOf(error)})`)
     throw new Error(
       'Could not get this video. Check the address, and that the video is public or unlisted.',
     )
@@ -75,6 +86,11 @@ export async function saveVideo(
   let { content } = current
   if (!address) content = []
   else if (now !== address) {
+    if (!(await allowVideoSave(viewer.userId))) {
+      throw new Error(
+        'Too many video saves in a short time. Try again in a few minutes.',
+      )
+    }
     const photo = await storeSmallPhoto(viewer, await fetchPoster(address))
     content = [{ address, photo }]
   }

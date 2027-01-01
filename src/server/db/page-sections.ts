@@ -74,6 +74,14 @@ export async function checkEditor(viewer: Viewer, jobId: string | null) {
     throw new Error(roleRefused)
 }
 
+/** Until the transaction ends, others who change the careers page wait. */
+const lockCareersPage = (tx: Tx, orgId: string) =>
+  tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    .for('no key update')
+
 /** Replaces the sections by what `edit` makes of them. Changes to the same page
  * wait for each other. */
 function change(
@@ -89,11 +97,7 @@ function change(
     if (jobId) await lockJob(tx, viewer, jobId, 'editPost')
     else {
       checkManager(viewer)
-      await tx
-        .select({ id: organization.id })
-        .from(organization)
-        .where(eq(organization.id, orgId))
-        .for('no key update')
+      await lockCareersPage(tx, orgId)
     }
     const before = await listSections(orgId, jobId, tx)
     const after = await edit(before, tx)
@@ -206,11 +210,27 @@ export const saveSection = (
   })
 
 /** Whether a job shows sections of its own, or those of the careers page. Its own
- * stay stored. */
+ * stay stored. Without any, they start as a copy of the careers page's. */
 export const chooseSections = (viewer: Viewer, jobId: string, own: boolean) =>
   getDb().transaction(async (tx) => {
-    await lockJob(tx, viewer, jobId, 'editPost')
+    // Or a photo could be deleted while it is copied. Before the job, as in
+    // `changeJobStatus`.
+    if (own) await lockCareersPage(tx, viewer.orgId)
+    const { hasOwnSections } = await lockJob(tx, viewer, jobId, 'editPost')
+    if (own === hasOwnSections) return
     await tx.update(job).set({ hasOwnSections: own }).where(eq(job.id, jobId))
+    if (!own || (await tx.$count(pageSection, isOfPage(viewer.orgId, jobId))))
+      return
+    const careers = await tx
+      .select()
+      .from(pageSection)
+      .where(isOfPage(viewer.orgId, null))
+    if (careers.length === 0) return
+    // With the same photos: a file is deleted with the last section that has it.
+    const fresh = { id: undefined, createdAt: undefined, updatedAt: undefined }
+    await tx
+      .insert(pageSection)
+      .values(careers.map((row) => ({ ...row, ...fresh, jobId })))
   })
 
 /** Remembers a photo before it is stored. Without a section that has it, it is
