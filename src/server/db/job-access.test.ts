@@ -170,7 +170,10 @@ const meeting = {
   time: '10:00',
   timeZone: 'UTC',
   durationMinutes: 45,
+  locationType: 'video' as const,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: true,
 }
@@ -1071,6 +1074,16 @@ describe('a member who is not on a job', () => {
     const planned = (await feedback.listInterviews(ada, inB)).find(
       (row) => row.interviewers.length === 2,
     )!
+    // As `queueEmail` does, which is replaced here.
+    await getDb().insert(emailMessage).values({
+      organizationId: orgId,
+      applicationId: inB,
+      interviewId: planned.id,
+      toCandidate: true,
+      to: 'Bob@example.com',
+      subject: 'Your interview',
+      body: '',
+    })
     await getDb().delete(jobMember).where(eq(jobMember.userId, cem.userId))
     queueEmail.mockClear()
     await feedback.closeInterview(ada, inB, planned.id, 'canceled')

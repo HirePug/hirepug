@@ -167,7 +167,10 @@ const interview = {
   time: '14:00',
   timeZone: 'Asia/Kolkata',
   durationMinutes: 45,
+  locationType: 'video' as const,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: true,
 }

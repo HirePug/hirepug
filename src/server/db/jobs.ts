@@ -57,6 +57,7 @@ import {
   seesJob,
 } from '#/server/db/job-access.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
+import { lockEventTemplateForUse } from '#/server/db/event-templates.ts'
 import {
   addressColumns,
   locationName,
@@ -67,6 +68,7 @@ import {
   application,
   applicationTable,
   department,
+  eventTemplate,
   job,
   jobMember,
   jobQuestion,
@@ -215,7 +217,7 @@ async function addLead(tx: Tx, { orgId, userId }: Viewer, jobId: string) {
 }
 
 /** Adds a draft with a copy of the organization's default stages, and of the
- * traits that their scorecards have now. */
+ * traits that their scorecards have now. Their event templates are not copied. */
 export async function insertJob(
   tx: Tx,
   viewer: Viewer,
@@ -239,16 +241,27 @@ export async function insertJob(
     .select({ id: scorecard.id, traits: scorecard.traits })
     .from(scorecard)
     .where(eq(scorecard.organizationId, viewer.orgId))
+  const eventTemplates = await tx
+    .select({ id: eventTemplate.id })
+    .from(eventTemplate)
+    .where(eq(eventTemplate.organizationId, viewer.orgId))
+    // None of them can be deleted until the stages have them.
+    .for('key share')
   const stages = await tx
     .insert(stage)
     .values(
-      defaultsOf!.stages.map(({ scorecardId, ...defaults }, position) => ({
-        ...defaults,
-        scorecard: scorecards.find(({ id }) => id === scorecardId)?.traits,
-        position,
-        jobId,
-        organizationId: viewer.orgId,
-      })),
+      defaultsOf!.stages.map(
+        ({ scorecardId, eventTemplateId, ...defaults }, position) => ({
+          ...defaults,
+          scorecard: scorecards.find(({ id }) => id === scorecardId)?.traits,
+          eventTemplateId: eventTemplates.find(
+            ({ id }) => id === eventTemplateId,
+          )?.id,
+          position,
+          jobId,
+          organizationId: viewer.orgId,
+        }),
+      ),
     )
     .returning({ id: stage.id, name: stage.name, kind: stage.kind })
   return { jobId, stages }
@@ -496,6 +509,11 @@ export function listStages(viewer: Viewer, jobId: string) {
       kind: stage.kind,
       /** The traits to look at, or none. */
       scorecard: stage.scorecard,
+      eventTemplate: {
+        id: eventTemplate.id,
+        name: eventTemplate.name,
+        archived: eventTemplate.archived,
+      },
       /** Null for who cannot see the candidates. */
       applicants: sql<
         number | null
@@ -503,6 +521,7 @@ export function listStages(viewer: Viewer, jobId: string) {
     })
     .from(stage)
     .leftJoin(application, eq(application.stageId, stage.id))
+    .leftJoin(eventTemplate, eq(eventTemplate.id, stage.eventTemplateId))
     .where(
       and(
         eq(stage.organizationId, viewer.orgId),
@@ -510,7 +529,7 @@ export function listStages(viewer: Viewer, jobId: string) {
         seesJob(viewer, stage.jobId),
       ),
     )
-    .groupBy(stage.id)
+    .groupBy(stage.id, eventTemplate.id)
     .orderBy(asc(stage.position))
 }
 
@@ -588,6 +607,29 @@ export async function saveStageScorecard(
       .update(stage)
       .set({ scorecard: checkTraits(traits) })
       .where(eq(stage.id, stageId))
+  })
+}
+
+/** Gives a stage an event template, or takes it away with null. `original` is what
+ * the change was made to. */
+export async function saveStageEventTemplate(
+  viewer: Viewer,
+  stageId: string,
+  eventTemplateId: string | null,
+  original: string | null,
+  isUndo = false,
+) {
+  await getDb().transaction(async (tx) => {
+    const current = await lockStage(tx, viewer, stageId)
+    if (current.eventTemplateId !== original) {
+      throw new Error(
+        'Someone else changed this stage, so this was not saved. The list now shows theirs.',
+      )
+    }
+    if (eventTemplateId) {
+      await lockEventTemplateForUse(tx, viewer.orgId, eventTemplateId, isUndo)
+    }
+    await tx.update(stage).set({ eventTemplateId }).where(eq(stage.id, stageId))
   })
 }
 

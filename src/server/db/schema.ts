@@ -38,7 +38,7 @@ import {
   unsentStatuses,
 } from '#/lib/email-templates.ts'
 import type { EmailDelay, EmailDraft } from '#/lib/email-templates.ts'
-import { interviewStatuses } from '#/lib/interviews.ts'
+import { interviewStatuses, locationTypes } from '#/lib/interviews.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   defaultFormSettings,
@@ -137,6 +137,8 @@ export const organization = pgTable('organization', {
   rejectionReasonsAdded: boolean().notNull().default(false),
   // The same for the default scorecards, see db/scorecards.ts.
   scorecardsAdded: boolean().notNull().default(false),
+  // And for the default event templates, see db/event-templates.ts.
+  eventTemplatesAdded: boolean().notNull().default(false),
   ...timestamps,
 })
 
@@ -426,9 +428,16 @@ export const stage = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'`),
+    // What a new interview starts with. Not a copy. No cascade: one in use cannot
+    // be deleted, only archived.
+    eventTemplateId: uuid().references(() => eventTemplate.id),
     ...timestamps,
   },
-  (table) => [index().on(table.organizationId), index().on(table.jobId)],
+  (table) => [
+    index().on(table.organizationId),
+    index().on(table.jobId),
+    index().on(table.eventTemplateId),
+  ],
 )
 
 /** What a stage sends by itself to each candidate whom someone moves there. */
@@ -638,6 +647,33 @@ export const scorecard = pgTable(
   },
   (table) => [
     uniqueIndex('scorecard_organization_id_name_index').on(
+      table.organizationId,
+      sql`lower(${table.name})`,
+    ),
+  ],
+)
+
+/** What an interview starts with. Stages and default stages point to one. */
+export const eventTemplate = pgTable(
+  'event_template',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId(),
+    name: text().notNull(),
+    durationMinutes: integer().notNull().default(60),
+    locationType: text({ enum: keysOf(locationTypes) })
+      .notNull()
+      .default('video'),
+    // The link, number or address.
+    location: text().notNull().default(''),
+    instructions: text().notNull().default(''),
+    includeCandidate: boolean().notNull().default(true),
+    position: integer().notNull(),
+    archived: boolean().notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('event_template_organization_id_name_index').on(
       table.organizationId,
       sql`lower(${table.name})`,
     ),
@@ -862,7 +898,15 @@ export const interview = pgTable(
     durationMinutes: integer().notNull(),
     // The zone the time was entered in.
     timeZone: text().notNull(),
+    locationType: text({ enum: keysOf(locationTypes) })
+      .notNull()
+      .default('video'),
+    // The link, number or address.
     locationOrLink: text().notNull().default(''),
+    // For the candidate and the interviewers. The notes are for the team.
+    instructions: text().notNull().default(''),
+    // False: only for the team, and the candidate never hears of it.
+    includeCandidate: boolean().notNull().default(true),
     notes: text().notNull().default(''),
     status: text({ enum: keysOf(interviewStatuses) })
       .notNull()

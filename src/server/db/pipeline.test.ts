@@ -83,7 +83,10 @@ const meeting = {
   time: '10:00',
   timeZone: 'Asia/Kolkata',
   durationMinutes: 45,
+  locationType: 'video' as const,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: false,
 }
@@ -670,6 +673,7 @@ it('puts the next interview of each application on its card', async () => {
   await plan({ startsAt: sooner, locationOrLink: 'Office' })
   expect((await card('Grace'))!.interview).toEqual({
     startsAt: sooner,
+    locationType: 'video',
     locationOrLink: 'Office',
   })
   const running = await plan({ startsAt: now })

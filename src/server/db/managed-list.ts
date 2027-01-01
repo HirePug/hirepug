@@ -3,15 +3,18 @@ import type { SQL } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Address } from '#/lib/address.ts'
 import { isArchived } from '#/lib/application.ts'
+import type { EventTemplateDetails } from '#/lib/interviews.ts'
 import { canManage } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import { organization } from '#/server/db/schema.ts'
+import type { eventTemplateUse } from '#/server/db/event-templates.ts'
 import type { defaultScorecard } from '#/server/db/scorecards.ts'
 import type {
   applicationTable,
   candidateTag,
   department,
+  eventTemplate,
   job,
   location,
   rejectionReason,
@@ -65,12 +68,14 @@ export function managedList({
     | typeof location
     | typeof tag
     | typeof scorecard
+    | typeof eventTemplate
   /** What has the items. */
   usedIn:
     | typeof applicationTable
     | typeof job
     | typeof candidateTag
     | typeof defaultScorecard
+    | typeof eventTemplateUse
   /** Its column that points to an item. */
   usedBy:
     | typeof applicationTable.rejectedReasonId
@@ -79,6 +84,7 @@ export function managedList({
     | typeof job.locationId
     | typeof candidateTag.tagId
     | typeof defaultScorecard.scorecardId
+    | typeof eventTemplateUse.eventTemplateId
   /** For what can be in Recently deleted: whether a row of `usedIn` is not. */
   isShown?: SQL
   /** Such as "reason". */
@@ -135,12 +141,19 @@ export function managedList({
 
   /**
    * The item to give to an application or a job. Archiving and deleting it wait.
+   * Undo can bring back an archived one.
    */
-  async function lockForUse(tx: Tx, orgId: string, id: string) {
+  async function lockForUse(tx: Tx, orgId: string, id: string, isUndo = false) {
     const [item] = await tx
       .select({ id: table.id, name: table.name })
       .from(table)
-      .where(and(isItem(orgId, id), isOwn, eq(table.archived, false)))
+      .where(
+        and(
+          isItem(orgId, id),
+          isOwn,
+          isUndo ? undefined : eq(table.archived, false),
+        ),
+      )
       .for('share')
     if (!item) {
       throw new Error(
@@ -168,7 +181,7 @@ export function managedList({
       throw new Error(
         taken.archived
           ? isArchived(noun, taken.name)
-          : `There is already a ${noun} called "${taken.name}".`,
+          : `There is already ${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun} called "${taken.name}".`,
       )
     }
     return parsed.data
@@ -206,6 +219,8 @@ export function managedList({
     address?: Address
     /** Only for a scorecard. */
     traits?: string[]
+    /** Only for an event template. */
+    details?: EventTemplateDetails
   }
 
   /** Adds an item at the end. Undoing a deletion says where it was instead. */
@@ -226,6 +241,7 @@ export function managedList({
         archived: input.archived,
         ...input.address,
         ...(input.traits && { traits: input.traits }),
+        ...input.details,
       })
       .returning({ id: table.id, name: table.name })
     if (!input.archived) await place(tx, orgId, row!.id, input.index)

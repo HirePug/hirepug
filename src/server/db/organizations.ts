@@ -7,6 +7,7 @@ import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
   candidate,
+  eventTemplate,
   invitation,
   job,
   member,
@@ -192,8 +193,8 @@ export async function setRetentionConsent(
 
 /**
  * Replaces the default stages. `original` is the list that the change was made
- * to: if another one is stored, someone else saved first. A scorecard that a
- * stage gets must still be offered, or with `isUndo` only exist.
+ * to: if another one is stored, someone else saved first. A scorecard or event
+ * template that a stage gets must still be offered, or with `isUndo` only exist.
  */
 export async function updateDefaultStages(
   orgId: string,
@@ -202,7 +203,7 @@ export async function updateDefaultStages(
   isUndo = false,
 ) {
   await getDb().transaction(async (tx) => {
-    // From here on, changes to the scorecards wait.
+    // From here on, changes to the scorecards and event templates wait.
     const rows = await tx
       .update(organization)
       .set({ defaultStages: stages })
@@ -218,24 +219,27 @@ export async function updateDefaultStages(
         'Someone else changed these stages, so your change was not saved. The list now shows theirs.',
       )
     }
-    const had = original.map((stage) => stage.scorecardId)
-    const added = new Set(
-      stages.flatMap(({ scorecardId }) =>
-        scorecardId && !had.includes(scorecardId) ? scorecardId : [],
-      ),
-    )
-    const found = await tx.$count(
-      scorecard,
-      and(
-        eq(scorecard.organizationId, orgId),
-        inArray(scorecard.id, [...added]),
-        isUndo ? undefined : eq(scorecard.archived, false),
-      ),
-    )
-    if (found < added.size) {
-      throw new Error(
-        'This scorecard is no longer in the list. Choose another one.',
+    for (const [key, table, noun] of [
+      ['scorecardId', scorecard, 'scorecard'],
+      ['eventTemplateId', eventTemplate, 'event template'],
+    ] as const) {
+      const had = original.map((stage) => stage[key])
+      const added = new Set(
+        stages.flatMap(({ [key]: id }) => (id && !had.includes(id) ? id : [])),
       )
+      const found = await tx.$count(
+        table,
+        and(
+          eq(table.organizationId, orgId),
+          inArray(table.id, [...added]),
+          isUndo ? undefined : eq(table.archived, false),
+        ),
+      )
+      if (found < added.size) {
+        throw new Error(
+          `This ${noun} is no longer in the list. Choose another one.`,
+        )
+      }
     }
   })
 }

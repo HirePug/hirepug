@@ -1,18 +1,10 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
-import { takeSecondClick } from '#/components/click-beside.ts'
-import {
-  FormError,
-  NativeSelectField,
-  SubmitButton,
-  errorMessage,
-} from '#/components/form.tsx'
 import { useListChanges } from '#/components/sortable-row.tsx'
+import { EventTemplateChoice, StageChoice } from '#/components/stage-choice.tsx'
 import { StageList } from '#/components/stage-list.tsx'
-import type { ScorecardPanel } from '#/components/stage-list.tsx'
-import { isOffered, useFocusWhileSaving } from '#/components/traits-editor.tsx'
-import { Button } from '#/components/ui/button.tsx'
+import { isOffered } from '#/components/traits-editor.tsx'
+import { eventTemplatesQuery } from '#/lib/functions/event-templates.ts'
 import {
   defaultStagesQuery,
   saveDefaultStages,
@@ -26,6 +18,7 @@ export const Route = createFileRoute('/_app/settings/stages')({
     Promise.all([
       queryClient.ensureQueryData(defaultStagesQuery),
       queryClient.ensureQueryData(scorecardsQuery),
+      queryClient.ensureQueryData(eventTemplatesQuery),
     ]),
   head: () => ({ meta: [{ title: 'Default stages · HirePug' }] }),
   component: DefaultStagesSettings,
@@ -34,6 +27,7 @@ export const Route = createFileRoute('/_app/settings/stages')({
 function DefaultStagesSettings() {
   const { data: stages } = useSuspenseQuery(defaultStagesQuery)
   const { data: scorecards } = useSuspenseQuery(scorecardsQuery)
+  const { data: eventTemplates } = useSuspenseQuery(eventTemplatesQuery)
   const changes = useListChanges(defaultStagesQuery.queryKey)
 
   /** Every change saves the whole list, and undoing puts the old one back. */
@@ -47,16 +41,31 @@ function DefaultStagesSettings() {
     return scorecards.find(({ id }) => id === stage?.scorecardId)
   }
 
+  const eventTemplateOf = (stageName: string) => {
+    const stage = stages.find(({ name }) => name === stageName)
+    return eventTemplates.find(({ id }) => id === stage?.eventTemplateId)
+  }
+  const withChoice = (
+    stageName: string,
+    choice: Pick<DefaultStages[number], 'scorecardId' | 'eventTemplateId'>,
+  ) =>
+    change(
+      stages.map((stage) =>
+        stage.name === stageName ? { ...stage, ...choice } : stage,
+      ),
+    )
+
   return (
     <StageList
       title="Default stages"
-      description="New jobs start with these stages and their scorecards. Jobs that already exist do not change. Changes are saved as you make them."
+      description="New jobs start with these stages, their scorecards and their event templates. Jobs that already exist do not change. Changes are saved as you make them."
       // No two stages have the same name.
       stages={stages.map(({ name, kind }) => ({
         id: name,
         name,
         kind,
         scorecard: scorecardOf(name)?.name,
+        eventTemplate: eventTemplateOf(name)?.name,
       }))}
       moreIdeas={
         stages.some((stage) => stage.kind === 'offer') ? [] : ['Offer']
@@ -77,141 +86,44 @@ function DefaultStagesSettings() {
       scorecardPanel={(stageName, { onSave, ...panel }) => {
         const current = scorecardOf(stageName)
         return (
-          <ScorecardChoice
+          <StageChoice
             {...panel}
+            label="Scorecard"
+            none="No scorecard"
+            save="Save scorecard"
             stage={stageName}
             current={current}
-            items={scorecards
-              .filter((item) => isOffered(item) || item === current)
-              .map(({ id, name, archived }) => ({
-                id,
-                name: archived ? `${name} (archived)` : name,
-              }))}
+            items={scorecards.filter(
+              (item) => isOffered(item) || item === current,
+            )}
+            empty={
+              <>
+                There are no scorecards to choose from. Add one with traits in{' '}
+                <Link
+                  to="/settings/scorecards"
+                  className="text-link underline underline-offset-2"
+                >
+                  Settings, Scorecards
+                </Link>
+                .
+              </>
+            }
             onSave={(scorecardId) =>
-              onSave(
-                change(
-                  stages.map((stage) =>
-                    stage.name === stageName
-                      ? { ...stage, scorecardId }
-                      : stage,
-                  ),
-                ),
-                !scorecardId,
-              )
+              onSave(withChoice(stageName, { scorecardId }), !scorecardId)
             }
           />
         )
       }}
+      eventPanel={(stageName, { onSave, ...panel }) => (
+        <EventTemplateChoice
+          {...panel}
+          stage={stageName}
+          current={eventTemplateOf(stageName)}
+          onSave={(eventTemplateId) =>
+            onSave(withChoice(stageName, { eventTemplateId }), !eventTemplateId)
+          }
+        />
+      )}
     />
-  )
-}
-
-/** The menu for the scorecard of one default stage. */
-function ScorecardChoice({
-  stage,
-  current,
-  items,
-  busy,
-  onSave,
-  onCancel,
-}: Pick<ScorecardPanel, 'busy' | 'onCancel'> & {
-  /** Its name. */
-  stage: string
-  /** What the stage has now. */
-  current?: { id: string }
-  items: { id: string; name: string }[]
-  /** Throws what went wrong. */
-  onSave: (scorecardId?: string) => Promise<void>
-}) {
-  // Nothing until someone chooses, so that it follows a change by someone else.
-  const [chosen, setChosen] = useState<{ id: string; name: string }>()
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const focusWhileSaving = useFocusWhileSaving(saving)
-  const value = chosen?.id ?? current?.id ?? ''
-  // It stays chosen, so that nothing is saved without it by accident.
-  const gone =
-    chosen?.id && !items.some(({ id }) => id === value) ? chosen : undefined
-  return (
-    <form
-      {...focusWhileSaving}
-      method="post"
-      aria-label={`Scorecard of ${stage}`}
-      onSubmit={async (event) => {
-        event.preventDefault()
-        if (saving || busy) return
-        takeSecondClick()
-        if (value === (current?.id ?? '')) return onCancel()
-        setError('')
-        setSaving(true)
-        try {
-          await onSave(value || undefined)
-        } catch (failed) {
-          setError(errorMessage(failed))
-        }
-        setSaving(false)
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onCancel()
-      }}
-      className="flex max-w-lg flex-col gap-4 outline-none"
-    >
-      <NativeSelectField
-        label="Scorecard"
-        name="scorecard"
-        autoFocus
-        disabled={saving}
-        value={value}
-        error={
-          gone &&
-          `"${gone.name}" is no longer in the list. Choose another scorecard.`
-        }
-        hint={
-          items.length === 0 && (
-            <>
-              There are no scorecards to choose from. Add one with traits in{' '}
-              <Link
-                to="/settings/scorecards"
-                className="text-link underline underline-offset-2"
-              >
-                Settings, Scorecards
-              </Link>
-              .
-            </>
-          )
-        }
-        onChange={(event) => {
-          const { value: id } = event.target
-          setChosen(items.find((item) => item.id === id) ?? { id, name: '' })
-          setError('')
-        }}
-      >
-        <option value="">No scorecard</option>
-        {gone && <option value={gone.id}>{gone.name}</option>}
-        {items.map(({ id, name }) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </NativeSelectField>
-      <FormError>{!gone && error}</FormError>
-      <div className="flex flex-wrap items-center gap-2">
-        <SubmitButton pending={saving || busy} size="sm">
-          Save scorecard
-        </SubmitButton>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="px-3.5"
-          onClick={() => {
-            takeSecondClick()
-            onCancel()
-          }}
-        >
-          Cancel
-        </Button>
-      </div>
-    </form>
   )
 }

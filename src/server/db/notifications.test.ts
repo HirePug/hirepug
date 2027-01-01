@@ -326,7 +326,10 @@ describe('the settings', () => {
     time: '14:00',
     timeZone: 'Europe/Berlin',
     durationMinutes: 45,
+    locationType: 'video' as const,
     locationOrLink: '',
+    instructions: '',
+    includeCandidate: true,
     notes: '',
     sendEmail: true,
   }

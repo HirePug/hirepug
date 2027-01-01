@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react'
+import type { LocationType } from '#/lib/interviews.ts'
 
 /** The icons of the redesign, drawn as it draws them. */
 function icon(paths: React.ReactNode, strokeWidth = 1.8) {
@@ -56,6 +57,9 @@ export const VideoIcon = icon(
     <rect x="2.5" y="6" width="13" height="12" rx="2.5" />
     <path d="m15.5 11 6-3.5v9l-6-3.5" />
   </>,
+)
+export const PhoneIcon = icon(
+  <path d="M6.5 3.5h3l1.5 4.5-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4.5 1.5v3a2 2 0 0 1-2.2 2C10.7 18.8 5.2 13.3 4.5 5.7a2 2 0 0 1 2-2.2z" />,
 )
 export const PlaceIcon = icon(
   <>
@@ -118,3 +122,10 @@ export const LinkIcon = icon(
   <path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
   1.9,
 )
+
+/** How people meet for an interview. */
+export const placeIcons = {
+  video: VideoIcon,
+  phone: PhoneIcon,
+  address: PlaceIcon,
+} satisfies Record<LocationType, typeof VideoIcon>

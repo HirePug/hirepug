@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { Check } from 'lucide-react'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
-import { PlaceIcon, VideoIcon, WarningIcon } from '#/components/icons.tsx'
+import { VideoIcon, WarningIcon, placeIcons } from '#/components/icons.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
-import { PageTitle } from '#/components/page.tsx'
+import { PageTitle, TextOrLink } from '#/components/page.tsx'
 import { RecentlyViewed } from '#/components/recently-viewed.tsx'
 import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
 import { CopyButton } from '#/components/actions.tsx'
@@ -13,7 +13,7 @@ import { upcomingInterviewsQuery } from '#/lib/functions/applications.ts'
 import type { listUpcomingInterviews } from '#/lib/functions/applications.ts'
 import { jobsOverviewQuery, onboardingQuery } from '#/lib/functions/home.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
-import { isLink } from '#/lib/interviews.ts'
+import { isLink, placeOf } from '#/lib/interviews.ts'
 import {
   dayIn,
   describeDay,
@@ -274,8 +274,13 @@ function NextUp({
     dayIn(interview.startsAt, zone),
     dayIn(now, zone),
   )
-  const where = interview.locationOrLink
-  const link = isLink(where)
+  const { locationType, locationOrLink: where } = interview
+  const link = locationType === 'video' && isLink(where)
+  const how = {
+    video: ' on a video call',
+    phone: ' by phone',
+    address: where && ` at ${where}`,
+  }
   return (
     <section
       aria-label="Next interview"
@@ -290,7 +295,7 @@ function NextUp({
           </h2>
           <span className="wrap-anywhere">
             {interview.job} interview, {interview.durationMinutes} minutes
-            {where && (link ? ' on a video call' : ` at ${where}`)}
+            {how[locationType]}
           </span>
         </div>
       </div>
@@ -384,7 +389,9 @@ function Row({
   const end = new Date(
     interview.startsAt.getTime() + interview.durationMinutes * 60_000,
   )
-  const where = interview.locationOrLink
+  const { locationType, locationOrLink: where } = interview
+  const place = placeOf(locationType, where)
+  const Icon = placeIcons[locationType]
   const profile = {
     to: '/dashboard/applications/$applicationId',
     params: { applicationId: interview.applicationId },
@@ -433,8 +440,8 @@ function Row({
         )}
       </div>
       <div className="min-w-0 flex-[0_0_236px] text-[15px]">
-        {where &&
-          (isLink(where) ? (
+        {place &&
+          (locationType === 'video' && isLink(where) ? (
             <a
               href={where}
               target="_blank"
@@ -447,8 +454,10 @@ function Row({
             </a>
           ) : (
             <span className="flex min-h-11 items-center gap-2 wrap-anywhere text-muted-foreground">
-              <PlaceIcon />
-              {where}
+              <Icon />
+              <span className="min-w-0">
+                <TextOrLink text={place} />
+              </span>
             </span>
           ))}
       </div>

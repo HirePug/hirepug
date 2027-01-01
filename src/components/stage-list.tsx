@@ -39,6 +39,8 @@ type Stage = {
   applicants?: number | null
   /** What to say of its scorecard, below the name. */
   scorecard?: string
+  /** The name of its event template. */
+  eventTemplate?: string
   /** The same of its automatic email. */
   automaticEmail?: ReactNode
 }
@@ -60,7 +62,11 @@ export type ScorecardPanel = {
 }
 
 /** The forms that can open below a stage. */
-const panels = { scorecard: 'Scorecard', email: 'Automatic email' }
+const panels = {
+  scorecard: 'Scorecard',
+  event: 'Event template',
+  email: 'Automatic email',
+}
 type Panel = keyof typeof panels
 
 const people = (count: number) =>
@@ -82,6 +88,7 @@ export function StageList({
   onReorder,
   onDelete,
   scorecardPanel,
+  eventPanel,
   emailPanel,
 }: {
   title: string
@@ -96,6 +103,7 @@ export function StageList({
   onReorder: (ids: string[]) => Change
   onDelete: (stage: Stage, moveTo?: string) => Change
   scorecardPanel: (stageId: string, panel: ScorecardPanel) => ReactNode
+  eventPanel: (stageId: string, panel: ScorecardPanel) => ReactNode
   /** Leave out for stages that send nothing. */
   emailPanel?: (stageId: string, panel: ScorecardPanel) => ReactNode
 }) {
@@ -131,7 +139,7 @@ export function StageList({
   // The note is in sight on a long list, and never on top of what gets the
   // focus. During a drag it would hide rows and make the page scroll too early.
   const floating = changes.note && !drag.dragging
-  // The stage that was moved, or whose scorecard or automatic email was saved,
+  // The stage that was moved, or whose scorecard, event template or automatic email was saved,
   // while that can be undone. It gets the focus after Undo.
   const movedStage = useRef<string>(undefined)
 
@@ -479,6 +487,11 @@ export function StageList({
                                 {stage.scorecard}
                               </span>
                             )}
+                            {stage.eventTemplate && (
+                              <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
+                                {stage.eventTemplate}
+                              </span>
+                            )}
                             {stage.automaticEmail && (
                               <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
                                 {stage.automaticEmail}
@@ -508,6 +521,7 @@ export function StageList({
                             Rename
                           </Button>
                           {panelButton(stage, 'scorecard')}
+                          {panelButton(stage, 'event')}
                           {/* Nobody is moved to the first one. */}
                           {emailPanel &&
                             index > 0 &&
@@ -537,6 +551,7 @@ export function StageList({
                     )}
                   </div>
                   {panelBox(stage, 'scorecard', scorecardPanel)}
+                  {panelBox(stage, 'event', eventPanel)}
                   {panelBox(stage, 'email', emailPanel)}
                   {removing && (
                     <div className="mb-3.5 flex flex-wrap items-center gap-3 rounded-[14px] bg-cream px-[18px] py-4 sm:ml-[148px]">
