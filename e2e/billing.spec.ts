@@ -1356,6 +1356,76 @@ test.describe('with billing on', () => {
     await expect(toasts(page)).toHaveCount(0)
   })
 
+  test('a short answer closes an older message that stays', async ({
+    page,
+  }) => {
+    const slug = 'two-presses-co'
+    await signUpWithCompany(page, 'Owner', 'Two Presses Co')
+    /** Presses, goes to another page and back, and presses again before there is
+     * an answer. Returns what lets each press go on, or fail. */
+    const pressTwice = async (
+      first: () => Promise<unknown>,
+      second = first,
+    ) => {
+      const held = [1, 2].map(() => Promise.withResolvers<boolean>())
+      let pressed = 0
+      await page.route('**/_serverFn/**', async (route) => {
+        if (route.request().method() === 'GET') return route.fallback()
+        const works = await held[pressed++]!.promise
+        await (works ? route.continue() : route.abort())
+      })
+      await first()
+      await expect.poll(() => pressed).toBe(1)
+      await page.getByRole('link', { name: 'Home', exact: true }).click()
+      await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+        'Settings',
+      )
+      await page.goBack()
+      await second()
+      await expect.poll(() => pressed).toBe(2)
+      await expect(toasts(page)).toHaveCount(0)
+      return held.map(({ resolve }) => resolve)
+    }
+    const growth = { plan: 'growth', interval: 'monthly', status: 'active' }
+
+    // On trial, so without a question. Then a payment arrives that failed first.
+    await openBilling(page)
+    let [one, two] = await pressTwice(() =>
+      page.getByRole('button', { name: 'Choose Scale' }).click(),
+    )
+    await payElsewhere(page)
+    await setPlan(slug, { ...growth, status: 'past_due' })
+    one!(true)
+    await expect(toasts(page)).toHaveText([
+      /^Nothing was changed. The payment for your Growth plan failed./,
+    ])
+    await setPlan(slug, growth)
+    two!(true)
+    await expect(toasts(page)).toHaveText([
+      'Thank you. Your Growth plan is active.',
+    ])
+
+    const change = async () => {
+      await page.getByRole('button', { name: 'Choose Starter' }).click()
+      await confirmChange(page)
+    }
+    const manage = () =>
+      page.getByRole('button', { name: 'Manage subscription' }).click()
+    for (const second of [change, manage]) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await setPlan(slug, growth)
+      await openBilling(page)
+      await setPlan(slug, { ...growth, plan: 'scale' })
+      ;[one, two] = await pressTwice(change, second)
+      one!(true)
+      await expect(toasts(page)).toHaveText([
+        'Nothing was changed. Your plan is now Scale, paid monthly.',
+      ])
+      two!(false)
+      await expect(toasts(page)).toHaveText([/^HirePug could not be reached/])
+    }
+  })
+
   test('messages that say all is well, or why a press failed, go away by themselves', async ({
     page,
   }) => {

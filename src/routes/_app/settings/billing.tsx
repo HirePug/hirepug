@@ -98,6 +98,12 @@ function sayUntilClosed(kind: 'success' | 'error', text: string) {
   lastMessage = toast[kind](text, untilClosed)
 }
 
+/** Says what goes away by itself. Not beside an older message that stays. */
+function sayBriefly(kind: 'success' | 'error', text: string) {
+  closeMessage()
+  toast[kind](text)
+}
+
 /** What a press on a plan asks for, and the running plan that it showed. */
 type Choice = {
   plan: Plan
@@ -184,7 +190,7 @@ function Billing() {
     // arrived can be another one than the owner asked for.
     if (data?.status === 'active') {
       const { name } = data.plans.find((plan) => plan.id === data.plan)!
-      toast.success(`Thank you. Your ${name} plan is active.`)
+      sayBriefly('success', `Thank you. Your ${name} plan is active.`)
     }
   }, [asksAgain, waiting, data])
   // Gets the focus when the question closes.
@@ -245,7 +251,7 @@ function Billing() {
         } else if (found.status === 'active') {
           const thanks = `Thank you. Your ${found.name} plan is active.`
           if (prices) sayUntilClosed('success', thanks + prices)
-          else toast.success(thanks)
+          else sayBriefly('success', thanks)
         } else {
           sayUntilClosed(
             'error',
@@ -258,7 +264,7 @@ function Billing() {
         closeMessage()
       }
     } catch (error) {
-      toast.error(errorMessage(error))
+      sayBriefly('error', errorMessage(error))
     }
     setBusy(undefined)
   }
@@ -283,7 +289,7 @@ function Billing() {
     try {
       window.location.assign((await openBillingPortal()).url)
     } catch (error) {
-      toast.error(errorMessage(error))
+      sayBriefly('error', errorMessage(error))
       setBusy(undefined)
     }
   }
