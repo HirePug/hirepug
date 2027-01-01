@@ -5,6 +5,7 @@ import { useAction } from '#/components/actions.tsx'
 import { wantsToStay } from '#/components/candidate-stepper.tsx'
 import { PageSectionsEditor } from '#/components/page-sections-editor.tsx'
 import { Section } from '#/components/page.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { Segmented } from '#/components/segmented.tsx'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
@@ -19,8 +20,10 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/sections')({
   // The careers page's sections can have changed in Settings just before.
   loader: {
     staleReloadMode: 'blocking',
-    handler: async ({ context, params }) => {
-      await context.queryClient.fetchQuery(jobSectionsQuery(params.jobId))
+    handler: async ({ context, params, cause }) => {
+      await context.queryClient
+        .fetchQuery(jobSectionsQuery(params.jobId))
+        .catch(keepOpen(cause))
     },
   },
   component: JobSections,

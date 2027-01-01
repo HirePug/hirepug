@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
 import { JobForm } from '#/components/job-form.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { locationsQuery } from '#/lib/functions/locations.ts'
 import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
@@ -14,9 +15,11 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/details')({
   // instead of showing what the router or the query cache remembers.
   loader: {
     staleReloadMode: 'blocking',
-    handler: async ({ context, params }) => {
+    handler: async ({ context, params, cause }) => {
       await Promise.all([
-        context.queryClient.fetchQuery(jobQuery(params.jobId)),
+        context.queryClient
+          .fetchQuery(jobQuery(params.jobId))
+          .catch(keepOpen(cause)),
         // The form works without them too.
         context.queryClient.prefetchQuery(departmentsQuery),
         context.queryClient.prefetchQuery(locationsQuery),

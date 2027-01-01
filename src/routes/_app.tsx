@@ -1,4 +1,8 @@
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  onlineManager,
+  useQuery,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import {
   Link,
   Outlet,
@@ -21,7 +25,11 @@ import { signOut } from '#/components/auth-page.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { GlobalSearch } from '#/components/global-search.tsx'
 import { Messages } from '#/components/messages.tsx'
-import { FailedPage, ProblemPage } from '#/components/problem-page.tsx'
+import {
+  FailedPage,
+  ProblemPage,
+  isReachable,
+} from '#/components/problem-page.tsx'
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
   BellIcon,
@@ -66,9 +74,12 @@ export const Route = createFileRoute('/_app')({
       queries: {
         ...queries,
         // Not `retry`: setting that makes loaders try again too. The other
-        // delays are the default ones.
+        // delays are the default ones. Without a connection, a page that opens
+        // or a message after a save may be waiting for the last try.
         retryDelay: (failures, error) =>
-          isOutdatedError(error) || isNotFound(error)
+          isOutdatedError(error) ||
+          isNotFound(error) ||
+          !onlineManager.isOnline()
             ? 0
             : Math.min(1000 * 2 ** failures, 30_000),
       },
@@ -130,7 +141,40 @@ function App() {
   const failed = useMatches({
     select: (matches) => matches.find(({ status }) => status === 'error'),
   })
-  return failed ? <AppError error={failed.error} /> : <AppLayout />
+  const isLost = useIsLost()
+  if (failed) return <AppError error={failed.error} />
+  return isLost ? <AppError error={lost} /> : <AppLayout />
+}
+
+/** What `isUnreachable` looks for. */
+const lost = new TypeError('Failed to fetch')
+
+/** Whether the script of a page did not arrive because HirePug cannot be reached.
+ * The router would then load the whole address, and the browser's own error page
+ * would take the place of this one. It still does that when HirePug answers: the
+ * script is then gone because of a new version. */
+function useIsLost() {
+  const { routesById } = useRouter()
+  const missing = useMatches({
+    select: (matches) =>
+      // The server always has them.
+      typeof document === 'undefined'
+        ? undefined
+        : matches.find(
+            ({ routeId, status }) =>
+              status === 'success' &&
+              // Gone once the script is there.
+              routesById[routeId].options.component?.preload,
+          )?.id,
+  })
+  const [reachable, setReachable] = useState<string>()
+  useEffect(() => {
+    if (!missing) return
+    void isReachable().then((answers) => {
+      if (answers) setReachable(missing)
+    })
+  }, [missing])
+  return missing !== undefined && missing !== reachable
 }
 
 /** Puts the number before the title of the browser tab, whichever part of a page
@@ -561,15 +605,7 @@ function AppError({ error }: { error: unknown }) {
     select: ({ pathname }) => pathname === '/dashboard',
   })
   if (!isPageRefused(error)) {
-    return (
-      <FailedPage error={error}>
-        {!isHome && (
-          <Button asChild variant="outline">
-            <a href="/dashboard">Go to the dashboard</a>
-          </Button>
-        )}
-      </FailedPage>
-    )
+    return <FailedPage error={error} canGoHome={!isHome} />
   }
   return (
     <ProblemPage title="You can’t open this page">

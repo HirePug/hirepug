@@ -1129,6 +1129,7 @@ describe('attachments', () => {
       const db = getDb()
       const transaction = db.transaction.bind(db)
       let count = 0
+      const ended: Promise<unknown>[] = []
       const spy = vi
         .spyOn(db, 'transaction')
         .mockImplementation(async (run, config) => {
@@ -1141,15 +1142,21 @@ describe('attachments', () => {
             return result
           }
           return new Promise((_, reject) => {
-            void transaction(async (tx) => {
+            const end = transaction(async (tx) => {
               const result = await run(tx)
               reject(lost)
               await new Promise((resolve) => setTimeout(resolve, 300))
               return result
             }, config)
+            end.catch(reject)
+            ended.push(end)
           })
         })
-      onTestFinished(() => spy.mockRestore())
+      // It goes on after what it was lost for. The test fails when it does.
+      onTestFinished(async () => {
+        spy.mockRestore()
+        await Promise.all(ended)
+      })
     }
     const receiveTwoFiles = async () => {
       fetchEmail.mockResolvedValueOnce(

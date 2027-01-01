@@ -3,7 +3,11 @@ import { redirect } from '@tanstack/react-router'
 import { createIsomorphicFn, createServerFn } from '@tanstack/react-start'
 import { getRequestHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import { requireMemberEvenIfReadOnly, sendPageOwner } from '#/lib/middleware.ts'
+import {
+  forPage,
+  requireMemberEvenIfReadOnly,
+  sendPageOwner,
+} from '#/lib/middleware.ts'
 import {
   isOutdatedError,
   refuseOtherOrganization,
@@ -30,7 +34,6 @@ import {
 } from '#/server/db/organizations.ts'
 import { findPageOrganization } from '#/server/db/job-access.ts'
 import { getEnv } from '#/server/env.ts'
-import { forBrowser } from '#/server/log-error.ts'
 
 /** The signed-in user and their current organization. Null when signed out. */
 export const getViewer = createServerFn()
@@ -110,8 +113,8 @@ export const switchForAddress = createIsomorphicFn().server(
       }
       sessionOrganization({ activeOrganizationId: wanted })
     } catch (error) {
-      // No server function, so nothing else hides the query.
-      throw forBrowser(error)
+      // No server function, so nothing else hides the error.
+      throw forPage(error)
     }
   },
 )
@@ -125,11 +128,6 @@ export const viewerQuery = queryOptions({
   queryKey: ['viewer'],
   queryFn: () => getViewer(),
   staleTime: 60_000,
-  // Fails without a connection, instead of waiting for it to come back. Whoever
-  // needs the answer next would wait too.
-  networkMode: 'always',
-  // Off by default with that mode.
-  refetchOnReconnect: true,
 })
 
 let lastCheck = Promise.resolve()

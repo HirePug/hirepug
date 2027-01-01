@@ -213,7 +213,13 @@ test('without a connection nothing changes, and it works again after that', asyn
   await expect(toasts(page)).toHaveCount(2)
   await expect(choice(page)).toHaveText('At once')
   // Pressed twice before the first answer.
+  let failures = 0
+  page.on('requestfailed', (request) => {
+    if (request.method() === 'POST') failures++
+  })
   await toggle(page, 'Mentions In app').dblclick()
+  // The second one is only sent after the first. Or it would be saved below.
+  await expect.poll(() => failures).toBe(2)
   await expect(toasts(page).first()).toHaveText(/could not be reached/)
   await expect(toggle(page, 'Mentions In app')).toBeChecked()
 

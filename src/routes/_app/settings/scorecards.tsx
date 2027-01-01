@@ -2,6 +2,7 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { ManagedList } from '#/components/managed-list.tsx'
 import { Questions, Section } from '#/components/page.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { scorecardNameSchema } from '#/lib/application.ts'
 import {
   defaultStagesQuery,
@@ -18,11 +19,11 @@ import {
 } from '#/lib/functions/scorecards.ts'
 
 export const Route = createFileRoute('/_app/settings/scorecards')({
-  loader: ({ context: { queryClient } }) =>
+  loader: ({ context: { queryClient }, cause }) =>
     Promise.all([
       queryClient.ensureQueryData(scorecardsQuery),
       // Only owners and admins may load this, which keeps members out.
-      queryClient.fetchQuery(organizationSettingsQuery),
+      queryClient.fetchQuery(organizationSettingsQuery).catch(keepOpen(cause)),
     ]),
   head: () => ({ meta: [{ title: 'Scorecards · HirePug' }] }),
   component: Scorecards,

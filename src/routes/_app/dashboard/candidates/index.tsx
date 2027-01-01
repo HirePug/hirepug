@@ -111,7 +111,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     if (cause !== 'enter') return
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     if (!viewer?.organization?.canManage) return
-    // Not through the query, which can be waiting for a connection. Without the
+    // Not through the query, which can be trying again for seconds. Without the
     // number, there is no link, also when an earlier one is in memory.
     const count = await countEmailsToReview().catch(() => 0)
     queryClient.setQueryData(emailsToReviewCountQuery.queryKey, count)

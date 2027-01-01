@@ -104,7 +104,7 @@ const unreachable =
 
 /** Whether HirePug answers at all. Asks for a file that the separate careers
  * hostname has too, and that counts as no view of a job. */
-async function isReachable() {
+export async function isReachable() {
   // Without a connection this fails at once, and a press would seem to do
   // nothing.
   const shown = new Promise((resolve) => setTimeout(resolve, 500))
@@ -123,12 +123,13 @@ async function isReachable() {
   }
 }
 
-/** Why the page failed, and "Try again". That loads the same address again, but
- * only when HirePug can be reached: otherwise the browser's own error page would
- * take the place of this one. A link, so that it also works before the page's
- * scripts have run. */
+/** Why the page failed, "Try again", and the way to the dashboard. They load the
+ * same address again or Home, but only when HirePug can be reached: otherwise the
+ * browser's own error page would take the place of this one. Links, so that they
+ * also work before the page's scripts have run. */
 function useTryAgain(error: unknown) {
-  const [checking, setChecking] = useState(false)
+  /** What was pressed. */
+  const [checking, setChecking] = useState<'again' | 'home'>()
   const [misses, setMisses] = useState(0)
 
   // React does not take over a page that failed, but puts a new one in its place.
@@ -150,22 +151,32 @@ function useTryAgain(error: unknown) {
     }
   }, [hadFocus])
 
-  async function tryAgain(event: MouseEvent<HTMLAnchorElement>) {
+  async function open(
+    event: MouseEvent<HTMLAnchorElement>,
+    what: 'again' | 'home',
+  ) {
     // Opens in a new tab or window.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     if (checking) return
     const pressed = event.currentTarget
     const address = location.href
-    setChecking(true)
+    setChecking(what)
     const reachable = await isReachable()
     // Also before the page loads: the Stop button or Back can bring this back.
-    setChecking(false)
+    setChecking(undefined)
     // Someone who went to another page meanwhile stays there.
     if (!pressed.isConnected || location.href !== address) return
-    if (reachable) location.reload()
-    else setMisses((count) => count + 1)
+    if (!reachable) setMisses((count) => count + 1)
+    else if (what === 'again') location.reload()
+    else location.assign(pressed.href)
   }
+
+  // Both while either one checks: another press does nothing.
+  const look = {
+    variant: 'outline',
+    className: 'aria-disabled:text-muted-foreground',
+  } as const
 
   return {
     reason: (
@@ -175,18 +186,25 @@ function useTryAgain(error: unknown) {
       </span>
     ),
     button: (
-      <Button
-        asChild
-        variant="outline"
-        className="aria-disabled:text-muted-foreground"
-      >
+      <Button asChild {...look}>
         <a
           ref={link}
           href=""
-          aria-disabled={checking || undefined}
-          onClick={tryAgain}
+          aria-disabled={checking && true}
+          onClick={(event) => open(event, 'again')}
         >
-          {checking ? 'Trying again…' : 'Try again'}
+          {checking === 'again' ? 'Trying again…' : 'Try again'}
+        </a>
+      </Button>
+    ),
+    home: (
+      <Button asChild {...look}>
+        <a
+          href="/dashboard"
+          aria-disabled={checking && true}
+          onClick={(event) => open(event, 'home')}
+        >
+          Go to the dashboard
         </a>
       </Button>
     ),
@@ -199,18 +217,17 @@ function useTryAgain(error: unknown) {
  * its own, which cannot be loaded without a connection. */
 export function FailedPage({
   error,
-  children,
+  canGoHome,
 }: {
   error: unknown
-  /** Another way out, below "Try again". */
-  children?: ReactNode
+  canGoHome?: boolean
 }) {
-  const { reason, button } = useTryAgain(error)
+  const { reason, button, home } = useTryAgain(error)
   return (
     <ProblemPage title={failedTitle}>
       <p className="mb-2 leading-normal text-muted-foreground">{reason}</p>
       {button}
-      {children}
+      {canGoHome && home}
     </ProblemPage>
   )
 }
@@ -283,6 +300,13 @@ const networkErrors = [
 
 export const isUnreachable = (error: unknown) =>
   error instanceof TypeError && networkErrors.includes(error.message)
+
+/** For a loader that asks again each time its page opens. A press on the link of
+ * the page that is open then leaves it there when HirePug cannot be reached: the
+ * failed page would take away what was typed. */
+export const keepOpen = (cause: string) => (error: unknown) => {
+  if (cause !== 'stay' || !isUnreachable(error)) throw error
+}
 
 /** Whether this is `errorMessage` of such an error, also with more after it. */
 export const isAnswerLost = (message: string) => message.startsWith(unreachable)

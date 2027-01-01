@@ -7,6 +7,7 @@ import { errorMessage, nativeSelectClass } from '#/components/form.tsx'
 import { CopyIcon } from '#/components/icons.tsx'
 import { PageSectionsEditor } from '#/components/page-sections-editor.tsx'
 import { Section } from '#/components/page.tsx'
+import { keepOpen } from '#/components/problem-page.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import { Segmented } from '#/components/segmented.tsx'
 import { noteClass } from '#/components/slug-field.tsx'
@@ -44,10 +45,14 @@ export const Route = createFileRoute('/_app/settings/careers')({
   // As for job details: the form keeps the values it starts with.
   loader: {
     staleReloadMode: 'blocking',
-    handler: async ({ context }) => {
+    handler: async ({ context, cause }) => {
       await Promise.all([
-        context.queryClient.fetchQuery(careersSettingsQuery),
-        context.queryClient.fetchQuery(careersSectionsQuery),
+        context.queryClient
+          .fetchQuery(careersSettingsQuery)
+          .catch(keepOpen(cause)),
+        context.queryClient
+          .fetchQuery(careersSectionsQuery)
+          .catch(keepOpen(cause)),
       ])
     },
   },
