@@ -33,6 +33,9 @@ export const tagsQuery = queryOptions({
   // Says soon that there is no connection.
   networkMode: 'always',
   retry: 1,
+  // The error stays until someone tries again, as their press would otherwise
+  // land on what takes its place.
+  refetchOnReconnect: false,
 })
 
 export const addTag = createServerFn({ method: 'POST' })

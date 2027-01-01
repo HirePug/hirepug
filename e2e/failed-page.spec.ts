@@ -8,6 +8,8 @@ import type {
 } from '@playwright/test'
 import {
   addTeammate,
+  comeBack,
+  createBoard,
   createDraft,
   expect,
   holdScripts,
@@ -373,33 +375,221 @@ test('a page of the dashboard that is refused or fails says so from the start', 
 test('a page of the dashboard that cannot be reached opens with "Try again"', async ({
   page,
 }) => {
+  test.slow()
   await signUpWithCompany(page, 'Olga Owner', 'Offline Doors')
+  const board = await createBoard(page, 'Doorman', { Applied: ['Ann One'] })
   await page.setViewportSize({ width: 375, height: 700 })
   const home = page.getByRole('link', { name: 'Go to the dashboard' })
   const main = page.getByRole('navigation', { name: 'Main' })
-  for (const [from, to, hasHome] of [
-    ['/dashboard', 'Candidates', true],
-    ['/dashboard/candidates', 'Home', false],
+  for (const [from, to] of [
+    ['/dashboard', 'Candidates'],
+    ['/dashboard/candidates', 'Home'],
+    ['/dashboard', 'Jobs'],
+    ['/dashboard', 'Settings'],
+    ['/dashboard/jobs?status=draft', 'Doorman'],
+    [board, 'Ann One'],
   ] as const) {
+    await page.goto('about:blank')
     await page.goto(from)
     await page.waitForLoadState('networkidle')
-    // The connection is really gone, also for the scripts of the next page. Home
-    // then waits for it to come back, and fails when only its requests do.
-    if (hasHome) await page.context().setOffline(true)
-    else await page.route('**/_serverFn/**', (route) => route.abort())
-    await main.getByRole('link', { name: to }).click()
+    // The connection is really gone, also for the scripts of the next page.
+    await page.context().setOffline(true)
+    await (to === 'Doorman' || to === 'Ann One' ? page.getByRole('main') : main)
+      .getByRole('link', { name: to })
+      .first()
+      .click()
+    await expectUnreachable(page)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(words[0]!)
-    await expect(page.getByText(unreachable)).toBeVisible()
-    await expect(home).toHaveCount(hasHome ? 1 : 0)
+    await expect(home).toHaveCount(to === 'Home' ? 0 : 1)
     await expect(main).toHaveCount(0)
     await expectToStay(page)
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
     const address = page.url()
+    // Also once the connection is back.
     await page.context().setOffline(false)
+    await comeBack(page)
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByText(unreachable)).toBeVisible()
     await page.getByRole('link', { name: 'Try again' }).click()
-    await expect(page.getByRole('heading', { name: to })).toBeVisible()
-    expect(page.url()).toBe(address)
+    await expect(page.getByRole('heading', { name: to }).first()).toBeVisible()
+    // The address of a job leads to its first tab.
+    if (to !== 'Doorman') expect(page.url()).toBe(address)
   }
+})
+
+test('a page whose lists may be missing opens without a connection, or says so', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Scriptless Doors')
+  const board = await createBoard(page, 'Doorman', {})
+  const failed = page.getByText(unreachable)
+  const pages = [
+    ['/dashboard/jobs', 'New job', 'Job title'],
+    [board, 'Stages', 'Add stage'],
+    [board, 'Application form', 'Add question'],
+  ] as const
+  for (const how of ['offline', 'no answer', 'no script'] as const) {
+    for (const [from, to, part] of pages) {
+      // Nothing of the page that opens is there yet, whatever was open before.
+      await page.goto('about:blank')
+      const browser = await page.context().newCDPSession(page)
+      await browser.send('Network.clearBrowserCache')
+      // Pointing at a link loads its page ahead.
+      await page.mouse.move(0, 0)
+      await page.goto(from)
+      await page.waitForLoadState('networkidle')
+      if (how === 'offline') await page.context().setOffline(true)
+      else {
+        await page.route(how === 'no script' ? '**/*.js' : '**/*', (route) =>
+          how === 'no script' ? route.fulfill({ status: 404 }) : route.abort(),
+        )
+      }
+      const link = page.getByRole('link', { name: to, exact: true })
+      if (how === 'no script') {
+        // As after an update of HirePug: it has the page, but no longer this
+        // script. The router loads the address then.
+        const loads = page.waitForRequest((request) =>
+          request.isNavigationRequest(),
+        )
+        await link.click()
+        await loads
+        await page.unrouteAll({ behavior: 'ignoreErrors' })
+        await page.goto(page.url())
+      } else {
+        await link.click()
+        await expectUnreachable(page)
+        const address = page.url()
+        await page.unrouteAll({ behavior: 'ignoreErrors' })
+        await page.context().setOffline(false)
+        await page.getByRole('link', { name: 'Try again' }).click()
+        await expect(failed).toHaveCount(0)
+        expect(page.url()).toBe(address)
+      }
+      await expect(
+        page
+          .getByRole('button', { name: part })
+          .or(page.getByLabel(part))
+          .first(),
+      ).toBeVisible()
+    }
+  }
+})
+
+test('a page that is open stays without a connection, and is up to date after it', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Stubborn Doors')
+  await createBoard(page, 'Doorman', { Applied: ['Ann One'] })
+  const main = page.getByRole('main')
+  const rename = (from: string, to: string) =>
+    queryDatabase(
+      'open',
+      `update candidate set full_name = $2 from organization
+       where organization.id = organization_id and organization.name = $3
+         and full_name = $1`,
+      [from, to, 'Stubborn Doors'],
+    )
+  const lose = async () => {
+    await page.context().setOffline(true)
+    const fails = page.waitForEvent('requestfailed')
+    await comeBack(page)
+    await fails
+    // Time for what failed to replace the page.
+    await setTimeout(1000)
+  }
+  await page.waitForLoadState('networkidle')
+  await lose()
+  await expect(main.getByRole('link', { name: 'Ann One' })).toBeVisible()
+  await rename('Ann One', 'Ann Two')
+  await page.context().setOffline(false)
+  await expect(main.getByRole('link', { name: 'Ann Two' })).toBeVisible()
+
+  // A table that was not open before has nothing to show.
+  await page.context().setOffline(true)
+  await page.getByRole('button', { name: 'Table', exact: true }).click()
+  await expectUnreachable(page)
+  await page.context().setOffline(false)
+  await page.getByRole('link', { name: 'Try again' }).click()
+  const person = main.getByRole('link', { name: 'Ann Two' })
+  await expect(person).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  await lose()
+  // Its rows wait for the connection, and another page does not wait with them.
+  await page.getByRole('link', { name: /^Rejected/ }).click()
+  await expect(page).toHaveURL(/tab=rejected/)
+  await setTimeout(1000)
+  await expect(page.getByText(unreachable)).toHaveCount(0)
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expectUnreachable(page)
+  await page.goBack()
+  await expect(page).toHaveURL(/tab=rejected/)
+  await expectUnreachable(page)
+  await page.goBack()
+  await expect(person).toBeVisible()
+  await page.getByRole('link', { name: /^Rejected/ }).click()
+  await expect(page).toHaveURL(/tab=rejected/)
+  await page.context().setOffline(false)
+  await expect(person).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /^Rejected/ })).toBeVisible()
+
+  await page.goto('/dashboard')
+  await page.waitForLoadState('networkidle')
+  await lose()
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+})
+
+test('"Go to the dashboard" stays without a connection', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Homeless Doors')
+  await page.setViewportSize({ width: 375, height: 700 })
+  const home = page.getByRole('link', { name: 'Go to the dashboard' })
+  const alert = page.getByRole('alert')
+  const old = alert.locator('[data-old]')
+  const path = `/dashboard/candidates?q=${refused}`
+  await page.goto(path)
+  await expect.poll(() => isHydrated(home)).toBe(true)
+  await expect(alert).toHaveText(words[1]!)
+  await page.context().setOffline(true)
+  const address = page.url()
+  for (const press of [
+    () => home.press('Enter'),
+    () => home.press('Enter'),
+    () => home.click(),
+  ]) {
+    const check = await holdCheck(page)
+    await alert.locator('span').evaluate((node) => (node.dataset.old = ''))
+    await press()
+    await check.asked
+    await expect(home).toHaveAttribute('aria-disabled', 'true')
+    await expect(home).toBeFocused()
+    // Another press does nothing, on either of them.
+    await home.press('Enter')
+    await page.getByRole('link', { name: 'Try again' }).click({ force: true })
+    await home.focus()
+    await expect(old).toHaveCount(1)
+    check.release()
+    // Put there anew each time, so that it is read out again.
+    await expect(old).toHaveCount(0)
+    await expect(alert).toHaveText(unreachable)
+    await expect(home).not.toHaveAttribute('aria-disabled')
+    await expect(home).toBeFocused()
+    expect(page.url()).toBe(address)
+    expect(await isWide(page)).toBe(false)
+    await page.unroute('**/pug.svg')
+  }
+
+  await page.context().setOffline(false)
+  const tab = page.context().waitForEvent('page')
+  await home.click({ modifiers: ['ControlOrMeta'] })
+  await expect((await tab).getByRole('heading', { name: 'Home' })).toBeVisible()
+  expect(page.url()).toBe(address)
+  const loads = page.waitForRequest(
+    (request) =>
+      request.isNavigationRequest() && request.url().endsWith('/dashboard'),
+  )
+  await home.press('Enter')
+  await loads
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
 })
 
 test('a page that does not exist keeps its own words', async ({ page }) => {

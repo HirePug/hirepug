@@ -147,8 +147,12 @@ const unknownNames: Partial<Record<Key, string>> = {
 
 /** What a filter can be. Undefined `choices` are not there yet. */
 function useChoices(key: ListKey, filter: ApplicationFilter, jobs: Jobs) {
-  // Says soon that there is no connection.
-  const options = { networkMode: 'always', retry: 1 } as const
+  // Says soon that there is no connection, and stays so until someone tries again.
+  const options = {
+    networkMode: 'always',
+    retry: 1,
+    refetchOnReconnect: false,
+  } as const
   const tags = useQuery({ ...tagsQuery, ...options, enabled: key === 'tag' })
   const sources = useQuery({
     ...sourcesQuery,

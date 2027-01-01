@@ -122,7 +122,7 @@ function Templates() {
     setNote(undefined)
     try {
       // An answer can be lost after the template was saved. Not the query, which
-      // waits for a connection.
+      // can be trying again for seconds.
       const isBack =
         note.before && (await listTemplates()).templates.some(isRestored)
       if (!isBack) {

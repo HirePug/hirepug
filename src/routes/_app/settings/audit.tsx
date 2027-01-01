@@ -58,8 +58,10 @@ function AuditLog() {
   const timeZone = useTimeZone()
   const { data, isPlaceholderData } = useQuery({
     ...auditLogQuery({ group, actor: actor || undefined, limit }),
-    // The page for errors, unless there is something to show.
+    // The page for errors, unless there is something to show. Without a
+    // connection, the entries that are there stay until it is back.
     throwOnError: (_, query) => query.state.data === undefined,
+    networkMode: 'online',
   })
   const body = useRef<HTMLTableSectionElement>(null)
   /** The last entry when "Show older" was pressed, until the older ones come. */

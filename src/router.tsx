@@ -42,6 +42,15 @@ const careersRewrite: LocationRewrite = {
 
 export function getRouter() {
   const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Without a connection they fail, and the page says so. Otherwise they
+        // would wait for it to come back, and so would the page.
+        networkMode: 'always',
+        // Off by default with that mode.
+        refetchOnReconnect: true,
+      },
+    },
     queryCache: new QueryCache({
       // What the viewer could see before, but not any more, such as after their
       // role changed. Without its data, a page that shows it says so.

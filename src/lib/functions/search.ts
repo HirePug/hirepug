@@ -31,6 +31,9 @@ export const searchQuery = (q: string) =>
     // Says at once why it failed, also without a connection.
     retry: false,
     networkMode: 'always',
+    // The error stays until someone tries again, as their press would otherwise
+    // land on what takes its place.
+    refetchOnReconnect: false,
   })
 
 export const getRecentlyViewed = createServerFn()

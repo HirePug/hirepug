@@ -1,4 +1,8 @@
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  onlineManager,
+  useQuery,
+  useSuspenseQuery,
+} from '@tanstack/react-query'
 import {
   Link,
   createFileRoute,
@@ -28,6 +32,7 @@ import { Segmented } from '#/components/segmented.tsx'
 import {
   FloatingChangeNote,
   TableChangeNote,
+  tablesKey,
   useStageChanges,
 } from '#/components/stage-change.tsx'
 import type { StageChanges } from '#/components/stage-change.tsx'
@@ -70,9 +75,26 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/applicants')({
     deps: { view, ...search },
     cause,
   }) => {
+    // Rows that wait for a connection would keep the page waiting too.
+    queryClient.removeQueries({
+      queryKey: tablesKey,
+      type: 'inactive',
+      fetchStatus: 'paused',
+      predicate: ({ state }) => state.data === undefined,
+    })
     // The page loads the rest itself. Waiting here would replace the search box
-    // and the tabs with "Loading…", and lose the focus.
-    if (cause === 'stay') {
+    // and the tabs with "Loading…", and lose the focus. Not without a connection
+    // and rows to show until it is back.
+    if (
+      cause === 'stay' &&
+      (view === 'board' ||
+        onlineManager.isOnline() ||
+        queryClient.getQueryCache().find({
+          queryKey: tablesKey,
+          exact: false,
+          type: 'active',
+        }))
+    ) {
       // React Query does not try again by itself what sent someone to the page
       // for errors.
       queryClient.removeQueries({
@@ -381,8 +403,10 @@ function ApplicantTable({ moves }: { moves: StageChanges }) {
   } = useQuery({
     ...tableQuery(jobId, job.stages, search),
     enabled: useCanLoad(search),
-    // The page for errors, unless there is something to show.
+    // The page for errors, unless there is something to show. Without a
+    // connection, the rows that are there stay until it is back.
     throwOnError: (_, query) => query.state.data === undefined,
+    networkMode: 'online',
   })
   const tab = shownTab(search.tab, job.stages)
   const router = useRouter()
