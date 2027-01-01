@@ -212,6 +212,11 @@ it('groupJobs keeps the order of the names and of the jobs', () => {
     ['Berlin', 'Cook'],
     ['Other', 'Porter', 'Host', 'Waiter', 'Baker'],
   ])
+  // One that moved after the names were read.
+  expect(titles(jobs, ['Service'], 'department')).toEqual([
+    ['Service', 'Waiter'],
+    ['Other', 'Porter', 'Cook', 'Host', 'Baker'],
+  ])
   const all = [['', 'Porter', 'Cook', 'Host', 'Waiter', 'Baker']]
   expect(titles(jobs, names, undefined)).toEqual(all)
   expect(titles(jobs, [], 'department')).toEqual(all)

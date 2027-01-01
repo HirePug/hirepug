@@ -99,6 +99,24 @@ function CopyButton({ copy, primary }: { copy: Copy; primary?: boolean }) {
   )
 }
 
+/** Says so beside a copy button when the browser refused it. */
+function CopyRefused({
+  copies,
+  of,
+}: {
+  copies: ReturnType<typeof useCopy>
+  of: string
+}) {
+  return (
+    <span
+      role="status"
+      className="text-[15px] leading-[1.45] text-muted-foreground"
+    >
+      {copies.failed === of && copyRefused}
+    </span>
+  )
+}
+
 function CareersSettings() {
   const { data } = useSuspenseQuery(careersSettingsQuery)
   const copies = useCopy()
@@ -124,6 +142,7 @@ function CareersSettings() {
               </a>
             </Button>
           </div>
+          <CopyRefused copies={copies} of="link" />
         </div>
       </Section>
       <LookSection />
@@ -141,12 +160,7 @@ function CareersSettings() {
           <CopyButton
             copy={copies.button('boards', data.boardsFeed, 'Copy link')}
           />
-          <span
-            role="status"
-            className="text-[15px] leading-[1.45] text-muted-foreground"
-          >
-            {copies.failed === 'boards' && copyRefused}
-          </span>
+          <CopyRefused copies={copies} of="boards" />
         </div>
         <p className="text-[15px] leading-[1.45] text-muted-foreground">
           To submit it, look for “XML feed” in the board's help for employers,
@@ -175,7 +189,10 @@ function BoardEmail() {
   const field = useRef<HTMLInputElement>(null)
   // What someone typed before the page was ready, which is still in the field.
   useLayoutEffect(() => {
-    if (field.current!.value !== saved) setTyped(field.current!.value)
+    const early = field.current!.value
+    // More or fewer spaces alone are no change, as in onBlur.
+    if (early.trim() === saved) field.current!.value = saved
+    else setTyped(early)
   }, [])
 
   const dirty = value.trim() !== saved
@@ -200,10 +217,12 @@ function BoardEmail() {
         (before) => before && { ...before, jobBoardEmail },
       )
       // What was typed in the meantime stays.
-      setTyped((now) => (now === value ? undefined : now))
+      setTyped((now) => (now?.trim() === jobBoardEmail ? undefined : now))
       await queryClient.invalidateQueries(careersSettingsQuery)
       setDone(true)
     } catch (error) {
+      // What was put back in the meantime is no change any more.
+      setTyped((now) => (now?.trim() === saved ? undefined : now))
       setFailure(errorMessage(error))
     }
     setPending(false)
@@ -232,6 +251,10 @@ function BoardEmail() {
             // Until the answer, a value that is back to the old one is a change.
             set(target.value === saved && !pending ? undefined : target.value)
           }
+          onBlur={() => {
+            // Or its spaces keep this address when someone saves a newer one.
+            if (!dirty && !pending) setTyped(undefined)
+          }}
         />
         <span id="board-email-hint" className={noteClass()}>
           Optional. It is public: anyone who opens the feed can see it.
@@ -357,19 +380,34 @@ function earlyColour(
   return picked ? picker.value : code
 }
 
+const noWebAddress = (example: string) =>
+  `Enter a web address, such as ${example}.`
+
 /** What is wrong with a web address that someone typed. */
 const urlProblem = (text: string, example: string) =>
   !isWebAddress(text)
-    ? `Enter a web address, such as ${example}.`
+    ? noWebAddress(example)
     : withProtocol(text).length > 200
       ? 'Use at most 200 characters.'
       : undefined
 
-const urlFields = [
-  { key: 'privacyPolicyUrl', example: 'example.com/privacy' },
-  ...socialNetworks,
-] as const
-type UrlKey = (typeof urlFields)[number]['key']
+const policyField = {
+  key: 'privacyPolicyUrl',
+  name: 'Privacy policy',
+  example: 'example.com/privacy',
+} as const
+const urlFields = [policyField, ...socialNetworks]
+type UrlField = (typeof urlFields)[number]
+type UrlKey = UrlField['key']
+
+// British, so without a comma before "and".
+const list = new Intl.ListFormat('en-GB')
+
+/** Says which fields to correct, if any. */
+const unsavedText = (wrong: string[]) =>
+  wrong.length > 0
+    ? `You have unsaved changes. To save, correct ${list.format(wrong.map((name) => `“${name}”`))}.`
+    : 'You have unsaved changes.'
 
 const lookKeys = careersSettingsSchema
   .omit({ jobBoardEmail: true })
@@ -399,6 +437,9 @@ function LookSection() {
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
 
+  // The web addresses that were left with a mistake. Only these show it.
+  const [marked, setMarked] = useState<Partial<Record<UrlKey, boolean>>>({})
+
   const introRef = useRef<HTMLTextAreaElement>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
@@ -413,8 +454,16 @@ function LookSection() {
         saved.brandColor,
       ),
     }
-    for (const { key } of urlFields) now[key] = urlRefs.current[key]!.value
+    const left: typeof marked = {}
+    for (const { key, example } of urlFields) {
+      const field = urlRefs.current[key]!
+      now[key] = field.value
+      left[key] =
+        field !== document.activeElement &&
+        Boolean(urlProblem(field.value, example))
+    }
     setChanges(differences(now, saved))
+    setMarked(left)
   }, [])
 
   const hex = hexOf(form.brandColor)
@@ -430,10 +479,16 @@ function LookSection() {
     if (isWebAddress(form[key])) tidied[key] = withProtocol(form[key])
   const unsaved = differences(tidied, saved)
   const dirty = Object.keys(unsaved).length > 0
-  const ready =
-    dirty &&
-    Boolean(hex) &&
-    urlFields.every(({ key, example }) => !urlProblem(form[key], example))
+  const wrongUrls = urlFields.filter(({ key, example }) =>
+    urlProblem(form[key], example),
+  )
+  const ready = dirty && Boolean(hex) && wrongUrls.length === 0
+  const unsavedNote = (urls: UrlField[]) =>
+    unsavedText([
+      ...(hex ? [] : ['Brand colour']),
+      ...urls.map(({ name }) => name),
+    ])
+  const markedUrls = wrongUrls.filter(({ key }) => marked[key])
 
   const set = (change: Partial<Look>) => {
     setChanges({ ...changes, ...change })
@@ -460,7 +515,7 @@ function LookSection() {
         data: {
           ...unsaved,
           // The page only has the colour shown here once it is saved.
-          ...(!data.brandColor && { brandColor: tidied.brandColor }),
+          defaultBrandColor: DEFAULT_BRAND_COLOR,
         },
       })
       queryClient.setQueryData(
@@ -477,14 +532,14 @@ function LookSection() {
     setPending(false)
   }
 
-  const urlField = (key: UrlKey, label: string, hint?: string) => {
-    const { example } = urlFields.find((field) => field.key === key)!
-    const problem = urlProblem(form[key], example)
-    const note = problem ?? hint
+  const urlField = ({ key, name, example }: UrlField, hint?: string) => {
+    const problem = marked[key] ? urlProblem(form[key], example) : undefined
+    const mark = (text: string) =>
+      setMarked({ ...marked, [key]: Boolean(urlProblem(text, example)) })
     return (
       <div key={key} className="flex flex-col gap-1.5">
         <label htmlFor={key} className="text-[15px] font-semibold">
-          {label}
+          {name}
         </label>
         <Input
           ref={(field) => {
@@ -495,15 +550,32 @@ function LookSection() {
           autoCapitalize="none"
           value={form[key]}
           aria-invalid={problem ? true : undefined}
-          aria-describedby={note && `${key}-note`}
-          onChange={(event) => set({ [key]: event.target.value })}
-          onBlur={tidy}
+          aria-describedby={`${key}-note`}
+          onChange={({ target }) => {
+            set({ [key]: target.value })
+            // Once shown, it stays until the address is right.
+            if (marked[key]) mark(target.value)
+          }}
+          onBlur={() => {
+            tidy()
+            mark(form[key])
+          }}
         />
-        {note && (
+        <div className="grid *:[grid-area:1/1]">
           <span id={`${key}-note`} className={noteClass(Boolean(problem))}>
-            {note}
+            {problem ?? hint}
           </span>
-        )}
+          {/* Always with its room, or what is below moves. The longest for all
+              fields, so that they are evenly apart. */}
+          <span aria-hidden className={`invisible ${noteClass(true)}`}>
+            {noWebAddress(socialNetworks[0].example)}
+          </span>
+          {hint && (
+            <span aria-hidden className={`invisible ${noteClass()}`}>
+              {hint}
+            </span>
+          )}
+        </div>
       </div>
     )
   }
@@ -551,14 +623,13 @@ function LookSection() {
               onBlur={tidy}
             />
             {urlField(
-              'privacyPolicyUrl',
-              'Privacy policy',
+              policyField,
               'Linked where candidates agree to the use of their details.',
             )}
             <div
               role="group"
               aria-labelledby="social-links"
-              className="flex flex-col gap-4"
+              className="flex flex-col gap-3"
             >
               <div>
                 <h3 id="social-links" className="text-[17px] font-bold">
@@ -568,7 +639,7 @@ function LookSection() {
                   Shown at the bottom of your careers page and job pages.
                 </p>
               </div>
-              {socialNetworks.map(({ key, name }) => urlField(key, name))}
+              {socialNetworks.map((network) => urlField(network))}
             </div>
           </form>
         </div>
@@ -632,6 +703,7 @@ function LookSection() {
         onSave={save}
         onDiscard={() => {
           setChanges({})
+          setMarked({})
           setDone(false)
           setFailure(undefined)
         }}
@@ -641,7 +713,13 @@ function LookSection() {
             : done && !dirty
               ? { text: 'Saved. Your careers page is up to date.' }
               : dirty
-                ? { text: 'You have unsaved changes.' }
+                ? {
+                    text: unsavedNote(markedUrls),
+                    room:
+                      markedUrls.length < wrongUrls.length
+                        ? unsavedNote(wrongUrls)
+                        : undefined,
+                  }
                 : undefined
         }
       />
@@ -964,48 +1042,51 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
           />
         </div>
       </div>
-      <div className="flex flex-wrap gap-5">
-        {colourField(
-          'accent',
-          {
-            id: 'embed-accent',
-            label: 'Accent colour',
-            pickLabel: 'Pick an accent colour',
-            picked: hexOf(data.brandColor ?? '') ?? DEFAULT_BRAND_COLOR,
-            pickerRef: accentPicker,
-            codeRef: accentCode,
-          },
-          'For buttons. Leave it empty to use your brand colour.',
-        )}
-        {colourField(
-          'link',
-          {
-            id: 'embed-link',
-            label: 'Link colour',
-            pickLabel: 'Pick a link colour',
-            picked: t.fg,
-            pickerRef: linkPicker,
-            codeRef: linkCode,
-          },
-          'For job titles and links. Leave it empty to use the text colour.',
-        )}
-      </div>
-      <div className="flex flex-wrap gap-5">
-        {select(
-          'Show this department first',
-          first.department,
-          'All departments',
-          departments,
-          (department) => pickFirst({ department }),
-        )}
-        {select(
-          'Show this location first',
-          first.location,
-          'All locations',
-          locations,
-          (location) => pickFirst({ location }),
-        )}
-      </div>
+      {/* As in LookSection: Back fills in nothing of another company. */}
+      <form autoComplete="off" className="contents">
+        <div className="flex flex-wrap gap-5">
+          {colourField(
+            'accent',
+            {
+              id: 'embed-accent',
+              label: 'Accent colour',
+              pickLabel: 'Pick an accent colour',
+              picked: hexOf(data.brandColor ?? '') ?? DEFAULT_BRAND_COLOR,
+              pickerRef: accentPicker,
+              codeRef: accentCode,
+            },
+            'For buttons. Leave it empty to use your brand colour.',
+          )}
+          {colourField(
+            'link',
+            {
+              id: 'embed-link',
+              label: 'Link colour',
+              pickLabel: 'Pick a link colour',
+              picked: t.fg,
+              pickerRef: linkPicker,
+              codeRef: linkCode,
+            },
+            'For job titles and links. Leave it empty to use the text colour.',
+          )}
+        </div>
+        <div className="flex flex-wrap gap-5">
+          {select(
+            'Show this department first',
+            first.department,
+            'All departments',
+            departments,
+            (department) => pickFirst({ department }),
+          )}
+          {select(
+            'Show this location first',
+            first.location,
+            'All locations',
+            locations,
+            (location) => pickFirst({ location }),
+          )}
+        </div>
+      </form>
       <div className="flex flex-col gap-2.5 rounded-[14px] bg-tint px-[18px] py-4">
         <code className="font-mono text-[15px] leading-[1.6] [overflow-wrap:anywhere]">
           {code}
@@ -1013,7 +1094,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
           <CopyButton copy={copies.button('code', code, 'Copy code')} primary />
           <span className="text-[15px] leading-[1.45] text-muted-foreground">
-            {copies.failed
+            {copies.failed === 'code'
               ? copyRefused
               : copies.copied === 'code'
                 ? 'Now paste it into your website, where the jobs should appear.'
@@ -1030,7 +1111,8 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
           className="overflow-clip rounded-2xl border border-[#c6d8ea]"
           style={{ background: t.bg, color: t.fg }}
         >
-          <div
+          <form
+            autoComplete="off"
             className="flex flex-wrap gap-3 border-b px-5 py-[18px]"
             style={{ borderColor: t.line }}
           >
@@ -1048,7 +1130,7 @@ function EmbedSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
               locations,
               (location) => setShown({ ...shown, location }),
             )}
-          </div>
+          </form>
           <div
             tabIndex={0}
             role="region"
@@ -1170,6 +1252,7 @@ function DevelopersSection({ copies }: { copies: ReturnType<typeof useCopy> }) {
               <CopyButton
                 copy={copies.button('feed', data.jobsFeed, 'Copy link')}
               />
+              <CopyRefused copies={copies} of="feed" />
             </div>
           </div>
         </div>

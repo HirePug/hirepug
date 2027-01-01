@@ -38,7 +38,8 @@ export const embedSearch = filterSearch.extend({
 export type EmbedOptions = z.output<typeof embedSearch>
 
 /** The jobs per department or location, in the order of `names`. Those without
- * one come last. All in one group without a name when no job has one. */
+ * one, or with one that is not in `names`, come last. All in one group without a
+ * name when no job has one. */
 export function groupJobs<T extends { department: string; location: string }>(
   jobs: T[],
   names: string[],
@@ -51,7 +52,9 @@ export function groupJobs<T extends { department: string; location: string }>(
   return [...ordered, other]
     .map((name) => ({
       name,
-      jobs: jobs.filter((job) => (job[by] || other) === name),
+      jobs: jobs.filter(
+        (job) => (ordered.includes(job[by]) ? job[by] : other) === name,
+      ),
     }))
     .filter((group) => group.jobs.length > 0)
 }

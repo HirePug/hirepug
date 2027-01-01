@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
   chooseDepartment,
@@ -1050,13 +1050,15 @@ test('the social links of a company are at the bottom of its pages', async ({
 
   for (const wrong of ['javascript:alert(1)', '@acme']) {
     await field('X').fill(wrong)
-    await expect(
-      page.getByText('Enter a web address, such as x.com/acme.'),
-    ).toBeVisible()
+    await field('X').blur()
+    await expect(field('X')).toHaveAccessibleDescription(
+      'Enter a web address, such as x.com/acme.',
+    )
     await expect(save).toBeDisabled()
   }
   await page.getByRole('button', { name: 'Discard' }).click()
   await field('Facebook').fill(`facebook.com/${'a'.repeat(200)}`)
+  await field('Facebook').blur()
   await expect(page.getByText('Use at most 200 characters.')).toBeVisible()
   await expect(save).toBeDisabled()
 
@@ -1116,6 +1118,214 @@ test('the social links of a company are at the bottom of its pages', async ({
   await visitor.reload()
   await expect(visitor.getByText('We link things.')).toBeVisible()
   await expect(links).toHaveCount(0)
+})
+
+/** Opens the settings of the careers page, and waits until they are ready. */
+async function openSettings(page: Page) {
+  await page.goto('/settings/careers')
+  await settingsReady(page)
+}
+
+/** The buttons in a tray stay disabled until then. */
+const settingsReady = (page: Page) =>
+  expect(
+    page.getByRole('group', { name: 'Theme' }).getByRole('button').first(),
+  ).toBeEnabled()
+
+const addresses = [
+  ['Privacy policy', 'example.com/privacy'],
+  ['LinkedIn', 'linkedin.com/company/acme'],
+  ['X', 'x.com/acme'],
+  ['Instagram', 'instagram.com/acme'],
+  ['Facebook', 'facebook.com/acme'],
+] as const
+const policyHint = 'Linked where candidates agree to the use of their details.'
+const unsavedNote = (page: Page) =>
+  page.getByRole('status').getByText(/^You have unsaved changes\./)
+
+for (const width of [1280, 375]) {
+  test(`a wrong web address shows once its field is left, and nothing moves: ${width}px`, async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', `Wrong Addresses ${width}`)
+    await page.setViewportSize({ width, height: 800 })
+    await openSettings(page)
+    const field = (name: string) => page.getByLabel(name, { exact: true })
+    const save = page.getByRole('button', { name: 'Save changes' })
+    const note = unsavedNote(page)
+    const top = (item: Locator) =>
+      item.evaluate((element) => element.getBoundingClientRect().y + scrollY)
+    const places = () =>
+      Promise.all([...addresses.map(([name]) => top(field(name))), top(save)])
+    const below = page.getByRole('heading', { name: 'Page sections' })
+    const start = await places()
+
+    for (const [name, address] of addresses) {
+      const hint = name === 'Privacy policy' ? policyHint : ''
+      const problem = `Enter a web address, such as ${address}.`
+      await field(name).fill('l')
+      await expect(note).toHaveText('You have unsaved changes.')
+      await expect(save).toBeDisabled()
+      await expect(field(name)).toHaveAccessibleDescription(hint)
+      await expect(field(name)).not.toHaveAttribute('aria-invalid')
+      const under = await top(below)
+
+      await field(name).blur()
+      await expect(field(name)).toHaveAccessibleDescription(problem)
+      await expect(field(name)).toHaveAttribute('aria-invalid', 'true')
+      await expect(note).toHaveText(
+        `You have unsaved changes. To save, correct “${name}”.`,
+      )
+      expect(await places(), name).toEqual(start)
+      expect(await top(below), name).toBe(under)
+
+      await field(name).fill('li')
+      await expect(field(name)).toHaveAccessibleDescription(problem)
+      await field(name).fill(address)
+      await expect(field(name)).toHaveAccessibleDescription(hint)
+      await expect(field(name)).toBeFocused()
+      expect(await places(), name).toEqual(start)
+      // Wrong again, but still in the field.
+      await field(name).fill('l')
+      await expect(save).toBeDisabled()
+      await expect(field(name)).toHaveAccessibleDescription(hint)
+      await field(name).fill('')
+      await field(name).blur()
+      await expect(note).toHaveCount(0)
+    }
+
+    const code = field('Brand colour')
+    for (const name of ['X', 'LinkedIn', 'Privacy policy']) {
+      await field(name).fill('l')
+      await field(name).blur()
+    }
+    await expect(note).toHaveText(
+      'You have unsaved changes. To save, correct “Privacy policy”, “LinkedIn” and “X”.',
+    )
+    await field('Privacy policy').fill('')
+    await field('LinkedIn').fill('linkedin.com/company/acme')
+    await code.fill('#12')
+    await expect(note).toHaveText(
+      'You have unsaved changes. To save, correct “Brand colour” and “X”.',
+    )
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width)
+    await code.fill('#123456')
+    await expect(note).toHaveText(
+      'You have unsaved changes. To save, correct “X”.',
+    )
+    await expect(save).toBeDisabled()
+    await field('X').fill('x.com/acme')
+    await expect(note).toHaveText('You have unsaved changes.')
+    await expect(save).toBeEnabled()
+
+    await field('X').fill('l')
+    await field('X').blur()
+    await expect(field('X')).toHaveAttribute('aria-invalid', 'true')
+    await page.getByRole('button', { name: 'Discard' }).click()
+    await expect(note).toHaveCount(0)
+    await expect(field('X')).toHaveAccessibleDescription('')
+    await field('X').fill('l')
+    await expect(save).toBeDisabled()
+    await expect(field('X')).toHaveAccessibleDescription('')
+  })
+}
+
+test('a wrong web address typed early shows, unless the cursor is still there', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Early Mistakes')
+  const release = await holdScripts(page)
+  await page.goto('/settings/careers', { waitUntil: 'commit' })
+  const linkedin = page.getByLabel('LinkedIn', { exact: true })
+  const x = page.getByLabel('X', { exact: true })
+  await linkedin.fill('l')
+  await x.fill('l')
+  await release()
+  await settingsReady(page)
+  await expect(linkedin).toHaveAccessibleDescription(/^Enter a web address/)
+  await expect(x).toBeFocused()
+  await expect(x).toHaveAccessibleDescription('')
+  await expect(unsavedNote(page)).toHaveText(
+    'You have unsaved changes. To save, correct “LinkedIn”.',
+  )
+  await x.blur()
+  await expect(x).toHaveAccessibleDescription(/^Enter a web address/)
+})
+
+test('a save leaves a brand colour alone that someone else chose', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Two Painters')
+  const colour = async () =>
+    (
+      await queryDatabase<{ brand_color: string | null }>(
+        'open',
+        `select brand_color from organization where name = 'Two Painters'`,
+        [],
+      )
+    )[0]!.brand_color
+  const choose = (value: string) =>
+    queryDatabase(
+      'open',
+      `update organization set brand_color = nullif($1, '') where name = 'Two Painters'`,
+      [value],
+    )
+  const code = page.getByLabel('Brand colour', { exact: true })
+  const saveIntro = async (text: string) => {
+    await page.getByLabel('Intro text').fill(text)
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    await expect(
+      page.getByText('Saved. Your careers page is up to date.'),
+    ).toBeVisible()
+  }
+  await openSettings(page)
+  await expect(code).toHaveValue('#2F170E')
+  expect(await colour()).toBeNull()
+  await choose('#14213d')
+  await saveIntro('We paint.')
+  await expect(code).toHaveValue('#14213D')
+  expect(await colour()).toBe('#14213d')
+
+  // Without any colour, the one that the page shows is saved.
+  await choose('')
+  await openSettings(page)
+  await saveIntro('We paint walls.')
+  expect(await colour()).toBe('#2f170e')
+
+  // One that is chosen here wins.
+  await choose('')
+  await openSettings(page)
+  await choose('#14213d')
+  await code.fill('#2C715F')
+  await saveIntro('We paint doors.')
+  expect(await colour()).toBe('#2c715f')
+})
+
+test('a refused copy says so once, beside its own button', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'No Clipboard')
+  await openSettings(page)
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('no'))
+  })
+  await page.getByRole('button', { name: 'Show developer options' }).click()
+  const refused = page.getByText(
+    "Your browser didn't allow copying. Select the text and copy it yourself.",
+  )
+  const hint = page.getByText('Paste it into your website, where the jobs')
+  for (const [title, name] of [
+    ['Your careers page', 'Copy link'],
+    ['Embed on your website', 'Copy code'],
+    ['Job boards', 'Copy link'],
+    ['For developers', 'Copy link'],
+  ] as const) {
+    const section = page
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+    await section.getByRole('button', { name }).click()
+    await expect(section.getByText(/^Your browser didn't allow/)).toBeVisible()
+    await expect(refused).toHaveCount(1)
+    await expect(hint).toHaveCount(name === 'Copy code' ? 0 : 1)
+  }
 })
 
 test('what is typed while the careers settings are saved stays', async ({
