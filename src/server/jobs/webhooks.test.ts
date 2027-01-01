@@ -18,6 +18,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
@@ -26,11 +27,13 @@ import type { WebhookEvent } from '#/lib/webhooks.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import * as applications from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import { deleteCandidate, deletePermanently } from '#/server/db/deletion.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
 import { createSampleJob } from '#/server/db/sample-job.ts'
 import {
   application,
+  applicationAttempt,
   job,
   organization,
   user,
@@ -154,6 +157,7 @@ beforeEach(async () => {
   answers = {}
   vi.spyOn(console, 'error').mockImplementation(() => {})
   await boss.deleteAllJobs(QUEUE)
+  await getDb().delete(applicationAttempt)
   await getDb().delete(organization)
   await getDb().delete(user)
   owner = await createCompany('Acme')
@@ -451,6 +455,33 @@ it('switching one off waits for a change that is queueing something for it', asy
   expect(await waiting()).toBe(0)
 })
 
+it.each([
+  ['moved to Recently deleted', false],
+  ['deleted for good', true],
+])('sends nothing about someone who was %s', async (_, forGood) => {
+  await add('/all')
+  const ada = await apply('Ada')
+  const { candidate } = (await applications.findApplication(owner, ada))!
+  await apply('Bob')
+  const queued = await boss.findJobs<Delivery>(QUEUE)
+  const { orgId, userId } = owner
+  await deleteCandidate(orgId, userId, candidate.id)
+  if (forGood) await deletePermanently(orgId, userId, candidate.id)
+  expect(await waiting()).toBe(1)
+  // As when a failed attempt is queued again at that moment.
+  const { data } = queued.find((one) => one.data.candidateId === candidate.id)!
+  const survivor = await boss.send(QUEUE, data)
+  await webhooks.testWebhook(orgId, await idOf('/all'))
+
+  expect(await sendAll()).toEqual([])
+  expect(received.map(({ body }) => body).join()).not.toContain('Ada')
+  expect(types()).toEqual(['application.created', 'ping'])
+  expect(await waiting()).toBe(0)
+  const [dropped] = await boss.findJobs(QUEUE, { id: survivor! })
+  expect(dropped).toMatchObject({ state: 'completed', retryCount: 0 })
+  expect(console.error).not.toHaveBeenCalled()
+})
+
 describe('an attempt that fails', () => {
   it('is tried again with the same event, at the address of that moment', async () => {
     answers = { '/broken': 500, '/moved': 302, '/slow': 0 }
@@ -549,6 +580,33 @@ it('the worker sends what is queued, and its queue forgets it within the day', a
   expect(deleteAfterSeconds).toBe(60 * 60)
 }, 15_000)
 
+it('nine companies with slow receivers do not hold up a tenth', async () => {
+  const queueFor = async (company: string, count: number) => {
+    const viewer = await createCompany(company)
+    await add(`/${company}`, undefined, viewer)
+    const [{ id } = { id: '' }] = await webhooks.listWebhooks(viewer.orgId)
+    for (let n = 0; n < count; n++) await webhooks.testWebhook(viewer.orgId, id)
+  }
+  const slow = Array.from({ length: 9 }, (_, n) => `Slow${n}`)
+  for (const company of slow) {
+    answers[`/${company}`] = 0
+    await queueFor(company, 4)
+  }
+  await registerWebhookWorker(boss)
+  onTestFinished(async () => {
+    const stopped = boss.offWork(QUEUE)
+    server.closeAllConnections()
+    await stopped
+  })
+  const paths = () => received.map(({ path }) => path).sort()
+  const twoEach = slow.flatMap((company) => [`/${company}`, `/${company}`])
+  await expect.poll(paths, { timeout: 5000 }).toEqual(twoEach)
+  await queueFor('Quick', 1)
+  // Before the first of the others is given up, after ten seconds.
+  await expect.poll(paths, { timeout: 4000 }).toEqual(['/Quick', ...twoEach])
+  expect(console.error).not.toHaveBeenCalled()
+}, 20_000)
+
 it('a test event goes to one webhook, and only while it is on', async () => {
   const { secret } = await add('/one', ['application.hired'])
   await add('/two')
@@ -570,6 +628,50 @@ it('a test event goes to one webhook, and only while it is on', async () => {
   await expect(webhooks.testWebhook(owner.orgId, id)).rejects.toThrow(
     'Switch this webhook on first.',
   )
+})
+
+it('a company can send 10 test events in ten minutes, also at the same moment', async () => {
+  const tooMany =
+    'Too many test events in a short time. Try again in a few minutes.'
+  const send = (id: string) => webhooks.testWebhook(owner.orgId, id)
+  await add('/one')
+  await add('/two')
+  const [one, two] = [await idOf('/one'), await idOf('/two')]
+  // These are refused for another reason, and do not count.
+  await webhooks.setWebhookActive(owner.orgId, two, false)
+  await expect(send(two)).rejects.toThrow('Switch this webhook on first.')
+  await expect(send(crypto.randomUUID())).rejects.toThrow('does not exist')
+  await webhooks.setWebhookActive(owner.orgId, two, true)
+
+  const tries = await Promise.allSettled(
+    Array.from({ length: 12 }, (_, n) => send(n % 2 ? one : two)),
+  )
+  const refused = tries.filter((result) => result.status === 'rejected')
+  expect(refused.map(({ reason }) => reason.message)).toEqual([
+    tooMany,
+    tooMany,
+  ])
+  expect(await sendAll()).toEqual([])
+  expect(types()).toEqual(Array(10).fill('ping'))
+
+  // A new webhook does not start the count again.
+  await webhooks.deleteWebhook(owner.orgId, one)
+  await add('/three')
+  const three = await idOf('/three')
+  await expect(send(three)).rejects.toThrow(tooMany)
+  expect(await waiting()).toBe(0)
+  // Only test events are limited, and only for this company.
+  await add('/other', undefined, other)
+  const [theirs] = await webhooks.listWebhooks(other.orgId)
+  await webhooks.testWebhook(other.orgId, theirs!.id)
+  await apply('Ada')
+  expect(await waiting()).toBe(3)
+
+  await getDb()
+    .update(applicationAttempt)
+    .set({ createdAt: new Date(Date.now() - 11 * 60_000) })
+  await send(three)
+  expect(await waiting()).toBe(4)
 })
 
 describe('with billing on', () => {

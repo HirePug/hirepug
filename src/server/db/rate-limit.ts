@@ -6,22 +6,24 @@ import type { Tx } from '#/server/db/client.ts'
 import { applicationAttempt } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
-// `application_attempt.ip` holds seven kinds of keys: the bare IP address of an
+// `application_attempt.ip` holds eight kinds of keys: the bare IP address of an
 // application, two for "Email me this link", one for a used solution of the spam
-// check, one for the emails that visitors of a company cause, and two for what
-// someone who is signed in adds to page sections. No IP address starts with one of
-// these.
+// check, one for the emails that visitors of a company cause, two for what someone
+// who is signed in adds to page sections, and one for the test events of a company.
+// No IP address starts with one of these.
 const LINK_FROM = 'link-from:'
 const LINK_TO = 'link-to:'
 const SOLUTION = 'solution:'
 const VISITOR_EMAIL = 'visitor-email:'
 const PHOTO_UPLOAD = 'photo-upload:'
 const VIDEO_SAVE = 'video-save:'
+const TEST_EVENT = 'test-event:'
 
 const MAX_PER_IP = 5
 const MAX_PER_EMAIL = 3
 const MAX_PHOTO_UPLOADS = 50
 const MAX_VIDEO_SAVES = 20
+const MAX_TEST_EVENTS = 10
 
 /** Deletes what no longer counts: after a day for `VISITOR_EMAIL`, after an
  * hour for `LINK_TO`, and after ten minutes for the others. So no challenge may
@@ -53,14 +55,17 @@ async function isUsedUp(tx: Tx, key: string, max: number) {
   return attempts >= max
 }
 
-/** Counts one for this key. False when there were already `max`. */
-const allow = (key: string, max: number): Promise<boolean> =>
-  getDb().transaction(async (tx) => {
-    await forgetOld(tx)
-    if (await isUsedUp(tx, key, max)) return false
-    await tx.insert(applicationAttempt).values({ ip: key })
-    return true
-  })
+/** Counts one for this key, unless the transaction fails. False when there were
+ * already `max`. Until the transaction ends, others for the key wait here. */
+async function allowIn(tx: Tx, key: string, max: number): Promise<boolean> {
+  await forgetOld(tx)
+  if (await isUsedUp(tx, key, max)) return false
+  await tx.insert(applicationAttempt).values({ ip: key })
+  return true
+}
+
+const allow = (key: string, max: number) =>
+  getDb().transaction((tx) => allowIn(tx, key, max))
 
 /**
  * Counts an application from this IP address. False when there were already
@@ -78,6 +83,11 @@ export const allowPhotoUpload = (userId: string) =>
 export const allowVideoSave = (userId: string) =>
   allow(VIDEO_SAVE + userId, MAX_VIDEO_SAVES)
 
+/** Counts a test event that is about to be queued for a webhook of this company.
+ * False when there were already ten in the last ten minutes. */
+export const allowTestEvent = (tx: Tx, orgId: string) =>
+  allowIn(tx, TEST_EVENT + orgId, MAX_TEST_EVENTS)
+
 /**
  * Counts an email to a visitor that is about to be sent for this company. False
  * when its plan allows no more: see `visitorEmailLimit`. Until the transaction
@@ -89,11 +99,7 @@ export async function allowVisitorEmail(
 ): Promise<boolean> {
   const billing = await getBilling(orgId, tx)
   if (!billing) return true
-  await forgetOld(tx)
-  const key = VISITOR_EMAIL + orgId
-  if (await isUsedUp(tx, key, billing.visitorEmailLimit)) return false
-  await tx.insert(applicationAttempt).values({ ip: key })
-  return true
+  return allowIn(tx, VISITOR_EMAIL + orgId, billing.visitorEmailLimit)
 }
 
 /**

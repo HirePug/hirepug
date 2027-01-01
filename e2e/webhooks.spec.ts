@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import {
   addTeammate,
+  createCompany,
   expect,
   queryDatabase,
   signUpWithCompany,
@@ -183,6 +184,156 @@ test('a save that fails keeps what was typed, and leaving asks first', async ({
   await page.getByRole('link', { name: 'Webhooks', exact: true }).click()
   await expect(rows(page)).toHaveCount(1)
   await expect(secretOf(page)).toHaveCount(0)
+})
+
+const leaveQuestion = 'You have unsaved changes. Leave without saving?'
+const settings = (page: Page, name: string) =>
+  page
+    .getByRole('navigation', { name: 'Settings', exact: true })
+    .getByRole('link', { name, exact: true })
+
+/** Answers what the browser asks, with "Cancel" until `leave`. */
+function watchQuestions(page: Page) {
+  const asked: string[] = []
+  const answer = { leave: false }
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type() === 'confirm' ? dialog.message() : dialog.type())
+    return answer.leave ? dialog.accept() : dialog.dismiss()
+  })
+  return { asked, answer }
+}
+
+/** Opens the page from another one, and adds a webhook up to its secret. */
+async function addUpToSecret(page: Page) {
+  await settings(page, 'Webhooks').click()
+  await button(page, 'Add webhook').click()
+  await address(page).fill(url)
+  await button(page, 'Add webhook').click()
+  await expect(secretOf(page)).toBeVisible()
+}
+
+test('leaving asks first while the new secret is not copied', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Secret First')
+  await createCompany(page, 'Secret Second')
+  await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
+  await addUpToSecret(page)
+  const secret = await secretOf(page).innerText()
+  const { asked, answer } = watchQuestions(page)
+  const expectAsked = async (...questions: string[]) => {
+    await expect.poll(() => asked).toEqual(questions)
+    asked.length = 0
+    await expect(page).toHaveURL(path)
+    await expect(secretOf(page)).toHaveText(secret)
+  }
+  const signOut = async () => {
+    await page.getByRole('button', { name: /account menu$/ }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  }
+
+  await settings(page, 'Privacy').click()
+  await expectAsked(leaveQuestion)
+  await page.evaluate(() => window.history.back())
+  await expectAsked(leaveQuestion)
+  await signOut()
+  await expectAsked(leaveQuestion)
+  await page.getByRole('button', { name: /Switch organization/ }).click()
+  await page.getByRole('menuitem', { name: 'Secret First' }).click()
+  await expectAsked(leaveQuestion)
+  await page.evaluate(() => window.location.reload())
+  await expectAsked('beforeunload')
+  await page.close({ runBeforeUnload: true })
+  await expectAsked('beforeunload')
+
+  // A copy that fails does not count.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('No copy'))
+  })
+  await button(page, 'Copy secret').click()
+  await expect(toast(page, 'No copy')).toBeVisible()
+  await settings(page, 'Privacy').click()
+  await expectAsked(leaveQuestion)
+  // Nor does the box to copy from, as over plain HTTP.
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'isSecureContext', { value: false }),
+  )
+  await button(page, 'Copy secret').click()
+  await expectAsked('prompt')
+  await settings(page, 'Privacy').click()
+  await expectAsked(leaveQuestion)
+
+  answer.leave = true
+  await settings(page, 'Privacy').click()
+  await expect(page).toHaveURL('/settings/privacy')
+  expect(asked).toEqual([leaveQuestion])
+  asked.length = 0
+  await addUpToSecret(page)
+  await signOut()
+  await expect(page).toHaveURL('/sign-in')
+  expect(asked).toEqual([leaveQuestion])
+})
+
+test('leaving asks nothing once the new secret is copied, or after "Done"', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Secret Copied')
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
+  const { asked } = watchQuestions(page)
+  const leave = async () => {
+    await settings(page, 'Privacy').click()
+    await expect(page).toHaveURL('/settings/privacy')
+    expect(asked).toEqual([])
+  }
+  await addUpToSecret(page)
+  await button(page, 'Copy secret').click()
+  await expect(toast(page, 'Copied the secret')).toBeVisible()
+  await leave()
+  await addUpToSecret(page)
+  await button(page, 'Done').click()
+  await leave()
+
+  // That one was copied says nothing about the next one.
+  await addUpToSecret(page)
+  await button(page, 'Copy secret').click()
+  await expect(toast(page, 'Copied the secret')).toBeVisible()
+  await button(page, 'Done').click()
+  await add(page, 'https://other.example.com')
+  await button(page, 'Add webhook').click()
+  await address(page).fill(url)
+  await button(page, 'Add webhook').click()
+  await expect(secretOf(page)).toBeVisible()
+  await settings(page, 'Privacy').click()
+  await expect.poll(() => asked).toEqual([leaveQuestion])
+  await expect(secretOf(page)).toBeVisible()
+})
+
+test('the eleventh test event in ten minutes is refused', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Eleven Tests')
+  await insertWebhooks('Eleven Tests', 2)
+  await queryDatabase(
+    'open',
+    `insert into application_attempt (ip)
+     select 'test-event:' || id from organization, generate_series(1, 9)
+     where name = $1`,
+    ['Eleven Tests'],
+  )
+  await open(page)
+  await button(page, 'Send test event to https://example.com/1').click()
+  await expect(
+    toast(page, 'Test event queued. Check your receiver.'),
+  ).toBeVisible()
+  const other = button(page, 'Send test event to https://example.com/2')
+  await other.click()
+  await expect(
+    toast(
+      page,
+      'Too many test events in a short time. Try again in a few minutes.',
+    ),
+  ).toBeVisible()
+  await expect(other).toBeEnabled()
+  expect(await queued('Eleven Tests')).toEqual(['ping'])
 })
 
 test('the eleventh webhook is refused', async ({ page }) => {
