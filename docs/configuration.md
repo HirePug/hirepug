@@ -195,7 +195,7 @@ First make sure that it is really them who asks. Whoever knows someone's passwor
 With Docker Compose, run this in the folder of `docker-compose.yml`, with their email address in the first line:
 
 ```bash
-docker compose exec -T postgres psql -U hirepug -v ON_ERROR_STOP=1 -v email='person@example.com' <<'SQL'
+docker compose exec -T postgres psql -U hirepug -v ON_ERROR_STOP=1 -v email="person@example.com" <<'SQL'
 begin;
 update "user" set two_factor_enabled = false where email = lower(:'email');
 delete from two_factor where user_id = (select id from "user" where email = lower(:'email'));

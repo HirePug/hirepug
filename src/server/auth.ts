@@ -28,6 +28,7 @@ import {
   gt,
   isNotNull,
   isNull,
+  like,
   lte,
   ne,
   notExists,
@@ -358,6 +359,9 @@ const replacedSession = defineRequestState(() => false)
 /** Wrong codes that end one sign-in. Better Auth has no setting for it. */
 const triesPerSignIn = 5
 
+/** Whose try of a code this request has counted, until it is known how it went. */
+const countedTry = defineRequestState<string | undefined>(() => undefined)
+
 /** Two-factor sign-in. Better Auth itself asks for the code only after a
  * password. This asks for it after every way of signing in. */
 function twoFactorEverywhere() {
@@ -367,6 +371,8 @@ function twoFactorEverywhere() {
     allowPasswordless: true,
     // No device is ever remembered, also when a request asks for it.
     trustDeviceMaxAge: 0,
+    // See `countTry`.
+    accountLockout: { enabled: false },
   })
   const askForCode = plugin.hooks.after.map(({ handler }) => ({
     matcher: ({ path }: { path?: string }) => !isTwoFactorPath(path),
@@ -385,6 +391,7 @@ function twoFactorEverywhere() {
           matcher: () => true,
           handler: createAuthMiddleware(async (ctx) => {
             const { newSession, returned, responseHeaders } = ctx.context
+            await settleTry(returned)
             if (await signedIn.get()) {
               if (newSession) {
                 await auditSignIn(newSession.user.id)
@@ -409,13 +416,8 @@ function twoFactorEverywhere() {
               return ctx.json({
                 backupCodes: await findBackupCodes(newSession.user.id),
               })
-            } else if (
-              isAPIError(returned) &&
-              ['INVALID_CODE', 'INVALID_BACKUP_CODE'].includes(
-                returned.body?.code ?? '',
-              )
-            ) {
-              await countWrongCode(ctx)
+            } else if (isWrongCode(returned)) {
+              await failSignIn(ctx)
             }
           }),
         },
@@ -434,20 +436,83 @@ const isTwoFactorPath = (path = '') => path.startsWith('/two-factor/')
 /** The name of the cookie of a sign-in that waits for its code. */
 const waitingCookie = 'two_factor'
 
-/** A wrong code after a right password counts as a failed sign-in: it can mean
- * that the password is known. */
-async function countWrongCode(ctx: GenericEndpointContext) {
-  // Not when turning it on or off.
-  if (await getSessionFromCtx(ctx)) return
+/** The sign-in of this request that waits for its code, and whose it is. */
+async function findWaiting(ctx: GenericEndpointContext) {
   const { createAuthCookie, internalAdapter, secret } = ctx.context
   const { name } = createAuthCookie(waitingCookie)
-  const waiting = await ctx.getSignedCookie(name, secret)
-  if (!waiting) return
-  const signIn = await internalAdapter.findVerificationValue(waiting)
+  const id = await ctx.getSignedCookie(name, secret)
+  const signIn = id && (await internalAdapter.findVerificationValue(id))
   const person = signIn && (await internalAdapter.findUserById(signIn.value))
-  if (person) await auditFailedSignIn(person.email)
-  const tries = await internalAdapter.findVerificationValue(
-    `2fa-attempts-${waiting}`,
+  return person ? { id, person } : undefined
+}
+
+const isWrongCode = (returned: unknown) =>
+  isAPIError(returned) &&
+  ['INVALID_CODE', 'INVALID_BACKUP_CODE'].includes(returned.body?.code ?? '')
+
+/** Before a code is checked, also for `confirmWithCode`. Better Auth counts only
+ * while signing in, and only after the check, so that many tries at once get past
+ * the limit. */
+async function countTry(ctx: GenericEndpointContext) {
+  const session = await getSessionFromCtx(ctx)
+  const person = session?.user ?? (await findWaiting(ctx))?.person
+  // Not while setting it up.
+  if (!person || !('twoFactorEnabled' in person && person.twoFactorEnabled)) {
+    return
+  }
+  const table = schema.twoFactor
+  const count = table.failedVerificationCount
+  const now = new Date()
+  const end = new Date(now.getTime() + 15 * 60 * 1000).toISOString()
+  const counted = await getDb()
+    .update(table)
+    .set({
+      failedVerificationCount: sql`case when ${table.lockedUntil} is null then ${count} + 1 else 1 end`,
+      lockedUntil: sql`case when ${table.lockedUntil} is null and ${count} >= 9 then ${end}::timestamptz end`,
+    })
+    .where(
+      and(
+        eq(table.userId, person.id),
+        or(isNull(table.lockedUntil), lte(table.lockedUntil, now)),
+      ),
+    )
+  if (!counted.rowCount) {
+    throw APIError.from(
+      'TOO_MANY_REQUESTS',
+      TWO_FACTOR_ERROR_CODES.ACCOUNT_TEMPORARILY_LOCKED,
+    )
+  }
+  await countedTry.set(person.id)
+}
+
+/** After `countTry`: a right code starts the count again, and a try whose code was
+ * not checked, such as for a sign-in that has ended, does not count. */
+async function settleTry(returned: unknown) {
+  const userId = await countedTry.get()
+  if (!userId || isWrongCode(returned)) return
+  await countedTry.set(undefined)
+  const table = schema.twoFactor
+  await getDb()
+    .update(table)
+    .set({
+      failedVerificationCount: isAPIError(returned)
+        ? sql`greatest(${table.failedVerificationCount} - 1, 0)`
+        : 0,
+      lockedUntil: null,
+    })
+    .where(eq(table.userId, userId))
+}
+
+/** A wrong code after a right password counts as a failed sign-in: it can mean
+ * that the password is known. */
+async function failSignIn(ctx: GenericEndpointContext) {
+  // Not when turning it on or off.
+  if (await getSessionFromCtx(ctx)) return
+  const waiting = await findWaiting(ctx)
+  if (!waiting) return
+  await auditFailedSignIn(waiting.person.email)
+  const tries = await ctx.context.internalAdapter.findVerificationValue(
+    `2fa-attempts-${waiting.id}`,
   )
   // Better Auth says so only at the next try, which it then refuses.
   if (Number(tries?.value) >= triesPerSignIn) {
@@ -474,38 +539,12 @@ async function confirmWithCode(ctx: GenericEndpointContext) {
     )
   }
   if (await hasPassword(id)) return
-  // Better Auth counts wrong codes only while signing in. First, so that many
-  // tries at once do not get past the limit.
-  const table = schema.twoFactor
-  const count = table.failedVerificationCount
-  const counted = await getDb()
-    .update(table)
-    .set({
-      failedVerificationCount: sql`case when ${table.lockedUntil} is null then ${count} + 1 else 1 end`,
-      lockedUntil: sql`case when ${table.lockedUntil} is null and ${count} >= 9 then now() + interval '15 minutes' end`,
-    })
-    .where(
-      and(
-        eq(table.userId, id),
-        or(isNull(table.lockedUntil), lte(table.lockedUntil, sql`now()`)),
-      ),
-    )
-  if (!counted.rowCount) {
-    throw APIError.from(
-      'TOO_MANY_REQUESTS',
-      TWO_FACTOR_ERROR_CODES.ACCOUNT_TEMPORARILY_LOCKED,
-    )
-  }
   const code = String(ctx.body?.password ?? '').replace(/\s/g, '')
   const { api } = getAuth()
   const headers = new Headers(ctx.headers)
   // With a session, these only check the code.
   if (/^\d{6}$/.test(code)) await api.verifyTOTP({ body: { code }, headers })
   else await api.verifyBackupCode({ body: { code }, headers })
-  await getDb()
-    .update(table)
-    .set({ failedVerificationCount: 0, lockedUntil: null })
-    .where(eq(table.userId, id))
 }
 
 /** Better Auth's own messages. It passes on failed queries, with values such as
@@ -585,8 +624,17 @@ function createAuth() {
       // its owner opened the link in the email since. If Microsoft confirms the
       // address, the next sign-in there adds it again.
       onPasswordReset: async ({ user }) => {
-        const { account, session } = schema
+        const { account, session, verification } = schema
         try {
+          // Sign-ins that wait for their code, also with the old password.
+          await getDb()
+            .delete(verification)
+            .where(
+              and(
+                eq(verification.value, user.id),
+                like(verification.identifier, '2fa-%'),
+              ),
+            )
           await getDb()
             .delete(account)
             .where(
@@ -728,6 +776,12 @@ function createAuth() {
           ctx.path === '/two-factor/generate-backup-codes'
         ) {
           await confirmWithCode(ctx)
+        }
+        if (
+          ctx.path === '/two-factor/verify-totp' ||
+          ctx.path === '/two-factor/verify-backup-code'
+        ) {
+          await countTry(ctx)
         }
         if (!signUp && ctx.path !== '/sign-in/email') return
         const { name, email, image, callbackURL } = ctx.body ?? {}

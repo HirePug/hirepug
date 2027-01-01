@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto'
 import { totp } from '../test/totp.ts'
 import {
   addTeammate,
+  comeBack,
   expect,
   newVisitor,
   password,
@@ -34,6 +35,24 @@ const heading = (page: Page, name: string) =>
 
 const openProfile = (page: Page) =>
   page.goto('/dashboard/profile', { waitUntil: 'networkidle' })
+
+/** Comes back to the tab, until the section is fetched again. It is not in the
+ * first second after the last time. */
+const fetchAgain = (page: Page) =>
+  expect(async () => {
+    const fetched = page.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') &&
+        response.ok() &&
+        (await response.text()).includes('hasPassword'),
+      { timeout: 1000 },
+    )
+    await comeBack(page)
+    await fetched
+  }).toPass()
+
+const appLink = (page: Page) =>
+  page.getByRole('link', { name: 'Open in your authenticator app' })
 
 /** Three tries in ten seconds are the limit for one address. */
 const fromNewAddress = (page: Page) =>
@@ -143,6 +162,8 @@ test('is turned on, asked for at each sign-in, and turned off', async ({
   await page.keyboard.press('Enter')
   const key = await shownKey(page)
   expect(key).not.toBe(oldKey)
+  // Only for a finger.
+  await expect(appLink(page)).toHaveCount(0)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await button(page, 'Copy key').click()
   await expect(page.getByText('Copied the key')).toBeVisible()
@@ -210,6 +231,9 @@ test('is turned on, asked for at each sign-in, and turned off', async ({
     await signOut(page)
     await signIn(page, email)
     await button(page, 'Use a backup code instead').click()
+    await expect(
+      page.getByText('Enter one of your backup codes. Each one works once.'),
+    ).toBeVisible()
     const field = page.getByLabel('Backup code')
     await expect(field).toBeFocused()
     await field.fill(` ${codes[0]} `)
@@ -469,6 +493,118 @@ test('another tab, a lost answer and leaving show how things are', async ({
   await expect(
     page.getByText('For backup codes, press "Get new backup codes".'),
   ).toBeVisible()
+})
+
+test('the backup codes show, also when it says "on" before they are there', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Cora Owner', 'Codes On Their Way')
+  await openProfile(page)
+  await button(page, 'Turn on').click()
+  await page.getByLabel('Your password').fill(password)
+  await button(page, 'Continue').click()
+  await codeField(page).fill(totp(await shownKey(page)))
+
+  const path = '**/api/auth/two-factor/verify-totp'
+  const fetched = Promise.withResolvers<undefined>()
+  const answer = Promise.withResolvers<undefined>()
+  await page.route(path, async (route) => {
+    const response = await route.fetch()
+    fetched.resolve(undefined)
+    await answer.promise
+    await route.fulfill({ response })
+  })
+  await button(page, 'Turn on').click()
+  await fetched.promise
+  await fetchAgain(page)
+  await expect(button(page, 'Turn on')).toBeDisabled()
+  answer.resolve(undefined)
+  const codes = page.getByRole('list', { name: 'Backup codes' })
+  await expect(codes.getByRole('listitem')).toHaveCount(10)
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+})
+
+test('backup codes go away once they stop working in another tab', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Otto Owner', 'Old Backup Codes')
+  await openProfile(page)
+  await turnOn(page)
+  const other = await page.context().newPage()
+  await openProfile(other)
+  const codes = (tab: Page) => tab.getByRole('list', { name: 'Backup codes' })
+  const replaced = page.getByText(
+    'Those backup codes no longer work. New ones were made in another tab.',
+  )
+
+  // New ones.
+  await button(other, 'Get new backup codes').click()
+  await other.getByLabel('Your password').fill(password)
+  await button(other, 'Get new backup codes').click()
+  await expect(codes(other).getByRole('listitem')).toHaveCount(10)
+  await expect(replaced).toBeVisible()
+  await expect(codes(page)).toHaveCount(0)
+  await expect(section(page)).toContainText(isOn)
+  await expect(button(page, 'Get new backup codes')).toBeFocused()
+
+  // Off. The tab learns of it when someone comes back.
+  await button(page, 'Get new backup codes').click()
+  await page.getByLabel('Your password').fill(password)
+  await button(page, 'Get new backup codes').click()
+  await expect(codes(page).getByRole('listitem')).toHaveCount(10)
+  await expect(replaced).toHaveCount(0)
+  await expect(codes(other)).toHaveCount(0)
+  await button(other, 'Turn off').click()
+  await other.getByLabel('Your password').fill(password)
+  await button(other, 'Turn off').click()
+  await expect(section(other)).toContainText(isOff)
+  await fetchAgain(page)
+  await expect(section(page)).toContainText(isOff)
+  await expect(codes(page)).toHaveCount(0)
+  await expect(
+    page.getByText('Two-factor sign-in is off', { exact: true }),
+  ).toBeVisible()
+  await expect(button(page, 'Turn on')).toBeFocused()
+
+  // Off and on again, before the tab learns of it.
+  await turnOn(page)
+  await openProfile(other)
+  await button(other, 'Turn off').click()
+  await other.getByLabel('Your password').fill(password)
+  await button(other, 'Turn off').click()
+  await expect(section(other)).toContainText(isOff)
+  await turnOn(other)
+  await expect(replaced).toBeVisible()
+  await expect(codes(page)).toHaveCount(0)
+  await expect(section(page)).toContainText(isOn)
+})
+
+test.describe('with a finger', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true })
+
+  test('the key opens in the authenticator app', async ({ page }) => {
+    await signUpWithCompany(page, 'Fay Owner', 'Same Phone')
+    await openProfile(page)
+    await button(page, 'Turn on').click()
+    await page.getByLabel('Your password').fill(password)
+    await button(page, 'Continue').click()
+    const key = await shownKey(page)
+    await expect(appLink(page)).toBeVisible()
+    const uri = new URL((await appLink(page).getAttribute('href'))!)
+    expect(uri.protocol).toBe('otpauth:')
+    expect(uri.searchParams.get('secret')).toBe(key)
+    await expectNoProblems(page)
+
+    // Back from the app.
+    await fetchAgain(page)
+    expect(await shownKey(page)).toBe(key)
+    await codeField(page).fill(totp(key))
+    await button(page, 'Turn on').click()
+    await expect(
+      page.getByRole('list', { name: 'Backup codes' }).getByRole('listitem'),
+    ).toHaveCount(10)
+  })
 })
 
 test('a page of someone who is no longer signed in here changes nothing', async ({

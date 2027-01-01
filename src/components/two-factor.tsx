@@ -17,7 +17,11 @@ import {
 import { Section } from '#/components/page.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
-import { sessionsQuery, twoFactorQuery } from '#/lib/functions/session.ts'
+import {
+  sessionsQuery,
+  twoFactorQuery,
+  viewerQuery,
+} from '#/lib/functions/session.ts'
 import { isOtherPersonError } from '#/lib/page-organization.ts'
 import {
   appCodeSchema,
@@ -54,13 +58,15 @@ export function TwoFactorSection() {
     data: { enabled, hasPassword },
     error,
   } = useSuspenseQuery(twoFactorQuery)
+  const { data: viewer } = useSuspenseQuery(viewerQuery)
   const [step, setStep] = useState<Step>()
-  // Not once it was turned on or off, here or in another tab. The codes stay
-  // until someone has them.
+  /** The first code is on its way. Its answer has the backup codes. */
+  const [turningOn, setTurningOn] = useState(false)
+  // Once it was turned on or off, here or in another tab.
   const isOver =
     step !== undefined &&
-    step.name !== 'codes' &&
-    enabled !== (step.name === 'new-codes' || step.name === 'off')
+    !turningOn &&
+    enabled === (step.name === 'start' || step.name === 'setup')
   useEffect(() => {
     if (!isOver) return
     setStep(undefined)
@@ -71,6 +77,31 @@ export function TwoFactorSection() {
       )
     } else toast.success('Two-factor sign-in is off')
   }, [isOver, enabled])
+
+  const newCodesKey = `hirepug:new-backup-codes:${viewer?.user.id}`
+  const showsCodes = step?.name === 'codes'
+  useEffect(() => {
+    if (!showsCodes) return
+    // The browser sends this event to the other tabs only.
+    const onStorage = ({ key }: StorageEvent) => {
+      if (key !== newCodesKey) return
+      setStep(undefined)
+      toast(
+        'Those backup codes no longer work. New ones were made in another tab.',
+        untilClosed,
+      )
+    }
+    addEventListener('storage', onStorage)
+    return () => removeEventListener('storage', onStorage)
+  }, [showsCodes, newCodesKey])
+
+  function tellOtherTabs() {
+    try {
+      localStorage.setItem(newCodesKey, String(Date.now()))
+    } catch {
+      // The browser refuses. They then keep showing the old codes.
+    }
+  }
 
   const refused = isOtherPersonError(error)
   const content = useRef<HTMLDivElement>(null)
@@ -131,14 +162,16 @@ export function TwoFactorSection() {
       }
     })
 
-  const turnOn = (code: string, isOpen: () => boolean) =>
-    change(async () => {
+  const turnOn = (code: string, isOpen: () => boolean) => {
+    setTurningOn(true)
+    return change(async () => {
       const answer = await unwrap(
         authClient.twoFactor.verifyTotp({ code }),
         errors,
       )
       await saved(true)
       const { data } = backupCodesSchema.safeParse(answer)
+      if (data) tellOtherTabs()
       // Without codes, it was on already.
       if (data && isOpen()) setStep({ name: 'codes', codes: data.backupCodes })
       else if (data) {
@@ -147,7 +180,8 @@ export function TwoFactorSection() {
           untilClosed,
         )
       }
-    })
+    }).finally(() => setTurningOn(false))
+  }
 
   const getCodes = (password: string, isOpen: () => boolean) =>
     change(async () => {
@@ -157,6 +191,7 @@ export function TwoFactorSection() {
           errors,
         ),
       )
+      tellOtherTabs()
       if (isOpen()) setStep({ name: 'codes', codes: backupCodes })
       else {
         toast.success(
@@ -403,6 +438,14 @@ function Setup({
         role="img"
         className="rounded-2xl"
       />
+      {/* On a computer it often does nothing. */}
+      <Button
+        asChild
+        variant="outline"
+        className="hidden justify-self-start pointer-coarse:inline-flex"
+      >
+        <a href={uri}>Open in your authenticator app</a>
+      </Button>
       <div className="grid justify-items-start gap-2">
         <p className="leading-normal">
           Cannot scan it? Add this key to the app by hand:

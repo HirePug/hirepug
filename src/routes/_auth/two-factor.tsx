@@ -91,7 +91,7 @@ function TwoFactor() {
         title="Enter your code"
         description={
           isBackup
-            ? 'Enter one of the backup codes that you got when you turned on two-factor sign-in.'
+            ? 'Enter one of your backup codes. Each one works once.'
             : 'Open your authenticator app, and enter the code that it shows for HirePug.'
         }
       >
