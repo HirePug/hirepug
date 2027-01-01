@@ -60,6 +60,7 @@ import {
   job,
   member,
   organization,
+  stage,
   stageAutomation,
   user,
 } from '#/server/db/schema.ts'
@@ -880,15 +881,23 @@ async function canceledByLeaving(
  * the undone move took it away from. Returns nothing when nobody gets one. */
 export async function startAutomaticEmails(
   tx: Tx,
-  { orgId, userId }: Viewer,
+  viewer: Viewer,
   stageId: string,
   /** The daily limit stops those at the end. */
   applicationIds: string[],
   isUndo: boolean,
 ): Promise<AutomaticEmails | undefined> {
+  const { orgId, userId } = viewer
   const [found] = await tx
-    .select()
+    .select({
+      subject: stageAutomation.subject,
+      body: stageAutomation.body,
+      sendAs: stageAutomation.sendAs,
+      delayMinutes: stageAutomation.delayMinutes,
+      jobId: stage.jobId,
+    })
     .from(stageAutomation)
+    .innerJoin(stage, eq(stage.id, stageAutomation.stageId))
     .where(
       and(
         eq(stageAutomation.stageId, stageId),
@@ -897,7 +906,7 @@ export async function startAutomaticEmails(
       ),
     )
   if (!found) return undefined
-  const { subject, body, sendAs, delayMinutes } = found
+  const { subject, body, sendAs, delayMinutes, jobId } = found
   const { queued, notSent } = await emailCandidates(
     tx,
     orgId,
@@ -913,9 +922,19 @@ export async function startAutomaticEmails(
       automaticStageId: stageId,
     },
   )
-  return queued + notSent.length > 0
-    ? { queued, notSent: notSent.length, delayMinutes }
-    : undefined
+  if (queued + notSent.length === 0) return undefined
+  // As `whoCannotSend` will find at its time.
+  const canSend =
+    !sendAs ||
+    (await listSenders(viewer, jobId, tx)).some(({ id }) => id === sendAs)
+  return {
+    queued,
+    notSent: notSent.length,
+    delayMinutes,
+    cannotSend: canSend
+      ? undefined
+      : ((await findSender(tx, sendAs))?.name ?? 'Deleted user'),
+  }
 }
 
 const isScheduled = eq(emailMessage.status, 'scheduled')

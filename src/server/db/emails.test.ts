@@ -2975,7 +2975,9 @@ describe('scheduled emails', () => {
       await set('Interview', { sendAs: bob })
       await getDb().delete(user).where(eq(user.id, bob))
       const id = await apply('Grace')
-      await move(id, 'Interview')
+      expect(await move(id, 'Interview')).toMatchObject({
+        automatic: { queued: 1, cannotSend: 'Deleted user' },
+      })
       expect((await find(id)).emails).toMatchObject([
         { sendAs: 'Deleted user', sender: 'Ada Boss' },
       ])
@@ -2983,6 +2985,24 @@ describe('scheduled emails', () => {
       expect(await emailsOf(id)).toMatchObject([
         { status: 'not_sent', unsentReason: 'send_as' },
       ])
+    })
+
+    it('says at the move, also an undone one, that "From" cannot send', async () => {
+      await asMember(bob)
+      await set('Screening', { sendAs: bob })
+      const ids = [await apply('Grace'), await apply('Alan')]
+      const could = await move(ids, 'Screening')
+      expect(could.automatic).toMatchObject({ queued: 2 })
+      expect(could.automatic!.cannotSend).toBeUndefined()
+      await changeTeamRole(viewer(), jobId, bob, 'can_review')
+      await move(ids, 'Interview')
+      expect(await move(ids, 'Screening', { isUndo: true })).toMatchObject({
+        changed: 2,
+        automatic: { queued: 2, notSent: 0, cannotSend: 'Bob Ray' },
+      })
+      const [email] = await waiting(ids[0]!)
+      await isDue(email!.id)
+      expect((await row(email!.id)).unsentReason).toBe('send_as')
     })
 
     it('carries the name of the person in "From", and keeps both', async () => {
@@ -3080,6 +3100,30 @@ describe('scheduled emails', () => {
           automatic: { queued: 0, notSent: 1, delayMinutes: 30 },
         })
         expect(await counts()).toEqual([2])
+      })
+
+      it('says what the limit left out, and that "From" cannot send the rest', async () => {
+        await asMember(bob)
+        await set('Interview', { sendAs: bob })
+        await changeTeamRole(viewer(), jobId, bob, 'can_review')
+        const ids: string[] = []
+        for (const name of ['Grace', 'Alan', 'Mary'])
+          ids.push(await apply(name))
+        expect(await move(ids, 'Interview')).toMatchObject({
+          automatic: { queued: 2, notSent: 1, cannotSend: 'Bob Ray' },
+        })
+      })
+
+      it('is left out after an Undo when the limit is used up meanwhile', async () => {
+        await set('Screening')
+        const id = await apply('Grace')
+        await move(id, 'Screening')
+        await move(id, 'Interview')
+        for (const name of ['Alan', 'Mary'])
+          await schedule(await apply(name), new Date(Date.now() + HOUR))
+        expect(await move(id, 'Screening', { isUndo: true })).toMatchObject({
+          automatic: { queued: 0, notSent: 1 },
+        })
       })
 
       it('gives its place back when it does not go', async () => {

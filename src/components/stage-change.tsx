@@ -14,7 +14,11 @@ import type {
   listApplications,
 } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
-import { withAutomaticEmails } from '#/lib/email-limit.ts'
+import {
+  asSentence,
+  automaticEmailsText,
+  withAutomaticEmails,
+} from '#/lib/email-limit.ts'
 import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import type { stageKinds } from '#/lib/jobs.ts'
 
@@ -140,7 +144,17 @@ export function useStageChanges(
     },
     onSuccess: ({ automatic }, done) => {
       // An undo needs no undo of its own.
-      if (done.undoes) return
+      if (done.undoes) {
+        if (automatic && typeof done.to === 'object') {
+          toast.success(
+            withAutomaticEmails(
+              `${done.card.fullName} moved back to ${done.to.name}`,
+              automatic,
+            ),
+          )
+        }
+        return
+      }
       const from = stages.find((stage) => stage.id === done.card.stageId)
       setLast(from && { ...done, from, automatic })
       // The card has not come into a column: it was rejected, or it is one of
@@ -353,12 +367,18 @@ function ChangeNote({
   return (
     <div className="flex min-h-12 items-center gap-2 rounded-3xl bg-tint py-0.5 pr-1 pl-[18px]">
       <span className="min-w-0 py-1.5 font-semibold [overflow-wrap:anywhere]">
-        {typeof last.to === 'object'
-          ? withAutomaticEmails(
-              `${last.card.fullName} moved to ${last.to.name}`,
-              last.automatic,
-            )
-          : `${last.card.fullName} rejected`}
+        {typeof last.to === 'object' ? (
+          <>
+            {last.card.fullName} moved to{' '}
+            {/* On a phone, a long name would make the note cover the cards. */}
+            <span className="max-sm:inline-block max-sm:max-w-full max-sm:truncate max-sm:align-bottom">
+              {last.automatic ? asSentence(last.to.name) : last.to.name}
+            </span>
+            {last.automatic && ` ${automaticEmailsText(last.automatic)}`}
+          </>
+        ) : (
+          `${last.card.fullName} rejected`
+        )}
       </span>
       <Button
         ref={button}

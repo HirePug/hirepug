@@ -696,7 +696,8 @@ describe('the automatic email of a stage', () => {
     original: AutomaticEmail | null = null,
     by = viewer,
     id = stageId,
-  ) => jobs.saveAutomaticEmail(by, id, next, original)
+    undoKey?: string,
+  ) => jobs.saveAutomaticEmail(by, id, next, original, undoKey)
   const saved = (id = jobId) => jobs.listAutomaticEmails(viewer, id)
 
   beforeEach(async () => {
@@ -739,6 +740,75 @@ describe('the automatic email of a stage', () => {
     for (const { userId: sendAs } of others)
       await expect(save({ ...email, sendAs })).rejects.toThrow(senderRefused)
     expect(await saved()).toEqual(before)
+  })
+
+  describe('from someone who can no longer send', () => {
+    let gone: AutomaticEmail & { sendAs: string }
+    const undo = (
+      before: AutomaticEmail | null,
+      after: AutomaticEmail | null,
+      key?: string,
+      id = stageId,
+    ) => save(before, after, viewer, id, key)
+
+    beforeEach(async () => {
+      const { userId: sendAs } = await join('Grace', 'can_hire')
+      gone = { ...email, sendAs, delayMinutes: 1440, active: false }
+      await save(gone)
+    })
+    const ends = {
+      'lost the role': () =>
+        getDb()
+          .update(jobMember)
+          .set({ role: 'can_review' })
+          .where(eq(jobMember.userId, gone.sendAs)),
+      'left the company': () =>
+        getDb().delete(member).where(eq(member.userId, gone.sendAs)),
+      'has no account any more': () =>
+        getDb().delete(user).where(eq(user.id, gone.sendAs)),
+    }
+
+    it.each(Object.entries(ends))(
+      'comes back as it was with an Undo, when they %s',
+      async (how, end) => {
+        const sender = how === 'has no account any more' ? null : 'Grace'
+        const back = [{ stageId, ...gone, sender }]
+        for (const next of [null, email, { ...email, active: false }]) {
+          const key = await save(next, gone)
+          // The first time after the change, and then before it.
+          await end()
+          await undo(gone, next, key)
+          expect(await saved()).toEqual(back)
+          // The answer was lost, and they press Undo again.
+          await undo(gone, next, key)
+          expect(await saved()).toEqual(back)
+        }
+      },
+    )
+
+    it('is refused in any other way', async () => {
+      await ends['lost the role']()
+      const { userId: spy } = await join('spy', undefined, orgB)
+      const other = (await jobs.listStages(viewer, jobId))[1]!.id
+      // From the form.
+      await expect(save({ ...gone, subject: 'New' }, gone)).rejects.toThrow(
+        senderRefused,
+      )
+      const key = await save(null, gone)
+      const attempts: Parameters<typeof undo>[] = [
+        [gone, null],
+        [gone, null, 'x'.repeat(64)],
+        [{ ...gone, sendAs: spy }, null, key],
+        [{ ...gone, subject: 'New' }, null, key],
+        [gone, email, key],
+        [gone, null, key, other],
+      ]
+      for (const attempt of attempts)
+        await expect(undo(...attempt)).rejects.toThrow(senderRefused)
+      await save(email)
+      await expect(undo(gone, null, key)).rejects.toThrow(automaticEmailChanged)
+      expect(await saved()).toEqual([{ stageId, ...email, sender: null }])
+    })
   })
 
   it('is only for who may change the stages', async () => {

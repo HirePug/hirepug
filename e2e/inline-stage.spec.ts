@@ -1658,13 +1658,21 @@ test('a note of several lines has space around its text', async ({ page }) => {
   /** The height of the note, and the space above and below its text. */
   const measure = () =>
     note.evaluate((element) => {
+      const span = element.querySelector('span')!
       const text = document.createRange()
-      text.selectNodeContents(element.querySelector('span')!)
+      text.selectNodeContents(span)
       const lines = text.getBoundingClientRect()
       const box = element.getBoundingClientRect()
+      // Of the text only: the box around the name of the stage is higher.
+      const tops = new Set<number>()
+      const texts = document.createTreeWalker(span, NodeFilter.SHOW_TEXT)
+      while (texts.nextNode()) {
+        text.selectNodeContents(texts.currentNode)
+        for (const { y } of text.getClientRects()) tops.add(Math.round(y))
+      }
       return {
         height: box.height,
-        lines: new Set([...text.getClientRects()].map(({ y }) => y)).size,
+        lines: tops.size,
         space: Math.min(lines.top - box.top, box.bottom - lines.bottom),
         fits: document.documentElement.scrollWidth <= window.innerWidth,
       }
@@ -1677,7 +1685,8 @@ test('a note of several lines has space around its text', async ({ page }) => {
     await page.getByRole('menuitem', { name: long }).click()
     await expect(note).toContainText(long)
     const several = await measure()
-    expect(several.lines).toBeGreaterThanOrEqual(3)
+    // The long name takes one line.
+    expect(several.lines).toBe(2)
     expect(several.space).toBeGreaterThanOrEqual(8)
     expect(several.fits).toBe(true)
 

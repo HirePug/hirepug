@@ -1237,7 +1237,11 @@ test('the note with Undo moves nothing on the board', async ({ page }) => {
       expect(
         await note.evaluate((element) => [
           [...element.querySelectorAll('*')].every(
-            (part) => part.scrollWidth <= part.clientWidth || !part.clientWidth,
+            (part) =>
+              part.scrollWidth <= part.clientWidth ||
+              !part.clientWidth ||
+              // The name of the stage, on a phone.
+              getComputedStyle(part).textOverflow === 'ellipsis',
           ),
           document.documentElement.scrollWidth <= window.innerWidth,
         ]),
