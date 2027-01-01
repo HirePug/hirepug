@@ -177,7 +177,7 @@ test('changes are refused and typed text stays, until the first person is back',
   await expect(careers.getByLabel('Intro text')).toHaveValue('Intro by Ada')
 
   await expectRefusal(privacy, loadRefused, () =>
-    button(privacy, '6 months').click(),
+    withoutConsent(privacy).getByRole('button', { name: '6 months' }).click(),
   )
   await expect(privacy.getByText(/another organization/)).toHaveCount(0)
   await expect(button(privacy, 'Save changes')).toBeDisabled()
