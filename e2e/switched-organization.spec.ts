@@ -433,7 +433,7 @@ test('Back after a switch does not fill in the widget of the other organization'
     await createDraft(page, 'Cook', 'Text')
     await chooseDepartment(page, 'Kitchen')
     await button(page, 'Save changes').click()
-    await expect(button(page, 'Publish')).toBeEnabled()
+    await expect(button(page, 'Publish job')).toBeEnabled()
     await publishDraft(page)
   }
   await switchTo(page, 'Widget One')
