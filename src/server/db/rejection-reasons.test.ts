@@ -169,11 +169,11 @@ it('counts who has a reason, and shows its new name except in the timeline', asy
   }
   expect(csv).toContain(',Rejected,Skills: No: sourdough,')
 
-  const exported = await exportCandidate(asOwner(orgA, ada), found.candidate.id)
+  const exported = await new Response(
+    await exportCandidate(asOwner(orgA, ada), found.candidate.id),
+  ).text()
   // The zip is not compressed.
-  expect(Buffer.from(exported!).toString()).toContain(
-    '"rejectedReason": "Skills: No: sourdough"',
-  )
+  expect(exported).toContain('"rejectedReason": "Skills: No: sourdough"')
 
   await restore(id)
   expect((await find(id)).rejectedReason).toBeNull()

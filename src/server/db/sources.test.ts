@@ -204,9 +204,9 @@ it('keeps where someone came from, also in the timeline and exports', async () =
     expect(csv).toMatch(new RegExp(`^${fullName},.*,Active,,${text},`, 'm'))
   }
   // The zip is not compressed.
-  const zip = Buffer.from(
-    (await exportCandidate(asOwner(orgA, ada), row.candidateId))!,
-  ).toString()
+  const zip = await new Response(
+    await exportCandidate(asOwner(orgA, ada), row.candidateId),
+  ).text()
   expect(zip).toContain('"source": "Social"')
   expect(zip).toContain('"source": "LinkedIn"')
 })
@@ -217,8 +217,11 @@ it('reads timeline entries from before there were sources', async () => {
     .update(activity)
     .set({ data: { source: 'careers_page' } })
   const { candidate: person } = await find(id)
-  const zip = await exportCandidate(asOwner(orgA, ada), person.id)
-  expect(Buffer.from(zip!).toString()).not.toContain('careers_page')
+  const zip = await new Response(
+    await exportCandidate(asOwner(orgA, ada), person.id),
+  ).text()
+  expect(zip).toContain('"fullName": "grace"')
+  expect(zip).not.toContain('careers_page')
   expect(
     ['careers_page', 'embed', 'manual', 'referral', undefined].map((old) =>
       Object.values(arrival({ source: old })),

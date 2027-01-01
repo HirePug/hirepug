@@ -418,6 +418,8 @@ export type Attachment = {
     typeof file.$inferInsert,
     'storageKey' | 'mimeType' | 'sizeBytes'
   >
+  /** Whether HirePug could not get or store it. */
+  notFetched?: boolean
 }
 
 /** Makes others wait who store this email, or look whether it is stored. */
@@ -463,7 +465,10 @@ export function storeReceivedEmail(
         createdAt: emailMessage.createdAt,
       })
     if (!stored) return false
-    for (const [position, { name, saved }] of attachments.entries()) {
+    for (const [
+      position,
+      { name, saved, notFetched },
+    ] of attachments.entries()) {
       const [row] = saved
         ? await tx
             .insert(file)
@@ -474,6 +479,7 @@ export function storeReceivedEmail(
         organizationId,
         emailMessageId: stored.id,
         fileId: row?.id,
+        notFetched,
         name,
         position,
       })

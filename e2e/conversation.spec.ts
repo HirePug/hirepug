@@ -1326,6 +1326,83 @@ test('warns about another address, on a phone too', async ({ page }) => {
   await expect(message(page)).toBeInViewport()
 })
 
+test('a file that HirePug could not fetch is not called refused', async ({
+  page,
+}) => {
+  const company = 'Lost Papers'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const application = page.url()
+  await addEmails(applicationId(page), [
+    { from: 'ann.one@example.com', subject: 'Both' },
+  ])
+  await addToReview(company, [{ of: 'Ann One', subject: 'Lost' }])
+  const long = `${'x'.repeat(196)}.pdf`
+  await queryDatabase(
+    'open',
+    `insert into email_attachment
+       (organization_id, email_message_id, name, not_fetched, position)
+     select email_message.organization_id, email_message.id, t.name, t.lost, t.position
+     from email_message
+     join organization on organization.id = organization_id
+     join (values ('Lost', 'cv.pdf', true, 0), ('Both', $2, true, 0),
+       ('Both', 'photo.png', false, 1)) as t (subject, name, lost, position)
+       on t.subject = email_message.subject
+     where organization.name = $1`,
+    [company, long],
+  )
+  const files = page.getByRole('list', { name: 'Attachments' })
+  const limits = page.getByText('HirePug could not save every file.')
+  const notFetched = page.getByText(
+    'HirePug could not fetch every file. Those marked “Not fetched” may be fine: ask for them to be sent again.',
+  )
+  const expectBoth = async () => {
+    await expect(files.getByRole('listitem')).toHaveText([
+      `${long} Not fetched`,
+      'photo.png Not saved',
+    ])
+    await expect(files.getByRole('link')).toHaveCount(0)
+    await expect(limits).toHaveCount(1)
+    await expect(notFetched).toHaveCount(1)
+    const [first, second] = [limits, notFetched].map((line) =>
+      line.boundingBox(),
+    )
+    expect((await first)!.y).toBeLessThan((await second)!.y)
+    await page.setViewportSize({ width: 375, height: 700 })
+    expect(await fits(page)).toBe(true)
+    await page.setViewportSize({ width: 1280, height: 700 })
+  }
+  const expectLost = async () => {
+    await expect(files.getByRole('listitem')).toHaveText(['cv.pdf Not fetched'])
+    await expect(files.getByRole('link')).toHaveCount(0)
+    await expect(notFetched).toHaveCount(1)
+    await expect(limits).toHaveCount(0)
+  }
+
+  await page.reload()
+  await openTab(page, 'Emails')
+  await expectBoth()
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  await page.getByRole('group').filter({ hasText: '1 email' }).click()
+  await expectBoth()
+
+  await page.goto(reviewPath)
+  await expectLost()
+  await attachIn(page, 'Lost').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Attach email' }).click()
+  await expect(page.getByText('Attached to Baker')).toBeVisible()
+  await page.goto(application)
+  await openTab(page, 'Emails')
+  await expect(files.filter({ hasText: 'cv.pdf' })).toHaveText(
+    'cv.pdf Not fetched',
+  )
+  await expect(notFetched).toHaveCount(2)
+  await expect(limits).toHaveCount(1)
+})
+
 test('the Emails tab opens at the first new email', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'First News')
   await createBoard(page, 'Baker', { Applied: ['Ann One'] })

@@ -875,7 +875,7 @@ describe('attachments', () => {
     return found!.emails
       .filter((row) => row.direction === 'in')
       .map((row) =>
-        row.attachments.map(({ name, fileId }) => ({ name, fileId })),
+        row.attachments.map(({ size: _, ...shownFile }) => shownFile),
       )
   }
   const teamEmails = async () =>
@@ -911,16 +911,17 @@ describe('attachments', () => {
     ]
     const [first, ...others] = saved
     fetchEmail.mockResolvedValueOnce(answer(first!, ...refused, ...others))
-    await receiveEmail('resend-1')
+    await receiveEmail('resend-1', true)
     const id = expect.any(String)
     expect(await shown()).toEqual([
       [
-        { name: 'cv.pdf', fileId: id },
+        { name: 'cv.pdf', fileId: id, notFetched: false },
         ...refused.map(({ name }) => ({
           name: name || 'Unnamed file',
           fileId: null,
+          notFetched: false,
         })),
-        ...others.map(({ name }) => ({ name, fileId: id })),
+        ...others.map(({ name }) => ({ name, fileId: id, notFetched: false })),
       ],
     ])
     const files = await getDb().select().from(file)
@@ -967,9 +968,10 @@ describe('attachments', () => {
         ),
       ),
     )
-    await receiveEmail('resend-1')
+    await receiveEmail('resend-1', true)
     const [list] = await shown()
     expect(list).toHaveLength(100)
+    expect(list!.some((row) => row.notFetched)).toBe(false)
     expect(list!.filter((row) => row.fileId).map((row) => row.name)).toEqual(
       Array.from({ length: 20 }, (_, index) => `${index + 1}.pdf`),
     )
@@ -1038,14 +1040,15 @@ describe('attachments', () => {
       'stored',
       () => {
         const put = localDriver.put
-        let calls = 0
-        const spy = vi.spyOn(localDriver, 'put').mockImplementation((...all) =>
-          ++calls === 2
-            ? // Written, but the answer was lost.
-              put(...all).then(() => Promise.reject(new Error('disk')))
-            : put(...all),
-        )
-        onTestFinished(() => spy.mockRestore())
+        const spy = vi
+          .spyOn(localDriver, 'put')
+          .mockImplementationOnce(put)
+          .mockImplementationOnce(async (...all) => {
+            // Written, but the answer was lost.
+            await put(...all)
+            spy.mockRestore()
+            throw new Error('disk')
+          })
       },
     ],
   ])(
@@ -1065,20 +1068,44 @@ describe('attachments', () => {
       await receiveEmail('resend-1')
       expect(await shown()).toEqual([
         [
-          { name: 'Secret a.pdf', fileId: expect.any(String) },
-          { name: 'Secret b.pdf', fileId: expect.any(String) },
+          {
+            name: 'Secret a.pdf',
+            fileId: expect.any(String),
+            notFetched: false,
+          },
+          {
+            name: 'Secret b.pdf',
+            fileId: expect.any(String),
+            notFetched: false,
+          },
         ],
       ])
       expect(inStorage()).toHaveLength(2)
       expect(await teamEmails()).toHaveLength(1)
 
       await getDb().delete(emailMessage).where(isReceived)
-      fetchFile.mockRejectedValueOnce(new Error('Resend: no file (HTTP 500)'))
+      fetchEmail.mockResolvedValueOnce(
+        answer(
+          attachment('Secret a.pdf'),
+          attachment('Secret b.pdf'),
+          attachment('Secret c.pdf'),
+        ),
+      )
+      fail()
       await receiveEmail('resend-1', true)
       expect(await shown()).toEqual([
         [
-          { name: 'Secret a.pdf', fileId: null },
-          { name: 'Secret b.pdf', fileId: expect.any(String) },
+          {
+            name: 'Secret a.pdf',
+            fileId: expect.any(String),
+            notFetched: false,
+          },
+          { name: 'Secret b.pdf', fileId: null, notFetched: true },
+          {
+            name: 'Secret c.pdf',
+            fileId: expect.any(String),
+            notFetched: false,
+          },
         ],
       ])
       expect(await received()).toMatchObject([{ body: 'See you then' }])

@@ -234,7 +234,10 @@ it('a skip shows one stage to one person, and is recorded once', async () => {
 async function download(viewer: Viewer) {
   const folder = mkdtempSync(join(tmpdir(), 'hirepug-reviews-'))
   const path = join(folder, 'export.zip')
-  writeFileSync(path, (await exportCandidate(viewer, candidateId))!)
+  writeFileSync(
+    path,
+    await new Response(await exportCandidate(viewer, candidateId)).bytes(),
+  )
   execFileSync('unzip', ['-q', path, '-d', folder])
   const text = readFileSync(join(folder, 'candidate.json'), 'utf8')
   const data: { applications: { job: string; reviews: unknown[] }[] } =

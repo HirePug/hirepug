@@ -526,10 +526,11 @@ function Files({
   files: Email['attachments']
   received: boolean
 }) {
+  const missing = received ? files.filter(({ fileId }) => !fileId) : []
   return (
     <>
       <ul aria-label="Attachments" className="grid grid-cols-1 gap-2">
-        {files.map(({ name, fileId }, index) => (
+        {files.map(({ name, fileId, notFetched }, index) => (
           <li key={index} className="wrap-anywhere">
             {fileId ? (
               <a
@@ -548,17 +549,23 @@ function Files({
               <>
                 <bdi>{name}</bdi>{' '}
                 <Badge variant="outline" className="align-middle">
-                  Not saved
+                  {notFetched ? 'Not fetched' : 'Not saved'}
                 </Badge>
               </>
             )}
           </li>
         ))}
       </ul>
-      {received && files.some(({ fileId }) => !fileId) && (
+      {missing.some(({ notFetched }) => !notFetched) && (
         <p className="text-sm text-muted-foreground">
           HirePug could not save every file. It takes PDF, DOC and DOCX files of
           up to 10 MB, at most 20 per email.
+        </p>
+      )}
+      {missing.some(({ notFetched }) => notFetched) && (
+        <p className="text-sm text-muted-foreground">
+          HirePug could not fetch every file. Those marked “Not fetched” may be
+          fine: ask for them to be sent again.
         </p>
       )}
     </>

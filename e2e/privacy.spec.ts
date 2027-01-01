@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import type { Page, Route } from '@playwright/test'
 import {
@@ -25,6 +26,8 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   await page.getByRole('link', { name: /see all applications/ }).click()
   await expect(page.getByText('Personal data')).toBeVisible()
   const candidate = page.url()
+  const message = page.locator('[data-sonner-toast]')
+  await expect(message).toHaveCount(0)
   const started = page.waitForEvent('download')
   await page.getByRole('link', { name: 'Download data' }).click()
   const file = await started
@@ -33,6 +36,8 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   const zip = (await readFile(await file.path())).toString('latin1')
   expect(zip).toContain(`"email": "${email}"`)
   expect(zip).toContain('resumes/1 cv.pdf%PDF-1.7')
+  execFileSync('unzip', ['-tq', await file.path()])
+  await expect(message).toHaveCount(0)
 
   const teammate = await addTeammate(page, browser, 'Mia Member')
   await shareJobs('Forget Me')
@@ -76,6 +81,9 @@ test('an owner downloads and deletes a candidate, a member cannot', async ({
   await expect(rows.nth(2)).toContainText(
     'Olga OwnerDownloaded the data of a candidate',
   )
+  await expect(
+    rows.filter({ hasText: 'Downloaded the data of a candidate' }),
+  ).toHaveCount(1)
   await expect(page.getByText('Flora')).toHaveCount(0)
 })
 

@@ -127,16 +127,18 @@ async function receive(emailId: string, lastAttempt: boolean) {
     for (const attachment of email.attachments.slice(0, MAX_LISTED)) {
       const name = cleanFileName(attachment.name)
       let saved: Attachment['saved']
+      let notFetched = false
       if (keys.length < MAX_SAVED) {
         try {
           saved = await saveFile(emailId, { ...attachment, name })
         } catch (error) {
           if (!lastAttempt) throw error
           logError('[inbound] could not save a file:', error)
+          notFetched = true
         }
       }
       if (saved) keys.push(saved.storageKey)
-      attachments.push({ name, saved })
+      attachments.push({ name, saved, notFetched })
     }
     try {
       keep = await storeReceivedEmail(email, attachments)

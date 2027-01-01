@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import { arrival, verdicts } from '#/lib/application.ts'
 import {
   findApplication,
@@ -9,26 +10,31 @@ import { listInterviews } from '#/server/db/feedback.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { findReviews, recordDownload } from '#/server/db/reviews.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
+import { logError } from '#/server/log-error.ts'
 import { zip } from '#/server/zip.ts'
 
-/** Everything about a candidate: a JSON file and their files, as a zip. It has
- * all reviews. The timeline says so for those that were hidden from the viewer. */
+/** A file in the JSON, with its path in the zip. */
+type ListedFile = { name: string; file: string | null }
+
+/** Everything about a candidate: their files and a JSON file, as a zip that is
+ * made while it is read. It has all reviews. The timeline says so for those that
+ * were hidden from the viewer. */
 export async function exportCandidate(viewer: Viewer, candidateId: string) {
   const person = await findCandidate(viewer, candidateId)
   if (!person) return undefined
 
-  const files: { name: string; content: Uint8Array }[] = []
-  /** Adds a file to a folder. Returns its path, or null if there is no such
-   * file or the storage has lost it. */
+  const files: {
+    folder: string
+    id: string
+    storageKey: string
+    listed: ListedFile
+  }[] = []
+  /** Adds a file to a folder. It gets its path when it is read. */
   async function addFile(folder: string, id: string | null, name: string) {
+    const listed: ListedFile = { name, file: null }
     const file = id && (await findFileForUser(viewer.userId, id))
-    const content = file && (await getStorageDriver().get(file.storageKey))
-    if (!content) return null
-    const number = files.filter((row) => row.name.startsWith(folder)).length + 1
-    // Candidates choose the names, which must stay inside the folder.
-    const path = `${folder}/${number} ${name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')}`
-    files.push({ name: path, content })
-    return path
+    if (file) files.push({ folder, id, storageKey: file.storageKey, listed })
+    return listed
   }
   /** An email with its files, without what says nothing about it. */
   async function exportEmail({
@@ -43,7 +49,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
   >) {
     const list = []
     for (const { name, fileId } of attachments)
-      list.push({ name, file: await addFile('attachments', fileId, name) })
+      list.push(await addFile('attachments', fileId, name))
     return {
       ...message,
       status: message.direction === 'in' ? undefined : status,
@@ -56,8 +62,6 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     const found = await findApplication(viewer, id, [], 'all')
     if (!found) continue
     const { resume } = found
-    const resumeFile =
-      resume && (await addFile('resumes', resume.id, resume.name))
     const emails = []
     for (const {
       applicationId: _,
@@ -87,7 +91,7 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
       source: found.source,
       appliedAt: found.appliedAt,
       consentGivenAt: found.consentGivenAt,
-      resume: resume && { name: resume.name, file: resumeFile },
+      resume: resume && (await addFile('resumes', resume.id, resume.name)),
       coverLetter: found.coverLetter,
       answers: found.answers.map(({ question, value }) => ({
         question,
@@ -166,14 +170,49 @@ export async function exportCandidate(viewer: Viewer, candidateId: string) {
     applications,
     emailsWithoutApplication,
   }
-  const download = zip([
-    {
+  async function* readFiles() {
+    for (const { folder, id, storageKey, listed } of files) {
+      const content = await getStorageDriver().get(storageKey)
+      if (!content) {
+        // The organization can be deleted once the download has started.
+        if (!(await findFileForUser(viewer.userId, id)))
+          throw new Error('A file was deleted during the download.')
+        continue
+      }
+      const number =
+        files.filter((row) => row.folder === folder && row.listed.file).length +
+        1
+      // Candidates choose the names, which must stay inside the folder.
+      listed.file = `${folder}/${number} ${listed.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')}`
+      yield { name: listed.file, content }
+    }
+    // Last, because only now it is known which files the storage has lost.
+    yield {
       name: 'candidate.json',
       content: Buffer.from(JSON.stringify(data, null, 2)),
-    },
-    ...files,
-  ])
+    }
+  }
   // Last, so that nothing is recorded when something above fails.
   await recordDownload(viewer, hidden)
-  return download
+  const parts = zip(readFiles())
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await parts
+          .next()
+          .catch(async (error: unknown) => {
+            logError('[export]', error)
+            // Lets the part before it leave. Otherwise Bun sometimes keeps the
+            // connection open, and the browser waits a minute to say it failed.
+            await setTimeout(100)
+            // Not the error itself: the web server prints this one as it is.
+            throw new Error('The export failed.')
+          })
+        if (done) controller.close()
+        else controller.enqueue(value)
+      },
+    },
+    // Nothing before it is asked for.
+    { highWaterMark: 0 },
+  )
 }

@@ -438,9 +438,7 @@ it('filters the list and both files, with the other filters', async () => {
 it('puts the names in the download of a candidate', async () => {
   const { candidateId } = await apply('grace')
   await tagCandidates(ada, [candidateId], { name: 'Speaks Dutch' })
-  const zip = await exportCandidate(ada, candidateId)
+  const zip = await new Response(await exportCandidate(ada, candidateId)).text()
   // It is not compressed.
-  expect(Buffer.from(zip!).toString()).toMatch(
-    /"tags": \[\s*"Speaks Dutch"\s*\]/,
-  )
+  expect(zip).toMatch(/"tags": \[\s*"Speaks Dutch"\s*\]/)
 })
