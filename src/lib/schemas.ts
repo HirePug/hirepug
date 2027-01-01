@@ -117,6 +117,22 @@ export const signInSchema = z.object({
   password: z.string().min(1, 'Enter your password.'),
 })
 
+/** Better Auth's client does not know that turning it on answers with these. */
+export const backupCodesSchema = z.object({ backupCodes: z.array(z.string()) })
+
+/** To turn two-factor on or off, or for new backup codes. */
+export const passwordSchema = signInSchema.pick({ password: true })
+
+const code = z.string().transform((value) => value.replace(/\s/g, ''))
+export const appCodeSchema = z.object({
+  code: code.pipe(
+    z.string().regex(/^\d{6}$/, 'Enter the 6 digits that the app shows.'),
+  ),
+})
+export const backupCodeSchema = z.object({
+  code: code.pipe(z.string().min(1, 'Enter one of your backup codes.')),
+})
+
 export const signUpSchema = z.object({
   name: z.string().trim().min(1, 'Enter your name.').max(80),
   email,
