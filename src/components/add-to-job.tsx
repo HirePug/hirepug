@@ -114,6 +114,7 @@ function AddToJobDialog({
   const navigate = useNavigate()
   const { data, isError } = useQuery(jobStagesQuery)
   const formRef = useRef<HTMLFormElement>(null)
+  const [chosen, setChosen] = useState('')
   const { form, errors, clearErrors, formError, pending } = useForm(
     schema,
     async ({ jobId }, _, isOpen) => {
@@ -146,7 +147,8 @@ function AddToJobDialog({
       // The new one is there just before the dialog closes.
       isAdded: !pending && jobIds.includes(job.id),
     }))
-  const isEmpty = jobs?.every((job) => job.isAdded)
+  const free = jobs?.filter((job) => !job.isAdded)
+  const isEmpty = free?.length === 0
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
@@ -166,12 +168,25 @@ function AddToJobDialog({
             not get an email.
           </DialogDescription>
         </DialogHeader>
-        <form {...form} ref={formRef} className="grid grid-cols-1 gap-4">
+        <form
+          {...form}
+          ref={formRef}
+          className="grid grid-cols-1 gap-4"
+          onSubmit={(event) => {
+            void form.onSubmit(event)
+            // Nothing could be chosen, so that is not the person's mistake.
+            if (!free?.length) clearErrors()
+          }}
+        >
           <NativeSelectField
             label="Job"
             name="jobId"
-            defaultValue=""
-            onChange={clearErrors}
+            // Someone can be in the chosen job by now.
+            value={free?.some((job) => job.id === chosen) ? chosen : ''}
+            onChange={(event) => {
+              setChosen(event.target.value)
+              clearErrors()
+            }}
             error={
               jobs
                 ? isEmpty

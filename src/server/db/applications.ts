@@ -31,6 +31,7 @@ import type { AutomaticEmails } from '#/lib/email-limit.ts'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
 import type { ApplicationConditions, SystemSource } from '#/lib/application.ts'
 import {
+  addRefused,
   detailsRefused,
   keysOf,
   roleRefused,
@@ -235,7 +236,9 @@ async function findFirstStage(
         addedBy && seesJob(addedBy, stage.jobId),
       ),
     )
-  if (!first) throw new Error('This job does not exist.')
+  if (!first) {
+    throw new Error(addedBy ? addRefused : 'This job does not exist.')
+  }
   if (addedBy) await checkRight(tx, addedBy, 'workWithCandidates', jobId)
   if (first.isSample) throw new Error(sampleRefused)
   return first.id

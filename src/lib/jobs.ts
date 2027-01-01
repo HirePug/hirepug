@@ -104,6 +104,10 @@ export const roleRefused = 'Your role on this job does not allow this.'
 export const detailsRefused =
   "Only people who can work with candidates on all of this person's jobs can change these details. Ask an owner or admin."
 
+/** For a job that the viewer is not on, or that is not there. The same for both,
+ * because nobody may learn that a job exists. */
+export const addRefused = 'You can no longer add people to this job.'
+
 /** For what would put real people in the sample job. */
 export const sampleRefused =
   'This is a sample job. Create your own job to do this.'
@@ -114,6 +118,7 @@ export const isRefusal = (message: string) =>
   [
     roleRefused,
     detailsRefused,
+    addRefused,
     'This job does not exist.',
     'This application does not exist.',
     'This candidate does not exist.',

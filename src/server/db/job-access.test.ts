@@ -944,7 +944,7 @@ describe('a member who is not on a job', () => {
     ]
     for (const attempt of attempts) {
       await expect(attempt(), attempt.toString()).rejects.toThrow(
-        /does not exist|only (edit|delete) your own|no longer scheduled/,
+        /does not exist|no longer add|only (edit|delete) your own|no longer scheduled/,
       )
     }
     // Says nothing when the question is not there, as for an unknown one.

@@ -2,7 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { ApplicationSort } from '#/lib/application-sort.ts'
-import { roleRefused, sampleRefused } from '#/lib/jobs.ts'
+import { addRefused, roleRefused, sampleRefused } from '#/lib/jobs.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { receiveApplication, sendJobLink } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -355,10 +355,18 @@ describe('addToJob', () => {
 
     await setRole(jobId, 'can_review')
     expect(await canAdd()).toBe(false)
-    await expect(add()).rejects.toThrow('This job does not exist.')
+    const addNew = () =>
+      applications.createApplication(orgA.id, waiter, {
+        ...input,
+        email: 'grace@example.com',
+        addedBy: mia,
+      })
+    await expect(add()).rejects.toThrow(addRefused)
+    await expect(addNew()).rejects.toThrow(addRefused)
     for (const role of ['can_review', 'can_create'] as const) {
       await setRole(waiter, role)
       await expect(add(), role).rejects.toThrow(roleRefused)
+      await expect(addNew(), role).rejects.toThrow(roleRefused)
       expect(await canAdd(), role).toBe(false)
     }
 
@@ -392,7 +400,13 @@ describe('addToJob', () => {
     const theirs = await createJob(orgB.id)
     await expect(
       applications.addToJob(ada, { ...from, jobId: theirs }),
-    ).rejects.toThrow('This job does not exist.')
+    ).rejects.toThrow(addRefused)
+    await expect(
+      applications.createApplication(orgA.id, theirs, {
+        ...input,
+        addedBy: ada,
+      }),
+    ).rejects.toThrow(addRefused)
     await expect(
       applications.addToJob(asOwner(orgB.id, userB), {
         ...from,
@@ -508,7 +522,7 @@ it('another organization cannot read or add applications and files', async () =>
   })
   await expect(
     applications.createApplication(orgB.id, jobId, input),
-  ).rejects.toThrow('does not exist')
+  ).rejects.toThrow('This job does not exist.')
 
   // The same person at another company is another candidate.
   await applications.createApplication(orgB.id, await createJob(orgB.id), input)
