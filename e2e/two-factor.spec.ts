@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto'
 import { totp } from '../test/totp.ts'
 import {
   addTeammate,
+  comeBack,
   expect,
   newVisitor,
   password,
@@ -35,9 +36,20 @@ const heading = (page: Page, name: string) =>
 const openProfile = (page: Page) =>
   page.goto('/dashboard/profile', { waitUntil: 'networkidle' })
 
-/** Comes back to a tab. Playwright's are always visible, so tell it. */
-const comeBack = (page: Page) =>
-  page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+/** Comes back to the tab, until the section is fetched again. It is not in the
+ * first second after the last time. */
+const fetchAgain = (page: Page) =>
+  expect(async () => {
+    const fetched = page.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') &&
+        response.ok() &&
+        (await response.text()).includes('hasPassword'),
+      { timeout: 1000 },
+    )
+    await comeBack(page)
+    await fetched
+  }).toPass()
 
 const appLink = (page: Page) =>
   page.getByRole('link', { name: 'Open in your authenticator app' })
@@ -504,14 +516,7 @@ test('the backup codes show, also when it says "on" before they are there', asyn
   })
   await button(page, 'Turn on').click()
   await fetched.promise
-  const saysOn = page.waitForResponse(
-    async (response) =>
-      response.url().includes('/_serverFn/') &&
-      response.ok() &&
-      (await response.text()).includes('hasPassword'),
-  )
-  await comeBack(page)
-  await saysOn
+  await fetchAgain(page)
   await expect(button(page, 'Turn on')).toBeDisabled()
   answer.resolve(undefined)
   const codes = page.getByRole('list', { name: 'Backup codes' })
@@ -554,7 +559,7 @@ test('backup codes go away once they stop working in another tab', async ({
   await other.getByLabel('Your password').fill(password)
   await button(other, 'Turn off').click()
   await expect(section(other)).toContainText(isOff)
-  await comeBack(page)
+  await fetchAgain(page)
   await expect(section(page)).toContainText(isOff)
   await expect(codes(page)).toHaveCount(0)
   await expect(
@@ -592,11 +597,7 @@ test.describe('with a finger', () => {
     await expectNoProblems(page)
 
     // Back from the app.
-    const loaded = page.waitForResponse(async (response) =>
-      (await response.text()).includes('hasPassword'),
-    )
-    await comeBack(page)
-    await loaded
+    await fetchAgain(page)
     expect(await shownKey(page)).toBe(key)
     await codeField(page).fill(totp(key))
     await button(page, 'Turn on').click()
