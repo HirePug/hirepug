@@ -2,10 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { createSign, generateKeyPairSync } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { inspect } from 'node:util'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { escapeLiteral } from 'pg'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { isWaitingForCode, listSessions } from '#/server/auth.ts'
+import {
+  endOtherSessions,
+  isWaitingForCode,
+  listSessions,
+} from '#/server/auth.ts'
 import { getDb, getPool } from '#/server/db/client.ts'
 import { switchOrganization } from '#/server/db/organizations.ts'
 import {
@@ -163,6 +167,19 @@ const locked = 'ACCOUNT_TEMPORARILY_LOCKED'
 const signedIn = async ({ request }: Server, cookie: string) =>
   (await (await request('/get-session', undefined, cookie)).text()) !== 'null'
 
+const sessionId = async ({ request }: Server, cookie: string) => {
+  const answer = await json(await request('/get-session', undefined, cookie))
+  return (answer as { session: { id: string } }).session.id
+}
+
+/** As if the time went by since. */
+const goBy = (seconds: number) =>
+  getDb()
+    .update(session)
+    .set({
+      expiresAt: sql`${session.expiresAt} - make_interval(secs => ${seconds})`,
+    })
+
 describe('turning it on', () => {
   it('needs the password and a code from the key, and gives ten codes', async () => {
     const server = await startServer({})
@@ -195,15 +212,15 @@ describe('turning it on', () => {
     )
     const { backupCodes } = await json(on)
     expect(new Set(backupCodes as string[]).size).toBe(10)
-    // The new session takes the place of the old one.
+    // The new session takes the place of the old one, which ends soon.
     const now = cookiesOf(on)
     expect(await signedIn(server, now)).toBe(true)
-    expect(await signedIn(server, cookie)).toBe(false)
-    const { session: current } = (await json(
-      await request('/get-session', undefined, now),
-    )) as { session: { id: string } }
-    const list = await listSessions(id, current.id)
+    expect(await signedIn(server, cookie)).toBe(true)
+    const list = await listSessions(id, await sessionId(server, now))
     expect(list.map((row) => row.current)).toEqual([true, false])
+    await goBy(31)
+    expect(await signedIn(server, cookie)).toBe(false)
+    expect(await signedIn(server, now)).toBe(true)
     expect(await audited()).toEqual(['signed_in'])
   })
 
@@ -245,7 +262,9 @@ describe('turning it on', () => {
       .returning()
     await switchOrganization(id, there!.id, other!.id)
     await turnOn(server, cookie, { password })
-    const now = (await sessions()).filter((row) => row.id !== there!.id)
+    const now = (await sessions()).filter(
+      (row) => row.id !== there!.id && row.id !== here!.id,
+    )
     expect(now).toMatchObject([{ activeOrganizationId: orgId }])
     expect(now[0]!.createdAt).toEqual(here!.createdAt)
   })
@@ -548,7 +567,8 @@ describe('signing in', () => {
     expect(await attempt(first, wrongCode)).toBe(tooMany)
     // Also with a right code.
     expect(await attempt(first, totp(key))).toBe(tooMany)
-    expect(await sessions()).toHaveLength(1)
+    // From before and after turning it on.
+    expect(await sessions()).toHaveLength(2)
 
     const second = await start()
     for (let wrong = 6; wrong < 10; wrong++) {
@@ -564,7 +584,7 @@ describe('signing in', () => {
     expect(await attempt(await start(), totp(key))).toBe(locked)
     vi.setSystemTime(Date.now() + 61 * 1000)
     expect(await attempt(await start(), totp(key))).toBeUndefined()
-    expect(await sessions()).toHaveLength(2)
+    expect(await sessions()).toHaveLength(3)
   })
 
   it('checks 10 wrong codes at most when more come at once', async () => {
@@ -633,6 +653,92 @@ describe('signing in', () => {
     },
   )
 })
+
+/** Each ends with the cookies from before it, and those of its answer. */
+const changes = {
+  on: async () => {
+    const server = await startServer({})
+    const { cookie, id, orgId } = await signUp(server)
+    const { cookie: now } = await turnOn(server, cookie, { password })
+    return { server, id, orgId, old: cookie, now }
+  },
+  off: async () => {
+    const { server, id, orgId, cookie } = await withTwoFactor()
+    // The one from before turning it on.
+    await goBy(31)
+    const off = await server.request(
+      '/two-factor/disable',
+      { password },
+      cookie,
+    )
+    expect(off.status).toBe(200)
+    return { server, id, orgId, old: cookie, now: cookiesOf(off) }
+  },
+}
+
+describe.each(Object.entries(changes))(
+  'the session from before turning it %s',
+  (_, change) => {
+    it('works for 30 seconds, however often it is used', async () => {
+      const { server, orgId, old, now } = await change()
+      const { request } = server
+      const use = async () => {
+        const answers = [
+          await request('/get-session', undefined, old),
+          await request(
+            '/organization/set-active',
+            { organizationId: orgId },
+            old,
+          ),
+          await request('/two-factor/verify-totp', { code: wrongCode }, old),
+        ]
+        for (const answer of answers) {
+          // Or it takes the place of the new one in the browser.
+          expect(cookiesOf(answer)).not.toContain('session_token')
+        }
+        expect(answers[0]!.status).toBe(200)
+        expect(answers[1]!.status).toBe(200)
+      }
+      await use()
+      expect(await signedIn(server, now)).toBe(true)
+      await goBy(25)
+      await use()
+      expect(await signedIn(server, old)).toBe(true)
+      await goBy(6)
+      expect(await signedIn(server, old)).toBe(false)
+      expect(await signedIn(server, now)).toBe(true)
+    })
+
+    it('is in no list, and ends with the others', async () => {
+      const { server, id, old, now } = await change()
+      const current = await sessionId(server, now)
+      // Also while the browser does not have the new one yet.
+      for (const cookie of [now, old]) {
+        const list = await listSessions(id, await sessionId(server, cookie))
+        expect(list).toMatchObject([{ id: current, current: true }])
+      }
+      await endOtherSessions(id, await sessionId(server, old))
+      expect(await signedIn(server, now)).toBe(true)
+      expect(await signedIn(server, old)).toBe(true)
+      await endOtherSessions(id, current)
+      expect(await signedIn(server, now)).toBe(true)
+      expect(await signedIn(server, old)).toBe(false)
+    })
+
+    it('ends no later when it is replaced again', async () => {
+      const { server, old } = await change()
+      await goBy(25)
+      if (await stored()) {
+        await server.request('/two-factor/disable', { password }, old)
+      } else {
+        await turnOn(server, old, { password })
+      }
+      expect(await signedIn(server, old)).toBe(true)
+      await goBy(6)
+      expect(await signedIn(server, old)).toBe(false)
+    })
+  },
+)
 
 describe('turning it off', () => {
   it('needs the password, and then deletes the key', async () => {
