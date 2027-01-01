@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import {
@@ -399,18 +400,37 @@ test('page sections have no accessibility problems axe can find', async ({
      from organization join job on organization_id = organization.id,
        unnest(array[null, job.id]) as job_id, (values
          ('team', 0, '[{"name":"Ann One","role":"Head","photo":null}]'),
-         ('perks', 1, '[{"title":"Dogs","text":"Bring yours."}]')
+         ('perks', 1, '[{"title":"Dogs","text":"Bring yours."}]'),
+         ('gallery', 2, $2),
+         ('video', 3, $3)
        ) as t (type, position, content)
      where name = $1`,
-    ['Accessible Sections'],
+    [
+      'Accessible Sections',
+      JSON.stringify([{ photo: randomUUID(), description: 'The shop' }]),
+      JSON.stringify([
+        { photo: randomUUID(), address: 'https://vimeo.com/76979871' },
+      ]),
+    ],
   )
   const found: string[] = []
   const checkEditor = async (label: string) => {
-    for (const name of ['Edit Team', 'Edit Perks'])
+    for (const name of [
+      'Edit Team',
+      'Edit Perks',
+      'Edit Gallery',
+      'Edit Video',
+    ])
       await page.getByRole('button', { name }).click()
     await page.getByLabel('Name', { exact: true }).fill('')
     await page.getByRole('button', { name: 'Save team' }).click()
     await expect(page.getByText('Enter a name.')).toBeVisible()
+    await page.getByLabel('Description of the image').fill('')
+    await page.getByRole('button', { name: 'Save gallery' }).click()
+    await expect(page.getByText('Describe the image.')).toBeVisible()
+    await page.getByLabel('Video address').fill('x')
+    await page.getByRole('button', { name: 'Save video' }).click()
+    await expect(page.getByText('Enter the address of')).toBeVisible()
     found.push(...(await problems(page, label)))
   }
   await page.goto('/settings/careers', { waitUntil: 'networkidle' })
@@ -419,7 +439,7 @@ test('page sections have no accessibility problems axe can find', async ({
   await page.goto(jobPage.replace(/[a-z]+$/, 'sections'), {
     waitUntil: 'networkidle',
   })
-  await expect(page.getByText('Team and Perks.')).toBeVisible()
+  await expect(page.getByText('Team, Perks, Gallery, and Video.')).toBeVisible()
   found.push(...(await problems(page, 'a job without its own sections')))
   await page.getByRole('button', { name: 'Its own' }).click()
   await checkEditor('the sections of a job')

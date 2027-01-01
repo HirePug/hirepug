@@ -1,4 +1,5 @@
-import type { Locator, Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 import {
   addTeammate,
   createDraft,
@@ -15,6 +16,9 @@ const png = Buffer.from(
   'base64',
 )
 const photo = { name: 'ann.png', mimeType: 'image/png', buffer: png }
+
+const youtube = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+const vimeo = 'https://vimeo.com/76979871/8272103f6e'
 
 const button = (at: Page | Locator, name: string) =>
   at.getByRole('button', { name, exact: true })
@@ -57,7 +61,22 @@ async function fillPerks(page: Page, ...perks: [string, string][]) {
     await perk.getByLabel('Text (optional)').fill(text)
   }
 }
-async function save(page: Page, section: 'Team' | 'Perks') {
+/** Adds images to a gallery whose form is open with an empty one. */
+async function fillGallery(page: Page, ...descriptions: string[]) {
+  const form = page.getByRole('form', { name: 'Gallery' })
+  for (const [index, description] of descriptions.entries()) {
+    if (index > 0) await button(form, 'Add image').click()
+    const image = entry(page, `Image ${index + 1}`)
+    await expect(image.getByLabel('Choose image')).toBeFocused()
+    await image.getByLabel('Choose image').setInputFiles(photo)
+    await expect(image.getByLabel('Replace image')).toBeAttached()
+    await image.getByLabel('Description of the image').fill(description)
+  }
+}
+async function save(
+  page: Page,
+  section: 'Team' | 'Perks' | 'Gallery' | 'Video',
+) {
   await button(page, `Save ${section.toLowerCase()}`).click()
   await expect(
     page.getByRole('status').getByText(new RegExp(`^${section} saved\\.`)),
@@ -188,10 +207,16 @@ test('the order changes by dragging and with the keyboard', async ({
      select id, type, position, true, content::jsonb
      from organization, (values
        ('team', 0, '[{"name":"Ann","role":"","photo":null}]'),
-       ('perks', 1, '[{"title":"Dogs","text":""}]')
+       ('perks', 1, '[{"title":"Dogs","text":""}]'),
+       ('gallery', 2, $2),
+       ('video', 3, $3)
      ) as t (type, position, content)
      where name = $1`,
-    ['Section Order'],
+    [
+      'Section Order',
+      JSON.stringify([{ photo: randomUUID(), description: 'The shop' }]),
+      JSON.stringify([{ photo: randomUUID(), address: youtube }]),
+    ],
   )
   const visitor = await page.context().newPage()
   const expectOrder = async (...order: string[]) => {
@@ -200,22 +225,31 @@ test('the order changes by dragging and with the keyboard', async ({
     ).toHaveText(order)
     await visitor.goto('/jobs/section-order')
     await expect(headings(visitor)).toHaveText(
-      order.map((name) =>
-        name === 'Team' ? 'Meet the team' : 'Perks and benefits',
+      order.map(
+        (name) =>
+          ({
+            Team: 'Meet the team',
+            Perks: 'Perks and benefits',
+            Gallery: 'Photos',
+          })[name] ?? name,
       ),
     )
   }
   await open(page, '/settings/careers')
-  await expectOrder('Team', 'Perks')
+  await expectOrder('Team', 'Perks', 'Gallery', 'Video')
 
   await button(page, 'Move Perks up').focus()
   await page.keyboard.press('Enter')
-  await saved(page, 'Perks moved to place 1 of 2.')
+  await saved(page, 'Perks moved to place 1 of 4.')
   // The other one is off, now that it is the first.
   await expect(button(page, 'Move Perks down')).toBeFocused()
-  await expectOrder('Perks', 'Team')
+  await expectOrder('Perks', 'Team', 'Gallery', 'Video')
   await button(page, 'Undo').click()
-  await expectOrder('Team', 'Perks')
+  await expectOrder('Team', 'Perks', 'Gallery', 'Video')
+  await button(page, 'Move Video up').focus()
+  await page.keyboard.press('Enter')
+  await saved(page, 'Video moved to place 3 of 4.')
+  await expectOrder('Team', 'Perks', 'Video', 'Gallery')
 
   const rows = page.getByRole('main').locator('li[data-item]')
   const handle = rows.first().getByTitle('Drag to reorder')
@@ -226,9 +260,9 @@ test('the order changes by dragging and with the keyboard', async ({
   await page.mouse.down()
   await page.mouse.move(from.x + 20, to.y + to.height, { steps: 10 })
   await page.mouse.up()
-  await saved(page, 'Team moved to place 2 of 2.')
+  await saved(page, 'Team moved to place 4 of 4.')
   await page.reload()
-  await expectOrder('Perks', 'Team')
+  await expectOrder('Perks', 'Video', 'Gallery', 'Team')
 })
 
 test('a job shows the sections of the careers page, or its own', async ({
@@ -471,6 +505,241 @@ test('long names fit a phone, in public and in the form', async ({ page }) => {
   }
 })
 
+/** What a browser asks of other sites. They answer with an empty page. */
+async function watchOthers(context: BrowserContext) {
+  const asked: string[] = []
+  await context.route(
+    (url) => !url.hostname.endsWith('localhost'),
+    (route) => {
+      asked.push(route.request().url())
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<button autofocus>Pause</button>',
+      })
+    },
+  )
+  return asked
+}
+
+/** Gives the careers page a video, with the first image of its gallery as the
+ * preview: saving one would ask YouTube. */
+const addVideo = (company: string, address: string) =>
+  queryDatabase(
+    'open',
+    `insert into page_section
+       (organization_id, type, position, enabled, content)
+     select organization_id, 'video', 9, true, jsonb_build_array(
+       jsonb_build_object('address', $2::text, 'photo', content->0->'photo'))
+     from page_section join organization on organization.id = organization_id
+     where name = $1 and type = 'gallery'
+     on conflict (organization_id, job_id, type)
+     do update set enabled = true, content = excluded.content`,
+    [company, address],
+  )
+
+test('a careers page and its jobs show photos and a video', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Section Photos')
+  const job = new URL(await publishJob(page, 'Baker', 'Bread')).pathname
+  const tab = new URL(page.url()).pathname.replace(/[a-z]+$/, 'sections')
+  await open(page, '/settings/careers')
+  await expect(page.getByText('No images yet.')).toBeVisible()
+  await expect(page.getByText('No video yet.')).toBeVisible()
+  for (const [name, one] of [
+    ['Gallery', 'an image'],
+    ['Video', 'a video'],
+  ] as const) {
+    await show(page, name).click()
+    await saved(page, `${name} is on.`)
+    await expect(
+      page.getByText(`This section does not show until it has ${one}.`),
+    ).toBeVisible()
+  }
+  const long = 'Donaudampfschifffahrtsgesellschaft'.repeat(3)
+  await button(page, 'Add image').click()
+  await fillGallery(page, 'Our <b>oven</b>', long)
+  await save(page, 'Gallery')
+  await expect(page.getByText('2 images', { exact: true })).toBeVisible()
+  await addVideo('Section Photos', youtube)
+
+  const visitor = await newVisitor(browser, baseURL)
+  const asked = await watchOthers(visitor.context())
+  const play = visitor.getByRole('button', { name: 'Play video' })
+  for (const path of ['/jobs/section-photos', job]) {
+    await open(visitor, path)
+    const images = visitor
+      .locator('section', { hasText: 'Photos' })
+      .getByRole('img')
+    await expect(images).toHaveCount(2)
+    await expect(images.first()).toHaveAttribute('alt', 'Our <b>oven</b>')
+    await expect(images.last()).toHaveAttribute('alt', long)
+    const poster = visitor
+      .locator('section', { hasText: 'Playing loads the video from YouTube.' })
+      .locator('img')
+    for (const image of [images.first(), images.last(), poster]) {
+      await expect(image).toHaveAttribute('width', /^\d+$/)
+      await expect(image).toHaveAttribute('height', /^\d+$/)
+      await expect(image).toHaveAttribute('loading', 'lazy')
+      await expect(image).toHaveAttribute('src', /^\/api\/section-image\//)
+      await image.scrollIntoViewIfNeeded()
+      await expect
+        .poll(() =>
+          image.evaluate((element: HTMLImageElement) => element.naturalWidth),
+        )
+        .toBe(1)
+    }
+    const shape = (await images.first().boundingBox())!
+    expect(shape.width / shape.height).toBeCloseTo(4 / 3, 1)
+    await expect(play).toBeVisible()
+  }
+  await expect(headings(visitor)).toHaveText(['Photos', 'Video', 'Apply'])
+  await visitor.setViewportSize({ width: 375, height: 667 })
+  expect(
+    await visitor.evaluate(() => document.documentElement.scrollWidth),
+  ).toBe(375)
+  await visitor.waitForLoadState('networkidle')
+  expect(asked).toEqual([])
+
+  // With the mouse, then with each key.
+  const player = visitor.locator('iframe[title="Video"]')
+  for (const [address, url, press] of [
+    [
+      youtube,
+      'https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?autoplay=1&playsinline=1',
+      () => play.click(),
+    ],
+    [
+      youtube,
+      'https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?autoplay=1&playsinline=1',
+      () => play.press('Enter'),
+    ],
+    [
+      vimeo,
+      'https://player.vimeo.com/video/76979871?h=8272103f6e&autoplay=1&dnt=1',
+      () => play.press(' '),
+    ],
+  ] as const) {
+    await addVideo('Section Photos', address)
+    asked.length = 0
+    await open(visitor, job)
+    await expect(play).toBeVisible()
+    expect(asked).toEqual([])
+    await press()
+    await expect(player).toBeFocused()
+    await expect(player.contentFrame().getByText('Pause')).toBeVisible()
+    expect(asked).toEqual([url])
+    await expect(play).toHaveCount(0)
+    expect(visitor.context().pages()).toHaveLength(1)
+  }
+
+  // Without scripts, and not in the widget.
+  const html = (await (await visitor.request.get(job)).text()).replace(
+    /<script[\s\S]*?<\/script>/g,
+    '',
+  )
+  for (const text of [
+    'Photos</h2>',
+    'Video</h2>',
+    'alt="Our &lt;b&gt;oven&lt;/b&gt;"',
+    `alt="${long}"`,
+    `href="${vimeo}"`,
+  ])
+    expect(html).toContain(text)
+  for (const path of [
+    '/embed/section-photos',
+    job.replace('/jobs/', '/embed/'),
+  ]) {
+    const widget = await (await visitor.request.get(path)).text()
+    expect(widget).not.toMatch(/section-image|vimeo\.com\/7/)
+  }
+  const plain = await browser.newContext({
+    baseURL,
+    javaScriptEnabled: false,
+  })
+  await watchOthers(plain)
+  const reader = await plain.newPage()
+  await reader.goto(job)
+  const opened = plain.waitForEvent('page')
+  await reader.getByRole('link', { name: 'Play video' }).click()
+  await expect(await opened).toHaveURL(vimeo)
+  await plain.close()
+
+  // A job has these sections too, or its own.
+  await open(page, tab)
+  await expect(page.getByText('Gallery and Video.')).toBeVisible()
+  await button(page, 'Its own').click()
+  await show(page, 'Gallery').click()
+  await saved(page, 'Gallery is on.')
+  await button(page, 'Add image').click()
+  await fillGallery(page, 'The kitchen')
+  await save(page, 'Gallery')
+  await visitor.goto(job)
+  await expect(headings(visitor)).toHaveText(['Photos', 'Apply'])
+  await expect(visitor.getByAltText('The kitchen')).toBeVisible()
+  await expect(visitor.getByAltText(long)).toHaveCount(0)
+
+  // An empty address takes the video away.
+  await open(page, '/settings/careers')
+  await button(page, 'Edit Video').click()
+  await expect(page.getByLabel('Video address')).toHaveValue(vimeo)
+  await page.getByLabel('Video address').fill('')
+  await save(page, 'Video')
+  await expect(page.getByText('No video yet.')).toBeVisible()
+  await visitor.goto('/jobs/section-photos')
+  await expect(headings(visitor)).toHaveText(['Photos'])
+})
+
+test('a gallery needs an image and a description for each, and takes eight', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Section Gallery')
+  await open(page, '/settings/careers')
+  await button(page, 'Add image').click()
+  const first = entry(page, 'Image 1')
+  const description = first.getByLabel('Description of the image')
+  await description.fill('   ')
+  await button(page, 'Save gallery').click()
+  await expect(first.getByLabel('Choose image')).toBeFocused()
+  await expect(first.getByLabel('Choose image')).toHaveAccessibleDescription(
+    'Choose an image.',
+  )
+  await expect(description).toHaveAccessibleDescription('Describe the image.')
+  // What is said last is about the last choice.
+  for (const [buffer, message] of [
+    [Buffer.from('GIF89a, and more'), 'Use a PNG or JPEG image.'],
+    [
+      Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024)]),
+      'The image must be 5 MB or smaller.',
+    ],
+  ] as const) {
+    await first.getByLabel('Choose image').setInputFiles({ ...photo, buffer })
+    await expect(first.getByLabel('Choose image')).toHaveAccessibleDescription(
+      message,
+    )
+  }
+  await first.getByLabel('Choose image').setInputFiles(photo)
+  await expect(first.getByLabel('Replace image')).toBeAttached()
+  await button(page, 'Save gallery').click()
+  await expect(description).toBeFocused()
+  await expect(description).toHaveAccessibleDescription('Describe the image.')
+  await description.fill('One')
+  const form = page.getByRole('form', { name: 'Gallery' })
+  for (let count = 2; count <= 8; count++)
+    await button(form, 'Add image').click()
+  await expect(button(form, 'Add image')).toBeDisabled()
+  await expect(page.getByText('A section has at most 8 images.')).toBeVisible()
+  await button(page, 'Save gallery').click()
+  await expect(entry(page, 'Image 2').getByLabel('Choose image')).toBeFocused()
+  for (let count = 8; count >= 2; count--)
+    await button(page, `Remove image ${count}`).press('Enter')
+  await save(page, 'Gallery')
+  await expect(page.getByText('1 image', { exact: true })).toBeVisible()
+})
+
 test('only who may edit the post gets the tab', async ({ page, browser }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Section Rights')
   const mia = await addTeammate(page, browser, 'Mia Mate')
@@ -503,6 +772,29 @@ test('only who may edit the post gets the tab', async ({ page, browser }) => {
 
 test.describe('with careers pages on their own hostname', () => {
   test.use({ baseURL: 'http://localhost:3104' })
+
+  // Nothing here reaches another site, see playwright.config.ts.
+  test('a video that cannot be found is not saved', async ({ page }) => {
+    await signUpWithCompany(page, 'Owner', 'Section Videos')
+    await open(page, '/settings/careers')
+    await button(page, 'Add video').click()
+    const address = page.getByLabel('Video address')
+    await expect(address).toBeFocused()
+    await address.fill('https://www.youtube.com/@jawed')
+    await button(page, 'Save video').click()
+    await expect(address).toBeFocused()
+    await expect(address).toHaveAccessibleDescription(
+      'Enter the address of a YouTube or Vimeo video.',
+    )
+    await address.fill('youtu.be/jNQXAC9IVRw')
+    await button(page, 'Save video').click()
+    await expect(
+      page.getByRole('alert').getByText(/^Could not get this video\./),
+    ).toBeVisible()
+    await expect(address).toHaveValue('youtu.be/jNQXAC9IVRw')
+    await page.reload()
+    await expect(page.getByText('No video yet.')).toBeVisible()
+  })
 
   test('photos load there too', async ({ page }) => {
     await signUpWithCompany(page, 'Owner', 'Section Hosts')
