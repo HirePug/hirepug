@@ -206,9 +206,11 @@ for (const [when, company] of [
 
 test('a draft that is saved last does not hide another save', async ({
   page,
-}) => {
+}, { repeatEachIndex }) => {
   page.on('dialog', (dialog) => dialog.accept())
-  await signUpWithCompany(page, 'Olga Owner', 'Outrun Drafts')
+  // Another company each time with --repeat-each.
+  const company = `Outrun Drafts ${repeatEachIndex}`
+  await signUpWithCompany(page, 'Olga Owner', company)
   await createBoard(page, 'Baker', { Screening: ['Ann One'] })
   await page.getByRole('link', { name: 'Ann One' }).click()
   await expect(heading(page, 'Ann One')).toBeVisible()
