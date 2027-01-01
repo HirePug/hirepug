@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { createSign, generateKeyPairSync } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { inspect } from 'node:util'
 import { eq } from 'drizzle-orm'
+import { escapeLiteral } from 'pg'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isWaitingForCode, listSessions } from '#/server/auth.ts'
 import { getDb, getPool } from '#/server/db/client.ts'
@@ -147,6 +149,17 @@ async function withTwoFactor(passwordless = false) {
   return { ...server, server, ...person, ...on }
 }
 
+/** Sends a code to check, and returns the code of the error, if any. */
+const sendCode = async (
+  { request }: Server,
+  cookie: string,
+  code: string,
+  path = 'totp',
+) =>
+  (await json(await request(`/two-factor/verify-${path}`, { code }, cookie)))
+    .code
+const locked = 'ACCOUNT_TEMPORARILY_LOCKED'
+
 const signedIn = async ({ request }: Server, cookie: string) =>
   (await (await request('/get-session', undefined, cookie)).text()) !== 'null'
 
@@ -171,6 +184,7 @@ describe('turning it on', () => {
       cookie,
     )
     expect(await json(wrong)).toMatchObject({ code: 'INVALID_CODE' })
+    expect((await stored())?.failedVerificationCount).toBe(0)
     // Not on yet, so nothing is asked.
     expect(await signedIn(server, cookiesOf(await signIn(server)))).toBe(true)
 
@@ -493,28 +507,37 @@ describe('signing in', () => {
   })
 
   it('asks for the code after a password reset too', async () => {
-    const { server, request } = await withTwoFactor()
+    const { server, request, key } = await withTwoFactor()
+    const waiting = [await ways.password(server), await ways.Google(server)]
     await request('/request-password-reset', { email, redirectTo: '/reset' })
     const { text } = send.mock.lastCall![0]
     const token = /reset-password\/([^?]+)/.exec(text)![1]!
     const newPassword = 'another horse'
     const reset = await request('/reset-password', { token, newPassword })
     expect(reset.status).toBe(200)
+    for (const cookie of waiting) {
+      expect(await sendCode(server, cookie, totp(key))).toBe(
+        'INVALID_TWO_FACTOR_COOKIE',
+      )
+    }
     expect(await sessions()).toEqual([])
+    expect((await stored())?.failedVerificationCount).toBe(0)
+
     const response = await signIn(server, { password: newPassword })
-    expect(await json(response)).toMatchObject({ twoFactorRedirect: true })
+    expect(await json(response.clone())).toMatchObject({
+      twoFactorRedirect: true,
+    })
+    const again = cookiesOf(response)
+    expect(await sendCode(server, again, totp(key))).toBeUndefined()
+    expect(await sessions()).toHaveLength(1)
   })
 
   it('ends after 5 wrong codes, and after 10 in a row waits 15 minutes', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const { server, request, key, backupCodes } = await withTwoFactor()
+    const { server, key, backupCodes } = await withTwoFactor()
     const start = async () => cookiesOf(await signIn(server))
-    const attempt = async (cookie: string, code: string, path = 'totp') =>
-      (
-        await json(
-          await request(`/two-factor/verify-${path}`, { code }, cookie),
-        )
-      ).code
+    const attempt = (cookie: string, code: string, path?: string) =>
+      sendCode(server, cookie, code, path)
     const tooMany = 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE'
 
     const first = await start()
@@ -532,7 +555,6 @@ describe('signing in', () => {
       expect(await attempt(second, wrongCode)).toBe('INVALID_CODE')
     }
     expect(await attempt(second, wrongCode)).toBe(tooMany)
-    const locked = 'ACCOUNT_TEMPORARILY_LOCKED'
     expect(await attempt(await start(), totp(key))).toBe(locked)
     expect(await attempt(await start(), backupCodes[0]!, 'backup-code')).toBe(
       locked,
@@ -544,6 +566,72 @@ describe('signing in', () => {
     expect(await attempt(await start(), totp(key))).toBeUndefined()
     expect(await sessions()).toHaveLength(2)
   })
+
+  it('checks 10 wrong codes at most when more come at once', async () => {
+    const { server } = await withTwoFactor()
+    const waiting: string[] = []
+    for (let i = 0; i < 14; i++) waiting.push(cookiesOf(await signIn(server)))
+    const answers = await Promise.all(
+      waiting.map((cookie) => sendCode(server, cookie, wrongCode)),
+    )
+    expect(answers.sort()).toEqual([
+      ...Array.from({ length: 4 }, () => locked),
+      ...Array.from({ length: 10 }, () => 'INVALID_CODE'),
+    ])
+  })
+
+  it('counts a wrong code once, and a right one starts again', async () => {
+    const { server, cookie, key, backupCodes } = await withTwoFactor()
+    const count = async () => (await stored())?.failedVerificationCount
+    const waiting = cookiesOf(await signIn(server))
+    await sendCode(server, waiting, wrongCode)
+    expect(await count()).toBe(1)
+    await sendCode(server, cookie, 'x', 'backup-code')
+    expect(await count()).toBe(2)
+    expect(await sendCode(server, waiting, totp(key))).toBeUndefined()
+    expect(await count()).toBe(0)
+
+    await sendCode(server, cookie, wrongCode)
+    expect(await count()).toBe(1)
+    // Nothing is checked for a sign-in that has ended.
+    expect(await sendCode(server, waiting, wrongCode)).toBe(
+      'INVALID_TWO_FACTOR_COOKIE',
+    )
+    expect(await count()).toBe(1)
+    const right = backupCodes[0]!
+    expect(await sendCode(server, cookie, right, 'backup-code')).toBeUndefined()
+    expect(await count()).toBe(0)
+  })
+
+  it.each([
+    ['a password', false],
+    ['no password', true],
+  ])(
+    'also limits who has a session already, with %s',
+    async (_, passwordless) => {
+      const { server, request, cookie, key, backupCodes } =
+        await withTwoFactor(passwordless)
+      for (let i = 0; i < 5; i++) {
+        expect(await sendCode(server, cookie, wrongCode)).toBe('INVALID_CODE')
+        expect(await sendCode(server, cookie, 'x', 'backup-code')).toBe(
+          'INVALID_BACKUP_CODE',
+        )
+      }
+      const { cookie: waiting } = await server.google()
+      for (const sender of [cookie, waiting]) {
+        expect(await sendCode(server, sender, totp(key))).toBe(locked)
+        expect(
+          await sendCode(server, sender, backupCodes[0]!, 'backup-code'),
+        ).toBe(locked)
+      }
+      if (passwordless) {
+        const body = { password: totp(key) }
+        const off = await request('/two-factor/disable', body, cookie)
+        expect(await json(off)).toMatchObject({ code: locked })
+      }
+      expect(await stored()).toBeDefined()
+    },
+  )
 })
 
 describe('turning it off', () => {
@@ -613,7 +701,6 @@ describe('turning it off', () => {
     const wrong = await Promise.all(
       Array.from({ length: 12 }, () => turnOff(wrongCode)),
     )
-    const locked = 'ACCOUNT_TEMPORARILY_LOCKED'
     expect(wrong.filter((code) => code === locked)).toHaveLength(2)
     expect(await turnOff(totp(key))).toBe(locked)
 
@@ -629,13 +716,23 @@ describe('turning it off', () => {
 
 it('can be turned off in the database, as docs/configuration.md says', async () => {
   const { server, id } = await withTwoFactor()
+  const irish = "o'brien@example.com"
+  await getDb().update(user).set({ email: irish })
   const docs = readFileSync('docs/configuration.md', 'utf8')
-  const commands = /<<'SQL'\n([\s\S]+?)\nSQL\n/.exec(docs)![1]!
+  const [, command, commands] = /^(docker .+) <<'SQL'\n([\s\S]+?)\nSQL\n/m.exec(
+    docs,
+  )!
+  const typed = command!.replace('person@example.com', "O'Brien@example.com")
+  const sent = execFileSync('bash', [
+    '-c',
+    `docker() { printf '%s\\n' "$@"; }\n${typed}`,
+  ]).toString()
+  const given = /^email=(.+)$/m.exec(sent)![1]!
   // As psql does it.
-  await getPool().query(commands.replaceAll(":'email'", "'Ada@example.com'"))
+  await getPool().query(commands!.replaceAll(":'email'", escapeLiteral(given)))
   expect(await stored()).toBeUndefined()
   expect(await sessions()).toEqual([])
-  const cookie = cookiesOf(await signIn(server))
+  const cookie = cookiesOf(await signIn(server, { email: irish }))
   expect(await signedIn(server, cookie)).toBe(true)
   expect(await sessions()).toMatchObject([{ userId: id }])
 })
