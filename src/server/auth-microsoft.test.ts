@@ -133,13 +133,16 @@ async function addPerson(address: string, emailVerified: boolean) {
     .returning()
   if (emailVerified) return
   // Without a password, the account would count as one that is being made.
-  await getDb().insert(account).values({
-    userId: person!.id,
-    accountId: person!.id,
+  await addPassword(person!.id)
+}
+
+const addPassword = (userId: string) =>
+  getDb().insert(account).values({
+    userId,
+    accountId: userId,
     providerId: 'credential',
     password: 'hash',
   })
-}
 
 const noQueue = () => Promise.reject(new Error('no queue'))
 
@@ -824,6 +827,55 @@ describe('an address that Microsoft did not confirm', () => {
       const opened = await request(emailedPath())
       expect(opened.headers.get('location')).toBe('/dashboard')
       expect(cookiesOf(opened)).toContain('session_token')
+    },
+  )
+
+  it('gets one email when Microsoft is connected just before the second attempt asks for a password', async () => {
+    const { microsoft } = await startServer(withMail)
+    let second: ReturnType<typeof microsoft> | undefined
+    let restore = () => {}
+    const undo = beforeQuery('insert into "account"', () => {
+      undo()
+      // The first attempt waits here until the second one gets to its query.
+      return new Promise<void>((goOn) => {
+        restore = beforeQuery('not exists', () => {
+          goOn()
+          return first
+        })
+        second = microsoft()
+      })
+    })
+    const first = microsoft()
+    const { answer, location } = await first
+    expect(location).toBe(mustConfirm)
+    expect((await second!).answer).toEqual(answer)
+    restore()
+    expect(await linked()).toEqual([{ email }])
+    expect(await getDb().select().from(session)).toEqual([])
+    expect(send.mock.calls.map(([{ subject }]) => subject)).toEqual([
+      'Verify your email for HirePug',
+    ])
+  })
+
+  it.each([
+    ['only another Microsoft account', 50, false, []],
+    ['only another Microsoft account', 70, false, [[hasAccount]]],
+    ['a password too', 5, true, [[hasAccount]]],
+    ['a password too', 70, true, [[hasAccount]]],
+  ])(
+    'with %s, made %i seconds ago, gets the right email',
+    async (_, seconds, password, emails) => {
+      const { microsoft } = await startServer(withMail)
+      const { answer } = await microsoft()
+      const [person] = await getDb()
+        .update(user)
+        .set({ createdAt: new Date(Date.now() - seconds * 1000) })
+        .returning()
+      if (password) await addPassword(person!.id)
+      send.mockClear()
+      says({ oid: 'someone-else-at-microsoft' })
+      expect((await microsoft()).answer).toEqual(answer)
+      expect(send.mock.calls).toEqual(emails)
     },
   )
 
