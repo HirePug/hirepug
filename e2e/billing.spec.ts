@@ -1755,14 +1755,18 @@ test.describe('with billing on', () => {
 
     // Two minutes after the checkout, the page stops asking for the plan. The
     // menu goes on asking for the number of unread notifications.
-    const { pathname } = new URL((await plan).url())
-    await page.clock.runFor(120_000)
-    let asked = 0
+    const asks = [(await plan).request()]
+    const { pathname } = new URL(asks[0].url())
     page.on('request', (request) => {
-      if (new URL(request.url()).pathname === pathname) asked++
+      if (new URL(request.url()).pathname === pathname) asks.push(request)
     })
+    await page.clock.runFor(120_000)
+    // The page never asks again before it has its answer, and this clock is much
+    // faster than the server.
+    await (await asks.at(-1)?.response())?.finished()
+    const asked = asks.length
     await page.clock.runFor(30_000)
-    expect(asked).toBe(0)
+    expect(asks).toHaveLength(asked)
 
     await queryDatabase(
       'billing',
