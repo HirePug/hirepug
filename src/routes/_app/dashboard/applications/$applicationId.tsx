@@ -778,7 +778,7 @@ function Resume({
 }
 
 // On a phone, the row has room for the number of new emails too.
-const timelineTab = `${tabLink.className} max-sm:px-3 focus-visible:-outline-offset-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
+const timelineTab = `${tabLink.className} max-sm:px-3 data-[state=active]:font-bold data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-3px_0_var(--primary)]`
 
 /** Shows the oldest unread email, if there is one, with the button for older
  * ones when that is right above it and has unread ones. Returns the email if

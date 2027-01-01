@@ -309,6 +309,22 @@ test('a member cannot see, add, change, test or delete webhooks, an admin can', 
   await open(member)
   await add(member, 'https://admin.example.com')
   await expect(rows(member)).toHaveCount(2)
+
+  // Their role changes back while the page is open.
+  await queryDatabase(
+    'open',
+    `update member set role = 'member' where role = 'admin' and organization_id =
+       (select id from organization where name = $1)`,
+    ['Hook Rights'],
+  )
+  await member
+    .getByRole('navigation', { name: 'Settings' })
+    .getByRole('link', { name: 'Webhooks' })
+    .click()
+  await expect(
+    member.getByText('Only owners and admins can do this.'),
+  ).toBeVisible()
+  await expect(rows(member)).toHaveCount(0)
 })
 
 test.describe('with billing on', () => {

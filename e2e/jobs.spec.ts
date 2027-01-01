@@ -7,6 +7,7 @@ import {
   createDraft,
   departmentField,
   expect,
+  holdSending,
   newVisitor,
   publishDraft,
   publishJob,
@@ -992,5 +993,184 @@ test('the focus ring of a tab, and of what is in the table, is whole', async ({
         .boundingBox())!
       expect([x, wide]).toEqual([above.x, above.width])
     }
+  }
+})
+
+test('on a phone, the chosen status is whole in its row', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 500 })
+  await signUpWithCompany(page, 'Owner', 'Chosen Ones')
+  await createDraft(page, 'Cook', 'Food')
+  await page.goto('/dashboard/jobs', { waitUntil: 'networkidle' })
+  const row = page.getByRole('navigation', { name: 'Job status' })
+  const status = (name: string) => row.getByRole('link', { name })
+  const expectWhole = async (name: string) => {
+    await expect(row.locator('[aria-current=page]')).toHaveText(name)
+    await expect
+      .poll(() =>
+        status(name).evaluate((link) => {
+          const { left, right } = link.getBoundingClientRect()
+          const edge = link.closest('nav')!.getBoundingClientRect()
+          return Math.max(edge.left - left, right - edge.right)
+        }),
+      )
+      .toBeLessThan(1)
+  }
+  const scrollY = () => page.evaluate(() => window.scrollY)
+  await page.evaluate(() => window.scrollTo(0, 40))
+  // Only its first pixels show.
+  const cut = (await status('Archived').boundingBox())!
+  await page.mouse.click(cut.x + 5, cut.y + 20)
+  await expectWhole('Archived')
+  await expect(page.getByText('No archived jobs')).toBeVisible()
+  expect(await scrollY()).toBe(40)
+  await page.reload({ waitUntil: 'networkidle' })
+  await expectWhole('Archived')
+  await row.evaluate((element) => (element.scrollLeft = 0))
+  await status('Draft').click()
+  await expectWhole('Draft')
+  await page.goBack()
+  await expectWhole('Archived')
+
+  await page.goto('/dashboard/jobs?status=closed', { waitUntil: 'networkidle' })
+  await expectWhole('Closed')
+  await status('Closed').focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expectWhole('Archived')
+  await expectWholeRing(status('Archived'))
+})
+
+test('on a phone, Tab shows each entry of the main menu with its whole ring', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await signUpWithCompany(page, 'Owner', 'Main Rings')
+  await page.reload({ waitUntil: 'networkidle' })
+  const entries = page
+    .getByRole('navigation', { name: 'Main' })
+    .locator('> a, > button')
+  const all = await entries.all()
+  expect(all.length).toBeGreaterThan(5)
+  await all[0]!.focus()
+  await page.keyboard.press('Shift+Tab')
+  for (const entry of all) {
+    await page.keyboard.press('Tab')
+    await expectWholeRing(entry)
+  }
+  for (const entry of all.slice(0, -1).reverse()) {
+    await page.keyboard.press('Shift+Tab')
+    await expectWholeRing(entry)
+  }
+})
+
+test('on a phone, the keyboard scrolls a table to a whole stage menu', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 375, height: 800 })
+  await signUpWithCompany(page, 'Owner', 'Whole Menus')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Ben Two', 'Cas Three'],
+  })
+  const long = 'A long talk with everyone in the kitchen'
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 where name = 'Interview' and job_id = $1`,
+    [board.split('/')[3]!, long],
+  )
+  await page.goto(`${board}?view=table`, { waitUntil: 'networkidle' })
+  const menu = page.locator('button[id^=stage-]').nth(1)
+  const table = page.locator('[data-slot=table-container]')
+  const scrolled = () => table.evaluate(({ scrollLeft }) => scrollLeft)
+  /** Shows this much of the menu, at the right or the left of the table. */
+  const showPart = (at: 'right' | 'left') =>
+    menu.evaluate((element, side) => {
+      const box = element.closest('[data-slot=table-container]')!
+      const { left, right } = element.getBoundingClientRect()
+      const edge = box.getBoundingClientRect()
+      box.scrollLeft +=
+        side === 'right' ? left + 40 - edge.right : right - 40 - edge.left
+    }, at)
+  const controls = table.locator('a, button, input')
+  const at = await controls.evaluateAll((all) =>
+    all.findIndex(
+      (one) => one === document.querySelectorAll('button[id^=stage-]')[1],
+    ),
+  )
+  for (const [key, from] of [
+    ['Tab', at - 1],
+    ['Shift+Tab', at + 1],
+  ] as const) {
+    for (const side of ['right', 'left'] as const) {
+      await controls
+        .nth(from)
+        .evaluate((element) => element.focus({ preventScroll: true }))
+      await showPart(side)
+      await page.keyboard.press(key)
+      await expectWholeRing(menu)
+    }
+  }
+
+  // With the mouse, nothing scrolls sideways.
+  await showPart('right')
+  const before = await scrolled()
+  const box = (await menu.boundingBox())!
+  await page.mouse.click(box.x + 20, box.y + 20)
+  await page.getByRole('menuitem', { name: 'Screening' }).click()
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeEnabled()
+  await expect(menu).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  const { release } = await holdSending(page)
+  await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: long }).press('Enter')
+  await expect(menu).toHaveAccessibleName(new RegExp(long))
+  await expect(() => expectWholeRing(menu)).toPass({ timeout: 5000 })
+  release()
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeEnabled()
+  await expectWholeRing(menu)
+})
+
+test('on a phone, the ring of a long description stops at the save bar', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 375, height: 667 })
+  await signUpWithCompany(page, 'Owner', 'Tidy Bars')
+  await createDraft(page, 'Cook', 'Food')
+  const details = page.url()
+  for (const path of [details, '/dashboard/jobs/new']) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    const text = page.getByRole('textbox', { name: 'Description' })
+    await text.fill(
+      Array.from({ length: 40 }, (_, n) => `Line ${n}`).join('\n'),
+    )
+    await text.evaluate((element) => {
+      const { top } = element.getBoundingClientRect()
+      window.scrollBy({ top: top - 100, behavior: 'instant' })
+    })
+    const bar = (await page.locator('[data-save-bar]').boundingBox())!
+    expect(bar.y + bar.height).toBeCloseTo(667, 0)
+    /** What is left and right of the bar, and beside the text above it. */
+    const beside = async () => {
+      const clips = [0, bar.x + bar.width].flatMap((x) => [
+        { x, y: bar.y, width: bar.x, height: bar.height },
+        { x, y: bar.y - 100, width: bar.x, height: 90 },
+      ])
+      const pictures = []
+      for (const clip of clips)
+        pictures.push((await page.screenshot({ clip })).toString('base64'))
+      return pictures
+    }
+    await expect(text).toBeFocused()
+    const [left, leftAbove, right, rightAbove] = await beside()
+    await text.evaluate((element) => element.blur())
+    const without = await beside()
+    expect(left).toBe(without[0])
+    expect(right).toBe(without[2])
+    // The ring is there.
+    expect(leftAbove).not.toBe(without[1])
+    expect(rightAbove).not.toBe(without[3])
+    page.once('dialog', (question) => question.accept())
   }
 })

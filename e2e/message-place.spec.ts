@@ -671,6 +671,85 @@ test('Tab into the description shows all of it above a message, if it fits', asy
   }
 })
 
+test('coming back from another window leaves the page where it was', async ({
+  page,
+}) => {
+  await openDetails(page, 'Other Windows')
+  await (
+    await failLater(page)
+  )()
+  const text = page.getByRole('textbox', { name: 'Description' })
+  await button(page, 'Link').and(page.locator('[title]')).focus()
+  await expect(async () => {
+    await page.keyboard.press('Tab')
+    await expect(text).toBeFocused({ timeout: 100 })
+  }).toPass()
+  await page.mouse.move(600, 300)
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(() => scrollY(page)).toBe(0)
+  await nextPicture(page)
+  await expect(text).not.toBeInViewport({ ratio: 1 })
+  // What a browser sends then. Playwright makes each page believe that its
+  // window always has the focus.
+  await text.evaluate((element) => {
+    element.dispatchEvent(new FocusEvent('blur'))
+    element.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    window.dispatchEvent(new FocusEvent('blur'))
+    window.dispatchEvent(new FocusEvent('focus'))
+    element.dispatchEvent(new FocusEvent('focus'))
+    element.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+  })
+  await nextPicture(page)
+  expect(await scrollY(page)).toBe(0)
+})
+
+/** What moves someone, on the board and in a table. */
+const stageMenu = (page: Page) => page.locator('main button[id^=stage-]')
+const undoButton = (page: Page) => button(page, 'Undo')
+/** In an open menu. Someone can be in the first one already. */
+const otherStage = (page: Page) =>
+  page
+    .getByRole('menuitem')
+    .filter({ hasNot: page.getByLabel('Current') })
+    .first()
+
+/** Moves who has the focus to another stage, with the keyboard. */
+async function choose(page: Page) {
+  await page.keyboard.press('Enter')
+  await otherStage(page).focus()
+  await page.keyboard.press('Enter')
+}
+
+/** What has the focus, on the board its whole card, is above the messages. */
+const expectClear = (page: Page) =>
+  expect(async () => {
+    const focused = page.locator('main :focus')
+    await expect(focused).toHaveCount(1)
+    const box = await focused.evaluate((element) => {
+      const shown = element.closest('main li') ?? element
+      const { top, bottom } = shown.getBoundingClientRect()
+      return { top, bottom, undo: element.textContent === 'Undo' }
+    })
+    const tops = await message(page).evaluateAll((all) =>
+      all.map((one) => one.getBoundingClientRect().top),
+    )
+    const top = Math.min(...tops)
+    // The message is above the note with "Undo".
+    if (box.undo && box.bottom > top)
+      return expectAbove(message(page).first(), undoButton(page))
+    expect(box.top).toBeGreaterThanOrEqual(0)
+    expect(box.bottom + 5).toBeLessThanOrEqual(top)
+  }).toPass({ timeout: 5000 })
+
+/** Scrolls until it ends this far below the top of the message. */
+const toMessage = (locator: Locator, below: number) =>
+  locator.evaluate((element, more) => {
+    const box = element.closest('main li') ?? element
+    const toast = document.querySelector('[data-sonner-toast]')!
+    const { top } = toast.getBoundingClientRect()
+    window.scrollBy(0, box.getBoundingClientRect().bottom - top - more)
+  }, below)
+
 test('a change with the keyboard keeps its focus above a message', async ({
   page,
 }) => {
@@ -681,9 +760,7 @@ test('a change with the keyboard keeps its focus above a message', async ({
     Applied: Array.from({ length: 12 }, (_, n) => `Person ${n + 1}`),
     Interview: Array.from({ length: 9 }, (_, n) => `Guest ${n + 1}`),
   })
-  const menu = page.locator('main button[id^=stage-]')
-  const undo = button(page, 'Undo')
-  const focused = page.locator('main :focus')
+  const undo = undoButton(page)
   let refuse = false
   await page.route('**/_serverFn/**', (route) =>
     refuse && route.request().method() === 'POST'
@@ -697,46 +774,12 @@ test('a change with the keyboard keeps its focus above a message', async ({
     await (
       await failLater(page)
     )()
-    const it = menu.nth(6)
-    await it.evaluate((element, more) => {
-      const box = element.closest('main li') ?? element
-      const toast = document.querySelector('[data-sonner-toast]')!
-      const { top } = toast.getBoundingClientRect()
-      window.scrollBy(0, box.getBoundingClientRect().bottom - top - more)
-    }, below)
+    const it = stageMenu(page).nth(6)
+    await toMessage(it, below)
     await nextPicture(page)
     await it.evaluate((element) => element.focus({ preventScroll: true }))
     return it
   }
-  // Someone can be there already.
-  const otherStage = page
-    .getByRole('menuitem')
-    .filter({ hasNot: page.getByLabel('Current') })
-    .first()
-  const choose = async () => {
-    await page.keyboard.press('Enter')
-    await otherStage.focus()
-    await page.keyboard.press('Enter')
-  }
-  const expectClear = () =>
-    expect(async () => {
-      await expect(focused).toHaveCount(1)
-      const box = await focused.evaluate((element) => {
-        const shown = element.closest('main li') ?? element
-        const { top, bottom } = shown.getBoundingClientRect()
-        return { top, bottom, undo: element.textContent === 'Undo' }
-      })
-      const tops = await message(page).evaluateAll((all) =>
-        all.map((one) => one.getBoundingClientRect().top),
-      )
-      const top = Math.min(...tops)
-      // The message is above the note with "Undo".
-      if (box.undo && box.bottom > top)
-        return expectAbove(message(page).first(), undo)
-      expect(box.top).toBeGreaterThanOrEqual(0)
-      expect(box.bottom + 5).toBeLessThanOrEqual(top)
-    }).toPass({ timeout: 5000 })
-
   for (const size of [phone, { width: 1280, height: 800 }]) {
     await page.setViewportSize(size)
     for (const path of [
@@ -747,21 +790,21 @@ test('a change with the keyboard keeps its focus above a message', async ({
       await test.step(`${path} at ${size.width}px`, async () => {
         for (const below of [-4, 20]) {
           await open(path, below)
-          await choose()
+          await choose(page)
           await expect(undo).toBeEnabled()
-          await expectClear()
+          await expectClear(page)
           await undo.evaluate((element) => {
             element.focus({ preventScroll: true })
           })
           await page.keyboard.press('Enter')
           await expect(undo).toHaveCount(0)
-          await expectClear()
+          await expectClear(page)
 
           await open(path, below)
           refuse = true
-          await choose()
+          await choose(page)
           await expect(message(page)).toHaveCount(2)
-          await expectClear()
+          await expectClear(page)
 
           // Without a change, nothing scrolls.
           const it = await open(path, below)
@@ -780,11 +823,110 @@ test('a change with the keyboard keeps its focus above a message', async ({
           }
           // Nor with the mouse.
           await it.click({ position: { x: 10, y: 5 } })
-          await otherStage.click()
+          await otherStage(page).click()
           await expect(undo).toBeEnabled()
           expect(await scrollY(page)).toBe(before)
         }
       })
+    }
+  }
+})
+
+test('the last "Show more" beside a message gives the focus to a name above it', async ({
+  page,
+}) => {
+  test.slow()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Last Cards')
+  const board = await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 55 }, (_, n) => `Person ${n + 1}`),
+  })
+  const more = button(page, /^Show (\d+ )?more$/)
+  for (const size of [phone, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(size)
+    for (const [path, count] of [
+      [board, 50],
+      ['/dashboard/candidates?shown=40', 40],
+    ] as const) {
+      await page.goto(path, { waitUntil: 'networkidle' })
+      await (
+        await failLater(page)
+      )()
+      await expect(stageMenu(page)).toHaveCount(count)
+      await toMessage(more, -4)
+      await nextPicture(page)
+      await more.evaluate((element: HTMLElement) =>
+        element.focus({ preventScroll: true }),
+      )
+      await page.keyboard.press('Enter')
+      await expect(stageMenu(page)).toHaveCount(55)
+      await expect(more).toHaveCount(0)
+      await expect(page.locator('main :focus')).toHaveText(/^Person \d+$/)
+      await expectClear(page)
+    }
+  }
+})
+
+test('an "Undo" that is refused keeps the focus above its message', async ({
+  page,
+}) => {
+  test.slow()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signUpWithCompany(page, 'Olga Owner', 'Refused Undos')
+  const board = await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 12 }, (_, n) => `Person ${n + 1}`),
+    Interview: Array.from({ length: 9 }, (_, n) => `Guest ${n + 1}`),
+  })
+  const undo = undoButton(page)
+  for (const size of [phone, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(size)
+    for (const path of [
+      board,
+      `${board}?view=table`,
+      '/dashboard/candidates',
+    ]) {
+      // A lost connection, which Undo can try again, and a faster teammate.
+      for (const isFinal of [false, true]) {
+        await test.step(`${path} at ${size.width}px, ${isFinal}`, async () => {
+          await page.goto(path, { waitUntil: 'networkidle' })
+          await (
+            await failLater(page)
+          )()
+          const it = stageMenu(page).nth(6)
+          const id = (await it.getAttribute('id'))!.replace('stage-', '')
+          const [from] = await queryDatabase<{ stage_id: string }>(
+            'open',
+            'select stage_id from application where id = $1',
+            [id],
+          )
+          await toMessage(it, 20)
+          await nextPicture(page)
+          await it.evaluate((element) => element.focus({ preventScroll: true }))
+          await choose(page)
+          await expect(undo).toBeEnabled()
+          // Back where it was already.
+          if (isFinal)
+            await queryDatabase(
+              'open',
+              'update application set stage_id = $2 where id = $1',
+              [id, from!.stage_id],
+            )
+          else
+            await page.route('**/_serverFn/**', (route) =>
+              route.request().method() === 'POST'
+                ? route.abort()
+                : route.fallback(),
+            )
+          await undo.evaluate((element) =>
+            element.focus({ preventScroll: true }),
+          )
+          await page.keyboard.press('Enter')
+          await expect(message(page)).toHaveCount(2)
+          await expect(undo).toHaveCount(isFinal ? 0 : 1)
+          await expectClear(page)
+          await page.unroute('**/_serverFn/**')
+        })
+      }
     }
   }
 })
@@ -955,7 +1097,10 @@ test('at the end of a page nothing moves when a message goes or gets shorter', a
     await expect(
       page.getByRole('heading', { name: 'Candidates', exact: true }),
     ).toBeVisible()
+    // At the top of the new page, before this scrolls down again.
+    await expect(roomy).toHaveCount(0)
     await toEnd(page)
+    await nextPicture(page)
     await expect(roomy).toHaveCount(0)
   }
 })

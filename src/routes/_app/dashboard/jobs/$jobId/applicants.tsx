@@ -533,7 +533,7 @@ function StageTabs({
           aria-current={id === tab ? 'page' : undefined}
           className={cn(
             tabLink.className,
-            'gap-1.5 focus-visible:-outline-offset-3',
+            'gap-1.5',
             id === tab && tabLink.activeProps.className,
           )}
         >
