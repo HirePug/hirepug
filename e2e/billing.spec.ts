@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+  agreeBox,
   createDraft,
   expect,
   newVisitor,
@@ -2456,7 +2457,7 @@ test.describe('with billing on', () => {
         mimeType: 'application/pdf',
         buffer: Buffer.from('%PDF-1.7'),
       })
-      await visitor.getByRole('checkbox').check()
+      await agreeBox(visitor).check()
       // Faster than this is a bot.
       await visitor.waitForTimeout(3000)
       await visitor.getByRole('button', { name: 'Send application' }).click()

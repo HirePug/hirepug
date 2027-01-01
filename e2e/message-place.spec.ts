@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import {
+  keepFor,
   addCandidate,
   composer,
   createBoard,
@@ -1119,8 +1120,7 @@ test('with a question open, Tab reaches the close button of a message', async ({
   )
   await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
   await page.getByLabel('Delete them automatically').check()
-  await button(page, 'Other').click()
-  await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+  await keepFor(page, '1')
   await expect(page.getByText(/1 candidate would be deleted/)).toBeVisible()
   await button(page, 'Save changes').click()
   const question = page.getByRole('alertdialog')

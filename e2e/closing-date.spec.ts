@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+  agreeBox,
   addCandidate,
   addTeammate,
   chooseDepartment,
@@ -353,7 +354,7 @@ test('the background job closes a job after its closing date', async ({
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
 
   await expire(jobId)
   await expect

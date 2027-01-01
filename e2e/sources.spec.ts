@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page, Request } from '@playwright/test'
 import {
+  agreeBox,
   addCandidate,
   addTeammate,
   createDraft,
@@ -252,7 +253,7 @@ test('applying records the page, which a changed form cannot fake', async ({
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF-1.7'),
     })
-    await visitor.getByRole('checkbox').check()
+    await agreeBox(visitor).check()
     // Faster than any person, the form counts as spam.
     await visitor.waitForTimeout(3000)
     await visitor.getByRole('button', { name: 'Send application' }).click()

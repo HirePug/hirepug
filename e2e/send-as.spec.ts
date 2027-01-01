@@ -1,5 +1,6 @@
 import type { Page, Request } from '@playwright/test'
 import {
+  agreeBox,
   addCandidate,
   composer,
   createDraft,
@@ -365,7 +366,7 @@ test('a job has a confirmation email of its own', async ({
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   // Faster than this is a bot.
   await visitor.waitForTimeout(3000)
   await visitor.getByRole('button', { name: 'Send application' }).click()

@@ -1,5 +1,6 @@
 import type { FrameLocator, Page, Request } from '@playwright/test'
 import {
+  agreeBox,
   expect,
   expectToFit,
   newVisitor,
@@ -35,7 +36,7 @@ async function fill(at: Page | FrameLocator, email: string) {
   await at.getByLabel('Full name').fill('Ada Prover')
   await at.getByLabel('Email').fill(email)
   await at.getByLabel(/Resume/).setInputFiles(pdf('%PDF-1.7'))
-  await at.getByRole('checkbox').check()
+  await agreeBox(at).check()
   await new Promise((resolve) => setTimeout(resolve, 3000))
 }
 

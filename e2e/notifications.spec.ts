@@ -1,5 +1,6 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import {
+  agreeBox,
   addTeammate,
   createBoard,
   createDraft,
@@ -230,7 +231,7 @@ test('someone who applies shows for the team, whatever emails they want', async 
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   // Faster than any person, the form counts as spam.
   await visitor.waitForTimeout(3000)
   await visitor.getByRole('button', { name: 'Send application' }).click()

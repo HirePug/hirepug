@@ -21,3 +21,9 @@ export async function daysPass(days: number) {
   )
   await deleteExpiredCandidates()
 }
+
+/** The same period with and without consent. */
+export const samePeriod = (days: number) => ({
+  withConsent: days,
+  withoutConsent: days,
+})

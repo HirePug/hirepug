@@ -1,4 +1,5 @@
 import {
+  keepFor,
   addCandidate,
   addTeammate,
   closeJob,
@@ -412,8 +413,7 @@ test('a download that is refused says so on its page', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 })
   await page.goto('/settings/privacy')
   await page.getByLabel('Delete them automatically').check()
-  await page.getByRole('button', { name: 'Other' }).click()
-  await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+  await keepFor(page, '1')
   await expect(
     page.getByText(/1 candidate would be deleted tonight/),
   ).toBeVisible()

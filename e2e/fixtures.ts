@@ -600,6 +600,21 @@ export const resetButton = (page: Page) =>
     .getByRole('group', { name: 'Filters' })
     .getByRole('button', { name: 'Reset' })
 
+/** On the apply form: the box that everyone who applies has to tick. */
+export const agreeBox = (at: Page | FrameLocator) =>
+  at.getByRole('checkbox', { name: /^I agree that/ })
+
+/** In the privacy settings: for people who did not ask to be kept for longer. */
+export const withoutConsent = (page: Page) =>
+  page.getByRole('group', { name: 'Without consent' })
+
+/** Types a number of days there. */
+export async function keepFor(page: Page, days: string) {
+  const period = withoutConsent(page)
+  await period.getByRole('button', { name: 'Other' }).click()
+  await period.getByRole('textbox', { name: 'Delete after' }).fill(days)
+}
+
 /** Asks before someone leaves while their application is being sent. */
 export const leaveQuestion = (at: Page | FrameLocator) =>
   at.getByRole('alertdialog', { name: 'Your application is still being sent' })

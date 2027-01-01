@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { describeDay } from '../src/lib/schedule.ts'
 import {
+  agreeBox,
   addCandidate,
   addTeammate,
   createBoard,
@@ -80,7 +81,7 @@ test('cards tell people who applied from those the team added', async ({
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.7'),
   })
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   // Faster than any person, the form counts as spam.
   await visitor.waitForTimeout(3000)
   await visitor.getByRole('button', { name: 'Send application' }).click()

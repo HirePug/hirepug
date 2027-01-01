@@ -58,6 +58,9 @@ export const KEPT_DAYS = 30
 export const noLongerDeleted =
   'This candidate is no longer in Recently deleted.'
 
+/** What the box to be kept for future openings says, until a company changes it. */
+export const defaultRetentionConsent = 'Keep my details for future openings'
+
 const emailTaken = 'Another candidate has this email address, so'
 
 /** Why someone in Recently deleted cannot be restored. */
@@ -332,7 +335,11 @@ const resume = (required: boolean) =>
       .refine((file) => file || !required, 'Add your resume.'),
   )
 
-export const applicationSchema = (settings: FormSettings) => {
+export const applicationSchema = (
+  settings: FormSettings,
+  /** Whether they have to agree to be kept for future openings. */
+  mustBeKept: boolean,
+) => {
   const unlessHidden = <T extends z.ZodType>(
     field: FormField,
     build: (required: boolean) => T,
@@ -362,6 +369,9 @@ export const applicationSchema = (settings: FormSettings) => {
       text(required, 10_000, 'Write a cover letter.'),
     ),
     consent: z.literal('on', 'Agree to this to apply.'),
+    retentionConsent: mustBeKept
+      ? z.literal('on', 'Tick this box to apply.')
+      : z.literal('on').optional(),
   })
 }
 
