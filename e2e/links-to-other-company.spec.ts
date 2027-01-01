@@ -104,7 +104,7 @@ test('a link opens in its company, signed in or after signing in again', async (
   await page.goto(`${inTwo.application}?tab=emails`)
   await fillSignIn(page, email)
   await expect(page.getByRole('heading', { name: 'Pia Harbor' })).toBeVisible()
-  await expect(page).toHaveURL(new RegExp(`${inTwo.application}\\?tab=emails$`))
+  await expect(page).toHaveURL(`${inTwo.application}?tab=emails#timeline`)
   await expect(switcher(page)).toContainText('Harbor Two')
 
   // The same for the company that they did not use last.
@@ -163,6 +163,30 @@ test('a link opens in its company, signed in or after signing in again', async (
     page.getByRole('heading', { name: 'Candidates', exact: true }),
   ).toBeVisible()
   await expect(switcher(page)).toContainText('Harbor Two')
+})
+
+test('on a phone, a link to a tab of the timeline ends up there after signing in', async ({
+  page,
+}) => {
+  const email = await signUpWithCompany(page, 'Owner', 'Jetty One')
+  const { application } = await addPages(page, 'Jetty Cook', 'Jo Jetty')
+  await page.setViewportSize({ width: 375, height: 700 })
+  for (const [tab, name] of [
+    ['emails', 'Emails'],
+    ['notes', 'Notes'],
+  ] as const) {
+    await page.context().clearCookies()
+    await page.goto(`${application}?tab=${tab}`)
+    await fillSignIn(page, email)
+    await expect(page).toHaveURL(`${application}?tab=${tab}#timeline`)
+    await expect(page.getByRole('tab', { name })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(
+      page.getByRole('heading', { name: 'Timeline' }),
+    ).toBeInViewport()
+  }
 })
 
 test('two pages of different companies that load at once each show their own', async ({
