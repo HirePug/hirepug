@@ -473,7 +473,9 @@ test('a dialog ends above a message, and its top stays where it is', async ({
   await openTeam()
   await zoomedIn()
   const full = await boxOf(dialog)
-  const role = dialog.getByRole('combobox', { name: 'Role of Person 12' })
+  // Who it is differs, because they were added at the same time. Only the last
+  // ones can always scroll to above a message.
+  const role = dialog.getByRole('combobox', { name: /^Role of / }).last()
   await role.scrollIntoViewIfNeeded()
   await role.click()
   await page.getByRole('option', { name: 'Full access' }).click()
