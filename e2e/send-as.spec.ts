@@ -326,8 +326,20 @@ test('a job has a confirmation email of its own', async ({
   page.on('request', (request) => {
     if (isTemplateSave(request)) saves++
   })
+  // The newer list takes longer than the word: once "Blank" has left the list,
+  // no letter can choose it again.
+  let typed = () => {}
+  const untilTyped = new Promise<void>((resolve) => (typed = resolve))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const answer = await route.fetch()
+    const text = await answer.text()
+    if (text.includes('Welcome aboard')) await untilTyped
+    await route.fulfill({ response: answer, body: text })
+  })
   await template(page).focus()
   await page.keyboard.type('Blank', atTypingSpeed)
+  typed()
   const refused = page.getByText(
     'This template cannot be used any more. Choose another one.',
   )
@@ -341,6 +353,7 @@ test('a job has a confirmation email of its own', async ({
   await expect(template(page)).toBeFocused()
   await expect(refused).toHaveCount(1)
   expect(saves).toBe(1)
+  await page.unroute('**/_serverFn/**')
 
   const visitor = await newVisitor(browser, baseURL)
   await visitor.goto(job)
