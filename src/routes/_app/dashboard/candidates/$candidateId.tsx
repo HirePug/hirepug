@@ -145,6 +145,7 @@ function Candidate() {
               <PoolButton
                 candidateId={candidate.id}
                 name={candidate.fullName}
+                hasPersonalData={canManage}
                 pool={candidate.pool}
               />
             )}

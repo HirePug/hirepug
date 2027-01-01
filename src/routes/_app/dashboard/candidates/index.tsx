@@ -8,6 +8,7 @@ import {
   createFileRoute,
   redirect,
   stripSearchParams,
+  useHydrated,
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
@@ -118,13 +119,16 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
   },
   loaderDeps: ({ search }) => search,
   loader: async ({ context: { queryClient }, deps, cause }) => {
+    const knewJobs = queryClient.getQueryData(jobStagesQuery.queryKey)
     const viewer = await queryClient.ensureQueryData(viewerQuery)
-    const inPool =
-      deps.view === 'pool' &&
-      (viewer?.organization?.canManage ||
-        (await queryClient.ensureQueryData(jobStagesQuery)).some(
-          (row) => row.canMove,
-        ))
+    const asksPool =
+      viewer?.organization?.canManage ||
+      (await queryClient.ensureQueryData(jobStagesQuery)).some(
+        (row) => row.canMove,
+      )
+    const inPool = deps.view === 'pool' && asksPool
+    // They can have got the right to see it since. Never fails.
+    if (knewJobs && !asksPool) void queryClient.prefetchQuery(jobStagesQuery)
     const before = inPool
       ? talentPoolQuery(poolListOf(beforeMore(deps)))
       : applicationsQuery(listOf(beforeMore(deps)))
@@ -226,13 +230,15 @@ function Candidates() {
     ...listOptions,
     enabled: asksPool && search.view === 'pool',
   })
-  // Null: they have just lost the right to see it.
-  const seesPool = asksPool && latestPool !== null
+  // They have just lost the right to see it. An answer from before says nothing
+  // in the other view.
+  const isRefused = search.view === 'pool' && latestPool === null
+  const seesPool = asksPool && !isRefused
   const inPool = seesPool && search.view === 'pool'
   const view = inPool ? 'pool' : 'jobs'
   const queryClient = useQueryClient()
   useEffect(() => {
-    if (latestPool !== null) return
+    if (!isRefused) return
     // Also the people from before, under other filters.
     queryClient.removeQueries({
       queryKey: talentPoolKey,
@@ -240,7 +246,13 @@ function Candidates() {
       fetchStatus: 'idle',
     })
     void queryClient.invalidateQueries({ queryKey: jobStagesQuery.queryKey })
-  }, [latestPool, queryClient])
+    // They can get it back, and the pool would open with this answer.
+    return () =>
+      void queryClient.resetQueries({
+        queryKey: talentPoolKey,
+        predicate: ({ state }) => state.data === null,
+      })
+  }, [isRefused, queryClient])
   const canLoad = useCanLoad(search)
   const { data: latestList, isFetching } = useQuery({
     ...applicationsQuery(listOf(search)),
@@ -429,7 +441,7 @@ function Candidates() {
     <FilterSelect
       label="Tag"
       // Its own width, because the tags change with what people add.
-      className="w-[min(11rem,50%-0.375rem)] xl:w-36 xl:max-w-44 xl:flex-none min-[85.375rem]:w-44"
+      className="w-[min(11rem,50%-0.375rem)] sm:w-60"
       title={tags.find(({ id }) => id === tag)?.name}
       value={tag}
       onChange={(value) => change({ tag: value ? [value] : [] })}
@@ -446,25 +458,32 @@ function Candidates() {
       )}
     </FilterSelect>
   )
+  // A press from before the page is ready would be lost.
+  const hydrated = useHydrated()
   const addButton = useRef<HTMLButtonElement>(null)
   const [adding, setAdding] = useState(false)
   if (adding && !inPool) setAdding(false)
   const addPerson = (
-    <Button ref={addButton} onClick={() => setAdding(true)}>
+    <Button
+      ref={addButton}
+      disabled={!hydrated}
+      onClick={() => setAdding(true)}
+    >
       Add person
     </Button>
   )
   const isEmpty = result?.total === 0 && !filtered
-  // The header is lower while there are no candidates. Once it is not, it stays
-  // that way, so that another view does not move the switch.
+  // The header is lower while there are no candidates, and no switch, which would
+  // move with the other view. Once it is not, it stays that way.
   const [isHigh, setHigh] = useState(false)
-  if (result && !isEmpty && !isHigh) setHigh(true)
+  if ((seesPool || (result && !isEmpty)) && !isHigh) setHigh(true)
   const switchRow = seesPool && (
     <div key="view" className="flex flex-wrap items-center gap-3">
       <Segmented
         label="View"
         options={views}
         value={view}
+        disabled={!hydrated}
         onChange={(next) => {
           if (next === view) return
           asked.current = undefined
@@ -509,10 +528,8 @@ function Candidates() {
   if (!isHigh) {
     return (
       <>
-        <PageHeader title="Candidates" actions={!inPool && reviewLink} />
-        {switchRow}
+        <PageHeader title="Candidates" />
         {result ? empty : <LoadingPart />}
-        {dialog}
       </>
     )
   }

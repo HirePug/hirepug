@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useHydrated, useNavigate } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { Bookmark, BookmarkPlus } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { useId, useRef, useState } from 'react'
@@ -105,7 +106,9 @@ export function PoolRows({
                   to="/dashboard/candidates/$candidateId"
                   params={{ candidateId: row.id }}
                   state={{ fromPool: true }}
-                  className={personLinkClass}
+                  // Not in the tables whose columns follow their content: a name
+                  // would get no room there.
+                  className={cn(personLinkClass, 'wrap-anywhere')}
                 >
                   {row.fullName}
                 </Link>
@@ -213,10 +216,13 @@ let failed: string | number = ''
 export function PoolButton({
   candidateId,
   name,
+  hasPersonalData,
   pool,
 }: {
   candidateId: string
   name: string
+  /** Whether the page has the part where the viewer can delete them. */
+  hasPersonalData?: boolean
   /** Null: they are not in it. */
   pool: ApplicationDetails['pool']
 }) {
@@ -246,11 +252,12 @@ export function PoolButton({
       await save()
       toast.dismiss(failed)
       // A list that loads for the first time can be from before the change, and
-      // reloading does not ask for it again.
-      await queryClient.cancelQueries({
-        queryKey: talentPoolKey,
-        type: 'active',
-      })
+      // reloading does not ask for it again. Silent, and not awaited: a page that
+      // waits for it then gets the answer of the reload, instead of failing.
+      void queryClient.cancelQueries(
+        { queryKey: talentPoolKey, type: 'active' },
+        { silent: true },
+      )
       await report(done)
     } catch (error) {
       failed = toast.error(errorMessage(error))
@@ -266,6 +273,13 @@ export function PoolButton({
   const remove = () =>
     change(async () => {
       const { isVisible } = await removeFromPool({ data: { candidateId } })
+      // The pool would open with them in it. Not a list that loads for the first
+      // time: a page can be waiting for it.
+      queryClient.removeQueries({
+        queryKey: talentPoolKey,
+        type: 'inactive',
+        predicate: ({ state }) => state.data !== undefined,
+      })
       if (!isVisible) await leave(candidateId, { view: 'pool' })
     }, 'Removed from the talent pool')
 
@@ -323,9 +337,14 @@ export function PoolButton({
                 </p>
                 {!pool.canRemove && (
                   <p className="text-muted-foreground">
-                    They have no application, so removing them means deleting
-                    them. Owners and admins can do that below, under Personal
-                    data.
+                    {pool.hasAnyApplication
+                      ? 'Their only application is in the sample job, which does not count'
+                      : 'They have no application'}
+                    , so removing them means deleting them. Owners and admins
+                    can{' '}
+                    {hasPersonalData
+                      ? 'do that below, under Personal data.'
+                      : 'delete them.'}
                   </p>
                 )}
               </div>

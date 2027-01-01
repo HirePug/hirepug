@@ -4,7 +4,9 @@ import {
   createBoard,
   createDraft,
   expect,
+  comeBack,
   holdReload,
+  holdScripts,
   holdSending,
   personId,
   queryDatabase,
@@ -168,6 +170,19 @@ test('adds several people from the table of a job', async ({ page }) => {
       '1 of 3 candidates added to the talent pool. The others were in it already.',
     ),
   ).toBeVisible()
+  // When nobody is added, it does not count them.
+  for (const [who, text] of [
+    ['Select all on this page', 'All 3 candidates are'],
+    ['Select Ann One', '1 candidate is'],
+  ] as const) {
+    await expect(page.getByText('Nobody selected')).toBeVisible()
+    await page.getByLabel(who).check()
+    await add(page).press('Enter')
+    await expect(
+      toast(page, `${text} in the talent pool already`),
+    ).toBeVisible()
+  }
+  await expect(toast(page, '0 of')).toHaveCount(0)
   await expect(page.getByText('Nobody selected')).toBeVisible()
   await page.goto(pool)
   await expect(page.getByText('3 people in the talent pool')).toBeVisible()
@@ -318,7 +333,13 @@ test('a member sees and removes someone of another job', async ({
   await names(mia).last().click()
   await expect(mia.getByText('No applications that you can see.')).toBeVisible()
   await expect(button(mia, 'Edit details')).toBeVisible()
+  await added(mia).click()
+  await expect(menu(mia)).toContainText(
+    'They have no application, so removing them means deleting them. Owners and admins can delete them.',
+  )
+  await expect(menu(mia).getByRole('button')).toHaveCount(0)
   await expect(mia.getByText('Personal data')).toHaveCount(0)
+  await mia.keyboard.press('Escape')
   await mia.getByRole('link', { name: 'Talent pool' }).click()
 
   await names(mia).first().click()
@@ -330,8 +351,14 @@ test('a member sees and removes someone of another job', async ({
 
   await added(mia).click()
   await button(menu(mia), 'Remove from talent pool').click()
+  // The pool comes without her, also while it still loads.
+  const release = await holdReload(mia)
   await button(question(mia), 'Remove').click()
   await expect(mia).toHaveURL(pool)
+  await expect(mia.getByText('Loading…')).toBeVisible()
+  await expect(mia.getByText('Ann One')).toHaveCount(0)
+  release()
+  await mia.unrouteAll({ behavior: 'wait' })
   await expect(toast(mia, 'Removed from the talent pool')).toBeVisible()
   await expect(names(mia)).toHaveText(['Never Applied'])
   await expect(heading(mia, 'Candidates')).toBeFocused()
@@ -373,6 +400,158 @@ test('nobody else sees it, also not any more', async ({ page, browser }) => {
   await button(mia, 'Show all candidates').click()
   await expect(names(mia)).toHaveText(['Ann One'])
   await expect(switches(mia)).toHaveCount(0)
+})
+
+test('whoever gets the right back sees the switch again', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Regained')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await fillPool(board, 'Pat Pool')
+  const open = (name: string) =>
+    mia.getByRole('link', { name, exact: true }).click()
+  for (const where of ['the pool', 'a search', 'another page']) {
+    await test.step(where, async () => {
+      await setRole(board, 'can_hire')
+      await mia.goto(pool, { waitUntil: 'networkidle' })
+      await expect(names(mia)).toHaveText(['Pat Pool'])
+      await setRole(board, 'can_review')
+      if (where === 'a search') {
+        await mia.getByLabel('Search by name or email').fill('ann')
+      } else await comeBack(mia)
+      await expect(names(mia)).toHaveText(['Ann One'])
+      await expect(switches(mia)).toHaveCount(0)
+      await mia.waitForLoadState('networkidle')
+      if (where === 'another page') {
+        await open('Home')
+        await expect(heading(mia, 'Home')).toBeVisible()
+      }
+      await setRole(board, 'can_hire')
+      await open('Candidates')
+      await expect(switches(mia)).toBeVisible()
+      await view(mia, 'Talent pool').click()
+      await expect(names(mia)).toHaveText(['Pat Pool'])
+    })
+  }
+})
+
+test('someone of whom only the sample job has an application', async ({
+  page,
+}) => {
+  const company = 'Pool Sample'
+  await signUpWithCompany(page, 'Olga Owner', company, { sample: true })
+  const [sample] = await queryDatabase<{ email: string }>(
+    'open',
+    `select email from candidate join organization on organization.id = organization_id
+     where name = $1 and is_sample limit 1`,
+    [company],
+  )
+  await page.goto(pool)
+  await button(page, 'Add person').click()
+  const dialog = page.getByRole('dialog', { name: 'Add to talent pool' })
+  await dialog.getByLabel('Full name').fill('Real Rita')
+  await dialog.getByLabel('Email').fill(sample!.email)
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Real Rita')).toBeVisible()
+  const why =
+    'Their only application is in the sample job, which does not count, so removing them means deleting them. Owners and admins can'
+  await added(page).click()
+  await expect(menu(page)).toContainText(
+    `${why} do that below, under Personal data.`,
+  )
+  await expect(menu(page).getByRole('button')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('table').getByRole('link').click()
+  await expect(page.getByRole('combobox', { name: 'Stage' })).toBeVisible()
+  await added(page).click()
+  await expect(menu(page)).toContainText(`${why} delete them.`)
+  await expect(menu(page).getByRole('button')).toHaveCount(0)
+})
+
+test('the switch stays in its place when one view is empty', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Steady')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const jobs = '/dashboard/candidates'
+  const check = async (inJobs: string, inPool: string) => {
+    const shown = { Jobs: inJobs, 'Talent pool': inPool }
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 800 })
+      const places: unknown[] = []
+      const look = async (name: keyof typeof shown) => {
+        await expect(page.getByText(shown[name])).toBeVisible()
+        places.push(await switches(page).boundingBox())
+      }
+      for (const [path, here, other] of [
+        [jobs, 'Jobs', 'Talent pool'],
+        [pool, 'Talent pool', 'Jobs'],
+      ] as const) {
+        await page.goto(path, { waitUntil: 'networkidle' })
+        await look(here)
+        await view(page, other).click()
+        await look(other)
+        await view(page, here).click()
+        await look(here)
+      }
+      expect(new Set(places.map((place) => JSON.stringify(place))).size).toBe(1)
+    }
+  }
+  await check('1 candidate across', 'The talent pool is empty')
+  await fillPool(board, 'Pat Pool')
+  await queryDatabase('open', 'delete from application where job_id = $1', [
+    jobOf(board),
+  ])
+  await check('No candidates yet', '1 person in the talent pool')
+})
+
+test('nothing takes a press before the page is ready', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Early')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const dialog = page.getByRole('dialog', { name: 'Add to talent pool' })
+  for (const text of ['The talent pool is empty', '1 person in']) {
+    const release = await holdScripts(page)
+    await page.goto(pool, { waitUntil: 'commit' })
+    await expect(page.getByText(text)).toBeVisible()
+    for (const control of [
+      view(page, 'Jobs'),
+      view(page, 'Talent pool'),
+      button(page, 'Add person'),
+    ])
+      await expect(control).toBeDisabled()
+    await release()
+    await button(page, 'Add person').click()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await view(page, 'Jobs').click()
+    await expect(names(page)).toHaveText(['Ann One'])
+    await fillPool(board, 'Pat Pool')
+  }
+})
+
+test('the buttons above the table of a job are on one line', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Bar')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await page.setViewportSize({ width: 1234, height: 800 })
+  await page.goto(`${board}?view=table`)
+  const bar = page.getByRole('group', { name: 'Selected candidates' })
+  const buttons = bar.getByRole('button')
+  await expect(buttons).toHaveCount(5)
+  const look = async () => ({
+    bar: await bar.boundingBox(),
+    tops: await buttons.evaluateAll((all) =>
+      all.map((one) => one.getBoundingClientRect().top),
+    ),
+  })
+  const before = await look()
+  expect(new Set(before.tops).size).toBe(1)
+  await page.getByLabel('Select Ann One').check()
+  await expect(bar).toContainText('1 candidate selected')
+  expect(await look()).toEqual(before)
 })
 
 test('switches, filters, shows more and goes back', async ({ page }) => {
@@ -505,6 +684,18 @@ test('fits a phone, also with long names', async ({ page }) => {
     await page.goto(pool)
     await expect(names(page)).toHaveText([long, usual])
     await fits('the pool')
+    // It wraps, and ends before the next column.
+    const first = names(page).first()
+    const lines = await first.evaluate((link) => {
+      const text = document.createRange()
+      text.selectNodeContents(link)
+      const column = link.closest('th')!.getBoundingClientRect()
+      return [...text.getClientRects()].map(
+        ({ right }) => right <= column.right,
+      )
+    })
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines).not.toContain(false)
     await page.getByRole('link', { name }).click()
     await expect(heading(page, name)).toBeVisible()
     await fits('the candidate')
