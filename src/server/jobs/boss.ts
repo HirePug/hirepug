@@ -23,6 +23,9 @@ export async function startBoss(): Promise<void> {
 
   const boss = new PgBoss({
     connectionString: DATABASE_URL,
+    // All webhook workers look for a job at the same moment, and would keep ten
+    // connections open. Each query is short, so they can wait for each other.
+    max: 5,
     supervise: worker,
     schedule: worker,
     // How often finished jobs are deleted, once they are old enough for it. They
