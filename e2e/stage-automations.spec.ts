@@ -47,6 +47,28 @@ const automate = (company: string, stage: string, about = 'For [first name]') =>
     [company, stage, about],
   )
 
+/** Puts Grace Hopper in "From" of it, who can't send for the job. */
+const automateAsGone = (company: string) =>
+  queryDatabase(
+    'open',
+    `with person as (
+       insert into "user" (name, email)
+       values ('Grace Hopper', gen_random_uuid() || '@example.com') returning id
+     )
+     update stage_automation set send_as = person.id
+     from person, organization
+     where organization.id = organization_id and organization.name = $1`,
+    [company],
+  )
+
+/** How many lines of text an element shows. */
+const linesOf = (text: Locator) =>
+  text.evaluate((element) =>
+    Math.round(
+      element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
+    ),
+  )
+
 const scrollsSideways = (page: Page) =>
   page.evaluate(
     () =>
@@ -235,22 +257,24 @@ test('someone in "From" who cannot send any more is named, and refused', async (
   await signUpWithCompany(page, 'Olga Owner', 'Gone Stage Senders')
   const board = await createBoard(page, 'Designer', {})
   await automate('Gone Stage Senders', 'Interview', 'Hello')
-  await queryDatabase(
-    'open',
-    `with person as (
-       insert into "user" (name, email)
-       values ('Grace Hopper', gen_random_uuid() || '@example.com') returning id
-     )
-     update stage_automation set send_as = person.id
-     from person, organization
-     where organization.id = organization_id and organization.name = $1`,
-    ['Gone Stage Senders'],
-  )
+  await automateAsGone('Gone Stage Senders')
   await openStages(page, board)
-  await expect(row(page, 'Interview')).toContainText(
-    "Automatic email: Grace Hopper can't send emails for this job any more.",
-  )
+  const gone =
+    "Automatic email: Grace Hopper can't send emails for this job any more."
+  await expect(row(page, 'Interview')).toContainText(gone)
+
+  // Undo brings it back as it was.
   await opener(page).click()
+  await button(panel(page), 'Remove').click()
+  await expect(row(page, 'Interview')).not.toContainText('Automatic email:')
+  await button(page, 'Undo').click()
+  await expect(row(page, 'Interview')).toContainText(gone)
+  await expect(note(page)).toHaveCount(0)
+  await page.reload({ waitUntil: 'networkidle' })
+  await expect(row(page, 'Interview')).toContainText(gone)
+  await opener(page).click()
+  await expect(subject(page)).toHaveValue('Hello')
+  await expect(message(page)).toHaveValue('About [job title]')
   const from = panel(page).getByLabel('From')
   await expect(from.locator('option:checked')).toHaveText('Grace Hopper')
   const refusal =
@@ -262,6 +286,107 @@ test('someone in "From" who cannot send any more is named, and refused', async (
   await expect(panel(page)).not.toContainText('Grace Hopper')
   await button(panel(page), 'Save').click()
   await expect(row(page, 'Interview')).toContainText('after 30 minutes: Hello')
+  await button(page, 'Undo').click()
+  await expect(row(page, 'Interview')).toContainText(gone)
+})
+
+test('a move says when the person in "From" cannot send the email', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Unsendable Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Ada Lovelace', 'Mary Moss', 'Joan Clarke', 'Alan Turing'],
+  })
+  await automate('Unsendable Stages', 'Interview')
+  await automateAsGone('Unsendable Stages')
+  await page.reload({ waitUntil: 'networkidle' })
+  const why = "Grace Hopper can't send emails for this job any more."
+  const one = `moved to Interview. The email will not be sent: ${why}`
+  const card = (name: string) =>
+    page.getByRole('main').getByRole('listitem').filter({ hasText: name })
+
+  await drag(page, card('Ada Lovelace'), column(page, 'Interview'))
+  await expect(note(page)).toContainText(`Ada Lovelace ${one}`)
+  await expect(note(page)).not.toContainText('Email in')
+
+  await openEmails(page, 'Mary Moss')
+  await page.getByRole('combobox', { name: 'Stage' }).click()
+  await page.getByRole('option', { name: 'Interview' }).click()
+  await expect(
+    toast(page, `Moved to Interview. The email will not be sent: ${why}`),
+  ).toBeVisible()
+  await expect(messages(page)).toContainText('Scheduled')
+
+  await page.goto(`${board}?view=table`, { waitUntil: 'networkidle' })
+  await button(page, 'Interview, stage of Mary Moss').click()
+  await page.getByRole('menuitem', { name: 'Applied' }).click()
+  await expect(note(page)).toContainText('Mary Moss moved to Applied')
+  await button(page, 'Applied, stage of Mary Moss').click()
+  await page.getByRole('menuitem', { name: 'Interview' }).click()
+  await expect(note(page)).toContainText(`Mary Moss ${one}`)
+  for (const name of ['Alan Turing', 'Joan Clarke'])
+    await page.getByLabel(`Select ${name}`).check()
+  await button(page, 'Move to…').click()
+  await page.getByRole('menuitem', { name: 'Interview' }).click()
+  await expect(
+    toast(
+      page,
+      `2 candidates moved to Interview. The 2 emails will not be sent: ${why}`,
+    ),
+  ).toBeVisible()
+})
+
+test('an Undo says that it schedules the email of the stage before again', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Returning Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara'],
+  })
+  await automate('Returning Stages', 'Interview')
+  await page.reload({ waitUntil: 'networkidle' })
+  const card = page.getByRole('main').getByRole('listitem')
+  const noah = card.filter({ hasText: 'Noah Abara' })
+  const back = page.getByText(/moved back to/)
+  const undo = (within: Page | Locator) => button(within, 'Undo').click()
+
+  // Nothing was waiting there.
+  await drag(page, noah, column(page, 'Interview'))
+  await expect(note(page)).toContainText('Email in 30 minutes.')
+  await undo(note(page))
+  await expect(column(page, 'Applied')).toContainText('Noah Abara')
+  await page.waitForLoadState('networkidle')
+  await expect(back).toHaveCount(0)
+
+  const text = 'Noah Abara moved back to Interview. Email in 30 minutes.'
+  await drag(page, noah, column(page, 'Interview'))
+  await expect(note(page)).toContainText('Email in 30 minutes.')
+  await drag(page, noah, column(page, 'Offer'))
+  await expect(note(page)).toContainText('moved to Offer')
+  await undo(note(page))
+  await expect(toast(page, text)).toBeVisible()
+  await expect(button(page, 'Undo')).toHaveCount(0)
+
+  // From the banner.
+  await page.reload({ waitUntil: 'networkidle' })
+  await drag(page, noah, column(page, 'Hired'))
+  await undo(page.getByRole('status').filter({ hasText: 'is hired!' }))
+  await expect(toast(page, text)).toBeVisible()
+
+  // Deleting the stage takes the email away, and says so before.
+  await openStages(page, board)
+  const warning =
+    'Automatic emails of this stage that are still waiting will be canceled.'
+  await button(page, 'Delete Interview').click()
+  await expect(row(page, 'Interview')).toContainText(warning)
+  await expect(button(page, 'Move and delete')).toHaveAccessibleDescription(
+    warning,
+  )
+  await opener(page).click()
+  await button(panel(page), 'Remove').click()
+  await expect(row(page, 'Interview')).toContainText('Move 1 applicant to')
+  await expect(row(page, 'Interview')).not.toContainText(warning)
 })
 
 test('a move says that it emails someone, and Undo cancels that', async ({
@@ -355,7 +480,9 @@ test('long names and subjects fit on a phone', async ({ page }) => {
   test.slow()
   const stage = 'S'.repeat(60)
   await signUpWithCompany(page, 'Olga Owner', 'Narrow Stage Letters')
-  const board = await createBoard(page, 'Designer', { Applied: [long] })
+  const board = await createBoard(page, 'Designer', {
+    Applied: [long, 'Noah Abara'],
+  })
   await automate('Narrow Stage Letters', 'Interview', 'x'.repeat(200))
   await queryDatabase(
     'open',
@@ -367,6 +494,8 @@ test('long names and subjects fit on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 700 })
   await openStages(page, board)
   await expect(row(page, stage)).toContainText('x'.repeat(200))
+  const line = row(page, stage).getByText('Automatic email after')
+  await expect.poll(() => linesOf(line)).toBe(2)
   expect(await scrollsSideways(page)).toBe(false)
   await opener(page, stage).press('Enter')
   await expect(panel(page, stage).getByLabel('From')).toBeFocused()
@@ -423,6 +552,22 @@ test('long names and subjects fit on a phone', async ({ page }) => {
       await page.getByRole('menuitem', { name: stage }).press('Enter')
       await expect(note(page)).toContainText('Email in 30 minutes.')
       await expect.poll(isCovered).toBe(false)
+      await button(page, 'Move Noah Abara to another stage').press('Enter')
+      await page.getByRole('menuitem', { name: stage }).press('Enter')
+      const text = note(page).getByText(
+        `Noah Abara moved to ${stage}. Email in 30 minutes.`,
+      )
+      await expect(text).toBeVisible()
+      // With the 12px of its padding.
+      await expect
+        .poll(() =>
+          text.evaluate(
+            (element) =>
+              (element.clientHeight - 12) /
+              parseFloat(getComputedStyle(element).lineHeight),
+          ),
+        )
+        .toBeLessThan(3.1)
     } else await expect(page.getByText(stage).first()).toBeVisible()
     expect(await scrollsSideways(page)).toBe(false)
   }

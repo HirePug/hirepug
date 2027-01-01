@@ -1,4 +1,4 @@
-import { emailDelays } from '#/lib/email-templates.ts'
+import { cannotSendText, emailDelays } from '#/lib/email-templates.ts'
 import type { EmailDelay } from '#/lib/email-templates.ts'
 
 // The daily limit on emails to candidates, on HirePug Cloud only. The server and
@@ -53,25 +53,38 @@ export type AutomaticEmails = {
   queued: number
   notSent: number
   delayMinutes: EmailDelay
+  /** The name of the person in "From", if they can't send for the job any more.
+   * The queued ones will then not go either. */
+  cannotSend?: string
 }
 
-/** Adds that to what is said about the move. */
-export function withAutomaticEmails(
+/** Says that, after what is said about the move. */
+export function automaticEmailsText({
+  queued,
+  notSent,
+  delayMinutes,
+  cannotSend,
+}: AutomaticEmails) {
+  const isOne = queued + notSent === 1
+  if (queued === 0) return `No ${isOne ? 'email' : 'emails'}: daily limit.`
+  const time = emailDelays[delayMinutes]
+  const text = cannotSend
+    ? `The ${queued === 1 ? 'email' : emails(queued)} will not be sent: ${cannotSendText(cannotSend)}`
+    : `${isOne ? 'Email' : emails(queued)} in ${time}.`
+  return notSent > 0 ? `${text} ${othersNotSent(notSent)}` : text
+}
+
+/** Ends what is said about a move with a full stop, before `automaticEmailsText`. */
+export const asSentence = (message: string) => `${message.replace(/\.$/, '')}.`
+
+/** Adds `automaticEmailsText` to what is said about the move. */
+export const withAutomaticEmails = (
   message: string,
   automatic: AutomaticEmails | undefined,
-) {
-  if (!automatic) return message
-  const { queued, notSent, delayMinutes } = automatic
-  const time = emailDelays[delayMinutes]
-  const isOne = queued + notSent === 1
-  const text =
-    queued === 0
-      ? `No ${isOne ? 'email' : 'emails'}: daily limit.`
-      : isOne
-        ? `Email in ${time}.`
-        : `${emails(queued)} in ${time}.${notSent > 0 ? ` ${othersNotSent(notSent)}` : ''}`
-  return `${message.replace(/\.$/, '')}. ${text}`
-}
+) =>
+  automatic
+    ? `${asSentence(message)} ${automaticEmailsText(automatic)}`
+    : message
 
 const firstVersion = 'The first version was already'
 

@@ -21,6 +21,7 @@ import { Switch } from '#/components/ui/switch.tsx'
 import {
   automaticEmailChanged,
   automaticEmailSchema,
+  cannotSendText,
   emailDelays,
   emailSchema,
   senderRefused,
@@ -47,7 +48,7 @@ export function AutomaticEmailLine({
 }) {
   const isGone = email.sendAs && !senders.some(({ id }) => id === email.sendAs)
   return (
-    <>
+    <span className={isGone ? undefined : 'line-clamp-2'}>
       {!email.active && (
         <>
           <Badge variant="outline" className="align-middle">
@@ -56,9 +57,9 @@ export function AutomaticEmailLine({
         </>
       )}
       {isGone
-        ? `Automatic email: ${nameOf(email)} can't send emails for this job any more.`
+        ? `Automatic email: ${cannotSendText(nameOf(email))}`
         : `Automatic email after ${emailDelays[email.delayMinutes]}: ${email.subject}`}
-    </>
+    </span>
   )
 }
 

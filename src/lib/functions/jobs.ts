@@ -255,10 +255,18 @@ export const saveAutomaticEmail = createServerFn({ method: 'POST' })
       stageId: z.uuid(),
       email: automaticEmailSchema.nullable(),
       original: automaticEmailSchema.nullable(),
+      /** For an Undo: what the change that it takes back returned. */
+      undoKey: z.string().max(100).optional(),
     }),
   )
-  .handler(({ data: { stageId, email, original }, context }) =>
-    jobs.saveAutomaticEmail(context.membership, stageId, email, original),
+  .handler(({ data: { stageId, email, original, undoKey }, context }) =>
+    jobs.saveAutomaticEmail(
+      context.membership,
+      stageId,
+      email,
+      original,
+      undoKey,
+    ),
   )
 
 export const deleteStage = createServerFn({ method: 'POST' })

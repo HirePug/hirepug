@@ -215,6 +215,10 @@ export const signatureSchema = z.object({
 export const senderRefused =
   "This person can't send emails for this job any more. Choose someone else."
 
+/** Why the automatic emails of a stage do not go. */
+export const cannotSendText = (name: string) =>
+  `${name} can't send emails for this job any more.`
+
 /** The subject and text of an email that is about to be sent. */
 export const emailSchema = z.object({
   subject: subject.min(1, 'Enter a subject.'),

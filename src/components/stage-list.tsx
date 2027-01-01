@@ -556,9 +556,18 @@ export function StageList({
                           ))}
                         </select>
                       </label>
+                      {stage.automaticEmail && (
+                        <p id="canceled-emails" className="basis-full">
+                          Automatic emails of this stage that are still waiting
+                          will be canceled.
+                        </p>
+                      )}
                       <Button
                         variant="destructive"
                         size="sm"
+                        aria-describedby={
+                          stage.automaticEmail ? 'canceled-emails' : undefined
+                        }
                         disabled={changes.busy}
                         onClick={() => remove(target)}
                       >

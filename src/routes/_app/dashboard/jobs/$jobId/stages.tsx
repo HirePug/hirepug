@@ -8,7 +8,6 @@ import {
 } from '#/components/stage-automation.tsx'
 import { StageList } from '#/components/stage-list.tsx'
 import { TraitsEditor, traitsLine } from '#/components/traits-editor.tsx'
-import type { AutomaticEmail } from '#/lib/email-templates.ts'
 import { askIfEmailIsSetUp } from '#/lib/functions/emails.ts'
 import {
   deleteStage,
@@ -104,27 +103,32 @@ function Stages() {
           />
         )
       }}
-      emailPanel={(stageId, { onSave, ...panel }) => {
-        const save =
-          (email: AutomaticEmail | null, original: AutomaticEmail | null) =>
-          () =>
-            saveAutomaticEmail({ data: { stageId, email, original } })
-        return (
-          <AutomaticEmailForm
-            {...panel}
-            stage={stages.find(({ id }) => id === stageId)!.name}
-            saved={emailOf(stageId)}
-            job={job}
-            onSave={(next, original) =>
-              onSave(
-                { save: save(next, original), undo: save(original, next) },
-                next === null,
-                next?.active === false && original?.active !== false,
-              )
-            }
-          />
-        )
-      }}
+      emailPanel={(stageId, { onSave, ...panel }) => (
+        <AutomaticEmailForm
+          {...panel}
+          stage={stages.find(({ id }) => id === stageId)!.name}
+          saved={emailOf(stageId)}
+          job={job}
+          onSave={(next, original) => {
+            let undoKey: string | undefined
+            return onSave(
+              {
+                save: async () => {
+                  undoKey = await saveAutomaticEmail({
+                    data: { stageId, email: next, original },
+                  })
+                },
+                undo: () =>
+                  saveAutomaticEmail({
+                    data: { stageId, email: original, original: next, undoKey },
+                  }),
+              },
+              next === null,
+              next?.active === false && original?.active !== false,
+            )
+          }}
+        />
+      )}
     />
   )
 }
