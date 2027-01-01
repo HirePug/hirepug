@@ -41,6 +41,9 @@ export const untilClosed: ExternalToast = {
 export const whileBusy =
   'transition aria-disabled:opacity-50 aria-disabled:delay-300'
 
+/** How long a message shows, as in sonner. */
+const readingTime = 4000
+
 /** The message that the page could not be updated, while there is one. */
 let notUpdated:
   | {
@@ -56,7 +59,8 @@ const isGone = ({ state: { error } }: Query) =>
 
 /** Says that the page still shows something from before a change, such as what
  * `queries` loaded. The message goes once nothing on the screen is from then. One
- * about a failure stays, without this part. */
+ * about a failure stays, without this part, and so does what nobody had the time
+ * to read, for as long as any message. */
 export function useNotUpdated() {
   const queryClient = useQueryClient()
   const router = useRouter()
@@ -80,7 +84,14 @@ export function useNotUpdated() {
       )
         current.takeBack()
     }
+    let since = Date.now()
+    // The page loads again when someone comes back to it. They read it only now.
+    const restart = () => {
+      since = Date.now()
+    }
+    document.addEventListener('visibilitychange', restart)
     const unsubscribe = [
+      () => document.removeEventListener('visibilitychange', restart),
       queryClient.getQueryCache().subscribe((event) => {
         if (
           event.type === 'updated' &&
@@ -107,7 +118,10 @@ export function useNotUpdated() {
       old,
       takeBack: () => {
         stop()
+        const left = since + readingTime - Date.now()
         if (kind === 'error') toast.error(text, { ...untilClosed, id })
+        else if (text && left > 0)
+          toast[kind](text, { id, duration: left, closeButton: false })
         else toast.dismiss(id)
       },
     }

@@ -1403,6 +1403,43 @@ test('the message that a page could not be updated stays until it is closed or n
   await expect(toasts(page)).toHaveCount(0)
 })
 
+test('what was done is still said to who comes back to the page', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Returning Readers')
+  await addTeammate(page, browser, 'Mia Mate')
+  await page.clock.install()
+  await open(page, '/settings/team')
+  const roleMenu = page.getByRole('combobox', { name: 'Role of Mia Mate' })
+  let loads = false
+  await page.route('**/_serverFn/**', (route) =>
+    loads ? route.fallback() : route.abort(),
+  )
+  await roleMenu.click()
+  await page.getByRole('option', { name: 'Admin' }).click()
+  // The page asks a few times before it gives up.
+  await expect(async () => {
+    await page.clock.runFor(1000)
+    await expect(toasts(page)).toHaveText(
+      [`Mia Mate is now Admin. ${notUpdated}`],
+      { timeout: 500 },
+    )
+  }).toPass()
+  await page.clock.runFor(10_000)
+  loads = true
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+  await expect(toasts(page)).toHaveText(['Mia Mate is now Admin'])
+  await expect(roleMenu).toHaveText('Admin')
+  await expect(
+    toasts(page).getByRole('button', { name: 'Close message' }),
+  ).toHaveCount(0)
+  await page.clock.runFor(5000)
+  await expect(toasts(page)).toHaveCount(0)
+})
+
 for (const view of ['board', 'table']) {
   test(`a reload that a move in the ${view} cancels is not one that failed`, async ({
     page,
