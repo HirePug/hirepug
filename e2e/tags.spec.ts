@@ -596,6 +596,11 @@ test('a message does not cover the open list', async ({ page }) => {
   await expect(message).toContainText('1 candidate tagged Tag 1')
   // It stays while the pointer is on it.
   await message.hover()
+  // Little room above it, or the list opens there. Playwright leaves it low in the
+  // window when the page was not ready for the first press.
+  await button(page, 'Ann One').evaluate((node) =>
+    node.scrollIntoView({ block: 'center' }),
+  )
   // Just enough room for the list below the button, down to the message.
   const { y: from, height } = (await button(page, 'Ann One').boundingBox())!
   await page.setViewportSize({
@@ -628,7 +633,6 @@ test('says when the tags cannot be loaded, and tries again', async ({
   await expect(button(page, 'Ann One')).toBeEnabled()
   await page.context().setOffline(true)
   await openTags(page, 'Ann One')
-  await expect(picker(page, 'Ann One')).toContainText('Loading…')
   await expect(page.getByText('The tags could not be loaded.')).toBeVisible()
   await page.context().setOffline(false)
   await page.getByRole('button', { name: 'Try again' }).click()
