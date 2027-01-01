@@ -191,7 +191,7 @@ test('a stage is moved with the keyboard alone', async ({ page }) => {
   await expect(note(page)).toContainText('Offer moved up.')
 
   const undo = button(page, 'Undo')
-  for (let tabs = 0; tabs < 20; tabs++) {
+  for (let tabs = 0; tabs < 30; tabs++) {
     if (await undo.evaluate((element) => element === document.activeElement))
       break
     await page.keyboard.press('Tab')

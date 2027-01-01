@@ -455,9 +455,7 @@ function Row({
           ) : (
             <span className="flex min-h-11 items-center gap-2 wrap-anywhere text-muted-foreground">
               <Icon />
-              <span className="min-w-0">
-                <TextOrLink text={place} />
-              </span>
+              <TextOrLink text={place} />
             </span>
           ))}
       </div>

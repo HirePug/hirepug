@@ -229,12 +229,14 @@ export function StageList({
           undo,
           (message) => (refused = message),
         )
-        await dataShown()
-        const isOpen = list?.querySelector(formOf(stage, panel))
+        const isOpen = () => list?.querySelector(formOf(stage, panel))
         if (done) {
-          if (isOpen) onCancel()
+          // Together with the note: a press on the button that opens the form would
+          // be lost while the form is still there.
+          if (isOpen()) onCancel()
           return
         }
+        await dataShown()
         if (!isOpenPage(list)) {
           sayNotSaved(
             `The ${panels[panel].toLowerCase()} of ${name} was not saved.`,
@@ -242,7 +244,7 @@ export function StageList({
           )
         }
         // Closed meanwhile, or someone else deleted the stage.
-        else if (!isOpen) changes.say(refused)
+        else if (!isOpen()) changes.say(refused)
         throw new Error(refused)
       },
     }

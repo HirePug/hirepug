@@ -679,11 +679,12 @@ const planInterviews = (
     'open',
     `with planned as (
        insert into interview (organization_id, application_id, starts_at,
-         duration_minutes, time_zone, location_or_link, created_by)
+         duration_minutes, time_zone, location_type, location_or_link, created_by)
        select application.organization_id, application.id,
          now() + $3::interval + interval '10 minutes'
            * array_position(string_to_array($2, ','), candidate.full_name),
-         60, 'UTC', $4, member.user_id
+         60, 'UTC', case when $4 like 'https://%' then 'video' else 'address' end,
+         $4, member.user_id
        from application
        join candidate on candidate.id = candidate_id
        join member on member.organization_id = application.organization_id
