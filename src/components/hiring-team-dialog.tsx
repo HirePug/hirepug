@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, isNotFound, useNavigate } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
@@ -112,7 +113,10 @@ function Team({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const run = useAction(jobsKey)
-  const [saving, setSaving] = useState(false)
+  /** While a role is saved, the id of that person: their row keeps the focus. */
+  const [saving, setSaving] = useState<boolean | string>(false)
+  /** Whose menu with roles is open. */
+  const [choosing, setChoosing] = useState('')
   const [inviting, setInviting] = useState(false)
   const root = useRef<HTMLDivElement>(null)
 
@@ -140,9 +144,15 @@ function Team({
     emailIsSetUp,
   } = data
 
-  /** Focuses what `next` selects, if it is there once `update` is shown. */
-  function focusAfter(next: string, update: () => void) {
+  const busy = saving !== false
+
+  /** Focuses what `next` selects, if it is there once `update` is shown. With
+   * `ifLost`, only when nothing in here has the focus by then: the person can
+   * have moved on. */
+  function focusAfter(next: string, update: () => void, ifLost = false) {
     flushSync(update)
+    // The page has it then, or the dialog, which both are around this.
+    if (ifLost && !document.activeElement?.contains(root.current)) return
     const found = root.current?.querySelector<HTMLElement>(next)
     if (found) found.focus()
     else focusTitle()
@@ -214,11 +224,11 @@ function Team({
       `${person.name} was removed from the hiring team`,
     )
 
-  const setRole = (person: Person, value: string) => {
+  const setRole = async (person: Person, value: string) => {
     const role = jobRoleSchema.parse(value)
     const lead = team.find((row) => row.role === 'lead')
-    return change(
-      inRow(person),
+    setSaving(person.id)
+    await run(
       () => changeTeamRole({ data: { jobId, userId: person.id, role } }),
       role === 'lead'
         ? `${person.name} is now the job lead. ${lead?.name} has full access.`
@@ -230,16 +240,20 @@ function Team({
             .filter(Boolean)
             .join('. '),
     )
+    focusAfter(inRow(person), () => setSaving(false), true)
   }
 
   return (
     <div
       ref={root}
-      className="grid gap-5 transition-opacity inert:opacity-50 inert:delay-300"
-      inert={saving}
+      className={cn(
+        // What is off in it does not fade twice.
+        'grid gap-5 transition-opacity **:aria-disabled:opacity-100!',
+        saving && 'opacity-50 delay-300',
+      )}
     >
       {canChange && (
-        <div className="grid justify-items-start gap-3">
+        <div className="grid justify-items-start gap-3" inert={busy}>
           {others.length === 0 && (
             <p>
               Everyone in your company is on this team.
@@ -286,6 +300,7 @@ function Team({
           return (
             <li
               key={person.id}
+              inert={busy && saving !== person.id}
               className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2.5"
             >
               <div className="flex min-w-0 flex-[1_1_100%] items-center gap-3 sm:flex-[1_1_200px]">
@@ -307,11 +322,17 @@ function Team({
                   <>
                     <Select
                       value={person.role}
+                      open={choosing === person.id}
+                      onOpenChange={(open) =>
+                        setChoosing(open && !busy ? person.id : '')
+                      }
                       onValueChange={(value) => setRole(person, value)}
                     >
                       <SelectTrigger
                         size="sm"
                         data-role-of={person.id}
+                        // Not disabled, which would lose the focus.
+                        aria-disabled={busy}
                         aria-label={`Role of ${person.name}`}
                         className="w-36"
                         savesAtOnce
@@ -330,6 +351,7 @@ function Team({
                     </Select>
                     <ConfirmButton
                       {...removalText(person, person.id === viewerId)}
+                      busy={busy}
                       onConfirm={() => remove(person)}
                     />
                   </>
@@ -348,7 +370,7 @@ function Team({
         })}
       </ul>
       {invitations.length > 0 && (
-        <section className="grid justify-items-start gap-2">
+        <section className="grid justify-items-start gap-2" inert={busy}>
           <h3 className="font-semibold">Invited</h3>
           <ul aria-label="Invited" className="w-full border-t border-border">
             {invitations.map(({ id, email, jobRole, expired }) => (
