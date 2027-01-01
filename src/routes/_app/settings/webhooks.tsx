@@ -133,6 +133,7 @@ function AddWebhook({ count }: { count: number }) {
   const report = useReport(queryKey)
   const [adding, setAdding] = useState(false)
   const [secret, setSecret] = useState<string>()
+  const [copied, setCopied] = useState<string>()
   const place = useFocusBack<HTMLDivElement>(adding)
 
   function close() {
@@ -156,7 +157,8 @@ function AddWebhook({ count }: { count: number }) {
 
   if (secret) {
     return (
-      <div
+      <form
+        // A form, because `useUnsavedQuestion` asks about what is in one.
         // Above the message "Webhook added", see `messages.tsx`.
         data-show-whole
         className="grid gap-4 rounded-2xl bg-tint px-5 py-4"
@@ -166,16 +168,24 @@ function AddWebhook({ count }: { count: number }) {
           needs it to check that a request comes from HirePug. You won't see
           this again.
         </p>
-        <code className="font-mono text-[15px] leading-[1.6] [overflow-wrap:anywhere]">
+        <code
+          data-unsaved={copied === secret ? undefined : ''}
+          className="font-mono text-[15px] leading-[1.6] [overflow-wrap:anywhere]"
+        >
           {secret}
         </code>
         <div className="flex flex-wrap gap-3">
-          <CopyButton text={secret} what="secret" />
-          <Button variant="outline" onClick={close}>
+          <CopyButton
+            type="button"
+            text={secret}
+            what="secret"
+            onCopied={() => setCopied(secret)}
+          />
+          <Button type="button" variant="outline" onClick={close}>
             Done
           </Button>
         </div>
-      </div>
+      </form>
     )
   }
   if (adding) {

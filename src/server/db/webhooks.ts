@@ -9,6 +9,7 @@ import {
 import type { WebhookInput } from '#/lib/webhooks.ts'
 import { getDb } from '#/server/db/client.ts'
 import { lockOrganization } from '#/server/db/managed-list.ts'
+import { allowTestEvent } from '#/server/db/rate-limit.ts'
 import { webhookEndpoint } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 import {
@@ -116,6 +117,7 @@ export function deleteWebhook(orgId: string, id: string) {
   })
 }
 
+/** Counts only what is queued. */
 export function testWebhook(orgId: string, id: string) {
   return getDb().transaction(async (tx) => {
     const [webhook] = await tx
@@ -126,6 +128,10 @@ export function testWebhook(orgId: string, id: string) {
       .for('share')
     if (!webhook) throw gone()
     if (!webhook.active) throw new Error('Switch this webhook on first.')
+    if (!(await allowTestEvent(tx, orgId)))
+      throw new Error(
+        'Too many test events in a short time. Try again in a few minutes.',
+      )
     await queuePing(tx, orgId, id)
   })
 }

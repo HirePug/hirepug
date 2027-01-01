@@ -347,8 +347,14 @@ export function ConfirmButton({
 export function CopyButton({
   text,
   what = 'link',
+  onCopied,
   ...button
-}: ComponentProps<typeof Button> & { text: string; what?: string }) {
+}: ComponentProps<typeof Button> & {
+  text: string
+  what?: string
+  /** Not called over plain HTTP, where nobody knows whether it was copied. */
+  onCopied?: () => void
+}) {
   async function copy() {
     // Browsers only allow copying for us over HTTPS.
     if (!window.isSecureContext) {
@@ -358,6 +364,7 @@ export function CopyButton({
     try {
       await navigator.clipboard.writeText(text)
       toast.success(`Copied the ${what}`)
+      onCopied?.()
     } catch (error) {
       toast.error(errorMessage(error))
     }

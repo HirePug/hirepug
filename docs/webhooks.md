@@ -9,7 +9,7 @@ Owners and admins add one under **Settings > Webhooks**. Enter an address that s
 - An organization can have up to 10 webhooks.
 - The address needs a valid certificate. If you self-host and your tool has a certificate of your own authority, start HirePug with `NODE_EXTRA_CA_CERTS` set to the file of that authority.
 - On HirePug Cloud, the address must be on the public internet. See [Billing](configuration.md#billing).
-- **Send test event** sends a `ping`, so you can see that your tool gets it.
+- **Send test event** sends a `ping`, so you can see that your tool gets it. A company can send 10 in 10 minutes.
 - Switching a webhook off or deleting it also drops the events that still wait for it.
 
 ## Events

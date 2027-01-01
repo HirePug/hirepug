@@ -36,7 +36,7 @@ A few rules:
 - Read the current documentation of a library before using it. TanStack Start's own skills are listed with `bunx --no-install --package @tanstack/intent intent list`.
 - Pin exact dependency versions.
 - New settings go in `src/server/env.ts`, `.env.example` and `docs/configuration.md`.
-- Nothing about candidates in logs, the audit log or job payloads.
+- Nothing about candidates in logs, the audit log or job payloads. The exceptions are the jobs that send emails and webhook deliveries: they hold names and email addresses on purpose, and are deleted with the candidate.
 
 ## Screenshots
 
