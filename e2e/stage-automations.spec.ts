@@ -592,7 +592,9 @@ test('the row of a stage shows the start of the subject at every width', async (
        where organization.id = organization_id and organization.name = $1`,
       [company, String(active)],
     )
-    for (const width of [375, 640, 768, 1024, 1280]) {
+    // The row is narrow again where the menu, or the title of the list, comes
+    // beside it.
+    for (const width of [375, 640, 768, 1024, 1152, 1280]) {
       await page.setViewportSize({ width, height: 700 })
       await openStages(page, board)
       for (const [name, start] of [
