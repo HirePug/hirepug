@@ -18,6 +18,7 @@ import type { ApplicationChange } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { addDepartment } from '#/server/db/departments.ts'
 import * as emails from '#/server/db/emails.ts'
+import { listEventTemplates } from '#/server/db/event-templates.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { getJobsOverview, listYourJobs } from '#/server/db/home.ts'
 import {
@@ -916,6 +917,7 @@ describe('a member who is not on a job', () => {
       () => jobs.addStage(cem, jobB, 'x'),
       () => jobs.renameStage(cem, screening, 'x'),
       () => jobs.saveStageScorecard(cem, screening, ['x'], []),
+      () => jobs.saveStageEventTemplate(cem, screening, null, null),
       () => jobs.deleteStage(cem, jobB, screening),
       () => jobs.reorder(cem, jobB, 'stages', stageIds),
       () => jobs.saveQuestion(cem, jobB, undefined, question),
@@ -1626,6 +1628,14 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
       'manageJob',
       'change scorecard',
       (by) => jobs.saveStageScorecard(by, screening!, ['Motivation'], []),
+    ],
+    [
+      'manageJob',
+      'change event template',
+      async (by) => {
+        const [first] = await listEventTemplates(by.orgId)
+        await jobs.saveStageEventTemplate(by, screening!, first!.id, null)
+      },
     ],
     [
       'manageJob',

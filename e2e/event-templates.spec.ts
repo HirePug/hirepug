@@ -349,6 +349,7 @@ test('a new interview starts with the event template of the stage', async ({
   await expect(email).not.toBeChecked()
   await page.getByLabel('Date', { exact: true }).fill('2099-01-05')
   await page.getByLabel('Start time').fill('14:00')
+  await page.getByLabel('Notes (optional)').fill('Ask about the gap')
   await email.check()
   await button(page, 'Save').click()
   await expect(dialog(page)).toHaveCount(0)
@@ -358,6 +359,13 @@ test('a new interview starts with the event template of the stage', async ({
     planned(page).getByRole('heading', { name: 'Instructions' }),
   ).toBeVisible()
   await expect(planned(page)).toContainText('Have your portfolio ready.')
+  await expect(
+    planned(page)
+      .locator('div', {
+        has: page.getByRole('heading', { name: 'Notes', exact: true }),
+      })
+      .getByText('Ask about the gap'),
+  ).toBeVisible()
   await expect(planned(page)).not.toContainText('Team only')
   const application = page.url()
 

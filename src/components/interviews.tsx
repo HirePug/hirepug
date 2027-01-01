@@ -162,21 +162,15 @@ export function Interviews({
                       <TextOrLink text={place} />
                     </p>
                   )}
-                  {interview.instructions && (
-                    <div className="py-1">
-                      <h3 className="text-[15px] font-semibold">
-                        Instructions
-                      </h3>
-                      <p className="wrap-anywhere whitespace-pre-line">
-                        {interview.instructions}
-                      </p>
-                    </div>
-                  )}
-                  {interview.notes && (
-                    <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
-                      {interview.notes}
-                    </p>
-                  )}
+                  <TextBlock
+                    title="Instructions"
+                    text={interview.instructions}
+                  />
+                  <TextBlock
+                    title="Notes"
+                    text={interview.notes}
+                    className="text-muted-foreground"
+                  />
                   {canWork && interview.status === 'scheduled' && (
                     <InterviewButtons>
                       <Button
@@ -260,6 +254,29 @@ export function Interviews({
         />
       )}
     </Section>
+  )
+}
+
+/** A text of an interview under its own heading, so that nobody takes the notes
+ * for a part of the instructions. */
+function TextBlock({
+  title,
+  text,
+  className = '',
+}: {
+  title: string
+  text: string
+  className?: string
+}) {
+  return (
+    text && (
+      <div className="py-1">
+        <h3 className="text-[15px] font-semibold">{title}</h3>
+        <p className={`wrap-anywhere whitespace-pre-line ${className}`}>
+          {text}
+        </p>
+      </div>
+    )
   )
 }
 
