@@ -326,13 +326,22 @@ export function JobList({
 /** Before the router runs, a press on "Apply for this job" makes an entry in the
  * history without the router's number, which then counts as 0. This gives it the
  * number after that of the page, or that of the page if it was at #apply already:
- * a press then makes no new entry, but Firefox still drops the number. */
+ * a press then makes no new entry, but Firefox still drops the number. Back to a
+ * page that was just opened gives that one its own.
+ * Once a page that is reloaded is complete, the browser scrolls it to where it
+ * was before, away from the form. With "manual" it does not, and then Forward
+ * has to scroll here too. */
 const numberEarlyPress = `{
-  const index = (history.state?.__TSR_index ?? 0) + (location.hash !== '#apply')
+  const index = history.state?.__TSR_index ?? 0
+  const before = location.hash
   onpopstate = () => {
+    if (location.hash === '#apply') {
+      history.scrollRestoration = 'manual'
+      document.getElementById('apply').scrollIntoView()
+    }
     if (history.state) return
     const key = 'early' + Date.now()
-    history.replaceState({ __TSR_index: index, __TSR_key: key, key }, '')
+    history.replaceState({ __TSR_index: index + (location.hash !== before), __TSR_key: key, key }, '')
   }
 }`
 

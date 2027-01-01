@@ -3,6 +3,7 @@ import {
   chooseDepartment,
   chooseLocation,
   createBoard,
+  createCompany,
   createDraft,
   expect,
   fillJobTitle,
@@ -1177,4 +1178,113 @@ test('Back does not bring a draft into the settings of another company', async (
   await expect(code).toHaveValue('#2F170E')
   await expect(policy).toHaveValue('')
   await expectNothingToSave(page)
+})
+
+test('Back does not bring what was typed early into the settings of another company', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Sooner Here')
+  await createCompany(page, 'Sooner There')
+  const { code, policy } = look(page)
+  const linkedin = page.getByLabel('LinkedIn', { exact: true })
+  const fill = async (colour: string, address: string) => {
+    await code.fill(colour)
+    await policy.fill(address)
+    await linkedin.fill(address)
+  }
+  const switcher = page.getByRole('button', { name: /Switch organization/ })
+  const switchTo = async (company: string) => {
+    await switcher.click()
+    await page.getByRole('menuitem', { name: company }).click()
+    await expect(switcher).toContainText(company)
+  }
+  await page.goto('/settings/careers')
+  await careersReady(page)
+  await fill('#2C715F', 'example.com/there')
+  await saveCareers(page)
+  await switchTo('Sooner Here')
+
+  // Typed and left before the scripts have run.
+  const release = await holdScripts(page)
+  await page.goto('/settings/careers', { waitUntil: 'commit' })
+  await fill('#14213D', 'example.com/here')
+  await expect(save(page)).toBeDisabled()
+  await page.goto('/dashboard/reports', { waitUntil: 'commit' })
+  await release()
+  await switchTo('Sooner There')
+  // Over the home page of the company and the reports.
+  await expect(async () => {
+    await page.goBack()
+    await expect(page).toHaveURL('/settings/careers', { timeout: 500 })
+  }).toPass()
+  await careersReady(page)
+  await expect(switcher).toContainText('Sooner There')
+  await expect(code).toHaveValue('#2C715F')
+  await expect(policy).toHaveValue('https://example.com/there')
+  await expect(linkedin).toHaveValue('https://example.com/there')
+  await expectNothingToSave(page)
+})
+
+test('an early press on "Apply for this job" stays at the form', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Sooner Applied')
+  const address = await publishJob(page, 'Baker', 'Bread. '.repeat(900))
+  const visitor = await newVisitor(browser)
+  const apply = visitor.getByRole('link', { name: 'Apply for this job' })
+  const form = visitor.getByRole('heading', { name: 'Apply', exact: true })
+  const isReady = () =>
+    expect(
+      visitor.getByRole('button', { name: 'Send application' }),
+    ).toBeEnabled()
+  // From the top, and from a place that the browser has to come back to.
+  for (const place of [0, 300]) {
+    await visitor.goto(address)
+    await isReady()
+    await visitor.evaluate((top) => scrollTo(0, top), place)
+    await visitor.waitForTimeout(100)
+    const release = await holdScripts(visitor)
+    await visitor.reload({ waitUntil: 'commit' })
+    await styled(visitor)
+    await apply.click()
+    await expect(form).toBeInViewport()
+    await release()
+    await isReady()
+    await visitor.waitForTimeout(500)
+    await expect(form, `from ${place}`).toBeInViewport()
+    await visitor.goBack()
+    await expect(visitor).toHaveURL(address)
+    await expect(form).not.toBeInViewport()
+    await visitor.goForward()
+    await expect(form).toBeInViewport()
+  }
+
+  const other = await newVisitor(browser)
+  const release = await holdScripts(other)
+  await other.goto(address, { waitUntil: 'commit' })
+  const press = other.getByRole('link', { name: 'Apply for this job' })
+  /** What the router knows of this page in the history. */
+  const numberThere = () =>
+    other.evaluate(
+      () => (history.state as { __TSR_index?: number } | null)?.__TSR_index,
+    )
+  await press.click()
+  await expect.poll(numberThere).toBe(1)
+  await other.evaluate(() => history.back())
+  await expect(other).toHaveURL(address)
+  await other.waitForTimeout(100)
+  await other.evaluate(() => history.forward())
+  await expect(other).toHaveURL(`${address}#apply`)
+  await expect.poll(numberThere).toBe(1)
+  await release()
+  await expect(
+    other.getByRole('button', { name: 'Send application' }),
+  ).toBeEnabled()
+  await other.goBack()
+  await expect(other).toHaveURL(address)
+  await expect.poll(numberThere).toBe(0)
+  await other.goForward()
+  await expect(other).toHaveURL(`${address}#apply`)
+  await expect.poll(numberThere).toBe(1)
 })
