@@ -27,7 +27,12 @@ import { backLinkClass } from '#/components/person-header.tsx'
 import { ignoreDoubleClick } from '#/components/stage-change.tsx'
 import { formatAgo, useTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { KEPT_DAYS, PAGE_SIZE, isEmailTaken } from '#/lib/application.ts'
+import {
+  KEPT_DAYS,
+  PAGE_SIZE,
+  isEmailTaken,
+  noLongerDeleted,
+} from '#/lib/application.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   deletePermanently,
@@ -62,10 +67,11 @@ export const Route = createFileRoute('/_app/dashboard/candidates/deleted')({
 
 /** The messages that someone cannot be restored, by the id of that person. They
  * stay when the viewer leaves this page and comes back. */
-const refusals = new Map<string, string | number>()
+const refusals = new Map<string, { message: string | number; since: number }>()
 
 /** Not undefined, which would dismiss all messages. */
-const closeRefusal = (id: string) => toast.dismiss(refusals.get(id) ?? '')
+const closeRefusal = (id: string) =>
+  toast.dismiss(refusals.get(id)?.message ?? '')
 
 /** Returns whether it worked. Says itself that the email address is taken. */
 async function restore(id: string) {
@@ -79,8 +85,21 @@ async function restore(id: string) {
     // Another press can have been refused too, after a visit to another page.
     closeRefusal(id)
     // Always a new one: with the same id, it would go away with the old one.
-    refusals.set(id, toast.error(message, untilClosed))
+    refusals.set(id, {
+      message: toast.error(message, untilClosed),
+      since: Date.now(),
+    })
     return false
+  }
+}
+
+async function removeForGood(id: string) {
+  try {
+    await deletePermanently({ data: { candidateId: id } })
+  } catch (error) {
+    // The list cannot tell when it has more than one page.
+    if (errorMessage(error) === noLongerDeleted) closeRefusal(id)
+    throw error
   }
 }
 
@@ -89,7 +108,7 @@ function RecentlyDeleted() {
   const navigate = Route.useNavigate()
   const hydrated = useHydrated()
   const timeZone = useTimeZone()
-  const { data, isPlaceholderData } = useQuery({
+  const { data, dataUpdatedAt, isPlaceholderData } = useQuery({
     ...deletedCandidatesQuery(page),
     placeholderData: keepPreviousData,
     // The page for errors, unless there is something to show.
@@ -123,6 +142,16 @@ function RecentlyDeleted() {
     const place = next instanceof HTMLElement ? next : title.current
     place?.focus({ preventScroll: true })
   }, [rows])
+
+  // The messages about people who have left the list.
+  useEffect(() => {
+    // With more pages, they can be on another one.
+    if (data?.pages !== 1 || isPlaceholderData) return
+    for (const [id, { since }] of refusals)
+      // Not with a list from before the message: they can be newer than that.
+      if (dataUpdatedAt > since && !data.rows.some((row) => row.id === id))
+        closeRefusal(id)
+  }, [data, dataUpdatedAt, isPlaceholderData])
 
   if (!data) return null
 
@@ -239,7 +268,7 @@ function RecentlyDeleted() {
                     onConfirm={() =>
                       void change(
                         id,
-                        () => deletePermanently({ data: { candidateId: id } }),
+                        () => removeForGood(id),
                         `${name} was permanently deleted`,
                       )
                     }
