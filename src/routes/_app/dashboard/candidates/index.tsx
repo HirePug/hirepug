@@ -479,7 +479,9 @@ function Candidates() {
       {canManage && (
         <Link
           to="/dashboard/candidates/deleted"
-          className="flex min-h-11 items-center font-semibold text-link hover:text-primary sm:ml-auto"
+          // On a phone on two lines beside the switch. Below it, it would push the
+          // filters out of sight in a low window.
+          className="flex min-h-11 flex-1 items-center justify-end text-right leading-tight font-semibold text-link hover:text-primary sm:ml-auto sm:flex-initial"
         >
           Recently deleted
         </Link>
