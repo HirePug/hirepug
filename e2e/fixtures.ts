@@ -39,25 +39,20 @@ const emails: string[] = []
 
 /** Deletes the companies of these people, whatever they are called by now. */
 const deleteCompanies = (people: string[]) =>
-  Promise.all(
-    servers.map((server) =>
-      queryDatabase(
-        server,
-        `with people as (
-           select id from "user" where email = any(string_to_array($1, ','))
-         )
-         delete from organization where id in (
-           select organization_id from member where user_id in (table people)
-           -- Some tests take the owner out of the company.
-           union
-           select active_organization_id from session
-           where user_id in (table people)
-           union
-           select organization_id from job where created_by in (table people)
-         )`,
-        [people.join(',')],
-      ),
-    ),
+  queryDatabases(
+    `with people as (
+       select id from "user" where email = any(string_to_array($1, ','))
+     )
+     delete from organization where id in (
+       select organization_id from member where user_id in (table people)
+       -- Some tests take the owner out of the company.
+       union
+       select active_organization_id from session
+       where user_id in (table people)
+       union
+       select organization_id from job where created_by in (table people)
+     )`,
+    [people.join(',')],
   )
 
 export const test = base.extend<{
@@ -124,20 +119,15 @@ export const withoutSample = (page: Page, company: string) =>
   page.route(
     '**/dashboard',
     async (route) => {
-      await Promise.all(
-        servers.map((server) =>
-          queryDatabase(
-            server,
-            `with company as (select id from organization where name = $1),
-             people as (
-               delete from candidate
-               where organization_id in (table company) and is_sample
-             )
-             delete from job
-             where organization_id in (table company) and is_sample`,
-            [company],
-          ),
-        ),
+      await queryDatabases(
+        `with company as (select id from organization where name = $1),
+         people as (
+           delete from candidate
+           where organization_id in (table company) and is_sample
+         )
+         delete from job
+         where organization_id in (table company) and is_sample`,
+        [company],
       )
       await route.continue()
     },
@@ -298,6 +288,13 @@ export async function queryDatabase<T extends object>(
   } finally {
     await client.end()
   }
+}
+
+/** Changes the databases of all test servers. One after the other: the servers
+ * leave few of Postgres's connections, and tests that run at the same time share
+ * those. */
+async function queryDatabases(text: string, values: string[]) {
+  for (const server of servers) await queryDatabase(server, text, values)
 }
 
 /** Returns the link in the newest email queued for an address. */
