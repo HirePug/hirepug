@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import type { z } from 'zod'
 import { takeSecondClick, useClickBeside } from '#/components/click-beside.ts'
+import { FormError } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { SearchBox } from '#/components/search-box.tsx'
 import { formatDate, viewerTimeZone } from '#/components/time.tsx'
@@ -72,6 +73,9 @@ type Change = (previous: ApplicationFilter) => ApplicationFilter
 export const searchId = 'application-search'
 const addId = 'add-filter'
 const chipId = (key: Key) => `filter-${key}`
+const fromId = 'filter-from'
+const toId = 'filter-to'
+const wrongOrderId = 'filter-wrong-order'
 
 /** For what goes away with a filter. Unlike the search, it opens no keyboard. */
 export const focusAddFilter = () =>
@@ -218,9 +222,19 @@ function useChoices(key: ListKey, filter: ApplicationFilter, jobs: Jobs) {
   }
 }
 
-/** What had the focus when "Loading…" took the place of the page, and the filter
- * that was open. */
-let interrupted: { focus: string; opened?: Key } | undefined
+/** What had the focus when "Loading…" took the place of the page, the filter that
+ * was open, and whether it was changed. */
+let interrupted: { focus: string; opened?: Key; changed: boolean } | undefined
+
+/** For the browser's Back and Forward. */
+function useBack(onBack: () => void) {
+  const { history } = useRouter()
+  useEffect(() =>
+    history.subscribe(({ action: { type } }) => {
+      if (type !== 'PUSH' && type !== 'REPLACE') onBack()
+    }),
+  )
+}
 
 /**
  * The search and the filters above a table. `filter` is what the address says.
@@ -246,9 +260,14 @@ export function FilterBar({
   openedNow.current = opened
   // Whether the open filter was changed since it opened.
   const changed = useRef(false)
+  // What had the focus before "Loading…", for choices that are not there yet.
+  const [focusId, setFocusId] = useState<string>()
+  // The next change is a step of its own, also when the choices are still open.
+  useBack(() => (changed.current = false))
 
   const open = (key: Key) => {
     changed.current = false
+    setFocusId(undefined)
     setOpened(key)
   }
   const close = (key: Key) => {
@@ -267,6 +286,8 @@ export function FilterBar({
     // Someone can have gone on to another control.
     if (before && document.activeElement === document.body) {
       setOpened(before.opened)
+      setFocusId(before.focus)
+      changed.current = before.changed
       document.getElementById(before.focus)?.focus({ preventScroll: true })
     }
     return () => {
@@ -275,7 +296,11 @@ export function FilterBar({
         isSamePage(router.latestLocation.pathname, page) &&
         (openedNow.current || bar.current?.contains(focus))
       )
-        interrupted = { focus: focus?.id ?? '', opened: openedNow.current }
+        interrupted = {
+          focus: focus?.id ?? '',
+          opened: openedNow.current,
+          changed: changed.current,
+        }
       // Whoever goes on meanwhile does not get it when they come back.
       const stop = router.subscribe('onBeforeNavigate', () => {
         interrupted = undefined
@@ -340,23 +365,28 @@ export function FilterBar({
           }
         />
       </div>
-      {shown.map((key) => {
-        const chip = {
-          open: key === opened,
-          onOpenChange: (next: boolean) => (next ? open(key) : close(key)),
-          onChange: change,
-          onRemove: () => {
-            onChange((previous) => without(key, previous), false)
-            focusAddFilter()
-          },
-          filter,
-        }
-        return key === 'applied' ? (
-          <DaysChip key={key} {...chip} />
-        ) : (
-          <ListChip key={key} name={key} jobs={jobs ?? []} {...chip} />
-        )
-      })}
+      {/* On a phone, each on a line of its own, or a new one would be cut. */}
+      {shown.length > 0 && (
+        <div className="flex w-full min-w-0 flex-col items-start gap-3 sm:contents">
+          {shown.map((key) => {
+            const chip = {
+              open: key === opened,
+              onOpenChange: (next: boolean) => (next ? open(key) : close(key)),
+              onChange: change,
+              onRemove: () => {
+                onChange((previous) => without(key, previous), false)
+                focusAddFilter()
+              },
+              filter,
+            }
+            return key === 'applied' ? (
+              <DaysChip key={key} focusId={focusId} {...chip} />
+            ) : (
+              <ListChip key={key} name={key} jobs={jobs ?? []} {...chip} />
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -402,7 +432,7 @@ function Chip({
   // What is chosen makes it wider. It stays on its line until it is closed, or
   // the choices would go somewhere else under the pointer.
   useLayoutEffect(() => {
-    const line = pill.current?.parentElement
+    const line = pill.current?.closest('[role=group]')
     if (!open || !line || !pill.current) return
     // On a phone, a new chip can be below what is in sight, and its choices too.
     pill.current.scrollIntoView({ block: 'nearest' })
@@ -548,13 +578,29 @@ function ListChip({
   )
 }
 
+/** Before and after the days. Tab stops here after their last part, and goes
+ * around. Only the browser knows the parts, so keys cannot tell. */
+const DaysEdge = () => (
+  <span
+    aria-hidden
+    tabIndex={0}
+    className="sr-only"
+    onFocus={({ relatedTarget }) =>
+      document
+        .getElementById(relatedTarget?.id === fromId ? toId : fromId)
+        ?.focus({ preventScroll: true })
+    }
+  />
+)
+
 function DaysChip({
+  focusId,
   filter: { from, to },
   open,
   onOpenChange,
   onChange,
   onRemove,
-}: ChipProps) {
+}: ChipProps & { focusId?: string }) {
   const hydrated = useHydrated()
   const trigger = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -571,6 +617,7 @@ function DaysChip({
       : from
         ? `from ${show(from)}`
         : to && `until ${show(to)}`
+  const isWrongOrder = Boolean(from && to) && from > to
   return (
     <Chip name="applied" open={open} onRemove={onRemove}>
       <Popover.Root open={open} onOpenChange={onOpenChange}>
@@ -593,6 +640,12 @@ function DaysChip({
             sideOffset={4}
             collisionPadding={8}
             className="z-1000000000 grid w-[min(16rem,calc(100vw-1rem))] gap-3 rounded-[14px] border border-input bg-popover p-4 text-popover-foreground shadow-[0_8px_24px_rgb(20_50_90/0.18)]"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault()
+              document
+                .getElementById(focusId === toId ? toId : fromId)
+                ?.focus({ preventScroll: true })
+            }}
             onCloseAutoFocus={(event) => {
               event.preventDefault()
               // Someone can be in another field by now.
@@ -600,8 +653,11 @@ function DaysChip({
                 trigger.current?.focus({ preventScroll: true })
             }}
           >
+            <DaysEdge />
             <DayField
+              id={fromId}
               label="From"
+              isWrong={isWrongOrder}
               day={from}
               max={to}
               onChange={(day) =>
@@ -609,13 +665,19 @@ function DaysChip({
               }
             />
             <DayField
+              id={toId}
               label="To"
+              isWrong={isWrongOrder}
               day={to}
               min={from}
               onChange={(day) =>
                 onChange((previous) => ({ ...previous, to: day }))
               }
             />
+            <FormError id={wrongOrderId}>
+              {isWrongOrder && '"From" is after "To".'}
+            </FormError>
+            <DaysEdge />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
@@ -624,28 +686,43 @@ function DaysChip({
 }
 
 function DayField({
+  id,
   label,
+  isWrong,
   day,
   min,
   max,
   onChange,
 }: {
+  id: string
   label: string
+  isWrong: boolean
   day: string
   min?: string
   max?: string
   onChange: (day: string) => void
 }) {
-  const [typed, setTyped] = useState(day)
+  const field = useRef<HTMLInputElement>(null)
+  // Undefined: what the address says.
+  const [typed, setTyped] = useState<string>()
+  useBack(() => {
+    setTyped(undefined)
+    // Half of a day has no value, so React would leave it there.
+    if (field.current?.validity.badInput) field.current.value = ''
+  })
   return (
     <label className="grid gap-1.5 font-semibold">
       {label}
       <Input
+        ref={field}
+        id={id}
         type="date"
+        aria-invalid={isWrong || undefined}
+        aria-describedby={isWrong ? wrongOrderId : undefined}
         className="font-normal"
         min={min || undefined}
         max={max || undefined}
-        value={typed}
+        value={typed ?? day}
         onChange={({ target: { value } }) => {
           setTyped(value)
           // Not the year 2, on the way to 2026.

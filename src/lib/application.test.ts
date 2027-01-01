@@ -301,6 +301,17 @@ describe('filters in an address', () => {
     expect(isFiltered({ from: '2026-02-03' })).toBe(true)
   })
 
+  it('can be a single number', () => {
+    for (const schema of [applicationFilterSchema, exportFilterSchema])
+      expect(schema.parse({ stage: 2024, review: 1 })).toEqual({
+        ...noFilter,
+        stage: ['2024'],
+        review: ['1'],
+      })
+    expect(applicationFilterSchema.parse({ review: 9 })).toEqual(noFilter)
+    expect(exportFilterSchema.safeParse({ review: 9 }).success).toBe(false)
+  })
+
   it('are refused for a download', () => {
     for (const [key, value] of Object.entries(wrong))
       expect(exportFilterSchema.safeParse({ [key]: value }).success).toBe(

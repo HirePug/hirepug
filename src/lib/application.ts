@@ -530,7 +530,9 @@ const listOf = <T extends z.ZodType>(item: T, refuses = false) =>
   z
     .unknown()
     .transform((given, context) => {
-      const values = [given].flat()
+      // A single one such as "2024" arrives as a number.
+      const values =
+        typeof given === 'number' ? [String(given)] : [given].flat()
       const valid = values.flatMap((value) => item.safeParse(value).data ?? [])
       if (refuses && valid.length < values.length)
         context.addIssue('This is not a choice.')

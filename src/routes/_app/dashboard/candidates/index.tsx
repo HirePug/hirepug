@@ -55,6 +55,7 @@ import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import {
   applicationsQuery,
   jobStagesQuery,
+  listJobStages,
 } from '#/lib/functions/applications.ts'
 import {
   countEmailsToReview,
@@ -111,7 +112,16 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     }
     if (cause !== 'enter') return
     const viewer = await queryClient.ensureQueryData(viewerQuery)
-    if (!viewer?.organization?.canManage) return
+    if (!viewer?.organization?.canManage) {
+      // They can have got the right to hire since, and the switch would come
+      // later and move the list. Without an answer, the page opens as it was.
+      const known = queryClient.getQueryData(jobStagesQuery.queryKey)
+      if (known && !known.some((row) => row.canMove)) {
+        const latest = await listJobStages().catch(() => undefined)
+        queryClient.setQueryData(jobStagesQuery.queryKey, latest)
+      }
+      return
+    }
     // Not through the query, which can be trying again for seconds. Without the
     // number, there is no link, also when an earlier one is in memory.
     const count = await countEmailsToReview().catch(() => 0)

@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addFilter,
   addTeammate,
@@ -504,5 +504,262 @@ test('all filters fit a phone, also with long names', async ({ page }) => {
     await add(page).click()
     await expect(page.getByRole('menu')).toHaveText('All filters are in use.')
     await page.keyboard.press('Escape')
+  }
+})
+
+const from = (page: Page) => page.getByLabel('From')
+const to = (page: Page) => page.getByLabel('To', { exact: true })
+const wrongOrder = (page: Page) => page.getByText('"From" is after "To".')
+
+test('Tab goes through every part of both days, and back', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Parts')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  /** The field that has the focus after each press. */
+  const press = async (key: string, times: number) => {
+    const fields: (string | undefined)[] = []
+    for (let time = 0; time < times; time++) {
+      await page.keyboard.press(key)
+      fields.push(
+        await page.evaluate(
+          () =>
+            (document.activeElement as HTMLInputElement | null)?.labels?.[0]
+              ?.textContent,
+        ),
+      )
+    }
+    return fields
+  }
+  for (const path of ['/dashboard/candidates', `${board}?view=table`]) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    await openNewFilter(page, 'Applied date')
+    await expect(from(page)).toBeFocused()
+    // The month, the day, the year and the button of the calendar.
+    expect(await press('Tab', 9)).toEqual([
+      ...['From', 'From', 'From'],
+      ...['To', 'To', 'To', 'To'],
+      ...['From', 'From'],
+    ])
+    // At the day, so back past the first part once more.
+    expect(await press('Shift+Tab', 2)).toEqual(['From', 'To'])
+    await from(page).focus()
+    for (const field of [from(page), to(page)]) {
+      // Each part gets a value only when the focus is there.
+      for (const part of ['month', 'day', 'year']) {
+        await page.keyboard.press('ArrowUp')
+        if (part !== 'year') await page.keyboard.press('Tab')
+      }
+      await expect(field).toHaveValue(/^\d{4}-\d\d-\d\d$/)
+      await press('Tab', 2)
+    }
+    await to(page).focus()
+    expect(await press('Shift+Tab', 4)).toEqual(Array(4).fill('From'))
+    await page.keyboard.press('Escape')
+    await expect(filterChip(page, 'Applied date')).toBeFocused()
+  }
+})
+
+test('the choices say that the first day is after the last one', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Order')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  for (const path of ['/dashboard/candidates?', `${board}?view=table&`]) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    await openNewFilter(page, 'Applied date')
+    await from(page).fill('2026-12-05')
+    await expect(wrongOrder(page)).toHaveCount(0)
+    await to(page).fill('2026-12-04')
+    await expect(wrongOrder(page)).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveText('"From" is after "To".')
+    await expectAccessible(page)
+    await expect(names(page)).toHaveCount(0)
+    await expect(filterChip(page, 'Applied date')).toHaveText(
+      'Applied date: 5 Dec – 4 Dec 2026',
+    )
+    await to(page).fill('2026-12-05')
+    await expect(wrongOrder(page)).toHaveCount(0)
+    await from(page).fill('2026-12-06')
+    await expect(wrongOrder(page)).toBeVisible()
+    await from(page).fill('')
+    await expect(wrongOrder(page)).toHaveCount(0)
+
+    await page.goto(`${path}from=2026-12-05&to=2026-12-04`)
+    await filterChip(page, 'Applied date').click()
+    await expect(wrongOrder(page)).toBeVisible()
+    await expect(from(page)).toHaveAccessibleDescription(
+      '"From" is after "To".',
+    )
+  }
+})
+
+test('the focus is in the same day again after a slow list', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Slow Days')
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+  await openNewFilter(page, 'Applied date')
+  const release = await holdReload(page)
+  await to(page).fill('2026-01-02')
+  // "Loading…" takes the place of the page.
+  await expect(add(page)).toBeHidden()
+  release()
+  await expect(to(page)).toBeFocused()
+  await expect(to(page)).toHaveValue('2026-01-02')
+  await page.unroute('**/_serverFn/**')
+  await to(page).fill('2026-01-03')
+  await expect(filterChip(page, 'Applied date')).toHaveText(
+    'Applied date: until 3 Jan 2026',
+  )
+  await page.keyboard.press('Escape')
+  // All of it was one step. Opened again, the next change is another one.
+  await filterChip(page, 'Applied date').click()
+  await to(page).fill('2026-01-04')
+  await page.keyboard.press('Escape')
+  await page.goBack()
+  await expect(filterChip(page, 'Applied date')).toHaveText(
+    'Applied date: until 3 Jan 2026',
+  )
+  await page.goBack()
+  await expect(chips(page)).toHaveCount(0)
+  await expect(names(page)).toHaveCount(1)
+})
+
+test('a choice after Back is a step of its own', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Steps')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  for (const path of ['/dashboard/candidates', `${board}?view=table`]) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    await addFilter(page, 'Review', 'Verdict: Yes')
+    await openNewFilter(page, 'Origin')
+    await choice(page, 'Applied').click()
+    await expect(filterChip(page, 'Origin')).toHaveText('Origin: Applied')
+    await page.goBack()
+    await expect(filterChip(page, 'Origin')).toHaveText('Origin')
+    await choice(page, 'Sourced').click()
+    await expect(filterChip(page, 'Origin')).toHaveText('Origin: Sourced')
+    await choice(page, 'Applied').click()
+    await expect(filterChip(page, 'Origin')).toHaveText(
+      'Origin: Applied, Sourced',
+    )
+    await page.goBack()
+    await expect(filterChip(page, 'Origin')).toHaveText('Origin')
+    await expect(filterChip(page, 'Review')).toHaveText('Review: Verdict Yes')
+    await page.keyboard.press('Escape')
+
+    await openNewFilter(page, 'Applied date')
+    await from(page).fill('2026-01-02')
+    await page.goBack()
+    await expect(from(page)).toHaveValue('')
+    await from(page).fill('2026-01-03')
+    await to(page).fill('2026-01-04')
+    await page.goBack()
+    await expect(from(page)).toHaveValue('')
+    await expect(to(page)).toHaveValue('')
+    await expect(filterChip(page, 'Review')).toHaveText('Review: Verdict Yes')
+    await page.goForward()
+    await expect(from(page)).toHaveValue('2026-01-03')
+    await expect(to(page)).toHaveValue('2026-01-04')
+    // Half of a day goes too.
+    await from(page).press('Delete')
+    await expect(from(page)).toHaveValue('')
+    await page.goBack()
+    await expect(from(page)).toHaveValue('2026-01-03')
+    await page.keyboard.press('Escape')
+  }
+})
+
+test('on a phone, a new filter has a line of its own', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Lines')
+  const board = await createBoard(page, 'Senior Product Designer', {
+    Applied: ['Ann One'],
+  })
+  await page.setViewportSize({ width: 375, height: 800 })
+  const box = async (at: Locator) => (await at.boundingBox())!
+  for (const [path, filters] of [
+    [
+      '/dashboard/candidates',
+      { Status: 'Active', Job: 'Senior Product Designer' },
+    ],
+    [`${board}?view=table`, { Origin: 'Sourced', Interview: 'None' }],
+  ] as const) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    const lines = new Set<number>()
+    for (const [name, value] of Object.entries(filters)) {
+      const chip = filterChip(page, name)
+      await openNewFilter(page, name)
+      await choice(page, value).click()
+      await expect(chip).toHaveText(`${name}: ${value}`)
+      const text = chip.locator('span').first()
+      expect(
+        await text.evaluate((span) => span.scrollWidth - span.clientWidth),
+        name,
+      ).toBe(0)
+      // Together, because the page scrolls to a new filter.
+      const button = await box(add(page))
+      const opened = await box(chip)
+      expect(opened.y).toBeGreaterThanOrEqual(button.y + button.height)
+      expect(await sideways(page)).toBeLessThanOrEqual(0)
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toHaveCount(0)
+      expect(await box(chip)).toEqual(opened)
+      // Not the whole line, when the text is shorter.
+      if (value === 'Active') expect(opened.width).toBeLessThan(200)
+    }
+    // In the order of "Add filter", so a new one can be above the others.
+    for (const chip of await chips(page).all()) lines.add((await box(chip)).y)
+    expect(lines.size).toBe(2)
+  }
+})
+
+test('a number in the address is a choice like any other', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Numbers')
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One'],
+    Offer: ['Ben Two'],
+  })
+  await queryDatabase(
+    'open',
+    `update stage set name = '2024' where job_id = $1 and name = 'Offer'`,
+    [jobOf(board)],
+  )
+  await page.goto('/dashboard/candidates?stage=2024')
+  await expect(filterChip(page, 'Stage')).toHaveText('Stage: 2024')
+  await expect(names(page)).toHaveText(['Ben Two'])
+  await page.goto('/dashboard/candidates?review=1')
+  await expect(filterChip(page, 'Review')).toHaveText(
+    'Review: Verdict Strong no',
+  )
+})
+
+test('the list of jobs resets its search and department', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Jobs')
+  await createBoard(page, 'Cook', {})
+  await page.goto('/dashboard/jobs?q=coo&department=Kitchen')
+  const reset = page.getByRole('button', { name: 'Reset', exact: true })
+  await reset.click()
+  await expect(reset).toHaveCount(0)
+  await expect(page.getByLabel('Search title or location')).toHaveValue('')
+  expect(address(page).search).toBe('')
+})
+
+test('a long name stays in its column', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Filter Names')
+  const long = 'Wolfeschlegelsteinhausenbergerdorffwel'
+  await createBoard(page, 'Cook', { Applied: [long, 'Ann One'] })
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/dashboard/candidates')
+    const name = (await page.getByRole('link', { name: long }).boundingBox())!
+    const job = (await page
+      .getByRole('row', { name: long })
+      .getByRole('cell')
+      .first()
+      .boundingBox())!
+    expect(name.x + name.width).toBeLessThanOrEqual(job.x)
+    // Not one letter per line.
+    expect(name.width).toBeGreaterThan(120)
+    const short = page.getByRole('link', { name: 'Ann One' })
+    expect((await short.boundingBox())!.height).toBeLessThan(40)
   }
 })
