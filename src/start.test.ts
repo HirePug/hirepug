@@ -12,7 +12,7 @@ const error = new Error('connect ECONNREFUSED 10.0.0.7:5432')
 /** What the browser gets when a server function fails with `error`. */
 async function thrown() {
   const { functionMiddleware } = await startInstance.getOptions()
-  const server = functionMiddleware![0]!.options.server as (options: {
+  const server = functionMiddleware![0].options.server as unknown as (options: {
     next: () => never
   }) => Promise<unknown>
   return server({
