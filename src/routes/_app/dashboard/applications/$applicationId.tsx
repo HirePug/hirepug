@@ -520,6 +520,7 @@ function Header({
                 <>
                   <Button
                     variant="outline"
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={async () => {
@@ -537,6 +538,7 @@ function Header({
                   <Button
                     ref={rejectButton}
                     variant="destructive-outline"
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={() => {
@@ -547,6 +549,7 @@ function Header({
                   </Button>
                   {hired && status === 'active' && (
                     <Button
+                      disabled={!hydrated}
                       aria-disabled={busy}
                       className={whileBusy}
                       onClick={async () => {

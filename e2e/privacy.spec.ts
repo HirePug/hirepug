@@ -531,3 +531,81 @@ test('an owner deletes the organization after typing its name, an admin cannot',
   await expect(page).toHaveURL(/\/create-organization$/)
   expect((await page.request.get('/jobs/closing-time')).status()).toBe(404)
 })
+
+test('a quick "Show older" in the audit log gives the focus back to the filter', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Hasty Filters')
+  // Sixty entries of nobody, and sixty older ones of the owner.
+  await queryDatabase(
+    'open',
+    `insert into audit_log (organization_id, type, actor_id, data, created_at)
+     select organization.id, entry.type, member.user_id, '{"kind":"candidates"}',
+       now() - entry.age * interval '1 minute'
+     from organization
+     cross join (
+       select 'sign_in_failed' as type, generate_series(1, 60) as age
+       union all select 'csv_exported', generate_series(61, 120)
+     ) as entry
+     left join member on member.organization_id = organization.id
+       and entry.type = 'csv_exported'
+     where organization.name = $1`,
+    ['Hasty Filters'],
+  )
+  const rows = page.getByRole('row')
+  const older = page.getByRole('button', { name: 'Show older' })
+  const type = (name: string) =>
+    page
+      .getByRole('group', { name: 'Show' })
+      .getByRole('button', { name, exact: true })
+  const person = page.getByLabel('Person')
+  const scrolled = () => page.evaluate(() => window.scrollY)
+
+  /** Presses "Show older" of the list of everything after a choice, and lets
+   * the chosen list come after that. */
+  const hurry = async (choose: () => Promise<unknown>) => {
+    await page.goto('/settings/audit', { waitUntil: 'networkidle' })
+    await expect(rows).toHaveCount(51)
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      const response = await route.fetch()
+      if ((await response.text()).includes('"people"')) await held.promise
+      await route.fulfill({ response })
+    })
+    await choose()
+    await older.focus()
+    await page.keyboard.press('Enter')
+    await expect(older).toBeFocused()
+    await expect(rows.nth(1)).toContainText('Unknown person')
+    const before = await scrolled()
+    expect(before).toBeGreaterThan(0)
+    held.resolve()
+    await expect(older).toHaveCount(0)
+    return before
+  }
+
+  let before = await hurry(() => type('Exports').press('Enter'))
+  await expect(rows).toHaveCount(61)
+  await expect(type('Exports')).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  before = await hurry(() => person.selectOption('Olga Owner'))
+  await expect(rows.nth(60)).toBeVisible()
+  await expect(person).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  await hurry(() => type('Role changes').press('Enter'))
+  await expect(page.getByText('Nothing matches')).toBeVisible()
+  await expect(type('Role changes')).toBeFocused()
+  await page.unrouteAll({ behavior: 'wait' })
+
+  // On a list that has come, also after a press on the type that is on.
+  await page.goto('/settings/audit', { waitUntil: 'networkidle' })
+  await type('Exports').press('Enter')
+  await expect(rows.nth(1)).toContainText('Olga Owner')
+  await type('Exports').press('Enter')
+  await older.press('Enter')
+  await expect(older).toHaveCount(0)
+  await expect(rows.nth(51)).toBeFocused()
+})

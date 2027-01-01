@@ -1703,6 +1703,36 @@ test('whoever writes before the page has arrived stays there', async ({
   await page.unrouteAll({ behavior: 'wait' })
 })
 
+test('the buttons at the top of an application are off until the page is ready', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Eager Endings')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const path = `/dashboard/applications/${applicationId(page)}`
+  const button = (name: string) =>
+    page.getByRole('main').getByRole('button', { name, exact: true })
+  const names = ['Mark withdrawn', 'Reject…', 'Mark hired']
+
+  const release = await holdScripts(page)
+  await page.goto(path, { waitUntil: 'commit' })
+  for (const name of names) await expect(button(name)).toBeDisabled()
+  await release()
+  for (const name of names) await expect(button(name)).toBeEnabled()
+
+  await button('Reject…').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(button('Reject…')).toBeFocused()
+  await button('Mark hired').click()
+  await expect(page.getByRole('combobox', { name: 'Stage' })).toHaveText(
+    'Hired',
+  )
+  await button('Mark withdrawn').click()
+  await expect(button('Undo withdrawal')).toBeVisible()
+})
+
 test('an email that could not be marked as read is tried again', async ({
   page,
 }) => {
