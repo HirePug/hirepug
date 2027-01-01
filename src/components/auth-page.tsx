@@ -104,6 +104,12 @@ export const providerErrors = new Map([
   ],
 ])
 
+/** What to say about a code of two-factor sign-in, for `unwrap`. */
+export const codeErrors = {
+  INVALID_CODE: 'That code did not work. Check it and try again.',
+  429: 'Too many tries. Wait a few seconds and try again.',
+}
+
 /** For when Back restores the page as it was left. */
 export function useOnBack(onBack: () => void) {
   useEffect(() => {

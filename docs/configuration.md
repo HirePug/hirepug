@@ -62,6 +62,7 @@ HirePug limits how often one IP address can do these things:
 - Apply: five times in ten minutes.
 - Have the link to a job emailed, with "Email me this link" on a job page: five times in ten minutes. One email address also gets at most three of these emails in an hour, whoever asks. To count them, HirePug keeps a keyed hash of the address, not the address itself. Once it is an hour old, the next request deletes it.
 - Sign in or sign up: three times in ten seconds each.
+- Enter a code of [two-factor sign-in](#two-factor-sign-in): three times in ten seconds.
 - Ask for a new password or another verification email: three times a minute each.
 - Invite teammates: ten times a minute.
 
@@ -176,6 +177,32 @@ Register an application in the [Microsoft Entra admin center](https://entra.micr
 Under "Token configuration", add the optional claims `email`, `verified_primary_email` and `verified_secondary_email` to the ID token. Without the last two, HirePug does not know whether an address belongs to the person. New people then confirm their address by email, and people who already have an account keep signing in the way they did. When HirePug can send email, the page then does not say whether an address has an account. An email to that address does.
 
 Microsoft is added to an existing HirePug account only if Microsoft confirmed the address and that account's email address was verified. Resetting the password removes Microsoft from the account. If Microsoft confirms the address, the next sign-in adds it again. Otherwise the person signs in with the new password.
+
+## Two-factor sign-in
+
+People can turn on two-factor sign-in on "My profile". Signing in then also asks for a code from an authenticator app, or for one of ten backup codes, whether they use a password, Google or Microsoft. HirePug stores the key and the backup codes encrypted with `AUTH_SECRET`. If you change that secret, every authenticator code and backup code stops working, and you have to turn two-factor sign-in off for each person who uses it, as below.
+
+After ten wrong codes in a row, HirePug accepts no code of that person for 15 minutes.
+
+### Turning it off for someone
+
+Someone who lost their phone and has no backup codes cannot sign in, and a new password does not help. Only you can turn it off for them, in the database.
+
+First make sure that it is really them who asks. Whoever knows someone's password, or can read their email, needs only this step to get in. So do not trust an email or a chat message alone: speak to them in person, or call them on a number that you already had.
+
+With Docker Compose, run this in the folder of `docker-compose.yml`, with their email address in the first line:
+
+```bash
+docker compose exec -T postgres psql -U hirepug -v ON_ERROR_STOP=1 -v email='person@example.com' <<'SQL'
+begin;
+update "user" set two_factor_enabled = false where email = lower(:'email');
+delete from two_factor where user_id = (select id from "user" where email = lower(:'email'));
+delete from session where user_id = (select id from "user" where email = lower(:'email'));
+commit;
+SQL
+```
+
+`UPDATE 1` means that it worked. `UPDATE 0` means that nobody has that address, and nothing was changed. The person is now signed out everywhere, and signs in without a code. Ask them to turn two-factor sign-in on again.
 
 ## Deleting candidates
 

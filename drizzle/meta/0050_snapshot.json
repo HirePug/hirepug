@@ -1,5 +1,5 @@
 {
-  "id": "c9465e86-92d1-48b0-9821-f3719faedefb",
+  "id": "017f00a3-070d-4896-99ed-467dd921b67d",
   "prevId": "a2e6ecd8-27b2-4e85-a315-57f0e0559986",
   "version": "7",
   "dialect": "postgresql",
@@ -1054,44 +1054,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pronouns": {
-          "name": "pronouns",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "birth_date": {
-          "name": "birth_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
         "location": {
           "name": "location",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "address": {
-          "name": "address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "linkedin_url": {
           "name": "linkedin_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "github_url": {
-          "name": "github_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "x_url": {
-          "name": "x_url",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -3086,12 +3056,33 @@
           "primaryKey": false,
           "notNull": false
         },
-        "form_fields": {
-          "name": "form_fields",
-          "type": "jsonb",
+        "resume_field": {
+          "name": "resume_field",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{\"phone\":\"optional\",\"pronouns\":\"hidden\",\"birthDate\":\"hidden\",\"address\":\"hidden\",\"linkedinUrl\":\"optional\",\"githubUrl\":\"hidden\",\"xUrl\":\"hidden\",\"websiteUrl\":\"hidden\",\"resume\":\"required\",\"coverLetter\":\"optional\"}'::jsonb"
+          "default": "'required'"
+        },
+        "phone_field": {
+          "name": "phone_field",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'optional'"
+        },
+        "linkedin_field": {
+          "name": "linkedin_field",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'optional'"
+        },
+        "cover_letter_field": {
+          "name": "cover_letter_field",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'optional'"
         },
         "confirmation_template_id": {
           "name": "confirmation_template_id",
@@ -6028,6 +6019,86 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.two_factor": {
+      "name": "two_factor",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "secret": {
+          "name": "secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "backup_codes": {
+          "name": "backup_codes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified": {
+          "name": "verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "failed_verification_count": {
+          "name": "failed_verification_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "locked_until": {
+          "name": "locked_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "two_factor_user_id_user_id_fk": {
+          "name": "two_factor_user_id_user_id_fk",
+          "tableFrom": "two_factor",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "two_factor_userId_unique": {
+          "name": "two_factor_userId_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.user": {
       "name": "user",
       "schema": "",
@@ -6063,6 +6134,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "two_factor_enabled": {
+          "name": "two_factor_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "terms_accepted_at": {
           "name": "terms_accepted_at",

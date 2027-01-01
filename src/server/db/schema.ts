@@ -71,6 +71,7 @@ export const user = pgTable('user', {
   email: text().notNull().unique(),
   emailVerified: boolean().notNull().default(false),
   image: text(),
+  twoFactorEnabled: boolean().notNull().default(false),
   // When the person agreed to HirePug Cloud's terms, and to which version: the
   // "Last updated" date. Empty for older accounts and when self-hosted.
   termsAcceptedAt: timestamp({ withTimezone: true }),
@@ -164,6 +165,23 @@ export const account = pgTable(
   },
   (table) => [index().on(table.userId)],
 )
+
+/** For signing in with an app. Also there while someone sets it up. */
+export const twoFactor = pgTable('two_factor', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid()
+    .notNull()
+    .unique()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  // Better Auth encrypts both with AUTH_SECRET.
+  secret: text().notNull(),
+  backupCodes: text().notNull(),
+  // False until the first right code.
+  verified: boolean().notNull().default(true),
+  // Wrong codes in a row, and how long too many of them refuse every code.
+  failedVerificationCount: integer().notNull().default(0),
+  lockedUntil: timestamp({ withTimezone: true }),
+})
 
 export const verification = pgTable(
   'verification',

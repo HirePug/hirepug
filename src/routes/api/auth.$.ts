@@ -16,18 +16,20 @@ const switching = ['set-active', 'create', 'accept-invitation'].map(
   (name) => `/api/auth/organization/${name}`,
 )
 
-/** Why a page may not change an organization: someone else is signed in by now,
- * or it is no longer the current one. Not for signing out, which works on every
- * page. */
+/** Why a page may not change an organization or two-factor sign-in: someone else
+ * is signed in by now, or it is no longer the current organization. Not for
+ * signing out, which works on every page. */
 async function refusal({ headers, method }: Request, pathname: string) {
-  if (!pathname.startsWith('/api/auth/organization/')) return
+  const twoFactor = pathname.startsWith('/api/auth/two-factor/')
+  if (!twoFactor && !pathname.startsWith('/api/auth/organization/')) return
   const session = await getAuth().api.getSession({ headers })
   // Better Auth refuses those who are signed out or in no organization.
   if (!session) return
   if (isForOtherPerson(headers, session.user.id)) {
     return otherPersonMessageFor(method)
   }
-  if (switching.includes(pathname)) return
+  // That one is of the person, in all their organizations.
+  if (twoFactor || switching.includes(pathname)) return
   const membership = await findMembership(
     session.user.id,
     session.session.activeOrganizationId ?? undefined,

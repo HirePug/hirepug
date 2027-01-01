@@ -16,6 +16,8 @@ import {
   endOtherSessions,
   endSession,
   getAuth,
+  hasPassword,
+  isWaitingForCode,
   listSessions,
 } from '#/server/auth.ts'
 import { careersUrl } from '#/server/careers-url.ts'
@@ -165,6 +167,24 @@ export const signOutOtherSessions = createServerFn({ method: 'POST' })
   .handler(({ context }) =>
     endOtherSessions(context.user.id, context.sessionId),
   )
+
+export const getTwoFactor = createServerFn()
+  .middleware([requireMemberEvenIfReadOnly])
+  .handler(async ({ context: { user } }) => ({
+    enabled: Boolean(user.twoFactorEnabled),
+    hasPassword: await hasPassword(user.id),
+  }))
+
+export const twoFactorQuery = queryOptions({
+  queryKey: ['two-factor'],
+  queryFn: () => getTwoFactor(),
+})
+
+/** What the page for a code needs, before anyone is signed in. */
+export const getCodePage = createServerFn().handler(async () => ({
+  waiting: await isWaitingForCode(getRequestHeaders()),
+  isCloud: getEnv().BILLING_ENABLED,
+}))
 
 export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),

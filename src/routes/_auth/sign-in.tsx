@@ -55,6 +55,7 @@ const errorTexts = new Map([
 function SignIn() {
   const config = Route.useLoaderData()
   const search = Route.useSearch()
+  const navigate = Route.useNavigate()
   const next = search.redirect ?? '/dashboard'
   // What people came back with, and why Google or Microsoft did not open. Both
   // go away with the next attempt, or when someone is signed in.
@@ -71,9 +72,18 @@ function SignIn() {
   const { password, goOn, leaving, stopped } = useGoOn(next, clearEarlier)
   const { form, errors, formError, clearErrors, pending } = useForm(
     signInSchema,
-    async (data) => {
-      await unwrap(authClient.signIn.email({ ...data, callbackURL: next }))
-      goOn()
+    async (data, _, isOpen) => {
+      const answer = await unwrap(
+        authClient.signIn.email({ ...data, callbackURL: next }),
+      )
+      if (answer && 'twoFactorRedirect' in answer) {
+        // Someone can be on another page by now.
+        if (!isOpen()) return
+        await navigate({
+          to: '/two-factor',
+          search: { redirect: search.redirect },
+        })
+      } else goOn()
     },
   )
   const clearAll = () => {

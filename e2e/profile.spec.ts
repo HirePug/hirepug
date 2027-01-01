@@ -259,6 +259,12 @@ test('a page of someone who is no longer signed in here changes nothing', async 
     [bea],
   )
 
+  /** Where the list was. The other parts of the page can say it too. */
+  const refusal = (tab: Page) =>
+    tab
+      .locator('section')
+      .filter({ hasText: 'Where you are signed in' })
+      .getByText(loadRefused)
   const signature = (tab: Page) => tab.getByLabel('Signature')
   const openTab = async (path = '/dashboard/profile') => {
     const tab = await page.context().newPage()
@@ -323,13 +329,13 @@ test('a page of someone who is no longer signed in here changes nothing', async 
 
   await comeBack(back)
   for (const tab of [oneRow, allRows, back]) {
-    await expect(tab.getByText(loadRefused)).toBeVisible({ timeout: 2000 })
+    await expect(refusal(tab)).toBeVisible({ timeout: 2000 })
     await expect(list(tab)).toHaveCount(0)
     await expect(button(tab, everywhere)).toHaveCount(0)
     await expect(tab.getByText('9.9.9.9')).toHaveCount(0)
     await expect(signature(tab)).toHaveValue('Ada Owner')
   }
-  await expect(back.getByText(loadRefused)).toBeFocused()
+  await expect(refusal(back)).toBeFocused()
 
   for (const tab of [home, visited]) {
     await openFromMenu(tab)
