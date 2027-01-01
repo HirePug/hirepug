@@ -105,6 +105,28 @@ function sideOf(button: HTMLElement) {
   return below >= 24.5 * rem + 12 || below >= top ? 'bottom' : 'top'
 }
 
+/** Ends a list that has more than it shows in the middle of a tag, which shows
+ * that there is more. */
+function endInRow(list: HTMLElement) {
+  const { scrollTop } = list
+  list.style.maxHeight = ''
+  const room = list.clientHeight
+  if (list.scrollHeight > room) {
+    let top = 0
+    let end = 0
+    for (const row of list.children) {
+      const line = parseFloat(getComputedStyle(row).lineHeight)
+      const middle = top + row.clientHeight / 2
+      // Between two lines, the name above would look whole.
+      const off = Math.floor(row.clientHeight / line) % 2 ? 0 : line / 2
+      for (const at of [middle - off, middle + off]) if (at <= room) end = at
+      top += row.clientHeight
+    }
+    if (end) list.style.maxHeight = `${end}px`
+  }
+  list.scrollTop = scrollTop
+}
+
 /** A button that opens the list of tags, with a search. */
 export function TagPopover({
   label,
@@ -180,8 +202,6 @@ function TagSearch({
   const errorId = useId()
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const head = useRef<HTMLDivElement>(null)
-  const [headHeight, setHeadHeight] = useState(0)
   const [typed, setTyped] = useState('')
   const [activeId, setActiveId] = useState('')
   const [error, setError] = useState('')
@@ -215,13 +235,6 @@ function TagSearch({
   const active =
     choices.find(({ id }) => id === activeId) ??
     (search ? choices[0] : undefined)
-  // Without a limit of its own when all rows fit. Otherwise it ends halfway a row,
-  // which shows that there is more.
-  // shortcut: takes each row for one line, measure them if many teams have tags
-  // with longer names.
-  const room = `(min(24.5rem, var(--radix-popover-content-available-height)) - 2px - ${headHeight}px)`
-  const rows = `${choices.length * 2.75 + 0.375}rem`
-  const maxHeight = `max(round(down, ${room} - 1.375rem, 2.75rem) + 1.375rem, (${room} - ${rows} + 1px) * 999)`
   const optionId = (id: string) =>
     `${listId}-${choices.findIndex((tag) => tag.id === id)}`
 
@@ -230,10 +243,16 @@ function TagSearch({
     setWaits(false)
     if (active) void choose(active)
   }, [waits, data])
-  // An error makes it higher.
   useLayoutEffect(() => {
-    if (head.current) setHeadHeight(head.current.offsetHeight)
-  }, [error])
+    const box = list.current
+    const popper = box?.closest('[data-radix-popper-content-wrapper]')
+    if (!box || !popper) return
+    endInRow(box)
+    // Its style says how much room there is, which changes with the window.
+    const room = new MutationObserver(() => endInRow(box))
+    room.observe(popper, { attributeFilter: ['style'] })
+    return () => room.disconnect()
+  }, [typed, data, has, error])
   // Other matches start at the top again.
   useEffect(() => {
     list.current?.scrollTo(0, 0)
@@ -283,7 +302,7 @@ function TagSearch({
 
   return (
     <>
-      <div ref={head} className="grid gap-1.5 p-1.5">
+      <div className="grid gap-1.5 p-1.5">
         <Input
           ref={field}
           role="combobox"
@@ -354,7 +373,6 @@ function TagSearch({
           role="listbox"
           aria-label={label}
           aria-multiselectable={has ? true : undefined}
-          style={{ maxHeight }}
           className="min-h-0 overflow-y-auto p-1.5 pt-0"
           // The focus stays in the field, so typing goes on there.
           onMouseDown={(event) => event.preventDefault()}

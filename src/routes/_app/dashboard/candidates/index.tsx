@@ -224,6 +224,42 @@ const candidates = (count: number) =>
 const people = (count: number) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'person' : 'people'}`
 
+function ReviewLink({ count, isDone }: { count: number; isDone: boolean }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  // It hides with the last email, and goes away with the right to manage. The
+  // focus would go with it.
+  useLayoutEffect(() => {
+    const link = ref.current
+    return () => {
+      if (document.activeElement !== link) return
+      const title = document.querySelector('h1')
+      // Once React is done. Not when the whole page goes away, the title too.
+      queueMicrotask(() => {
+        if (!title) return
+        title.tabIndex = -1
+        title.focus({ preventScroll: true })
+      })
+    }
+  }, [isDone])
+  return (
+    <Button
+      ref={ref}
+      asChild
+      variant="link"
+      // It gets what the button beside it leaves.
+      className={cn(
+        'min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial',
+        isDone && 'invisible',
+      )}
+    >
+      <Link to="/dashboard/candidates/needs-review">
+        {count.toLocaleString('en-US')}{' '}
+        {count === 1 ? 'email needs review' : 'emails need review'}
+      </Link>
+    </Button>
+  )
+}
+
 function Candidates() {
   const search = Route.useSearch()
   const { q } = search
@@ -303,31 +339,8 @@ function Candidates() {
   if (linkCount > 0 && toReview > 0 && toReview !== linkCount) {
     setLinkCount(toReview)
   }
-  const review = useRef<HTMLButtonElement>(null)
-  // The link hides with the last email, and the focus would go with it.
-  useLayoutEffect(() => {
-    if (toReview > 0 || document.activeElement !== review.current) return
-    const title = document.querySelector('h1')
-    if (!title) return
-    title.tabIndex = -1
-    title.focus({ preventScroll: true })
-  }, [toReview])
   const reviewLink = canManage && linkCount > 0 && (
-    <Button
-      ref={review}
-      asChild
-      variant="link"
-      // It gets what the button beside it leaves.
-      className={cn(
-        'min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial',
-        toReview === 0 && 'invisible',
-      )}
-    >
-      <Link to="/dashboard/candidates/needs-review">
-        {linkCount.toLocaleString('en-US')}{' '}
-        {linkCount === 1 ? 'email needs review' : 'emails need review'}
-      </Link>
-    </Button>
+    <ReviewLink count={linkCount} isDone={toReview === 0} />
   )
   const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
   const stagesOf = new Map(
