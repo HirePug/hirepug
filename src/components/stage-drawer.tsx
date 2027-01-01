@@ -1,6 +1,7 @@
 import { useHydrated } from '@tanstack/react-router'
-import { useId, useRef, useState } from 'react'
+import { useId, useImperativeHandle, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { whileBusy } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
@@ -71,6 +72,7 @@ export function StageDrawer({
   application,
   opened,
   busy,
+  close,
   focusNext,
   onMove,
   onReject,
@@ -80,6 +82,8 @@ export function StageDrawer({
   opened: OpenedStage
   /** While the candidate is moved or rejected. */
   busy: boolean
+  /** Gets what "Close" does, for Back. */
+  close: RefObject<(() => void) | null>
   /** What gets the focus after the drawer, if not what opened it. */
   focusNext: RefObject<HTMLElement | null>
   /** Tells whether it worked. */
@@ -119,14 +123,14 @@ export function StageDrawer({
     setLeaving(false)
     return worked && (isSaved || confirmLeaving())
   }
+  async function leave() {
+    // At once, for `useBackCloses`.
+    if (await mayLeave()) flushSync(onClose)
+  }
+  useImperativeHandle(close, () => leave)
 
   return (
-    <Dialog
-      open
-      onOpenChange={async () => {
-        if (await mayLeave()) onClose()
-      }}
-    >
+    <Dialog open onOpenChange={leave}>
       <DialogContent
         data-stage-drawer
         aria-describedby={undefined}
