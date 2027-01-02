@@ -177,6 +177,21 @@ async function findProblems(hostname: string, code: string) {
   return problems
 }
 
+/** The hour of the daily check, in UTC. */
+export const CHECK_HOUR = 4
+
+const HOUR = 60 * 60 * 1000
+const DAY = 24 * HOUR
+
+/** When the seventh daily check after the first failure is due. Not 7 times 24
+ * hours later: a check that runs a little early would then need an eighth. */
+const graceEnd = (since: Date) => {
+  const first = CHECK_HOUR * HOUR
+  return (
+    (Math.floor((since.getTime() - first) / DAY) + GRACE_DAYS) * DAY + first
+  )
+}
+
 const gone = () => new Error('This domain was removed in the meantime.')
 
 /** Returns what is wrong, or nothing when the domain is verified now. `actorId` is
@@ -219,7 +234,6 @@ export async function checkCustomDomain(
         .where(eq(customDomain.id, id))
     const wasVerified = claim.status === 'verified'
     const since = claim.failingSince ?? now
-    const graceEnds = since.getTime() + GRACE_DAYS * 24 * 60 * 60 * 1000
     if (problems.length === 0) {
       await save({
         status: 'verified',
@@ -233,7 +247,7 @@ export async function checkCustomDomain(
       }
     } else if (!wasVerified) {
       await save({ status: 'failed' })
-    } else if (now.getTime() < graceEnds) {
+    } else if (now.getTime() < graceEnd(since)) {
       await save({ failingSince: since })
     } else {
       await save({ status: 'pending', verifiedAt: null, failingSince: null })
