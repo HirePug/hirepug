@@ -27,7 +27,7 @@ import type { ApplicationSort } from '#/lib/application-sort.ts'
 import { emailSchema, requestIdSchema } from '#/lib/email-templates.ts'
 import { fetchWholeAnswer, readForm, toForm } from '#/lib/form-data.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
-import { interviewSchema } from '#/lib/interviews.ts'
+import { interviewSchema, startedFromSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 import { requireMember, requireMemberEvenIfReadOnly } from '#/lib/middleware.ts'
 import { eventPlaceSchema, eventViewSchema } from '#/lib/schedule.ts'
@@ -689,11 +689,6 @@ export function showReviews(
   }
 }
 
-const interviewVersion = interviewSchema.extend({
-  includeCandidate: z.boolean(),
-  interviewerIds: z.array(id),
-})
-
 /** Adds an interview, or changes `interview`, given as the form last showed it,
  * with what the form sent before.
  * Strict, or a change that does not say what it started from would add one. */
@@ -704,9 +699,7 @@ export const saveInterview = createServerFn({ method: 'POST' })
       ...interviewSchema.shape,
       includeCandidate: z.boolean(),
       applicationId: id,
-      interview: interviewVersion
-        .extend({ id, attempts: z.array(interviewVersion) })
-        .optional(),
+      interview: startedFromSchema.optional(),
       interviewerIds: z.array(id).max(100),
       sendEmail: z.boolean(),
     }),

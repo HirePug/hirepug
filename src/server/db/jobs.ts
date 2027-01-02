@@ -22,6 +22,7 @@ import {
   closingDateInPast,
   closingMoment,
   jobActions,
+  jobChanged,
   sampleRefused,
   scorecardChanged,
 } from '#/lib/jobs.ts'
@@ -302,9 +303,7 @@ export function updateJob(
     if (
       fields.some((field) => !isDeepStrictEqual(current[field], before[field]))
     ) {
-      throw new Error(
-        'Someone else changed this job after you opened it. Copy your changes, then reload the page.',
-      )
+      throw new Error(jobChanged)
     }
     if (current.status === 'open' && !input.description) {
       throw new Error('A published job needs a description.')

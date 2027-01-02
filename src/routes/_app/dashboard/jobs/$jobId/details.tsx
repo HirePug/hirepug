@@ -1,14 +1,21 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useRef } from 'react'
+import { useContext, useRef } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
-import { JobForm } from '#/components/job-form.tsx'
+import { errorMessage } from '#/components/form.tsx'
+import { JobForm, LostReopeningContext } from '#/components/job-form.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { locationsQuery } from '#/lib/functions/locations.ts'
-import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
-import type { JobInput } from '#/lib/jobs.ts'
+import {
+  jobQuery,
+  jobsKey,
+  showNoClosingDate,
+  updateJob,
+} from '#/lib/functions/jobs.ts'
+import { closingMoment, jobChanged, noClosingDate } from '#/lib/jobs.ts'
+import type { ClosingFields, JobInput } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/details')({
   // The form keeps the values it starts with, so wait for the newest ones
@@ -40,6 +47,7 @@ function DetailsForm({ jobId }: { jobId: string }) {
   const original = useRef<JobInput>(job)
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
+  const lostReopening = useContext(LostReopeningContext)
 
   return (
     <JobForm
@@ -50,16 +58,37 @@ function DetailsForm({ jobId }: { jobId: string }) {
       isSample={job.isSample}
       submitLabel="Save changes"
       onSubmit={async (data, { saved, startedFrom }) => {
-        original.current = await orRefused(
-          updateJob({
-            data: {
-              jobId,
-              job: data,
-              // The form follows a closing date that is removed.
-              original: { ...original.current, ...startedFrom },
-            },
-          }),
-        )
+        const save = (input: JobInput, closing: ClosingFields) =>
+          orRefused(
+            updateJob({
+              data: {
+                jobId,
+                job: input,
+                // The form follows a closing date that is removed.
+                original: { ...original.current, ...closing },
+              },
+            }),
+          )
+        try {
+          original.current = await save(data, startedFrom)
+        } catch (error) {
+          // The viewer's own "Reopen job" can have removed the closing date.
+          if (
+            errorMessage(error) !== jobChanged ||
+            !lostReopening ||
+            closingMoment(startedFrom)?.getTime() !== lostReopening.getTime()
+          )
+            throw error
+          const isUntouched =
+            job.closingDate &&
+            closingMoment(data)?.getTime() === lostReopening.getTime()
+          original.current = await save(
+            isUntouched ? { ...data, ...noClosingDate } : data,
+            noClosingDate,
+          )
+          // The form follows.
+          if (isUntouched) showNoClosingDate(queryClient, jobId)
+        }
         saved()
         await queryClient.invalidateQueries({ queryKey: jobsKey })
         toast.success('Changes saved')

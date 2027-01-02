@@ -21,7 +21,7 @@ import {
 import { errorMessage } from '#/components/form.tsx'
 import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
-import { UnsavedContext } from '#/components/job-form.tsx'
+import { LostReopeningContext, UnsavedContext } from '#/components/job-form.tsx'
 import { JobStatusDialog } from '#/components/job-status-dialog.tsx'
 import {
   NotFoundPart,
@@ -30,6 +30,7 @@ import {
   notFoundTitle,
   tabLink,
 } from '#/components/page.tsx'
+import { isUnreachable } from '#/components/problem-page.tsx'
 import { ShareJobDialog } from '#/components/share-job-dialog.tsx'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -46,13 +47,9 @@ import {
   jobQuery,
   jobsKey,
   removeSampleData,
+  showNoClosingDate,
 } from '#/lib/functions/jobs.ts'
-import {
-  jobActions,
-  jobStatuses,
-  jobVisibilities,
-  noClosingDate,
-} from '#/lib/jobs.ts'
+import { jobActions, jobStatuses, jobVisibilities } from '#/lib/jobs.ts'
 import type { JobRight } from '#/lib/jobs.ts'
 
 /** The tabs of a job, each with the right that it needs. */
@@ -177,6 +174,10 @@ function JobLayout() {
   const [formVersion, setFormVersion] = useState(0)
   // This can start the form again, which would lose what is typed meanwhile.
   const [reopening, setReopening] = useState(false)
+  const [lostReopening, setLostReopening] = useState<{
+    jobId: string
+    closesAt: Date
+  }>()
   const onApplicants = useMatch({
     from: '/_app/dashboard/jobs/$jobId/applicants',
     shouldThrow: false,
@@ -325,22 +326,19 @@ function JobLayout() {
                       disabled={disabled}
                       onSelect={async () => {
                         setReopening(true)
+                        const { closesAt } = job
+                        const isPast = closesAt && closesAt <= new Date()
                         await run(
                           async () => {
                             const removed = await changeJobStatus({
                               data: { jobId, action: 'reopen' },
+                            }).catch((error: unknown) => {
+                              // It can be done all the same.
+                              if (isPast && isUnreachable(error))
+                                setLostReopening({ jobId, closesAt })
+                              throw error
                             })
-                            // Before the reload, which can fail.
-                            if (removed)
-                              queryClient.setQueryData(
-                                jobQuery(jobId).queryKey,
-                                (found) =>
-                                  found && {
-                                    ...found,
-                                    ...noClosingDate,
-                                    closesAt: null,
-                                  },
-                              )
+                            if (removed) showNoClosingDate(queryClient, jobId)
                             return removed
                           },
                           (removed) => {
@@ -422,7 +420,13 @@ function JobLayout() {
           // Without asking about unsaved changes, which nobody could save.
           <Navigate to={leaveTo} params={{ jobId }} replace ignoreBlocker />
         ) : (
-          <Outlet key={onDetails ? formVersion : 0} />
+          <LostReopeningContext
+            value={
+              lostReopening?.jobId === jobId ? lostReopening.closesAt : null
+            }
+          >
+            <Outlet key={onDetails ? formVersion : 0} />
+          </LostReopeningContext>
         )}
       </div>
       <JobStatusDialog

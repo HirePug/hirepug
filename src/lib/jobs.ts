@@ -283,6 +283,10 @@ export const closingMoment = (job: ClosingFields) =>
     ? fromZonedTime(job.closingDate, job.closingTime, job.closingTimeZone)
     : null
 
+/** Why a job's details are not saved: they are not what the form started from. */
+export const jobChanged =
+  'Someone else changed this job after you opened it. Copy your changes, then reload the page.'
+
 export const closingDateInPast = 'Choose a time in the future.'
 
 /** A closing date that has passed is fine only if it was already saved. */

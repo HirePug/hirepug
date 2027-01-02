@@ -1,4 +1,5 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
@@ -14,6 +15,7 @@ import {
   jobStatuses,
   keysOf,
   newTeamMemberSchema,
+  noClosingDate,
   questionSchema,
   stageNameSchema,
 } from '#/lib/jobs.ts'
@@ -106,6 +108,13 @@ export const jobQuery = (id: string) =>
     queryKey: [...jobsKey, id],
     queryFn: () => getJob({ data: { id } }),
   })
+
+/** Shows that a job has no closing date, before the reload, which can fail. */
+export const showNoClosingDate = (queryClient: QueryClient, id: string) =>
+  queryClient.setQueryData(
+    jobQuery(id).queryKey,
+    (found) => found && { ...found, ...noClosingDate, closesAt: null },
+  )
 
 /** For the dialog. People to add, with their emails, only for who may do so. */
 export const getHiringTeam = createServerFn()

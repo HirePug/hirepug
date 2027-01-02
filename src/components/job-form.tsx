@@ -104,6 +104,10 @@ export const UnsavedContext = createContext<(unsaved: boolean) => void>(
   () => {},
 )
 
+/** The closing date that the server removed if it did "Reopen job", of which the
+ * answer was lost. */
+export const LostReopeningContext = createContext<Date | null>(null)
+
 const closingOf = ({
   closingDate,
   closingTime,

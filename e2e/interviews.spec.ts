@@ -841,6 +841,75 @@ test('an interview whose answer was lost is saved again from its dialog', async 
   ])
 })
 
+test('many saves that do not arrive keep what was sent before', async ({
+  page,
+}) => {
+  test.slow()
+  await openPerson(page, 'Stubborn Talks')
+  await plan(page, 'First')
+  const sent: string[] = []
+  let arrives = true
+  await page.route('**/_serverFn/**', (route) => {
+    const body = route.request().postData()
+    if (arrives || !body?.includes('durationMinutes')) return route.fallback()
+    sent.push(body)
+    return route.abort()
+  })
+  /** What is in the notes of the save itself, and then of the earlier ones. */
+  const tries = () => sent.at(-1)!.match(/Try \d+\./g)!
+  const press = async () => {
+    const { length } = sent
+    await save(page).click()
+    await expect.poll(() => sent.length).toBe(length + 1)
+    await expect(save(page)).toBeEnabled()
+  }
+  const allow = await cutReloads(page)
+
+  // With the version that was stored, and with a newer one.
+  for (const text of ['Typed', 'Typed on']) {
+    arrives = true
+    await loseAnswer(page, 'durationMinutes')
+    await button(planned(page), 'Edit').click()
+    await notes(page).fill('Typed')
+    await save(page).click()
+    await expect(dialog(page).getByRole('alert')).not.toBeEmpty()
+    expect(await saved(page)).toMatchObject([{ notes: 'Typed' }])
+    arrives = false
+    await notes(page).fill(text)
+    for (let n = 0; n < 21; n++) await press()
+    arrives = true
+    await save(page).click()
+    await expect(dialog(page)).toHaveCount(0, { timeout: 20_000 })
+    await expect(toasts(page)).toHaveText([outdated])
+    expect(await saved(page)).toMatchObject([{ notes: text }])
+    allow()
+    await page.reload({ waitUntil: 'networkidle' })
+    allow(false)
+  }
+
+  // Different versions: only the newest 20 before this one, each of them once.
+  arrives = false
+  await button(planned(page), 'Edit').click()
+  for (let n = 1; n <= 23; n++) {
+    await notes(page).fill(`Try ${n}.`)
+    await press()
+  }
+  const from = (first: number) =>
+    Array.from({ length: 20 }, (_, n) => `Try ${first + n}.`)
+  expect(tries()).toEqual(['Try 23.', ...from(3)])
+  await press()
+  expect(tries()).toEqual(['Try 23.', ...from(4)])
+  // One that was sent before is now the newest.
+  await notes(page).fill('Try 10.')
+  await press()
+  await press()
+  expect(tries()).toEqual([
+    'Try 10.',
+    ...from(4).filter((text) => text !== 'Try 10.'),
+    'Try 10.',
+  ])
+})
+
 test('an interview that a teammate changed says when the newer version is not there', async ({
   page,
 }) => {
