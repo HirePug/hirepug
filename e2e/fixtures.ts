@@ -435,6 +435,35 @@ export async function openStage(page: Page, name: string) {
   return drawer
 }
 
+/** Presses Escape or goes back in the same moment that a question shows, which is
+ * sooner than a test can, and before Radix gives the question the keys. Call it
+ * before the click that asks, and wait for the answer after it. */
+export const pressOnceAsked = (page: Page, press: 'Escape' | 'Back') =>
+  page.evaluate(
+    (key) =>
+      new Promise<void>((resolve) => {
+        new MutationObserver((_, observer) => {
+          if (!document.querySelector('[role=alertdialog]')) return
+          observer.disconnect()
+          // Back becomes Escape too, once the browser has gone back.
+          document.addEventListener('keydown', () => resolve(), { once: true })
+          if (key === 'Back') window.history.back()
+          else
+            document.dispatchEvent(
+              new KeyboardEvent('keydown', { key, cancelable: true }),
+            )
+        }).observe(document.body, { childList: true })
+      }),
+    press,
+  )
+
+/** Lets a question that closes fade out for as long as the test takes. */
+export const holdFading = (page: Page) =>
+  page.addStyleTag({
+    content:
+      '[role=alertdialog][data-state=closed] { animation-duration: 600s !important }',
+  })
+
 /** Closes the drawer of a stage, once its draft is saved. */
 export async function closeStage(page: Page) {
   await page.getByRole('button', { name: 'Close', exact: true }).click()

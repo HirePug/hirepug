@@ -7,9 +7,11 @@ import {
   createDraft,
   expect,
   fillSignUp,
+  holdFading,
   holdSending,
   newVisitor,
   openTab,
+  pressOnceAsked,
   publishDraft,
   queryDatabase,
   shareJobs,
@@ -969,7 +971,7 @@ test('the title gets the focus when the row that had it goes away', async ({
       const openAndClose = async () => {
         await removeOf(name).press('Enter')
         await expect(cancel).toBeFocused()
-        // Until then Escape closes the dialog behind the question too.
+        // Until then the question does not get Escape.
         await expect(page.locator('[data-slot=dialog-content]')).toHaveCSS(
           'pointer-events',
           'none',
@@ -1042,6 +1044,58 @@ test('the title gets the focus when the row that had it goes away', async ({
     await expect(dialog).toHaveCount(0)
     await expect(teamButton(page)).toBeFocused()
   })
+})
+
+test('Escape closes either the question of Remove or the dialog, never both', async ({
+  page,
+}) => {
+  const company = 'Too Quick'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createDraft(page, 'Cook', 'Food')
+  await addPeople(company, ['Kim'], page.url().split('/')[5])
+  await page.reload({ waitUntil: 'networkidle' })
+  // Not by its role, which it has only once the question is gone.
+  const dialog = page.locator('[data-slot=dialog-content]')
+  const question = page.getByRole('alertdialog')
+  const remove = dialog.getByRole('button', { name: 'Remove Kim' })
+  /** It can be clicked once it gets Escape. */
+  const expectOnTop = () => expect(question).toHaveCSS('pointer-events', 'auto')
+
+  await test.step('just as the question shows', async () => {
+    await teamButton(page).click()
+    await expect(remove).toBeVisible()
+    const pressed = pressOnceAsked(page, 'Escape')
+    await remove.click()
+    await pressed
+    // The question has closed, or the press did nothing.
+    if (await question.and(page.locator('[data-state=open]')).count()) {
+      await expectOnTop()
+      await page.keyboard.press('Escape')
+    }
+    await expect(question).toHaveCount(0)
+    await expect(remove).toBeFocused()
+    await expect(rowOf(page, 'Kim')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  })
+
+  await holdFading(page)
+  for (const key of ['Escape', 'Enter']) {
+    await test.step(`while the question fades out after ${key}`, async () => {
+      await teamButton(page).click()
+      await remove.click()
+      await expect(
+        question.getByRole('button', { name: 'Cancel' }),
+      ).toBeFocused()
+      await expectOnTop()
+      await page.keyboard.press(key)
+      await expect(question).toHaveAttribute('data-state', 'closed')
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(teamButton(page)).toBeFocused()
+    })
+  }
 })
 
 test('the dialog says when the team cannot be loaded', async ({ page }) => {

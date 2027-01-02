@@ -76,7 +76,9 @@ export function hideDrawerEntry(
   if (isBack) {
     // Radix knows what is on top, and closes only that.
     if (isOpen)
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }),
+      )
     // From a page that opened on the entry, one Back leaves too.
     else window.history.go(-1)
   }

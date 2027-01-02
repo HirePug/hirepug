@@ -6,9 +6,11 @@ import {
   comeBack,
   createBoard,
   expect,
+  holdFading,
   holdScripts,
   holdSending,
   openStage,
+  pressOnceAsked,
   queryDatabase,
   reasonField,
   shareJobs,
@@ -610,6 +612,57 @@ for (const width of [1280, 375]) {
     await expect(drawer(page)).toHaveCount(0)
     await page.goBack()
     await expect(page).toHaveURL(board)
+  })
+}
+
+for (const [press, width] of [
+  ['Escape', 1280],
+  ['Back', 1280],
+  ['Back', 375],
+] as const) {
+  test(`${press} just as the question about a draft shows keeps the drawer, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 })
+    await openFromBoard(page, `Too Soon ${press} ${width}`)
+    const address = page.url()
+    const asking = page.getByRole('alertdialog', { name: 'Delete this draft?' })
+    const pressAgain = () =>
+      press === 'Back' ? backOnEntry(page) : page.keyboard.press(press)
+    const applied = await openStage(page, 'Applied')
+    await button(applied, 'Add review').click()
+    await verdict(page, 'No').check()
+    await takeaways(page).fill('Half a thought')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+
+    const pressed = pressOnceAsked(page, press)
+    await button(applied, 'Cancel').click()
+    await pressed
+    // The question has closed, or the press did nothing.
+    if (await asking.and(page.locator('[data-state=open]')).count()) {
+      await expectOnTop(asking)
+      await pressAgain()
+    }
+    await expect(asking).toHaveCount(0)
+    await expect(button(applied, 'Cancel')).toBeFocused()
+    await expect(verdict(page, 'No')).toBeChecked()
+    await expect(takeaways(page)).toHaveValue('Half a thought')
+    expect(page.url()).toBe(address)
+
+    // While the question still fades out, the next press is for the drawer.
+    await holdFading(page)
+    await takeaways(page).fill('A whole thought')
+    await button(applied, 'Cancel').click()
+    await expectOnTop(asking)
+    await pressAgain()
+    await expect(asking).toHaveAttribute('data-state', 'closed')
+    await expect(drawer(page)).toBeVisible()
+    await pressAgain()
+    await expect(drawer(page)).toHaveCount(0)
+    await expect(button(row(page), 'Applied')).toBeFocused()
+    expect(page.url()).toBe(address)
+    await openStage(page, 'Applied')
+    await expect(takeaways(page)).toHaveValue('A whole thought')
   })
 }
 
