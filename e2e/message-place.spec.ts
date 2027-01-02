@@ -1083,6 +1083,193 @@ test('a mouse on two messages does not spread them over the button', async ({
   }
 })
 
+/** Nothing covers any part of it, and all of it is in the window. */
+async function expectWhole(locator: Locator) {
+  await expect(locator).toBeInViewport({ ratio: 1 })
+  await expect
+    .poll(() =>
+      locator.evaluate((element) => {
+        const { left, right, top, bottom } = element.getBoundingClientRect()
+        const middle = (left + right) / 2
+        return [top + 3, (top + bottom) / 2, bottom - 3].every((y) => {
+          const found = document.elementFromPoint(middle, y)
+          return found !== null && element.contains(found)
+        })
+      }),
+    )
+    .toBe(true)
+}
+
+const moving = (page: Page) => page.locator('[data-sonner-toast][data-moving]')
+
+for (const size of [wide, phone])
+  test(`the keyboard spreads two messages, so that its focus is never hidden, at ${size.width}px`, async ({
+    page,
+  }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Olga Owner', `Spread ${size.width}`)
+    await createBoard(page, 'Cook', {
+      Applied: Array.from({ length: 30 }, (_, n) => `Person ${n + 1}`),
+    })
+    await refuseExports(page)
+    const menu = button(page, /^Export .*CSV$/)
+    const older = message(page).filter({ hasText: 'Check your connection' })
+    const front = message(page).filter({ hasText: reload })
+    const text = older.locator('[data-content]')
+    /** Goes on with this key until it is there. */
+    const pressUntil = async (key: string, locator: Locator) => {
+      await expect(async () => {
+        await page.keyboard.press(key)
+        await expect(locator).toBeFocused({ timeout: 100 })
+      }).toPass({ intervals: [0] })
+    }
+    const expectSpread = async () => {
+      await expect(moving(page)).toHaveCount(0)
+      await expectAbove(older, front)
+      await expectWhole(older)
+      await expectWhole(front)
+      await expect(text).toHaveCSS('opacity', '1')
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(size.width)
+    }
+    await page.setViewportSize(size)
+    for (const way of ['Alt+KeyT', 'Tab', 'Shift+Tab', 'mouse'] as const) {
+      await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+      const fail = await failLater(page)
+      await fail()
+      await page.unroute('**/api/auth/sign-out')
+      await menu.click()
+      await page.getByRole('menuitem', { name: /^Candidates/ }).click()
+      await expect(front).toHaveAttribute('data-front', 'true')
+      // It gets smaller for as long as its text fades out.
+      await expect(text).toHaveCSS('opacity', '0')
+      await expect(moving(page)).toHaveCount(0)
+      const folded = await boxOf(older)
+      const expectFolded = async () => {
+        await expect.poll(() => boxOf(older)).toEqual(folded)
+        await expect(text).toHaveCSS('opacity', '0')
+      }
+
+      if (way === 'Tab') {
+        await page.locator('main').locator('a, button').last().focus()
+        await pressUntil('Tab', older)
+      } else if (way === 'Shift+Tab') {
+        await page.locator('a, button').first().focus()
+        await pressUntil('Shift+Tab', older)
+      } else {
+        if (way === 'mouse') {
+          await front.click()
+          await page.waitForTimeout(500)
+          await expectFolded()
+        }
+        await page.keyboard.press('Alt+KeyT')
+        await expectSpread()
+        await pressUntil('Tab', older)
+      }
+      await expectSpread()
+      // The focus is still there.
+      await page.keyboard.press('Escape')
+      await expect(older).toBeFocused()
+      await page.waitForTimeout(500)
+      await expectSpread()
+
+      await menu.focus()
+      await expectFolded()
+      await page.keyboard.press('Alt+KeyT')
+      await pressUntil('Tab', button(older, 'Close message'))
+      await expectSpread()
+      await expectWhole(button(older, 'Close message'))
+      if (way === 'mouse') await button(older, 'Close message').click()
+      else await page.keyboard.press('Enter')
+      await expect(older).toHaveCount(0)
+      await expect(front).toHaveCount(1)
+      await expectWhole(front)
+      await closeMessage(page)
+    }
+  })
+
+test('the keyboard spreads the messages beside a question', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Asked Messages')
+  await page.goto('/settings/organization', { waitUntil: 'networkidle' })
+  await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await queryDatabase(
+    'open',
+    `update application
+     set status = 'rejected', applied_at = now() - interval '1 year'
+     from organization where organization.id = organization_id and name = $1`,
+    ['Asked Messages'],
+  )
+  await refuseExports(page)
+  const older = message(page).filter({ hasText: 'Check your connection' })
+  const front = message(page).filter({ hasText: reload })
+  for (const size of [wide, phone]) {
+    await page.setViewportSize(size)
+    await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
+    const fail = await failLater(page)
+    await fail()
+    await page.unroute('**/api/auth/sign-out')
+    await page.getByLabel('Delete them automatically').check()
+    await keepFor(page, '1')
+    await expect(page.getByText(/1 candidate would be deleted/)).toBeVisible()
+    await button(page, 'Save changes').click()
+    const question = page.getByRole('alertdialog')
+    await question.getByRole('link', { name: 'Export them as CSV' }).click()
+    await expect(front).toHaveAttribute('data-front', 'true')
+    // It gets smaller for as long as its text fades out.
+    await expect(older.locator('[data-content]')).toHaveCSS('opacity', '0')
+    await expect(moving(page)).toHaveCount(0)
+    const folded = await boxOf(older)
+    for (const key of ['Tab', 'Shift+Tab']) {
+      await expect(async () => {
+        await page.keyboard.press(key)
+        await expect(button(front, 'Close message')).toBeFocused({
+          timeout: 100,
+        })
+      }).toPass({ intervals: [0] })
+      await expectAbove(older, front)
+      await expectWhole(older)
+      await expectWhole(front)
+      await page.keyboard.press(key)
+      await expect(question.locator(':focus')).toHaveCount(1)
+      await expect.poll(() => boxOf(older)).toEqual(folded)
+    }
+    await page.goto('about:blank')
+  }
+})
+
+test('the keyboard reaches no hidden message among four', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Four Messages')
+  await createDraft(page, 'Baker', 'Bread')
+  await addCandidate(page, 'Rosa Rye')
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize(phone)
+  await page.clock.install()
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const copy = button(page, 'Copy email address')
+  await expect(copy).toBeVisible()
+  // They do not go by themselves while this goes on.
+  await page.clock.pauseAt(Date.now() + 60_000)
+  for (let n = 1; n <= 4; n++) {
+    await copy.press('Enter')
+    await expect(async () => {
+      await page.clock.runFor(20)
+      await expect(message(page)).toHaveCount(n, { timeout: 200 })
+    }).toPass({ intervals: [0] })
+  }
+  await page.keyboard.press('Alt+KeyT')
+  const place = await scrollY(page)
+  for (const one of await message(page).all()) {
+    await page.keyboard.press('Tab')
+    await expect(one).toBeFocused()
+    await expectWhole(one)
+  }
+  expect(await scrollY(page)).toBe(place)
+})
+
 test('"Show more" at the end of a list stays above its message', async ({
   page,
 }) => {

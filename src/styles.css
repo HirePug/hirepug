@@ -186,6 +186,24 @@
   [data-sonner-toast][data-front='false'] [data-close-button] {
     pointer-events: none;
   }
+  /* The keyboard does spread them, so that its focus is never on something hidden.
+     Not by `data-expanded`: Tab does not set it, a mouse does, and Escape ends it. */
+  [data-sonner-toaster]:is(:focus, :has(:focus-visible))
+    [data-sonner-toast][data-front='false'][data-removed='false'] {
+    --y: translateY(calc(var(--lift) * var(--offset))) !important;
+    height: auto !important;
+    opacity: 1 !important;
+    > * {
+      opacity: 1 !important;
+    }
+    [data-close-button] {
+      pointer-events: auto;
+    }
+    /* From the fourth one on. */
+    &[data-visible='false'] {
+      pointer-events: auto !important;
+    }
+  }
   /* A press reaches what is under a message that slides, or goes. Not while the
      pointer is on the messages: it would count as gone, and they would go too. */
   [data-sonner-toast]:is(

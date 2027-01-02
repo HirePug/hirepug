@@ -30,8 +30,15 @@ export function ExportMenu({
   // Its links have the filter before. It neither opens then, nor by itself after.
   if (loading && open) setOpen(false)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
+  // The same choices in another order are the same file.
+  const sorted = Object.entries(
+    jobId ? { ...filter, job: [jobId] } : filter,
+  ).map(
+    ([name, value]) =>
+      [name, Array.isArray(value) ? [...value].sort() : value] as const,
+  )
   const filters = new URLSearchParams(
-    defaultStringifySearch(jobId ? { ...filter, job: [jobId] } : filter),
+    defaultStringifySearch(Object.fromEntries(sorted)),
   )
   const applications = useIsDownloadWaiting('applications', filters)
   const candidates = useIsDownloadWaiting('candidates', filters)
