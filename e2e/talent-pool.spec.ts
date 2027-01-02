@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Browser, Locator, Page } from '@playwright/test'
 import {
   addTeammate,
   createBoard,
@@ -32,6 +32,14 @@ const heading = (page: Page, name: string) =>
   page.getByRole('heading', { name, level: 1 })
 const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+
+/** The next answer about the jobs, with what someone may do on them. */
+const jobsAnswer = (page: Page) =>
+  page.waitForResponse(
+    async (response) =>
+      response.url().includes('/_serverFn/') &&
+      (await response.text()).includes('canMove'),
+  )
 
 const jobOf = (board: string) => board.split('/')[3]!
 
@@ -505,12 +513,7 @@ test('the page does not wait for a slow answer about the switch', async ({
   await mia.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
   await openHome()
 
-  // Only the list of jobs says this.
-  const first = mia.waitForResponse(
-    async (response) =>
-      response.url().includes('/_serverFn/') &&
-      (await response.text()).includes('canMove'),
-  )
+  const first = jobsAnswer(mia)
   await open('Candidates')
   const { pathname } = new URL((await first).url())
   await expect(names(mia)).toHaveText(['Ann One'])
@@ -603,12 +606,7 @@ test('an address of the talent pool waits for the answer about the switch', asyn
   /** They lose the right on the page, and go on to another one. */
   const loseRight = async () => {
     await setRole(board, 'can_review')
-    // Only the list of jobs says this.
-    const jobs = mia.waitForResponse(
-      async (response) =>
-        response.url().includes('/_serverFn/') &&
-        (await response.text()).includes('canMove'),
-    )
+    const jobs = jobsAnswer(mia)
     await comeBack(mia)
     pathname = new URL((await jobs).url()).pathname
     await expect(names(mia)).toHaveText(['Ann One'])
@@ -673,14 +671,215 @@ test('an address of the talent pool waits for the answer about the switch', asyn
   })
 })
 
+/** A member who goes back to an address of the talent pool, from a page that
+ * knows of no right to hire. */
+async function poolTraveller(page: Page, browser: Browser, company: string) {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Cook', {
+    Applied: ['Ann One', 'Patty Job'],
+  })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await fillPool(board, 'Pat Pool', 'Zoe Pool')
+  // Each address has other rows, by job and in the pool.
+  const address = `${pool}&q=pat`
+  const everyone = /^(Ann One,Patty Job|Patty Job,Ann One)$/
+
+  let pathname = ''
+  const loseRight = async () => {
+    await setRole(board, 'can_hire')
+    await mia.goto(address, { waitUntil: 'networkidle' })
+    await expect(names(mia)).toHaveText(['Pat Pool'])
+    await setRole(board, 'can_review')
+    const jobs = jobsAnswer(mia)
+    await comeBack(mia)
+    pathname = new URL((await jobs).url()).pathname
+    await expect(names(mia)).toHaveText(['Patty Job'])
+    await expect(switches(mia)).toHaveCount(0)
+    await mia.waitForLoadState('networkidle')
+  }
+  const openMenuLink = async () => {
+    await mia.getByRole('link', { name: 'Candidates', exact: true }).click()
+    await expect(names(mia)).toHaveCount(2)
+    await expect(mia).toHaveURL(/\/candidates$/)
+    await mia.waitForLoadState('networkidle')
+  }
+  /** Holds every answer about the jobs. */
+  const holdJobs = async () => {
+    const held = Promise.withResolvers<void>()
+    let asked = 0
+    await mia.route(
+      (url) => url.pathname === pathname,
+      async (route) => {
+        asked++
+        await held.promise
+        await route.continue()
+      },
+    )
+    return {
+      asked: () => asked,
+      answer: async () => {
+        held.resolve()
+        await mia.unrouteAll({ behavior: 'wait' })
+      },
+    }
+  }
+  /** Each set of rows that the page shows from now on, and whether the switch is
+   * there. Without rows while something loads. */
+  const watch = async () => {
+    const seen = await mia.evaluateHandle(() => {
+      const all: { rows: string; hasSwitch: boolean }[] = []
+      const look = () => {
+        const rows = Array.from(
+          document.querySelectorAll('tbody th a'),
+          (link) => link.textContent,
+        ).join()
+        const hasSwitch =
+          document.querySelector('[role=group][aria-label=View]') !== null
+        const last = all.at(-1)
+        if (last?.rows !== rows || last.hasSwitch !== hasSwitch)
+          all.push({ rows, hasSwitch })
+      }
+      look()
+      new MutationObserver(look).observe(document, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      })
+      return all
+    })
+    return () => seen.jsonValue()
+  }
+  /** Goes back while the answer is held, also until "Loading…" has come. */
+  const goBackSlowly = async ({ untilLoading = false } = {}) => {
+    const jobs = await holdJobs()
+    const seen = await watch()
+    await mia.goBack()
+    await expect.poll(jobs.asked).toBe(1)
+    if (untilLoading) await expect(mia.getByText('Loading…')).toBeVisible()
+    // For a list that would come without the answer.
+    else await mia.waitForTimeout(300)
+    for (const { rows, hasSwitch } of await seen()) {
+      expect(rows === '' || everyone.test(rows), rows).toBe(true)
+      expect(hasSwitch).toBe(false)
+    }
+    await jobs.answer()
+    return seen
+  }
+
+  return {
+    mia,
+    board,
+    everyone,
+    loseRight,
+    openMenuLink,
+    holdJobs,
+    goBackSlowly,
+    abortJobs: () =>
+      mia.route(
+        (url) => url.pathname === pathname,
+        (route) => route.abort(),
+      ),
+  }
+}
+
+test('Back brings the talent pool and its switch together', async ({
+  page,
+  browser,
+}) => {
+  const { mia, board, everyone, loseRight, openMenuLink, goBackSlowly } =
+    await poolTraveller(page, browser, 'Pool Travelled')
+  /** The page before, and then the pool with the switch. */
+  const bringsPool = async (options?: { untilLoading: boolean }) => {
+    await setRole(board, 'can_hire')
+    const seen = await goBackSlowly(options)
+    await expect(names(mia)).toHaveText(['Pat Pool'])
+    await expect(switches(mia)).toBeVisible()
+    await mia.waitForLoadState('networkidle')
+    expect((await seen()).filter(({ rows }) => rows)).toEqual([
+      { rows: expect.stringMatching(everyone), hasSwitch: false },
+      { rows: 'Pat Pool', hasSwitch: true },
+    ])
+  }
+
+  await test.step('with the right to hire since', async () => {
+    await loseRight()
+    await openMenuLink()
+    await bringsPool()
+  })
+  await test.step('after "Loading…" has come', async () => {
+    await loseRight()
+    await openMenuLink()
+    await bringsPool({ untilLoading: true })
+  })
+  await test.step('after a reload, with everything still to load', async () => {
+    await loseRight()
+    await openMenuLink()
+    await mia.reload({ waitUntil: 'networkidle' })
+    await bringsPool()
+  })
+  await test.step('from another address of the pool', async () => {
+    await loseRight()
+    await button(mia, 'Reset').click()
+    await expect(names(mia)).toHaveCount(2)
+    await expect(mia).toHaveURL(/\?view=pool$/)
+    await mia.waitForLoadState('networkidle')
+    await bringsPool()
+  })
+})
+
+test('Back to the talent pool without the right shows the list by job', async ({
+  page,
+  browser,
+}) => {
+  const { mia, loseRight, openMenuLink, holdJobs, goBackSlowly, abortJobs } =
+    await poolTraveller(page, browser, 'Pool Untravelled')
+  await test.step('with an answer', async () => {
+    await loseRight()
+    await openMenuLink()
+    await goBackSlowly()
+    await expect(names(mia)).toHaveText(['Patty Job'])
+    await expect(switches(mia)).toHaveCount(0)
+    await mia.waitForLoadState('networkidle')
+    await expect(names(mia)).toHaveText(['Patty Job'])
+    await expect(switches(mia)).toHaveCount(0)
+  })
+  await test.step('a search and a sort there do not wait', async () => {
+    const jobs = await holdJobs()
+    await expect(mia).toHaveURL(/view=pool/)
+    await mia.getByLabel('Search by name or email').fill('')
+    await expect(names(mia)).toHaveCount(2)
+    await button(mia, 'Name').click()
+    await expect(
+      mia.getByRole('columnheader', { name: 'Name' }),
+    ).toHaveAttribute('aria-sort', 'ascending')
+    await expect(names(mia)).toHaveText(['Ann One', 'Patty Job'])
+    await expect(mia).toHaveURL(/view=pool/)
+    await expect(switches(mia)).toHaveCount(0)
+    await jobs.answer()
+  })
+  await test.step('without an answer', async () => {
+    await loseRight()
+    await openMenuLink()
+    await abortJobs()
+    await mia.goBack()
+    // After it has asked three times more.
+    await expect(names(mia)).toHaveText(['Patty Job'], { timeout: 15_000 })
+    await expect(heading(mia, 'Candidates')).toBeVisible()
+    await expect(switches(mia)).toHaveCount(0)
+  })
+})
+
 test('an email address wraps before its @', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Pool Addresses')
   const people = {
-    Short: ['a', '@b.co'],
+    Short: ['a', '@b.example'],
     Usual: ['thandiwe.novak', '@example.com'],
-    Hyphens: ['ann-marie', '@north-bay.co.uk'],
-    'Wide Name': ['wolfeschlegelsteinhausenbergerdorff.maximiliane', '@b.co'],
-    'Wide Domain': ['ann', '@wolfeschlegelsteinhausenbergerdorff-maxi.com'],
+    Hyphens: ['ann-marie', '@north-bay.example'],
+    'Wide Name': [
+      'wolfeschlegelsteinhausenbergerdorff.maximiliane',
+      '@b.example',
+    ],
+    'Wide Domain': ['ann', '@wolfeschlegelsteinhausenbergerdorff-maxi.example'],
   }
   const order = Object.keys(people)
   const board = await createBoard(page, 'Cook', { Applied: order })

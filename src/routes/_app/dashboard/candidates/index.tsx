@@ -12,6 +12,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
+import type { HistoryLocation } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
@@ -86,6 +87,20 @@ const defaults = {
   shown: STEP,
 } as const
 
+/** The entry that Back or Forward has just gone to, for `beforeLoad`. */
+let wentTo: string | undefined
+if (typeof document !== 'undefined') {
+  window.addEventListener(
+    'popstate',
+    (event) => {
+      const state: HistoryLocation['state'] | null = event.state
+      wentTo = state?.__TSR_key
+    },
+    // Before the listener of the router, which loads the page.
+    { capture: true },
+  )
+}
+
 export const Route = createFileRoute('/_app/dashboard/candidates/')({
   validateSearch: applicationFilterSchema.extend({
     view: z.enum(['jobs', 'pool']).default('jobs').catch('jobs'),
@@ -99,7 +114,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
   ...opening,
   // Not in the loader: a page that was open before shows without waiting for it,
   // and whether there is a link is decided as the page opens.
-  beforeLoad: async ({ context: { queryClient }, cause, search }) => {
+  beforeLoad: async ({ context: { queryClient }, cause, search, location }) => {
     const { organization, ...others } = search
     if (organization) {
       await switchForAddress({ organization })
@@ -109,7 +124,11 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
         replace: true,
       })
     }
-    if (cause !== 'enter') return
+    if (cause === 'preload') return
+    // A filter that is pressed on the open page has an entry of its own.
+    const isTravel = wentTo !== undefined && wentTo === location.state.__TSR_key
+    wentTo = undefined
+    if (cause === 'stay' && !(isTravel && search.view === 'pool')) return
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     if (!viewer?.organization?.canManage) {
       // They can have got the right to hire since, and the switch would come
@@ -132,6 +151,7 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
       }
       return
     }
+    if (cause === 'stay') return
     // Not through the query, which can be trying again for seconds. Without the
     // number, there is no link, also when an earlier one is in memory.
     const count = await countEmailsToReview().catch(() => 0)
