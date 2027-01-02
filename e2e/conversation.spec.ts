@@ -1718,14 +1718,15 @@ test('the buttons at the top of an application are off until the page is ready',
   const path = `/dashboard/applications/${applicationId(page)}`
   const button = (name: string) =>
     page.getByRole('main').getByRole('button', { name, exact: true })
-  const names = ['Mark withdrawn', 'Reject…', 'Mark hired']
+  const expectOffUntilReady = async (...names: string[]) => {
+    const release = await holdScripts(page)
+    await page.goto(path, { waitUntil: 'commit' })
+    for (const name of names) await expect(button(name)).toBeDisabled()
+    await release()
+    for (const name of names) await expect(button(name)).toBeEnabled()
+  }
 
-  const release = await holdScripts(page)
-  await page.goto(path, { waitUntil: 'commit' })
-  for (const name of names) await expect(button(name)).toBeDisabled()
-  await release()
-  for (const name of names) await expect(button(name)).toBeEnabled()
-
+  await expectOffUntilReady('Mark withdrawn', 'Reject…', 'Mark hired')
   await button('Reject…').click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -1736,6 +1737,18 @@ test('the buttons at the top of an application are off until the page is ready',
   )
   await button('Mark withdrawn').click()
   await expect(button('Undo withdrawal')).toBeVisible()
+
+  await expectOffUntilReady('Undo withdrawal')
+  await button('Undo withdrawal').click()
+  await expect(button('Mark withdrawn')).toBeVisible()
+
+  await button('Reject…').click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Reject', exact: true })
+    .click()
+  await expect(button('Add reason')).toBeVisible()
+  await expectOffUntilReady('Add reason')
 })
 
 test('an email that could not be marked as read is tried again', async ({
