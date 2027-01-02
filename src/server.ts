@@ -115,10 +115,10 @@ export default createServerEntry({
       // Previews of jobs say it themselves, see jobs/$orgSlug/$jobSlug.tsx.
       if (isSignedInPage(url.pathname) && !hasOnlyCareers) {
         headers.set('Cache-Control', 'private, no-store')
-      } else if (!isPublic) {
-        // Sign in and the pages around it. Otherwise Back shows a copy from the
-        // browser's disk, also one from before an update. With `no-store`, Back
-        // from Google would lose what was typed.
+      } else {
+        // Sign in, careers pages and the widget. Otherwise Back shows a copy from
+        // the browser's disk, also one from before an update, or of a job that is
+        // closed by now. With `no-store`, Back would lose what was typed.
         headers.set('Vary', '*')
       }
     }
