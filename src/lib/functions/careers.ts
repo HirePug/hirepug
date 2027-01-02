@@ -16,6 +16,7 @@ import {
   jobLinkSchema,
 } from '#/lib/application.ts'
 import { linkNotSent, socialNetworks } from '#/lib/careers.ts'
+import { rsvpAnswers, whenText } from '#/lib/interviews.ts'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { isShown } from '#/lib/page-sections.ts'
 import { isUuid } from '#/lib/schemas.ts'
@@ -44,10 +45,16 @@ import {
 import { addJobView } from '#/server/db/job-views.ts'
 import { listSections } from '#/server/db/page-sections.ts'
 import { getBilling, isReadOnly } from '#/server/db/billing.ts'
-import { allowApplication, refuseJobLink } from '#/server/db/rate-limit.ts'
+import {
+  allowApplication,
+  allowRsvp,
+  refuseJobLink,
+} from '#/server/db/rate-limit.ts'
+import { findInvitation, saveRsvp } from '#/server/db/rsvp.ts'
 import type { organization as organizationTable } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 import { logError } from '#/server/log-error.ts'
+import { readRsvpToken } from '#/server/rsvp-link.ts'
 
 // Everything here is public: no function may return private data.
 
@@ -371,4 +378,59 @@ export const emailJobLink = createServerFn({ method: 'POST' })
     }
     if (!(await sendJobLink(organization, job, email)))
       throw new Error(linkNotSent)
+  })
+
+/** What a candidate sees of their interview. Not who they are, who else is there
+ * or where it is: the link can be forwarded. */
+const publicRsvpPage = async ({
+  organization,
+  jobTitle,
+  startsAt,
+  timeZone,
+  durationMinutes,
+  answer,
+}: NonNullable<Awaited<ReturnType<typeof findInvitation>>>) => ({
+  organization: await publicOrganization(organization),
+  jobTitle,
+  startsAt,
+  when: whenText(startsAt, timeZone),
+  durationMinutes,
+  answer,
+})
+
+/** The page behind a link in an invitation. Changes nothing: mail programs open
+ * links too. */
+export const getRsvpPage = createServerFn()
+  .validator(z.object({ token: z.string() }))
+  .handler(async ({ data }) => {
+    const link = readRsvpToken(data.token)
+    const found = link && (await findInvitation(link.interviewId))
+    if (!found) throw notFound()
+    return { ...(await publicRsvpPage(found)), linkAnswer: link.answer }
+  })
+
+/** Either link can save either answer. Returns the interview as it is now. */
+export const sendRsvp = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      token: z.string(),
+      answer: z.enum(rsvpAnswers),
+      /** The time on the page, which the answer is about. */
+      startsAt: z.date(),
+    }),
+  )
+  .handler(async ({ data: { token, answer, startsAt } }) => {
+    const link = readRsvpToken(token)
+    if (link && !(await allowRsvp(requestIp()))) {
+      setResponseStatus(429)
+      throw new Error(
+        'Too many answers from your network. Try again in ten minutes.',
+      )
+    }
+    const found = link && (await saveRsvp(link.interviewId, answer, startsAt))
+    if (!found) {
+      setResponseStatus(409)
+      throw new Error('This link does not work any more.')
+    }
+    return publicRsvpPage(found)
   })

@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { NotificationSettings } from '#/lib/email-templates.ts'
-import { MAX_UNREAD } from '#/lib/notifications.ts'
+import { MAX_UNREAD, placeOf } from '#/lib/notifications.ts'
 import type { Place, WhatToRead } from '#/lib/notifications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -53,6 +53,8 @@ const settingOf = {
   application: 'applicationsInApp',
   answer: 'answersInApp',
   mention: 'mentionsInApp',
+  interview_accepted: 'rsvpsInApp',
+  interview_declined: 'rsvpsInApp',
 } as const
 
 /** Only for who wants them. Nobody gets a second one about the same note. This
@@ -105,7 +107,11 @@ const isShown = (viewer: Viewer) =>
     canManage(viewer.role)
       ? undefined
       : or(
-          eq(notification.type, 'application'),
+          inArray(notification.type, [
+            'application',
+            'interview_accepted',
+            'interview_declined',
+          ]),
           and(
             eq(notification.type, 'answer'),
             seesApplication(
@@ -208,9 +214,31 @@ export async function countUnread(viewer: Viewer, newest?: Place | null) {
   return { older, newer }
 }
 
-/** Marks what the viewer can see as read: all of it up to a place in the list, or
+/** The newest unread one about an application, for a page that shows what it is
+ * about. Ask before reading the rest of that page: one that comes in between must
+ * stay unread. */
+export async function findNewestUnread(viewer: Viewer, applicationId: string) {
+  const [newest] = await getDb()
+    .select({ id: notification.id, createdAt: notification.createdAt })
+    .from(notification)
+    .where(
+      and(
+        isShown(viewer),
+        isNull(notification.readAt),
+        eq(notification.applicationId, applicationId),
+      ),
+    )
+    .orderBy(desc(notification.createdAt), desc(notification.id))
+    .limit(1)
+  return newest && placeOf(newest)
+}
+
+/** Marks what the viewer can see as read, up to a place in the list: all of it, or
  * what is about one application. Returns whether there was anything. */
-export async function markRead(viewer: Viewer, which: WhatToRead) {
+export async function markRead(
+  viewer: Viewer,
+  { upTo, applicationId }: WhatToRead,
+) {
   const rows = await getDb()
     .update(notification)
     .set({ readAt: new Date() })
@@ -218,9 +246,10 @@ export async function markRead(viewer: Viewer, which: WhatToRead) {
       and(
         isShown(viewer),
         isNull(notification.readAt),
-        'upTo' in which
-          ? isAt('<=', which.upTo)
-          : eq(notification.applicationId, which.applicationId),
+        isAt('<=', upTo),
+        applicationId
+          ? eq(notification.applicationId, applicationId)
+          : undefined,
       ),
     )
     .returning({ id: notification.id })

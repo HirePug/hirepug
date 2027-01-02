@@ -44,6 +44,8 @@ If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=o
 
 By default, a company's jobs are at `{APP_URL}/jobs/{company}`. With `CAREERS_URL=https://jobs.example.com` they move to `https://jobs.example.com/{company}`, and the old addresses redirect there. That hostname shows careers pages only; the dashboard cannot be reached through it.
 
+The links with which candidates accept or decline an interview lead to `APP_URL`, so that hostname must be reachable for candidates too.
+
 Point both hostnames at the same app. Your reverse proxy must pass the original `Host` header on.
 
 ## File storage

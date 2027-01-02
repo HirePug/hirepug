@@ -18,8 +18,9 @@ export const placeOf = (item: { createdAt: Date; id: string }): Place => ({
   id: item.id,
 })
 
-export const whatToReadSchema = z.union([
-  z.object({ applicationId: z.uuid() }),
-  z.object({ upTo: placeSchema }),
-])
+/** Everything up to a place in the list, or only what is about one application. */
+export const whatToReadSchema = z.object({
+  upTo: placeSchema,
+  applicationId: z.uuid().optional(),
+})
 export type WhatToRead = z.output<typeof whatToReadSchema>

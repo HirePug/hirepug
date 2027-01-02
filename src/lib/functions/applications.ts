@@ -34,6 +34,7 @@ import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { listJobTeam, listSenders } from '#/server/db/job-access.ts'
 import { findJob } from '#/server/db/jobs.ts'
+import * as notifications from '#/server/db/notifications.ts'
 import * as reviews from '#/server/db/reviews.ts'
 import { withUploads } from '#/server/email-files.ts'
 import { getEnv } from '#/server/env.ts'
@@ -108,13 +109,16 @@ export const getApplication = createServerFn()
   .middleware([requireMember])
   .validator(pageSchema)
   .handler(async ({ data, context }) => {
-    const application = isUuid(data.id)
-      ? await applications.findApplication(
-          context.membership,
-          data.id,
-          data.known,
-        )
-      : undefined
+    if (!isUuid(data.id)) throw notFound()
+    const newestUnread = await notifications.findNewestUnread(
+      context.membership,
+      data.id,
+    )
+    const application = await applications.findApplication(
+      context.membership,
+      data.id,
+      data.known,
+    )
     if (!application) throw notFound()
     const [stageReviews, interviews, team, senders, emailsLeft] =
       await Promise.all([
@@ -126,6 +130,8 @@ export const getApplication = createServerFn()
       ])
     return {
       ...application,
+      /** The newest notification about what is here, when it is unread. */
+      newestUnread,
       reviews: stageReviews,
       interviews,
       team: team.map((person) => ({ id: person.id, name: person.name })),

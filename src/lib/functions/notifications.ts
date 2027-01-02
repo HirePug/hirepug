@@ -155,8 +155,8 @@ export async function showMore(client: QueryClient) {
   return answer.items.map(({ id }) => id)
 }
 
-/** Marks everything up to a place in the list as read, or what is about one
- * application. */
+/** Marks everything up to a place in the list as read, or of that only what is
+ * about one application. */
 export const markRead = createServerFn({ method: 'POST' })
   .middleware([requireMemberEvenIfReadOnly])
   .validator(whatToReadSchema)
@@ -170,7 +170,10 @@ const isUpTo = (upTo: Place, item: Notification) => {
 }
 
 /** Shows what `markRead` marked, in what the browser remembers. */
-export async function showAsRead(queryClient: QueryClient, which: WhatToRead) {
+export async function showAsRead(
+  queryClient: QueryClient,
+  { upTo, applicationId }: WhatToRead,
+) {
   marks++
   queryClient.setQueryData(
     feedQuery.queryKey,
@@ -178,11 +181,8 @@ export async function showAsRead(queryClient: QueryClient, which: WhatToRead) {
       feed && {
         ...feed,
         items: feed.items.map((item) =>
-          (
-            'upTo' in which
-              ? isUpTo(which.upTo, item)
-              : item.applicationId === which.applicationId
-          )
+          isUpTo(upTo, item) &&
+          (!applicationId || item.applicationId === applicationId)
             ? { ...item, isUnread: false }
             : item,
         ),
@@ -190,7 +190,7 @@ export async function showAsRead(queryClient: QueryClient, which: WhatToRead) {
   )
   // An answer from before, which is on its way, would bring the old number back.
   await queryClient.cancelQueries({ queryKey: unreadQuery.queryKey })
-  if ('upTo' in which)
+  if (!applicationId)
     queryClient.setQueryData(
       unreadQuery.queryKey,
       (unread) =>
@@ -198,7 +198,7 @@ export async function showAsRead(queryClient: QueryClient, which: WhatToRead) {
           ...unread,
           older: 0,
           // Of another list, some of these can be read now.
-          newer: unread.newest?.id === which.upTo.id ? unread.newer : 0,
+          newer: unread.newest?.id === upTo.id ? unread.newer : 0,
         },
     )
   await queryClient.invalidateQueries({ queryKey: notificationsKey })

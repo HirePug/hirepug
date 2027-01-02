@@ -27,6 +27,8 @@ import {
   Send,
   Star,
   Tag,
+  ThumbsDown,
+  ThumbsUp,
   Undo2,
   UserPlus,
 } from 'lucide-react'
@@ -223,10 +225,13 @@ function ApplicationParts({
       ignoreBlocker: true,
     })
   }, [lostHash, navigate])
-  // Whoever opens the application has seen what they were told about it.
+  // Whoever opens the application has seen what they were told about it, but not
+  // what came after the page was read.
   const queryClient = useQueryClient()
+  const { newestUnread } = application
   useEffect(() => {
-    const which = { applicationId: application.id }
+    if (!newestUnread) return
+    const which = { applicationId: application.id, upTo: newestUnread }
     markRead({ data: which }).then(
       (marked) => {
         if (marked) void showNotificationsAsRead(queryClient, which)
@@ -234,7 +239,7 @@ function ApplicationParts({
       // They stay unread, and nobody has to do anything about that.
       () => {},
     )
-  }, [application.id, queryClient])
+  }, [application.id, newestUnread, queryClient])
   // Once the router is done with this page, and has scrolled it.
   const hash = useRouterState({
     select: ({ resolvedLocation }) =>
@@ -1110,6 +1115,8 @@ const activityIcons = {
   interview_changed: CalendarClock,
   interview_completed: CalendarCheck,
   interview_canceled: CalendarX,
+  interview_accepted: ThumbsUp,
+  interview_declined: ThumbsDown,
 } satisfies Record<Activity['type'], unknown>
 
 function Entries({
@@ -1249,6 +1256,18 @@ function describe(
       return (
         <>
           {who} canceled the interview of {time}
+        </>
+      )
+    case 'interview_accepted':
+      return (
+        <>
+          {candidate} accepted the interview of {time}
+        </>
+      )
+    case 'interview_declined':
+      return (
+        <>
+          {candidate} declined the interview of {time}
         </>
       )
   }
