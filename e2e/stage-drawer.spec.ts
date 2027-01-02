@@ -100,8 +100,16 @@ const wouldAskOnReload = (page: Page) =>
 
 async function submit(page: Page, choice: string) {
   await verdict(page, choice).check()
+  // The note of an earlier review can still be there.
+  await page.locator('[data-sonner-toast]').evaluateAll((shown) => {
+    for (const note of shown) note.setAttribute('data-before', '')
+  })
   await button(page, 'Submit review').click()
-  await expect(page.getByText('Review submitted')).toBeVisible()
+  await expect(
+    page
+      .locator('[data-sonner-toast]:not([data-before])')
+      .getByText('Review submitted'),
+  ).toBeVisible()
 }
 
 test('the row opens a stage, and moves nobody', async ({ page }) => {
