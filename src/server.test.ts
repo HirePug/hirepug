@@ -43,10 +43,26 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks())
 
+const unreachable = () => {
+  vi.spyOn(runtime.db!, 'select').mockImplementation(() => {
+    throw new Error('connect ECONNREFUSED')
+  })
+  return vi.spyOn(console, 'error').mockReturnValue()
+}
+
+/** What a page that is open already sends with its requests. */
+const fromPage = { 'x-tsr-serverFn': 'true' }
+
 /** As behind a proxy, which asks without HTTPS. */
-async function ask(host: string, path = '/') {
+async function ask(
+  host: string,
+  path = '/',
+  headers: Record<string, string> = {},
+) {
   const response = await server.fetch(
-    new Request(`http://${host}${path}`, { headers: { Host: host } }),
+    new Request(`http://${host}${path}`, {
+      headers: { Host: host, ...headers },
+    }),
   )
   return `${response.status} ${response.headers.get('Location') ?? (await response.text())}`
 }
@@ -80,6 +96,17 @@ it('decides by the hostname what a request may reach', async () => {
     for (const path of ['/api/health', '/api/internal/domain-check?domain=x']) {
       expect(await ask(host, path), host + path).toBe('200 app')
     }
+  }
+})
+
+it('tells a page that is open that its hostname is gone', async () => {
+  expect(await ask('jobs.acme.com', '/_serverFn/x', fromPage)).toBe('200 acme')
+  for (const status of ['pending', 'failed'] as const) {
+    await getDb().update(customDomain).set({ status })
+    expect(await ask('jobs.acme.com', '/_serverFn/x', fromPage)).toBe(
+      '404 This page is no longer available at this address.',
+    )
+    expect(await ask('jobs.acme.com', '/cook')).toBe('404 Not found')
   }
 })
 
@@ -167,16 +194,41 @@ it('looks at no hostname while the feature is off', async () => {
 })
 
 it('says so when the database does not answer, and still answers health checks', async () => {
-  const log = vi.spyOn(console, 'error').mockReturnValue()
-  vi.spyOn(runtime.db!, 'select').mockImplementation(() => {
-    throw new Error('connect ECONNREFUSED')
-  })
-  expect(await ask('jobs.acme.com')).toBe(
+  const log = unreachable()
+  expect(await ask('jobs.acme.com', '/_serverFn/x', fromPage)).toBe(
     '503 This page could not be loaded. Please try again in a moment.',
   )
   expect(log).toHaveBeenCalledOnce()
-  expect(await ask('health.internal', '/api/health')).toBe('200 app')
+  for (const path of ['/api/health', '/api/internal/domain-check?domain=x']) {
+    expect(await ask('health.internal', path)).toBe('200 app')
+  }
   expect(await ask('hire.example.com')).toBe('200 app')
   // The page itself says what is wrong.
   expect(await ask('careers.example.com', '/acme')).toBe('200 app')
+})
+
+it('shows a page with "Try again" on a company’s domain when the database does not answer', async () => {
+  unreachable()
+  for (const path of ['/', '/cook?source=x', '/jobs/acme']) {
+    const response = await server.fetch(
+      new Request(`http://jobs.acme.com${path}`, {
+        headers: { Host: 'jobs.acme.com' },
+      }),
+    )
+    expect(response.status).toBe(503)
+    const headers = Object.fromEntries(response.headers)
+    expect(headers).toMatchObject({
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-frame-options': 'DENY',
+    })
+    expect(headers['content-security-policy']).toContain("script-src 'none'")
+    const html = await response.text()
+    expect(html).toMatch(/<h1[^>]*>This page could not be loaded<\/h1>/)
+    expect(html).toContain('Please try again in a moment.')
+    // The same address, whatever it is. No other link.
+    expect(html.match(/<a [^>]*>.*?<\/a>/g)).toEqual([
+      expect.stringMatching(/ href=""[^>]*>Try again<\/a>$/),
+    ])
+  }
 })

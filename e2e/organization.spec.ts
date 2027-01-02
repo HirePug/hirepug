@@ -1,4 +1,10 @@
-import { expect, png, signUpWithCompany, test } from './fixtures.ts'
+import {
+  expect,
+  expectSlugToFit,
+  png,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
 
 test('an owner edits the organization and its logo', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Old Name')
@@ -64,4 +70,5 @@ test('a company address must be free and not reserved', async ({
   await expect(
     otherPage.getByText('This address is already taken.'),
   ).toBeVisible()
+  await expectSlugToFit(otherPage)
 })

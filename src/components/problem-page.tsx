@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useLocation, useRouter } from '@tanstack/react-router'
+import { Link, useLocation, useParams, useRouter } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { Button } from '#/components/ui/button.tsx'
 import { viewerQuery } from '#/lib/functions/session.ts'
@@ -90,6 +90,20 @@ export function NotFoundPage({
         </Button>
       )}
     </ProblemPage>
+  )
+}
+
+/** For `notFoundComponent` of a route under a company, with its name as `data`. */
+export function CompanyNotFoundPage({ data }: { data?: unknown }) {
+  const { orgSlug } = useParams({ strict: false })
+  return (
+    <NotFoundPage
+      company={
+        orgSlug !== undefined && typeof data === 'string'
+          ? { slug: orgSlug, name: data }
+          : undefined
+      }
+    />
   )
 }
 

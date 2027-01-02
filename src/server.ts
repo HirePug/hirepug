@@ -11,6 +11,7 @@ import {
   findDomainCompany,
 } from '#/server/db/custom-domains.ts'
 import { getEnv } from '#/server/env.ts'
+import { failedCareersPage } from '#/server/file-page.ts'
 import { logError } from '#/server/log-error.ts'
 
 /** What pages may load, apart from scripts. */
@@ -58,7 +59,10 @@ export default createServerEntry({
       return notFound()
     }
     const hostname = requestHostname(request)
+    // The page that asks is open already, and shows the answer itself.
+    const isFromPage = request.headers.has('x-tsr-serverFn')
     let company: Awaited<ReturnType<typeof findDomainCompany>>
+    let failed: Response | undefined
     if (CUSTOM_DOMAINS_ENABLED && !isOwnHostname(hostname)) {
       const isInternal = internalPaths.includes(url.pathname)
       try {
@@ -66,20 +70,29 @@ export default createServerEntry({
       } catch (error) {
         logError('[domains] could not look up a hostname:', error)
         if (!isInternal) {
-          return new Response(
-            'This page could not be loaded. Please try again in a moment.',
-            { status: 503 },
-          )
+          failed = isFromPage
+            ? new Response(
+                'This page could not be loaded. Please try again in a moment.',
+                { status: 503 },
+              )
+            : failedCareersPage()
         }
       }
-      if (!company && !isInternal) return notFound()
+      if (!company && !isInternal && !failed) {
+        return isFromPage
+          ? new Response('This page is no longer available at this address.', {
+              status: 404,
+            })
+          : notFound()
+      }
     }
-    const hasOnlyCareers = company !== undefined || isCareersHost(url)
+    const hasOnlyCareers =
+      company !== undefined || failed !== undefined || isCareersHost(url)
     // From the company's slug on, where its careers page is not on its own domain.
     const path = isCareersHost(url)
       ? url.pathname
       : url.pathname.startsWith('/jobs/') && url.pathname.slice('/jobs'.length)
-    if (path && !company) {
+    if (path && !company && !failed) {
       const [, orgSlug, ...rest] = path.split('/')
       // Previews use the job's id. They need a session, so they stay here.
       if (orgSlug && !isUuid(rest[0] ?? '')) {
@@ -99,9 +112,9 @@ export default createServerEntry({
         }
       }
     }
-    const response = await domainCompany.run(company, () =>
-      handler.fetch(request, opts),
-    )
+    const response =
+      failed ??
+      (await domainCompany.run(company, () => handler.fetch(request, opts)))
     const headers = new Headers(response.headers)
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
     headers.set('X-Content-Type-Options', 'nosniff')

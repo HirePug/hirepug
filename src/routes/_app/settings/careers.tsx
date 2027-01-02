@@ -101,7 +101,7 @@ function CareersSettings() {
         </div>
       </Section>
       {data.customDomain && (
-        <CareersDomain {...data.customDomain} copies={copies} />
+        <CareersDomain {...data.customDomain} url={data.url} copies={copies} />
       )}
       <LookSection />
       {/* Its editor asks before changes are dropped, for all of this page. */}

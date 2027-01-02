@@ -122,8 +122,16 @@ async function add(orgId = orgA, actorId = ada, text = host) {
   return (await entryOf(orgId))!
 }
 
-const check = (orgId: string, id: string) =>
-  domains.checkCustomDomain(orgId, orgId === orgA ? ada : bob, id)
+/** Returns what is wrong. What a check says that it leaves is what is there. */
+async function check(orgId: string, id: string) {
+  const { problems, ...left } = await domains.checkCustomDomain(
+    orgId,
+    orgId === orgA ? ada : bob,
+    id,
+  )
+  expect(await entryOf(orgId)).toMatchObject(left)
+  return problems
+}
 
 /** Creates the right records of a company at the DNS provider. */
 function createRecords({ hostname, code }: { hostname: string; code: string }) {

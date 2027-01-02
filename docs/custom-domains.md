@@ -19,7 +19,7 @@ CUSTOM_DOMAIN_CNAME_TARGET=sites.example.com
 
 ## Before you turn it on
 
-- **HirePug then answers only on hostnames that it knows**: those of `APP_URL` and `CAREERS_URL`, and verified domains. On any other hostname or IP address, also one that you reached it by before, it answers 404. Only `/api/health` and the domain check below still answer there.
+- **HirePug then answers only on hostnames that it knows**: those of `APP_URL` and `CAREERS_URL`, and verified domains. On any other hostname or IP address, also one that you reached it by before, it answers 404. Only `/api/health` and the domain check below still answer there, and static files: `/assets/…`, `/icon.svg`, `/logo.svg`, `/pug.svg` and `/embed.js`. Those are served before HirePug's own code runs. They are public, and the same on every hostname.
 - **HTTPS must already work when a domain becomes verified.** The old addresses redirect to `https://` on the domain from that moment, and HirePug does not check whether it answers there. That moment can be "Check" in the settings, but also the daily check, which nobody is watching. So have Caddy set up before you turn this on. With Cloudflare, add the hostname there as soon as the company adds its domain in HirePug.
 - **Your reverse proxy must pass the original `Host` header on.** That header decides which page is shown.
 - **Do not expose the domain check more than needed.** It says which hostnames are verified, and only your reverse proxy needs it. The Caddyfile below keeps it off the internet. If HirePug's own port can be reached from outside, close it, for example with `127.0.0.1:3000:3000` under `ports` in `docker-compose.yml`.

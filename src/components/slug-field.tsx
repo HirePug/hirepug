@@ -88,7 +88,7 @@ export function SlugField({
           spellCheck={false}
           aria-invalid={problem ? true : undefined}
           aria-describedby={`${id}-note`}
-          className="min-w-0 flex-1 bg-background px-3.5 outline-none focus-visible:outline-none"
+          className="min-w-48 flex-1 bg-background px-3.5 outline-none focus-visible:outline-none"
         />
       </div>
       <div className="grid *:[grid-area:1/1]">

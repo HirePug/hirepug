@@ -194,13 +194,13 @@ const graceEnd = (since: Date) => {
 
 const gone = () => new Error('This domain was removed in the meantime.')
 
-/** Returns what is wrong, or nothing when the domain is verified now. `actorId` is
- * empty for the daily check. */
+/** Returns what is wrong, or nothing when the domain is verified now, and what it
+ * leaves. `actorId` is empty for the daily check. */
 export async function checkCustomDomain(
   orgId: string,
   actorId: string | null,
   id: string,
-): Promise<string[]> {
+) {
   const [domain] = await getDb()
     .select({ hostname: customDomain.hostname, code: customDomain.code })
     .from(customDomain)
@@ -227,15 +227,21 @@ export async function checkCustomDomain(
     if (isTaken) problems.splice(0, problems.length, takenText)
 
     const now = new Date()
-    const save = (values: Partial<typeof customDomain.$inferInsert>) =>
-      tx
+    const save = async (values: Partial<typeof customDomain.$inferInsert>) => {
+      const [left] = await tx
         .update(customDomain)
         .set({ lastCheckedAt: now, ...values })
         .where(eq(customDomain.id, id))
+        .returning({
+          status: customDomain.status,
+          failingSince: customDomain.failingSince,
+        })
+      return { problems, ...left! }
+    }
     const wasVerified = claim.status === 'verified'
     const since = claim.failingSince ?? now
     if (problems.length === 0) {
-      await save({
+      const result = await save({
         status: 'verified',
         verifiedAt: claim.verifiedAt ?? now,
         failingSince: null,
@@ -245,18 +251,18 @@ export async function checkCustomDomain(
           domain: hostname,
         })
       }
-    } else if (!wasVerified) {
-      await save({ status: 'failed' })
-    } else if (now.getTime() < graceEnd(since)) {
-      await save({ failingSince: since })
-    } else {
-      await save({ status: 'pending', verifiedAt: null, failingSince: null })
-      await addAuditEntry(tx, orgId, null, 'domain_lapsed', {
-        domain: hostname,
-      })
-      await tellManagers(tx, orgId, hostname)
+      return result
     }
-    return problems
+    if (!wasVerified) return save({ status: 'failed' })
+    if (now.getTime() < graceEnd(since)) return save({ failingSince: since })
+    const result = await save({
+      status: 'pending',
+      verifiedAt: null,
+      failingSince: null,
+    })
+    await addAuditEntry(tx, orgId, null, 'domain_lapsed', { domain: hostname })
+    await tellManagers(tx, orgId, hostname)
+    return result
   })
 }
 

@@ -1,7 +1,7 @@
 import { hashKey, onlineManager, useQueryClient } from '@tanstack/react-query'
 import type { Query, QueryKey } from '@tanstack/react-query'
 import { isNotFound, useRouter } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { toast } from 'sonner'
 import type { ExternalToast } from 'sonner'
@@ -299,6 +299,7 @@ export function ConfirmButton({
   children,
   focusWithoutSection,
   busy,
+  stays,
   onConfirm,
 }: {
   label: string
@@ -312,6 +313,9 @@ export function ConfirmButton({
   focusWithoutSection?: RefObject<HTMLElement | null>
   /** It then does nothing, but keeps the focus. */
   busy?: boolean
+  /** It is still there after confirming. When it goes away later, only the focus
+   * that is on it then goes to what is left. */
+  stays?: boolean
   onConfirm: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -343,6 +347,14 @@ export function ConfirmButton({
     },
     [focusWithoutSection],
   )
+
+  useLayoutEffect(() => {
+    if (!stays) return
+    const button = trigger.current
+    return () => {
+      if (document.activeElement !== button) around.current = undefined
+    }
+  }, [stays])
 
   function confirm() {
     // The dialog can still be clicked while it fades out.

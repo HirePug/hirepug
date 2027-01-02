@@ -765,3 +765,18 @@ export async function expectToFit(frame: FrameLocator) {
 /** The code that puts the widget on a website. */
 export const script = (baseURL: string | undefined, attributes: string) =>
   `<script src="${baseURL}/embed.js?v=2" ${attributes} async></script>`
+
+/** At 375px, with the start of the address in front of it still there. */
+export async function expectSlugToFit(page: Page) {
+  const address = page.getByRole('textbox', { name: 'Careers page address' })
+  await page.setViewportSize({ width: 375, height: 720 })
+  await address.fill('copperleaf-studio')
+  const sizes = await address.evaluate((input: HTMLInputElement) => ({
+    hidden: input.scrollWidth - input.clientWidth,
+    before: input.previousElementSibling!.getBoundingClientRect().width,
+    page: document.documentElement.scrollWidth,
+  }))
+  expect(sizes.hidden).toBeLessThanOrEqual(0)
+  expect(sizes.before).toBeGreaterThan(80)
+  expect(sizes.page).toBe(375)
+}
