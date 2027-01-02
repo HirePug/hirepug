@@ -1157,9 +1157,10 @@ test('the Emails tab opens at the button without the limit, and only for new ema
 test('a note by the reply box says that older emails are unread', async ({
   page,
   browser,
-}) => {
+}, { repeatEachIndex }) => {
   test.slow()
-  const id = await openLong(page, 'Footnote Letters', 50, false)
+  const company = `Footnote Letters ${repeatEachIndex}`
+  const id = await openLong(page, company, 50, false)
   const thirty =
     '30 older emails are still unread. "Show older emails" above loads them.'
   const expectNote = async () => {
@@ -1190,7 +1191,7 @@ test('a note by the reply box says that older emails are unread', async ({
 
   // Someone whose role does not include the emails.
   const teammate = await addTeammate(page, browser, 'Mia Member')
-  await shareJobs('Footnote Letters')
+  await shareJobs(company)
   await queryDatabase(
     'open',
     `update job_member set role = 'can_review' from application
@@ -1233,7 +1234,11 @@ test('a note by the reply box says that older emails are unread', async ({
   await expect(messages(page)).toHaveText(mails(1, 50))
   await expect(olderNote(page)).toHaveCount(0)
 
-  // The same on the page of the candidate.
+  // The same on the page of the candidate. With all of them on the screen, this
+  // page marks each one as read, and after that none of them again.
+  await page.setViewportSize({ width: 1280, height: 15_000 })
+  await expect(emailsTab(page)).toHaveText('Emails')
+  await page.setViewportSize({ width: 1280, height: 700 })
   await queryDatabase(
     'open',
     `update email_message set read_at = null where application_id = $1

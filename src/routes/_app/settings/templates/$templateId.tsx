@@ -98,9 +98,13 @@ const draftOf = ({ name, subject, body, files }: Draft): Draft => ({
 })
 
 const idsOf = (files: Attachment[]) => files.map(({ id }) => id).join()
-/** A list with the same files as the saved one is the saved one: no change. */
-const unlessSaved = (files: Attachment[], saved: Attachment[]) =>
-  idsOf(files) === idsOf(saved) ? saved : files
+const areSame = (files: Attachment[], others: Attachment[]) =>
+  idsOf(files) === idsOf(others)
+
+/** A name without what the server can take out of it. It also cuts the start of a
+ * very long one. */
+const visibleName = (name: string) =>
+  name.replace(/[\s\p{Cc}\p{Bidi_Control}]/gu, '')
 
 /** The saved files without those that were removed from the draft, and then those
  * that were added to it. `shown` is what was saved until now. */
@@ -114,17 +118,20 @@ function followFiles(
   const kept = saved.filter((file, index) => {
     if (isIn(draft, file)) return true
     if (isIn(shown, file)) return false
-    // One that was just saved gets another id when the list is loaded again.
+    // One that was just saved from here gets another id when the list is loaded
+    // again, and the server can tidy its name.
     const before = shown[index]
     return (
-      !before ||
+      !before?.file ||
       isIn(draft, before) ||
-      before.name !== file.name ||
-      before.size !== file.size
+      before.size !== file.size ||
+      !visibleName(before.name).endsWith(visibleName(file.name))
     )
   })
   const added = draft.filter((file) => !isIn(shown, file) && !isIn(saved, file))
-  return unlessSaved([...kept, ...added], saved)
+  const files = [...kept, ...added]
+  // An error at the files is only about the very list that was sent.
+  return areSame(files, draft) ? draft : files
 }
 
 const blank = {
@@ -221,7 +228,7 @@ function TemplateEditor() {
     draft.name !== saved.name ||
     draft.subject !== saved.subject ||
     draft.body !== saved.body ||
-    draft.files !== saved.files
+    !areSame(draft.files, saved.files)
   const odd = unknownPlaceholder(`${draft.subject}\n${draft.body}`)
   const missing = !draft.name.trim()
     ? 'Give the template a name.'
@@ -429,10 +436,7 @@ function TemplateEditor() {
             attachments={attachments}
             disabled={pending}
             canDownload
-            onChange={(files) =>
-              // A file that was added and removed again is no change.
-              put({ files: unlessSaved(files, saved.files) })
-            }
+            onChange={(files) => put({ files })}
           />
         </div>
         <section
