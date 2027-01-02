@@ -21,6 +21,8 @@ export default defineConfig({
       GOOGLE_CLIENT_SECRET: '',
       MICROSOFT_CLIENT_ID: '',
       MICROSOFT_CLIENT_SECRET: '',
+      CUSTOM_DOMAINS_ENABLED: '',
+      DNS_DRIVER: '',
     },
   },
 })

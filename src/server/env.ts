@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isHostname } from '#/lib/custom-domain.ts'
 
 // The value shipped in .env.example. Public, so only acceptable on localhost.
 const EXAMPLE_AUTH_SECRET = 'change-me-generate-with-openssl-rand-base64-32'
@@ -79,6 +80,14 @@ const schema = z
     // `fake` never asks Resend for an email and works only on localhost, for
     // tests.
     INBOUND_DRIVER: z.enum(['resend', 'fake']).default('resend'),
+    CUSTOM_DOMAINS_ENABLED: z.stringbool().default(false),
+    CUSTOM_DOMAIN_CNAME_TARGET: z
+      .string()
+      .toLowerCase()
+      .refine(isHostname, 'must be a hostname, such as sites.example.com')
+      .optional(),
+    // `fake` never asks DNS and works only on localhost, for tests.
+    DNS_DRIVER: z.enum(['system', 'fake']).default('system'),
     CAPTCHA_DRIVER: z.enum(['none', 'altcha']).default('none'),
     ALTCHA_HMAC_KEY: z.string().min(32).optional(),
     BILLING_ENABLED: z.stringbool().default(false),
@@ -124,6 +133,11 @@ const schema = z
         'RESEND_WEBHOOK_SECRET',
       ])
     }
+    if (env.CUSTOM_DOMAINS_ENABLED) {
+      requireAll('when CUSTOM_DOMAINS_ENABLED=true', [
+        'CUSTOM_DOMAIN_CNAME_TARGET',
+      ])
+    }
     if (env.CAPTCHA_DRIVER === 'altcha') {
       requireAll('when CAPTCHA_DRIVER=altcha', ['ALTCHA_HMAC_KEY'])
       for (const key of ['APP_URL', 'CAREERS_URL'] as const) {
@@ -153,7 +167,11 @@ const schema = z
         ...(env.BILLING_DRIVER === 'creem' ? (['CREEM_API_KEY'] as const) : []),
       ])
     }
-    for (const driver of ['BILLING_DRIVER', 'INBOUND_DRIVER'] as const) {
+    for (const driver of [
+      'BILLING_DRIVER',
+      'INBOUND_DRIVER',
+      'DNS_DRIVER',
+    ] as const) {
       if (env[driver] === 'fake' && !isLocal(env.APP_URL)) {
         ctx.addIssue({
           code: 'custom',

@@ -31,6 +31,7 @@ import type {
 } from '#/lib/application.ts'
 import { auditTypes } from '#/lib/audit.ts'
 import type { AuditData } from '#/lib/audit.ts'
+import { domainStatuses } from '#/lib/custom-domain.ts'
 import {
   notificationSettings,
   templateKinds,
@@ -1165,6 +1166,32 @@ export const webhookEndpoint = pgTable(
     ...timestamps,
   },
   (table) => [index().on(table.organizationId)],
+)
+
+/** The address of its own that a company claims for its careers page. */
+export const customDomain = pgTable(
+  'custom_domain',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: organizationId().unique(),
+    hostname: text().notNull(),
+    /** In the TXT record, which proves that the domain is this company's. */
+    code: text().notNull(),
+    status: text({ enum: domainStatuses }).notNull().default('pending'),
+    /** Empty unless it is verified now. */
+    verifiedAt: timestamp({ withTimezone: true }),
+    lastCheckedAt: timestamp({ withTimezone: true }),
+    /** Since when the records of a verified domain are missing. */
+    failingSince: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index().on(table.hostname),
+    // Several companies can claim it, and one can have it.
+    uniqueIndex('custom_domain_verified_hostname_index')
+      .on(table.hostname)
+      .where(sql`${table.status} = 'verified'`),
+  ],
 )
 
 /** What owners can look up later. Never contains anything about candidates. */

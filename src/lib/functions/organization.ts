@@ -10,6 +10,7 @@ import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
 import { plans } from '#/server/billing/plans.ts'
 import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
+import { getCustomDomain } from '#/server/db/custom-domains.ts'
 import {
   listOpenDepartments,
   listOpenLocations,
@@ -81,6 +82,8 @@ export const getCareersSettings = createServerFn()
       embedOpen: organization.embedOpen,
       // Null when billing is off: SHOW_POWERED_BY decides for the instance.
       branding: await brandingOf(organization),
+      // Null when CUSTOM_DOMAINS_ENABLED is off.
+      customDomain: await getCustomDomain(organization.id),
       name: organization.name,
       logoUrl: logoUrl(organization.id, organization.logoKey),
       departments: await listOpenDepartments(organization.id),

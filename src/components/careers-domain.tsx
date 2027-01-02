@@ -1,0 +1,375 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useHydrated } from '@tanstack/react-router'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Ref } from 'react'
+import { toast } from 'sonner'
+import { z } from 'zod'
+import {
+  ConfirmButton,
+  sayNotSaved,
+  useAction,
+  useReport,
+  whileBusy,
+} from '#/components/actions.tsx'
+import { useFormSave } from '#/components/candidate-stepper.tsx'
+import { CopyButton, CopyRefused } from '#/components/copy-button.tsx'
+import type { useCopy } from '#/components/copy-button.tsx'
+import {
+  Field,
+  FormError,
+  SubmitButton,
+  errorMessage,
+  useForm,
+  useIsOpen,
+} from '#/components/form.tsx'
+import { Section } from '#/components/page.tsx'
+import { noteClass } from '#/components/slug-field.tsx'
+import {
+  LocalTime,
+  RoomForAnyDay,
+  formatDate,
+  useTimeZone,
+} from '#/components/time.tsx'
+import { Badge } from '#/components/ui/badge.tsx'
+import { Button } from '#/components/ui/button.tsx'
+import { GRACE_DAYS, txtRecord } from '#/lib/custom-domain.ts'
+import {
+  addCustomDomain,
+  checkCustomDomain,
+  removeCustomDomain,
+} from '#/lib/functions/custom-domain.ts'
+import { careersSettingsQuery } from '#/lib/functions/organization.ts'
+import type { getCareersSettings } from '#/lib/functions/organization.ts'
+
+type Domains = NonNullable<
+  Awaited<ReturnType<typeof getCareersSettings>>['customDomain']
+>
+type Domain = NonNullable<Domains['entry']>
+type Copies = ReturnType<typeof useCopy>
+
+const { queryKey } = careersSettingsQuery
+
+/** The address of its own that a company claims for its careers page. */
+export function CareersDomain({
+  target,
+  entry,
+  copies,
+}: Domains & { copies: Copies }) {
+  const added = useRef(false)
+  const name = useRef<HTMLParagraphElement>(null)
+  const id = entry?.id
+  // The form went away with the focus. A screen reader then reads the domain out.
+  useLayoutEffect(() => {
+    if (id && added.current && document.activeElement === document.body) {
+      name.current?.focus({ preventScroll: true })
+    }
+    added.current = false
+  }, [id])
+  return (
+    <Section
+      title="Careers domain"
+      description="Claim an address of your own for your careers page."
+    >
+      <p className="max-w-[65ch] leading-normal">
+        Your careers page isn't shown at your own domain yet. That comes in a
+        coming update. Until then, keep sharing the link above.
+      </p>
+      {entry ? (
+        <Entry
+          key={entry.id}
+          domain={entry}
+          target={target}
+          copies={copies}
+          nameRef={name}
+        />
+      ) : (
+        <AddDomain
+          onAdded={() => {
+            added.current = true
+          }}
+        />
+      )}
+    </Section>
+  )
+}
+
+function AddDomain({ onAdded }: { onAdded: () => void }) {
+  const report = useReport(queryKey)
+  const askDuring = useFormSave()
+  const field = useRef<HTMLInputElement>(null)
+  const { form, errors, setErrors, formError, pending } = useForm(
+    // The server knows what is wrong with a hostname.
+    z.object({ hostname: z.string() }),
+    async (data, _, isOpen) => {
+      toast.dismiss()
+      const adding = addCustomDomain({ data })
+      await askDuring(() => adding)
+      const problem = await adding
+      if (!problem) onAdded()
+      await report(() => (problem ? undefined : 'Domain added'))
+      // Also when the page could not be updated, and the form is still there.
+      if (!problem) return field.current?.form?.reset()
+      if (!isOpen()) throw new Error(problem)
+      setErrors({ hostname: problem })
+    },
+    (message) => sayNotSaved('The domain was not added.', message),
+  )
+  useEffect(() => {
+    if (errors.hostname) field.current?.focus()
+  }, [errors])
+  return (
+    <>
+      <p className="max-w-[65ch] leading-normal">
+        Use an address of your own, such as jobs.acme.com. It has to be a
+        subdomain: a bare domain such as acme.com is not supported, because it
+        cannot have a CNAME record.
+      </p>
+      <form
+        {...form}
+        autoComplete="off"
+        data-saving={pending ? '' : undefined}
+        className="grid max-w-[520px] justify-items-start gap-4 *:first:w-full"
+      >
+        <Field
+          ref={field}
+          label="Domain"
+          name="hostname"
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          readOnly={pending}
+          error={errors.hostname}
+        />
+        <SubmitButton pending={pending}>Add domain</SubmitButton>
+        <FormError>{formError}</FormError>
+      </form>
+    </>
+  )
+}
+
+const statuses = {
+  pending: { label: 'Pending', variant: 'outline' },
+  failed: { label: 'Not verified', variant: 'default' },
+  verified: { label: 'Verified', variant: 'secondary' },
+} as const
+
+/** A day in the viewer's time zone, with what comes after it. */
+function Day({ at, after = '' }: { at: Date; after?: string }) {
+  const timeZone = useTimeZone()
+  return (
+    <span className="inline-grid *:[grid-area:1/1]">
+      <RoomForAnyDay text={(zone) => `${formatDate(at, zone)}${after}`} />
+      <span>{`${formatDate(at, timeZone)}${after}`}</span>
+    </span>
+  )
+}
+
+function Entry({
+  domain,
+  target,
+  copies,
+  nameRef,
+}: {
+  domain: Domain
+  target: string
+  copies: Copies
+  nameRef: Ref<HTMLParagraphElement>
+}) {
+  const { id, hostname, status, verifiedAt, lastCheckedAt, failingSince } =
+    domain
+  const queryClient = useQueryClient()
+  const hydrated = useHydrated()
+  const report = useReport(queryKey)
+  const run = useAction(queryKey)
+  const isOpen = useIsOpen()
+  const box = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState<'check' | 'remove'>()
+  const [result, setResult] = useState<{
+    problems: string[]
+    /** What the check left. The result is old once a later one changed that. */
+    status?: Domain['status']
+  }>()
+  const txt = txtRecord(hostname, domain.code)
+
+  /** Where the button is, or over the page that the person went to. */
+  const show = (problems: string[], after?: Domain['status']) => {
+    if (isOpen(box.current)) setResult({ problems, status: after })
+    else if (problems.length > 0) toast.error(problems.join(' '))
+  }
+  async function check() {
+    if (busy) return
+    toast.dismiss()
+    setResult(undefined)
+    setBusy('check')
+    try {
+      const problems = await checkCustomDomain({ data: { id } })
+      await report(() => undefined)
+      show(
+        problems,
+        queryClient.getQueryData(queryKey)?.customDomain?.entry?.status,
+      )
+    } catch (error) {
+      // At once: when nothing can be loaded, trying again takes seconds.
+      show([errorMessage(error)])
+      setBusy(undefined)
+      await queryClient.invalidateQueries({ queryKey })
+      // Removed by a teammate, and the message with it.
+      if (!box.current) toast.error(errorMessage(error))
+    }
+    setBusy(undefined)
+  }
+  async function remove() {
+    if (busy) return
+    toast.dismiss()
+    setResult(undefined)
+    setBusy('remove')
+    await run(() => removeCustomDomain({ data: { id } }), 'Domain removed')
+    setBusy(undefined)
+  }
+
+  return (
+    <div ref={box} className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1.5">
+        <p
+          ref={nameRef}
+          tabIndex={-1}
+          className="text-xl font-semibold wrap-anywhere outline-none"
+        >
+          {hostname}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <Badge variant={statuses[status].variant}>
+            {statuses[status].label}
+          </Badge>
+          {verifiedAt && (
+            <span>
+              on <Day at={verifiedAt} />
+            </span>
+          )}
+        </div>
+        <p className={noteClass()}>
+          {lastCheckedAt ? (
+            <>
+              Last checked <LocalTime at={lastCheckedAt} />
+            </>
+          ) : (
+            'Not checked yet'
+          )}
+        </p>
+        {failingSince && (
+          <p className="mt-1.5 max-w-[65ch] rounded-[14px] bg-cream px-[18px] py-3 leading-normal">
+            We couldn't find your DNS records since{' '}
+            <Day at={failingSince} after="." /> If they are still missing after{' '}
+            {GRACE_DAYS} days, the domain has to be verified again.
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-3">
+        <p className="leading-normal">
+          {verifiedAt ? 'Keep' : 'Create'} these two records at your DNS
+          provider:
+        </p>
+        <DnsRecord
+          type="CNAME"
+          name={hostname}
+          value={target}
+          copies={copies}
+        />
+        <DnsRecord type="TXT" {...txt} copies={copies} />
+        <p className={`max-w-[65ch] ${noteClass()}`}>
+          New records can take a few hours to appear. HirePug checks again every
+          day. If your DNS provider offers a proxy for the CNAME record, switch
+          it off.
+        </p>
+      </div>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            className={whileBusy}
+            disabled={!hydrated}
+            aria-disabled={busy !== undefined}
+            onClick={check}
+          >
+            {/* As wide as both, so that the button beside it stays in place. */}
+            <span className="grid *:[grid-area:1/1]">
+              <span
+                aria-hidden
+                data-text="Checking…"
+                className="invisible before:content-[attr(data-text)]"
+              />
+              <span>{busy === 'check' ? 'Checking…' : 'Check'}</span>
+            </span>
+          </Button>
+          <ConfirmButton
+            label="Remove"
+            ariaLabel={`Remove ${hostname}`}
+            title={`Remove ${hostname}?`}
+            description="Its records no longer count. To use this domain again, you add it again and create a new TXT record."
+            busy={busy !== undefined}
+            onConfirm={remove}
+          />
+        </div>
+        {/* Below the buttons, so that they stay in place. */}
+        <div role="status" className="flex flex-col gap-1.5">
+          {result &&
+            (!result.status || result.status === status) &&
+            (result.problems.length > 0 ? (
+              result.problems.map((problem) => (
+                <p key={problem} className={noteClass(true)}>
+                  {problem}
+                </p>
+              ))
+            ) : (
+              <p className={noteClass()}>{hostname} is verified.</p>
+            ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** One record to create, with a copy button for what goes in each field. */
+function DnsRecord({
+  type,
+  name,
+  value,
+  copies,
+}: {
+  type: 'CNAME' | 'TXT'
+  name: string
+  value: string
+  copies: Copies
+}) {
+  const row = (field: 'name' | 'value', text: string) => (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 sm:grid-cols-[3.5rem_minmax(0,1fr)_auto]">
+      <dt className="text-[15px] font-semibold">
+        {field === 'name' ? 'Name' : 'Value'}
+      </dt>
+      <dd className="font-mono text-[15px] leading-[1.6] wrap-anywhere max-sm:order-1 max-sm:col-span-full">
+        {text}
+      </dd>
+      <dd className="flex min-w-[110px] justify-end">
+        <CopyButton
+          copy={copies.button(text, text, 'Copy')}
+          what={`the ${field} of the ${type} record`}
+        />
+      </dd>
+      <dd className="order-2 col-span-full">
+        <CopyRefused copies={copies} of={text} />
+      </dd>
+    </div>
+  )
+  return (
+    <dl className="grid gap-2 rounded-[14px] bg-tint px-[18px] py-4">
+      <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-x-4">
+        <dt className="text-[15px] font-semibold">Type</dt>
+        <dd className="font-mono text-[15px] leading-[1.6]">{type}</dd>
+      </div>
+      {row('name', name)}
+      {row('value', value)}
+    </dl>
+  )
+}

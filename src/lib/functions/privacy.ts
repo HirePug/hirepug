@@ -24,6 +24,7 @@ import {
   findOrganization,
   setRetentionConsent,
 } from '#/server/db/organizations.ts'
+import { getEnv } from '#/server/env.ts'
 
 export const getPrivacySettings = createServerFn()
   .middleware([requireAdmin])
@@ -128,7 +129,10 @@ export const getAuditLog = createServerFn()
       limit: z.number().int().min(1).max(5000),
     }),
   )
-  .handler(({ data, context }) => listAuditLog(context.orgId, data))
+  .handler(async ({ data, context }) => ({
+    ...(await listAuditLog(context.orgId, data)),
+    customDomains: getEnv().CUSTOM_DOMAINS_ENABLED,
+  }))
 
 export const auditLogQuery = (filters: AuditFilters & { limit: number }) =>
   queryOptions({

@@ -13,6 +13,10 @@ export const auditTypes = [
   'candidate_purged',
   'candidates_purged',
   'retention_changed',
+  'domain_added',
+  'domain_removed',
+  'domain_verified',
+  'domain_lapsed',
 ] as const
 export type AuditType = (typeof auditTypes)[number]
 
@@ -29,6 +33,12 @@ export const auditGroups = {
     'retention_changed',
   ],
   Exports: ['csv_exported', 'candidate_exported'],
+  'Careers domain': [
+    'domain_added',
+    'domain_removed',
+    'domain_verified',
+    'domain_lapsed',
+  ],
 } satisfies Record<string, AuditType[]>
 export type AuditGroup = keyof typeof auditGroups
 
@@ -51,6 +61,8 @@ export type AuditData = {
   job?: string
   filtered?: boolean
   count?: number
+  /** The hostname of a careers domain. */
+  domain?: string
 }
 
 const limits = (value: AuditData['from']) =>
@@ -67,7 +79,7 @@ const roleNames: Record<string, string> = {
 /** What happened, for a list where the person is in another column. */
 export function describeAudit(
   type: AuditType,
-  { member, from, to, kind, job, filtered, count }: AuditData,
+  { member, from, to, kind, job, filtered, count, domain }: AuditData,
 ): string {
   switch (type) {
     case 'signed_in':
@@ -103,5 +115,13 @@ export function describeAudit(
       return `Permanently deleted ${count} ${count === 1 ? 'candidate' : 'candidates'} automatically`
     case 'retention_changed':
       return `Changed the time limits for candidates from ${limits(from)} to ${limits(to)}`
+    case 'domain_added':
+      return `Added the careers domain ${domain}`
+    case 'domain_removed':
+      return `Removed the careers domain ${domain}`
+    case 'domain_verified':
+      return `Verified the careers domain ${domain}`
+    case 'domain_lapsed':
+      return `The careers domain ${domain} is no longer verified`
   }
 }

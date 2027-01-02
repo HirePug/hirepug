@@ -105,6 +105,33 @@ describe('parseEnv', () => {
     }
   })
 
+  it('needs a hostname as the target of custom domains, once they are on', () => {
+    expect(parseEnv(valid).CUSTOM_DOMAINS_ENABLED).toBe(false)
+    const on = { ...valid, CUSTOM_DOMAINS_ENABLED: 'true' }
+    expect(() => parseEnv(on)).toThrow(
+      /CUSTOM_DOMAIN_CNAME_TARGET: is required when CUSTOM_DOMAINS_ENABLED=true/,
+    )
+    for (const target of [
+      'https://sites.example.com',
+      'sites.example.com/x',
+      'sites.example.com.',
+      'sites.example.com:443',
+      '192.0.2.1',
+      'sites',
+    ]) {
+      expect(
+        () => parseEnv({ ...on, CUSTOM_DOMAIN_CNAME_TARGET: target }),
+        target,
+      ).toThrow(/CUSTOM_DOMAIN_CNAME_TARGET: must be a hostname/)
+    }
+    expect(
+      parseEnv({ ...on, CUSTOM_DOMAIN_CNAME_TARGET: 'Sites.Example.com' }),
+    ).toMatchObject({
+      CUSTOM_DOMAINS_ENABLED: true,
+      CUSTOM_DOMAIN_CNAME_TARGET: 'sites.example.com',
+    })
+  })
+
   it('requires both Google settings or neither', () => {
     expect(() => parseEnv({ ...valid, GOOGLE_CLIENT_ID: 'id' })).toThrow(
       /GOOGLE_CLIENT_SECRET: is required for Google sign-in/,
@@ -223,7 +250,7 @@ describe('parseEnv', () => {
     }
   })
 
-  it.each(['BILLING_DRIVER', 'INBOUND_DRIVER'])(
+  it.each(['BILLING_DRIVER', 'INBOUND_DRIVER', 'DNS_DRIVER'])(
     'allows the fake %s on localhost only',
     (driver) => {
       const fake = { ...valid, [driver]: 'fake' }
