@@ -49,15 +49,22 @@ function SetUpTwoFactor() {
         />
       )}
       <AuthPage
-        title="Set up two-factor sign-in"
+        title={
+          <>
+            Set up <span className="whitespace-nowrap">two-factor sign-in</span>
+          </>
+        }
         description={`${organization.name} requires it. Set it up to open ${organization.name}.`}
       >
-        <TwoFactorSection
-          next={{
-            label: `Open ${organization.name}`,
-            go: () => goTo(next),
-          }}
-        />
+        {/* The card has its own room below. */}
+        <div className="-mb-8">
+          <TwoFactorSection
+            next={{
+              label: `Open ${organization.name}`,
+              go: () => goTo(next),
+            }}
+          />
+        </div>
       </AuthPage>
       <SignOutButton variant="link" className="justify-self-center" />
       <Messages className="" />

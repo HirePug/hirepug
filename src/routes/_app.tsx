@@ -51,7 +51,7 @@ import {
 } from '#/components/organization-menu.tsx'
 import { showFocused } from '#/components/page.tsx'
 import { RememberViewed } from '#/components/recently-viewed.tsx'
-import { LongDay } from '#/components/time.tsx'
+import { TextWithDay } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -73,7 +73,7 @@ import {
 import { isPageRefused } from '#/lib/middleware.ts'
 import { shownNumber } from '#/lib/notifications.ts'
 import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
-import { isBlockedError, isOver } from '#/lib/two-factor-policy.ts'
+import { formatDay, isBlockedError, isOver } from '#/lib/two-factor-policy.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
 export const Route = createFileRoute('/_app')({
@@ -572,9 +572,13 @@ function TwoFactorBanner({ name, due }: { name: string; due: Date }) {
       role="status"
       className="-mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-tint px-4 py-3 font-semibold"
     >
-      <p className="min-w-0 wrap-anywhere">
-        {name} requires two-factor sign-in. Set it up by{' '}
-        <LongDay at={due} after="," /> or you cannot open {name} after that.
+      {/* Leaves the button its place, or takes a line of its own on a phone. */}
+      <p className="min-w-0 flex-[1_1_240px] wrap-anywhere">
+        <TextWithDay
+          text={(zone) =>
+            `${name} requires two-factor sign-in. Set it up by ${formatDay(due, zone)}, or you cannot open ${name} after that.`
+          }
+        />
       </p>
       <Button asChild size="sm">
         <Link to="/dashboard/profile" hash="two-factor">

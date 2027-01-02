@@ -219,6 +219,7 @@ test('an owner requires it and stops again, and each change counts once', async 
   await expect(require).toBeFocused()
   expect(await emailsTo(mate)).toHaveLength(1)
 
+  await setRole('owner')
   await page.goto('/settings/audit')
   await button(page, 'Sign-ins').click()
   await expect(
@@ -233,7 +234,7 @@ test('an owner requires it and stops again, and each change counts once', async 
 test('a save that fails after its page was left says so', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', unique('Left Policy'))
   await setTwoFactor(await personId(page), true)
-  await page.goto('/settings/organization', { waitUntil: 'networkidle' })
+  await page.getByRole('link', { name: 'Settings' }).click()
   const held = Promise.withResolvers<void>()
   await page.route('**/_serverFn/**', async (route) => {
     if (route.request().method() === 'GET') return route.fallback()

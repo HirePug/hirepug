@@ -24,7 +24,7 @@ import { keepOpen } from '#/components/problem-page.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import { SlugField, noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
-import { LongDay } from '#/components/time.tsx'
+import { TextWithDay } from '#/components/time.tsx'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,6 +49,7 @@ import { twoFactorQuery } from '#/lib/functions/session.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
 import { isWebAddress, withProtocol } from '#/lib/settings.ts'
+import { formatDay } from '#/lib/two-factor-policy.ts'
 
 export const Route = createFileRoute('/_app/settings/organization')({
   // As for job details: the form keeps the values it starts with.
@@ -360,14 +361,16 @@ function DetailsSection() {
   )
 }
 
+// Or a line can end after "two-" or "sign-".
+const twoFactor = <span className="whitespace-nowrap">two-factor sign-in?</span>
 const questions = {
   require: {
-    title: 'Require two-factor sign-in?',
+    title: <>Require {twoFactor}</>,
     text: 'People without it get an email now, and have 7 days to set it up.',
     label: 'Require two-factor sign-in',
   },
   stop: {
-    title: 'Stop requiring two-factor sign-in?',
+    title: <>Stop requiring {twoFactor}</>,
     text: 'Everyone can open NAME without two-factor sign-in again. What people have turned on stays on.',
     label: 'Stop requiring it',
   },
@@ -425,10 +428,11 @@ function TwoFactorPolicySection() {
     <Section title="Two-factor sign-in">
       <p role="status" className="leading-normal wrap-anywhere">
         {since ? (
-          <>
-            Everyone in {name} needs two-factor sign-in. Required since{' '}
-            <LongDay at={since} withYear after="." />
-          </>
+          <TextWithDay
+            text={(zone) =>
+              `Everyone in ${name} needs two-factor sign-in. Required since ${formatDay(since, zone, true)}.`
+            }
+          />
         ) : (
           `People can turn it on for themselves. If you require it, everyone in ${name} has 7 days to set it up, and after that cannot open ${name} without it.`
         )}
