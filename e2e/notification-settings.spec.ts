@@ -640,3 +640,128 @@ test('the controls wait for the scripts, and fit on a phone', async ({
   ])
     await expect(one).toBeInViewport({ ratio: 1 })
 })
+
+test.describe('with billing on', () => {
+  test.use({ baseURL: 'http://localhost:3105' })
+
+  const button = (page: Page, name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const choosePlans = (page: Page) =>
+    page.getByRole('button', { name: /^Choose / })
+
+  async function expectPlansOn(page: Page, count: number) {
+    await expect(choosePlans(page)).toHaveCount(count)
+    for (const one of await choosePlans(page).all())
+      await expect(one).toBeEnabled({ timeout: 1000 })
+  }
+
+  /** Changes a setting, and opens Billing without a new load. */
+  async function openBillingWhileSaving(page: Page) {
+    await toggle(page, first).click()
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'Settings', exact: true })
+      .click()
+    await page.getByRole('link', { name: 'Billing', exact: true }).click()
+    await expect(button(page, 'Yearly: 2 months free')).toBeVisible()
+  }
+
+  test('the buttons on Billing work again after staying on the page', async ({
+    page,
+  }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Olga Owner', 'Staying Payer')
+    await page.goto(path, { waitUntil: 'networkidle' })
+    const next = await holdSaves(page)
+    const { expectQuestions } = answerQuestions(page)
+    let loads = 0
+    page.on('load', () => loads++)
+
+    await openBillingWhileSaving(page)
+    await button(page, 'Yearly: 2 months free').click()
+    // The save still runs the second time, so the browser asks again.
+    for (let press = 0; press < 2; press++) {
+      await button(page, 'Choose Growth').click()
+      await expectQuestions('beforeunload')
+      await expectPlansOn(page, 4)
+      await expect(page.getByRole('listitem', { name: 'Growth' })).toBeFocused()
+    }
+    await expect(button(page, 'Yearly: 2 months free')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(loads).toBe(0)
+
+    await next()
+    await expect(saved(page)).toBeVisible()
+    await expect.poll(() => isUnsaved(page)).toBe(false)
+    await button(page, 'Choose Growth').click()
+    await expect(page.getByText('Growth, paid yearly')).toBeVisible()
+    await expectQuestions()
+
+    await page.goto(path, { waitUntil: 'networkidle' })
+    loads = 0
+    await openBillingWhileSaving(page)
+    const manage = button(page, 'Manage subscription')
+    await manage.click()
+    await expectQuestions('beforeunload')
+    await expect(manage).toBeEnabled({ timeout: 1000 })
+    await expect(manage).toBeFocused()
+    await expectPlansOn(page, 3)
+    await expect(button(page, 'Your plan')).toBeDisabled()
+    expect(loads).toBe(0)
+    await next()
+  })
+
+  test('the buttons work again after staying on a page that waits for a late payment, and stay off without a question', async ({
+    page,
+  }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Olga Owner', 'Staying Waiter')
+    // Back from the checkout without paying.
+    await page.goto('/settings/billing?checkout=done')
+    await page.goto('/dashboard')
+    await page.goBack({ waitUntil: 'networkidle' })
+    const late = page.getByText(/^Your payment has not arrived yet\./)
+    await expect(late).toBeVisible()
+    const next = await holdSaves(page)
+    const { expectQuestions } = answerQuestions(page)
+    let checkouts = 0
+    await page.route('**/api/billing/fake-checkout*', async (route) => {
+      checkouts++
+      // Longer than the buttons need to come back after a question.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      // The browser stays on the page. Until then, Playwright cannot look at it.
+      await route.fulfill({ status: 204 })
+    })
+    let loads = 0
+    page.on('load', () => loads++)
+
+    await page.getByRole('button', { name: /account menu$/ }).click()
+    await page.getByRole('menuitem', { name: 'Notification settings' }).click()
+    await toggle(page, first).click()
+    await page.goBack()
+    const proceed = async () => {
+      await button(page, 'Choose Growth').click()
+      await button(page, 'Continue to checkout').click()
+    }
+    await proceed()
+    await expectQuestions('beforeunload')
+    await expectPlansOn(page, 4)
+    await expect(page.getByRole('listitem', { name: 'Growth' })).toBeFocused()
+    await expect(late).toBeVisible()
+    expect(loads).toBe(0)
+    expect(checkouts).toBe(0)
+
+    await next()
+    await expect.poll(() => isUnsaved(page)).toBe(false)
+    const answer = page.waitForResponse('**/api/billing/fake-checkout*')
+    await proceed()
+    await answer
+    expect(checkouts).toBe(1)
+    await expect(choosePlans(page)).toHaveCount(4)
+    for (const one of await choosePlans(page).all())
+      await expect(one).toBeDisabled()
+    await expectQuestions()
+  })
+})
