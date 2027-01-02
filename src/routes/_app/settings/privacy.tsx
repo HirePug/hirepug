@@ -6,10 +6,19 @@ import {
 } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
+import { toast } from 'sonner'
+import { untilClosed } from '#/components/actions.tsx'
+import { useFormSave } from '#/components/candidate-stepper.tsx'
 import { ExportLink } from '#/components/export-link.tsx'
-import { TextareaField, errorMessage, ringRoom } from '#/components/form.tsx'
+import {
+  TextareaField,
+  errorMessage,
+  ringRoom,
+  useIsOpen,
+} from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
-import { keepOpen } from '#/components/problem-page.tsx'
+import { isUnreachable, keepOpen } from '#/components/problem-page.tsx'
 import { Chip, SaveBar } from '#/components/save-bar.tsx'
 import { noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
@@ -171,25 +180,49 @@ const lengthOf = (days: number) =>
   CHOICES.find(([, value]) => value === days)?.[0] ??
   `${days} ${days === 1 ? 'day' : 'days'}`
 
-const newerText = (periods: RetentionPeriods | null) =>
-  `Someone else changed this. Saved now: ${
+const savedNow = (periods: RetentionPeriods | null) =>
+  `Saved now: ${
     periods
       ? `${lengthOf(periods.withConsent)} with consent and ${lengthOf(periods.withoutConsent)} without`
       : 'nobody is deleted automatically'
-  }. Check your choice before you save.`
+  }.`
+
+type Save = {
+  form: Form
+  /** Of the page that it was pressed on, to tell pages apart. */
+  button: RefObject<HTMLButtonElement | null>
+  /** It has ended, but it may be stored without the page knowing. */
+  ended?: boolean
+}
+
+// What was sent from this tab stays known when its page is left, until a reload.
+// Only the browser changes these.
+
+/** Saves that may be stored without the page knowing: on their way, or with their
+ * answer lost. The oldest is first. */
+const unsettled = new Set<Save>()
+/** Only this one still tells how it went. */
+let latest: Save | undefined
+/** The message that the latest save did not work, after its page was left. */
+let lastMessage: string | number = ''
 
 function PrivacySettings() {
   const { data } = useSuspenseQuery(privacySettingsQuery)
   const queryClient = useQueryClient()
   const hydrated = useHydrated()
+  const isOpen = useIsOpen()
+  const saveForm = useFormSave()
+  const status = useRef<HTMLParagraphElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
   /** The form for `data.periods`. */
-  const [saved, setSaved] = useState(() => formFor(data.periods))
+  const [first] = useState(() => formFor(data.periods))
+  const [saved, setSaved] = useState(first)
   const [form, setForm] = useState(saved)
-  /** What is being saved. */
-  const [sent, setSent] = useState<Form>()
-  const pending = sent !== undefined
-  // Whether a teammate saved something since this person's last change.
-  const [newer, setNewer] = useState(false)
+  const [pending, setPending] = useState(false)
+  /** What was saved elsewhere since this person's last change: other periods by a
+   * teammate, those that the open question was about, or an earlier choice of their
+   * own that changed what the question was about. */
+  const [news, setNews] = useState<'theirs' | 'same' | 'own'>()
   // `keyOf` the periods that were saved, if nothing was changed since.
   const [done, setDone] = useState<string | null>()
   const [asking, setAsking] = useState(false)
@@ -197,18 +230,29 @@ function PrivacySettings() {
   const [asked, setAsked] = useState(0)
   const [failure, setFailure] = useState<string>()
 
-  if (keyOf(data.periods) !== keyOf(periodsIn(saved))) {
-    if (sent && keyOf(data.periods) === keyOf(periodsIn(sent))) {
-      // Their own save. What they changed in the meantime stays a change.
-      setSaved(sent)
-    } else {
+  const key = keyOf(data.periods)
+  if (key !== keyOf(periodsIn(saved))) {
+    const own = [...unsettled].find(
+      (save) => keyOf(periodsIn(save.form)) === key,
+    )
+    const now =
+      own?.form ??
       // Without periods, there is nothing newer to show for them.
-      const now = data.periods ? formFor(data.periods) : { ...saved, on: false }
-      setSaved(now)
-      setForm(follow(form, saved, now))
-      setNewer(true)
-      setAsking(false)
-      setDone(undefined)
+      (data.periods ? formFor(data.periods) : { ...saved, on: false })
+    // What they changed since their own save stays a change.
+    const next = own?.button === saveButton ? form : follow(form, saved, now)
+    const choice = keyOf(periodsIn(form))
+    const isSame = choice === key
+    const moves = keyOf(periodsIn(next)) !== choice
+    setSaved(now)
+    setForm(next)
+    if (asking && isSame) setNews('same')
+    else if (!own) setNews('theirs')
+    else if (asking && moves) setNews('own')
+    if (!own || isSame || moves) setAsking(false)
+    if (!own || isSame) {
+      // The answer to their own save was lost, or it tells this itself.
+      setDone(own && !asking && !pending ? key : undefined)
       setFailure(undefined)
     }
   }
@@ -229,46 +273,134 @@ function PrivacySettings() {
   const due = periods && count.isSuccess && !counting ? count.data : undefined
   const failed = periods && count.isError && !counting
   const tonight = due?.tonight ?? 0
-  const dirty = keyOf(periods) !== keyOf(data.periods)
+  const dirty = keyOf(periods) !== key
   // Never without knowing who would be deleted.
   const ready = dirty && (periods === null || due !== undefined)
-  const status = useRef<HTMLParagraphElement>(null)
-  const saveButton = useRef<HTMLButtonElement>(null)
 
   const put = (changes: Partial<Form>) => {
     setForm({ ...form, ...changes })
-    setNewer(false)
+    setNews(undefined)
     setDone(undefined)
     setFailure(undefined)
   }
 
-  /** After a teammate's change Save can be off, while it counts again. Then the
+  /** After a change from elsewhere Save can be off, while it counts again. Then the
    * focus goes near it. */
   const keepFocus = () => {
-    if (newer && !pending && document.activeElement === document.body) {
+    if (news && !pending && document.activeElement === document.body) {
       status.current?.focus({ preventScroll: true })
     }
   }
   useEffect(keepFocus, [pending])
 
+  // A save that ended since its page knew what is saved is part of that now.
+  useEffect(() => {
+    if (saved === first) return
+    for (const save of unsettled) {
+      if (save.ended) unsettled.delete(save)
+      // Later ones can still be stored.
+      if (save.form === saved) return
+    }
+  }, [saved])
+
+  const note: FieldNote | undefined = failure
+    ? { text: failure, loud: true }
+    : news === 'theirs' && dirty
+      ? {
+          text: `Someone else changed this. ${savedNow(data.periods)} Check your choice before you save.`,
+          loud: true,
+        }
+      : news === 'same' && !dirty
+        ? { text: 'This is already saved. Automatic deletion is on.' }
+        : periods !== undefined && done === keyOf(periods)
+          ? {
+              text: periods
+                ? 'Saved. Automatic deletion is on.'
+                : 'Saved. Nobody will be deleted automatically.',
+            }
+          : dirty
+            ? { text: 'You have unsaved changes.' }
+            : undefined
+
+  const showNote = () =>
+    saveButton.current?.parentElement?.scrollIntoView({ block: 'nearest' })
+  /** A save did not work, and the note about that has not been shown yet. */
+  const unseen = useRef(false)
+  useEffect(() => {
+    if (!unseen.current) return
+    if (note?.loud) showNote()
+    if (note?.loud || !pending) unseen.current = false
+  })
+
   async function store() {
     if (periods === undefined) return
+    const button = saveButton.current
+    const save: Save = { form, button: saveButton }
+    const earlier = [...unsettled]
+    unsettled.add(save)
+    latest = save
+    toast.dismiss(lastMessage)
+    unseen.current = false
     setAsking(false)
-    setSent(form)
+    setPending(true)
     setFailure(undefined)
-    try {
-      // What a teammate saved instead, if this person had not seen that yet.
-      const now = await saveRetention({ data: { periods, seen: data.periods } })
-      queryClient.setQueryData(
-        privacySettingsQuery.queryKey,
-        (before) => before && { ...before, periods: now },
-      )
-      await queryClient.invalidateQueries(privacySettingsQuery)
-      setDone(keyOf(now))
-    } catch (error) {
-      setFailure(errorMessage(error))
+    /** Where someone sees it, also when they left. */
+    const say = (message: string) => {
+      unseen.current = isOpen(button)
+      if (!unseen.current) {
+        lastMessage = toast.error(
+          `How long to keep candidates ${message} Check it in Settings, Privacy.`,
+          untilClosed,
+        )
+      }
     }
-    setSent(undefined)
+    /** What is saved afterwards: something else, if a teammate saved that and this
+     * person had not seen it yet. */
+    let now = data.periods
+    const isStored = ({ form: sent }: Save) =>
+      keyOf(periodsIn(sent)) === keyOf(now)
+    try {
+      await saveForm(async () => {
+        do now = await saveRetention({ data: { periods, seen: now } })
+        while (!isStored(save) && earlier.some(isStored))
+      })
+      if (!isStored(save)) unsettled.delete(save)
+      if (latest === save) {
+        if (!isStored(save))
+          say(
+            `was not saved, because someone else changed it. ${savedNow(now)}`,
+          )
+        queryClient.setQueryData(
+          privacySettingsQuery.queryKey,
+          (before) => before && { ...before, periods: now },
+        )
+        // Also for a page that is still opening: what it loads can be older.
+        await queryClient.invalidateQueries({
+          ...privacySettingsQuery,
+          refetchType: 'all',
+        })
+        setDone(keyOf(now))
+        // Later, when an open page has seen what is saved.
+        setTimeout(() => {
+          for (const settled of [...earlier, save]) unsettled.delete(settled)
+        })
+      }
+    } catch (error) {
+      const known = queryClient.getQueryData(privacySettingsQuery.queryKey)
+      if (latest === save) {
+        // The answer was lost, but the page has loaded what it did.
+        if (known && keyOf(known.periods) === keyOf(periods)) {
+          setDone(keyOf(periods))
+        } else {
+          say(
+            `${isUnreachable(error) ? 'may not have been' : 'was not'} saved. ${errorMessage(error)}`,
+          )
+          setFailure(errorMessage(error))
+        }
+      }
+    }
+    save.ended = true
+    setPending(false)
   }
 
   const tell: FieldNote =
@@ -430,26 +562,13 @@ function PrivacySettings() {
           dirty={dirty}
           pending={pending}
           onSave={() => {
+            toast.dismiss(lastMessage)
             if (!tonight) return store()
             setAsked(tonight)
             setAsking(true)
           }}
           onDiscard={() => put(saved)}
-          note={
-            failure
-              ? { text: failure, loud: true }
-              : newer && dirty
-                ? { text: newerText(data.periods), loud: true }
-                : periods !== undefined && done === keyOf(periods)
-                  ? {
-                      text: periods
-                        ? 'Saved. Automatic deletion is on.'
-                        : 'Saved. Nobody will be deleted automatically.',
-                    }
-                  : dirty
-                    ? { text: 'You have unsaved changes.' }
-                    : undefined
-          }
+          note={note}
         />
       </Section>
       <Section
@@ -486,11 +605,7 @@ function PrivacySettings() {
             }
             keepFocus()
             // What closed the question is told beside Save.
-            if (newer) {
-              saveButton.current?.parentElement?.scrollIntoView({
-                block: 'nearest',
-              })
-            }
+            if (news) showNote()
           }}
         >
           <AlertDialogHeader>

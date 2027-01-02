@@ -83,7 +83,10 @@ const meeting = {
   time: '10:00',
   timeZone: 'Asia/Kolkata',
   durationMinutes: 45,
+  locationType: 'video' as const,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: false,
 }
@@ -608,6 +611,9 @@ describe('an interview that changed since it was opened', () => {
       save({ notes: 'New' }, older, [
         { notes: 'Typed' },
         { durationMinutes: 15 },
+        { locationType: 'phone' },
+        { instructions: 'Older' },
+        { includeCandidate: false },
       ]),
     ).rejects.toThrow(interviewChanged)
     expect(await stored()).toMatchObject({ notes: meeting.notes })
@@ -692,6 +698,7 @@ it('puts the next interview of each application on its card', async () => {
   await plan({ startsAt: sooner, locationOrLink: 'Office' })
   expect((await card('Grace'))!.interview).toEqual({
     startsAt: sooner,
+    locationType: 'video',
     locationOrLink: 'Office',
   })
   const running = await plan({ startsAt: now })

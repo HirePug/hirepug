@@ -12,6 +12,10 @@ import { slugify } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
 import { addDepartment } from '#/server/db/departments.ts'
 import { listTemplates } from '#/server/db/emails.ts'
+import {
+  listEventTemplates,
+  saveEventTemplateDetails,
+} from '#/server/db/event-templates.ts'
 import { createJob, listStages } from '#/server/db/jobs.ts'
 import { addLocation } from '#/server/db/locations.ts'
 import { isSlugTaken, updateDefaultStages } from '#/server/db/organizations.ts'
@@ -361,6 +365,18 @@ const SCORECARDS: Record<string, string> = {
   Screening: 'Screening interview',
   Interview: 'Skills interview',
 }
+/** Their event templates. */
+const EVENT_TEMPLATES: Record<string, string> = {
+  Screening: 'Phone screen',
+  Interview: 'Video interview',
+}
+/** The details of the second one. */
+const VIDEO = {
+  locationType: 'video' as const,
+  location: 'https://meet.example.com/copperleaf',
+  instructions:
+    'Have a project at hand that you are proud of. We will ask you to walk us through it.',
+}
 /** What a review can say, by its verdict. */
 export const TAKEAWAYS: Record<Verdict, string[]> = {
   1: [
@@ -546,12 +562,26 @@ export async function seedDemo(login: { email: string; password: string }) {
     locations.set(name, await addLocation(orgId, { name, address }))
   }
   const scorecards = await listScorecards(orgId)
+  for (const { id, name, details } of await listEventTemplates(orgId)) {
+    if (name === EVENT_TEMPLATES.Interview) {
+      await saveEventTemplateDetails(
+        orgId,
+        id,
+        { ...details, ...VIDEO },
+        details,
+      )
+    }
+  }
+  const eventTemplates = await listEventTemplates(orgId)
   await updateDefaultStages(
     orgId,
     initialStages.map((defaults) => ({
       ...defaults,
       scorecardId: scorecards.find(
         ({ name }) => name === SCORECARDS[defaults.name],
+      )?.id,
+      eventTemplateId: eventTemplates.find(
+        ({ name }) => name === EVENT_TEMPLATES[defaults.name],
       )?.id,
     })),
     initialStages,
@@ -882,9 +912,16 @@ export async function seedDemo(login: { email: string; password: string }) {
             startsAt,
             durationMinutes: r.pick([30, 45, 60]),
             timeZone: 'Europe/Berlin',
-            locationOrLink: r.chance(0.7)
-              ? 'https://meet.example.com/copperleaf'
-              : 'Copperleaf office, 2nd floor',
+            ...(r.chance(0.7)
+              ? {
+                  locationType: VIDEO.locationType,
+                  locationOrLink: VIDEO.location,
+                  instructions: VIDEO.instructions,
+                }
+              : {
+                  locationType: 'address' as const,
+                  locationOrLink: 'Copperleaf office, 2nd floor',
+                }),
             notes: r.chance(0.3) ? 'Focus on past projects.' : '',
             status: upcoming ? 'scheduled' : 'completed',
             createdBy: reviewers[0],

@@ -625,7 +625,7 @@ test('an open interview follows what a teammate changes', async ({
   )
   await expect(dialog(page).getByLabel('Start time')).toHaveValue('13:15')
   await expect(zone).toHaveValue('Asia/Tokyo')
-  await expect(dialog(page).getByLabel(/^Location/)).toHaveValue('Room 2')
+  await expect(dialog(page).getByLabel(/^Meeting link/)).toHaveValue('Room 2')
   await expect(box('Olga Owner')).toBeChecked()
   await expect(box('Mia Mate')).toBeChecked()
   await expect(box(/^Email the candidate/)).toBeChecked()
@@ -809,6 +809,10 @@ test('an interview whose answer was lost is saved again from its dialog', async 
   await button(planned(page), 'Edit').click()
   await minutes(page).fill('45')
   await notes(page).fill('Typed')
+  // All of it is compared with what is stored.
+  await dialog(page).getByLabel('Type').selectOption('Phone call')
+  await dialog(page).getByLabel('Instructions (optional)').fill('Be near it')
+  await dialog(page).getByLabel('Invite the candidate').uncheck()
   await save(page).click()
   await expect(dialog(page).getByRole('alert')).not.toBeEmpty()
   expect(await saved(page)).toMatchObject([
@@ -820,6 +824,20 @@ test('an interview whose answer was lost is saved again from its dialog', async 
   await expect(toasts(page)).toHaveText([outdated])
   expect(await saved(page)).toMatchObject([
     { duration_minutes: 45, notes: 'Typed on' },
+  ])
+  expect(
+    await queryDatabase(
+      'open',
+      `select location_type, instructions, include_candidate from interview
+       where application_id = $1`,
+      [page.url().split('/').at(-1)!],
+    ),
+  ).toEqual([
+    {
+      location_type: 'phone',
+      instructions: 'Be near it',
+      include_candidate: false,
+    },
   ])
 })
 

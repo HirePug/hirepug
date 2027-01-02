@@ -110,7 +110,7 @@ test.describe('interviews on the cards', () => {
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel('Date', { exact: true }).fill(date)
       await dialog.getByLabel('Start time').fill('10:00')
-      await dialog.getByLabel(/meeting link/).fill(location)
+      await dialog.getByLabel(/Meeting link/).fill(location)
       await dialog.getByRole('button', { name: 'Save' }).click()
       await expect(dialog).toHaveCount(0)
     }

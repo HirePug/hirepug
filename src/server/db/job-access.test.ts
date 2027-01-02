@@ -18,6 +18,7 @@ import type { ApplicationChange } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import { addDepartment } from '#/server/db/departments.ts'
 import * as emails from '#/server/db/emails.ts'
+import { listEventTemplates } from '#/server/db/event-templates.ts'
 import * as feedback from '#/server/db/feedback.ts'
 import { getJobsOverview, listYourJobs } from '#/server/db/home.ts'
 import {
@@ -170,7 +171,10 @@ const meeting = {
   time: '10:00',
   timeZone: 'UTC',
   durationMinutes: 45,
+  locationType: 'video' as const,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: true,
 }
@@ -913,6 +917,7 @@ describe('a member who is not on a job', () => {
       () => jobs.addStage(cem, jobB, 'x'),
       () => jobs.renameStage(cem, screening, 'x'),
       () => jobs.saveStageScorecard(cem, screening, ['x'], []),
+      () => jobs.saveStageEventTemplate(cem, screening, null, null),
       () => jobs.deleteStage(cem, jobB, screening),
       () => jobs.reorder(cem, jobB, 'stages', stageIds),
       () => jobs.saveQuestion(cem, jobB, undefined, question),
@@ -1071,6 +1076,16 @@ describe('a member who is not on a job', () => {
     const planned = (await feedback.listInterviews(ada, inB)).find(
       (row) => row.interviewers.length === 2,
     )!
+    // As `queueEmail` does, which is replaced here.
+    await getDb().insert(emailMessage).values({
+      organizationId: orgId,
+      applicationId: inB,
+      interviewId: planned.id,
+      toCandidate: true,
+      to: 'Bob@example.com',
+      subject: 'Your interview',
+      body: '',
+    })
     await getDb().delete(jobMember).where(eq(jobMember.userId, cem.userId))
     queueEmail.mockClear()
     await feedback.closeInterview(ada, inB, planned.id, 'canceled')
@@ -1613,6 +1628,14 @@ async function actionsOnB(viewer: Viewer): Promise<Action[]> {
       'manageJob',
       'change scorecard',
       (by) => jobs.saveStageScorecard(by, screening!, ['Motivation'], []),
+    ],
+    [
+      'manageJob',
+      'change event template',
+      async (by) => {
+        const [first] = await listEventTemplates(by.orgId)
+        await jobs.saveStageEventTemplate(by, screening!, first!.id, null)
+      },
     ],
     [
       'manageJob',

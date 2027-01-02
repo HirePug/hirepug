@@ -1,0 +1,543 @@
+import type { Page } from '@playwright/test'
+import {
+  addTeammate,
+  comeBack,
+  createBoard,
+  createDraft,
+  expect,
+  queryDatabase,
+  signUpWithCompany,
+  test,
+} from './fixtures.ts'
+
+const button = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true })
+const undo = (page: Page) => button(page, 'Undo').click()
+const row = (page: Page, name: string) =>
+  page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: button(page, `Rename ${name}`) })
+const form = (page: Page, name: string) =>
+  page.getByRole('form', { name, exact: true })
+const dialog = (page: Page) => page.getByRole('dialog')
+const minutes = (page: Page) => page.getByLabel('Length in minutes')
+const type = (page: Page) => page.getByLabel('Type', { exact: true })
+const instructions = (page: Page) => page.getByLabel('Instructions (optional)')
+const invited = (page: Page) => page.getByLabel('Invite the candidate')
+const planned = (page: Page) =>
+  page.locator('#interviews').getByRole('listitem')
+
+/** Opens a page once React is ready. */
+const open = (page: Page, path: string) =>
+  page.goto(path, { waitUntil: 'networkidle' })
+
+const fits = async (page: Page) =>
+  expect(
+    await page.evaluate(() =>
+      [
+        document.documentElement,
+        ...document.querySelectorAll('[role=dialog]'),
+      ].every((part) => part.scrollWidth <= part.clientWidth),
+    ),
+  ).toBe(true)
+
+/** Gives the stages with a name a new event template for a phone call of 25
+ * minutes without the candidate. */
+const setTemplate = (
+  company: string,
+  stage: string,
+  name: string,
+  changes: { location?: string; instructions?: string } = {},
+) =>
+  queryDatabase(
+    'open',
+    `with org as (select id from organization where name = $1),
+       template as (
+         insert into event_template
+           (organization_id, name, duration_minutes, location_type, location,
+            instructions, include_candidate, position)
+         select id, $3, 25, 'phone', $4, $5, false, 9 from org returning id
+       )
+     update stage set event_template_id = template.id from org, template
+     where stage.organization_id = org.id and stage.name = $2`,
+    [company, stage, name, changes.location ?? '', changes.instructions ?? ''],
+  )
+
+async function choose(page: Page, stage: string, name: string) {
+  await button(page, `Event template of ${stage}`).click()
+  await form(page, `Event template of ${stage}`)
+    .getByLabel('Event template', { exact: true })
+    .selectOption(name)
+  await button(page, 'Save event template').click()
+}
+
+test('an owner adds, changes, orders and removes event templates', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Event Settings')
+  await open(page, '/settings/event-templates')
+  await expect(row(page, 'Phone screen')).toContainText(
+    '30 minutes, phone call',
+  )
+  await expect(row(page, 'Video interview')).toContainText(
+    '60 minutes, video call',
+  )
+  await expect(row(page, 'On-site interview')).toContainText(
+    '60 minutes, address',
+  )
+
+  await button(page, 'Add event template').click()
+  const field = page.getByLabel('Name of the new event template')
+  await field.fill('phone SCREEN')
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByText('There is already an event template called "Phone screen".'),
+  ).toBeVisible()
+  await field.fill('Debrief')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Debrief added.')).toBeVisible()
+
+  await button(page, 'Edit details of Debrief').click()
+  await expect(minutes(page)).toBeFocused()
+  await expect(minutes(page)).toHaveValue('60')
+  await expect(type(page)).toHaveValue('video')
+  await expect(invited(page)).toBeChecked()
+  for (const wrong of ['4', '']) {
+    await minutes(page).fill(wrong)
+    await button(page, 'Save details').click()
+    await expect(page.getByText('Enter at least 5 minutes.')).toBeVisible()
+    await expect(minutes(page)).toBeFocused()
+  }
+  await minutes(page).fill('15')
+  await page.getByLabel('Meeting link (optional)').fill('Kitchen')
+  await type(page).selectOption('Address')
+  await expect(page.getByLabel('Address (optional)')).toHaveValue('Kitchen')
+  await instructions(page).fill('Bring your notes.')
+  await expect(
+    page.getByText('The candidate and the interviewers read this.'),
+  ).toBeVisible()
+  await invited(page).uncheck()
+  await expect(
+    page.getByText('The interviewers read this.', { exact: true }),
+  ).toBeVisible()
+  await button(page, 'Save details').click()
+  await expect(page.getByText('Details of Debrief saved.')).toBeVisible()
+  await expect(button(page, 'Edit details of Debrief')).toBeFocused()
+  await expect(row(page, 'Debrief')).toContainText(
+    '15 minutes, address, team only',
+  )
+
+  // Deleted, and back with everything.
+  await button(page, 'Delete Debrief').click()
+  await expect(page.getByText('Debrief deleted.')).toBeVisible()
+  await expect(row(page, 'Debrief')).toHaveCount(0)
+  await undo(page)
+  await expect(row(page, 'Debrief')).toContainText('team only')
+
+  await button(page, 'Rename Debrief').click()
+  await page.getByLabel('New name for Debrief').fill('Team talk')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('now called Team talk.')).toBeVisible()
+  await button(page, 'Move Team talk up').click()
+  await expect(page.getByText('Team talk moved to place 3 of 4.')).toBeVisible()
+  await button(page, 'Archive Phone screen').click()
+  await expect(page.getByText('Phone screen archived.')).toBeVisible()
+  await button(page, 'Delete On-site interview').click()
+  await expect(page.getByText('On-site interview deleted.')).toBeVisible()
+
+  await open(page, '/settings/event-templates')
+  await expect(
+    page.getByRole('button', { name: /^Edit details of/ }),
+  ).toHaveCount(3)
+  await expect(button(page, 'Move Team talk down')).toBeDisabled()
+  await button(page, 'Edit details of Team talk').click()
+  await expect(minutes(page)).toHaveValue('15')
+  await expect(page.getByLabel('Address (optional)')).toHaveValue('Kitchen')
+  await expect(instructions(page)).toHaveValue('Bring your notes.')
+  await expect(invited(page)).not.toBeChecked()
+  await button(page, 'Cancel').click()
+  await button(page, 'Restore Phone screen').click()
+  await expect(page.getByText('Phone screen restored.')).toBeVisible()
+  await expect(button(page, 'Archive Phone screen')).toBeVisible()
+})
+
+test('details that someone else changed are not written over unseen', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Event Clash')
+  await open(page, '/settings/event-templates')
+  await button(page, 'Edit details of Phone screen').click()
+  await minutes(page).fill('20')
+  await queryDatabase(
+    'open',
+    `update event_template set location = '+1 555 0100', duration_minutes = 50
+     from organization where organization.id = organization_id
+       and organization.name = $1 and event_template.name = 'Phone screen'`,
+    ['Event Clash'],
+  )
+  await button(page, 'Save details').click()
+  await expect(
+    page.getByText(
+      'Someone else changed this event template. If you save again, yours replaces theirs.',
+    ),
+  ).toBeVisible()
+  // What was typed stays, and the rest is theirs.
+  await expect(minutes(page)).toHaveValue('20')
+  await expect(page.getByLabel('Phone number (optional)')).toHaveValue(
+    '+1 555 0100',
+  )
+  await button(page, 'Save details').click()
+  await expect(page.getByText('Details of Phone screen saved.')).toBeVisible()
+  await expect(row(page, 'Phone screen')).toContainText('20 minutes')
+  await button(page, 'Edit details of Phone screen').click()
+  await expect(page.getByLabel('Phone number (optional)')).toHaveValue(
+    '+1 555 0100',
+  )
+
+  // Nothing typed is lost without a question.
+  await instructions(page).fill('Typed')
+  let asked = ''
+  page.once('dialog', (question) => {
+    asked = question.message()
+    return question.dismiss()
+  })
+  await page.getByRole('link', { name: 'Scorecards', exact: true }).click()
+  await expect(instructions(page)).toHaveValue('Typed')
+  expect(asked).toContain('unsaved changes')
+})
+
+test('a default stage and the stage of a job get an event template', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Event Stages')
+  await open(page, '/settings/stages')
+  await choose(page, 'Applied', 'Phone screen')
+  await expect(page.getByText('Event template of Applied saved.')).toBeVisible()
+  await expect(button(page, 'Event template of Applied')).toBeFocused()
+  await expect(row(page, 'Applied')).toContainText('Phone screen')
+  await undo(page)
+  await expect(row(page, 'Applied')).not.toContainText('Phone screen')
+  await choose(page, 'Applied', 'Phone screen')
+  await expect(row(page, 'Applied')).toContainText('Phone screen')
+
+  await createDraft(page, 'Baker', 'Bread')
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(row(page, 'Applied')).toContainText('Phone screen')
+  await choose(page, 'Hired', 'On-site interview')
+  await expect(page.getByText('Event template of Hired saved.')).toBeVisible()
+  await expect(row(page, 'Hired')).toContainText('On-site interview')
+
+  // In use, so it can only be archived.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('link', { name: 'Event templates', exact: true }).click()
+  await expect(row(page, 'Phone screen')).toContainText('In use: 2')
+  await expect(row(page, 'On-site interview')).toContainText('In use: 1')
+  await expect(button(page, 'Delete Video interview')).toBeVisible()
+  await expect(button(page, 'Delete Phone screen')).toHaveCount(0)
+  await expect(async () => {
+    await button(page, 'Archive Phone screen').click({ timeout: 1000 })
+    await expect(page.getByText('Phone screen archived.')).toBeVisible()
+  }).toPass()
+  await page.goBack()
+  await page.goBack()
+  const choice = page.getByLabel('Event template', { exact: true })
+  await button(page, 'Event template of Applied').click()
+  await expect(choice.getByRole('option')).toHaveText([
+    'No event template',
+    'Video interview',
+    'On-site interview',
+    'Phone screen (archived)',
+  ])
+  await choice.selectOption('No event template')
+  await button(page, 'Save event template').click()
+  await expect(
+    page.getByText('Event template of Applied removed.'),
+  ).toBeVisible()
+  await expect(row(page, 'Applied')).not.toContainText('Phone screen')
+  await undo(page)
+  await expect(row(page, 'Applied')).toContainText('Phone screen')
+
+  // With nothing to choose, only who may add one gets the link.
+  const stages = new URL(page.url()).pathname
+  const member = await addTeammate(page, browser, 'Mia Mate')
+  await queryDatabase(
+    'open',
+    `with off as (
+       update stage set event_template_id = null from organization
+       where organization.id = organization_id and organization.name = $1
+     ), gone as (
+       update event_template set archived = true from organization
+       where organization.id = organization_id and organization.name = $1
+     )
+     insert into job_member (organization_id, job_id, user_id, role)
+     select job.organization_id, job.id, member.user_id, 'full_access'
+     from job join organization on organization.id = job.organization_id
+       join member on member.organization_id = organization.id
+       join "user" on "user".id = member.user_id and "user".name = 'Mia Mate'
+     where organization.name = $1`,
+    ['Event Stages'],
+  )
+  for (const [person, links] of [
+    [page, 1],
+    [member, 0],
+  ] as const) {
+    await open(person, stages)
+    await button(person, 'Event template of Applied').click()
+    const panel = form(person, 'Event template of Applied')
+    await expect(panel).toContainText(
+      'There are no event templates to choose from. Add one in Settings, Event templates.',
+    )
+    await expect(panel.getByRole('link')).toHaveCount(links)
+  }
+})
+
+test('a new interview starts with the event template of the stage', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Event Plans'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Baker', {
+    Applied: ['Ann One'],
+    Screening: ['Ben Two'],
+  })
+  await open(page, '/settings/event-templates')
+  await button(page, 'Edit details of Phone screen').click()
+  await page.getByLabel('Phone number (optional)').fill('+1 555 0100')
+  await instructions(page).fill('Have your portfolio ready.')
+  await button(page, 'Save details').click()
+  await expect(page.getByText('Details of Phone screen saved.')).toBeVisible()
+  await queryDatabase(
+    'open',
+    `update stage set event_template_id = event_template.id
+     from event_template join organization on organization.id = organization_id
+     where stage.organization_id = organization.id and stage.name = 'Screening'
+       and organization.name = $1 and event_template.name = 'Phone screen'`,
+    [company],
+  )
+  const openPerson = async (name: string) => {
+    await open(page, board)
+    await page.getByRole('link', { name }).click()
+    await expect(page.getByRole('heading', { name })).toBeVisible()
+    await button(page, 'Add interview').click()
+  }
+
+  // A stage without one.
+  await openPerson('Ann One')
+  await expect(minutes(page)).toHaveValue('60')
+  await expect(type(page)).toHaveValue('video')
+  await expect(page.getByLabel('Meeting link (optional)')).toHaveValue('')
+  await expect(instructions(page)).toHaveValue('')
+  await expect(invited(page)).toBeChecked()
+  await expect(dialog(page)).not.toContainText('Filled in from')
+
+  await openPerson('Ben Two')
+  await expect(dialog(page)).toContainText(
+    'Filled in from the event template "Phone screen".',
+  )
+  await expect(minutes(page)).toHaveValue('30')
+  await expect(type(page)).toHaveValue('phone')
+  const phone = page.getByLabel('Phone number (optional)')
+  await expect(phone).toHaveValue('+1 555 0100')
+  await expect(instructions(page)).toHaveValue('Have your portfolio ready.')
+  await expect(invited(page)).toBeChecked()
+  const email = page.getByLabel(/^Email the/)
+  await expect(email).not.toBeChecked()
+  await page.getByLabel('Date', { exact: true }).fill('2099-01-05')
+  await page.getByLabel('Start time').fill('14:00')
+  await page.getByLabel('Notes (optional)').fill('Ask about the gap')
+  await email.check()
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(planned(page)).toContainText('30 minutes with Olga Owner')
+  await expect(planned(page)).toContainText('+1 555 0100')
+  await expect(
+    planned(page).getByRole('heading', { name: 'Instructions' }),
+  ).toBeVisible()
+  await expect(planned(page)).toContainText('Have your portfolio ready.')
+  await expect(
+    planned(page)
+      .locator('div', {
+        has: page.getByRole('heading', { name: 'Notes', exact: true }),
+      })
+      .getByText('Ask about the gap'),
+  ).toBeVisible()
+  await expect(planned(page)).not.toContainText('Team only')
+  const application = page.url()
+
+  // Home says how they meet.
+  await open(page, '/dashboard')
+  await expect(
+    page.getByText('Baker interview, 30 minutes by phone'),
+  ).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Join call' })).toHaveCount(0)
+
+  // Another template by now, which changes nothing here.
+  await queryDatabase(
+    'open',
+    `update event_template set duration_minutes = 5, location = 'Elsewhere',
+       instructions = 'Other' from organization
+     where organization.id = organization_id and organization.name = $1`,
+    [company],
+  )
+  await open(page, application)
+  await expect(planned(page)).toContainText('30 minutes')
+  await button(page, 'Edit').click()
+  await expect(dialog(page)).not.toContainText('Filled in from')
+  await expect(minutes(page)).toHaveValue('30')
+  await expect(phone).toHaveValue('+1 555 0100')
+  await expect(instructions(page)).toHaveValue('Have your portfolio ready.')
+  // The candidate was told.
+  await expect(invited(page)).toBeChecked()
+  await expect(invited(page)).toBeDisabled()
+  await expect(
+    page.getByText('The candidate already has an invitation.'),
+  ).toBeVisible()
+
+  await type(page).selectOption('Address')
+  await expect(page.getByLabel('Address (optional)')).toHaveValue('+1 555 0100')
+  await page.getByLabel('Address (optional)').fill('12 Main Street')
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(planned(page)).toContainText('12 Main Street')
+  await open(page, '/dashboard')
+  await expect(page.getByText('30 minutes at 12 Main Street')).toBeVisible()
+  await expect(
+    page.getByRole('listitem').getByText('12 Main Street'),
+  ).toBeVisible()
+})
+
+test('an interview that is only for the team', async ({ page }) => {
+  const company = 'Event Debriefs'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Deb Rief'] })
+  await setTemplate(company, 'Applied', 'Debrief')
+  await open(page, page.url())
+  await page.getByRole('link', { name: 'Deb Rief' }).click()
+  await button(page, 'Add interview').click()
+  await expect(invited(page)).not.toBeChecked()
+  await expect(
+    page.getByText('The interviewers read this.', { exact: true }),
+  ).toBeVisible()
+  await page
+    .getByLabel('Email the interviewers, with a calendar file.', {
+      exact: true,
+    })
+    .check()
+  await page.getByLabel('Date', { exact: true }).fill('2099-01-05')
+  await page.getByLabel('Start time').fill('14:00')
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(planned(page)).toContainText('Team only')
+  await expect(planned(page)).toContainText('Phone call')
+  await button(page, 'Cancel interview').click()
+  await expect(
+    page.getByText(
+      'The interviewers get an email that takes it out of their calendars.',
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await button(page, 'Keep it').click()
+  const emails = () =>
+    queryDatabase<{ to_candidate: boolean }>(
+      'open',
+      `select to_candidate from email_message
+       where interview_id is not null and application_id = $1`,
+      [page.url().split('/').at(-1)!],
+    )
+  expect(await emails()).toEqual([{ to_candidate: false }])
+
+  // They can still be asked to come.
+  await button(page, 'Edit').click()
+  await expect(invited(page)).toBeEnabled()
+  await invited(page).check()
+  await expect(page.getByLabel(/^Email the candidate and/)).toBeChecked()
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(planned(page)).not.toContainText('Team only')
+  expect((await emails()).filter((email) => email.to_candidate)).toHaveLength(1)
+})
+
+test('a new interview follows the candidate to another stage', async ({
+  page,
+}) => {
+  const company = 'Event Moves'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createBoard(page, 'Baker', { Applied: ['Mo Ving'] })
+  await setTemplate(company, 'Screening', 'Quick call', {
+    location: '+1 555 0100',
+    instructions: 'Be quick.',
+  })
+  await page.getByRole('link', { name: 'Mo Ving' }).click()
+  await button(page, 'Add interview').click()
+  await expect(minutes(page)).toHaveValue('60')
+  await instructions(page).fill('Typed')
+  await queryDatabase(
+    'open',
+    `update application set stage_id = stage.id from stage
+     where application.id = $1 and stage.job_id = application.job_id
+       and stage.name = 'Screening'`,
+    [page.url().split('/').at(-1)!],
+  )
+  // Coming back to a tab reloads what is more than a second old.
+  await expect(async () => {
+    await comeBack(page)
+    await expect(dialog(page)).toContainText('event template "Quick call"', {
+      timeout: 500,
+    })
+  }).toPass()
+  await expect(minutes(page)).toHaveValue('25')
+  await expect(type(page)).toHaveValue('phone')
+  await expect(page.getByLabel('Phone number (optional)')).toHaveValue(
+    '+1 555 0100',
+  )
+  await expect(invited(page)).not.toBeChecked()
+  await expect(instructions(page)).toHaveValue('Typed')
+})
+
+test('long event templates fit on a phone', async ({ page }) => {
+  const company = 'Event Lengths'
+  const long = 'Betriebsbesichtigungsvorbereitungsgespräche'.padEnd(60, 'x')
+  const link = `https://meet.example/${'a'.repeat(200)}`
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Baker', { Applied: ['Lo Ong'] })
+  await setTemplate(company, 'Applied', long, {
+    location: link,
+    instructions: 'b'.repeat(200),
+  })
+  await page.setViewportSize({ width: 375, height: 667 })
+  await open(page, '/settings/event-templates')
+  await expect(row(page, long)).toBeVisible()
+  await fits(page)
+  await button(page, `Edit details of ${long}`).click()
+  await expect(minutes(page)).toBeFocused()
+  await fits(page)
+
+  await open(page, board.replace('applicants', 'stages'))
+  await expect(row(page, 'Applied')).toContainText(long)
+  await fits(page)
+  await button(page, 'Event template of Applied').click()
+  await expect(form(page, 'Event template of Applied')).toBeVisible()
+  await fits(page)
+
+  await open(page, board)
+  await page.getByRole('link', { name: 'Lo Ong' }).click()
+  await button(page, 'Add interview').click()
+  await expect(dialog(page)).toContainText(long)
+  await fits(page)
+  // Whatever is filled in, Save stays in sight.
+  await expect(button(page, 'Save')).toBeInViewport({ ratio: 1 })
+  await page.getByLabel('Date', { exact: true }).fill('2099-01-05')
+  await page.getByLabel('Start time').fill('14:00')
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(planned(page)).toContainText(link)
+  await fits(page)
+  await open(page, '/dashboard')
+  await expect(page.getByText(/25 minutes by phone/)).toBeVisible()
+  await fits(page)
+})

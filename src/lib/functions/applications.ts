@@ -677,7 +677,10 @@ export function showReviews(
   }
 }
 
-const interviewVersion = interviewSchema.extend({ interviewerIds: z.array(id) })
+const interviewVersion = interviewSchema.extend({
+  includeCandidate: z.boolean(),
+  interviewerIds: z.array(id),
+})
 
 /** Adds an interview, or changes `interview`, given as the form last showed it,
  * with what the form sent before.
@@ -687,6 +690,7 @@ export const saveInterview = createServerFn({ method: 'POST' })
   .validator(
     z.strictObject({
       ...interviewSchema.shape,
+      includeCandidate: z.boolean(),
       applicationId: id,
       interview: interviewVersion
         .extend({ id, attempts: z.array(interviewVersion) })

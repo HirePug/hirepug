@@ -218,6 +218,30 @@ function StageMenu({
 export const personLinkClass =
   'min-w-0 scroll-m-2 text-[17px] font-semibold break-words after:absolute after:inset-0 hover:text-primary'
 
+/** Wraps before the "@", and not at a hyphen after it. All of it is inline: the
+ * name of the row would get a space between blocks. */
+function Email({ email }: { email: string }) {
+  const at = email.lastIndexOf('@')
+  return (
+    <>
+      {email.slice(0, at)}
+      <wbr />
+      {email
+        .slice(at)
+        .split(/(-+.)/)
+        .map((part, index) =>
+          index % 2 ? (
+            <span key={index} className="whitespace-nowrap">
+              {part}
+            </span>
+          ) : (
+            part
+          ),
+        )}
+    </>
+  )
+}
+
 /** The first cell in a row about a person. */
 export function PersonCell({
   row,
@@ -253,7 +277,7 @@ export function PersonCell({
             )}
           </div>
           <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-            {row.email}
+            <Email email={row.email} />
           </span>
           {children}
           {row.tags.length > 0 && (

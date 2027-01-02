@@ -278,7 +278,10 @@ describe('sending as a teammate', () => {
       time: '14:00',
       timeZone: 'UTC',
       durationMinutes: 45,
+      locationType: 'video' as const,
       locationOrLink: '',
+      instructions: '',
+      includeCandidate: true,
       notes: '',
       interviewerIds: [bob],
       sendEmail: true,
@@ -412,7 +415,10 @@ describe('the confirmation email of a job', () => {
         time: '14:00',
         timeZone: 'UTC',
         durationMinutes: 45,
+        locationType: 'video' as const,
         locationOrLink: '',
+        instructions: '',
+        includeCandidate: true,
         notes: '',
         interviewerIds: [bob],
         sendEmail: true,
@@ -844,7 +850,10 @@ describe('interview invitations', () => {
     time: '14:00',
     timeZone: 'Asia/Kolkata',
     durationMinutes: 45,
+    locationType: 'video' as const,
     locationOrLink: 'https://meet.example/x',
+    instructions: '',
+    includeCandidate: true,
     notes: 'Ask about the gap',
     sendEmail: true,
   }
@@ -949,6 +958,86 @@ describe('interview invitations', () => {
     ])
   })
 
+  it('say how to meet and what to bring, but no notes to the candidate', async () => {
+    const id = await apply('Grace')
+    await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
+      ...input,
+      locationType: 'phone',
+      locationOrLink: '+1 555 0100',
+      instructions: 'Have your portfolio ready.',
+      interviewerIds: [ada],
+    })
+    const [toCandidate, toTeam] = queued()
+    const description = (message: EmailMessage) =>
+      new ICAL.Component(ICAL.parse(message.calendar!.content))
+        .getFirstSubcomponent('vevent')!
+        .getFirstPropertyValue('description')
+    const read = 'Where: Phone call: +1 555 0100\n\nHave your portfolio ready.'
+    expect(toCandidate!.text).toContain(read)
+    expect(toTeam!.text).toContain(`${read}\n\nAsk about the gap`)
+    expect(description(toCandidate!)).toBe('Have your portfolio ready.')
+    expect(description(toTeam!)).toMatch(
+      /^http\S+\n\nHave your portfolio ready\.\n\nAsk about the gap$/,
+    )
+    expect(JSON.stringify(toCandidate)).not.toContain('gap')
+
+    const [row] = await feedback.listInterviews(asOwner(orgA), id)
+    queue.mockClear()
+    await feedback.closeInterview(asOwner(orgA, ada), id, row!.id, 'canceled')
+    expect(queued()).toHaveLength(2)
+    expect(JSON.stringify(queued())).not.toContain('portfolio')
+  })
+
+  it('leave the candidate out of what is only for the team', async () => {
+    const id = await apply('Grace')
+    const save = (changes = {}, interviewId?: string) =>
+      feedback.saveInterview(asOwner(orgA, ada), id, interviewId, {
+        ...input,
+        includeCandidate: false,
+        interviewerIds: [ada],
+        ...changes,
+      })
+    const sent = async (change: Promise<unknown>) => {
+      queue.mockClear()
+      await change
+      return queued().map(({ to, subject }) => [to, subject])
+    }
+    const first = ['ada@x.com', 'Interview with Grace for Cook']
+    const changed = ['ada@x.com', 'Changed: Interview with Grace for Cook']
+    const canceled = ['ada@x.com', 'Canceled: Interview with Grace for Cook']
+    expect(await sent(save())).toEqual([first])
+    const [debrief] = await feedback.listInterviews(asOwner(orgA), id)
+    expect(debrief).toMatchObject({ invited: true, candidateInvited: false })
+    const change = (changes = {}) => save(changes, debrief!.id)
+    expect(await sent(change({ time: '15:00' }))).toEqual([changed])
+
+    // Part of it by now, but nobody told them.
+    await change({ includeCandidate: true, sendEmail: false })
+    await change({ sendEmail: false })
+    expect(await sent(change({ includeCandidate: true }))).toEqual([
+      ['grace@example.com', 'Your interview for Cook'],
+      changed,
+    ])
+    expect(
+      (await feedback.listInterviews(asOwner(orgA), id))[0]!.candidateInvited,
+    ).toBe(true)
+    await expect(change()).rejects.toThrow(
+      'The candidate already has an invitation.',
+    )
+
+    await save({ time: '16:00' })
+    const other = (await feedback.listInterviews(asOwner(orgA), id)).find(
+      (row) => row.id !== debrief!.id,
+    )!
+    // The candidate never got an invitation that this would take back.
+    await save({ includeCandidate: true, sendEmail: false }, other.id)
+    expect(
+      await sent(
+        feedback.closeInterview(asOwner(orgA, ada), id, other.id, 'canceled'),
+      ),
+    ).toEqual([canceled])
+  })
+
   it('are not sent unless asked, also not when canceling', async () => {
     const id = await apply('Grace')
     await feedback.saveInterview(asOwner(orgA, ada), id, undefined, {
@@ -985,7 +1074,10 @@ describe('an interview for someone who is just being deleted', () => {
       time: '14:00',
       timeZone: 'Asia/Kolkata',
       durationMinutes: 45,
+      locationType: 'video' as const,
       locationOrLink: '',
+      instructions: '',
+      includeCandidate: true,
       notes: '',
       interviewerIds: [bob],
       sendEmail,
@@ -1046,7 +1138,10 @@ describe('answers to HirePug', () => {
     time: '14:00',
     timeZone: 'Asia/Kolkata',
     durationMinutes: 45,
+    locationType: 'video' as const,
     locationOrLink: '',
+    instructions: '',
+    includeCandidate: true,
     notes: '',
     sendEmail: true,
   }
@@ -1303,7 +1398,10 @@ describe('the daily limit on emails to candidates', () => {
       time: '14:00',
       timeZone: 'Asia/Kolkata',
       durationMinutes: 45,
+      locationType: 'video' as const,
       locationOrLink: '',
+      instructions: '',
+      includeCandidate: true,
       notes: '',
       interviewerIds: [bob],
       sendEmail,

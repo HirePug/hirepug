@@ -8,6 +8,10 @@ import {
   useUnsavedQuestion,
   wantsToStay,
 } from '#/components/candidate-stepper.tsx'
+import {
+  EventTemplateForm,
+  detailsLine,
+} from '#/components/event-template-form.tsx'
 import { useIsOpen } from '#/components/form.tsx'
 import { PlusIcon } from '#/components/icons.tsx'
 import { EmptyState } from '#/components/page.tsx'
@@ -31,6 +35,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { formatAddress } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
+import type { EventTemplateDetails } from '#/lib/interviews.ts'
 
 export type ManagedItem = {
   id: string
@@ -45,12 +50,18 @@ export type ManagedItem = {
   address?: Address
   /** Only scorecards have them. */
   traits?: string[]
+  /** Only event templates have them. */
+  details?: EventTemplateDetails
 }
 
 /** What is being typed right now. */
 type Mode =
   | { kind: 'add' }
-  | { kind: 'rename' | 'address' | 'traits'; id: string; name: string }
+  | {
+      kind: 'rename' | 'address' | 'traits' | 'details'
+      id: string
+      name: string
+    }
 
 // Where the focus can go after a change.
 const addButton = '[data-add]'
@@ -79,6 +90,7 @@ export function ManagedList({
   rename,
   saveAddress,
   saveTraits,
+  saveDetails,
   reorder,
   archive,
   remove,
@@ -103,6 +115,7 @@ export function ManagedList({
     archived?: boolean
     address?: Address
     traits?: string[]
+    details?: EventTemplateDetails
   }) => Promise<string>
   rename: (id: string, name: string) => Promise<unknown>
   /** For locations: each item then shows its address, and a way to edit it. */
@@ -113,6 +126,12 @@ export function ManagedList({
     id: string,
     traits: string[],
     original: string[],
+  ) => Promise<unknown>
+  /** For event templates: the same for what an interview starts with. */
+  saveDetails?: (
+    id: string,
+    details: EventTemplateDetails,
+    original: EventTemplateDetails,
   ) => Promise<unknown>
   reorder: (ids: string[]) => Promise<unknown>
   /** Archives, or restores to the end or to `index`. */
@@ -152,9 +171,12 @@ export function ManagedList({
   const search = q.trim().toLowerCase()
   /** After a save. Not what someone typed in the search meanwhile. */
   const clearSearch = () => setQ((now) => (now === q ? '' : now))
-  /** Whether the address or the traits of this item are open. */
+  /** Whether the address, the traits or the details of this item are open. */
   const hasForm = (item: ManagedItem) =>
-    (mode?.kind === 'address' || mode?.kind === 'traits') && mode.id === item.id
+    mode !== undefined &&
+    mode.kind !== 'add' &&
+    mode.kind !== 'rename' &&
+    mode.id === item.id
   const matches = (item: ManagedItem) =>
     item.name.toLowerCase().includes(search) ||
     // Otherwise what is being typed would be gone.
@@ -206,7 +228,7 @@ export function ManagedList({
   /** Saves what was typed in the form of a row, then closes it. */
   async function saveForm(
     { id, name }: ManagedItem,
-    what: 'Address' | 'Traits',
+    what: 'Address' | 'Traits' | 'Details',
     change: () => Promise<unknown>,
     close: () => void,
   ) {
@@ -225,7 +247,7 @@ export function ManagedList({
       return
     }
     if (!isOpenPage(list)) {
-      const verb = what === 'Traits' ? 'were' : 'was'
+      const verb = what === 'Address' ? 'was' : 'were'
       sayNotSaved(
         `The ${what.toLowerCase()} of ${name} ${verb} not saved.`,
         refused,
@@ -348,6 +370,19 @@ export function ManagedList({
             Edit traits
           </Button>
         )}
+        {saveDetails && (
+          <Button
+            data-details
+            variant="ghost"
+            size="sm"
+            className="px-3.5 text-link"
+            aria-label={`Edit details of ${name}`}
+            disabled={changes.busy}
+            onClick={() => start({ kind: 'details', id, name })}
+          >
+            Edit details
+          </Button>
+        )}
         {!item.system &&
           (item.archived
             ? button(
@@ -385,6 +420,7 @@ export function ManagedList({
                     archived: item.archived,
                     address: item.address,
                     traits: item.traits,
+                    details: item.details,
                   })
                 },
               ),
@@ -394,7 +430,7 @@ export function ManagedList({
   }
 
   // One more button, so all of them are on a line of their own, below the name.
-  const onOwnLine = Boolean(saveAddress || saveTraits)
+  const onOwnLine = Boolean(saveAddress || saveTraits || saveDetails)
 
   /** What every row shows, after the buttons to move it. */
   const content = (item: ManagedItem) => {
@@ -483,6 +519,34 @@ export function ManagedList({
         </div>
       )
     }
+    if (
+      saveDetails &&
+      item.details &&
+      mode?.kind === 'details' &&
+      mode.id === id
+    ) {
+      const closeDetails = () => {
+        // Otherwise the row would be gone, and the focus with it.
+        if (!name.toLowerCase().includes(search)) clearSearch()
+        stop(`${rowOf(id)} [data-details]`)
+      }
+      return (
+        <EventTemplateForm
+          name={name}
+          details={item.details}
+          busy={changes.busy}
+          onCancel={closeDetails}
+          onSave={(details, original) =>
+            saveForm(
+              item,
+              'Details',
+              () => saveDetails(id, details, original),
+              closeDetails,
+            )
+          }
+        />
+      )
+    }
     return (
       <>
         <span className="min-w-0 flex-[1_1_120px] text-[17px] font-semibold [overflow-wrap:anywhere]">
@@ -495,6 +559,11 @@ export function ManagedList({
           {item.traits && (
             <span className="block text-[15px] font-normal text-muted-foreground">
               {traitsLine(item.traits) || 'No traits yet'}
+            </span>
+          )}
+          {item.details && (
+            <span className="block text-[15px] font-normal text-muted-foreground">
+              {detailsLine(item.details)}
             </span>
           )}
         </span>
