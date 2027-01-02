@@ -463,6 +463,13 @@ test('the switch is there as soon as the page shows', async ({
   await expect(heading(mia, 'Home')).toBeVisible()
   await mia.unroute('**/_serverFn/**')
 
+  // However long the server takes here, the page is still waiting.
+  await mia.evaluate(() => {
+    const start = window.setTimeout.bind(window)
+    Object.assign(window, {
+      setTimeout: (run: TimerHandler, ms = 0) => start(run, ms * 100),
+    })
+  })
   const shown = mia.evaluate(
     () =>
       new Promise<boolean>((resolve) =>
@@ -478,6 +485,101 @@ test('the switch is there as soon as the page shows', async ({
   )
   await open('Candidates')
   expect(await shown).toBe(true)
+})
+
+test('the page does not wait for a slow answer about the switch', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Slow')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await fillPool(board, 'Pat Pool')
+  await setRole(board, 'can_review')
+  const open = (name: string) =>
+    mia.getByRole('link', { name, exact: true }).click()
+  const openHome = async () => {
+    await open('Home')
+    await expect(heading(mia, 'Home')).toBeVisible()
+  }
+  await mia.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+  await openHome()
+
+  // Only the list of jobs says this.
+  const first = mia.waitForResponse(
+    async (response) =>
+      response.url().includes('/_serverFn/') &&
+      (await response.text()).includes('canMove'),
+  )
+  await open('Candidates')
+  const { pathname } = new URL((await first).url())
+  await expect(names(mia)).toHaveText(['Ann One'])
+
+  let asked = 0
+  let held = Promise.withResolvers<void>()
+  await mia.route(
+    (url) => url.pathname === pathname,
+    async (route) => {
+      asked++
+      await held.promise
+      await route.continue()
+    },
+  )
+  const answer = async () => {
+    const answered = mia.waitForResponse(
+      (response) => new URL(response.url()).pathname === pathname,
+    )
+    held.resolve()
+    await (await answered).finished()
+  }
+  /** Whether "Loading…" was there at any time since. */
+  const watchLoading = async () => {
+    const seen = await mia.evaluateHandle(() => {
+      const result = { loading: false }
+      new MutationObserver(() => {
+        result.loading ||= document.body.innerText.includes('Loading…')
+      }).observe(document, { childList: true, subtree: true })
+      return result
+    })
+    return () => seen.evaluate(({ loading }) => loading)
+  }
+  const opensAtOnce = async (press: () => Promise<unknown>) => {
+    held = Promise.withResolvers<void>()
+    const wasLoading = await watchLoading()
+    await press()
+    await expect(heading(mia, 'Candidates')).toBeVisible({ timeout: 1000 })
+    await expect(names(mia)).toHaveText(['Ann One'], { timeout: 1000 })
+    await expect(switches(mia)).toHaveCount(0)
+    expect(await wasLoading()).toBe(false)
+  }
+
+  await test.step('with Back', async () => {
+    await names(mia).click()
+    await expect(heading(mia, 'Ann One')).toBeVisible()
+    await opensAtOnce(() => mia.goBack())
+    expect(asked).toBe(1)
+    // It says that nothing changed.
+    await answer()
+    await expect(names(mia)).toHaveText(['Ann One'])
+    await expect(switches(mia)).toHaveCount(0)
+  })
+  await test.step('with a quick answer', async () => {
+    await openHome()
+    await open('Candidates')
+    await expect(names(mia)).toHaveText(['Ann One'])
+    expect(asked).toBe(2)
+  })
+  await test.step('through the menu, with the right to hire since', async () => {
+    await openHome()
+    await setRole(board, 'can_hire')
+    await opensAtOnce(() => open('Candidates'))
+    expect(asked).toBe(3)
+    await answer()
+    await expect(switches(mia)).toBeVisible()
+    expect(asked).toBe(3)
+    await view(mia, 'Talent pool').click()
+    await expect(names(mia)).toHaveText(['Pat Pool'])
+  })
 })
 
 test('someone of whom only the sample job has an application', async ({

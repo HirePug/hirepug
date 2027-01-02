@@ -59,9 +59,9 @@ export const countExpired = createServerFn()
 
 export const saveRetention = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
-  .validator(retentionSchema)
-  .handler(({ data, context }) =>
-    deletion.setRetention(context.orgId, context.user.id, data),
+  .validator(z.object({ periods: retentionSchema, seen: retentionSchema }))
+  .handler(({ data: { periods, seen }, context }) =>
+    deletion.setRetention(context.orgId, context.user.id, periods, seen),
   )
 
 export const saveRetentionConsent = createServerFn({ method: 'POST' })
