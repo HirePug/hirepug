@@ -572,6 +572,7 @@ function Header({
               ) : (
                 status === 'withdrawn' && (
                   <Button
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={() => {
