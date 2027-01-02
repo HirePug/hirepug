@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import {
+  addFilter,
   keepFor,
   createBoard,
   expect,
+  filterChip,
   queryDatabase,
   signUpWithCompany,
   test,
@@ -372,6 +374,81 @@ test('a second press takes the place of the first, but not of another file', asy
     expect.stringMatching(/^candidates-/),
   ])
   await expect(toasts(page)).toHaveCount(0)
+})
+
+test('the same filters in another order are the same file', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Other Order'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await queryDatabase(
+    'open',
+    `with added as (
+       insert into tag (organization_id, name, position)
+       select id, tag_name, 0
+       from organization, unnest(array['Baker', 'Night', 'Sushi']) as tag_name
+       where name = $1
+       returning id, organization_id
+     )
+     insert into candidate_tag (organization_id, candidate_id, tag_id)
+     select organization_id, candidate.id, added.id
+     from added join candidate using (organization_id)`,
+    [company],
+  )
+  const files = countFiles(page)
+  await page.clock.install()
+  const spinner = menuButton(page).locator('.animate-spin')
+  const chip = filterChip(page, 'Tags')
+  const toggle = async (...names: string[]) => {
+    await chip.click()
+    for (const name of names)
+      await page.getByRole('menuitemcheckbox', { name, exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  }
+  /** The chosen tags, in their order. */
+  const order = () => new URL(page.url()).searchParams.get('tag')
+  for (const path of ['/dashboard/candidates', `${board}?view=table`]) {
+    await page.goto(path, { waitUntil: 'networkidle' })
+    const held = await holdEach(page)
+    await addFilter(page, 'Tags', 'Baker', 'Night')
+    const before = order()
+    await choose(page, /^Applications/)
+    await expect.poll(() => held.length).toBe(1)
+    await expect(spinner).toBeVisible()
+
+    // Another set of tags is another file.
+    await toggle('Sushi')
+    await expect(spinner).toHaveCount(0)
+    await choose(page, /^Applications/)
+    await expect.poll(() => held.length).toBe(2)
+    held[1]!()
+    await expect.poll(() => files.length).toBe(1)
+    await expect(spinner).toHaveCount(0)
+    await toggle('Sushi')
+    // So the earlier press was not given up.
+    await expect(spinner).toBeVisible()
+
+    await page.clock.fastForward(30_000)
+    await toggle('Baker', 'Baker')
+    await expect.poll(order).not.toBe(before)
+    expect(order()).toHaveLength(before!.length)
+    await expect(spinner).toBeVisible()
+    await choose(page, /^Applications/)
+    await expect.poll(() => held.length).toBe(3)
+    held[2]!()
+    await expect.poll(() => files.length).toBe(2)
+    await expect(spinner).toHaveCount(0)
+    await expect(toasts(page)).toHaveCount(0)
+    held[0]!()
+    await page.clock.fastForward(601_000)
+    await page.waitForTimeout(1000)
+    await expect(toasts(page)).toHaveCount(0)
+    expect(files.splice(0)).toHaveLength(2)
+    await page.unroute(exports)
+  }
 })
 
 test('a download that works says nothing, also ten minutes later', async ({
