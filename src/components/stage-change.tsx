@@ -51,6 +51,12 @@ export type StageChanges = ReturnType<typeof useStageChanges>
 const mutationKey = ['move-application']
 export const tablesKey = [...jobsKey, 'applications']
 
+/** What the last Undo said. Not undefined, which would dismiss all messages. */
+let movedBack: string | number = ''
+
+/** For when the next change starts: the message can be untrue from then on. */
+export const closeMovedBack = () => toast.dismiss(movedBack)
+
 /**
  * Moves or rejects one person at once, on the board and in the tables, and
  * puts them back if the server refuses. Remembers the last change to undo it.
@@ -122,6 +128,7 @@ export function useStageChanges(
             : { action: 'move', stageId: to.id, isUndo: undoes !== undefined },
       ),
     onMutate: async ({ card, to }) => {
+      closeMovedBack()
       setSaving((ids) => [...ids, card.id])
       await Promise.all([
         queryClient.cancelQueries({
@@ -145,8 +152,13 @@ export function useStageChanges(
     onSuccess: ({ automatic }, done) => {
       // An undo needs no undo of its own.
       if (done.undoes) {
-        if (automatic && typeof done.to === 'object') {
-          toast.success(
+        if (
+          automatic &&
+          typeof done.to === 'object' &&
+          // No newer change is on its way.
+          queryClient.isMutating({ mutationKey }) === 1
+        ) {
+          movedBack = toast.success(
             withAutomaticEmails(
               `${done.card.fullName} moved back to ${done.to.name}`,
               automatic,

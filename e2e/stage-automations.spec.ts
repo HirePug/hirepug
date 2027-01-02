@@ -4,6 +4,7 @@ import {
   createBoard,
   drag,
   expect,
+  holdSending,
   openTab,
   queryDatabase,
   signUpWithCompany,
@@ -68,6 +69,26 @@ const linesOf = (text: Locator) =>
       element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
     ),
   )
+
+/** Whether all of a text in an element shows, not cut off after the last line. */
+const shows = (within: Locator, text: string) =>
+  within.evaluate((element, part) => {
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    while (texts.nextNode()) {
+      const node = texts.currentNode
+      const start = node.textContent?.indexOf(part) ?? -1
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, start + part.length)
+      const { bottom } = range.getBoundingClientRect()
+      let box = node.parentElement
+      while (box && getComputedStyle(box).overflowY !== 'hidden')
+        box = box === element ? null : box.parentElement
+      return !box || bottom <= box.getBoundingClientRect().bottom + 1
+    }
+    return false
+  }, text)
 
 const scrollsSideways = (page: Page) =>
   page.evaluate(
@@ -389,6 +410,78 @@ test('an Undo says that it schedules the email of the stage before again', async
   await expect(row(page, 'Interview')).not.toContainText(warning)
 })
 
+test('what an Undo said goes when the next change starts', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Contradicting Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara', 'Mary Moss', 'Joan Clarke', 'Grace Hopper'],
+  })
+  await automate('Contradicting Stages', 'Interview')
+  await page.reload({ waitUntil: 'networkidle' })
+
+  const pick = async (menu: string, item: string) => {
+    await button(page, menu).click()
+    await page.getByRole('menuitem', { name: item }).click()
+  }
+  const move = (name: string, to: string) =>
+    pick(`Move ${name} to another stage`, to)
+  const undo = async () => {
+    await expect(note(page)).toContainText('Noah Abara moved to Offer')
+    await button(note(page), 'Undo').click()
+  }
+  const back = page.getByText(/moved back to/)
+  const expectBack = () =>
+    expect(
+      toast(page, 'Noah Abara moved back to Interview. Email in 30 minutes.'),
+    ).toBeVisible()
+  /** Long before it would go by itself. */
+  const expectGone = () => expect(back).toHaveCount(0, { timeout: 1500 })
+
+  await move('Noah Abara', 'Interview')
+  await expect(note(page)).toContainText('Noah Abara moved to Interview')
+  for (const [name, to, result] of [
+    ['Mary Moss', 'Screening', 'Mary Moss moved to Screening'],
+    ['Mary Moss', 'Reject', 'Mary Moss rejected'],
+    ['Noah Abara', 'Screening', 'Noah Abara moved to Screening'],
+  ] as const) {
+    await move('Noah Abara', 'Offer')
+    await undo()
+    await expectBack()
+    // It goes before the change is saved.
+    const saving = await holdSending(page)
+    await move(name, to)
+    await expectGone()
+    saving.release()
+    await expect(note(page)).toContainText(result)
+  }
+
+  // The next change starts while the Undo is still being saved.
+  await move('Noah Abara', 'Interview')
+  await expect(note(page)).toContainText('Noah Abara moved to Interview')
+  await move('Noah Abara', 'Offer')
+  await expect(note(page)).toContainText('Noah Abara moved to Offer')
+  await expect(button(note(page), 'Undo')).toBeEnabled()
+  const saving = await holdSending(page)
+  await undo()
+  await move('Joan Clarke', 'Screening')
+  saving.release()
+  await expect(note(page)).toContainText('Joan Clarke moved to Screening')
+  await expectGone()
+
+  // Several people in the table.
+  await page.goto(`${board}?view=table`, { waitUntil: 'networkidle' })
+  await pick('Interview, stage of Noah Abara', 'Offer')
+  await undo()
+  await expectBack()
+  const several = await holdSending(page)
+  for (const name of ['Joan Clarke', 'Grace Hopper'])
+    await page.getByLabel(`Select ${name}`).check()
+  await pick('Move to…', 'Offer')
+  await expectGone()
+  several.release()
+  await expect(toast(page, '2 candidates moved to Offer')).toBeVisible()
+})
+
 test('a move says that it emails someone, and Undo cancels that', async ({
   page,
 }) => {
@@ -476,6 +569,55 @@ test('a move says that it emails someone, and Undo cancels that', async ({
   ).toContainText('Moved to Hired. Email in 30 minutes.')
 })
 
+test('the row of a stage shows the start of the subject at every width', async ({
+  page,
+}) => {
+  const company = 'Visible Subject Letters'
+  const stage = 'S'.repeat(60)
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Designer', {})
+  await automate(company, 'Screening', 'Your interview for [job title]')
+  await automate(company, 'Interview', 'x'.repeat(200))
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 from organization
+     where organization.id = organization_id and organization.name = $1
+       and stage.name = 'Interview'`,
+    [company, stage],
+  )
+  for (const active of [true, false]) {
+    await queryDatabase(
+      'open',
+      `update stage_automation set active = $2::boolean from organization
+       where organization.id = organization_id and organization.name = $1`,
+      [company, String(active)],
+    )
+    // The row is narrow again where the menu, or the title of the list, comes
+    // beside it.
+    for (const width of [375, 640, 768, 1024, 1152, 1280]) {
+      await page.setViewportSize({ width, height: 700 })
+      await openStages(page, board)
+      for (const [name, start] of [
+        ['Screening', 'Your interview'],
+        [stage, 'xxx'],
+      ] as const) {
+        const line = row(page, name)
+        await expect(line.getByText('Paused', { exact: true })).toHaveCount(
+          active ? 0 : 1,
+        )
+        for (const text of ['Automatic email after 30 minutes:', start])
+          expect
+            .soft(
+              await shows(line, text),
+              `${text} of ${name} at ${width}px, ${active ? 'active' : 'paused'}`,
+            )
+            .toBe(true)
+      }
+      expect(await scrollsSideways(page)).toBe(false)
+    }
+  }
+})
+
 test('long names and subjects fit on a phone', async ({ page }) => {
   test.slow()
   const stage = 'S'.repeat(60)
@@ -493,9 +635,11 @@ test('long names and subjects fit on a phone', async ({ page }) => {
   )
   await page.setViewportSize({ width: 375, height: 700 })
   await openStages(page, board)
-  await expect(row(page, stage)).toContainText('x'.repeat(200))
-  const line = row(page, stage).getByText('Automatic email after')
-  await expect.poll(() => linesOf(line)).toBe(2)
+  const about = row(page, stage).getByText('x'.repeat(200), { exact: true })
+  await expect.poll(() => linesOf(about)).toBe(2)
+  expect(
+    await about.evaluate((text) => text.scrollHeight > text.clientHeight),
+  ).toBe(true)
   expect(await scrollsSideways(page)).toBe(false)
   await opener(page, stage).press('Enter')
   await expect(panel(page, stage).getByLabel('From')).toBeFocused()
