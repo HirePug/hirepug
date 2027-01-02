@@ -187,8 +187,7 @@
     pointer-events: none;
   }
   /* The keyboard does spread them, so that its focus is never on something hidden.
-     Not by `data-expanded`, which is only for the shortcut of sonner, and ends
-     with Escape. */
+     Not by `data-expanded`: Tab does not set it, a mouse does, and Escape ends it. */
   [data-sonner-toaster]:is(:focus, :has(:focus-visible))
     [data-sonner-toast][data-front='false'][data-removed='false'] {
     --y: translateY(calc(var(--lift) * var(--offset))) !important;
