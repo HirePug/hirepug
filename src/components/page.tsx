@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useRouter } from '@tanstack/react-router'
 import type { NotFoundRouteProps } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import type { FocusEvent, ReactNode, Ref } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
@@ -349,9 +349,15 @@ export function TextOrLink({
       href={text}
       target="_blank"
       rel="noopener noreferrer"
-      className="break-all font-semibold text-link underline underline-offset-2"
+      className="font-semibold wrap-anywhere text-link underline underline-offset-2"
     >
-      {label}
+      {/* Chrome does not break a line after a slash by itself. */}
+      {label.split(/(?<=[/-])(?![/-])/).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
     </a>
   )
 }

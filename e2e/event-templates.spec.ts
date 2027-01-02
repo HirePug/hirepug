@@ -42,6 +42,52 @@ const fits = async (page: Page) =>
     ),
   ).toBe(true)
 
+/** "Delete" has another button of its row on its line, in every row that has one. */
+const expectDeleteBesideAnother = (page: Page, rows: number) =>
+  expect
+    .poll(() =>
+      page
+        .getByRole('main')
+        .getByRole('button', { name: /^Delete / })
+        .evaluateAll((buttons) =>
+          buttons.map((one) => {
+            const { top } = one.getBoundingClientRect()
+            return [...one.closest('li')!.querySelectorAll('button')].some(
+              (other) =>
+                other !== one &&
+                other.matches(':not([aria-label^="Move "])') &&
+                other.getBoundingClientRect().top === top,
+            )
+          }),
+        ),
+    )
+    .toEqual(Array<boolean>(rows).fill(true))
+
+/** "Team only" stands right of the status, on the same line. */
+async function expectTeamOnlyBeside(page: Page, status: string) {
+  const first = (await planned(page)
+    .getByText(status, { exact: true })
+    .boundingBox())!
+  const second = (await planned(page)
+    .getByText('Team only', { exact: true })
+    .boundingBox())!
+  expect(second.y).toBe(first.y)
+  expect(second.x).toBeGreaterThan(first.x + first.width)
+}
+
+/** On how many lines a link stands, or a part of it. */
+const linesOf = (page: Page, link: string, part = link) =>
+  planned(page)
+    .getByRole('link', { name: link, exact: true })
+    .evaluate((element, wanted) => {
+      const text = [...element.childNodes].find(
+        (node) => node.textContent === wanted,
+      )
+      const range = document.createRange()
+      range.selectNodeContents(text ?? element)
+      return new Set([...range.getClientRects()].map(({ top }) => top)).size
+    }, part)
+
 /** Gives the stages with a name a new event template for a phone call of 25
  * minutes without the candidate. */
 const setTemplate = (
@@ -434,6 +480,11 @@ test('an interview that is only for the team', async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0)
   await expect(planned(page)).toContainText('Team only')
   await expect(planned(page)).toContainText('Phone call')
+  await expectTeamOnlyBeside(page, 'Scheduled')
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: 375, height: 667 })
+  await expectTeamOnlyBeside(page, 'Scheduled')
+  await page.setViewportSize(size)
   await button(page, 'Cancel interview').click()
   await expect(
     page.getByText(
@@ -536,10 +587,113 @@ test('long event templates fit on a phone', async ({ page }) => {
   await button(page, 'Save').click()
   await expect(dialog(page)).toHaveCount(0)
   await expect(planned(page)).toContainText(link)
+  // Longer than a line, so it breaks inside.
+  expect(await linesOf(page, link, 'a'.repeat(200))).toBeGreaterThan(1)
+  await fits(page)
+  // A word that fits on a line stays whole, and the address stays as it is.
+  const short = 'https://meet.example.com/copperleaf'
+  await queryDatabase(
+    'open',
+    'update interview set location_or_link = $1 where location_or_link = $2',
+    [short, link],
+  )
+  await open(page, page.url())
+  const copperleaf = planned(page).getByRole('link', {
+    name: short,
+    exact: true,
+  })
+  await expect(copperleaf).toHaveAttribute('href', short)
+  expect(await linesOf(page, short)).toBe(2)
+  expect(await linesOf(page, short, 'copperleaf')).toBe(1)
   await fits(page)
   await open(page, '/dashboard')
   await expect(page.getByText(/25 minutes by phone/)).toBeVisible()
   await fits(page)
+})
+
+test('a stage says what is its scorecard and what its event template', async ({
+  page,
+}) => {
+  const company = 'Event Leads'
+  const neither = /Scorecard:|Event template:/
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await open(page, '/settings/stages')
+  await choose(page, 'Interview', 'Video interview')
+  await expect(row(page, 'Interview')).toContainText(
+    'Event template: Video interview',
+  )
+  await button(page, 'Scorecard of Interview').click()
+  await page
+    .getByLabel('Scorecard', { exact: true })
+    .selectOption('Skills interview')
+  await button(page, 'Save scorecard').click()
+  await expect(row(page, 'Interview')).toContainText(
+    'Scorecard: Skills interview',
+  )
+  await expect(row(page, 'Offer')).not.toContainText(neither)
+
+  await createDraft(page, 'Baker', 'Bread')
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(row(page, 'Interview')).toContainText(
+    'Event template: Video interview',
+  )
+  await expect(row(page, 'Interview')).toContainText(
+    'Scorecard: Job knowledge, Problem solving, Quality of work',
+  )
+  await expect(row(page, 'Offer')).not.toContainText(neither)
+})
+
+test('"Delete" is never alone on a line on a phone', async ({ page }) => {
+  const company = 'Event Buttons'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createDraft(page, 'Baker', 'Bread')
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(button(page, 'Automatic email of Offer')).toBeVisible()
+  const stages = page.url()
+  // A long name in every list, and one that is archived.
+  const long = 'Betriebsbesichtigungsvorbereitungsgespräche'
+  await queryDatabase(
+    'open',
+    `with org as (select id from organization where name = $1),
+       stages as (
+         update stage set name = $2 from org
+         where organization_id = org.id and stage.name = 'Screening'
+       ), templates as (
+         insert into event_template
+           (organization_id, name, duration_minutes, location_type, location,
+            instructions, include_candidate, position, archived)
+         select id, name, 25, 'phone', '', '', true, 9, archived
+         from org, (values ($2, false), ('Old call', true)) as new (name, archived)
+       ), scorecards as (
+         insert into scorecard (organization_id, name, position, archived)
+         select id, 'Old scorecard', 9, true from org
+       ), tags as (
+         insert into tag (organization_id, name, position)
+         select id, 'Night', 9 from org
+       )
+     insert into location (organization_id, name, position, archived)
+     select id, name, 9, archived
+     from org, (values ($2, false), ('Old office', true)) as new (name, archived)`,
+    [company, long],
+  )
+  await page.setViewportSize({ width: 375, height: 667 })
+  for (const [path, name, rows] of [
+    [stages, long, 3],
+    ['/settings/stages', 'Screening', 3],
+    ['/settings/event-templates', 'Old call', 5],
+    ['/settings/scorecards', 'Old scorecard', 4],
+    ['/settings/locations', 'Old office', 2],
+  ] as const) {
+    await open(page, path)
+    await expect(button(page, `Delete ${name}`)).toBeVisible()
+    await expectDeleteBesideAnother(page, rows)
+    await fits(page)
+  }
+  // What fits on one line stays there.
+  await open(page, '/settings/tags')
+  const topOf = async (action: string) =>
+    (await button(page, `${action} Night`).boundingBox())!.y
+  expect(await topOf('Delete')).toBe(await topOf('Rename'))
 })
 
 const question = 'You have unsaved changes. Leave without saving?'

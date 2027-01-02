@@ -437,6 +437,8 @@ export function StageList({
               }
 
               const { className, ...rest } = drag.row(stage.id)
+              // Nobody is moved to the first one.
+              const hasEmail = Boolean(emailPanel) && index > 0
               return (
                 <li
                   key={stage.id}
@@ -521,12 +523,12 @@ export function StageList({
                             )}
                             {stage.scorecard && (
                               <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
-                                {stage.scorecard}
+                                Scorecard: {stage.scorecard}
                               </span>
                             )}
                             {stage.eventTemplate && (
                               <span className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
-                                {stage.eventTemplate}
+                                Event template: {stage.eventTemplate}
                               </span>
                             )}
                             {stage.automaticEmail && (
@@ -558,31 +560,31 @@ export function StageList({
                             Rename
                           </Button>
                           {panelButton(stage, 'scorecard')}
-                          {panelButton(stage, 'event')}
-                          {/* Nobody is moved to the first one. */}
-                          {emailPanel &&
-                            index > 0 &&
-                            panelButton(stage, 'email')}
-                          {!fixed && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className={`${rowButton} text-muted-foreground`}
-                              aria-label={`Delete ${stage.name}`}
-                              disabled={changes.busy}
-                              onClick={() => {
-                                if (applicants === 0) {
-                                  start(undefined)
-                                  void remove()
-                                  return
-                                }
-                                start({ kind: 'delete', id: stage.id })
-                                setTarget(stages[index - 1]!.id)
-                              }}
-                            >
-                              Delete
-                            </Button>
-                          )}
+                          {hasEmail && panelButton(stage, 'event')}
+                          {/* Together, so that "Delete" is never alone on a line. */}
+                          <div className="flex">
+                            {panelButton(stage, hasEmail ? 'email' : 'event')}
+                            {!fixed && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className={`${rowButton} text-muted-foreground`}
+                                aria-label={`Delete ${stage.name}`}
+                                disabled={changes.busy}
+                                onClick={() => {
+                                  if (applicants === 0) {
+                                    start(undefined)
+                                    void remove()
+                                    return
+                                  }
+                                  start({ kind: 'delete', id: stage.id })
+                                  setTarget(stages[index - 1]!.id)
+                                }}
+                              >
+                                Delete
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </>
                     )}
