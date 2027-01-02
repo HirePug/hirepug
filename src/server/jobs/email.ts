@@ -122,10 +122,11 @@ export async function deliver(
 
 /**
  * Queues an email about an account. The worker sends it and retries if that
- * fails. These are not recorded, because they contain secret links.
+ * fails. These are not recorded, because they contain secret links. With `tx`,
+ * nothing is sent if that fails.
  */
-export async function sendEmail(message: EmailMessage): Promise<void> {
-  await getBoss().send(QUEUE, message)
+export async function sendEmail(message: EmailMessage, tx?: Tx): Promise<void> {
+  await getBoss().send(QUEUE, message, tx && { db: fromDrizzle(tx, sql) })
 }
 
 /**

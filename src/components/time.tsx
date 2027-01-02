@@ -4,6 +4,7 @@ import { NativeSelectField } from '#/components/form.tsx'
 import { isTimeZone } from '#/lib/interviews.ts'
 import { daysSince } from '#/lib/pipeline.ts'
 import { dayIn } from '#/lib/schedule.ts'
+import { formatDay } from '#/lib/two-factor-policy.ts'
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
 
@@ -70,6 +71,27 @@ export function LocalTime({
         <time dateTime={at.toISOString()}>{hydrated && formatLocal(at)}</time>
         {hydrated && after}
       </span>
+    </span>
+  )
+}
+
+/** A day such as "8 January", in the viewer's time zone. */
+export function LongDay({
+  at,
+  withYear,
+  after = '',
+}: {
+  at: Date
+  withYear?: boolean
+  /** What follows it. Outside, a gap could come before it. */
+  after?: string
+}) {
+  const text = (zone: string) => `${formatDay(at, zone, withYear)}${after}`
+  const timeZone = useTimeZone()
+  return (
+    <span className="inline-grid *:[grid-area:1/1]">
+      <RoomForAnyDay text={text} />
+      <span>{text(timeZone)}</span>
     </span>
   )
 }

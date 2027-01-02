@@ -16,6 +16,7 @@ const found = (
         logoUrl: null,
         canManage: role !== 'member',
         isOwner: role === 'owner',
+        twoFactorDue: null,
       },
       billing: billing ? { trialDaysLeft: null, readOnly: false } : null,
     },

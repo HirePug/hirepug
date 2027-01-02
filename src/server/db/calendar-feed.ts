@@ -5,6 +5,7 @@ import type { FeedEvent } from '#/server/calendar.ts'
 import { getDb } from '#/server/db/client.ts'
 import { applicationUrl } from '#/server/db/emails.ts'
 import { memberSeesCandidates } from '#/server/db/job-access.ts'
+import { memberMayOpen } from '#/server/db/organizations.ts'
 import {
   application,
   calendarFeed,
@@ -13,6 +14,8 @@ import {
   interviewInterviewer,
   job,
   member,
+  organization,
+  user,
 } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -66,8 +69,8 @@ export async function resetCalendarLink(userId: string) {
   return link
 }
 
-/** The interviews of the person whose link has this token, in all their
- * organizations. Undefined when no link has it. */
+/** The interviews of the person whose link has this token, in all the
+ * organizations that they may open. Undefined when no link has it. */
 export async function listFeedEvents(
   token: string,
 ): Promise<FeedEvent[] | undefined> {
@@ -100,9 +103,12 @@ export async function listFeedEvents(
         eq(member.userId, interviewInterviewer.userId),
       ),
     )
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .innerJoin(user, eq(user.id, member.userId))
     .where(
       and(
         eq(interviewInterviewer.userId, feed.userId),
+        memberMayOpen(),
         memberSeesCandidates(job.id),
         or(
           eq(interview.status, 'completed'),

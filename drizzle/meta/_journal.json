@@ -421,6 +421,13 @@
       "when": 1798897609943,
       "tag": "0059_custom_domain",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798912617977,
+      "tag": "0060_two_factor_required",
+      "breakpoints": true
     }
   ]
 }

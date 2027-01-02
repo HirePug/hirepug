@@ -1,5 +1,10 @@
 import { createIsomorphicFn, createServerOnlyFn } from '@tanstack/react-start'
 import { getRequest, setResponseStatus } from '@tanstack/react-start/server'
+import {
+  blockedMessage,
+  isBlockedError,
+  isOver,
+} from '#/lib/two-factor-policy.ts'
 
 // All tabs share the session and its current organization. So every tab says
 // which person and organization it was opened for, and the server refuses it
@@ -46,6 +51,7 @@ export function sayStarted(headers: Headers, request: Request) {
 /** Of something that was loaded, not of a change. */
 export const isOutdatedError = (error: unknown): error is Error =>
   isOtherPersonError(error) ||
+  isBlockedError(error) ||
   (error instanceof Error && error.message === outdatedMessage)
 
 /** Why a list is not there: `failed`, unless the tab is out of date. Nothing when
@@ -112,3 +118,21 @@ export const refuseOtherOrganization = createServerOnlyFn((orgId: string) => {
   setResponseStatus(409)
   throw new Error(outdatedMessage)
 })
+
+type Membership = { name: string; twoFactorDue: Date | null }
+
+/** For everything of an organization: see lib/two-factor-policy.ts. */
+export const refuseBlocked = createServerOnlyFn(
+  ({ name, twoFactorDue }: Membership) => {
+    if (!isOver(twoFactorDue)) return
+    setResponseStatus(403)
+    throw new Error(blockedMessage(name, getRequest().method))
+  },
+)
+
+/** The same, only for a page of the organization that is open already. */
+export const refuseBlockedPage = createServerOnlyFn(
+  (membership: Membership) => {
+    if (getRequest().headers.has(ORGANIZATION)) refuseBlocked(membership)
+  },
+)

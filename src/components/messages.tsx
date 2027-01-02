@@ -195,7 +195,13 @@ function place(
 /** The messages that float over the page. At the bottom, because the page
  * scrolls there: at the top, they would cover the menu and the title. Open menus
  * and lists of options are above them, with a higher z-index. */
-export function Messages() {
+export function Messages({
+  // In the middle of the page, which has 240px at its left, with the menu, and
+  // 24px at its right.
+  className = 'md:ml-[108px]!',
+}: {
+  className?: string
+}) {
   const section = useRef<HTMLElement>(null)
   useEffect(() => {
     const messages = section.current
@@ -437,9 +443,7 @@ export function Messages() {
       position="bottom-center"
       offset={offset}
       mobileOffset={offset}
-      // In the middle of the page, which has 240px at its left, with the menu,
-      // and 24px at its right.
-      className="md:ml-[108px]!"
+      className={className}
       toastOptions={{ closeButtonAriaLabel: 'Close message' }}
     />
   )

@@ -19,13 +19,13 @@ import {
   useRouter,
 } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { Bell, Check, LogOut, User } from 'lucide-react'
+import { Bell, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { untilClosed } from '#/components/actions.tsx'
 import { signOut } from '#/components/auth-page.tsx'
-import { confirmLeaving, formSaveKey } from '#/components/candidate-stepper.tsx'
+import { formSaveKey } from '#/components/candidate-stepper.tsx'
 import { GlobalSearch } from '#/components/global-search.tsx'
 import { Messages } from '#/components/messages.tsx'
 import {
@@ -33,7 +33,7 @@ import {
   ProblemPage,
   isReachable,
 } from '#/components/problem-page.tsx'
-import { errorMessage, unwrap } from '#/components/form.tsx'
+import { errorMessage } from '#/components/form.tsx'
 import {
   BellIcon,
   CalendarIcon,
@@ -44,8 +44,14 @@ import {
   SettingsIcon,
   UpDownIcon,
 } from '#/components/icons.tsx'
+import {
+  OrganizationMenu,
+  freshly,
+  wantsToStay,
+} from '#/components/organization-menu.tsx'
 import { showFocused } from '#/components/page.tsx'
 import { RememberViewed } from '#/components/recently-viewed.tsx'
+import { LongDay } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -55,7 +61,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import { authClient } from '#/lib/auth-client.ts'
 import { billingPageQuery } from '#/lib/functions/billing.ts'
 import { notificationSettingsQuery } from '#/lib/functions/emails.ts'
 import { yourJobsQuery } from '#/lib/functions/home.ts'
@@ -68,6 +73,7 @@ import {
 import { isPageRefused } from '#/lib/middleware.ts'
 import { shownNumber } from '#/lib/notifications.ts'
 import { isOutdatedError, setPageOwner } from '#/lib/page-organization.ts'
+import { isBlockedError, isOver } from '#/lib/two-factor-policy.ts'
 import { VERSION, releaseUrl } from '#/lib/version.ts'
 
 export const Route = createFileRoute('/_app')({
@@ -98,6 +104,14 @@ export const Route = createFileRoute('/_app')({
       throw redirect({ to: '/sign-in', search: { redirect: location.href } })
     }
     if (!viewer.organization) throw redirect({ to: '/create-organization' })
+    if (isOver(viewer.organization.twoFactorDue)) {
+      throw redirect({
+        to: '/set-up-two-factor',
+        search: { redirect: location.href },
+        // Nothing of the organization stays in memory.
+        reloadDocument: true,
+      })
+    }
     setPageOwner(viewer)
   },
   // Also when another page opens, which can come from memory.
@@ -410,6 +424,12 @@ function AppLayout({ children }: { children: ReactNode }) {
             afterCheckout={checkout === 'done'}
           />
         )}
+        {organization.twoFactorDue && !isOver(organization.twoFactorDue) && (
+          <TwoFactorBanner
+            name={organization.name}
+            due={organization.twoFactorDue}
+          />
+        )}
         {children}
       </main>
       <RememberViewed />
@@ -545,15 +565,25 @@ function PlanBanner({
   )
 }
 
-/** Asks before the server does anything. Finds out in the way a reload does
- * whether something on the page is not saved. */
-const wantsToStay = () =>
-  !window.dispatchEvent(new Event('beforeunload', { cancelable: true })) &&
-  !confirmLeaving()
-
-/** Opens a page fresh, so no data from another account stays in memory. Without
- * a question, which `wantsToStay` has asked. */
-const freshly = { reloadDocument: true, ignoreBlocker: true } as const
+/** For who can still open the organization without two-factor sign-in. */
+function TwoFactorBanner({ name, due }: { name: string; due: Date }) {
+  return (
+    <div
+      role="status"
+      className="-mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-tint px-4 py-3 font-semibold"
+    >
+      <p className="min-w-0 wrap-anywhere">
+        {name} requires two-factor sign-in. Set it up by{' '}
+        <LongDay at={due} after="," /> or you cannot open {name} after that.
+      </p>
+      <Button asChild size="sm">
+        <Link to="/dashboard/profile" hash="two-factor">
+          Set it up
+        </Link>
+      </Button>
+    </div>
+  )
+}
 
 /** The message of the last sign-out that failed. */
 let signOutMessage: string | number = ''
@@ -616,76 +646,16 @@ function AccountMenu({ name, email }: { name: string; email: string }) {
   )
 }
 
-function OrganizationMenu({
-  current,
-  organizations,
-}: {
-  current: { id: string; name: string; logoUrl: string | null }
-  organizations: { id: string; name: string }[]
-}) {
-  const router = useRouter()
-  const pill =
-    'flex min-h-11 w-full items-center justify-between gap-2 rounded-full bg-tint-strong px-3.5 text-left text-[15px] font-semibold whitespace-nowrap'
-  const label = (
-    <span className="flex min-w-0 items-center gap-2.5">
-      {current.logoUrl && (
-        <img
-          src={current.logoUrl}
-          alt=""
-          className="size-6 shrink-0 rounded-md object-contain"
-        />
-      )}
-      <span className="truncate">{current.name}</span>
-    </span>
-  )
-
-  if (organizations.length < 2) {
-    return <div className={pill}>{label}</div>
-  }
-
-  async function switchTo(organizationId: string) {
-    if (wantsToStay()) return
-    try {
-      await unwrap(authClient.organization.setActive({ organizationId }))
-      await router.navigate({ to: '/dashboard', ...freshly })
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-  }
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className={pill}
-          aria-label={`${current.name}. Switch organization`}
-        >
-          {label}
-          <UpDownIcon />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
-        {organizations.map((organization) => (
-          <DropdownMenuItem
-            key={organization.id}
-            onSelect={() => switchTo(organization.id)}
-          >
-            <span className="truncate">{organization.name}</span>
-            {organization.id === current.id && (
-              <Check className="ml-auto" aria-label="Current" />
-            )}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
 function AppError({ error }: { error: unknown }) {
   const isHome = useLocation({
     select: ({ pathname }) => pathname === '/dashboard',
   })
+  // The page was open already. The server then leads to where they set it up.
+  const isBlocked = isBlockedError(error)
+  useEffect(() => {
+    if (isBlocked) window.location.reload()
+  }, [isBlocked])
+  if (isBlocked) return <div className="min-h-svh bg-sky" />
   if (!isPageRefused(error)) {
     return <FailedPage error={error} canGoHome={!isHome} />
   }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createFileRoute } from '@tanstack/react-router'
+import { isOver } from '#/lib/two-factor-policy.ts'
 import { getAuth } from '#/server/auth.ts'
 import { handleBillingWebhook } from '#/server/billing/webhook.ts'
 import { findMembership } from '#/server/db/organizations.ts'
@@ -28,7 +29,7 @@ export const Route = createFileRoute('/api/billing/fake-checkout')({
             session.user.id,
             session.session.activeOrganizationId ?? undefined,
           ))
-        if (membership?.role !== 'owner') {
+        if (membership?.role !== 'owner' || isOver(membership.twoFactorDue)) {
           return new Response('Only owners can do this.', { status: 403 })
         }
         const product = new URL(request.url).searchParams.get('product') ?? ''

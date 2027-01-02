@@ -15,6 +15,7 @@ import {
   useForm,
 } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
+import { viewerTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import {
@@ -23,6 +24,7 @@ import {
   viewerQuery,
 } from '#/lib/functions/session.ts'
 import { isOtherPersonError } from '#/lib/page-organization.ts'
+import { formatDay, isOver } from '#/lib/two-factor-policy.ts'
 import {
   appCodeSchema,
   backupCodesSchema,
@@ -51,11 +53,22 @@ type Step =
 /** Screen readers then read the new step out from its start. */
 const focus = (element: HTMLElement | null) => element?.focus()
 
-export function TwoFactorSection() {
+/** Such as "Acme requires it." */
+function whoRequiresIt(names: string[]) {
+  const list = new Intl.ListFormat('en').format(names)
+  return `${list} ${names.length === 1 ? 'requires' : 'require'} it.`
+}
+
+export function TwoFactorSection({
+  next,
+}: {
+  /** Where to go once it is on, for a page that only asks to set it up. */
+  next?: { label: string; go: () => void }
+}) {
   const queryClient = useQueryClient()
   const hydrated = useHydrated()
   const {
-    data: { enabled, hasPassword },
+    data: { enabled, hasPassword, requiredBy },
     error,
   } = useSuspenseQuery(twoFactorQuery)
   const { data: viewer } = useSuspenseQuery(viewerQuery)
@@ -63,20 +76,22 @@ export function TwoFactorSection() {
   /** The first code is on its way. Its answer has the backup codes. */
   const [turningOn, setTurningOn] = useState(false)
   // Once it was turned on or off, here or in another tab.
-  const isOver =
+  const isStepOver =
     step !== undefined &&
     !turningOn &&
     enabled === (step.name === 'start' || step.name === 'setup')
   useEffect(() => {
-    if (!isOver) return
+    if (!isStepOver) return
     setStep(undefined)
+    // For the bar at the top, if an organization requires it.
+    void queryClient.refetchQueries(viewerQuery)
     if (enabled) {
       toast.success(
         'Two-factor sign-in is on. For backup codes, press "Get new backup codes".',
         untilClosed,
       )
     } else toast.success('Two-factor sign-in is off')
-  }, [isOver, enabled])
+  }, [isStepOver, enabled, queryClient])
 
   const newCodesKey = `hirepug:new-backup-codes:${viewer?.user.id}`
   const showsCodes = step?.name === 'codes'
@@ -134,7 +149,18 @@ export function TwoFactorSection() {
     queryClient.setQueryData(twoFactorQuery.queryKey, {
       enabled: isOn,
       hasPassword,
+      requiredBy,
     })
+    // At once, or the bar at the top moves the page a moment later.
+    queryClient.setQueryData(viewerQuery.queryKey, (before) => {
+      if (!before?.organization) return before
+      const { organization } = before
+      const required = requiredBy.find(({ id }) => id === organization.id)
+      const twoFactorDue = (!isOn && required?.deadline) || null
+      return { ...before, organization: { ...organization, twoFactorDue } }
+    })
+    // In place of an older answer that is still on its way.
+    void queryClient.refetchQueries(viewerQuery)
     // This browser has a new session.
     void queryClient.invalidateQueries(sessionsQuery)
   }
@@ -214,9 +240,16 @@ export function TwoFactorSection() {
     field: hasPassword ? 'password' : 'code',
     onCancel: () => setStep(undefined),
   } as const
-  const shown = isOver ? undefined : step
+  const shown = isStepOver ? undefined : step
+  // The page has said it.
+  const requirement = !next && requiredBy.length > 0 && (
+    <p className="leading-normal wrap-anywhere">
+      {whoRequiresIt(requiredBy.map(({ name }) => name))}
+    </p>
+  )
   return (
     <Section
+      id="two-factor"
       title="Two-factor sign-in"
       description="A second lock on your account, for all your organizations and every way of signing in."
     >
@@ -242,7 +275,10 @@ export function TwoFactorSection() {
             onCancel={() => setStep(undefined)}
           />
         ) : shown?.name === 'codes' ? (
-          <BackupCodes codes={shown.codes} onDone={() => setStep(undefined)} />
+          <BackupCodes
+            codes={shown.codes}
+            onDone={next?.go ?? (() => setStep(undefined))}
+          />
         ) : shown?.name === 'new-codes' ? (
           <ConfirmForm
             {...confirm}
@@ -255,6 +291,16 @@ export function TwoFactorSection() {
           <ConfirmForm {...confirm} label="Turn off" onConfirm={turnOff}>
             If you turn it off, signing in asks for no code, and your backup
             codes stop working.
+            {requiredBy.map(({ id, name, deadline }) => (
+              <span key={id} className="mt-3 block wrap-anywhere">
+                {name} requires two-factor sign-in, so you will not be able to
+                open it{' '}
+                {isOver(deadline)
+                  ? 'until you set it up again'
+                  : `after ${formatDay(deadline, viewerTimeZone())}`}
+                .
+              </span>
+            ))}
           </ConfirmForm>
         ) : enabled ? (
           <>
@@ -262,7 +308,9 @@ export function TwoFactorSection() {
               Two-factor sign-in is on. Signing in also asks for a code from
               your authenticator app.
             </p>
+            {requirement}
             <div className="flex flex-wrap gap-3">
+              {next && <Button onClick={next.go}>{next.label}</Button>}
               {(
                 [
                   ['new-codes', 'Get new backup codes'],
@@ -287,6 +335,7 @@ export function TwoFactorSection() {
               Two-factor sign-in is off. When it is on, signing in also asks for
               a code from an authenticator app, such as one on your phone.
             </p>
+            {requirement}
             {hasPassword ? (
               <Button
                 className="justify-self-start"

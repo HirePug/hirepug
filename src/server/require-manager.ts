@@ -4,6 +4,7 @@ import {
   outdatedMessage,
 } from '#/lib/page-organization.ts'
 import { canManage } from '#/lib/schemas.ts'
+import { blockedMessage, isOver } from '#/lib/two-factor-policy.ts'
 import { getAuth } from '#/server/auth.ts'
 import { findMembership } from '#/server/db/organizations.ts'
 import { getEnv } from '#/server/env.ts'
@@ -22,7 +23,8 @@ function isFromHirePug({ headers }: Request) {
 /**
  * For downloads, which are not server functions: the owner or admin who asks,
  * or the response that refuses anyone else, a page that was opened for another
- * person or organization, and a link on another website. A download is recorded
+ * person or organization, who still has to set up two-factor sign-in, and a link
+ * on another website. A download is recorded
  * as their own act, so they must have started it here.
  */
 export async function requireManager(request: Request) {
@@ -54,6 +56,11 @@ export async function requireManager(request: Request) {
   }
   if (!membership || !canManage(membership.role)) {
     return new Response('Only owners and admins can do this.', { status: 403 })
+  }
+  if (isOver(membership.twoFactorDue)) {
+    return new Response(blockedMessage(membership.name, request.method), {
+      status: 403,
+    })
   }
   return membership
 }

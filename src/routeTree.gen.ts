@@ -16,6 +16,7 @@ import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AuthCreateOrganizationRouteImport } from './routes/_auth/create-organization'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-password'
+import { Route as AuthSetUpTwoFactorRouteImport } from './routes/_auth/set-up-two-factor'
 import { Route as AuthSignInRouteImport } from './routes/_auth/sign-in'
 import { Route as AuthSignUpRouteImport } from './routes/_auth/sign-up'
 import { Route as AuthTwoFactorRouteImport } from './routes/_auth/two-factor'
@@ -113,6 +114,11 @@ const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
 const AuthResetPasswordRoute = AuthResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthSetUpTwoFactorRoute = AuthSetUpTwoFactorRouteImport.update({
+  id: '/set-up-two-factor',
+  path: '/set-up-two-factor',
   getParentRoute: () => AuthRoute,
 } as any)
 const AuthSignInRoute = AuthSignInRouteImport.update({
@@ -467,6 +473,7 @@ export interface FileRoutesByFullPath {
   '/create-organization': typeof AuthCreateOrganizationRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/reset-password': typeof AuthResetPasswordRoute
+  '/set-up-two-factor': typeof AuthSetUpTwoFactorRoute
   '/sign-in': typeof AuthSignInRoute
   '/sign-up': typeof AuthSignUpRoute
   '/two-factor': typeof AuthTwoFactorRoute
@@ -538,6 +545,7 @@ export interface FileRoutesByTo {
   '/create-organization': typeof AuthCreateOrganizationRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/reset-password': typeof AuthResetPasswordRoute
+  '/set-up-two-factor': typeof AuthSetUpTwoFactorRoute
   '/sign-in': typeof AuthSignInRoute
   '/sign-up': typeof AuthSignUpRoute
   '/two-factor': typeof AuthTwoFactorRoute
@@ -611,6 +619,7 @@ export interface FileRoutesById {
   '/_auth/create-organization': typeof AuthCreateOrganizationRoute
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/reset-password': typeof AuthResetPasswordRoute
+  '/_auth/set-up-two-factor': typeof AuthSetUpTwoFactorRoute
   '/_auth/sign-in': typeof AuthSignInRoute
   '/_auth/sign-up': typeof AuthSignUpRoute
   '/_auth/two-factor': typeof AuthTwoFactorRoute
@@ -685,6 +694,7 @@ export interface FileRouteTypes {
     | '/create-organization'
     | '/forgot-password'
     | '/reset-password'
+    | '/set-up-two-factor'
     | '/sign-in'
     | '/sign-up'
     | '/two-factor'
@@ -756,6 +766,7 @@ export interface FileRouteTypes {
     | '/create-organization'
     | '/forgot-password'
     | '/reset-password'
+    | '/set-up-two-factor'
     | '/sign-in'
     | '/sign-up'
     | '/two-factor'
@@ -828,6 +839,7 @@ export interface FileRouteTypes {
     | '/_auth/create-organization'
     | '/_auth/forgot-password'
     | '/_auth/reset-password'
+    | '/_auth/set-up-two-factor'
     | '/_auth/sign-in'
     | '/_auth/sign-up'
     | '/_auth/two-factor'
@@ -971,6 +983,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof AuthResetPasswordRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_auth/set-up-two-factor': {
+      id: '/_auth/set-up-two-factor'
+      path: '/set-up-two-factor'
+      fullPath: '/set-up-two-factor'
+      preLoaderRoute: typeof AuthSetUpTwoFactorRouteImport
       parentRoute: typeof AuthRoute
     }
     '/_auth/sign-in': {
@@ -1545,6 +1564,7 @@ interface AuthRouteChildren {
   AuthCreateOrganizationRoute: typeof AuthCreateOrganizationRoute
   AuthForgotPasswordRoute: typeof AuthForgotPasswordRoute
   AuthResetPasswordRoute: typeof AuthResetPasswordRoute
+  AuthSetUpTwoFactorRoute: typeof AuthSetUpTwoFactorRoute
   AuthSignInRoute: typeof AuthSignInRoute
   AuthSignUpRoute: typeof AuthSignUpRoute
   AuthTwoFactorRoute: typeof AuthTwoFactorRoute
@@ -1555,6 +1575,7 @@ const AuthRouteChildren: AuthRouteChildren = {
   AuthCreateOrganizationRoute: AuthCreateOrganizationRoute,
   AuthForgotPasswordRoute: AuthForgotPasswordRoute,
   AuthResetPasswordRoute: AuthResetPasswordRoute,
+  AuthSetUpTwoFactorRoute: AuthSetUpTwoFactorRoute,
   AuthSignInRoute: AuthSignInRoute,
   AuthSignUpRoute: AuthSignUpRoute,
   AuthTwoFactorRoute: AuthTwoFactorRoute,

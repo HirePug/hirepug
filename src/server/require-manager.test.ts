@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.doUnmock('#/server/auth.ts')
+  vi.doUnmock('#/server/db/organizations.ts')
 })
 
 /** The answer to someone who is signed out: 401 only if the request may come
@@ -64,4 +66,19 @@ it('looks at the Referer when the browser says nothing else', async () => {
   ]) {
     expect(await ask({ Referer }), Referer).toEqual(refused)
   }
+})
+
+it('refuses who still has to set up two-factor sign-in', async () => {
+  const session = { user: { id: 'x' }, session: {} }
+  vi.doMock('#/server/auth.ts', () => ({
+    getAuth: () => ({ api: { getSession: () => session } }),
+  }))
+  const membership = { orgId: 'o', name: 'Acme', role: 'owner' }
+  vi.doMock('#/server/db/organizations.ts', () => ({
+    findMembership: () => ({ ...membership, twoFactorDue: new Date() }),
+  }))
+  expect(await ask({ 'Sec-Fetch-Site': 'same-origin' })).toEqual([
+    403,
+    'Acme requires two-factor sign-in. Reload this page to set it up.',
+  ])
 })

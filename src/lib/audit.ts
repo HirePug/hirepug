@@ -3,6 +3,8 @@ import type { RetentionPeriods } from '#/lib/schemas.ts'
 export const auditTypes = [
   'signed_in',
   'sign_in_failed',
+  'two_factor_required',
+  'two_factor_not_required',
   'role_changed',
   'member_removed',
   'csv_exported',
@@ -22,7 +24,12 @@ export type AuditType = (typeof auditTypes)[number]
 
 /** The filters of the audit log, each with the types it shows. */
 export const auditGroups = {
-  'Sign-ins': ['signed_in', 'sign_in_failed'],
+  'Sign-ins': [
+    'signed_in',
+    'sign_in_failed',
+    'two_factor_required',
+    'two_factor_not_required',
+  ],
   'Role changes': ['role_changed', 'member_removed'],
   Deletions: [
     'candidate_deleted',
@@ -86,6 +93,10 @@ export function describeAudit(
       return 'Signed in'
     case 'sign_in_failed':
       return `Failed to sign in as ${member}${count && count > 1 ? `, ${count} times` : ''}`
+    case 'two_factor_required':
+      return 'Required two-factor sign-in'
+    case 'two_factor_not_required':
+      return 'Stopped requiring two-factor sign-in'
     case 'role_changed':
       return `Made ${member} ${roleNames[String(to)] ?? to}`
     case 'member_removed':

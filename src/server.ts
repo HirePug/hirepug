@@ -29,7 +29,7 @@ const pagePolicy = [
 /** Whether a page is for someone who is signed in. The router also ignores
  * case, and opens /%64ashboard as /dashboard. */
 const isSignedInPage = (pathname: string) =>
-  /^\/(dashboard|settings|create-organization|invite)(\/|$)/i.test(
+  /^\/(dashboard|settings|create-organization|invite|set-up-two-factor)(\/|$)/i.test(
     pathname.replace(/%[2-7][\da-f]/gi, (letter) => decodeURIComponent(letter)),
   )
 
