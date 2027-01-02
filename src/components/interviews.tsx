@@ -42,10 +42,12 @@ import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   interviewChanged,
+  interviewNotLoaded,
   interviewSchema,
   interviewStatuses,
   toZonedTime,
 } from '#/lib/interviews.ts'
+import type { InterviewVersion } from '#/lib/interviews.ts'
 import { keysOf } from '#/lib/jobs.ts'
 
 type Interview = ApplicationDetails['interviews'][number] & {
@@ -63,7 +65,7 @@ export function Interviews({
   const interviews: Interview[] = application.interviews
   const queryClient = useQueryClient()
   const run = useAction(jobsKey)
-  const sayNotUpdated = useNotUpdated()
+  const { remember, say } = useNotUpdated()
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
   // The interviews with a change on its way. Their dialog can be closed by now.
   const [saving, setSaving] = useState<string[]>([])
@@ -95,8 +97,10 @@ export function Interviews({
       const { queryKey } = applicationQuery(application.id)
       const state = queryClient.getQueryState(queryKey)
       // Without an error, the reload after the change is still on its way.
-      if (state?.error || state?.fetchStatus === 'idle')
-        sayNotUpdated(queryClient.getQueryCache().findAll({ queryKey }))
+      if (state?.error || state?.fetchStatus === 'idle') {
+        remember(queryClient.getQueryCache().findAll({ queryKey }))
+        say()
+      }
       return
     }
     opener.current = button
@@ -308,11 +312,15 @@ function InterviewDialog({
       if (box.checked === isOn(before)) box.checked = isOn(interview)
     }
   }, [interview])
+  // What was sent from here. An answer can be lost, and what is stored is then the
+  // viewer's own.
+  const attempts = useRef<InterviewVersion[]>([])
+  const { queryKey } = applicationQuery(applicationId)
   /** Until the page has loaded it again. */
   const markOutdated = () =>
     interview &&
     queryClient.setQueryData(
-      applicationQuery(applicationId).queryKey,
+      queryKey,
       (found) =>
         found && {
           ...found,
@@ -321,6 +329,12 @@ function InterviewDialog({
           ),
         },
     )
+  const isMarked = () =>
+    queryClient
+      .getQueryData(queryKey)
+      ?.interviews.some(
+        (row: Interview) => row.id === interview?.id && row.isOutdated,
+      )
   const { form, errors, formError, pending } = useForm(
     interviewSchema,
     async (input, raw) => {
@@ -329,6 +343,8 @@ function InterviewDialog({
         throw new Error('Choose at least one interviewer.')
       }
       if (interview) onSaving(interview.id)
+      const earlier = attempts.current
+      attempts.current = [...earlier, { ...input, interviewerIds }]
       try {
         await orRefused(
           saveInterview({
@@ -339,6 +355,7 @@ function InterviewDialog({
                 ...fieldsOf(interview),
                 id: interview.id,
                 interviewerIds: chosen,
+                attempts: earlier,
               },
               interviewerIds,
               sendEmail: raw.has('sendEmail'),
@@ -353,7 +370,10 @@ function InterviewDialog({
         // A teammate may have closed it. The error does not wait for that.
         const reload = queryClient.invalidateQueries({ queryKey: jobsKey })
         // But the form follows a newer version before Save works again.
-        if (errorMessage(error) === interviewChanged) await reload
+        if (errorMessage(error) === interviewChanged) {
+          await reload
+          if (isMarked()) throw new Error(interviewNotLoaded)
+        }
         throw error
       } finally {
         if (interview) onAnswer(interview.id)
@@ -365,7 +385,7 @@ function InterviewDialog({
     (message) =>
       sayNotSaved(
         `The interview with ${candidate.fullName} was not saved.`,
-        message === interviewChanged
+        [interviewChanged, interviewNotLoaded].includes(message)
           ? 'It has changed in the meantime.'
           : message,
       ),

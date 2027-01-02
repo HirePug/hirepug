@@ -8,7 +8,7 @@ import {
   interviewChanged,
   toZonedTime,
 } from '#/lib/interviews.ts'
-import type { InterviewInput } from '#/lib/interviews.ts'
+import type { InterviewVersion } from '#/lib/interviews.ts'
 import { renderCalendar } from '#/server/calendar.ts'
 import { isNotOver } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -319,8 +319,6 @@ export function listUpcomingInterviews(viewer: Viewer) {
 
 const notScheduled = 'This interview is no longer scheduled.'
 
-type InterviewVersion = InterviewInput & { interviewerIds: string[] }
-
 const comparable = (version: InterviewVersion) => [
   fromZonedTime(version.date, version.time, version.timeZone).getTime(),
   version.timeZone,
@@ -345,9 +343,9 @@ export function saveInterview(
     /** Invites the candidate and the interviewers, or tells them what changed. */
     sendEmail: boolean
   },
-  /** The interview as the form last showed it. Refused when it has changed
-   * since. */
-  startedFrom?: InterviewVersion,
+  /** The interview as the form last showed it, and what the form sent before, of
+   * which the answer can be lost. Refused when it is something else by now. */
+  known?: InterviewVersion[],
 ) {
   return getDb().transaction(async (tx) => {
     const jobId = await checkApplication(
@@ -369,7 +367,7 @@ export function saveInterview(
 
     const startsAt = fromZonedTime(date, time, input.timeZone)
     const values = { ...input, startsAt }
-    if (interviewId && startedFrom) {
+    if (interviewId && known) {
       const [row] = await tx
         .select()
         .from(interview)
@@ -387,7 +385,7 @@ export function saveInterview(
       const next = { ...input, date, time, interviewerIds }
       // Not when it was saved already, and only the answer got lost.
       if (
-        ![startedFrom, next].some((version) =>
+        ![...known, next].some((version) =>
           isDeepStrictEqual(comparable(version), stored),
         )
       )
