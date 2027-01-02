@@ -45,7 +45,7 @@ If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=o
 
 ## Careers pages on their own hostname
 
-By default, a company's jobs are at `{APP_URL}/jobs/{company}`. With `CAREERS_URL=https://jobs.example.com` they move to `https://jobs.example.com/{company}`, and the old addresses redirect there. A company's verified [domain of its own](#custom-domains) comes first: both addresses then redirect to it. That hostname shows careers pages only; the dashboard cannot be reached through it.
+By default, a company's jobs are at `{APP_URL}/jobs/{company}`. With `CAREERS_URL=https://jobs.example.com` they move to `https://jobs.example.com/{company}`, and the old addresses redirect there. That hostname shows careers pages only; the dashboard cannot be reached through it. A company's verified [domain of its own](#custom-domains) comes first: both addresses then redirect to it.
 
 The links with which candidates accept or decline an interview lead to `APP_URL`, so that hostname must be reachable for candidates too.
 
