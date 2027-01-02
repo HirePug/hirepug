@@ -5,9 +5,9 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ExportLink } from '#/components/export-link.tsx'
-import { TextareaField, errorMessage } from '#/components/form.tsx'
+import { TextareaField, errorMessage, ringRoom } from '#/components/form.tsx'
 import { Section } from '#/components/page.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
 import { Chip, SaveBar } from '#/components/save-bar.tsx'
@@ -38,7 +38,7 @@ import type { RetentionConsent, RetentionPeriods } from '#/lib/schemas.ts'
 import { daysOf } from '#/lib/settings.ts'
 
 export const Route = createFileRoute('/_app/settings/privacy')({
-  // As for job details: the form keeps the values it starts with.
+  // As for job details: the forms start with the newest values.
   loader: {
     staleReloadMode: 'blocking',
     handler: async ({ context, cause }) => {
@@ -120,28 +120,100 @@ function daysFor({ pick, custom }: Choice) {
 const isWrong = (choice: Choice) =>
   daysFor(choice) === undefined && choice.custom.trim() !== ''
 
+type Form = ReturnType<typeof formFor>
+
+/** Undefined while one of them is missing. */
+function periodsIn(form: Form): RetentionPeriods | null | undefined {
+  if (!form.on) return null
+  const withConsent = daysFor(form.withConsent)
+  const withoutConsent = daysFor(form.withoutConsent)
+  return withConsent && withoutConsent
+    ? { withConsent, withoutConsent }
+    : undefined
+}
+
 const keyOf = (periods: RetentionPeriods | null | undefined) =>
   periods && `${periods.withConsent} ${periods.withoutConsent}`
+
+/** The form after something newer was saved: with what the person changed in it, and
+ * the newer choice for the rest. */
+function follow(form: Form, before: Form, now: Form): Form {
+  if (keyOf(periodsIn(form)) === keyOf(periodsIn(before))) return now
+  const newest = (period: (typeof PERIODS)[number][0]) =>
+    daysFor(form[period]) === daysFor(before[period])
+      ? now[period]
+      : form[period]
+  return {
+    // Either this is what they changed, or a period that shows only while it is on.
+    on: form.on,
+    withConsent: newest('withConsent'),
+    withoutConsent: newest('withoutConsent'),
+  }
+}
+
+/** What to enter while a period is missing or wrong. */
+function problemIn(form: Form): FieldNote {
+  const wrong = PERIODS.filter(([period]) => isWrong(form[period]))
+  if (wrong.length === 2)
+    return { text: 'Enter a number of days from 1 to 3,650.', loud: true }
+  if (wrong.length === 1)
+    return {
+      text: `${wrong[0]![1]}: enter a number of days from 1 to 3,650.`,
+      loud: true,
+    }
+  const empty = PERIODS.filter(([period]) => !daysFor(form[period]))
+  const who =
+    empty.length === 1 ? empty[0]![1].toLowerCase() : 'with and without consent'
+  return { text: `Enter how many days to keep people ${who}.` }
+}
+
+const lengthOf = (days: number) =>
+  CHOICES.find(([, value]) => value === days)?.[0] ??
+  `${days} ${days === 1 ? 'day' : 'days'}`
+
+const newerText = (periods: RetentionPeriods | null) =>
+  `Someone else changed this. Saved now: ${
+    periods
+      ? `${lengthOf(periods.withConsent)} with consent and ${lengthOf(periods.withoutConsent)} without`
+      : 'nobody is deleted automatically'
+  }. Check your choice before you save.`
 
 function PrivacySettings() {
   const { data } = useSuspenseQuery(privacySettingsQuery)
   const queryClient = useQueryClient()
   const hydrated = useHydrated()
-  const [form, setForm] = useState(() => formFor(data.periods))
+  /** The form for `data.periods`. */
+  const [saved, setSaved] = useState(() => formFor(data.periods))
+  const [form, setForm] = useState(saved)
+  /** What is being saved. */
+  const [sent, setSent] = useState<Form>()
+  const pending = sent !== undefined
+  // Whether a teammate saved something since this person's last change.
+  const [newer, setNewer] = useState(false)
   // `keyOf` the periods that were saved, if nothing was changed since.
   const [done, setDone] = useState<string | null>()
   const [asking, setAsking] = useState(false)
-  const [pending, setPending] = useState(false)
+  // How many candidates the question is about, also while it fades out.
+  const [asked, setAsked] = useState(0)
   const [failure, setFailure] = useState<string>()
 
-  const withConsent = daysFor(form.withConsent)
-  const withoutConsent = daysFor(form.withoutConsent)
-  /** Undefined while one of them is missing. */
-  const periods = !form.on
-    ? null
-    : withConsent && withoutConsent
-      ? { withConsent, withoutConsent }
-      : undefined
+  if (keyOf(data.periods) !== keyOf(periodsIn(saved))) {
+    if (sent && keyOf(data.periods) === keyOf(periodsIn(sent))) {
+      // Their own save. What they changed in the meantime stays a change.
+      setSaved(sent)
+    } else {
+      // Without periods, there is nothing newer to show for them.
+      const now = data.periods ? formFor(data.periods) : { ...saved, on: false }
+      setSaved(now)
+      setForm(follow(form, saved, now))
+      setNewer(true)
+      setAsking(false)
+      setDone(undefined)
+      setFailure(undefined)
+    }
+  }
+
+  const periods = periodsIn(form)
   const count = useQuery({
     queryKey: ['expired-count', periods],
     queryFn: periods ? () => countExpired({ data: periods }) : skipToken,
@@ -163,36 +235,45 @@ function PrivacySettings() {
   const status = useRef<HTMLParagraphElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
 
-  const put = (changes: Partial<typeof form>) => {
+  const put = (changes: Partial<Form>) => {
     setForm({ ...form, ...changes })
+    setNewer(false)
     setDone(undefined)
     setFailure(undefined)
   }
 
+  /** After a teammate's change Save can be off, while it counts again. Then the
+   * focus goes near it. */
+  const keepFocus = () => {
+    if (newer && !pending && document.activeElement === document.body) {
+      status.current?.focus({ preventScroll: true })
+    }
+  }
+  useEffect(keepFocus, [pending])
+
   async function store() {
     if (periods === undefined) return
     setAsking(false)
-    setPending(true)
+    setSent(form)
     setFailure(undefined)
     try {
-      await saveRetention({ data: periods })
+      // What a teammate saved instead, if this person had not seen that yet.
+      const now = await saveRetention({ data: { periods, seen: data.periods } })
       queryClient.setQueryData(
         privacySettingsQuery.queryKey,
-        (before) => before && { ...before, periods },
+        (before) => before && { ...before, periods: now },
       )
       await queryClient.invalidateQueries(privacySettingsQuery)
-      setDone(keyOf(periods))
+      setDone(keyOf(now))
     } catch (error) {
       setFailure(errorMessage(error))
     }
-    setPending(false)
+    setSent(undefined)
   }
 
   const tell: FieldNote =
     periods === undefined
-      ? isWrong(form.withConsent) || isWrong(form.withoutConsent)
-        ? { text: 'Enter a number of days from 1 to 3,650.', loud: true }
-        : { text: 'Enter how many days to keep them.' }
+      ? problemIn(form)
       : failed
         ? {
             text: isOutdatedError(count.error)
@@ -344,27 +425,30 @@ function PrivacySettings() {
         </div>
         <SaveBar
           saveRef={saveButton}
+          className={ringRoom}
           ready={ready}
           dirty={dirty}
           pending={pending}
-          onSave={() => (tonight ? setAsking(true) : store())}
-          onDiscard={() => {
-            setForm(formFor(data.periods))
-            setDone(undefined)
-            setFailure(undefined)
+          onSave={() => {
+            if (!tonight) return store()
+            setAsked(tonight)
+            setAsking(true)
           }}
+          onDiscard={() => put(saved)}
           note={
             failure
               ? { text: failure, loud: true }
-              : periods !== undefined && done === keyOf(periods)
-                ? {
-                    text: periods
-                      ? 'Saved. Automatic deletion is on.'
-                      : 'Saved. Nobody will be deleted automatically.',
-                  }
-                : dirty
-                  ? { text: 'You have unsaved changes.' }
-                  : undefined
+              : newer && dirty
+                ? { text: newerText(data.periods), loud: true }
+                : periods !== undefined && done === keyOf(periods)
+                  ? {
+                      text: periods
+                        ? 'Saved. Automatic deletion is on.'
+                        : 'Saved. Nobody will be deleted automatically.',
+                    }
+                  : dirty
+                    ? { text: 'You have unsaved changes.' }
+                    : undefined
           }
         />
       </Section>
@@ -400,12 +484,17 @@ function PrivacySettings() {
             if (document.activeElement === document.body) {
               saveButton.current?.focus({ preventScroll: true })
             }
+            keepFocus()
+            // What closed the question is told beside Save.
+            if (newer) {
+              saveButton.current?.parentElement?.scrollIntoView({
+                block: 'nearest',
+              })
+            }
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Delete {people(tonight)} tonight?
-            </AlertDialogTitle>
+            <AlertDialogTitle>Delete {people(asked)} tonight?</AlertDialogTitle>
             <AlertDialogDescription>
               They have no active application, and their last contact was longer
               ago than the period for them. They move to Recently deleted, where
@@ -425,7 +514,11 @@ function PrivacySettings() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Go back</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={store}>
+            {/* Not while it fades out: the numbers can be others by then. */}
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => asking && store()}
+            >
               Save and delete tonight
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -526,8 +619,9 @@ function ConsentSection() {
             setChanges(rest)
           }}
         />
-        <div className="flex flex-col gap-1.5">
-          <label className="flex items-start gap-3">
+        <div className="flex flex-col">
+          {/* As large as a finger needs. */}
+          <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5 leading-normal">
             <input
               ref={requiredRef}
               type="checkbox"

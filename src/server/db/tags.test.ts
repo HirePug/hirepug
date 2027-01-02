@@ -361,7 +361,7 @@ describe('deleting', () => {
       .update(activity)
       .set({ createdAt: longAgo })
       .where(eq(activity.applicationId, alan.id))
-    await setRetention(orgA, ada.userId, samePeriod(30))
+    await setRetention(orgA, ada.userId, samePeriod(30), null)
     await deleteExpiredCandidates()
     await daysPass(31)
     expect(await getDb().$count(candidate)).toBe(1)

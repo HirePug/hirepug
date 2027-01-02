@@ -6,6 +6,7 @@ import {
   createCompany,
   createDraft,
   expect,
+  holdReload,
   holdScripts,
   holdSending,
   locationField,
@@ -753,4 +754,20 @@ test('a space in the email of the feed keeps no old address', async ({
   await store('last@example.com')
   await saveIntro('Three')
   await expect(boardEmail(page)).toHaveValue('last@example.com')
+
+  // Typed while the page reloads after a save.
+  await boardEmail(page).fill('ours@example.com')
+  const showReload = await holdReload(page)
+  const stored = page.waitForResponse((response) =>
+    Boolean(response.request().postData()?.includes('ours@example.com')),
+  )
+  await saveEmail(page).click()
+  await stored
+  await store('theirs@example.com')
+  await boardEmail(page).fill('ours@example.com ')
+  await boardEmail(page).blur()
+  showReload()
+  await expect(boards(page)).toContainText('Saved.')
+  await expect(boardEmail(page)).toHaveValue('theirs@example.com')
+  await expect(saveEmail(page)).toBeDisabled()
 })
