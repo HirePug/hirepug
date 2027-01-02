@@ -382,7 +382,8 @@ function CardItem({
 }
 
 /** Under the name and the button, on a line wide enough for every day. So the
- * card keeps its height when the browser fills in the day. */
+ * card keeps its height when the browser fills in the day. An answer makes the
+ * line longer, so it is smaller then, and the icon goes where it has no room. */
 function NextInterview({
   startsAt,
   locationType,
@@ -391,14 +392,15 @@ function NextInterview({
 }: NonNullable<BoardCard['interview']>) {
   const hydrated = useHydrated()
   const day = (at: Date) => dayIn(at, viewerTimeZone())
+  const hasAnswer = candidateRsvp !== 'pending'
   return (
     <span
       title={hydrated ? formatLocal(startsAt) : undefined}
-      className="order-last flex basis-full items-center gap-1 pb-0.5 text-sm"
+      className={`order-last flex basis-full items-center gap-1 ${hasAnswer ? 'h-5.5 flex-wrap overflow-y-clip text-xs leading-5 tracking-tight whitespace-nowrap' : 'pb-0.5 text-sm'}`}
     >
       Interview
       {hydrated && ` ${describeDay(day(startsAt), day(new Date())).brief}`}
-      {candidateRsvp !== 'pending' && `, ${candidateRsvp}`}
+      {hasAnswer && `, ${candidateRsvp}`}
       {locationType === 'video' && isLink(locationOrLink) && (
         <VideoIcon
           role="img"

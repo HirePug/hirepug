@@ -165,6 +165,45 @@ test.describe('interviews on the cards', () => {
     await expect(line).toHaveCount(0)
   })
 
+  test('end in the answer, on one line in the card', async ({ page }) => {
+    await signUpWithCompany(page, 'Olga Owner', 'Card Answers')
+    const board = await createBoard(page, 'Judge', { Applied: ['Ann One'] })
+    await planInterview(
+      board,
+      'Ann One',
+      `${isoDay(1)}T10:00Z`,
+      'https://meet.example/court',
+    )
+    const line = card(page, 'Ann One').getByText(/^Interview/)
+    /** How high the card is, and the room between its text and its edge. */
+    const measure = async (text: string) => {
+      await page.reload()
+      await expect(line).toHaveText(text)
+      return line.evaluate((element) => {
+        const words = document.createRange()
+        words.selectNodeContents(element)
+        const box = element.closest('li')!.getBoundingClientRect()
+        const ends = [...words.getClientRects()].map(({ right }) => right)
+        return { height: box.height, room: box.right - ends[0]! }
+      })
+    }
+    const before = await measure('Interview tomorrow')
+    for (const answer of ['accepted', 'declined']) {
+      await queryDatabase(
+        'open',
+        `update interview set candidate_rsvp = $2 where application_id in
+           (select id from application where job_id = $1)`,
+        [board.split('/')[3]!, answer],
+      )
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 720 })
+        const after = await measure(`Interview tomorrow, ${answer}`)
+        expect(after.height).toBe(before.height)
+        expect(after.room).toBeGreaterThan(1)
+      }
+    }
+  })
+
   test('stay while cards move, leave and come back', async ({ page }) => {
     await signUpWithCompany(page, 'Olga Owner', 'Card Moves')
     const board = await createBoard(page, 'Judge', { Applied: ['Ann One'] })

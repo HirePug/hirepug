@@ -69,11 +69,11 @@ function Rsvp() {
           <dl className="grid gap-1">
             <div>
               <dt className="inline font-semibold">When:</dt>{' '}
-              <dd className="inline">{when}</dd>
+              <dd className="inline font-sans">{when}</dd>
             </div>
             <div>
               <dt className="inline font-semibold">Length:</dt>{' '}
-              <dd className="inline">{durationMinutes} minutes</dd>
+              <dd className="inline font-sans">{durationMinutes} minutes</dd>
             </div>
           </dl>
           {answer !== 'pending' && (
