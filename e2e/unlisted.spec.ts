@@ -247,10 +247,10 @@ test('the job form fits any visibility, also on a keyboard', async ({
       await expect(text).toBeVisible()
       const expectAbove = async (name: typeof start) => {
         await expect(visibility(page, name)).toBeFocused()
-        const label = visibility(page, name).locator('..')
+        const explanation = visibility(page, name).locator(':scope + span')
         const bar = save.locator('../..')
         await expect(async () => {
-          const box = (await label.boundingBox())!
+          const box = (await explanation.boundingBox())!
           expect(box.y).toBeGreaterThanOrEqual(0)
           expect(box.y + box.height).toBeLessThanOrEqual(
             (await bar.boundingBox())!.y,

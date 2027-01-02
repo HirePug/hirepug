@@ -505,6 +505,92 @@ for (const anchoring of ['none', 'auto']) {
   })
 }
 
+test('the keyboard moves the page to a choice of who can find a job only when the bar covers it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Seen Places')
+  await createDraft(page, 'Cook', 'Food')
+  await chooseLocation(page, 'Rome')
+  await save(page)
+  const unlisted = page.getByRole('radio', { name: /^Unlisted/ })
+  const shown = page.getByRole('radio', { name: /^Public/ })
+  /** Where the buttons, the end of an explanation and the bar are in the window,
+   * once the page has stopped moving. */
+  const places = (choice: typeof unlisted) =>
+    choice.evaluate(async (node) => {
+      for (let frame = 0; frame < 3; frame++) {
+        await new Promise(requestAnimationFrame)
+      }
+      const box = (element: Element) => element.getBoundingClientRect()
+      return {
+        buttons: [...document.querySelectorAll('input[name="visibility"]')].map(
+          (button) => box(button).top,
+        ),
+        end: box(node.nextElementSibling!).bottom,
+        bar: box(document.querySelector('[data-save-bar]')!).top,
+      }
+    })
+  const isUnsaved = (is: boolean) =>
+    expect(page.getByRole('button', { name: 'Discard' })).toHaveCount(
+      is ? 1 : 0,
+    )
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 720 })
+    // Away from the end of the page, where the bar is higher up.
+    await unlisted.evaluate((node) => node.scrollIntoView({ block: 'center' }))
+    // On a phone, the bar grows with the choice.
+    await unlisted.click()
+    await isUnsaved(true)
+    const { bar: grown } = await places(unlisted)
+    await shown.click()
+    await isUnsaved(false)
+    const { bar: low } = await places(shown)
+    for (const [choice, from, key, bar] of [
+      [unlisted, shown, 'ArrowDown', grown],
+      [
+        shown,
+        page.getByLabel('Period'),
+        'Tab',
+        // Nothing changes.
+        low,
+      ],
+    ] as const) {
+      // How far the explanation ends above the bar.
+      for (const room of [
+        60, 20, 2, 1, 0.5, 0, -0.5, -2, -10, -30, -60, -100, -300,
+      ]) {
+        await from.evaluate((node) => node.focus({ preventScroll: true }))
+        await choice.evaluate((node, end) => {
+          const text = node.nextElementSibling!
+          window.scrollBy(0, text.getBoundingClientRect().bottom - end)
+        }, bar - room)
+        const before = await places(choice)
+        expect(Math.abs(before.end - (bar - room))).toBeLessThanOrEqual(1)
+        await page.keyboard.press(key)
+        await expect(choice).toBeFocused()
+        await expect(choice).toBeChecked()
+        await isUnsaved(key === 'ArrowDown')
+        const now = await places(choice)
+        const about = `${key} at ${width}px with ${room}px`
+        expect(now.end, about).toBeLessThanOrEqual(now.bar)
+        if (before.end <= now.bar) {
+          for (const [index, top] of now.buttons.entries()) {
+            expect(
+              Math.abs(top - before.buttons[index]!),
+              about,
+            ).toBeLessThanOrEqual(1)
+          }
+        }
+        if (key === 'ArrowDown') {
+          await page.keyboard.press('ArrowUp')
+          await isUnsaved(false)
+          await places(choice)
+        }
+      }
+    }
+  }
+})
+
 test('the address of the feed is copied in the settings', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', `Boards${'x'.repeat(40)}`)
   const slug = `boards${'x'.repeat(40)}`
