@@ -560,9 +560,9 @@ function InterviewDialog({
         if (interview && !isAsking) onAnswer(interview.id)
       }
       if (unread) {
-        // Closed in the meantime.
-        if (!formRef.current) return
-        if (!preview) return goTo(unread)
+        // Nothing was to be saved yet, and closed in the meantime.
+        if (!preview) return formRef.current ? goTo(unread) : undefined
+        // Also when closed meanwhile: then a toast says that nothing was saved.
         setPreview(unread)
         throw new Error(emailChanged)
       }
