@@ -508,7 +508,9 @@ function InterviewDialog({
         throw new Error('Choose at least one interviewer.')
       }
       const earlier = attempts.current
-      if (!isAsking) {
+      // The preview has the candidate, also when a newer event template would not.
+      if (isAsking) setChosenInvite(true)
+      else {
         if (interview) onSaving(interview.id)
         const version = { ...input, includeCandidate, interviewerIds }
         attempts.current = [

@@ -382,6 +382,52 @@ test('an email that changed after it was read is not sent', async ({
   ])
 })
 
+test('a candidate who was in the preview is not left out of the send', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Week Moves')
+  await createBoard(page, 'Baker', { Applied: ['Mo Ved'] })
+  await openPerson(page, 'Mo Ved')
+  await button(page, 'Add interview').click()
+  await date(page).fill('2099-01-08')
+  await time(page).fill('10:00')
+  await page.getByLabel('Type', { exact: true }).selectOption('Address')
+  await invite(page).check()
+  await button(page, 'Next: Preview').click()
+  await expect(message(page)).toContainText('Hi Mo')
+
+  // Meanwhile the stage gets an event template for the team only.
+  await queryDatabase(
+    'open',
+    `with org as (select id from organization where name = $1),
+       template as (
+         insert into event_template
+           (organization_id, name, duration_minutes, location_type, location,
+            instructions, include_candidate, position)
+         select id, 'Panel', 60, 'address', '9 Side Street', '', false, 9
+         from org returning id
+       )
+     update stage set event_template_id = template.id from org, template
+     where stage.organization_id = org.id and stage.name = 'Applied'`,
+    ['Week Moves'],
+  )
+  // Coming back to the tab loads the application again.
+  await expect(async () => {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    )
+    await expect(page.locator('[name=locationOrLink]')).toHaveValue(
+      '9 Side Street',
+      { timeout: 500 },
+    )
+  }).toPass()
+  await button(page, 'Send and save').click()
+  await expect(dialog(page).getByRole('alert')).toHaveText(
+    'The email has changed. Check it and send again.',
+  )
+  await expect(message(page)).toContainText('9 Side Street')
+})
+
 test('the week shows what the chosen interviewers have, and no more than someone may see', async ({
   page,
   browser,
