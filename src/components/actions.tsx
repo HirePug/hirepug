@@ -49,8 +49,8 @@ const readingTime = 4000
 /** The message that the page could not be updated, while there is one. */
 let notUpdated: { takeBack: () => void } | undefined
 
-/** What was loaded before a change, and not again since: a reload after the change
- * failed. Kept after the message has gone, for who comes back to it. */
+/** What was loaded before a change, and not again since. Kept after the message has
+ * gone, for who comes back to it. */
 const old = new Set<Query>()
 
 /** Watches `old`, once there was something in it. */
@@ -195,14 +195,18 @@ export function useReport(queryKey: QueryKey) {
     await queryClient.invalidateQueries({ queryKey })
     const text = typeof message === 'string' ? message : message()
     const queries = queryClient.getQueryCache().findAll({ queryKey })
-    const failed = queries.filter(
-      // When the change took away the right to see it, the page itself says that.
-      (query) => hasFailed(query, since) && !isGone(query),
+    // Also what other pages show, such as one that was left before the answer. They
+    // load it again when they open, which can fail too.
+    remember(queries.filter(({ state }) => state.isInvalidated))
+    const isOutdated = queries.some(
+      (query) =>
+        query.isActive() &&
+        hasFailed(query, since) &&
+        // The change took away the right to see it: the page itself says that.
+        !isGone(query) &&
+        !isInSidebar(query),
     )
-    // Also what other pages show, such as one that was left before the answer.
-    if (failed.length > 0)
-      remember(queries.filter(({ state }) => state.isInvalidated))
-    if (failed.some((query) => query.isActive() && !isInSidebar(query))) {
+    if (isOutdated) {
       say(text ? kind : 'message', text)
     } else if (text) {
       toast[kind](text)
