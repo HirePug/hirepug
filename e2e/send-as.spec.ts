@@ -31,6 +31,10 @@ const isTemplateSave = (request: Request) =>
   !!request.postData()?.includes('confirmationTemplateId')
 const chosenTemplate = (page: Page) => template(page).locator('option:checked')
 const templateSaved = (page: Page) => page.getByText('Confirmation email saved')
+const notSavedYet = (page: Page) =>
+  page.getByText(
+    'Your choice is not saved yet. HirePug has not answered. Reload the page, then check the template.',
+  )
 const failure = (page: Page) =>
   page.locator('[data-sonner-toast][data-type="error"]')
 /** As fast as people type, so that an answer can come between two letters. */
@@ -48,6 +52,16 @@ async function createSailor(page: Page, company: string) {
     [company],
   )
   await createDraft(page, 'Sailor', 'Sail')
+}
+
+/** The application form of a draft, without a new load of the page. */
+async function openForm(page: Page, job: string) {
+  await page.getByRole('link', { name: 'Jobs', exact: true }).click()
+  await page.getByRole('link', { name: /^Draft/ }).click()
+  await page.getByRole('link', { name: job }).first().click()
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(page.getByRole('heading', { name: job })).toBeVisible()
+  await expect(template(page)).toBeEnabled()
 }
 
 /** Each save of a template waits until its function here is called. */
@@ -543,21 +557,13 @@ test('a confirmation email that is still being saved is not forgotten when its t
 }) => {
   await createSailor(page, 'Returning Welcome')
   await createDraft(page, 'Cook', 'Cook')
-  const openForm = async (job: string) => {
-    await page.getByRole('link', { name: 'Jobs', exact: true }).click()
-    await page.getByRole('link', { name: /^Draft/ }).click()
-    await page.getByRole('link', { name: job }).first().click()
-    await page.getByRole('link', { name: 'Application form' }).click()
-    await expect(page.getByRole('heading', { name: job })).toBeVisible()
-    await expect(template(page)).toBeEnabled()
-  }
   const leaveAndComeBack = async () => {
     await page.getByRole('link', { name: 'Stages', exact: true }).click()
     await expect(template(page)).toHaveCount(0)
     await page.getByRole('link', { name: 'Application form' }).click()
     await expect(template(page)).toBeEnabled()
   }
-  await openForm('Sailor')
+  await openForm(page, 'Sailor')
   const held = await holdTemplateSaves(page)
   await template(page).selectOption('Welcome aboard')
   await expect.poll(() => held.length).toBe(1)
@@ -595,9 +601,93 @@ test('a confirmation email that is still being saved is not forgotten when its t
   held.length = 0
   await template(page).selectOption('Welcome aboard')
   await expect.poll(() => held.length).toBe(1)
-  await openForm('Cook')
+  await openForm(page, 'Cook')
   await template(page).selectOption('Blank')
   await expect.poll(() => held.length).toBe(2)
+})
+
+test('a confirmation email that waits long to be saved says so, until none waits', async ({
+  page,
+}) => {
+  await createSailor(page, 'Patient Welcome')
+  await createDraft(page, 'Cook', 'Cook')
+  await page.clock.install()
+  await openForm(page, 'Sailor')
+  const line = notSavedYet(page)
+  const saved = templateSaved(page)
+  const checked = chosenTemplate(page)
+
+  // Answered at once, it never shows, also not once the time is over.
+  await template(page).selectOption('Blank')
+  await expect(saved).toHaveCount(1)
+  await page.clock.fastForward(15_000)
+  await expect(saved).toHaveCount(0)
+  await expect(line).toHaveCount(0)
+
+  const held = await holdTemplateSaves(page)
+  await template(page).selectOption('Application received')
+  await expect.poll(() => held.length).toBe(1)
+  await page.clock.fastForward(5000)
+  await expect(line).toHaveCount(0)
+  // A newer choice does not start the time again.
+  await template(page).selectOption('Blank')
+  await page.clock.fastForward(5000)
+  await expect(line).toBeVisible()
+  await expect(line).toHaveRole('status')
+  await expect(saved).toHaveCount(0)
+  await expect(template(page)).toBeEnabled()
+  await expect(template(page)).not.toHaveAttribute('aria-invalid')
+  await expectNoSidewaysScroll(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+
+  // Nor does it hide the line.
+  await template(page).selectOption('Welcome aboard')
+  await expect(line).toBeVisible()
+  expect(held).toHaveLength(1)
+  held[0]!('continue')
+  await expect.poll(() => held.length).toBe(2)
+  held[1]!('continue')
+  await expect.poll(() => held.length).toBe(3)
+  await expect(line).toBeVisible()
+  await expect(saved).toHaveCount(0)
+  held[2]!('continue')
+  await expect(saved).toHaveCount(1)
+  await expect(line).toHaveCount(0)
+  await page.reload()
+  await expect(checked).toHaveText('Welcome aboard')
+  await expect(template(page)).toBeEnabled()
+
+  // It goes with the error too.
+  held.length = 0
+  await template(page).selectOption('Blank')
+  await expect.poll(() => held.length).toBe(1)
+  await page.clock.fastForward(10_000)
+  await expect(line).toBeVisible()
+  held[0]!('abort')
+  await expect(failure(page)).toContainText('HirePug could not be reached.')
+  await expect(line).toHaveCount(0)
+  await expect(checked).toHaveText('Welcome aboard')
+
+  // The time goes on when the tab is left, for this job alone.
+  held.length = 0
+  await template(page).selectOption('Blank')
+  await expect.poll(() => held.length).toBe(1)
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(template(page)).toHaveCount(0)
+  await page.clock.fastForward(5000)
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(template(page)).toBeEnabled()
+  await expect(line).toHaveCount(0)
+  await page.clock.fastForward(5000)
+  await expect(line).toBeVisible()
+  await openForm(page, 'Cook')
+  await expect(line).toHaveCount(0)
+  await openForm(page, 'Sailor')
+  await expect(line).toBeVisible()
+  held[0]!('continue')
+  await expect(saved).toHaveCount(1)
+  await expect(line).toHaveCount(0)
+  await expect(checked).toHaveText('Blank')
 })
 
 test("a teammate's new template shows as the choice for the job", async ({

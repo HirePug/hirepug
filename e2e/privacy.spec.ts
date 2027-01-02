@@ -771,6 +771,359 @@ test('settings that load during a save of a time limit do not look like a teamma
   await expect(saveButton(page)).toBeDisabled()
 })
 
+/** Holds the next save of the periods, before the server has it and again before
+ * its answer arrives. */
+async function holdPeriods(page: Page) {
+  const toServer = Promise.withResolvers<'save' | 'abort' | 'fail'>()
+  const toPage = Promise.withResolvers<'answer' | 'lose'>()
+  const stored = Promise.withResolvers<void>()
+  let caught = false
+  await page.route('**/_serverFn/**', async (route) => {
+    if (caught || !route.request().postData()?.includes('periods'))
+      return route.fallback()
+    caught = true
+    const how = await toServer.promise
+    if (how === 'abort') return route.abort()
+    if (how === 'fail') return route.fulfill({ status: 500 })
+    const response = await route.fetch()
+    stored.resolve()
+    if ((await toPage.promise) === 'lose') return route.abort()
+    await route.fulfill({ response })
+  })
+  return {
+    /** The server has saved or refused it, and the page does not know yet. */
+    store: () => {
+      toServer.resolve('save')
+      return stored.promise
+    },
+    answer: () => {
+      toServer.resolve('save')
+      toPage.resolve('answer')
+    },
+    lose: () => {
+      toServer.resolve('save')
+      toPage.resolve('lose')
+    },
+    fail: (how: 'abort' | 'fail') => toServer.resolve(how),
+  }
+}
+
+/** Goes to another page or back without a reload, which would forget the save. */
+async function goTo(page: Page, name: 'Team' | 'Privacy') {
+  await page
+    .getByRole('navigation', { name: 'Settings' })
+    .getByRole('link', { name, exact: true })
+    .click()
+  await expect(page).toHaveTitle(new RegExp(`^${name} `))
+  if (name === 'Privacy') await expect(automatic(page)).toBeVisible()
+}
+
+/** Whether a reload would ask, found out in the way the menu does. */
+const asks = (page: Page) =>
+  page.evaluate(
+    () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+  )
+
+/** Messages, without one that fades out. */
+const messages = (page: Page) =>
+  page.locator('[data-sonner-toast][data-removed=false]')
+const unsaved = (page: Page) => page.getByText('You have unsaved changes.')
+const turnedOn = (page: Page) =>
+  page.getByText('Saved. Automatic deletion is on.', { exact: true })
+
+test('someone who left during a save of a time limit reads that it was not saved', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Left Limits'
+  const teammate = await openTwice(page, browser, company)
+  const message = messages(page)
+  const refused =
+    'How long to keep candidates was not saved, because someone else changed it. Saved now: 2 years with consent and 6 months without. Check it in Settings, Privacy.'
+
+  await without(page, '1 year').click()
+  let save = await holdPeriods(page)
+  await saveButton(page).click()
+  await expect.poll(() => asks(page)).toBe(true)
+  await goTo(page, 'Team')
+  expect(await asks(page)).toBe(true)
+  await saveNowWith(teammate, '2 years', '6 months')
+  save.answer()
+  await expect(message).toHaveText(refused)
+  await expect.poll(() => asks(page)).toBe(false)
+  // Longer than a message that goes away by itself.
+  await page.waitForTimeout(4500)
+  await expect(message).toHaveText(refused)
+  await message.getByRole('button', { name: /close/i }).click()
+  await expect(message).toHaveCount(0)
+
+  // Back on the page before the answer.
+  await goTo(page, 'Privacy')
+  await expect(chosen(withConsent(page))).toHaveText('2 years')
+  await without(page, '1 year').click()
+  save = await holdPeriods(page)
+  await saveButton(page).click()
+  await goTo(page, 'Team')
+  await goTo(page, 'Privacy')
+  await saveNowWith(teammate, '90 days', '2 years')
+  save.answer()
+  await expect(message).toHaveText(
+    /was not saved, because someone else changed it\. Saved now: 90 days with consent and 2 years without\./,
+  )
+  await expect(chosen(withoutConsent(page))).toHaveText('2 years')
+  await without(page, '1 year').click()
+  await saveNow(page)
+  await expect(message).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['90 365', 4])
+
+  for (const [how, text] of [
+    [
+      'abort',
+      'may not have been saved. HirePug could not be reached. Check your connection and try again.',
+    ],
+    ['fail', 'was not saved. Something went wrong. Please try again.'],
+  ] as const) {
+    await without(page, '6 months').click()
+    save = await holdPeriods(page)
+    await saveButton(page).click()
+    await goTo(page, 'Team')
+    save.fail(how)
+    await expect(message).toHaveText(
+      `How long to keep candidates ${text} Check it in Settings, Privacy.`,
+    )
+    await expect.poll(() => asks(page)).toBe(false)
+    await goTo(page, 'Privacy')
+    await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  }
+
+  // One that works takes the last message away, and says nothing.
+  await without(page, '6 months').click()
+  save = await holdPeriods(page)
+  await saveButton(page).click()
+  await expect(message).toHaveCount(0)
+  await goTo(page, 'Team')
+  save.answer()
+  await expect.poll(() => asks(page)).toBe(false)
+  await goTo(page, 'Privacy')
+  await expect(chosen(withoutConsent(page))).toHaveText('6 months')
+  await expect(message).toHaveCount(0)
+  await expect(newer(page)).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['90 180', 5])
+})
+
+test('a refused or failed save of a time limit is in view after a tap', async ({
+  page,
+  browser,
+}) => {
+  const teammate = await openTwice(page, browser, 'Tapped Limits')
+  await page.setViewportSize({ width: 375, height: 667 })
+  /** As on an iPhone, where a tap does not give a button the focus. */
+  const tap = async () => {
+    await expect(saveButton(page)).toBeEnabled()
+    await saveButton(page).evaluate((save) => {
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur()
+      save.scrollIntoView(false)
+    })
+    await saveButton(page).dispatchEvent('click')
+  }
+  await without(page, '1 year').click()
+  await expect(nobody(page)).toBeVisible()
+  let save = await holdPeriods(page)
+  await tap()
+  const wrong = page.getByRole('status').getByText(/went wrong/)
+  save.fail('fail')
+  await expect(wrong).toBeInViewport({ ratio: 1 })
+  await expect(saveButton(page)).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(':focus')).toHaveCount(0)
+
+  await saveNowWith(teammate, '2 years', '6 months')
+  save = await holdPeriods(page)
+  await tap()
+  save.answer()
+  await expect(newer(page)).toBeInViewport({ ratio: 1 })
+  await expect(saveButton(page)).toBeInViewport({ ratio: 1 })
+  await expect(messages(page)).toHaveCount(0)
+
+  // One that works leaves the page where it is.
+  save = await holdPeriods(page)
+  await tap()
+  const place = await page.evaluate(() => window.scrollY)
+  save.answer()
+  await expect(turnedOn(page)).toBeAttached()
+  expect(await page.evaluate(() => window.scrollY)).toBe(place)
+})
+
+test("a person's own save of a time limit is not someone else's after they left and came back", async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Own Limits'
+  await openTwice(page, browser, company)
+  await without(page, '1 year').click()
+  let save = await holdPeriods(page)
+  await saveButton(page).click()
+  await goTo(page, 'Team')
+  await goTo(page, 'Privacy')
+  await expect(chosen(withoutConsent(page))).toHaveText('90 days')
+  await withConsent(page).getByRole('button', { name: '2 years' }).click()
+  save.answer()
+  // What was not changed follows the save.
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  await expect(chosen(withConsent(page))).toHaveText('2 years')
+  await expect(unsaved(page)).toBeVisible()
+  await expect(newer(page)).toHaveCount(0)
+  await saveNow(page)
+  expect(await savedFor(company)).toEqual(['730 365', 3])
+
+  // The next choice is sent before the page knows that the first was saved.
+  await without(page, '90 days').click()
+  save = await holdPeriods(page)
+  await saveButton(page).click()
+  await goTo(page, 'Team')
+  await goTo(page, 'Privacy')
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  await without(page, '6 months').click()
+  await save.store()
+  expect(await savedFor(company)).toEqual(['730 90', 4])
+  await saveNow(page)
+  await expect(newer(page)).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['730 180', 5])
+  // The first answer, which comes last, changes nothing.
+  expect(await asks(page)).toBe(true)
+  save.answer()
+  await expect.poll(() => asks(page)).toBe(false)
+  await loadAgain(page)
+  await expect(chosen(withoutConsent(page))).toHaveText('6 months')
+  await expect(turnedOn(page)).toBeVisible()
+  await expect(newer(page)).toHaveCount(0)
+  await expect(messages(page)).toHaveCount(0)
+
+  // It changes what an open question is about, so that closes.
+  await withConsent(page).getByRole('button', { name: '1 year' }).click()
+  save = await holdPeriods(page)
+  await saveButton(page).click()
+  await goTo(page, 'Team')
+  await goTo(page, 'Privacy')
+  await keepFor(page, '1')
+  await saveButton(page).click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText('Delete 1 candidate tonight?')
+  save.answer()
+  await expect(question).toHaveCount(0)
+  await expect(chosen(withConsent(page))).toHaveText('1 year')
+  await expect(unsaved(page)).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(':focus')).toHaveCount(1)
+  await expect(newer(page)).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['365 180', 6])
+})
+
+test('a save of a time limit whose answer is lost is still their own', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Lost Limits'
+  const teammate = await openTwice(page, browser, company)
+  const unreachable = page
+    .getByRole('status')
+    .getByText(/^HirePug could not be reached/)
+  const loseSave = async (name: string) => {
+    await without(page, name).click()
+    const save = await holdPeriods(page)
+    await saveButton(page).click()
+    save.lose()
+    await expect(unreachable).toBeVisible()
+  }
+  await loseSave('1 year')
+  await loadAgain(page)
+  await expect(turnedOn(page)).toBeVisible()
+  await expect(unreachable).toHaveCount(0)
+  await expect(newer(page)).toHaveCount(0)
+  await expect(saveButton(page)).toBeDisabled()
+
+  // The page learns that it was saved while it waits for the answer.
+  await without(page, '90 days').click()
+  const save = await holdPeriods(page)
+  await saveButton(page).click()
+  await save.store()
+  await loadAgain(page)
+  save.lose()
+  await expect(turnedOn(page)).toBeVisible()
+  await expect(unreachable).toHaveCount(0)
+
+  // Changed again before the page knows.
+  await loseSave('6 months')
+  await withConsent(page).getByRole('button', { name: '2 years' }).click()
+  await loadAgain(page)
+  await expect(unsaved(page)).toBeVisible()
+  await expect(newer(page)).toHaveCount(0)
+  await saveNow(page)
+  expect(await savedFor(company)).toEqual(['730 180', 5])
+
+  // The same, but saved before the page knows.
+  await loseSave('90 days')
+  await without(page, '1 year').click()
+  await saveNow(page)
+  expect(await savedFor(company)).toEqual(['730 365', 7])
+
+  // A teammate saved something else since the answer was lost.
+  await loseSave('90 days')
+  await loadAgain(teammate)
+  await expect(chosen(withoutConsent(teammate))).toHaveText('90 days')
+  await saveNowWith(teammate, '90 days', '2 years')
+  await saveButton(page).click()
+  await expect(newer(page)).toHaveText(
+    /Saved now: 90 days with consent and 2 years without\./,
+  )
+  expect(await savedFor(company)).toEqual(['90 730', 9])
+
+  // And then what was refused here, which is not their own.
+  await withConsent(page).getByRole('button', { name: '6 months' }).click()
+  await saveNowWith(teammate, '2 years', '90 days')
+  await loadAgain(page)
+  await expect(newer(page)).toHaveText(
+    /Saved now: 2 years with consent and 90 days without\./,
+  )
+  expect(await savedFor(company)).toEqual(['730 90', 10])
+})
+
+test('the question before a deletion closes when a teammate saves the same time limits', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Same Limits'
+  const teammate = await openTwice(page, browser, company)
+  await page.setViewportSize({ width: 375, height: 667 })
+  const question = page.getByRole('alertdialog')
+  await keepFor(page, '1')
+  await expect(saveButton(page)).toBeEnabled()
+  await saveButton(page).focus()
+  await saveButton(page).evaluate((save) => save.scrollIntoView(false))
+  await page.keyboard.press('Enter')
+  await expect(question).toContainText('Delete 1 candidate tonight?')
+
+  await keepFor(teammate, '1')
+  await saveButton(teammate).click()
+  await teammate
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Save and delete tonight' })
+    .click()
+  await expect(turnedOn(teammate)).toBeVisible()
+  await loadAgain(page)
+  await expect(question).toHaveCount(0)
+  await expect(
+    page.getByText('This is already saved. Automatic deletion is on.'),
+  ).toBeInViewport({ ratio: 1 })
+  await expect(saveButton(page)).toBeDisabled()
+  await expect(page.locator(':focus')).toHaveCount(1)
+  await expect(newer(page)).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['365 1', 2])
+})
+
 test('a missing or wrong number of days names its period, and the row of the box is large enough to press', async ({
   page,
 }) => {

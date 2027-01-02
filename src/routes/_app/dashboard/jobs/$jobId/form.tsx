@@ -4,7 +4,7 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
 import { Field, NativeSelectField, TextareaField } from '#/components/form.tsx'
 import { LockIcon, PlusIcon } from '#/components/icons.tsx'
@@ -164,6 +164,25 @@ function StandardFields({
  * left, and the next one waits for it, so that the last choice is what stays. */
 const saving = new Map<string, Promise<boolean>>()
 
+/** The jobs with a choice that has waited so long that the page says so, until
+ * none of their choices waits. */
+const late = new Set<string>()
+const lateListeners = new Set<() => void>()
+function setLate(jobId: string, isLate: boolean) {
+  if (isLate) late.add(jobId)
+  else late.delete(jobId)
+  for (const listener of lateListeners) listener()
+}
+const useIsLate = (jobId: string) =>
+  useSyncExternalStore(
+    (listener) => {
+      lateListeners.add(listener)
+      return () => lateListeners.delete(listener)
+    },
+    () => late.has(jobId),
+    () => false,
+  )
+
 function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
@@ -173,6 +192,7 @@ function ConfirmationEmail() {
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.
   const [chosen, setChosen] = useState<string>()
+  const isLate = useIsLate(jobId)
   const lastTyped = useRef(-Infinity)
   const value = chosen ?? job.confirmationTemplateId ?? ''
   const templates = data?.templates.filter(
@@ -202,11 +222,16 @@ function ConfirmationEmail() {
   async function choose(id: string) {
     setChosen(id)
     const isNewest = () => saving.get(jobId) === save
+    const timer = setTimeout(() => setLate(jobId, true), 10_000)
     const save: Promise<boolean> = Promise.resolve(saving.get(jobId)).then(() =>
       run(
         () =>
           updateFormSettings({
             data: { jobId, settings: { confirmationTemplateId: id || null } },
+          }).finally(() => {
+            clearTimeout(timer)
+            // The newest is sent last.
+            if (isNewest()) setLate(jobId, false)
           }),
         // The field already shows a newer choice, which reports itself.
         () => (isNewest() ? 'Confirmation email saved' : undefined),
@@ -266,6 +291,14 @@ function ConfirmationEmail() {
           </>
         )}
       </NativeSelectField>
+      {/* Always there, or screen readers do not announce the text. */}
+      <p
+        role="status"
+        className="text-[15px] leading-[1.45] wrap-anywhere empty:absolute"
+      >
+        {isLate &&
+          'Your choice is not saved yet. HirePug has not answered. Reload the page, then check the template.'}
+      </p>
     </Section>
   )
 }

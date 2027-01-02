@@ -1,7 +1,8 @@
 import { useHydrated } from '@tanstack/react-router'
 import { XIcon } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, SubmitEvent } from 'react'
+import { toast } from 'sonner'
 import { z } from 'zod'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
@@ -65,15 +66,22 @@ export function PageSectionsEditor({
   jobId,
   sections,
   queryKey,
+  isPublic,
   onUnsaved,
+  onEditing,
 }: {
   /** Null for the careers page. */
   jobId: string | null
   sections: PageSection[]
   /** What to load again after a change. */
   queryKey: string[]
+  /** Whether these sections are what the public sees, from what was loaded last.
+   * Always, without it. */
+  isPublic?: () => boolean
   /** Gets whether a form has unsaved changes. */
   onUnsaved?: (unsaved: boolean) => void
+  /** Gets whether a form is open. */
+  onEditing?: (editing: boolean) => void
 }) {
   const hydrated = useHydrated()
   const changes = useListChanges(queryKey)
@@ -83,6 +91,12 @@ export function PageSectionsEditor({
   const [open, setOpen] = useState<
     Partial<Record<SectionType, 'edit' | 'add'>>
   >({})
+  const isEditing = Object.values(open).some(Boolean)
+  // Not useEffect: the list can go away with its last form, in one step.
+  useLayoutEffect(() => {
+    onEditing?.(isEditing)
+    return () => onEditing?.(false)
+  }, [isEditing, onEditing])
   /** Whether a form is being saved, also after it was closed. */
   const saving = useRef(false)
   useUnsavedQuestion(saving)
@@ -144,10 +158,15 @@ export function PageSectionsEditor({
     const { label } = pageSections[type]
     const list = root.current
     let refused = ''
+    let notPublic = ''
     saving.current = true
     const done = await changes.run(
       send,
       () => {
+        if (isPublic?.() === false)
+          return (notPublic = isRemoved
+            ? `${label} removed.`
+            : `${label} saved. It is not public, because this job shows the careers page's sections.`)
         if (isRemoved) return `${label} removed.`
         // Only the switch puts it on the page. It can be pressed during the save.
         const isOff = list?.querySelector(
@@ -158,6 +177,11 @@ export function PageSectionsEditor({
       undefined,
       (message) => (refused = message),
     )
+    if (notPublic) {
+      // The list, and its note, go away with the last form.
+      changes.say()
+      toast.success(notPublic)
+    }
     await dataShown()
     saving.current = false
     const isOpen = list?.querySelector(`${rowOf(type)} form`)
