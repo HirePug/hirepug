@@ -20,6 +20,7 @@ import {
   applicationAnswer,
   applicationAttempt,
   candidateTable as candidate,
+  customDomain,
   emailCount,
   emailMessage,
   file,
@@ -884,6 +885,32 @@ You receive this because someone entered your address on the page of this job. I
     expect(driver.send.mock.calls[0]![0].text).toContain(
       'View the job: https://jobs.example.com/a/job-id\n',
     )
+  })
+
+  it('links to the verified domain of the company, and so does the confirmation', async () => {
+    getEnv().CUSTOM_DOMAINS_ENABLED = true
+    try {
+      await getDb().insert(customDomain).values({
+        organizationId: orgA.id,
+        hostname: 'jobs.a.com',
+        code: 'a',
+        status: 'verified',
+      })
+      await sendJobLink(orgA, job, 'ada@example.com')
+      await receiveApplication(
+        orgA,
+        { id: jobId, title: 'Cook', slug: 'cook' },
+        { ...input, resume: null },
+      )
+    } finally {
+      getEnv().CUSTOM_DOMAINS_ENABLED = false
+    }
+    const confirmation = queueEmail.mock.calls
+      .map(([, , message]) => message)
+      .find(({ to }) => to === input.email)
+    for (const message of [driver.send.mock.calls[0]![0], confirmation]) {
+      expect(message?.text).toContain('View the job: https://jobs.a.com/cook\n')
+    }
   })
 
   it('logs only the code when the mail server fails', async () => {

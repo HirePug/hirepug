@@ -1,12 +1,15 @@
 import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
-import { isUuid } from '#/lib/schemas.ts'
+import { isUuid, slugSchema } from '#/lib/schemas.ts'
 import {
   domainCompany,
   isCareersHost,
   isOwnHostname,
   requestHostname,
 } from '#/server/careers-url.ts'
-import { findDomainCompany } from '#/server/db/custom-domains.ts'
+import {
+  findCareersHostname,
+  findDomainCompany,
+} from '#/server/db/custom-domains.ts'
 import { getEnv } from '#/server/env.ts'
 import { logError } from '#/server/log-error.ts'
 
@@ -32,6 +35,17 @@ const isSignedInPage = (pathname: string) =>
 
 /** Health checks and the reverse proxy ask for these on internal names. */
 const internalPaths = ['/api/health', '/api/internal/domain-check']
+
+/** Where the careers page of this company moved to, if it did. */
+async function findNewHostname(orgSlug: string) {
+  // On the careers hostname, this can also be the start of another path.
+  if (!slugSchema.safeParse(orgSlug).success) return
+  try {
+    return await findCareersHostname(orgSlug)
+  } catch (error) {
+    logError('[domains] could not look up the domain of a company:', error)
+  }
+}
 
 const notFound = () => new Response('Not found', { status: 404 })
 
@@ -61,12 +75,28 @@ export default createServerEntry({
       if (!company && !isInternal) return notFound()
     }
     const hasOnlyCareers = company !== undefined || isCareersHost(url)
-    if (CAREERS_URL && !hasOnlyCareers) {
-      const [, jobs, orgSlug, jobSlug] = url.pathname.split('/')
+    // From the company's slug on, where its careers page is not on its own domain.
+    const path = isCareersHost(url)
+      ? url.pathname
+      : url.pathname.startsWith('/jobs/') && url.pathname.slice('/jobs'.length)
+    if (path && !company) {
+      const [, orgSlug, ...rest] = path.split('/')
       // Previews use the job's id. They need a session, so they stay here.
-      if (jobs === 'jobs' && orgSlug && !isUuid(jobSlug ?? '')) {
-        const path = url.pathname.slice('/jobs'.length)
-        return Response.redirect(CAREERS_URL + path + url.search, 301)
+      if (orgSlug && !isUuid(rest[0] ?? '')) {
+        const newHostname = await findNewHostname(orgSlug)
+        if (newHostname) {
+          return new Response(null, {
+            status: 301,
+            headers: {
+              Location: `https://${newHostname}/${rest.join('/')}${url.search}`,
+              // The company can lose the domain, and then this is wrong.
+              'Cache-Control': 'no-store',
+            },
+          })
+        }
+        if (CAREERS_URL && !hasOnlyCareers) {
+          return Response.redirect(CAREERS_URL + path + url.search, 301)
+        }
       }
     }
     const response = await domainCompany.run(company, () =>

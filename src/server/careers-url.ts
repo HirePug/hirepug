@@ -1,13 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEnv } from '#/server/env.ts'
 
-/**
- * The public address of a company's careers page, or of one of its jobs. Every
- * public link, canonical URL, sitemap and email uses this.
- */
-export function careersUrl(...path: string[]): string {
+/** Where careers pages are, or with a slug, one company's page, unless it has a
+ * domain of its own. Links use `careersUrl` in db/custom-domains.ts. */
+export function usualCareersUrl(orgSlug?: string): string {
   const { APP_URL, CAREERS_URL } = getEnv()
-  return [CAREERS_URL ?? `${APP_URL}/jobs`, ...path].join('/')
+  const base = CAREERS_URL ?? `${APP_URL}/jobs`
+  return orgSlug ? `${base}/${orgSlug}` : base
 }
 
 /**

@@ -8,9 +8,13 @@ import { defaultStagesSchema } from '#/lib/jobs.ts'
 import { requireAdmin, requireUser } from '#/lib/middleware.ts'
 import { careersSettingsSchema, slugSchema } from '#/lib/schemas.ts'
 import { plans } from '#/server/billing/plans.ts'
-import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
+import { embedScriptUrl, usualCareersUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
-import { getCustomDomain } from '#/server/db/custom-domains.ts'
+import {
+  careersUrl,
+  findCareersHostname,
+  getCustomDomain,
+} from '#/server/db/custom-domains.ts'
 import {
   listOpenDepartments,
   listOpenLocations,
@@ -42,7 +46,9 @@ export const getOrganizationSettings = createServerFn()
     website: membership.website ?? '',
     isOwner: membership.role === 'owner',
     logoUrl: logoUrl(membership.orgId, membership.logoKey),
-    careersBase: careersUrl(),
+    careersBase: usualCareersUrl(),
+    /** Where the careers page is instead, with a verified domain. */
+    careersHostname: await findCareersHostname(membership.slug),
     // What deleting the organization would remove, for owners only.
     ...(membership.role === 'owner' && {
       counts: await countOrganizationData(membership.orgId),
@@ -67,7 +73,7 @@ export const getCareersSettings = createServerFn()
     const organization = (await findOrganization(context.orgId))!
     return {
       slug: organization.slug,
-      url: careersUrl(organization.slug),
+      url: await careersUrl(organization.slug),
       embedScript: embedScriptUrl(),
       jobsFeed: `${getEnv().APP_URL}/api/public/${organization.slug}/jobs.json`,
       boardsFeed: `${getEnv().APP_URL}/api/public/${organization.slug}/jobs.xml`,

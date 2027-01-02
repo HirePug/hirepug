@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { careersUrl } from '#/server/careers-url.ts'
+import { careersUrl } from '#/server/db/custom-domains.ts'
 import { listOpenJobs } from '#/server/db/jobs.ts'
 import { findOrganizationBySlug } from '#/server/db/organizations.ts'
 
@@ -18,11 +18,12 @@ export const Route = createFileRoute('/api/public/$orgSlug/jobs.json')({
           )
         }
         const jobs = await listOpenJobs(organization.id)
+        const url = await careersUrl(organization.slug)
         return Response.json(
           {
             jobs: jobs.map(({ slug, updatedAt, ...job }) => ({
               ...job,
-              url: careersUrl(organization.slug, slug),
+              url: `${url}/${slug}`,
             })),
           },
           {

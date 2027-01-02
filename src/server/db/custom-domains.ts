@@ -6,6 +6,7 @@ import {
   readHostname,
   txtRecord,
 } from '#/lib/custom-domain.ts'
+import { usualCareersUrl } from '#/server/careers-url.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -128,6 +129,28 @@ export async function findDomainCompany(name: string) {
   return company
 }
 
+/** The hostname that this company's careers page is at, if it has a verified one. */
+export async function findCareersHostname(orgSlug: string) {
+  if (!getEnv().CUSTOM_DOMAINS_ENABLED) return
+  const [domain] = await getDb()
+    .select({ hostname: customDomain.hostname })
+    .from(customDomain)
+    .innerJoin(organization, eq(organization.id, customDomain.organizationId))
+    .where(
+      and(eq(organization.slug, orgSlug), eq(customDomain.status, 'verified')),
+    )
+  return domain?.hostname
+}
+
+/**
+ * The public address of a company's careers page. That of a job has its slug
+ * after it. Every public link, canonical URL, sitemap and email uses this.
+ */
+export async function careersUrl(orgSlug: string): Promise<string> {
+  const hostname = await findCareersHostname(orgSlug)
+  return hostname ? `https://${hostname}` : usualCareersUrl(orgSlug)
+}
+
 /** What is wrong with the records of a domain. Throws when DNS cannot be asked. */
 async function findProblems(hostname: string, code: string) {
   const txt = txtRecord(hostname, code)
@@ -226,7 +249,11 @@ export async function checkCustomDomain(
 /** Tells the owners and admins that their domain is no longer verified. */
 async function tellManagers(tx: Tx, orgId: string, hostname: string) {
   const people = await tx
-    .select({ email: user.email, company: organization.name })
+    .select({
+      email: user.email,
+      company: organization.name,
+      slug: organization.slug,
+    })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .innerJoin(organization, eq(organization.id, member.organizationId))
@@ -236,8 +263,8 @@ async function tellManagers(tx: Tx, orgId: string, hostname: string) {
         inArray(member.role, ['owner', 'admin']),
       ),
     )
-  for (const { email, company } of people) {
-    const body = `HirePug did not find the DNS records of ${hostname} for ${GRACE_DAYS} days, so this careers domain of ${company} is no longer verified, and your careers page is no longer shown there.\n\nTo verify it again, check the records at your DNS provider, then press "Check" in HirePug.`
+  for (const { email, company, slug } of people) {
+    const body = `HirePug did not find the DNS records of ${hostname} for ${GRACE_DAYS} days, so this careers domain of ${company} is no longer verified. Links to ${hostname} no longer show your careers page, which is at ${usualCareersUrl(slug)} again.\n\nTo verify it again, check the records at your DNS provider, then press "Check" in HirePug.`
     await queueEmail(
       tx,
       { organizationId: orgId, body },

@@ -45,7 +45,7 @@ If you set `WORKER_MODE=off`, run at least one other process with `WORKER_MODE=o
 
 ## Careers pages on their own hostname
 
-By default, a company's jobs are at `{APP_URL}/jobs/{company}`. With `CAREERS_URL=https://jobs.example.com` they move to `https://jobs.example.com/{company}`, and the old addresses redirect there. That hostname shows careers pages only; the dashboard cannot be reached through it.
+By default, a company's jobs are at `{APP_URL}/jobs/{company}`. With `CAREERS_URL=https://jobs.example.com` they move to `https://jobs.example.com/{company}`, and the old addresses redirect there. That hostname shows careers pages only; the dashboard cannot be reached through it. A company's verified [domain of its own](#custom-domains) comes first: both addresses then redirect to it.
 
 The links with which candidates accept or decline an interview lead to `APP_URL`, so that hostname must be reachable for candidates too.
 
@@ -55,7 +55,7 @@ Point both hostnames at the same app. Your reverse proxy must pass the original 
 
 With `CUSTOM_DOMAINS_ENABLED=true`, owners and admins can claim a subdomain of their own, such as `jobs.acme.com`, under Settings, Careers page. To prove that it is theirs, they create two DNS records: a CNAME record that points at `CUSTOM_DOMAIN_CNAME_TARGET`, and a TXT record with a code. A bare domain such as `acme.com` is not supported, because it cannot have a CNAME record.
 
-A verified domain shows the company's careers page and its open jobs, with the application form, and nothing else of HirePug. The links that HirePug makes, its emails, the job feeds, the sitemap and the canonical tags for search engines still use the usual address.
+A verified domain shows the company's careers page and its open jobs, with the application form, and nothing else of HirePug. The links that HirePug makes, its emails, the addresses in the job feeds, the sitemap and the canonical tags for search engines use the domain, and the company's old addresses redirect to it. This starts as soon as the domain is verified, so HTTPS for it must already work then.
 
 HirePug does not get certificates for these domains: your reverse proxy does. [Custom domains](custom-domains.md) explains how to set that up.
 
