@@ -30,6 +30,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  ignoreSecondClick,
+  stepTitle,
 } from '#/components/ui/dialog.tsx'
 import { rejectSchema } from '#/lib/application.ts'
 import type { Attachment } from '#/lib/application.ts'
@@ -160,17 +162,8 @@ export function RejectDialog({
         <DialogHeader>
           <DialogTitle
             ref={title}
-            tabIndex={-1}
+            {...stepTitle}
             className="pr-8 wrap-anywhere outline-none"
-            // From here, the browser would leave the dialog, which it cannot.
-            onKeyDown={(event) => {
-              if (event.key !== 'Tab' || !event.shiftKey) return
-              event.preventDefault()
-              const buttons = event.currentTarget
-                .closest('[role=dialog]')
-                ?.querySelectorAll('button')
-              buttons?.[buttons.length - 1]?.focus()
-            }}
           >
             {writing ? `Write to ${who}` : `Reject ${who}?`}
           </DialogTitle>
@@ -228,13 +221,7 @@ export function RejectDialog({
             </div>
           )}
           <FormError>{orWithoutEmail(formError, 'reject them')}</FormError>
-          <DialogFooter
-            // The buttons change in place. The second click of a double click
-            // must not reject anyone or close the dialog.
-            onClickCapture={(event) => {
-              if (event.detail > 1) event.preventDefault()
-            }}
-          >
+          <DialogFooter onClickCapture={ignoreSecondClick}>
             {writing ? (
               <Button
                 type="button"

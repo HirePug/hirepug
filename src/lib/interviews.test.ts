@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addDays,
   fromZonedTime,
   interviewSchema,
+  layOutWeek,
+  mondayOf,
   placeInEmail,
   placeOf,
   startedFromSchema,
@@ -82,4 +85,81 @@ it('takes at most 20 earlier attempts, and 100 interviewers in each', () => {
   expect(takes([version(100)], 100)).toBe(true)
   expect(takes([version(101)])).toBe(false)
   expect(takes([], 101)).toBe(false)
+})
+
+it('finds the Monday of a week', () => {
+  for (const [day, monday] of [
+    ['2027-01-04', '2027-01-04'],
+    ['2027-01-03', '2026-12-28'],
+    ['2026-12-31', '2026-12-28'],
+  ] as const)
+    expect(mondayOf(day)).toBe(monday)
+  expect(addDays('2026-12-28', 7)).toBe('2027-01-04')
+})
+
+describe('layOutWeek', () => {
+  /** What is in each day: the place in the list, from and to, and the lane. */
+  const lay = (...items: [string, string, number][]) =>
+    layOutWeek(
+      '2027-01-04',
+      items.map(([date, time, durationMinutes], index) => ({
+        date,
+        time,
+        durationMinutes,
+        index,
+      })),
+    ).flatMap(({ day, blocks }) =>
+      blocks.map(({ item, top, bottom, lane, lanes }) => [
+        day.slice(-2),
+        item.index,
+        `${top}-${bottom}`,
+        `${lane + 1}/${lanes}`,
+      ]),
+    )
+
+  it('puts what overlaps beside each other, and nothing else', () => {
+    expect(
+      lay(
+        ['2027-01-04', '09:00', 60],
+        ['2027-01-04', '09:30', 90],
+        // Free again in the first lane.
+        ['2027-01-04', '10:00', 30],
+        ['2027-01-04', '11:00', 60],
+        ['2027-01-05', '09:00', 60],
+      ),
+    ).toEqual([
+      ['04', 0, '540-600', '1/2'],
+      ['04', 1, '570-660', '2/2'],
+      ['04', 2, '600-630', '1/2'],
+      ['04', 3, '660-720', '1/1'],
+      ['05', 4, '540-600', '1/1'],
+    ])
+  })
+
+  it('goes on after midnight, and stays inside the week', () => {
+    expect(
+      lay(
+        ['2027-01-03', '23:00', 120],
+        ['2027-01-05', '23:30', 60],
+        ['2027-01-10', '23:00', 120],
+        ['2027-01-11', '00:00', 60],
+        ['2027-01-03', '23:00', 60],
+      ),
+    ).toEqual([
+      ['04', 0, '0-60', '1/1'],
+      ['05', 1, '1410-1440', '1/1'],
+      ['06', 1, '0-30', '1/1'],
+      ['10', 2, '1380-1440', '1/1'],
+    ])
+  })
+
+  it('keeps a short one large enough to see', () => {
+    expect(lay(['2027-01-04', '09:00', 5], ['2027-01-04', '23:58', 5])).toEqual(
+      [
+        ['04', 0, '540-555', '1/1'],
+        ['04', 1, '1425-1440', '1/1'],
+        ['05', 1, '0-15', '1/1'],
+      ],
+    )
+  })
 })

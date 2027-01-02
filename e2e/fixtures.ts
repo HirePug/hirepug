@@ -384,6 +384,12 @@ export async function addCandidate(page: Page, name: string, pdf = false) {
   return email
 }
 
+/** Saves an interview whose candidate gets an email: reads that first. */
+export async function sendInvitation(dialog: Locator) {
+  await dialog.getByRole('button', { name: 'Next: Preview' }).click()
+  await dialog.getByRole('button', { name: 'Send and save' }).click()
+}
+
 /** The reason in the reject dialog. */
 export const reasonField = (page: Page) =>
   page.getByRole('combobox', { name: 'Reason (optional)' })

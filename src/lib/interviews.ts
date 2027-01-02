@@ -115,7 +115,10 @@ export const interviewChanged =
 
 /** In its place when the form could not follow that change. */
 export const interviewNotLoaded =
-  'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try Save again in a moment.'
+  'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try again in a moment.'
+
+/** Above a preview that is not the one that was read. */
+export const emailChanged = 'The email has changed. Check it and send again.'
 
 /** The date and time that clocks in a time zone show, as form fields use them. */
 export function toZonedTime(at: Date, timeZone: string) {
@@ -156,4 +159,55 @@ export function fromZonedTime(date: string, time: string, timeZone: string) {
   }
   // The first result can be on the wrong side of a clock change.
   return new Date(wanted - offset(wanted - offset(wanted)))
+}
+
+const DAY = 86_400_000
+
+/** A day, such as "2026-12-22", this many days later. */
+export const addDays = (day: string, count: number) =>
+  new Date(Date.parse(day) + count * DAY).toISOString().slice(0, 10)
+
+/** The first day of its week. */
+export const mondayOf = (day: string) =>
+  addDays(day, -((new Date(day).getUTCDay() + 6) % 7))
+
+/** The least that a block in a week takes, so that it can be seen. */
+const MIN_MINUTES = 15
+const DAY_MINUTES = 1440
+
+/**
+ * Where each item goes in a week: for every day from `monday`, its blocks, in
+ * minutes after midnight. Those that overlap each get a lane beside the others.
+ * shortcut: counts as if no clock changes during an item, which only moves the end
+ * of one that is going on in that hour.
+ */
+export function layOutWeek<
+  T extends { date: string; time: string; durationMinutes: number },
+>(monday: string, items: T[]) {
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = addDays(monday, index)
+    const blocks = items
+      .map((item) => {
+        const start =
+          (Date.parse(`${item.date}T${item.time}Z`) - Date.parse(day)) / 60_000
+        return { item, start, end: start + item.durationMinutes }
+      })
+      .filter(({ start, end }) => start < DAY_MINUTES && end > 0)
+      .map(({ item, start, end }) => {
+        const top = Math.min(Math.max(start, 0), DAY_MINUTES - MIN_MINUTES)
+        const bottom = Math.min(Math.max(end, top + MIN_MINUTES), DAY_MINUTES)
+        return { item, top, bottom, lane: 0, lanes: 1 }
+      })
+      .sort((a, b) => a.top - b.top)
+    let group: typeof blocks = []
+    for (const block of blocks) {
+      const beside = group.filter(({ bottom }) => bottom > block.top)
+      if (beside.length === 0) group = []
+      while (beside.some(({ lane }) => lane === block.lane)) block.lane++
+      group.push(block)
+      const lanes = Math.max(...group.map(({ lane }) => lane)) + 1
+      for (const other of group) other.lanes = lanes
+    }
+    return { day, blocks }
+  })
 }

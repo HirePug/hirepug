@@ -6,6 +6,7 @@ import {
   createDraft,
   expect,
   queryDatabase,
+  sendInvitation,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -397,7 +398,7 @@ test('a new interview starts with the event template of the stage', async ({
   await page.getByLabel('Start time').fill('14:00')
   await page.getByLabel('Notes (optional)').fill('Ask about the gap')
   await email.check()
-  await button(page, 'Save').click()
+  await sendInvitation(dialog(page))
   await expect(dialog(page)).toHaveCount(0)
   await expect(planned(page)).toContainText('30 minutes with Olga Owner')
   await expect(planned(page)).toContainText('+1 555 0100')
@@ -447,7 +448,7 @@ test('a new interview starts with the event template of the stage', async ({
   await type(page).selectOption('Address')
   await expect(page.getByLabel('Address (optional)')).toHaveValue('+1 555 0100')
   await page.getByLabel('Address (optional)').fill('12 Main Street')
-  await button(page, 'Save').click()
+  await sendInvitation(dialog(page))
   await expect(dialog(page)).toHaveCount(0)
   await expect(planned(page)).toContainText('12 Main Street')
   await open(page, '/dashboard')
@@ -507,7 +508,7 @@ test('an interview that is only for the team', async ({ page }) => {
   await expect(invited(page)).toBeEnabled()
   await invited(page).check()
   await expect(page.getByLabel(/^Email the candidate and/)).toBeChecked()
-  await button(page, 'Save').click()
+  await sendInvitation(dialog(page))
   await expect(dialog(page)).toHaveCount(0)
   await expect(planned(page)).not.toContainText('Team only')
   expect((await emails()).filter((email) => email.to_candidate)).toHaveLength(1)

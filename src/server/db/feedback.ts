@@ -5,7 +5,10 @@ import {
   desc,
   eq,
   exists,
+  gt,
   inArray,
+  lt,
+  ne,
   not,
   notInArray,
   or,
@@ -16,6 +19,7 @@ import { noteChanged } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
 import {
+  addDays,
   candidateInvited,
   fromZonedTime,
   interviewChanged,
@@ -24,12 +28,14 @@ import {
   whenText,
 } from '#/lib/interviews.ts'
 import type { InterviewVersion } from '#/lib/interviews.ts'
+import { startOfDay } from '#/lib/schedule.ts'
 import type { EventPlace, EventView } from '#/lib/schedule.ts'
 import { renderCalendar } from '#/server/calendar.ts'
 import { isNotOver } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
 import {
+  NotPreviewed,
   applicationUrl,
   emailCandidates,
   emailTeam,
@@ -426,6 +432,94 @@ export async function listEvents(
   }
 }
 
+/**
+ * What the team of an application's job has in a week, for whoever plans an
+ * interview with them: everything in the company that takes some of their time.
+ * Of a job that the viewer cannot see, only when it is, and who of this team is
+ * there.
+ */
+export function listWeek(
+  viewer: Viewer,
+  {
+    applicationId,
+    interviewId,
+    monday,
+    timeZone,
+  }: {
+    applicationId: string
+    /** The one that is being changed, which is left out. */
+    interviewId?: string
+    /** The first day, in this time zone. */
+    monday: string
+    timeZone: string
+  },
+) {
+  return getDb().transaction(async (tx) => {
+    const jobId = await checkApplication(
+      tx,
+      viewer,
+      applicationId,
+      'workWithCandidates',
+    )
+    const team = (await listJobTeam(viewer.orgId, jobId, tx)).map(
+      ({ id }) => id,
+    )
+    const rows = await tx
+      .select({
+        startsAt: interview.startsAt,
+        durationMinutes: interview.durationMinutes,
+        interviewers: sql<{ id: string; name: string }[]>`(
+          select json_agg(json_build_object('id', ${user.id}, 'name', ${user.name}) order by ${user.name})
+          from ${interviewInterviewer}
+          join ${user} on ${user.id} = ${interviewInterviewer.userId}
+          where ${interviewInterviewer.interviewId} = ${interview.id}
+        )`,
+        isVisible: sql<boolean>`${hasRight(viewer, 'seeCandidates', job.id)}`,
+        candidate: candidate.fullName,
+        job: job.title,
+      })
+      .from(interview)
+      .innerJoin(application, eq(application.id, interview.applicationId))
+      .innerJoin(candidate, eq(candidate.id, application.candidateId))
+      .innerJoin(job, eq(job.id, application.jobId))
+      .where(
+        and(
+          eq(interview.organizationId, viewer.orgId),
+          inArray(interview.status, ['scheduled', 'completed']),
+          // Not for people who were rejected or withdrew.
+          inArray(application.status, ['active', 'hired']),
+          interviewId ? ne(interview.id, interviewId) : undefined,
+          exists(
+            tx
+              .select({ id: interviewInterviewer.id })
+              .from(interviewInterviewer)
+              .where(
+                and(
+                  eq(interviewInterviewer.interviewId, interview.id),
+                  inArray(interviewInterviewer.userId, team),
+                ),
+              ),
+          ),
+          lt(interview.startsAt, startOfDay(addDays(monday, 7), timeZone)),
+          gt(
+            sql`${interview.startsAt} + ${interview.durationMinutes} * interval '1 minute'`,
+            startOfDay(monday, timeZone).toISOString(),
+          ),
+        ),
+      )
+      .orderBy(asc(interview.startsAt), asc(interview.id))
+    return rows.map(
+      ({ isVisible, candidate: name, job: title, interviewers, ...when }) =>
+        isVisible
+          ? { ...when, interviewers, about: { candidate: name, job: title } }
+          : {
+              ...when,
+              interviewers: interviewers.filter(({ id }) => team.includes(id)),
+            },
+    )
+  })
+}
+
 const notScheduled = 'This interview is no longer scheduled.'
 
 const comparable = (version: InterviewVersion) => [
@@ -442,7 +536,9 @@ const comparable = (version: InterviewVersion) => [
 
 const staysAt = (startsAt: Date) => eq(interview.startsAt, startsAt)
 
-/** Updates an interview, or adds one when there is no id. */
+/** Updates an interview, or adds one when there is no id. Nothing is saved when the
+ * candidate would get another email than the one that was `previewed`: this then
+ * returns that email. */
 export function saveInterview(
   viewer: Viewer,
   applicationId: string,
@@ -450,18 +546,21 @@ export function saveInterview(
   {
     interviewerIds,
     sendEmail,
+    previewed,
     date,
     time,
     ...input
   }: InterviewVersion & {
     /** Invites everyone who takes part, or tells them what changed. */
     sendEmail: boolean
+    /** As in `emailCandidates`. */
+    previewed?: string
   },
   /** The interview as the form last showed it, and what the form sent before, of
    * which the answer can be lost. Refused when it is something else by now. */
   known?: InterviewVersion[],
 ) {
-  return getDb().transaction(async (tx) => {
+  const save = async (tx: Tx) => {
     const jobId = await checkApplication(
       tx,
       viewer,
@@ -553,9 +652,23 @@ export function saveInterview(
     )
     if (sendEmail) {
       const previousIds = before.map((row) => row.userId)
-      await emailInterview(tx, viewer.userId, saved.id, 'REQUEST', previousIds)
+      await emailInterview(
+        tx,
+        viewer.userId,
+        saved.id,
+        'REQUEST',
+        previousIds,
+        previewed,
+      )
     }
-  })
+    return undefined
+  }
+  return getDb()
+    .transaction(save)
+    .catch((error: unknown) => {
+      if (error instanceof NotPreviewed) return error.email
+      throw error
+    })
 }
 
 const wasCandidateInvited = async (tx: Tx, interviewId: string) =>
@@ -573,6 +686,7 @@ async function emailInterview(
   method: 'REQUEST' | 'CANCEL',
   /** The interviewers before this change. */
   previousIds: string[] = [],
+  previewed?: string,
 ) {
   const [sent] = await tx
     .update(interview)
@@ -668,6 +782,7 @@ async function emailInterview(
         details: paragraphs(details, instructionsFor(method)),
         action: method === 'REQUEST' ? rsvpActions(interviewId) : undefined,
         interviewId,
+        previewed,
         // Or the candidate would turn up.
         dailyLimit:
           method === 'CANCEL' ? 'counts, but is never refused' : undefined,

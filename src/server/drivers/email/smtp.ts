@@ -1,6 +1,7 @@
 import net from 'node:net'
 import { createTransport } from 'nodemailer'
 import type { Transporter } from 'nodemailer'
+import { CALENDAR_FILE } from '#/server/calendar.ts'
 import type { EmailDriver } from '#/server/drivers/email/index.ts'
 import { senderNamed } from '#/server/drivers/email/from.ts'
 import { getEnv } from '#/server/env.ts'
@@ -48,7 +49,7 @@ export const smtpDriver: EmailDriver = {
         contentType: type,
         content,
       })),
-      icalEvent: calendar && { ...calendar, filename: 'interview.ics' },
+      icalEvent: calendar && { ...calendar, filename: CALENDAR_FILE },
     })
   },
 }

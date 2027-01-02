@@ -10,6 +10,7 @@ import {
   holdSending,
   newVisitor,
   queryDatabase,
+  sendInvitation,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -40,7 +41,7 @@ async function invite(page: Page) {
   await dialog.getByLabel('Start time').fill('14:00')
   await dialog.getByLabel('Notes (optional)').fill('Secret note')
   await dialog.getByLabel(/^Email the candidate/).check()
-  await dialog.getByRole('button', { name: 'Save' }).click()
+  await sendInvitation(dialog)
   await expect(dialog).toHaveCount(0)
 }
 
@@ -216,7 +217,7 @@ test('a press is never lost, doubled or for a time that nobody saw', async ({
   await button(page, 'Edit').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Start time').fill('15:00')
-  await dialog.getByRole('button', { name: 'Save' }).click()
+  await sendInvitation(dialog)
   await expect(dialog).toHaveCount(0)
   await expect(badge(page, 'No answer yet')).toBeVisible()
   await button(visitor, 'Accept instead').click()

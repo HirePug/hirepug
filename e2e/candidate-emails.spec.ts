@@ -8,6 +8,7 @@ import {
   queryDatabase,
   recordedEmails,
   shareJobs,
+  sendInvitation,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -118,7 +119,7 @@ test('mentions and interviews reach teammates, who choose their emails', async (
   const tell = dialog.getByLabel(/^Email the candidate/)
   await expect(tell).not.toBeChecked()
   await tell.check()
-  await dialog.getByRole('button', { name: 'Save' }).click()
+  await sendInvitation(dialog)
   await expect(inTab).toContainText(['Your interview for Clerk'])
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await expect(tell).toBeChecked()

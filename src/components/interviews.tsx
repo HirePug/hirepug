@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ConfirmButton,
   sayNotSaved,
@@ -10,6 +11,7 @@ import {
   useReport,
   whileBusy,
 } from '#/components/actions.tsx'
+import { takeDoubleClick } from '#/components/click-beside.ts'
 import { EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
   InviteCandidateBox,
@@ -25,8 +27,15 @@ import {
 } from '#/components/form.tsx'
 import { PlusIcon, placeIcons } from '#/components/icons.tsx'
 import { RsvpBadges } from '#/components/interview-row.tsx'
+import { InterviewWeek } from '#/components/interview-week.tsx'
+import type { ChosenTime } from '#/components/interview-week.tsx'
 import { Section, TextOrLink } from '#/components/page.tsx'
-import { LocalTime, TimeZoneField, TimeZoneNote } from '#/components/time.tsx'
+import {
+  LocalTime,
+  TimeZoneField,
+  TimeZoneNote,
+  viewerTimeZone,
+} from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
@@ -39,6 +48,8 @@ import {
   DialogHeader,
   DialogTitle,
   fieldsAboveBottom,
+  ignoreSecondClick,
+  stepTitle,
 } from '#/components/ui/dialog.tsx'
 import { orWithoutEmail } from '#/lib/email-limit.ts'
 import {
@@ -50,6 +61,7 @@ import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   candidateInvited,
+  emailChanged,
   interviewChanged,
   interviewNotLoaded,
   interviewSchema,
@@ -66,6 +78,9 @@ type Interview = ApplicationDetails['interviews'][number] & {
    * browser remembers of the page, so it is gone once that is loaded again. */
   isOutdated?: boolean
 }
+
+/** The email to the candidate that a save would send. */
+type Preview = NonNullable<Awaited<ReturnType<typeof saveInterview>>>
 
 type EventTemplate = NonNullable<
   ApplicationDetails['stages'][number]['eventTemplate']
@@ -383,6 +398,58 @@ function InterviewDialog({
     viewerId,
   ]
   const formRef = useRef<HTMLFormElement>(null)
+  // What else the fields have by now, for the week and the button.
+  const [filled, setFilled] = useState<ChosenTime & { sendEmail: boolean }>({
+    date: fields.date ?? '',
+    time: fields.time ?? '',
+    timeZone: fields.timeZone ?? viewerTimeZone(),
+    durationMinutes: Number(fields.durationMinutes),
+    interviewerIds: chosen,
+    sendEmail: interview?.invited ?? false,
+  })
+  const readFields = () => {
+    if (!formRef.current) return
+    const raw = new FormData(formRef.current)
+    const text = (name: string) => String(raw.get(name) ?? '')
+    const date = text('date')
+    setFilled((before) => {
+      const next = {
+        // While someone types the year, it starts as "0002".
+        date: date.startsWith('0') ? before.date : date,
+        time: text('time'),
+        timeZone: text('timeZone'),
+        durationMinutes: Number(text('durationMinutes')),
+        interviewerIds: raw.getAll('interviewer').map(String),
+        sendEmail: raw.has('sendEmail'),
+      }
+      return JSON.stringify(next) === JSON.stringify(before) ? before : next
+    })
+  }
+  const choose = (date: string, time: string) => {
+    for (const [name, value] of Object.entries({ date, time })) {
+      const field = formRef.current?.querySelector<HTMLInputElement>(
+        `[name=${name}]`,
+      )
+      if (field) field.value = value
+    }
+    setErrors((found) => ({ ...found, date: undefined, time: undefined }))
+    readFields()
+  }
+  // What the candidate gets, once it is there to read.
+  const [preview, setPreview] = useState<Preview>()
+  const title = useRef<HTMLHeadingElement>(null)
+  /** Whether the candidate gets an email, which the next press then shows. */
+  const isAsking =
+    filled.sendEmail && includeCandidate && !job.isSample && !preview
+  function goTo(next?: Preview) {
+    flushSync(() => {
+      setPreview(next)
+      clearErrors()
+    })
+    title.current?.focus()
+    // The steps are not equally tall or wide, as in the reject dialog.
+    takeDoubleClick(title.current)
+  }
   // A teammate changed it meanwhile, or moved the candidate to another stage. Saving
   // would put the old values back. What someone changed here stays.
   const shown = useRef({ interview, fields })
@@ -408,6 +475,7 @@ function InterviewDialog({
       if (box.checked === isOn(before)) box.checked = isOn(interview)
     }
   }, [interview, template])
+  useLayoutEffect(readFields, [interview, template])
   // What was sent from here. An answer can be lost, and what is stored is then the
   // viewer's own.
   const attempts = useRef<InterviewVersion[]>([])
@@ -431,7 +499,7 @@ function InterviewDialog({
       ?.interviews.some(
         (row: Interview) => row.id === interview?.id && row.isOutdated,
       )
-  const { form, errors, formError, pending } = useForm(
+  const { form, errors, setErrors, clearErrors, formError, pending } = useForm(
     interviewSchema,
     async (input, raw) => {
       // In one order, so that the same version is never sent twice below.
@@ -439,17 +507,22 @@ function InterviewDialog({
       if (interviewerIds.length === 0) {
         throw new Error('Choose at least one interviewer.')
       }
-      if (interview) onSaving(interview.id)
       const earlier = attempts.current
-      const version = { ...input, includeCandidate, interviewerIds }
-      attempts.current = [
-        ...earlier.filter(
-          (other) => JSON.stringify(other) !== JSON.stringify(version),
-        ),
-        version,
-      ].slice(-maxAttempts)
+      // The preview has the candidate, also when a newer event template would not.
+      if (isAsking) setChosenInvite(true)
+      else {
+        if (interview) onSaving(interview.id)
+        const version = { ...input, includeCandidate, interviewerIds }
+        attempts.current = [
+          ...earlier.filter(
+            (other) => JSON.stringify(other) !== JSON.stringify(version),
+          ),
+          version,
+        ].slice(-maxAttempts)
+      }
+      let unread: Preview | undefined
       try {
-        await orRefused(
+        unread = await orRefused(
           saveInterview({
             data: {
               ...input,
@@ -465,30 +538,43 @@ function InterviewDialog({
               },
               interviewerIds,
               sendEmail: raw.has('sendEmail'),
+              previewed: preview?.version ?? '',
             },
           }),
         )
         // Before the reload, which can fail.
-        markOutdated()
+        if (!unread) markOutdated()
       } catch (error) {
+        const isChanged = errorMessage(error) === interviewChanged
         // It can be saved all the same, when only the answer was lost.
-        markOutdated()
+        if (!isAsking || isChanged) markOutdated()
         // A teammate may have closed it. The error does not wait for that.
         const reload = queryClient.invalidateQueries({ queryKey: jobsKey })
         // But the form follows a newer version before Save works again.
-        if (errorMessage(error) === interviewChanged) {
+        if (isChanged) {
           await reload
+          // To the fields, which have the newer version.
+          if (preview && formRef.current) goTo()
           if (isMarked()) throw new Error(interviewNotLoaded)
         }
         throw error
       } finally {
-        if (interview) onAnswer(interview.id)
+        if (interview && !isAsking) onAnswer(interview.id)
+      }
+      if (unread) {
+        // Nothing was to be saved yet, and closed in the meantime.
+        if (!preview) return formRef.current ? goTo(unread) : undefined
+        // Also when closed meanwhile: then a toast says that nothing was saved.
+        setPreview(unread)
+        throw new Error(emailChanged)
       }
       await report('Interview saved')
       // Without its form, this dialog is closed. Another can be open by now.
       if (formRef.current) onClose()
     },
     (message) =>
+      // Nothing was to be saved yet.
+      !isAsking &&
       sayNotSaved(
         `The interview with ${candidate.fullName} was not saved.`,
         [interviewChanged, interviewNotLoaded].includes(message)
@@ -500,132 +586,224 @@ function InterviewDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         // Without the line about the event template, nothing describes it.
-        {...(!template && { 'aria-describedby': undefined })}
-        className={fieldsAboveBottom}
+        {...((!template || preview) && { 'aria-describedby': undefined })}
+        className={`${fieldsAboveBottom} ${preview ? 'sm:max-w-[560px]' : 'lg:max-w-[min(72rem,calc(100%-2rem))]'}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus()
         }}
       >
         <DialogHeader>
-          <DialogTitle>
-            {interview ? 'Edit interview' : 'Add interview'}
+          <DialogTitle ref={title} {...stepTitle} className="pr-8 outline-none">
+            {preview
+              ? candidateKnows
+                ? 'Preview the change'
+                : 'Preview the invitation'
+              : interview
+                ? 'Edit interview'
+                : 'Add interview'}
           </DialogTitle>
-          {template && (
+          {template && !preview && (
             <DialogDescription className="wrap-anywhere">
               Filled in from the event template "{template.name}".
             </DialogDescription>
           )}
         </DialogHeader>
-        <form {...form} ref={formRef} className="grid gap-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              label="Date"
-              name="date"
-              type="date"
-              defaultValue={fields.date}
-              error={errors.date}
-            />
-            <Field
-              label="Start time"
-              name="time"
-              type="time"
-              defaultValue={fields.time}
-              error={errors.time}
-            />
-            <Field
-              label="Length in minutes"
-              name="durationMinutes"
-              type="number"
-              min={5}
-              step={5}
-              defaultValue={fields.durationMinutes}
-              error={errors.durationMinutes}
-            />
-            <TimeZoneField
-              name="timeZone"
-              timeZone={interview?.timeZone}
-              error={errors.timeZone}
-            />
-          </div>
-          <fieldset>
-            <legend className="mb-2 font-semibold">Interviewers</legend>
-            <div className="grid max-h-44 gap-1 overflow-y-auto">
-              {team.map((person) => (
-                <label
-                  key={person.id}
-                  className="flex min-h-11 items-center gap-2.5"
-                >
-                  <input
-                    type="checkbox"
-                    name="interviewer"
-                    value={person.id}
-                    defaultChecked={chosen.includes(person.id)}
-                    className="size-4 accent-primary"
-                  />
-                  {person.name}
-                </label>
-              ))}
+        <form
+          {...form}
+          ref={formRef}
+          onChange={readFields}
+          className="grid grid-cols-1 gap-4"
+        >
+          {/* It stays in the form, so that Back finds everything as it was. */}
+          <div
+            hidden={preview !== undefined}
+            className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(22rem,2fr)_minmax(0,3fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6"
+          >
+            <div className="grid gap-4 self-start sm:grid-cols-2">
+              <Field
+                label="Date"
+                name="date"
+                type="date"
+                defaultValue={fields.date}
+                error={errors.date}
+              />
+              <Field
+                label="Start time"
+                name="time"
+                type="time"
+                defaultValue={fields.time}
+                error={errors.time}
+              />
+              <Field
+                label="Length in minutes"
+                name="durationMinutes"
+                type="number"
+                min={5}
+                step={5}
+                defaultValue={fields.durationMinutes}
+                error={errors.durationMinutes}
+              />
+              <TimeZoneField
+                name="timeZone"
+                timeZone={interview?.timeZone}
+                error={errors.timeZone}
+              />
             </div>
-          </fieldset>
-          <PlaceFields
-            type={locationType}
-            onTypeChange={setChosenType}
-            includeCandidate={includeCandidate}
-            typeError={errors.locationType}
-            place={{
-              name: 'locationOrLink',
-              defaultValue: fields.locationOrLink,
-              error: errors.locationOrLink,
-            }}
-            instructions={{
-              name: 'instructions',
-              defaultValue: fields.instructions,
-              error: errors.instructions,
-            }}
-          />
-          <TextareaField
-            label="Notes (optional)"
-            name="notes"
-            defaultValue={fields.notes}
-            error={errors.notes}
-          />
-          <InviteCandidateBox
-            checked={includeCandidate}
-            disabled={candidateKnows}
-            hint={candidateKnows && candidateInvited}
-            onChange={setChosenInvite}
-          />
-          <label className="flex items-start gap-2.5 leading-normal">
-            <input
-              type="checkbox"
-              name="sendEmail"
-              // People who were invited should hear about changes.
-              defaultChecked={interview?.invited}
-              className="mt-1 size-4 shrink-0 accent-primary"
-            />
-            <span>
-              {job.isSample
-                ? 'Email the interviewers, with a calendar file. Sample candidates never get emails.'
-                : includeCandidate
-                  ? 'Email the candidate and the interviewers, with a calendar file. The candidate does not see the notes.'
-                  : 'Email the interviewers, with a calendar file.'}
-            </span>
-          </label>
-          <EmailNotSetUp />
+            <div className="grid grid-cols-1 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+              <InterviewWeek
+                applicationId={applicationId}
+                interviewId={interview?.id}
+                chosen={filled}
+                onChoose={choose}
+              />
+            </div>
+            <div className="grid grid-cols-1 content-start gap-4">
+              <fieldset>
+                <legend className="mb-2 font-semibold">Interviewers</legend>
+                <div className="grid max-h-44 gap-1 overflow-y-auto">
+                  {team.map((person) => (
+                    <label
+                      key={person.id}
+                      className="flex min-h-11 items-center gap-2.5"
+                    >
+                      <input
+                        type="checkbox"
+                        name="interviewer"
+                        value={person.id}
+                        defaultChecked={chosen.includes(person.id)}
+                        className="size-4 accent-primary"
+                      />
+                      {person.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <PlaceFields
+                type={locationType}
+                onTypeChange={setChosenType}
+                includeCandidate={includeCandidate}
+                typeError={errors.locationType}
+                place={{
+                  name: 'locationOrLink',
+                  defaultValue: fields.locationOrLink,
+                  error: errors.locationOrLink,
+                }}
+                instructions={{
+                  name: 'instructions',
+                  defaultValue: fields.instructions,
+                  error: errors.instructions,
+                }}
+              />
+              <TextareaField
+                label="Notes (optional)"
+                name="notes"
+                defaultValue={fields.notes}
+                error={errors.notes}
+              />
+              <InviteCandidateBox
+                checked={includeCandidate}
+                disabled={candidateKnows}
+                hint={candidateKnows && candidateInvited}
+                onChange={setChosenInvite}
+              />
+              <label className="flex items-start gap-2.5 leading-normal">
+                <input
+                  type="checkbox"
+                  name="sendEmail"
+                  // People who were invited should hear about changes.
+                  defaultChecked={interview?.invited}
+                  className="mt-1 size-4 shrink-0 accent-primary"
+                />
+                <span>
+                  {job.isSample
+                    ? 'Email the interviewers, with a calendar file. Sample candidates never get emails.'
+                    : includeCandidate
+                      ? 'Email the candidate and the interviewers, with a calendar file. The candidate does not see the notes.'
+                      : 'Email the interviewers, with a calendar file.'}
+                </span>
+              </label>
+              <EmailNotSetUp />
+            </div>
+          </div>
+          {preview && <EmailPreview email={preview} />}
           <DialogBottom>
             <FormError>{orWithoutEmail(formError, 'save it')}</FormError>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="outline">
-                  Cancel
+            <DialogFooter onClickCapture={ignoreSecondClick}>
+              {preview ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => goTo()}
+                >
+                  Back
                 </Button>
-              </DialogClose>
-              <SubmitButton pending={pending}>Save</SubmitButton>
+              ) : (
+                <DialogClose asChild>
+                  <Button type="button" variant="outline">
+                    Cancel
+                  </Button>
+                </DialogClose>
+              )}
+              <SubmitButton pending={pending}>
+                {preview
+                  ? pending
+                    ? 'Sending…'
+                    : 'Send and save'
+                  : isAsking
+                    ? pending
+                      ? 'Loading preview…'
+                      : 'Next: Preview'
+                    : 'Save'}
+              </SubmitButton>
             </DialogFooter>
           </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The email that the candidate gets, as it will be sent. */
+function EmailPreview({ email }: { email: Preview }) {
+  const facts = {
+    From: email.from,
+    To: `${email.name} <${email.to}>`,
+    Subject: email.subject,
+    Attachments: email.attachments.join(', '),
+  }
+  return (
+    <div className="grid grid-cols-1 gap-4 leading-normal wrap-anywhere">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+        {Object.entries(facts).map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="font-sans">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="grid grid-cols-1 gap-4 rounded-2xl bg-tint px-4 py-3">
+        <p data-body className="whitespace-pre-line">
+          {email.body}
+        </p>
+        {email.actions.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {email.actions.map((label) => (
+              // Only what the button looks like.
+              <span
+                key={label}
+                className="rounded-lg bg-foreground px-4 py-2 text-background"
+              >
+                {label}
+              </span>
+            ))}
+          </div>
+        )}
+        <p className="text-sm text-muted-foreground">{email.footer}</p>
+      </div>
+      <p>The interviewers get their own email with a calendar file.</p>
+      <EmailNotSetUp />
+    </div>
   )
 }

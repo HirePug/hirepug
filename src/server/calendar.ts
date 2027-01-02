@@ -2,6 +2,9 @@ import { senderAddress } from '#/server/drivers/email/from.ts'
 
 // Calendar files (iCalendar, RFC 5545) for invitations and feeds of interviews.
 
+/** What the file of an invitation is called. */
+export const CALENDAR_FILE = 'interview.ics'
+
 export type CalendarEvent = {
   method: 'REQUEST' | 'CANCEL'
   /** The same for every version of an event, so calendars update it. */

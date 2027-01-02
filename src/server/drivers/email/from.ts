@@ -6,9 +6,12 @@ export function senderAddress(): string {
   return from.match(/<([^>]+)>/)?.[1] ?? from
 }
 
+/** The name of a person, as the one who gets their email sees it. People choose
+ * their names, which must not add an address or a header. */
+export const senderName = (name: string) => name.replace(/["\\<>\p{Cc}]/gu, ' ')
+
 /** EMAIL_FROM, with the name of a person in place of the one in it. */
 export function senderNamed(name: string | undefined): string | undefined {
   if (!name) return getEnv().EMAIL_FROM
-  // People choose their names, which must not add an address or a header.
-  return `"${name.replace(/["\\<>\p{Cc}]/gu, ' ')}" <${senderAddress()}>`
+  return `"${senderName(name)}" <${senderAddress()}>`
 }
