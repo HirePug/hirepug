@@ -589,7 +589,8 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   await expect(list).toBeVisible()
 
   const edit = () => page.getByRole('link', { name: 'Edit Hello' }).click()
-  const toList = () => page.getByRole('link', { name: /templates/i }).click()
+  const toList = () =>
+    page.getByRole('link', { name: 'Email templates' }).click()
   // Leaves during a save. Before one, it says that there is something to lose.
   const allTemplates = () => button(page, 'All templates').click()
   const sendTest = button(page, 'Send me a test')

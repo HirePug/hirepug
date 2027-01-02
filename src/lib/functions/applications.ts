@@ -684,9 +684,14 @@ export const saveInterview = createServerFn({ method: 'POST' })
   .validator(
     z.strictObject({
       ...interviewSchema.shape,
+      includeCandidate: z.boolean(),
       applicationId: id,
       interview: interviewSchema
-        .extend({ id, interviewerIds: z.array(id) })
+        .extend({
+          id,
+          includeCandidate: z.boolean(),
+          interviewerIds: z.array(id),
+        })
         .optional(),
       interviewerIds: z.array(id).max(100),
       sendEmail: z.boolean(),

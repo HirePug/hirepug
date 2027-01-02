@@ -373,6 +373,8 @@ export const defaultStagesSchema = z
       kind: z.enum(stageKinds),
       /** One from the settings, whose traits a new job copies. */
       scorecardId: z.uuid().optional(),
+      /** One from the settings, which the stage of a new job then has too. */
+      eventTemplateId: z.uuid().optional(),
     }),
   )
   .max(100, 'Use at most 100 stages.')

@@ -63,6 +63,7 @@ import {
   seesPool,
   seesReview,
 } from '#/server/db/job-access.ts'
+import { eventTemplateColumns } from '#/server/db/event-templates.ts'
 import { findAttached, isTemplateFile } from '#/server/db/files.ts'
 import type { Attached } from '#/server/db/files.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
@@ -82,6 +83,7 @@ import {
   candidateTag,
   emailAttachment,
   emailMessage,
+  eventTemplate,
   file,
   interview,
   job,
@@ -382,6 +384,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
   const next = getDb()
     .select({
       startsAt: interview.startsAt,
+      locationType: interview.locationType,
       locationOrLink: interview.locationOrLink,
     })
     .from(interview)
@@ -410,6 +413,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
       hasNewEmail: hasNewEmail(viewer),
       interview: {
         startsAt: next.startsAt,
+        locationType: next.locationType,
         locationOrLink: next.locationOrLink,
       },
     })
@@ -1321,8 +1325,11 @@ export async function findApplication(
           name: stage.name,
           kind: stage.kind,
           scorecard: stage.scorecard,
+          /** What a new interview starts with. */
+          eventTemplate: { name: eventTemplate.name, ...eventTemplateColumns },
         })
         .from(stage)
+        .leftJoin(eventTemplate, eq(eventTemplate.id, stage.eventTemplateId))
         .where(eq(stage.jobId, found.job.id))
         .orderBy(asc(stage.position)),
       db

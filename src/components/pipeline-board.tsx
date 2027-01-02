@@ -385,6 +385,7 @@ function CardItem({
  * card keeps its height when the browser fills in the day. */
 function NextInterview({
   startsAt,
+  locationType,
   locationOrLink,
 }: NonNullable<BoardCard['interview']>) {
   const hydrated = useHydrated()
@@ -396,7 +397,7 @@ function NextInterview({
     >
       Interview
       {hydrated && ` ${describeDay(day(startsAt), day(new Date())).brief}`}
-      {isLink(locationOrLink) && (
+      {locationType === 'video' && isLink(locationOrLink) && (
         <VideoIcon
           role="img"
           aria-hidden={undefined}

@@ -611,7 +611,7 @@ test('an open interview follows what a teammate changes', async ({
   )
   await expect(dialog(page).getByLabel('Start time')).toHaveValue('13:15')
   await expect(zone).toHaveValue('Asia/Tokyo')
-  await expect(dialog(page).getByLabel(/^Location/)).toHaveValue('Room 2')
+  await expect(dialog(page).getByLabel(/^Meeting link/)).toHaveValue('Room 2')
   await expect(box('Olga Owner')).toBeChecked()
   await expect(box('Mia Mate')).toBeChecked()
   await expect(box(/^Email the candidate/)).toBeChecked()

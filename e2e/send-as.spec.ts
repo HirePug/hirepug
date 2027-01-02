@@ -26,7 +26,7 @@ const messages = (page: Page) =>
 const signature = (page: Page) => page.getByLabel('Signature')
 const saveSignature = (page: Page) =>
   page.getByRole('button', { name: 'Save', exact: true })
-const template = (page: Page) => page.getByLabel('Template')
+const template = (page: Page) => page.getByLabel('Template', { exact: true })
 const isTemplateSave = (request: Request) =>
   !!request.postData()?.includes('confirmationTemplateId')
 const chosenTemplate = (page: Page) => template(page).locator('option:checked')

@@ -32,6 +32,7 @@ import { Route as AppSettingsAuditRouteImport } from './routes/_app/settings/aud
 import { Route as AppSettingsBillingRouteImport } from './routes/_app/settings/billing'
 import { Route as AppSettingsCareersRouteImport } from './routes/_app/settings/careers'
 import { Route as AppSettingsDepartmentsRouteImport } from './routes/_app/settings/departments'
+import { Route as AppSettingsEventTemplatesRouteImport } from './routes/_app/settings/event-templates'
 import { Route as AppSettingsLocationsRouteImport } from './routes/_app/settings/locations'
 import { Route as AppSettingsOrganizationRouteImport } from './routes/_app/settings/organization'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
@@ -192,6 +193,12 @@ const AppSettingsDepartmentsRoute = AppSettingsDepartmentsRouteImport.update({
   path: '/departments',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsEventTemplatesRoute =
+  AppSettingsEventTemplatesRouteImport.update({
+    id: '/event-templates',
+    path: '/event-templates',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
 const AppSettingsLocationsRoute = AppSettingsLocationsRouteImport.update({
   id: '/locations',
   path: '/locations',
@@ -456,6 +463,7 @@ export interface FileRoutesByFullPath {
   '/settings/billing': typeof AppSettingsBillingRoute
   '/settings/careers': typeof AppSettingsCareersRoute
   '/settings/departments': typeof AppSettingsDepartmentsRoute
+  '/settings/event-templates': typeof AppSettingsEventTemplatesRoute
   '/settings/locations': typeof AppSettingsLocationsRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
@@ -522,6 +530,7 @@ export interface FileRoutesByTo {
   '/settings/billing': typeof AppSettingsBillingRoute
   '/settings/careers': typeof AppSettingsCareersRoute
   '/settings/departments': typeof AppSettingsDepartmentsRoute
+  '/settings/event-templates': typeof AppSettingsEventTemplatesRoute
   '/settings/locations': typeof AppSettingsLocationsRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
@@ -592,6 +601,7 @@ export interface FileRoutesById {
   '/_app/settings/billing': typeof AppSettingsBillingRoute
   '/_app/settings/careers': typeof AppSettingsCareersRoute
   '/_app/settings/departments': typeof AppSettingsDepartmentsRoute
+  '/_app/settings/event-templates': typeof AppSettingsEventTemplatesRoute
   '/_app/settings/locations': typeof AppSettingsLocationsRoute
   '/_app/settings/organization': typeof AppSettingsOrganizationRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
@@ -662,6 +672,7 @@ export interface FileRouteTypes {
     | '/settings/billing'
     | '/settings/careers'
     | '/settings/departments'
+    | '/settings/event-templates'
     | '/settings/locations'
     | '/settings/organization'
     | '/settings/privacy'
@@ -728,6 +739,7 @@ export interface FileRouteTypes {
     | '/settings/billing'
     | '/settings/careers'
     | '/settings/departments'
+    | '/settings/event-templates'
     | '/settings/locations'
     | '/settings/organization'
     | '/settings/privacy'
@@ -797,6 +809,7 @@ export interface FileRouteTypes {
     | '/_app/settings/billing'
     | '/_app/settings/careers'
     | '/_app/settings/departments'
+    | '/_app/settings/event-templates'
     | '/_app/settings/locations'
     | '/_app/settings/organization'
     | '/_app/settings/privacy'
@@ -1032,6 +1045,13 @@ declare module '@tanstack/react-router' {
       path: '/departments'
       fullPath: '/settings/departments'
       preLoaderRoute: typeof AppSettingsDepartmentsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/event-templates': {
+      id: '/_app/settings/event-templates'
+      path: '/event-templates'
+      fullPath: '/settings/event-templates'
+      preLoaderRoute: typeof AppSettingsEventTemplatesRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/locations': {
@@ -1357,6 +1377,7 @@ interface AppSettingsRouteChildren {
   AppSettingsBillingRoute: typeof AppSettingsBillingRoute
   AppSettingsCareersRoute: typeof AppSettingsCareersRoute
   AppSettingsDepartmentsRoute: typeof AppSettingsDepartmentsRoute
+  AppSettingsEventTemplatesRoute: typeof AppSettingsEventTemplatesRoute
   AppSettingsLocationsRoute: typeof AppSettingsLocationsRoute
   AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
@@ -1377,6 +1398,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsBillingRoute: AppSettingsBillingRoute,
   AppSettingsCareersRoute: AppSettingsCareersRoute,
   AppSettingsDepartmentsRoute: AppSettingsDepartmentsRoute,
+  AppSettingsEventTemplatesRoute: AppSettingsEventTemplatesRoute,
   AppSettingsLocationsRoute: AppSettingsLocationsRoute,
   AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,

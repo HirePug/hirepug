@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { fromZonedTime, interviewSchema, toZonedTime } from './interviews.ts'
+import {
+  fromZonedTime,
+  interviewSchema,
+  placeInEmail,
+  placeOf,
+  toZonedTime,
+} from './interviews.ts'
 
 describe('fromZonedTime', () => {
   it.each([
@@ -26,7 +32,9 @@ it('refuses dates, times and zones that do not exist', () => {
     time: '24:00',
     timeZone: 'Mars/Olympus',
     durationMinutes: '',
+    locationType: 'letter',
     locationOrLink: '',
+    instructions: '',
     notes: '',
   })
   expect(result.error?.issues.map((issue) => issue.path[0])).toEqual([
@@ -34,5 +42,19 @@ it('refuses dates, times and zones that do not exist', () => {
     'time',
     'timeZone',
     'durationMinutes',
+    'locationType',
   ])
+})
+
+it.each([
+  ['video', 'https://meet.example/x', 'https://meet.example/x'],
+  ['video', '', 'Video call'],
+  ['video', 'Ask Ada', 'Video call: Ask Ada'],
+  ['phone', '', 'Phone call'],
+  ['phone', '+1 555 0100', 'Phone call: +1 555 0100'],
+  ['address', '12 Main Street', '12 Main Street'],
+  ['address', '', ''],
+] as const)('a %s at "%s" is "%s" in an email', (type, text, inEmail) => {
+  expect(placeInEmail(type, text)).toBe(inEmail)
+  expect(placeOf(type, text)).toBe(text || inEmail)
 })
