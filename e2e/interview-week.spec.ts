@@ -88,6 +88,43 @@ const marked = (page: Page) =>
     }),
   )
 
+/** Presses the slot in the lower right corner of the week, which is partly out of
+ * sight there. The week stays where it is. */
+async function pressAtTheEdge(page: Page) {
+  const place = () =>
+    week(page).evaluate((box) => {
+      const { right, bottom } = box.getBoundingClientRect()
+      const [x, y] = [right - 24, bottom - 24]
+      const at = document.elementFromPoint(x, y) as HTMLElement
+      return {
+        x,
+        y,
+        scroll: [box.scrollLeft, box.scrollTop],
+        slot: [at.parentElement?.dataset.day, at.dataset.slot],
+        // How much of the day and the hour after the press is out of sight.
+        isCut:
+          at.getBoundingClientRect().right > right + 1 ||
+          at.getBoundingClientRect().bottom + 44 > bottom,
+      }
+    })
+  const before = await place()
+  expect(before.isCut).toBe(true)
+  // Not `click` of the slot, which would scroll to it first.
+  await page.mouse.click(before.x, before.y)
+  await expect(date(page)).toHaveValue(before.slot[0]!)
+  await expect(time(page)).toHaveValue(before.slot[1]!)
+  await expect(mark(page)).toHaveCount(1)
+  const after = await week(page).evaluate((box) => {
+    const { right, bottom } = box.getBoundingClientRect()
+    return {
+      x: right - 24,
+      y: bottom - 24,
+      scroll: [box.scrollLeft, box.scrollTop],
+    }
+  })
+  expect(after).toEqual({ x: before.x, y: before.y, scroll: before.scroll })
+}
+
 /** Neither the page nor the dialog is wider than the window. */
 const fits = async (page: Page) =>
   expect(
@@ -170,6 +207,10 @@ test('a time from the week, and an email that is read before it goes', async ({
   // Nothing is saved by it, and the errors of what was empty are gone.
   await button(page, 'Save').click()
   await expect(dialog(page).getByText('Choose a time.')).toBeVisible()
+  await pressAtTheEdge(page)
+  // A time that is typed is brought into sight.
+  await time(page).fill('20:00')
+  await expect(mark(page)).toBeInViewport({ ratio: 1 })
   await slot(page, '2099-01-07', '14:30').click()
   await expect(dialog(page).getByText('Choose a time.')).toHaveCount(0)
   await expect(date(page)).toHaveValue('2099-01-07')
@@ -535,6 +576,12 @@ test('the form and the preview fit on a phone with the longest names', async ({
   await dialog(page).evaluate((part) => part.scrollTo(0, 0))
   await button(page, 'Cancel').click({ trial: true, position: { x: 8, y: 24 } })
   // The day at the other end of the week is in sight inside the box.
+  await week(page).scrollIntoViewIfNeeded()
+  await expect(mark(page)).toBeInViewport()
+  await week(page).evaluate((box) => box.scrollTo(0, box.scrollTop))
+  await pressAtTheEdge(page)
+  await date(page).fill('2099-01-10')
+  await time(page).fill('09:00')
   await week(page).scrollIntoViewIfNeeded()
   await expect(mark(page)).toBeInViewport()
   await expectAccessible(page)

@@ -83,7 +83,13 @@ export function InterviewWeek({
 
   const box = useRef<HTMLDivElement>(null)
   const isOpened = useRef(false)
+  // The last half hour that was pressed, which is in sight.
+  const pressed = useRef<string>(undefined)
   useLayoutEffect(() => {
+    const isPressed = pressed.current === `${date} ${time}`
+    pressed.current = undefined
+    // Nothing moves under the pointer, or the next press is for another time.
+    if (isPressed) return
     const { current } = box
     const columns = current?.querySelectorAll<HTMLElement>('[data-day]')
     const column = columns?.[0]
@@ -225,7 +231,9 @@ export function InterviewWeek({
               onClick={({ currentTarget, clientY }) => {
                 const { top, height } = currentTarget.getBoundingClientRect()
                 const slot = slots[Math.floor(((clientY - top) / height) * 48)]
-                if (slot) onChoose(day, slot)
+                if (!slot) return
+                pressed.current = `${day} ${slot}`
+                onChoose(day, slot)
               }}
             >
               {slots.map((slot) => (
