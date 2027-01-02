@@ -74,6 +74,18 @@ export function LocalTime({
   )
 }
 
+/** A text with a day in it, in the viewer's time zone. On lines of its own, so
+ * that nothing moves and no gap is left when the browser fills in the day. */
+export function TextWithDay({ text }: { text: (zone: string) => string }) {
+  const timeZone = useTimeZone()
+  return (
+    <span className="grid *:[grid-area:1/1]">
+      <RoomForAnyDay text={text} />
+      <span>{text(timeZone)}</span>
+    </span>
+  )
+}
+
 /** The browser's time zone, or UTC when it reports none, or one that `Intl`
  * refuses, such as "Etc/Unknown". */
 export function viewerTimeZone() {

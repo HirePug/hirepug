@@ -20,6 +20,7 @@ import { rsvpAnswers, whenText } from '#/lib/interviews.ts'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { isShown } from '#/lib/page-sections.ts'
 import { isUuid } from '#/lib/schemas.ts'
+import { isOver } from '#/lib/two-factor-policy.ts'
 import {
   readResume,
   receiveApplication,
@@ -171,7 +172,8 @@ export type PublicJob = Awaited<ReturnType<typeof publicJob>>
 const jobAddress = z.object({ orgSlug: z.string(), jobSlug: z.string() })
 
 /** The public job page. Jobs that are not open are only for
- * team members who can see them. For everyone else the answer is the same as for
+ * team members who can see them, once they have set up two-factor sign-in where
+ * that is required. For everyone else the answer is the same as for
  * a job that never was: only the company's name. So it is for everyone on a
  * company's own domain. */
 export const getPublicJob = createServerFn()
@@ -191,7 +193,10 @@ export const getPublicJob = createServerFn()
       const membership =
         session && (await findMembership(session.user.id, organization.id))
       // Also undefined when they are in another organization.
-      const visible = membership && (await findJob(membership, job.id))
+      const visible =
+        membership &&
+        !isOver(membership.twoFactorDue) &&
+        (await findJob(membership, job.id))
       if (!visible) throw notFound({ data: organization.name })
     }
     return {

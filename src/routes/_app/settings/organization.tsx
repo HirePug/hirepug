@@ -1,31 +1,55 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
-import { sayNotSaved } from '#/components/actions.tsx'
+import {
+  Link,
+  createFileRoute,
+  useHydrated,
+  useRouter,
+} from '@tanstack/react-router'
+import { useId, useRef, useState } from 'react'
+import { sayNotSaved, whileBusy } from '#/components/actions.tsx'
 import {
   useFormSave,
   useUnsavedQuestion,
 } from '#/components/candidate-stepper.tsx'
 import { ExportLink, useIsDownloadWaiting } from '#/components/export-link.tsx'
-import { errorMessage, unwrap, useIsOpen } from '#/components/form.tsx'
+import {
+  FormError,
+  errorMessage,
+  unwrap,
+  useIsOpen,
+} from '#/components/form.tsx'
 import { UploadIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
 import { SaveBar } from '#/components/save-bar.tsx'
 import { SlugField, noteClass } from '#/components/slug-field.tsx'
 import type { FieldNote } from '#/components/slug-field.tsx'
+import { TextWithDay } from '#/components/time.tsx'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { authClient } from '#/lib/auth-client.ts'
 import {
   organizationSettingsQuery,
   removeLogo,
+  saveTwoFactorRequired,
   uploadLogo,
 } from '#/lib/functions/organization.ts'
 import { deleteOrganization } from '#/lib/functions/privacy.ts'
+import { twoFactorQuery, viewerQuery } from '#/lib/functions/session.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
 import { isWebAddress, withProtocol } from '#/lib/settings.ts'
+import { formatDay } from '#/lib/two-factor-policy.ts'
 
 export const Route = createFileRoute('/_app/settings/organization')({
   // As for job details: the form keeps the values it starts with.
@@ -48,6 +72,7 @@ function OrganizationSettings() {
     <>
       <LogoSection />
       <DetailsSection />
+      <TwoFactorPolicySection />
       {data.counts && (
         <DeleteSection
           name={data.name}
@@ -332,6 +357,152 @@ function DetailsSection() {
         }}
         note={note}
       />
+    </Section>
+  )
+}
+
+// Or a line can end after "two-" or "sign-".
+const twoFactor = <span className="whitespace-nowrap">two-factor sign-in?</span>
+const questions = {
+  require: {
+    title: <>Require {twoFactor}</>,
+    text: 'People without it get an email now, and have 7 days to set it up.',
+    label: 'Require two-factor sign-in',
+  },
+  stop: {
+    title: <>Stop requiring {twoFactor}</>,
+    text: 'Everyone can open NAME without two-factor sign-in again. What people have turned on stays on.',
+    label: 'Stop requiring it',
+  },
+}
+
+/** Whether everyone here needs two-factor sign-in. */
+function TwoFactorPolicySection() {
+  const {
+    data: { name, twoFactorRequiredSince: since, hasTwoFactor },
+  } = useSuspenseQuery(organizationSettingsQuery)
+  const queryClient = useQueryClient()
+  const hydrated = useHydrated()
+  const isOpen = useIsOpen()
+  const askDuring = useFormSave()
+  const button = useRef<HTMLButtonElement>(null)
+  const noteId = useId()
+  const [asking, setAsking] = useState(false)
+  // Stays as it was asked, also when the setting changes meanwhile.
+  const [asked, setAsked] = useState<keyof typeof questions>('require')
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  const action = since ? 'stop' : 'require'
+  const mustTurnOn = !since && !hasTwoFactor
+
+  async function save() {
+    // The dialog can still be clicked while it fades out.
+    if (pending || !asking) return
+    setPending(true)
+    setFailure(undefined)
+    try {
+      await askDuring(async () => {
+        const now = await saveTwoFactorRequired({
+          data: { required: asked === 'require' },
+        })
+        queryClient.setQueryData(
+          organizationSettingsQuery.queryKey,
+          (before) => before && { ...before, twoFactorRequiredSince: now },
+        )
+      })
+      setAsking(false)
+    } catch (error) {
+      setFailure(errorMessage(error))
+      if (!isOpen(button.current))
+        sayNotSaved('Two-factor sign-in was not changed.', errorMessage(error))
+    }
+    // In place of an older answer that is still on its way.
+    void queryClient.refetchQueries(organizationSettingsQuery)
+    // "My profile" says who requires it.
+    void queryClient.refetchQueries(twoFactorQuery)
+    // The bar at the top goes, for an admin who has not set it up.
+    void queryClient.refetchQueries(viewerQuery)
+    setPending(false)
+  }
+
+  const question = questions[asked]
+  return (
+    <Section title="Two-factor sign-in">
+      <p role="status" className="leading-normal wrap-anywhere">
+        {since ? (
+          <TextWithDay
+            text={(zone) =>
+              `Everyone in ${name} needs two-factor sign-in. Required since ${formatDay(since, zone, true)}.`
+            }
+          />
+        ) : (
+          `People can turn it on for themselves. If you require it, everyone in ${name} has 7 days to set it up, and after that cannot open ${name} without it.`
+        )}
+      </p>
+      {mustTurnOn && (
+        <p id={noteId} className={noteClass()}>
+          Turn on your own two-factor sign-in first.{' '}
+          <Link
+            to="/dashboard/profile"
+            hash="two-factor"
+            className="font-semibold text-link underline"
+          >
+            My profile
+          </Link>
+        </p>
+      )}
+      <Button
+        ref={button}
+        variant={since ? 'outline' : 'default'}
+        className="h-auto min-h-12 self-start whitespace-normal"
+        disabled={!hydrated || mustTurnOn}
+        aria-describedby={mustTurnOn ? noteId : undefined}
+        onClick={() => {
+          setFailure(undefined)
+          setAsked(action)
+          setAsking(true)
+        }}
+      >
+        {questions[action].label}
+      </Button>
+      <AlertDialog
+        open={asking}
+        // It waits while the request runs.
+        onOpenChange={(open) => setAsking(open || pending)}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // By default the focus goes to a trigger, which it does not have.
+            event.preventDefault()
+            if (document.activeElement === document.body)
+              button.current?.focus({ preventScroll: true })
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{question.title}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {question.text.replace('NAME', () => name)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className={whileBusy} aria-disabled={pending}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className={whileBusy}
+              aria-disabled={pending}
+              onClick={(event) => {
+                // It closes once the answer is there.
+                event.preventDefault()
+                void save()
+              }}
+            >
+              {question.label}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+          <FormError>{failure}</FormError>
+        </AlertDialogContent>
+      </AlertDialog>
     </Section>
   )
 }

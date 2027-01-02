@@ -1,4 +1,16 @@
-import { and, asc, desc, eq, gt, inArray, notLike, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notLike,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { Column } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { DefaultStages } from '#/lib/jobs.ts'
@@ -23,6 +35,22 @@ import {
 export const isMember = (orgId: string, userId: string | Column) =>
   and(eq(member.organizationId, orgId), eq(member.userId, userId))
 
+/** When a member who has no two-factor sign-in can no longer open an organization
+ * that requires it: 7 times 24 hours after it did, or after they joined if that
+ * was later. Null where it is not required. Needs `member` and `organization`. */
+const twoFactorDeadline = sql`case when ${organization.twoFactorRequiredSince} is not null then greatest(${organization.twoFactorRequiredSince}, ${member.createdAt}) + interval '168 hours' end`
+
+/** The same, and also null for who has it. Needs `user` too. */
+export const twoFactorDue = sql`case when not ${user.twoFactorEnabled} then ${twoFactorDeadline} end`
+
+const toDate = (value: string): Date | null => new Date(value)
+
+/** Whether someone may open an organization that they are a member of. As `isOver`
+ * in lib/two-factor-policy.ts, for a query that has `member`, `organization` and
+ * `user`. */
+export const memberMayOpen = () =>
+  or(isNull(twoFactorDue), gt(twoFactorDue, new Date()))
+
 /** The organization the user is working in: the preferred one if they belong to it, else their first. */
 export async function findMembership(userId: string, preferredId?: string) {
   const [row] = await getDb()
@@ -34,9 +62,13 @@ export async function findMembership(userId: string, preferredId?: string) {
       logoKey: organization.logoKey,
       website: organization.website,
       role: member.role,
+      twoFactorRequiredSince: organization.twoFactorRequiredSince,
+      // See `isOver` in lib/two-factor-policy.ts.
+      twoFactorDue: twoFactorDue.mapWith(toDate),
     })
     .from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
+    .innerJoin(user, eq(user.id, member.userId))
     .where(eq(member.userId, userId))
     .orderBy(
       ...(preferredId ? [desc(eq(organization.id, preferredId))] : []),
@@ -98,6 +130,26 @@ export function listUserOrganizations(userId: string) {
     .from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
     .where(eq(member.userId, userId))
+    .orderBy(asc(organization.name))
+}
+
+/** Their organizations that require two-factor sign-in, and until when they could
+ * open each one without it. */
+export function listTwoFactorRequirements(userId: string) {
+  return getDb()
+    .select({
+      id: organization.id,
+      name: organization.name,
+      deadline: twoFactorDeadline.mapWith(member.createdAt),
+    })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(
+      and(
+        eq(member.userId, userId),
+        isNotNull(organization.twoFactorRequiredSince),
+      ),
+    )
     .orderBy(asc(organization.name))
 }
 

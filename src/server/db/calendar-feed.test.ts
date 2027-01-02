@@ -238,6 +238,24 @@ it('has only what the person can see now, from all their companies', async () =>
   expect(await people()).toEqual([])
 })
 
+it('leaves out a company that they cannot open without two-factor sign-in', async () => {
+  await plan(orgA, jobA, 'Ann')
+  await plan(orgB, jobB, 'Bob')
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000)
+  await getDb().update(member).set({ createdAt: weekAgo })
+  const requireSince = (twoFactorRequiredSince: Date) =>
+    getDb()
+      .update(organization)
+      .set({ twoFactorRequiredSince })
+      .where(eq(organization.id, orgA))
+  await requireSince(new Date())
+  expect(await people()).toEqual(['Ann', 'Bob'])
+  await requireSince(weekAgo)
+  expect(await people()).toEqual(['Bob'])
+  await getDb().update(user).set({ twoFactorEnabled: true })
+  expect(await people()).toEqual(['Ann', 'Bob'])
+})
+
 it('says nothing about notes, contact details or other people', async () => {
   await plan(orgA, jobA, 'Ann', {
     interviewerIds: [cem, ada],

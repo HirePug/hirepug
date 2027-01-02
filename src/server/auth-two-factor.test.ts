@@ -15,6 +15,7 @@ import { getDb, getPool } from '#/server/db/client.ts'
 import { switchOrganization } from '#/server/db/organizations.ts'
 import {
   auditLog,
+  invitation,
   member,
   organization,
   session,
@@ -1121,5 +1122,168 @@ it('changes only the person who is signed in', async () => {
   expect(rows).toMatchObject([{ verified: true }])
   expect(await json(await signIn(server))).toMatchObject({
     twoFactorRedirect: true,
+  })
+})
+
+describe('an organization that requires it', () => {
+  const weekAgo = () => new Date(Date.now() - week * 1000)
+
+  /** Ada owns two companies. The first one requires it since a week. */
+  async function blocked() {
+    const server = await startServer({ EMAIL_DRIVER: 'console' })
+    const person = await signUp(server)
+    const [other] = await getDb()
+      .insert(organization)
+      .values({ name: 'Other', slug: 'other' })
+      .returning()
+    await getDb()
+      .insert(member)
+      .values({ userId: person.id, organizationId: other!.id, role: 'owner' })
+    await getDb().update(member).set({ createdAt: weekAgo() })
+    await getDb()
+      .update(organization)
+      .set({ twoFactorRequiredSince: weekAgo() })
+      .where(eq(organization.id, person.orgId))
+    const invite = async (organizationId: string) => {
+      const [row] = await getDb()
+        .insert(invitation)
+        .values({
+          organizationId,
+          email: 'secret@example.com',
+          role: 'member',
+          status: 'pending',
+          expiresAt: new Date(Date.now() + week * 1000),
+          inviterId: person.id,
+        })
+        .returning()
+      return row!.id
+    }
+    return { server, ...person, otherId: other!.id, invite }
+  }
+
+  it('is closed to who has not set it up, at all addresses of Better Auth', async () => {
+    const { server, cookie, orgId, otherId, id, invite } = await blocked()
+    const invitationId = await invite(orgId)
+    const [own] = await getDb()
+      .select()
+      .from(member)
+      .where(eq(member.organizationId, orgId))
+    const before = await getDb().select().from(organization)
+
+    /** Every address that reads or changes an organization. */
+    const attempts = (name: string, body: object): [string, object?][] => [
+      [`/organization/get-full-organization${name}`],
+      [`/organization/get-organization${name}`],
+      [`/organization/list-members${name}`],
+      [`/organization/list-invitations${name}`],
+      [`/organization/get-active-member-role${name}`],
+      ['/organization/list'],
+      ['/organization/update', { ...body, data: { name: 'Taken' } }],
+      [
+        '/organization/invite-member',
+        { ...body, email: 'eve@example.com', role: 'owner' },
+      ],
+      [
+        '/organization/update-member-role',
+        { ...body, memberId: own!.id, role: 'owner' },
+      ],
+      ['/organization/remove-member', { ...body, memberIdOrEmail: id }],
+      [
+        '/organization/has-permission',
+        { ...body, permissions: { organization: ['update'] } },
+      ],
+      ['/organization/cancel-invitation', { invitationId }],
+    ]
+    async function expectRefused(all: [string, object?][]) {
+      for (const [path, body] of all) {
+        const response = await server.request(path, body, cookie)
+        expect([path, response.status, await json(response)]).toEqual([
+          path,
+          403,
+          {
+            message:
+              'Team requires two-factor sign-in. Reload this page to set it up. Nothing was changed.',
+          },
+        ])
+      }
+    }
+    const go = (organizationId: string) =>
+      server.request('/organization/set-active', { organizationId }, cookie)
+
+    // Switching works, and its answer says nothing of the team.
+    const switched = await go(orgId)
+    expect([switched.status, await switched.text()]).toEqual([200, '{}'])
+    await expectRefused([
+      ...attempts('', {}),
+      ['/organization/get-active-member'],
+    ])
+
+    // From the other company, by naming this one in any way.
+    expect((await go(otherId)).status).toBe(200)
+    await expectRefused([
+      ...attempts(`?organizationId=${orgId}`, { organizationId: orgId }),
+      ...attempts(`?organizationId={${orgId}}`, {
+        organizationId: orgId.toUpperCase(),
+      }),
+      ['/organization/get-full-organization?organizationSlug=team'],
+      ['/organization/list-members?organizationSlug=team'],
+    ])
+    expect(await getDb().select().from(organization)).toEqual(before)
+    expect(await getDb().$count(invitation)).toBe(1)
+
+    // The other company itself works.
+    for (const [path, body] of [
+      ['/organization/list-members'],
+      [`/organization/list-invitations?organizationId=${otherId}`],
+      [
+        '/organization/cancel-invitation',
+        { invitationId: await invite(otherId) },
+      ],
+      [
+        '/organization/update',
+        { organizationId: otherId, data: { name: 'Mine' } },
+      ],
+    ] satisfies [string, object?][]) {
+      expect((await server.request(path, body, cookie)).status).toBe(200)
+    }
+
+    // As does everything, once it is on.
+    const { cookie: now } = await turnOn(server, cookie, { password })
+    const members = `/organization/list-members?organizationId=${orgId}`
+    expect((await server.request(members, undefined, now)).status).toBe(200)
+  })
+
+  it('tells who joins with an invitation, unless they have it', async () => {
+    const { server, orgId, cookie } = await blocked()
+    async function join(address: string, hasIt: boolean) {
+      const body = { name: 'Bo', email: address, password }
+      const own = cookiesOf(await server.request('/sign-up/email', body))
+      await getDb()
+        .update(user)
+        .set({ twoFactorEnabled: hasIt })
+        .where(eq(user.email, address))
+      await getDb()
+        .update(user)
+        .set({ twoFactorEnabled: true })
+        .where(eq(user.email, email))
+      const invited = await server.request(
+        '/organization/invite-member',
+        { organizationId: orgId, email: address, role: 'member' },
+        cookie,
+      )
+      const { id } = await json(invited)
+      send.mockClear()
+      const accepted = await server.request(
+        '/organization/accept-invitation',
+        { invitationId: id },
+        own,
+      )
+      expect(accepted.status).toBe(200)
+      return send.mock.calls.map(([{ to, subject }]) => [to, subject])
+    }
+    expect(await join('bo@example.com', false)).toEqual([
+      ['bo@example.com', 'Team requires two-factor sign-in'],
+    ])
+    expect(await join('cy@example.com', true)).toEqual([])
   })
 })

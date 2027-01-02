@@ -241,7 +241,7 @@ export function AuthPage({
   focusTitle,
   children,
 }: {
-  title: string
+  title: ReactNode
   description?: ReactNode
   /** For what takes the place of a form. Screen readers then read it out. */
   focusTitle?: boolean

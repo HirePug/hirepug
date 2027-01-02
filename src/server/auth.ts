@@ -42,9 +42,11 @@ import { deviceName } from '#/lib/device.ts'
 import { invitedJobSchema } from '#/lib/jobs.ts'
 import {
   createOrganizationSchema,
+  isUuid,
   termsMessage,
   updateOrganizationSchema,
 } from '#/lib/schemas.ts'
+import { blockedMessage, isOver } from '#/lib/two-factor-policy.ts'
 import { shownIp } from '#/server/client-ip.ts'
 import {
   addAuditEntry,
@@ -60,12 +62,15 @@ import {
 } from '#/server/db/job-access.ts'
 import {
   findLastOrganization,
+  findMembership,
   hasUsableInvitation,
+  listTwoFactorRequirements,
   organizationExists,
   switchOrganization,
 } from '#/server/db/organizations.ts'
 import { createSampleJob } from '#/server/db/sample-job.ts'
 import * as schema from '#/server/db/schema.ts'
+import { emailWithoutTwoFactor } from '#/server/db/two-factor-policy.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import { getEnv } from '#/server/env.ts'
 import { sendEmail } from '#/server/jobs/email.ts'
@@ -121,6 +126,68 @@ async function currentUserId(): Promise<string> {
     headers: new Headers(headers),
   })
   return session!.user.id
+}
+
+/** What works on every page: these are about the person, or about another
+ * organization than the current one. */
+const openToAll = [
+  'set-active',
+  'create',
+  'check-slug',
+  'get-invitation',
+  'accept-invitation',
+  'reject-invitation',
+].map((name) => `/organization/${name}`)
+
+/** Better Auth's own addresses for an organization, for someone who still has to
+ * set up two-factor sign-in for one. Most of them can name any organization, in
+ * several ways. So then they only work for the current one, without naming
+ * another. HirePug's own pages do nothing else. */
+async function refuseWithoutTwoFactor({
+  path,
+  headers,
+  body,
+  query,
+}: Pick<GenericEndpointContext, 'path' | 'headers' | 'body' | 'query'>) {
+  if (!path.startsWith('/organization/') || openToAll.includes(path)) return
+  const found = await getAuth().api.getSession({
+    headers: new Headers(headers),
+    query: { disableRefresh: true },
+  })
+  if (!found || found.user.twoFactorEnabled) return
+  const { user, session } = found
+  const blocked = (await listTwoFactorRequirements(user.id)).filter(
+    ({ deadline }) => isOver(deadline),
+  )
+  if (blocked.length === 0) return
+  const current = await findMembership(
+    user.id,
+    session.activeOrganizationId ?? undefined,
+  )
+  const named = { ...query, ...body }
+  const { invitation } = schema
+  const isForCurrent =
+    current &&
+    !isOver(current.twoFactorDue) &&
+    // Names all of them.
+    path !== '/organization/list' &&
+    named.organizationSlug === undefined &&
+    [body, query].every(
+      (sent) => (sent?.organizationId ?? current.orgId) === current.orgId,
+    ) &&
+    (named.invitationId === undefined ||
+      (isUuid(String(named.invitationId)) &&
+        (await getDb().$count(
+          invitation,
+          and(
+            eq(invitation.id, String(named.invitationId)),
+            eq(invitation.organizationId, current.orgId),
+          ),
+        )) > 0))
+  if (isForCurrent) return
+  const { name } =
+    blocked.find(({ id }) => id === current?.orgId) ?? blocked[0]!
+  throw new APIError('FORBIDDEN', { message: blockedMessage(name, 'POST') })
 }
 
 function signUpAgain(body: {
@@ -862,6 +929,7 @@ function createAuth() {
         if (getEnv().BILLING_ENABLED && agreed !== true) {
           throw new APIError('BAD_REQUEST', { message: termsMessage })
         }
+        await refuseWithoutTwoFactor(ctx)
         if (
           ctx.path === '/two-factor/disable' ||
           ctx.path === '/two-factor/generate-backup-codes'
@@ -894,6 +962,13 @@ function createAuth() {
       }),
       after: createAuthMiddleware(async (ctx) => {
         setOnlyNewCookie(ctx, ctx.context.responseHeaders)
+        // Better Auth answers with the whole team, also to who may not open it yet.
+        if (
+          ctx.path === '/organization/set-active' &&
+          !isAPIError(ctx.context.returned)
+        ) {
+          return ctx.json({})
+        }
         if (
           ctx.path === '/sign-in/email' &&
           isAPIError(ctx.context.returned) &&
@@ -1110,6 +1185,14 @@ function createAuth() {
             user,
             organization: org,
           }) => {
+            try {
+              await getDb().transaction((tx) =>
+                emailWithoutTwoFactor(tx, org.id, user.id),
+              )
+            } catch (error) {
+              // HirePug itself tells them too.
+              logError('[invitation] could not queue an email:', error)
+            }
             const { data } = invitedJobSchema.safeParse(invitation)
             if (!data) return
             try {

@@ -144,6 +144,9 @@ export const organization = pgTable('organization', {
   scorecardsAdded: boolean().notNull().default(false),
   // And for the default event templates, see db/event-templates.ts.
   eventTemplatesAdded: boolean().notNull().default(false),
+  // Since when everyone here needs two-factor sign-in. Empty when they do not.
+  // Not declared to Better Auth either. See lib/two-factor-policy.ts.
+  twoFactorRequiredSince: timestamp({ withTimezone: true }),
   ...timestamps,
 })
 

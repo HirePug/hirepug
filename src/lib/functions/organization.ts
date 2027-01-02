@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { createServerFn } from '@tanstack/react-start'
+import { setResponseStatus } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { logoUrl } from '#/lib/functions/session.ts'
 import { detectImage } from '#/lib/image-type.ts'
@@ -31,6 +32,7 @@ import {
   updateCareersSettings,
   updateDefaultStages,
 } from '#/server/db/organizations.ts'
+import { setTwoFactorRequired } from '#/server/db/two-factor-policy.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
 
@@ -39,13 +41,16 @@ import { getEnv } from '#/server/env.ts'
 
 export const getOrganizationSettings = createServerFn()
   .middleware([requireAdmin])
-  .handler(async ({ context: { membership } }) => ({
+  .handler(async ({ context: { membership, user } }) => ({
     id: membership.orgId,
     name: membership.name,
     slug: membership.slug,
     website: membership.website ?? '',
     isOwner: membership.role === 'owner',
     logoUrl: logoUrl(membership.orgId, membership.logoKey),
+    twoFactorRequiredSince: membership.twoFactorRequiredSince,
+    /** Only who has it can require it, so that nobody locks themselves out. */
+    hasTwoFactor: Boolean(user.twoFactorEnabled),
     careersBase: usualCareersUrl(),
     /** Where the careers page is instead, with a verified domain. */
     careersHostname: await findCareersHostname(membership.slug),
@@ -209,6 +214,18 @@ export async function isHiddenInvitation(
     return false
   }
 }
+
+/** Returns since when it is required now, which someone else can have changed. */
+export const saveTwoFactorRequired = createServerFn({ method: 'POST' })
+  .middleware([requireAdmin])
+  .validator(z.object({ required: z.boolean() }))
+  .handler(({ data: { required }, context: { orgId, user } }) => {
+    if (required && !user.twoFactorEnabled) {
+      setResponseStatus(403)
+      throw new Error('Turn on your own two-factor sign-in first.')
+    }
+    return setTwoFactorRequired(orgId, user.id, required)
+  })
 
 /** Returns the problem with a new address, or null when it is free to use. */
 export const checkSlug = createServerFn()

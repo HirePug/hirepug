@@ -8,6 +8,7 @@ import {
 import {
   isOutdatedError,
   pageOwnerHeaders,
+  refuseBlocked,
   refuseOtherOrganization,
   refuseOtherPerson,
   sessionOrganization,
@@ -87,7 +88,8 @@ const user = (session: 'extend' | 'only read') =>
 export const requireUser = user('extend')
 
 /**
- * The member's organization. Refuses a page that was opened for another one.
+ * The member's organization. Refuses a page that was opened for another one, and
+ * who still has to set up two-factor sign-in for it.
  * With HirePug Cloud, a lapsed plan makes it read-only: changes (POST) are
  * refused, except where `whenReadOnly` allows them, such as deleting data or
  * choosing a plan.
@@ -105,6 +107,7 @@ const member = (whenReadOnly: 'refuse' | 'allow', base = requireUser) =>
         throw new Error(notMember)
       }
       refuseOtherOrganization(membership.orgId)
+      refuseBlocked(membership)
       if (
         whenReadOnly === 'refuse' &&
         getRequest().method === 'POST' &&

@@ -203,6 +203,8 @@ People can turn on two-factor sign-in on "My profile". Signing in then also asks
 
 After ten wrong codes in a row, HirePug accepts no code of that person for 15 minutes.
 
+An owner or admin who uses it can require it for everyone in their organization, under Settings, Organization. Members without it get an email, and have 7 days to set it up. After that they cannot open the organization until they do. Someone who joins later has 7 days from then.
+
 ### Turning it off for someone
 
 Someone who lost their phone and has no backup codes cannot sign in, and a new password does not help. Only you can turn it off for them, in the database.
@@ -221,7 +223,7 @@ commit;
 SQL
 ```
 
-`UPDATE 1` means that it worked. `UPDATE 0` means that nobody has that address, and nothing was changed. The person is now signed out everywhere, and signs in without a code. Ask them to turn two-factor sign-in on again.
+`UPDATE 1` means that it worked. `UPDATE 0` means that nobody has that address, and nothing was changed. The person is now signed out everywhere, and signs in without a code. Ask them to turn two-factor sign-in on again. In an organization that requires it, they may have to do that before they can open it.
 
 ## Deleting candidates
 

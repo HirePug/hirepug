@@ -68,6 +68,7 @@ import { findAttached, isTemplateFile } from '#/server/db/files.ts'
 import type { Attached } from '#/server/db/files.ts'
 import type { Viewer } from '#/server/db/job-access.ts'
 import { lockOrganization } from '#/server/db/managed-list.ts'
+import { memberMayOpen } from '#/server/db/organizations.ts'
 import {
   lockReasonForUse,
   rejectedReason,
@@ -90,6 +91,7 @@ import {
   jobQuestion,
   member,
   note,
+  organization,
   rejectionReason,
   review,
   source,
@@ -1661,7 +1663,7 @@ export function changeApplications(
 }
 
 /** A resume, or the file of an email or a template, in any organization this
- * user belongs to. */
+ * user belongs to and may open. */
 export async function findFileForUser(userId: string, fileId: string) {
   const [row] = await getDb()
     .select({
@@ -1671,6 +1673,8 @@ export async function findFileForUser(userId: string, fileId: string) {
     })
     .from(file)
     .innerJoin(member, eq(member.organizationId, file.organizationId))
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .innerJoin(user, eq(user.id, member.userId))
     .leftJoin(emailAttachment, eq(emailAttachment.fileId, file.id))
     .leftJoin(emailMessage, eq(emailMessage.id, emailAttachment.emailMessageId))
     .leftJoin(candidate, eq(candidate.id, emailMessage.candidateId))
@@ -1691,6 +1695,7 @@ export async function findFileForUser(userId: string, fileId: string) {
       and(
         eq(file.id, fileId),
         eq(member.userId, userId),
+        memberMayOpen(),
         or(
           isNotNull(application.id),
           isTemplateFile(),

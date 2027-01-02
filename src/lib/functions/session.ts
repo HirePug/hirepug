@@ -6,15 +6,18 @@ import { z } from 'zod'
 import {
   forPage,
   requireMemberEvenIfReadOnly,
+  requireUser,
   sendPageOwner,
 } from '#/lib/middleware.ts'
 import {
   isOutdatedError,
+  refuseBlockedPage,
   refuseOtherOrganization,
   refuseOtherPerson,
   sessionOrganization,
 } from '#/lib/page-organization.ts'
 import { canManage, isUuid } from '#/lib/schemas.ts'
+import { isOver } from '#/lib/two-factor-policy.ts'
 import {
   canCreateOrganization,
   endOtherSessions,
@@ -29,6 +32,7 @@ import { getBilling } from '#/server/db/billing.ts'
 import {
   findInvitation,
   findMembership,
+  listTwoFactorRequirements,
   listUserOrganizations,
   switchOrganization,
 } from '#/server/db/organizations.ts'
@@ -49,8 +53,14 @@ export const getViewer = createServerFn()
       findMembership(session.user.id, sessionOrganization(session.session)),
       listUserOrganizations(session.user.id),
     ])
-    if (membership) refuseOtherOrganization(membership.orgId)
-    const billing = membership ? await getBilling(membership.orgId) : null
+    if (membership) {
+      refuseOtherOrganization(membership.orgId)
+      refuseBlockedPage(membership)
+    }
+    const billing =
+      membership && !isOver(membership.twoFactorDue)
+        ? await getBilling(membership.orgId)
+        : null
     return {
       user: {
         id: session.user.id,
@@ -65,6 +75,8 @@ export const getViewer = createServerFn()
             logoUrl: logoUrl(membership.orgId, membership.logoKey),
             canManage: canManage(membership.role),
             isOwner: membership.role === 'owner',
+            // Once it `isOver`, they can only open /set-up-two-factor.
+            twoFactorDue: membership.twoFactorDue,
           }
         : null,
       // Null when billing is off, as for every self-hosted instance.
@@ -132,8 +144,9 @@ export const viewerQuery = queryOptions({
 
 let lastCheck = Promise.resolve()
 
-/** Fails when the tab was opened for another person or organization. Only in the
- * browser, each time a page opens. */
+/** Fails when the tab was opened for another person or organization, or they still
+ * have to set up two-factor sign-in for this one. Only in the browser, each time a
+ * page opens. */
 export const checkPage = () =>
   (lastCheck = getViewer().then(
     () => {},
@@ -166,11 +179,13 @@ export const signOutOtherSessions = createServerFn({ method: 'POST' })
     endOtherSessions(context.user.id, context.sessionId),
   )
 
+/** Of the person, so also for who may not open the current organization. */
 export const getTwoFactor = createServerFn()
-  .middleware([requireMemberEvenIfReadOnly])
+  .middleware([requireUser])
   .handler(async ({ context: { user } }) => ({
     enabled: Boolean(user.twoFactorEnabled),
     hasPassword: await hasPassword(user.id),
+    requiredBy: await listTwoFactorRequirements(user.id),
   }))
 
 export const twoFactorQuery = queryOptions({
