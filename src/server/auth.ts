@@ -421,25 +421,29 @@ function takePlace(oldId: string, made: Session, expiresAt: Date) {
   })
 }
 
-/** The token of the session that this request has written to. */
-const writtenToken = defineRequestState<string | undefined>(() => undefined)
+/** How long a browser keeps the cookie of a session, in seconds: 400 days, the most
+ * that browsers allow. The server decides when the session itself ends. */
+const keptFor = 400 * 24 * 60 * 60
 
-/** Better Auth sets the cookie again when it writes to a session. For one that was
- * replaced, that could reach the browser after the new cookie, and undo it. */
-async function keepNewCookie(name: string, headers?: Headers) {
-  const token = await writtenToken.get()
-  if (!token || !headers) return
-  const { session } = schema
-  const [replaced] = await getDb()
-    .select({ id: session.id })
-    .from(session)
-    .where(and(eq(session.token, token), lte(session.expiresAt, replacedBy())))
-  if (!replaced) return
+/** Better Auth sets the cookie of a session again each time it writes to it. That
+ * answer could reach the browser after the one that replaced the session, and bring
+ * the old cookie back. So only a new cookie is set, and it has to last. */
+function setOnlyNewCookie(ctx: GenericEndpointContext, headers?: Headers) {
+  if (!headers) return
+  const { name } = ctx.context.authCookies.sessionToken
+  const sent = ctx.getCookie(name)
+  const same = sent && `${name}=${encodeURIComponent(sent)};`
   const cookies = headers.getSetCookie()
   headers.delete('set-cookie')
   for (const cookie of cookies) {
-    if (!cookie.startsWith(`${name}=${token}.`))
-      headers.append('set-cookie', cookie)
+    if (same && cookie.startsWith(same)) continue
+    headers.append(
+      'set-cookie',
+      cookie.startsWith(`${name}=`)
+        ? // Not the 0 that removes it.
+          cookie.replace(/(?<=; Max-Age=)[1-9]\d*/, String(keptFor))
+        : cookie,
+    )
   }
 }
 
@@ -889,10 +893,7 @@ function createAuth() {
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
-        await keepNewCookie(
-          ctx.context.authCookies.sessionToken.name,
-          ctx.context.responseHeaders,
-        )
+        setOnlyNewCookie(ctx, ctx.context.responseHeaders)
         if (
           ctx.path === '/sign-in/email' &&
           isAPIError(ctx.context.returned) &&
@@ -997,7 +998,6 @@ function createAuth() {
           before: async ({ activeOrganizationId, expiresAt }, ctx) => {
             const { user: person, session } = ctx?.context.session ?? {}
             if (!person || !session) return
-            await writtenToken.set(session.token)
             if (typeof activeOrganizationId === 'string') {
               await switchOrganization(
                 person.id,
@@ -1165,7 +1165,7 @@ function createAuth() {
           }),
       }),
       twoFactorEverywhere(),
-      // Must be last: passes refreshed session cookies to server functions.
+      // Must be last: passes the cookies of an answer on to server functions.
       tanstackStartCookies(),
     ],
   })
