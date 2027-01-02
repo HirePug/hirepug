@@ -96,6 +96,8 @@ test('browsers keep no signed-in pages, and public pages as before', async ({
   const signIn = await request.get('/sign-in')
   expect(signIn.status()).toBe(200)
   expect(signIn.headers()['cache-control']).toBeUndefined()
+  // But Back never takes it from the disk, where it can be an older one.
+  expect(signIn.headers()['vary']).toBe('*')
   await closeJob(page)
   await expect(page.getByText('Job closed')).toBeVisible()
   await createDraft(page, 'Bookbinder', 'Glue')

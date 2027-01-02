@@ -1,8 +1,11 @@
+import { createServer, request as ask } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { setTimeout } from 'node:timers/promises'
 import type { Page } from '@playwright/test'
 import {
   addCandidate,
   createDraft,
+  emailedLink,
   expect,
   expectNoAnswersKept,
   fillSignUp,
@@ -131,6 +134,87 @@ test('someone who signs in next sees their own candidates after Back', async ({
   await page.waitForLoadState('networkidle')
   await expect(page.getByRole('complementary')).toContainText('Back Next')
   expect(await seen(page)).toBeNull()
+})
+
+/** Stands between the browser and HirePug, as before and after an update: until
+ * `update`, "Forgot your password?" on Sign in forgets where people were
+ * going. Not `page.route`, with which the browser keeps nothing. */
+async function olderSignIn() {
+  let older = true
+  const server = createServer((request, response) => {
+    const passedOn = ask(
+      request.url!,
+      {
+        method: request.method,
+        headers: { ...request.headers, 'accept-encoding': 'identity' },
+      },
+      async (answer) => {
+        const { 'content-length': _, ...headers } = answer.headers
+        response.writeHead(answer.statusCode!, headers)
+        if (!older || !headers['content-type']?.startsWith('text/html'))
+          return answer.pipe(response)
+        let html = ''
+        for await (const part of answer.setEncoding('utf8')) html += part
+        response.end(
+          html.replace(/"\/forgot-password\?[^"]*"/, '"/forgot-password"'),
+        )
+      },
+    )
+    passedOn.on('error', () => response.destroy())
+    request.pipe(passedOn)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    proxy: { server: `http://127.0.0.1:${port}` },
+    update: () => void (older = false),
+    [Symbol.dispose]: () => void server.close(),
+  }
+}
+
+test('Back after signing out shows Sign in of now, not one kept from before an update', async ({
+  browser,
+  baseURL,
+  extraHTTPHeaders,
+}) => {
+  using before = await olderSignIn()
+  await using context = await browser.newContext({
+    baseURL,
+    extraHTTPHeaders,
+    proxy: before.proxy,
+  })
+  const page = await context.newPage()
+  const forgot = page.getByRole('link', { name: 'Forgot your password?' })
+  const signInAddress = '/sign-in?redirect=%2Fdashboard%2Fprofile'
+  await page.goto('/dashboard/profile', { waitUntil: 'networkidle' })
+  await expect(page).toHaveURL(signInAddress)
+  await expect(forgot).toHaveAttribute('href', '/forgot-password')
+  before.update()
+
+  const email = await signUpWithCompany(page, 'Owner', 'Back Updated')
+  await page.goto('/dashboard/profile', { waitUntil: 'networkidle' })
+  await signOut(page)
+  await page.goBack()
+  await expect(page).toHaveURL(signInAddress)
+  await expect(forgot).toHaveAttribute(
+    'href',
+    '/forgot-password?redirect=%2Fdashboard%2Fprofile',
+  )
+
+  await forgot.click()
+  await expect(page.getByText('Reset your password')).toBeVisible()
+  await page.getByLabel('Email').fill(email)
+  await page.getByRole('button', { name: 'Send link' }).click()
+  await expect(page.getByText('Check your inbox')).toBeVisible()
+  await page.goto(await emailedLink('open', email, 'Reset'))
+  await page.getByLabel('New password').fill('a brand new password')
+  await page.getByRole('button', { name: 'Change password' }).click()
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill('a brand new password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL('/dashboard/profile')
+  await expect(page.getByRole('heading', { name: 'My profile' })).toBeVisible()
 })
 
 test('Back does not run in circles between the dashboard and Sign in', async ({

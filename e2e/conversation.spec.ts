@@ -2017,14 +2017,16 @@ test('the link to new emails works after signing in, and after Back', async ({
     await expect(first).toBeInViewport()
     expect((await isRead(id)).slice(-3)).toEqual([false, false, false])
 
-    // The sign-in page sends them to it again.
-    await visitor.goBack()
-    await expect(visitor).toHaveURL(/\/sign-in/)
-    await visitor.reload()
-    await expect(visitor).toHaveURL(/\/applications\//)
+    // Back asks for the sign-in page, which sends them to it again.
+    await makeNew()
+    const back = await visitor.goBack()
+    expect(back?.request().redirectedFrom()?.url()).toContain('/sign-in?')
+    await expect(visitor).toHaveURL(link)
+    await expect(first).toBeInViewport()
     await expect(emailsTab(visitor)).toHaveText(/^Emails [1-5] new$/)
     await lookAtIt(visitor)
-    expect((await isRead(id)).at(-1)).toBe(false)
+    await expect(first).toBeInViewport()
+    expect((await isRead(id)).slice(-3)).toEqual([false, false, false])
     await visitor.context().close()
   }
 })

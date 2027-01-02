@@ -43,6 +43,8 @@ export default createServerEntry({
     const headers = new Headers(response.headers)
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
     headers.set('X-Content-Type-Options', 'nosniff')
+    const isPublic =
+      /^\/(jobs|embed)\//.test(url.pathname) || isCareersHost(url)
     const policy: string[] = []
     if (headers.get('Content-Type')?.startsWith('text/html')) {
       // Pages allow their own scripts, see the root route.
@@ -52,6 +54,11 @@ export default createServerEntry({
       // Previews of jobs say it themselves, see jobs/$orgSlug/$jobSlug.tsx.
       if (isSignedInPage(url.pathname) && !isCareersHost(url)) {
         headers.set('Cache-Control', 'private, no-store')
+      } else if (!isPublic) {
+        // Sign in and the pages around it. Otherwise Back shows a copy from the
+        // browser's disk, also one from before an update. With `no-store`, Back
+        // from Google would lose what was typed.
+        headers.set('Vary', '*')
       }
     }
     // Where these lead depends on who is signed in. Kept ones send Back in
@@ -60,8 +67,7 @@ export default createServerEntry({
       response.status >= 300 &&
       response.status < 400 &&
       !headers.has('Cache-Control') &&
-      !/^\/(jobs|embed)\//.test(url.pathname) &&
-      !isCareersHost(url)
+      !isPublic
     ) {
       headers.set('Cache-Control', 'private, no-store')
     }
