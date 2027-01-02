@@ -143,19 +143,28 @@ export function Interviews({
                     <span className="font-semibold">
                       <LocalTime at={interview.startsAt} />
                     </span>
-                    <Badge
-                      variant={
-                        interview.status === 'scheduled'
-                          ? 'secondary'
-                          : 'outline'
+                    <div
+                      // "Team only" stays beside the status.
+                      className={
+                        interview.includeCandidate
+                          ? 'contents'
+                          : 'flex flex-wrap gap-2'
                       }
                     >
-                      {interviewStatuses[interview.status]}
-                    </Badge>
-                    <RsvpBadges
-                      interview={interview}
-                      isOpen={interview.status === 'scheduled'}
-                    />
+                      <Badge
+                        variant={
+                          interview.status === 'scheduled'
+                            ? 'secondary'
+                            : 'outline'
+                        }
+                      >
+                        {interviewStatuses[interview.status]}
+                      </Badge>
+                      <RsvpBadges
+                        interview={interview}
+                        isOpen={interview.status === 'scheduled'}
+                      />
+                    </div>
                   </div>
                   <p className="wrap-anywhere">
                     {interview.durationMinutes} minutes with{' '}

@@ -399,48 +399,51 @@ export function ManagedList({
             Edit details
           </Button>
         )}
-        {!item.system &&
-          (item.archived
-            ? button(
-                'Restore',
+        {!item.system && (
+          // Together, so that "Delete" is never alone on a line.
+          <div className="flex">
+            {item.archived
+              ? button(
+                  'Restore',
+                  () =>
+                    void act(
+                      () => archive(id, false),
+                      `${name} restored.`,
+                      () => archive(id, true),
+                    ),
+                  'text-link',
+                )
+              : button(
+                  'Archive',
+                  () =>
+                    void act(
+                      () => archive(id, true),
+                      `${name} archived.`,
+                      () => archive(id, false, index()),
+                    ),
+                )}
+            {item.inUse === 0 &&
+              button(
+                'Delete',
                 () =>
                   void act(
-                    () => archive(id, false),
-                    `${name} restored.`,
-                    () => archive(id, true),
+                    () => remove(id),
+                    `${name} deleted.`,
+                    async () => {
+                      // It gets a new id.
+                      changed.current = await add({
+                        name,
+                        index: index(),
+                        archived: item.archived,
+                        address: item.address,
+                        traits: item.traits,
+                        details: item.details,
+                      })
+                    },
                   ),
-                'text-link',
-              )
-            : button(
-                'Archive',
-                () =>
-                  void act(
-                    () => archive(id, true),
-                    `${name} archived.`,
-                    () => archive(id, false, index()),
-                  ),
-              ))}
-        {!item.system &&
-          item.inUse === 0 &&
-          button(
-            'Delete',
-            () =>
-              void act(
-                () => remove(id),
-                `${name} deleted.`,
-                async () => {
-                  // It gets a new id.
-                  changed.current = await add({
-                    name,
-                    index: index(),
-                    archived: item.archived,
-                    address: item.address,
-                    traits: item.traits,
-                    details: item.details,
-                  })
-                },
-              ),
-          )}
+              )}
+          </div>
+        )}
       </>
     )
   }
@@ -595,7 +598,7 @@ export function ManagedList({
         </span>
         <div
           // On a phone, narrower buttons make up for the room beside the number.
-          className={`flex flex-wrap max-sm:-ml-3 max-sm:*:px-3 ${
+          className={`flex flex-wrap max-sm:-ml-3 max-sm:[&_button]:px-3 ${
             onOwnLine
               ? `basis-full sm:-ml-3.5 ${item.archived ? '' : 'sm:pl-[148px]'}`
               : 'sm:flex-[0_0_256px]'
