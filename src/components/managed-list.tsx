@@ -144,6 +144,7 @@ export function ManagedList({
   // What is wrong with the name being typed. A new object each time, so that
   // the same text scrolls into view again.
   const [error, setError] = useState<{ text: string }>()
+  const [savingName, setSavingName] = useState(false)
   // About a row that someone else deleted while it was being edited. Not
   // in the note, which is about the person's own changes.
   const [lost, setLost] = useState<string>()
@@ -216,6 +217,8 @@ export function ManagedList({
    * is no longer there. */
   const refuse = (field: string) => async (message: string) => {
     await dataShown()
+    if (!isOpenPage(root.current))
+      return sayNotSaved(`${draft.trim()} was not saved.`, message)
     if (!root.current?.querySelector(field)) return sayRefused(message)
     setError({ text: message })
     setFocus([field])
@@ -223,6 +226,19 @@ export function ManagedList({
   const run = (...change: Parameters<typeof changes.run>) => {
     setLost(undefined)
     return changes.run(...change)
+  }
+
+  /** Saves a name that was typed, which goes on when the page is left. */
+  async function saveName(
+    change: () => Promise<unknown>,
+    text: string,
+    undo: (() => Promise<unknown>) | undefined,
+    field: string,
+  ) {
+    setSavingName(true)
+    const done = await run(() => askDuring(change), text, undo, refuse(field))
+    setSavingName(false)
+    return done
   }
 
   /** Saves what was typed in the form of a row, then closes it. */
@@ -262,13 +278,13 @@ export function ManagedList({
     const name = checkName(nameOf())
     if (!name || changes.busy) return
     let id = ''
-    const done = await run(
+    const done = await saveName(
       async () => {
         id = await add({ name })
       },
       added(name),
       () => remove(id),
-      refuse(nameOf()),
+      nameOf(),
     )
     if (!done) return
     changed.current = id
@@ -440,11 +456,11 @@ export function ManagedList({
       const next = checkName(nameOf(id))
       if (!next || changes.busy) return
       if (next === name) return close()
-      const done = await run(
+      const done = await saveName(
         () => rename(id, next),
         `${name} is now called ${next}.`,
         undefined,
-        refuse(nameOf(id)),
+        nameOf(id),
       )
       if (!done) return
       if (!next.toLowerCase().includes(search)) clearSearch()
@@ -455,6 +471,8 @@ export function ManagedList({
         <NameInput
           field={id}
           label={`New name for ${name}`}
+          saved={name}
+          saving={savingName}
           value={draft}
           onChange={setDraft}
           onKeyDown={keys(save, close)}
@@ -617,6 +635,7 @@ export function ManagedList({
       <NameInput
         label={`Name of the new ${noun}`}
         placeholder={placeholder}
+        saving={savingName}
         value={draft}
         onChange={setDraft}
         onKeyDown={keys(saveNew, cancelAdd)}
@@ -789,6 +808,8 @@ function NameInput({
   field = '',
   label,
   placeholder,
+  saved = '',
+  saving,
   value,
   onChange,
   onKeyDown,
@@ -799,6 +820,9 @@ function NameInput({
   field?: string
   label: string
   placeholder?: string
+  /** The name so far. */
+  saved?: string
+  saving: boolean
   value: string
   onChange: (value: string) => void
   onKeyDown: (event: KeyboardEvent) => void
@@ -812,10 +836,16 @@ function NameInput({
     if (error) explanation.current?.scrollIntoView({ block: 'nearest' })
   }, [error])
   return (
-    <div className="flex flex-[1_1_260px] flex-wrap items-start gap-2 py-2">
+    <div
+      // The page asks before it drops the name, see `useUnsavedQuestion`.
+      data-form
+      data-saving={saving ? '' : undefined}
+      className="flex flex-[1_1_260px] flex-wrap items-start gap-2 py-2"
+    >
       <div className="grid max-w-80 flex-[1_1_200px] gap-1.5">
         <Input
           data-name={field}
+          data-unsaved={value.trim() === saved ? undefined : ''}
           aria-label={label}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}

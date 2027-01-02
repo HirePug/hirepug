@@ -21,6 +21,7 @@ import {
 import { cn } from 'cn'
 import { Bell, Check, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { untilClosed } from '#/components/actions.tsx'
 import { signOut } from '#/components/auth-page.tsx'
@@ -145,20 +146,47 @@ function App() {
   const failed = useMatches({
     select: (matches) => matches.find(({ status }) => status === 'error'),
   })
-  const isLost = useIsLost()
-  if (failed) return <AppError error={failed.error} />
-  return isLost ? <AppError error={lost} /> : <AppLayout />
+  const arrival = useArrival()
+  // Not while a new load is on its way, which brings the page after all.
+  if (failed && arrival !== 'reloading')
+    return <AppError error={failed.error} />
+  if (arrival === 'lost') return <AppError error={lost} />
+  if (arrival === 'gone') return <AppError error={gone} />
+  return (
+    <AppLayout>
+      {arrival ? (
+        // As in router.tsx. Its own page may still come.
+        <p role="status" className="p-8 text-muted-foreground">
+          Loading…
+        </p>
+      ) : (
+        <Outlet />
+      )}
+    </AppLayout>
+  )
 }
 
 /** What `isUnreachable` looks for. */
 const lost = new TypeError('Failed to fetch')
 
-/** Whether the script of a page did not arrive because HirePug cannot be reached.
- * The router would then load the whole address, and the browser's own error page
- * would take the place of this one. It still does that when HirePug answers: the
- * script is then gone because of a new version. */
-function useIsLost() {
-  const { routesById } = useRouter()
+/** Says nothing about the connection, see `failedText`. */
+const gone = new Error('The script of this page is gone')
+
+/** Is there from the moment that a page loads anew for its script, until a page
+ * has its script. One that stays gone would load it anew for ever. */
+const reloadedKey = 'reloaded-for-script'
+
+/** Why a page has no script. Mostly it is gone because of a new version: HirePug
+ * answers, and the whole address loads anew. Not left to the router, which shows
+ * an error until that load is there, and which also does it when HirePug cannot be
+ * reached: the browser's own error page would then take the place of this one.
+ * - 'checking': the first second, in which HirePug mostly answers
+ * - 'lost': no answer yet
+ * - 'reloading': it answered
+ * - 'gone': the new load did not bring the script either */
+function useArrival() {
+  const router = useRouter()
+  const { routesById } = router
   const missing = useMatches({
     select: (matches) =>
       // The server always has them.
@@ -171,14 +199,63 @@ function useIsLost() {
               routesById[routeId].options.component?.preload,
           )?.id,
   })
-  const [reachable, setReachable] = useState<string>()
-  useEffect(() => {
-    if (!missing) return
+  const [check, setCheck] = useState<'going' | 'answered' | 'late' | 'gone'>()
+  const [isReloading, setIsReloading] = useState(false)
+  // A new load would stop a save, so the browser would ask about it.
+  const isSaving = useIsMutating() > 0
+  const timer = useRef<number>(undefined)
+  const latest = useRef(0)
+  function start() {
+    // An answer to an earlier check says nothing about the connection now.
+    const own = ++latest.current
+    setCheck('going')
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(
+      () => setCheck((now) => (now === 'going' ? 'late' : now)),
+      1000,
+    )
     void isReachable().then((answers) => {
-      if (answers) setReachable(missing)
+      if (answers && own === latest.current) setCheck('answered')
     })
+  }
+  useEffect(
+    () =>
+      router.subscribe('onBeforeLoad', ({ toLocation }) => {
+        if (isReloading) {
+          // They went on: load that page instead, or the other one would still
+          // come. Its address is not in the browser yet.
+          router.history.flush()
+          window.location.reload()
+          return
+        }
+        // At once when a script fails: the page may still wait for its data then.
+        // The router waits for the same script, so this loads nothing more.
+        const [routes] = router.getMatchedRoutes(toLocation.pathname)
+        for (const { options } of routes)
+          void options.component?.preload?.()?.then(() => {
+            if (options.component?.preload) start()
+          })
+      }),
+    [router, isReloading],
+  )
+  useEffect(() => {
+    if (!missing) {
+      setCheck(undefined)
+      sessionStorage.removeItem(reloadedKey)
+    }
+    // For a page that opened in another way.
+    else if (!check) start()
   }, [missing])
-  return missing !== undefined && missing !== reachable
+  useEffect(() => {
+    if (!missing || check !== 'answered' || isSaving || isReloading) return
+    if (sessionStorage.getItem(reloadedKey)) return setCheck('gone')
+    sessionStorage.setItem(reloadedKey, 'yes')
+    setIsReloading(true)
+    window.location.reload()
+  }, [missing, check, isSaving, isReloading])
+  if (isReloading) return 'reloading'
+  if (!missing) return
+  return check === 'late' ? 'lost' : check === 'gone' ? 'gone' : 'checking'
 }
 
 /** Puts the number before the title of the browser tab, whichever part of a page
@@ -212,7 +289,7 @@ function useNumberInTitle(number: string) {
   }, [number])
 }
 
-function AppLayout() {
+function AppLayout({ children }: { children: ReactNode }) {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const { data: unread } = useQuery(unreadQuery)
   const count = unread ? unread.older + unread.newer : 0
@@ -331,7 +408,7 @@ function AppLayout() {
             afterCheckout={checkout === 'done'}
           />
         )}
-        <Outlet />
+        {children}
       </main>
       <RememberViewed />
       <Messages />

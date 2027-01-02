@@ -1165,6 +1165,7 @@ test('Back does not bring a draft into the settings of another company', async (
   await linkedin.fill('linkedin.com/company/acme')
   await accent.fill('#2C715F')
   await expectUnsaved(page)
+  page.once('dialog', (dialog) => dialog.accept())
   await switcher.click()
   await page.getByRole('menuitem', { name: 'Drafts Here' }).click()
   await expect(switcher).toContainText('Drafts Here')

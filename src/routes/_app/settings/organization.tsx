@@ -1,9 +1,13 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
-import { goTo } from '#/components/auth-page.tsx'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { useRef, useState } from 'react'
+import { sayNotSaved } from '#/components/actions.tsx'
+import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import { ExportLink, useIsDownloadWaiting } from '#/components/export-link.tsx'
-import { errorMessage, unwrap } from '#/components/form.tsx'
+import { errorMessage, unwrap, useIsOpen } from '#/components/form.tsx'
 import { UploadIcon } from '#/components/icons.tsx'
 import { Section } from '#/components/page.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
@@ -19,6 +23,7 @@ import {
   uploadLogo,
 } from '#/lib/functions/organization.ts'
 import { deleteOrganization } from '#/lib/functions/privacy.ts'
+import { keysOf } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
 import { isWebAddress, withProtocol } from '#/lib/settings.ts'
 
@@ -38,6 +43,7 @@ export const Route = createFileRoute('/_app/settings/organization')({
 
 function OrganizationSettings() {
   const { data } = useSuspenseQuery(organizationSettingsQuery)
+  useUnsavedQuestion()
   return (
     <>
       <LogoSection />
@@ -169,10 +175,15 @@ function DetailsSection() {
   const { data } = useSuspenseQuery(organizationSettingsQuery)
   const queryClient = useQueryClient()
   const saved = { name: data.name, slug: data.slug, site: data.website }
-  const [form, setForm] = useState(saved)
+  // Only what someone changed, so that the other fields follow newer data.
+  const [changes, setChanges] = useState<Partial<typeof saved>>({})
+  const form = { ...saved, ...changes }
   const [done, setDone] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
+  const askDuring = useFormSave()
+  const isOpen = useIsOpen()
+  const saveButton = useRef<HTMLButtonElement>(null)
 
   const tidied = {
     name: form.name.trim(),
@@ -187,33 +198,62 @@ function DetailsSection() {
   const ready = dirty && Boolean(tidied.name && tidied.slug) && siteOk
   const host = data.careersBase.replace(/^https?:\/\//, '')
 
-  const set = (changes: Partial<typeof form>) => {
-    setForm({ ...form, ...changes })
+  const set = (change: typeof changes) => {
+    setChanges({ ...changes, ...change })
     setDone(false)
     setFailure(undefined)
   }
-  const tidy = () =>
-    setForm({
-      ...form,
-      slug: tidied.slug || form.slug,
-      site: siteOk ? tidied.site : form.site,
+  const tidy = () => {
+    // Until the answer, a value that is back to the old one is a change too.
+    if (pending) return
+    setChanges({
+      ...(tidied.name !== saved.name && { name: form.name }),
+      ...(tidied.slug !== saved.slug && { slug: tidied.slug || form.slug }),
+      ...(tidied.site !== saved.site && {
+        site: siteOk ? tidied.site : form.site,
+      }),
     })
+  }
 
   async function save() {
     setPending(true)
     setFailure(undefined)
     try {
-      await unwrap(
-        authClient.organization.update({
-          organizationId: data.id,
-          data: { name: tidied.name, slug: tidied.slug, website: tidied.site },
-        }),
+      await askDuring(() =>
+        unwrap(
+          authClient.organization.update({
+            organizationId: data.id,
+            data: {
+              name: tidied.name,
+              slug: tidied.slug,
+              website: tidied.site,
+            },
+          }),
+        ),
       )
+      queryClient.setQueryData(
+        organizationSettingsQuery.queryKey,
+        (before) =>
+          before && {
+            ...before,
+            name: tidied.name,
+            slug: tidied.slug,
+            website: tidied.site,
+          },
+      )
+      // What was typed in the meantime stays.
+      setChanges((now) => {
+        const later = { ...now }
+        for (const key of keysOf(form))
+          if (later[key] === form[key]) delete later[key]
+        return later
+      })
       await queryClient.invalidateQueries()
-      setForm(tidied)
       setDone(true)
     } catch (error) {
       setFailure(errorMessage(error))
+      if (!isOpen(saveButton.current))
+        sayNotSaved('The company details were not saved.', errorMessage(error))
     }
     setPending(false)
   }
@@ -247,6 +287,7 @@ function DetailsSection() {
           autoComplete="organization"
           value={form.name}
           onChange={(event) => set({ name: event.target.value })}
+          onBlur={tidy}
         />
       </label>
       <SlugField
@@ -272,12 +313,13 @@ function DetailsSection() {
         </span>
       </label>
       <SaveBar
+        saveRef={saveButton}
         ready={ready}
         dirty={dirty}
         pending={pending}
         onSave={save}
         onDiscard={() => {
-          setForm(saved)
+          setChanges({})
           setDone(false)
           setFailure(undefined)
         }}
@@ -300,6 +342,7 @@ function DeleteSection({
   /** The running plan that ends with the organization. */
   plan?: string | null
 }) {
+  const router = useRouter()
   const [asking, setAsking] = useState(false)
   const [typed, setTyped] = useState('')
   const [pending, setPending] = useState(false)
@@ -313,7 +356,13 @@ function DeleteSection({
     setFailure(undefined)
     try {
       await deleteOrganization({ data: { name: typed } })
-      goTo('/dashboard')
+      // Loads the page fresh, without a question about changes: there is nothing
+      // left to save them to.
+      await router.navigate({
+        to: '/dashboard',
+        reloadDocument: true,
+        ignoreBlocker: true,
+      })
     } catch (error) {
       setFailure(errorMessage(error))
       setPending(false)

@@ -3,7 +3,13 @@ import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, Ref } from 'react'
 import { toast } from 'sonner'
-import { errorMessage, nativeSelectClass } from '#/components/form.tsx'
+import { sayNotSaved } from '#/components/actions.tsx'
+import { useFormSave } from '#/components/candidate-stepper.tsx'
+import {
+  errorMessage,
+  nativeSelectClass,
+  useIsOpen,
+} from '#/components/form.tsx'
 import { CopyIcon } from '#/components/icons.tsx'
 import { PageSectionsEditor } from '#/components/page-sections-editor.tsx'
 import { Section } from '#/components/page.tsx'
@@ -146,6 +152,7 @@ function CareersSettings() {
         </div>
       </Section>
       <LookSection />
+      {/* Its editor asks before changes are dropped, for all of this page. */}
       <PageSectionsPart />
       {data.branding && <BrandingSection {...data.branding} />}
       <EmbedSection copies={copies} />
@@ -186,6 +193,8 @@ function BoardEmail() {
   const [done, setDone] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
+  const askDuring = useFormSave()
+  const isOpen = useIsOpen()
   const field = useRef<HTMLInputElement>(null)
   // What someone typed before the page was ready, which is still in the field.
   useLayoutEffect(() => {
@@ -211,7 +220,7 @@ function BoardEmail() {
     setFailure(undefined)
     try {
       const jobBoardEmail = value.trim()
-      await saveCareersSettings({ data: { jobBoardEmail } })
+      await askDuring(() => saveCareersSettings({ data: { jobBoardEmail } }))
       queryClient.setQueryData(
         careersSettingsQuery.queryKey,
         (before) => before && { ...before, jobBoardEmail },
@@ -227,6 +236,11 @@ function BoardEmail() {
       // What was put back in the meantime is no change any more.
       setTyped((now) => (now?.trim() === saved ? undefined : now))
       setFailure(errorMessage(error))
+      if (!isOpen(field.current))
+        sayNotSaved(
+          'The email of your account at the job board was not saved.',
+          errorMessage(error),
+        )
     }
     setPending(false)
   }
@@ -443,6 +457,8 @@ function LookSection() {
   // The web addresses that were left with a mistake. Only these show it.
   const [marked, setMarked] = useState<Partial<Record<UrlKey, boolean>>>({})
 
+  const askDuring = useFormSave()
+  const isOpen = useIsOpen()
   const introRef = useRef<HTMLTextAreaElement>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
@@ -529,7 +545,7 @@ function LookSection() {
     setPending(true)
     setFailure(undefined)
     try {
-      await saveCareersSettings({ data: unsaved })
+      await askDuring(() => saveCareersSettings({ data: unsaved }))
       queryClient.setQueryData(
         careersSettingsQuery.queryKey,
         (before) => before && { ...before, ...unsaved },
@@ -543,6 +559,8 @@ function LookSection() {
       setDone(true)
     } catch (error) {
       setFailure(errorMessage(error))
+      if (!isOpen(introRef.current))
+        sayNotSaved('The careers page was not saved.', errorMessage(error))
     }
     setPending(false)
   }

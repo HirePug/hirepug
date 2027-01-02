@@ -8,8 +8,11 @@ import { createFileRoute, useHydrated } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
-import { untilClosed } from '#/components/actions.tsx'
-import { useFormSave } from '#/components/candidate-stepper.tsx'
+import { sayNotSaved, untilClosed } from '#/components/actions.tsx'
+import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import { ExportLink } from '#/components/export-link.tsx'
 import {
   TextareaField,
@@ -212,6 +215,7 @@ function PrivacySettings() {
   const hydrated = useHydrated()
   const isOpen = useIsOpen()
   const saveForm = useFormSave()
+  useUnsavedQuestion()
   const status = useRef<HTMLParagraphElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
   /** The form for `data.periods`. */
@@ -664,6 +668,8 @@ function ConsentSection() {
   const [done, setDone] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
+  const saveForm = useFormSave()
+  const isOpen = useIsOpen()
   const textRef = useRef<HTMLTextAreaElement>(null)
   const requiredRef = useRef<HTMLInputElement>(null)
   // What someone changed before the page was ready, which is still there.
@@ -689,7 +695,7 @@ function ConsentSection() {
     setPending(true)
     setFailure(undefined)
     try {
-      await saveRetentionConsent({ data: unsaved })
+      await saveForm(() => saveRetentionConsent({ data: unsaved }))
       queryClient.setQueryData(
         privacySettingsQuery.queryKey,
         (before) =>
@@ -701,6 +707,8 @@ function ConsentSection() {
       setDone(true)
     } catch (error) {
       setFailure(errorMessage(error))
+      if (!isOpen(textRef.current))
+        sayNotSaved('The checkbox was not saved.', errorMessage(error))
     }
     setPending(false)
   }
@@ -713,6 +721,7 @@ function ConsentSection() {
       {/* Or Back fills in what these fields had before, as on Careers page. */}
       <form
         autoComplete="off"
+        data-unsaved={dirty}
         className="flex max-w-[520px] flex-col gap-4"
         onSubmit={(event) => event.preventDefault()}
       >

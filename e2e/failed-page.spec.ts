@@ -475,6 +475,184 @@ test('a page whose lists may be missing opens without a connection, or says so',
   }
 })
 
+const menuLink = (page: Page, name: string, menu = 'Main') =>
+  page
+    .getByRole('navigation', { name: menu, exact: true })
+    .getByRole('link', { name, exact: true })
+
+/** Takes the scripts away that the open page has not loaded yet, as an update
+ * does, until the browser loads a page anew. That load waits for `release`. */
+async function update(page: Page) {
+  await page.waitForLoadState('networkidle')
+  const held = Promise.withResolvers<void>()
+  const loads: string[] = []
+  await page.route('**/*', async (route) => {
+    const request = route.request()
+    if (request.isNavigationRequest()) {
+      loads.push(new URL(request.url()).pathname)
+      await held.promise
+    } else if (request.url().endsWith('.js') && loads.length === 0) {
+      return route.fulfill({ status: 404 })
+    }
+    return route.fallback()
+  })
+  // Playwright waits for a load that is under way, so the page itself notes what it
+  // says, and what it said last before the new one came.
+  await page.evaluate(() => {
+    sessionStorage.removeItem('said')
+    const note = () => {
+      const text = document.body.innerText
+      sessionStorage.setItem('last', text)
+      sessionStorage.setItem(
+        'said',
+        `${sessionStorage.getItem('said') ?? ''}${text}`,
+      )
+    }
+    new MutationObserver(note).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    })
+  })
+  return { loads, release: () => held.resolve() }
+}
+
+test('after an update, a page says "Loading…" until it loads by itself', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Updated Doors')
+  for (const [name, menu, from] of [
+    ['Reports', 'Main', '/dashboard'],
+    ['Candidates', 'Main', '/dashboard'],
+    ['Team', 'Settings', '/settings/organization'],
+    // The same page again: each update loads it anew.
+    ['Reports', 'Main', '/dashboard'],
+  ] as const) {
+    await page.goto('about:blank')
+    await page.goto(from)
+    // HirePug answers at once, and the new load is slow.
+    const { loads, release } = await update(page)
+    await menuLink(page, name, menu).click()
+    await expect.poll(() => loads.length).toBe(1)
+    // Time for what else the page loads, which can show it anew.
+    await setTimeout(1500)
+    release()
+    await expect(page.getByText('Loading…')).toHaveCount(0)
+    await expect(menuLink(page, name, menu)).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    const [said, last] = await page.evaluate(() =>
+      ['said', 'last'].map((key) => sessionStorage.getItem(key)),
+    )
+    expect(said).not.toContain('could not be')
+    // With the menu beside it.
+    expect(last).toMatch(/Home[^]*Loading…/)
+    expect(loads).toHaveLength(1)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  }
+})
+
+test('who goes on while a page loads by itself gets the page they chose', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Hurried Doors')
+  const { loads, release } = await update(page)
+  await page.evaluate(() =>
+    window.setTimeout(
+      () =>
+        document
+          .querySelector<HTMLElement>('nav[aria-label=Main] a[href$="/jobs"]')!
+          .click(),
+      1500,
+    ),
+  )
+  await menuLink(page, 'Reports').click()
+  await expect.poll(() => loads).toEqual(['/dashboard/reports'])
+  await expect.poll(() => loads.at(-1)).toBe('/dashboard/jobs')
+  release()
+  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
+  await expect(page).toHaveURL('/dashboard/jobs')
+  const said = await page.evaluate(() => sessionStorage.getItem('said'))
+  expect(said).not.toContain('could not be')
+})
+
+test('a page does not load by itself while a save is under way', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Saving Doors')
+  await page.goto('/settings/organization')
+  const { loads, release } = await update(page)
+  release()
+  const asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type())
+    return dialog.accept()
+  })
+  const saving = Promise.withResolvers<void>()
+  const sent = page.waitForRequest('**/organization/update')
+  await page.route('**/organization/update', async (route) => {
+    await saving.promise
+    return route.continue()
+  })
+  await page.getByLabel('Company name').fill('Saved Doors')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await sent
+  await menuLink(page, 'Reports').click()
+  await expect(page.getByText('Loading…')).toBeVisible()
+  // Longer than the second after which a page counts as lost.
+  await setTimeout(1500)
+  await expect(page.getByText('Loading…')).toBeVisible()
+  expect(loads).toEqual([])
+  saving.resolve()
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
+  await expect(
+    page.getByRole('complementary').getByText('Saved Doors'),
+  ).toBeVisible()
+  expect(asked).toEqual([])
+})
+
+test('a script that stays gone ends on the failed page', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Scriptless For Good')
+  await page.waitForLoadState('networkidle')
+  const loads: string[] = []
+  await page.route('**/assets/reports-*.js', (route) =>
+    route.fulfill({ status: 404 }),
+  )
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) loads.push(request.url())
+  })
+  await menuLink(page, 'Reports').click()
+  await expect(page.getByText(words[1]!)).toBeVisible()
+  const count = loads.length
+  await setTimeout(2500)
+  await expect(page.getByText(words[1]!)).toBeVisible()
+  expect(loads).toHaveLength(count)
+  expect(count).toBeLessThanOrEqual(2)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await page.getByRole('link', { name: 'Try again' }).click()
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
+})
+
+test('a check without an answer shows the failed page after a second', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Silent Doors')
+  const { release } = await update(page)
+  release()
+  const check = await holdCheck(page)
+  await menuLink(page, 'Reports').click()
+  await expect(page.getByText('Loading…')).toBeVisible()
+  await expect(menuLink(page, 'Home')).toBeVisible()
+  await expect(page.getByText(unreachable)).toBeVisible({ timeout: 2000 })
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(words[0]!)
+  await expect(menuLink(page, 'Home')).toHaveCount(0)
+  // An answer that comes later still counts.
+  check.release()
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
+})
+
 test('a page that is open stays without a connection, and is up to date after it', async ({
   page,
 }) => {
@@ -572,6 +750,12 @@ test('a press on the link of the open page leaves it there without a connection'
   }
 
   await open('/settings/organization')
+  // "networkidle" is only about the page that the browser opened. What the next
+  // one still loads would not fail, and the press would ask for nothing more.
+  let loading = 0
+  page.on('request', () => loading++)
+  page.on('requestfinished', () => loading--)
+  page.on('requestfailed', () => loading--)
   const settings = page.getByRole('navigation', { name: 'Settings' })
   const count = await settings.getByRole('link').count()
   expect(count).toBeGreaterThan(8)
@@ -579,7 +763,11 @@ test('a press on the link of the open page leaves it there without a connection'
     const link = settings.getByRole('link').nth(index)
     await link.click()
     await expect(link).toHaveAttribute('aria-current', 'page')
-    await page.waitForLoadState('networkidle')
+    await expect(async () => {
+      expect(loading).toBe(0)
+      await setTimeout(100)
+      expect(loading).toBe(0)
+    }).toPass()
     await page.context().setOffline(true)
     const fails = page.waitForEvent('requestfailed')
     await link.click()

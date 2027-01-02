@@ -148,8 +148,9 @@ const usesArrowKeys = (target: Element) =>
 export const confirmLeaving = () =>
   window.confirm('You have unsaved changes. Leave without saving?')
 
-/** Those of the page, also in the drawer of a stage, which is outside `main`. */
-const pageForms = ':is(main, [data-stage-drawer]) form'
+/** Those of the page, also in the drawer of a stage, which is outside `main`. What
+ * is typed and saved without a form element has `data-form` around it. */
+const pageForms = ':is(main, [data-stage-drawer]) :is(form, [data-form])'
 
 /** Asks when something on the page is not saved. Not about a form that says with
  * `data-saving` that it is being saved, which goes on elsewhere in HirePug. */
@@ -193,11 +194,14 @@ function isUnsaved(field: TextField) {
 }
 
 /** Whether a form on the page, or one that `forms` selects, has files or differs
- * from what is saved. */
+ * from what is saved. One that has `data-unsaved` itself does not count here: its
+ * `SaveBar` knows better than its fields. */
 export const hasUnsavedText = (forms = pageForms) =>
   document.querySelector(`${forms} [data-unsaved]`) !== null ||
   [
-    ...document.querySelectorAll<TextField>(`${forms} :is(input, textarea)`),
+    ...document.querySelectorAll<TextField>(
+      `${forms}:not([data-unsaved]) :is(input, textarea)`,
+    ),
   ].some(isUnsaved)
 
 const typedIn = ':is(main, [role=dialog])'

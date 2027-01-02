@@ -11,7 +11,10 @@ import {
   useReport,
   whileBusy,
 } from '#/components/actions.tsx'
-import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
+import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import {
   Field,
@@ -368,13 +371,14 @@ function WebhookForm({
   onCancel: () => void
 }) {
   const eventsErrorId = useId()
+  const askDuring = useFormSave()
   const address = useRef<HTMLInputElement>(null)
   const { form, errors, setErrors, formError, pending } = useForm(
     webhookFormSchema,
     async (data, _, isOpen) => {
       toast.dismiss()
       try {
-        await onSave(data, isOpen)
+        await askDuring(() => onSave(data, isOpen))
       } catch (error) {
         if (errorMessage(error) !== notPublic || !isOpen()) throw error
         setErrors({ url: notPublic })

@@ -4,7 +4,16 @@ import { cn } from 'cn'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton, CopyButton, useAction } from '#/components/actions.tsx'
+import {
+  ConfirmButton,
+  CopyButton,
+  sayNotSaved,
+  useAction,
+} from '#/components/actions.tsx'
+import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import {
   Field,
   FormError,
@@ -139,32 +148,36 @@ function InviteSection({
 }) {
   const { data: team } = useSuspenseQuery(teamQuery)
   const queryClient = useQueryClient()
+  const askDuring = useFormSave()
+  useUnsavedQuestion()
   const { form, errors, formError, pending } = useForm(
     inviteSchema,
     async ({ email, role }) => {
       // Or "Invitation created" of the last one stands above an error.
       toast.dismiss()
       try {
-        await unwrap(
-          authClient.organization.inviteMember({
-            organizationId: team.orgId,
-            email,
-            role,
-          }),
-          {
-            USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: async () => {
-              if (await isHiddenInvitation(queryClient, email)) {
-                return 'This person already has an invitation, which only owners see. Ask an owner to revoke it first.'
-              }
-              const list = queryClient.getQueryData(teamQuery.queryKey)
-              // A colleague was faster, or the list could not be loaded.
-              if (!hasInvitation(list, email.toLowerCase())) {
-                return 'The invitations have just changed. Try again.'
-              }
-              onRefused(email.toLowerCase())
-              return alreadyInvited
+        await askDuring(() =>
+          unwrap(
+            authClient.organization.inviteMember({
+              organizationId: team.orgId,
+              email,
+              role,
+            }),
+            {
+              USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: async () => {
+                if (await isHiddenInvitation(queryClient, email)) {
+                  return 'This person already has an invitation, which only owners see. Ask an owner to revoke it first.'
+                }
+                const list = queryClient.getQueryData(teamQuery.queryKey)
+                // A colleague was faster, or the list could not be loaded.
+                if (!hasInvitation(list, email.toLowerCase())) {
+                  return 'The invitations have just changed. Try again.'
+                }
+                onRefused(email.toLowerCase())
+                return alreadyInvited
+              },
             },
-          },
+          ),
         )
         await queryClient.invalidateQueries({ queryKey: teamQuery.queryKey })
         toast.success(
@@ -184,6 +197,7 @@ function InviteSection({
         }
       }
     },
+    (message) => sayNotSaved('The invitation was not sent.', message),
   )
 
   return (
@@ -191,7 +205,11 @@ function InviteSection({
       title="Invite a teammate"
       description="Members see the jobs they are on, and their role on each job decides what they can do. Admins can do everything on every job, and also manage the team and settings."
     >
-      <form {...form} className="flex flex-wrap items-start gap-3">
+      <form
+        {...form}
+        data-saving={pending ? '' : undefined}
+        className="flex flex-wrap items-start gap-3"
+      >
         <div className="min-w-60 flex-1">
           <Field
             ref={emailField}
