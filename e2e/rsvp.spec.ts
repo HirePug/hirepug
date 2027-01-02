@@ -300,9 +300,10 @@ test('the page fits on a phone with the longest names', async ({
        (select id from organization where name = $1)`,
     [company, title],
   )
-  const { visitor } = await openLink(browser, accept)
-  // No colour halfway between two.
+  const visitor = await newVisitor(browser, new URL(accept).origin)
+  // Before the page opens: a colour that has begun to change goes on.
   await visitor.emulateMedia({ reducedMotion: 'reduce' })
+  await visitor.goto(accept)
   const expectFits = async () => {
     for (const width of [375, 1280]) {
       await visitor.setViewportSize({ width, height: 720 })
