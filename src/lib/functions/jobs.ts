@@ -20,7 +20,8 @@ import {
 import type { JobStatus } from '#/lib/jobs.ts'
 import { requireAdminEvenIfReadOnly, requireMember } from '#/lib/middleware.ts'
 import { canManage } from '#/lib/schemas.ts'
-import { careersUrl, embedScriptUrl } from '#/server/careers-url.ts'
+import { embedScriptUrl } from '#/server/careers-url.ts'
+import { careersUrl } from '#/server/db/custom-domains.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import * as deletion from '#/server/db/deletion.ts'
 import * as access from '#/server/db/job-access.ts'
@@ -93,7 +94,7 @@ export const getJob = createServerFn()
       // Previews use the id and stay on this host, where people are signed in.
       publicUrl:
         job.status === 'open'
-          ? careersUrl(membership.slug, job.slug!)
+          ? `${await careersUrl(membership.slug)}/${job.slug}`
           : `/jobs/${membership.slug}/${job.id}`,
       // Public, unlike the careers settings: every member may share a job.
       embedCode: embedSnippet(embedScriptUrl(), { org: membership.slug }),

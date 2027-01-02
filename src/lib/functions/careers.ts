@@ -27,12 +27,9 @@ import {
 } from '#/server/applications.ts'
 import { getAuth } from '#/server/auth.ts'
 import { makeChallenge, passesCaptcha } from '#/server/captcha.ts'
-import {
-  careersUrl,
-  domainCompany,
-  isOnOtherDomain,
-} from '#/server/careers-url.ts'
+import { domainCompany, isOnOtherDomain } from '#/server/careers-url.ts'
 import { requestIp } from '#/server/client-ip.ts'
+import { careersUrl } from '#/server/db/custom-domains.ts'
 import {
   findJob,
   findJobByAddress,
@@ -101,20 +98,21 @@ export const getCareersPage = createServerFn()
     if (isOnOtherDomain(orgSlug)) throw notFound()
     const organization = await findOrganizationBySlug(orgSlug)
     if (!organization) throw notFound()
-    const [jobs, departments, locations] = await Promise.all([
+    const [url, jobs, departments, locations] = await Promise.all([
+      careersUrl(organization.slug),
       listOpenJobs(organization.id),
       listOpenDepartments(organization.id),
       listOpenLocations(organization.id),
     ])
     return {
-      url: careersUrl(organization.slug),
+      url,
       organization: await publicOrganization(organization),
       intro: organization.careersIntro,
       departments,
       locations,
       jobs: jobs.map(({ updatedAt, ...job }) => ({
         ...job,
-        url: careersUrl(organization.slug, job.slug),
+        url: `${url}/${job.slug}`,
       })),
       sections: withSections ? await publicSections(organization.id, null) : [],
     }
@@ -148,7 +146,7 @@ async function publicJob({
   } = job
   const shown = await publicOrganization(organization)
   return {
-    url: careersUrl(organization.slug, slug ?? job.id),
+    url: `${await careersUrl(organization.slug)}/${slug ?? job.id}`,
     organization: shown,
     job: { ...details, department, location },
     questions: await listPublicQuestions(job.id),

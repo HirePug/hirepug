@@ -197,6 +197,7 @@ function DetailsSection() {
     tidied.site !== saved.site
   const ready = dirty && Boolean(tidied.name && tidied.slug) && siteOk
   const host = data.careersBase.replace(/^https?:\/\//, '')
+  const domain = data.careersHostname
 
   const set = (change: typeof changes) => {
     setChanges({ ...changes, ...change })
@@ -261,9 +262,15 @@ function DetailsSection() {
   const address: FieldNote = !tidied.slug
     ? { text: 'Add at least one letter or number.', loud: true }
     : tidied.slug === saved.slug
-      ? { text: 'Share this link with candidates.' }
+      ? {
+          text: domain
+            ? `Candidates see your careers page at ${domain}. This address leads there.`
+            : 'Share this link with candidates.',
+        }
       : {
-          text: `Your page will move to ${host}/${tidied.slug}. Links you already shared will stop working.`,
+          text: domain
+            ? `Your page stays at ${domain}. Links to ${host}/${saved.slug}, your widget code and your job feed addresses will stop working.`
+            : `Your page will move to ${host}/${tidied.slug}. Links you already shared will stop working.`,
           loud: true,
         }
   const note: FieldNote | undefined = failure

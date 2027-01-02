@@ -38,7 +38,11 @@ import {
   checkCustomDomain,
   removeCustomDomain,
 } from '#/lib/functions/custom-domain.ts'
-import { careersSettingsQuery } from '#/lib/functions/organization.ts'
+import { jobsKey } from '#/lib/functions/jobs.ts'
+import {
+  careersSettingsQuery,
+  organizationSettingsQuery,
+} from '#/lib/functions/organization.ts'
 import type { getCareersSettings } from '#/lib/functions/organization.ts'
 
 type Domains = NonNullable<
@@ -60,7 +64,7 @@ export function CareersDomain({
   const id = entry?.id
   const shownThere =
     entry &&
-    `Your careers page is also shown at ${entry.hostname}. The links that HirePug makes and its emails still use the address above.`
+    `Your careers page is at ${entry.hostname}. The links that HirePug makes and its emails use this address, and the old address leads there.`
   // The form went away with the focus. A screen reader then reads the domain out.
   useLayoutEffect(() => {
     if (id && added.current && document.activeElement === document.body) {
@@ -82,7 +86,7 @@ export function CareersDomain({
         <span>
           {entry?.status === 'verified'
             ? shownThere
-            : 'Once your domain is verified, your careers page is also shown there.'}
+            : 'Once your domain is verified, your careers page moves there, and the old address leads to it.'}
         </span>
       </p>
       {entry ? (
@@ -208,6 +212,17 @@ function Entry({
     if (isOpen(box.current)) setResult({ problems, status: after })
     else if (problems.length > 0) toast.error(problems.join(' '))
   }
+  /** Other pages have links to the careers page, which may have moved. */
+  const reloadLinks = () => {
+    // Never what is still loading: the page that waits for it would fail.
+    queryClient.removeQueries({
+      queryKey: jobsKey,
+      type: 'inactive',
+      fetchStatus: 'idle',
+    })
+    void queryClient.invalidateQueries({ queryKey: jobsKey })
+    void queryClient.invalidateQueries(organizationSettingsQuery)
+  }
   async function check() {
     if (busy) return
     toast.dismiss()
@@ -215,6 +230,7 @@ function Entry({
     setBusy('check')
     try {
       const problems = await checkCustomDomain({ data: { id } })
+      reloadLinks()
       await report(() => undefined)
       show(
         problems,
@@ -237,7 +253,10 @@ function Entry({
     toast.dismiss()
     setResult(undefined)
     setBusy('remove')
-    await run(() => removeCustomDomain({ data: { id } }), 'Domain removed')
+    await run(async () => {
+      await removeCustomDomain({ data: { id } })
+      reloadLinks()
+    }, 'Domain removed')
     setBusy(undefined)
   }
 
@@ -320,7 +339,7 @@ function Entry({
             label="Remove"
             ariaLabel={`Remove ${hostname}`}
             title={`Remove ${hostname}?`}
-            description={`${status === 'verified' ? `Your careers page is no longer shown at ${hostname}. ` : ''}Its records no longer count. To use this domain again, you add it again and create a new TXT record.`}
+            description={`${status === 'verified' ? `Your careers page is no longer shown at ${hostname}, and links to it stop working. ` : ''}Its records no longer count. To use this domain again, you add it again and create a new TXT record.`}
             busy={busy !== undefined}
             onConfirm={remove}
           />

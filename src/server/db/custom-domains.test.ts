@@ -269,7 +269,9 @@ describe('the company of a hostname', () => {
   })
 
   it('stays during the 7 days without records, and goes after them', async () => {
+    const usual = 'https://careers.hirepug.test/acme'
     const entry = await add()
+    expect(await domains.careersUrl('acme')).toBe(usual)
     createRecords(entry)
     await check(orgA, entry.id)
     cname = {}
@@ -278,9 +280,11 @@ describe('the company of a hostname', () => {
     setNow(start + 6 * DAY)
     await check(orgA, entry.id)
     expect(await shown()).toBe('acme')
+    expect(await domains.careersUrl('acme')).toBe(`https://${host}`)
     setNow(start + 8 * DAY)
     await check(orgA, entry.id)
     expect(await shown()).toBeUndefined()
+    expect(await domains.careersUrl('acme')).toBe(usual)
   })
 
   it('goes with its company', async () => {
@@ -290,6 +294,32 @@ describe('the company of a hostname', () => {
     await getDb().delete(organization).where(eq(organization.id, orgA))
     expect(await shown()).toBeUndefined()
   })
+})
+
+it('is in the links of its own company, and only while the feature is on', async () => {
+  const entry = await add()
+  createRecords(entry)
+  await check(orgA, entry.id)
+  // The same hostname, not verified.
+  await getDb()
+    .insert(customDomain)
+    .values({ organizationId: orgB, hostname: host, code: 'b' })
+  expect(await domains.careersUrl('acme')).toBe(`https://${host}`)
+  expect(await domains.careersUrl('other')).toBe(
+    'https://careers.hirepug.test/other',
+  )
+  Object.assign(getEnv(), {
+    CAREERS_URL: undefined,
+    CUSTOM_DOMAINS_ENABLED: false,
+  })
+  expect(await domains.careersUrl('acme')).toBe(
+    'https://app.hirepug.test/jobs/acme',
+  )
+  getEnv().CUSTOM_DOMAINS_ENABLED = true
+  await domains.removeCustomDomain(orgA, ada, entry.id)
+  expect(await domains.careersUrl('acme')).toBe(
+    'https://app.hirepug.test/jobs/acme',
+  )
 })
 
 describe('two companies with one hostname', () => {
@@ -418,7 +448,7 @@ describe('the daily check', () => {
     await domains.checkAllCustomDomains()
     const subject = `Your careers domain ${host} is no longer verified`
     const body = expect.stringContaining(
-      'so this careers domain of Acme is no longer verified, and your careers page is no longer shown there.',
+      `so this careers domain of Acme is no longer verified. Links to ${host} no longer show your careers page, which is at https://careers.hirepug.test/acme again.\n`,
     )
     expect(await emails()).toEqual([
       { to: 'ada@x.com', subject, body },

@@ -3,7 +3,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { requireMember } from '#/lib/middleware.ts'
 import { canManage } from '#/lib/schemas.ts'
-import { careersUrl } from '#/server/careers-url.ts'
+import { careersUrl } from '#/server/db/custom-domains.ts'
 import * as home from '#/server/db/home.ts'
 
 export const getJobsOverview = createServerFn()
@@ -34,7 +34,7 @@ export const getOnboarding = createServerFn()
   .handler(async ({ context }) => {
     if (!canManage(context.membership.role)) return null
     const { slug, ...steps } = await home.getOnboarding(context.orgId)
-    return { ...steps, careersUrl: careersUrl(slug) }
+    return { ...steps, careersUrl: await careersUrl(slug) }
   })
 
 export const onboardingQuery = queryOptions({

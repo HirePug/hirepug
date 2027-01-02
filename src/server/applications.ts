@@ -1,8 +1,8 @@
 import { setResponseStatus } from '@tanstack/react-start/server'
-import { careersUrl } from '#/server/careers-url.ts'
 import { createApplication } from '#/server/db/applications.ts'
 import type { NewApplication } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
+import { careersUrl } from '#/server/db/custom-domains.ts'
 import {
   emailCandidates,
   emailTeam,
@@ -96,6 +96,7 @@ async function notify(
 ) {
   const { title } = appliedTo
   const recipients = await listApplicationRecipients(org.id, appliedTo.id)
+  const jobsUrl = await careersUrl(org.slug)
   await getDb().transaction(async (tx) => {
     if (await allowVisitorEmail(tx, org.id)) {
       // This goes to whatever address the visitor entered. Of their own words it
@@ -112,7 +113,7 @@ async function notify(
           dailyLimit: 'does not count',
           action: {
             label: 'View the job',
-            url: careersUrl(org.slug, appliedTo.slug ?? appliedTo.id),
+            url: `${jobsUrl}/${appliedTo.slug ?? appliedTo.id}`,
           },
           footer:
             'If you did not apply for this job, you can ignore this email.',
@@ -156,7 +157,7 @@ export async function sendJobLink(
       body: `Here is the link to ${what}. You can apply whenever you are ready, as long as the job is open.`,
       action: {
         label: 'View the job',
-        url: careersUrl(org.slug, slug ?? id),
+        url: `${await careersUrl(org.slug)}/${slug ?? id}`,
       },
       footer:
         'You receive this because someone entered your address on the page of this job. If that was not you, you can ignore this email.',

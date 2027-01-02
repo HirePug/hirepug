@@ -24,7 +24,7 @@ import {
   isWaitingForCode,
   listSessions,
 } from '#/server/auth.ts'
-import { careersUrl } from '#/server/careers-url.ts'
+import { usualCareersUrl } from '#/server/careers-url.ts'
 import { getBilling } from '#/server/db/billing.ts'
 import {
   findInvitation,
@@ -188,7 +188,7 @@ export const getAuthConfig = createServerFn().handler(async () => ({
   google: Boolean(getEnv().GOOGLE_CLIENT_ID),
   microsoft: Boolean(getEnv().MICROSOFT_CLIENT_ID),
   canCreateOrganization: await canCreateOrganization(),
-  careersBase: careersUrl(),
+  careersBase: usualCareersUrl(),
   // HirePug Cloud's terms do not cover self-hosted instances.
   mustAgreeToTerms: getEnv().BILLING_ENABLED,
 }))

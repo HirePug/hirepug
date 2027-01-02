@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { jobFeed } from '#/lib/job-feed.ts'
-import { careersUrl } from '#/server/careers-url.ts'
+import { careersUrl } from '#/server/db/custom-domains.ts'
 import { listFeedJobs } from '#/server/db/jobs.ts'
 import { findOrganizationBySlug } from '#/server/db/organizations.ts'
 
@@ -16,17 +16,18 @@ export const Route = createFileRoute('/api/public/$orgSlug/jobs.xml')({
           return new Response('Not found', { status: 404, headers: anyWebsite })
         }
         const jobs = await listFeedJobs(organization.id)
+        const url = await careersUrl(organization.slug)
         return new Response(
           jobFeed(
             {
               name: organization.name,
-              url: careersUrl(organization.slug),
+              url,
               email: organization.jobBoardEmail,
             },
             jobs.map(({ job, slug, ...place }) => ({
               ...job,
               ...place,
-              url: careersUrl(organization.slug, slug),
+              url: `${url}/${slug}`,
             })),
           ),
           {

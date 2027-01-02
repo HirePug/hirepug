@@ -17,9 +17,13 @@ import {
   png,
   publishJob,
   queryDatabase,
+  script,
+  shareDialog,
   signUpWithCompany,
   test,
   uniqueEmail,
+  website,
+  widget,
 } from './fixtures.ts'
 
 // Careers domains are on for this server only. Its fake DNS reads this file.
@@ -46,11 +50,11 @@ const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true })
 const notYet = (page: Page) =>
   page.getByText(
-    'Once your domain is verified, your careers page is also shown there.',
+    'Once your domain is verified, your careers page moves there, and the old address leads to it.',
   )
 const shownAt = (page: Page, hostname: string) =>
   page.getByText(
-    `Your careers page is also shown at ${hostname}. The links that HirePug makes and its emails still use the address above.`,
+    `Your careers page is at ${hostname}. The links that HirePug makes and its emails use this address, and the old address leads there.`,
   )
 
 async function open(page: Page) {
@@ -68,9 +72,9 @@ async function remove(page: Page, hostname: string, isShown = false) {
   await button(page, `Remove ${hostname}`).click()
   const question = page.getByRole('alertdialog')
   await expect(question).toContainText(`Remove ${hostname}?`)
-  const offline = `Your careers page is no longer shown at ${hostname}.`
+  const offline = `Your careers page is no longer shown at ${hostname}, and links to it stop working. Its records no longer count.`
   if (isShown) await expect(question).toContainText(offline)
-  else await expect(question).not.toContainText(offline)
+  else await expect(question).not.toContainText('no longer shown')
   await question.getByRole('button', { name: 'Remove' }).click()
 }
 
@@ -518,14 +522,17 @@ test.describe('on a verified careers domain', () => {
     const canonical = visitor.locator('link[rel="canonical"]')
     await expect(canonical).toHaveAttribute(
       'href',
-      `${withDomains}/jobs/domain-shown`,
+      'https://jobs.shown.localhost',
     )
     await visitor
       .getByRole('link', { name: /Juggler/ })
       .last()
       .click()
     await expect(visitor).toHaveURL(`${own}/juggler`)
-    await expect(canonical).toHaveAttribute('href', usual)
+    await expect(canonical).toHaveAttribute(
+      'href',
+      'https://jobs.shown.localhost/juggler',
+    )
     await visitor.getByRole('link', { name: 'All jobs' }).click()
     await expect(visitor).toHaveURL(`${own}/`)
     await visitor.goBack()
@@ -544,6 +551,189 @@ test.describe('on a verified careers domain', () => {
 
     await page.goto('/dashboard/candidates')
     await expect(page.getByText('Jo Juggler').first()).toBeVisible()
+  })
+
+  test('every link uses it, and the usual addresses lead there', async ({
+    page,
+    browser,
+    request,
+  }) => {
+    await signUpWithCompany(page, 'Lina Owner', 'Domain Links')
+    await createDraft(page, 'Secret', 'Not yet')
+    await publishJob(page, 'Past')
+    await closeJob(page)
+    await expect(page.getByText('Job closed')).toBeVisible()
+    await publishJob(page, 'Baker')
+    const usual = `${withDomains}/jobs/domain-links`
+    // Opened before the move, and sent after it.
+    const early = await newVisitor(browser)
+    await early.goto(`${usual}/baker`)
+    await giveDomain('Domain Links', 'jobs.links.localhost')
+    const own = 'https://jobs.links.localhost'
+    const answer = async (path: string, Host = 'localhost:3105') => {
+      const response = await request.get(withDomains + path, {
+        headers: { Host },
+        maxRedirects: 0,
+      })
+      const { location, 'cache-control': cache } = response.headers()
+      return {
+        status: response.status(),
+        location,
+        cache,
+        text: await response.text(),
+      }
+    }
+
+    await createDraft(page, 'Pilot', 'Join us')
+    await button(page, 'Publish job').click()
+    const share = shareDialog(page)
+    await expect(share).toContainText(`${own}/pilot`)
+    for (const name of ['Share on X', 'Share on LinkedIn']) {
+      await expect(share.getByRole('link', { name })).toHaveAttribute(
+        'href',
+        new RegExp(encodeURIComponent(`${own}/pilot`)),
+      )
+    }
+    await page.keyboard.press('Escape')
+    await expect(
+      page.getByRole('link', { name: 'View job post', exact: true }),
+    ).toHaveAttribute('href', `${own}/pilot`)
+    await page.goto('/settings/careers')
+    await expect(page.getByRole('link', { name: 'Open page' })).toHaveAttribute(
+      'href',
+      own,
+    )
+
+    for (const [path, address] of [
+      ['/', own],
+      ['/pilot', `${own}/pilot`],
+    ] as const) {
+      const { text } = await answer(path, 'jobs.links.localhost:3105')
+      expect(text).toContain(`<link rel="canonical" href="${address}"`)
+      expect(text).toContain(`<meta property="og:url" content="${address}"`)
+      expect(text.includes('application/ld+json')).toBe(path !== '/')
+      expect(text).not.toContain(usual)
+    }
+    for (const [path, address] of [
+      ['', own],
+      ['/pilot', `${own}/pilot`],
+    ] as const) {
+      const { status, text } = await answer(`/embed/domain-links${path}`)
+      expect(status).toBe(200)
+      expect(text).toContain(`<link rel="canonical" href="${address}"`)
+    }
+    const { text: sitemap } = await answer(
+      '/sitemap.xml',
+      'jobs.links.localhost:3105',
+    )
+    expect(
+      [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, url]) => url).sort(),
+    ).toEqual([own, `${own}/baker`, `${own}/pilot`])
+    for (const feed of ['jobs.json', 'jobs.xml']) {
+      const { status, text } = await answer(`/api/public/domain-links/${feed}`)
+      expect(status).toBe(200)
+      expect(text).toContain(`${own}/pilot`)
+      expect(text).not.toContain(usual)
+    }
+    using site = await website(
+      script(withDomains, 'data-org="domain-links" data-open="new-tab"'),
+    )
+    const visitor = await newVisitor(browser)
+    await visitor.goto(site.url)
+    await expect(
+      widget(visitor).getByRole('link', { name: /Pilot/ }).last(),
+    ).toHaveAttribute('href', `${own}/pilot`)
+
+    for (const [path, there] of [
+      ['?source=x', '/?source=x'],
+      ['/pilot?source=x', '/pilot?source=x'],
+      ['/sitemap.xml', '/sitemap.xml'],
+      ['/past', '/past'],
+    ] as const) {
+      expect(await answer(`/jobs/domain-links${path}`), path).toMatchObject({
+        status: 301,
+        location: own + there,
+        cache: 'no-store',
+      })
+    }
+    // Browsers have no certificate for the address with HTTPS.
+    await visitor.goto('http://jobs.links.localhost:3105/past')
+    await expect(
+      visitor.getByRole('heading', { name: 'Page not found' }),
+    ).toBeVisible()
+    await expect(
+      visitor.getByRole('link', { name: 'See jobs at Domain Links' }),
+    ).toBeVisible()
+    const draft = `/jobs/domain-links/${await jobId('Domain Links', 'Secret')}`
+    expect((await page.goto(draft))?.status()).toBe(200)
+    await expect(page.getByText('Preview. This job is a draft')).toBeVisible()
+
+    await apply(early, 'Early Bird')
+    await expect(
+      early.getByRole('heading', { name: 'Thank you for applying' }),
+    ).toBeVisible()
+  })
+
+  test('the texts about the address follow the domain, and removing it brings the usual address back', async ({
+    page,
+    request,
+  }) => {
+    await signUpWithCompany(page, 'Tess Owner', 'Domain Texts')
+    await publishJob(page, 'Tailor')
+    const host = 'jobs.texts.localhost'
+    const usual = `${withDomains}/jobs/domain-texts`
+    await giveDomain('Domain Texts', host)
+    expect(
+      await statusOn(request, 'localhost:3105', '/jobs/domain-texts'),
+    ).toBe(301)
+
+    await page.goto('/settings/organization')
+    const address = page.getByLabel('Careers page address')
+    await expect(address).toHaveAccessibleDescription(
+      `Candidates see your careers page at ${host}. This address leads there.`,
+    )
+    await expect(address).toHaveValue('domain-texts')
+    await address.fill('new-texts')
+    await expect(address).toHaveAccessibleDescription(
+      `Your page stays at ${host}. Links to localhost:3105/jobs/domain-texts, your widget code and your job feed addresses will stop working.`,
+    )
+    await address.fill('!')
+    await expect(address).toHaveAccessibleDescription(
+      'Add at least one letter or number.',
+    )
+    await address.fill('api')
+    await expect(address).toHaveAccessibleDescription(
+      'This address is reserved.',
+    )
+    await button(page, 'Discard').click()
+
+    // From page to page without a new load: nothing old is copied.
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    const copied = async () => {
+      await page.getByRole('link', { name: 'Home' }).click()
+      await button(page, 'Copy link').click()
+      return page.evaluate(() => navigator.clipboard.readText())
+    }
+    expect(await copied()).toBe(`https://${host}`)
+    await page.getByRole('link', { name: 'Settings' }).click()
+    await page.getByRole('link', { name: 'Careers page' }).click()
+    await expect(shownAt(page, host)).toBeVisible()
+    const openPage = page.getByRole('link', { name: 'Open page' })
+    await expect(openPage).toHaveAttribute('href', `https://${host}`)
+    await remove(page, host, true)
+    await expect(notYet(page)).toBeVisible()
+    await expect(openPage).toHaveAttribute('href', usual)
+    expect(await copied()).toBe(usual)
+
+    expect((await page.goto(usual))?.status()).toBe(200)
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      usual,
+    )
+    await page.goto('/settings/organization')
+    await expect(address).toHaveAccessibleDescription(
+      'Share this link with candidates.',
+    )
   })
 
   test('nothing else is there, also for someone who is signed in', async ({
@@ -574,8 +764,6 @@ test.describe('on a verified careers domain', () => {
       '/api/public/domain-only/jobs.json',
       '/api/health',
       `/api/internal/domain-check?domain=${host}`,
-      '/sitemap.xml',
-      '/%73itemap.xml',
       '/%252e%252e/%252e%252e/dashboard',
     ]) {
       expect(await statusOn(page.request, `${host}:3105`, path), path).toBe(404)
