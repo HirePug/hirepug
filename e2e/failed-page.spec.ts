@@ -475,6 +475,67 @@ test('a page whose lists may be missing opens without a connection, or says so',
   }
 })
 
+/** Opens Reports from Home while its scripts are gone, as after an update, until
+ * the browser loads a page anew. */
+async function openWithoutScript(page: Page, company: string) {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await page.waitForLoadState('networkidle')
+  let isLoadedAnew = false
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) isLoadedAnew = true
+  })
+  await page.route('**/*.js', (route) =>
+    isLoadedAnew ? route.fallback() : route.fulfill({ status: 404 }),
+  )
+  // Everything that the page says, also after it is loaded anew.
+  await page.evaluate(() => {
+    const note = () =>
+      sessionStorage.setItem(
+        'said',
+        `${sessionStorage.getItem('said') ?? ''}${document.body.innerText}`,
+      )
+    new MutationObserver(note).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    })
+  })
+  const check = await holdCheck(page)
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Reports' })
+    .click()
+  return check
+}
+
+test('after an update, a page says "Loading…" until it loads by itself', async ({
+  page,
+}) => {
+  const check = await openWithoutScript(page, 'Updated Doors')
+  await check.asked
+  await expect(page.getByText('Loading…')).toBeVisible()
+  check.release()
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
+  const said = await page.evaluate(() => sessionStorage.getItem('said'))
+  expect(said).toContain('Loading…')
+  expect(said).not.toContain('could not be')
+})
+
+test('a check without an answer shows the failed page after a second', async ({
+  page,
+}) => {
+  const check = await openWithoutScript(page, 'Silent Doors')
+  const main = page.getByRole('navigation', { name: 'Main' })
+  await expect(page.getByText('Loading…')).toBeVisible()
+  await expect(main).toBeVisible()
+  await expectUnreachable(page)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(words[0]!)
+  await expect(main).toHaveCount(0)
+  // An answer that comes later still counts.
+  check.release()
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible()
+})
+
 test('a page that is open stays without a connection, and is up to date after it', async ({
   page,
 }) => {
@@ -572,6 +633,12 @@ test('a press on the link of the open page leaves it there without a connection'
   }
 
   await open('/settings/organization')
+  // "networkidle" is only about the page that the browser opened. What the next
+  // one still loads would not fail, and the press would ask for nothing more.
+  let loading = 0
+  page.on('request', () => loading++)
+  page.on('requestfinished', () => loading--)
+  page.on('requestfailed', () => loading--)
   const settings = page.getByRole('navigation', { name: 'Settings' })
   const count = await settings.getByRole('link').count()
   expect(count).toBeGreaterThan(8)
@@ -579,7 +646,11 @@ test('a press on the link of the open page leaves it there without a connection'
     const link = settings.getByRole('link').nth(index)
     await link.click()
     await expect(link).toHaveAttribute('aria-current', 'page')
-    await page.waitForLoadState('networkidle')
+    await expect(async () => {
+      expect(loading).toBe(0)
+      await setTimeout(100)
+      expect(loading).toBe(0)
+    }).toPass()
     await page.context().setOffline(true)
     const fails = page.waitForEvent('requestfailed')
     await link.click()

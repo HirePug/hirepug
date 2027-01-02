@@ -14,6 +14,10 @@ import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved } from '#/components/actions.tsx'
 import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
+import {
   EmailAttachments,
   useAttachments,
 } from '#/components/email-attachments.tsx'
@@ -227,12 +231,15 @@ function TemplateEditor() {
     },
   })
 
+  const askDuring = useFormSave()
+  useUnsavedQuestion()
+
   const own = saved.kind === 'custom'
   const dirty =
-    draft.name !== saved.name ||
-    draft.subject !== saved.subject ||
-    draft.body !== saved.body ||
-    !areSame(draft.files, saved.files)
+    // The server drops the spaces around them.
+    (['name', 'subject', 'body'] as const).some(
+      (key) => draft[key].trim() !== saved[key].trim(),
+    ) || !areSame(draft.files, saved.files)
   const odd = unknownPlaceholder(`${draft.subject}\n${draft.body}`)
   const missing = !draft.name.trim()
     ? 'Give the template a name.'
@@ -252,7 +259,9 @@ function TemplateEditor() {
     setDraft({ ...draft, ...changes })
     setStatus(undefined)
   }
-  const leave = () => router.navigate({ to: '/settings/templates' })
+  // Asks nothing: then it is saved, or meant to go.
+  const leave = () =>
+    router.navigate({ to: '/settings/templates', ignoreBlocker: true })
 
   function insert(name: string) {
     const at = cursor ?? draft.body.length
@@ -268,7 +277,7 @@ function TemplateEditor() {
     setStatus(undefined)
     const name = draft.name.trim()
     try {
-      await store({ ...draft, name })
+      await askDuring(() => store({ ...draft, name }))
       // They did not wait, and may be typing elsewhere by now.
       if (isOpen(editor.current)) await leave()
       toast.success(`${name} saved`)

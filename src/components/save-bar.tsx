@@ -53,6 +53,9 @@ export function SaveBar({
   return (
     <div
       ref={bar}
+      // The page asks before it drops changes, see `useUnsavedQuestion`.
+      data-form
+      data-saving={pending ? '' : undefined}
       className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${className}`}
       onBlur={({ target, currentTarget }) => {
         // Not when the person only goes to another window.
@@ -75,6 +78,7 @@ export function SaveBar({
       </Button>
       {dirty && (
         <Button
+          data-unsaved
           type="button"
           variant="outline"
           disabled={pending}

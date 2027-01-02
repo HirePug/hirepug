@@ -21,6 +21,7 @@ import {
 import { cn } from 'cn'
 import { Bell, Check, LogOut, User } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { untilClosed } from '#/components/actions.tsx'
 import { signOut } from '#/components/auth-page.tsx'
@@ -145,20 +146,34 @@ function App() {
   const failed = useMatches({
     select: (matches) => matches.find(({ status }) => status === 'error'),
   })
-  const isLost = useIsLost()
+  const arrival = useArrival()
   if (failed) return <AppError error={failed.error} />
-  return isLost ? <AppError error={lost} /> : <AppLayout />
+  if (arrival === 'lost') return <AppError error={lost} />
+  return (
+    <AppLayout>
+      {arrival === 'checking' ? (
+        // As in router.tsx. Its own page may still come.
+        <p role="status" className="p-8 text-muted-foreground">
+          Loading…
+        </p>
+      ) : (
+        <Outlet />
+      )}
+    </AppLayout>
+  )
 }
 
 /** What `isUnreachable` looks for. */
 const lost = new TypeError('Failed to fetch')
 
-/** Whether the script of a page did not arrive because HirePug cannot be reached.
- * The router would then load the whole address, and the browser's own error page
- * would take the place of this one. It still does that when HirePug answers: the
- * script is then gone because of a new version. */
-function useIsLost() {
-  const { routesById } = useRouter()
+/** Whether the script of a page is 'lost' because HirePug cannot be reached. The
+ * router would then load the whole address, and the browser's own error page would
+ * take the place of this one. It still does that when HirePug answers: the script
+ * is then gone because of a new version. 'checking' is the first second, in which
+ * that answer mostly comes. */
+function useArrival() {
+  const router = useRouter()
+  const { routesById } = router
   const missing = useMatches({
     select: (matches) =>
       // The server always has them.
@@ -171,14 +186,39 @@ function useIsLost() {
               routesById[routeId].options.component?.preload,
           )?.id,
   })
-  const [reachable, setReachable] = useState<string>()
-  useEffect(() => {
-    if (!missing) return
+  const [check, setCheck] = useState<'going' | 'answered' | 'late'>()
+  const timer = useRef<number>(undefined)
+  function start() {
+    setCheck('going')
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(
+      () => setCheck((now) => (now === 'going' ? 'late' : now)),
+      1000,
+    )
     void isReachable().then((answers) => {
-      if (answers) setReachable(missing)
+      if (answers) setCheck('answered')
     })
+  }
+  // At once when a script fails: the page may still wait for its data then. The
+  // router waits for the same script, so this loads nothing more.
+  useEffect(
+    () =>
+      router.subscribe('onBeforeLoad', ({ toLocation }) => {
+        const [routes] = router.getMatchedRoutes(toLocation.pathname)
+        for (const { options } of routes)
+          void options.component?.preload?.()?.then(() => {
+            if (options.component?.preload) start()
+          })
+      }),
+    [router],
+  )
+  useEffect(() => {
+    if (!missing) setCheck(undefined)
+    // For a page that opened in another way.
+    else if (!check) start()
   }, [missing])
-  return missing !== undefined && missing !== reachable
+  if (missing === undefined || check === 'answered') return
+  return check === 'late' ? 'lost' : 'checking'
 }
 
 /** Puts the number before the title of the browser tab, whichever part of a page
@@ -212,7 +252,7 @@ function useNumberInTitle(number: string) {
   }, [number])
 }
 
-function AppLayout() {
+function AppLayout({ children }: { children: ReactNode }) {
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const { data: unread } = useQuery(unreadQuery)
   const count = unread ? unread.older + unread.newer : 0
@@ -331,7 +371,7 @@ function AppLayout() {
             afterCheckout={checkout === 'done'}
           />
         )}
-        <Outlet />
+        {children}
       </main>
       <RememberViewed />
       <Messages />

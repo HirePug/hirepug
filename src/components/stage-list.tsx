@@ -153,6 +153,8 @@ export function StageList({
       ? chosen
       : undefined
   const [draft, setDraft] = useState('')
+  /** Whose name is being saved. */
+  const [saving, setSaving] = useState<Mode>()
   const [target, setTarget] = useState('')
   const last = stages.length - 1
   /** The forms that are open below stages. Apart from `mode`, so that what is
@@ -201,6 +203,31 @@ export function StageList({
     movedStage.current = movedId
     setHighlighted(undefined)
     return changes.run(save, text, undo)
+  }
+
+  /** Saves the name that was typed, also when the page is left meanwhile. */
+  async function saveName(name: string, { save, undo }: Change, text: string) {
+    const list = root.current
+    movedStage.current = undefined
+    setHighlighted(undefined)
+    setSaving(chosen)
+    const done = await changes.run(
+      () => saveForm(save),
+      text,
+      undo,
+      (message) =>
+        isOpenPage(list)
+          ? changes.say(message)
+          : sayNotSaved(`${name} was not saved.`, message),
+    )
+    setSaving(undefined)
+    if (done) close()
+  }
+  /** Around the field for a name. The page asks before it drops that, see
+   * `useUnsavedQuestion`. */
+  const nameForm = {
+    'data-form': '',
+    'data-saving': saving && saving === chosen ? '' : undefined,
   }
 
   const isOpenBelow = ({ id }: Stage, panel: Panel) =>
@@ -305,7 +332,7 @@ export function StageList({
   async function add() {
     const name = checkName()
     if (!name) return
-    if (await run(onAdd(name), `${name} added.`)) close()
+    await saveName(name, onAdd(name), `${name} added.`)
   }
 
   const adding = mode?.kind === 'add'
@@ -313,7 +340,7 @@ export function StageList({
     <div className="border-b border-border py-3 sm:pl-[148px]">
       {adding ? (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          <div {...nameForm} className="flex flex-wrap items-center gap-2">
             <Input
               aria-label="Name of the new stage"
               placeholder="For example, Portfolio review"
@@ -392,11 +419,11 @@ export function StageList({
                 const name = checkName(stage.id)
                 if (!name) return
                 if (name === stage.name) return cancel()
-                const done = await run(
+                await saveName(
+                  name,
                   onRename(stage, name),
                   `${stage.name} is now called ${name}.`,
                 )
-                if (done) close()
               }
               async function remove(moveTo?: string) {
                 const to = stages.find((other) => other.id === moveTo)
@@ -446,12 +473,17 @@ export function StageList({
                       />
                     </div>
                     {renaming ? (
-                      <div className="flex flex-[1_1_300px] flex-wrap items-center gap-2 py-2">
+                      <div
+                        {...nameForm}
+                        className="flex flex-[1_1_300px] flex-wrap items-center gap-2 py-2"
+                      >
                         <Input
                           aria-label="Stage name"
                           autoFocus
                           value={draft}
-                          data-unsaved={draft === stage.name ? undefined : ''}
+                          data-unsaved={
+                            draft.trim() === stage.name ? undefined : ''
+                          }
                           onChange={(event) => setDraft(event.target.value)}
                           onKeyDown={keys(rename)}
                           className="max-w-80 flex-[1_1_220px]"
