@@ -550,8 +550,14 @@ test('a link in another tab keeps what was typed, and nothing an open page asks 
   await page.getByRole('tab', { name: 'Notes' }).click()
   await page.getByLabel('Add a note').fill('For someone else')
   await button(page, 'Add note').click()
+  // The form says it too, but only until "Page not found" takes its place.
   await expect(
-    page.getByRole('alert').getByText('This application does not exist.'),
+    page
+      .locator('[data-sonner-toast]')
+      .getByText('This application does not exist.'),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
   ).toBeVisible()
   expect(swapped).toContain('POST')
   await page.unrouteAll({ behavior: 'wait' })
