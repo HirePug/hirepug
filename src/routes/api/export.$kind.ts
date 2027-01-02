@@ -1,4 +1,5 @@
 import { createFileRoute, defaultParseSearch } from '@tanstack/react-router'
+import type { ServerRequest } from 'nitro/types'
 import {
   applicationTabSchema,
   exportFilterSchema,
@@ -28,6 +29,12 @@ const filterSchema = exportFilterSchema.extend({
   timeZone: interviewSchema.shape.timeZone.optional(),
 })
 
+/** Until when Bun keeps the connection of a request without any answer. */
+function setIdleTimeout(request: ServerRequest, seconds: number) {
+  // Not in development, where the server is another one.
+  request.runtime?.bun?.server.timeout(request, seconds)
+}
+
 /** CSV files for owners and admins, with the filters of the candidates page or
  * a tab of a job's table. */
 export const Route = createFileRoute('/api/export/$kind')({
@@ -47,6 +54,9 @@ export const Route = createFileRoute('/api/export/$kind')({
           return new Response('These filters are not valid.', { status: 400 })
         }
 
+        // Making the file can take minutes, longer than Bun can count. The page
+        // gives up after 10.
+        setIdleTimeout(request, 0)
         // One job is what the file is about, also from the candidates page.
         const { job: jobs, ...rest } = filter.data
         const job = jobs.length === 1 ? jobs[0] : undefined
@@ -88,6 +98,8 @@ export const Route = createFileRoute('/api/export/$kind')({
           'Cache-Control': 'private, no-store',
         })
         sayStarted(headers, request)
+        // As in server.ts, or a browser that stops reading keeps it all in memory.
+        setIdleTimeout(request, 60)
         return new Response(parts.join(''), { headers })
       },
     },

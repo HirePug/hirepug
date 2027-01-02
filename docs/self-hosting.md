@@ -23,7 +23,7 @@ docker compose up -d
 
 Database migrations run every time the app container starts. Data is kept in two named volumes: `postgres` for the database and `uploads` for files.
 
-HirePug serves plain HTTP. Put a reverse proxy with HTTPS, such as Caddy or nginx, in front of it. It must pass on the `Host` header and set `X-Forwarded-For`. If requests pass more than one proxy, set [`TRUSTED_PROXIES`](configuration.md#visitor-addresses).
+HirePug serves plain HTTP. Put a reverse proxy with HTTPS, such as Caddy or nginx, in front of it. It must pass on the `Host` header and set `X-Forwarded-For`. If requests pass more than one proxy, set [`TRUSTED_PROXIES`](configuration.md#visitor-addresses). It must also wait up to 10 minutes for the answer under `/api/export/`, or large CSV exports fail: nginx waits 60 seconds by default.
 
 ### Using the published image
 

@@ -362,8 +362,7 @@ export function Messages() {
       )
 
     // A message that comes under a mouse that lies still is not pointed at: it
-    // would keep the older ones, and spread them out over the page. Once the
-    // mouse moves, it is.
+    // would keep the older ones. Once the mouse moves, it is.
     window.addEventListener(
       'mouseout',
       (event) => {

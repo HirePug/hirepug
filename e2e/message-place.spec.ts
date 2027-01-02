@@ -1023,6 +1023,66 @@ test('a message does not cover the link that was pressed', async ({ page }) => {
   expect(await scrollY(page)).toBe(before)
 })
 
+test('a mouse on two messages does not spread them over the button', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Calm Messages')
+  await createBoard(page, 'Cook', {
+    Applied: Array.from({ length: 30 }, (_, n) => `Person ${n + 1}`),
+  })
+  await refuseExports(page)
+  const menu = button(page, /^Export .*CSV$/)
+  const older = message(page).filter({ hasText: 'Check your connection' })
+  const front = message(page).filter({ hasText: reload })
+  for (const size of [wide, phone]) {
+    await page.setViewportSize(size)
+    await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
+    const fail = await failLater(page)
+    await fail()
+    await page.unroute('**/api/auth/sign-out')
+    await toBottom(menu, 20)
+    await menu.click()
+    await page.getByRole('menuitem', { name: /^Candidates/ }).click()
+    await expect(front).toHaveAttribute('data-front', 'true')
+    await expect(front).not.toHaveAttribute('data-moving')
+    await expect(older).not.toHaveAttribute('data-moving')
+    await expectAbove(menu, older)
+    const before = await boxOf(older)
+    const place = await boxOf(menu)
+
+    await front.hover()
+    // It counts as pointed at, which is what spread them out.
+    await expect(older).toHaveAttribute('data-expanded', 'true')
+    await page.waitForTimeout(600)
+    expect(await boxOf(older)).toEqual(before)
+    expect(await boxOf(menu)).toEqual(place)
+    // Also right above the messages.
+    const { left, right } = await boxOf(front)
+    const isReached = await menu.evaluate(
+      (element, x) => {
+        const {
+          left: start,
+          right: end,
+          bottom,
+        } = element.getBoundingClientRect()
+        const at = Math.min(Math.max(x, start + 30), end - 30)
+        return element.contains(document.elementFromPoint(at, bottom - 2))
+      },
+      (left + right) / 2,
+    )
+    expect(isReached).toBe(true)
+    await expectFree(menu)
+
+    await front.hover()
+    await button(front, 'Close message').click()
+    await expect(message(page)).toHaveCount(1)
+    await expect(older).toHaveAttribute('data-front', 'true')
+    await expect(older.getByText('Check your connection')).toBeVisible()
+    await expect(button(older, 'Close message')).toBeVisible()
+    await closeMessage(page)
+  }
+})
+
 test('"Show more" at the end of a list stays above its message', async ({
   page,
 }) => {
