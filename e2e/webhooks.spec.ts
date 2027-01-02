@@ -133,6 +133,8 @@ test('an owner adds, edits, tests, switches off and deletes a webhook', async ({
   expect(await queued('Hooked Up')).toEqual([])
   await page.reload()
   await expect(activeSwitch(page)).not.toBeChecked()
+  // `press` does not wait for a page that has just loaded, where it is still off.
+  await expect(activeSwitch(page)).toBeEnabled()
   await activeSwitch(page).press('Space')
   await expect(toast(page, 'Webhook switched on')).toBeVisible()
   await expect(activeSwitch(page)).toBeChecked()

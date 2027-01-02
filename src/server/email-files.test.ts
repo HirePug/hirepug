@@ -361,6 +361,34 @@ describe('an email to a candidate', () => {
 })
 
 describe('the download of the data', () => {
+  it('has the type, the instructions and who was invited', async () => {
+    const id = await apply('Grace')
+    await feedback.saveInterview(viewer(), id, undefined, {
+      date: '2099-01-05',
+      time: '14:00',
+      timeZone: 'UTC',
+      durationMinutes: 45,
+      locationType: 'phone',
+      locationOrLink: '+1 555 0100',
+      instructions: 'Have a pen ready',
+      includeCandidate: false,
+      notes: '',
+      interviewerIds: [ada],
+      sendEmail: false,
+    })
+    const { candidate } = await find(id)
+    const download = await new Response(
+      await exportCandidate(viewer(), candidate.id),
+    ).text()
+    for (const part of [
+      '"locationType": "phone"',
+      '"instructions": "Have a pen ready"',
+      '"includeCandidate": false',
+      '"candidateInvited": false',
+    ])
+      expect(download).toContain(part)
+  })
+
   /** Starts the download of someone with three files. */
   async function start() {
     const id = await apply('Grace')
@@ -708,7 +736,10 @@ describe('a template', () => {
         time,
         timeZone: 'UTC',
         durationMinutes: 45,
+        locationType: 'video' as const,
         locationOrLink: '',
+        instructions: '',
+        includeCandidate: true,
         notes: '',
         interviewerIds: [ada],
         sendEmail: true,

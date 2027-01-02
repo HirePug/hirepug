@@ -283,6 +283,178 @@ test('the closing date of a reopened job goes once the page is updated', async (
   )
 })
 
+test('a closing date that someone else removes is not set again unseen', async ({
+  page,
+}) => {
+  test.slow()
+  // Each start leaves what was typed.
+  page.on('dialog', (question) => question.accept())
+  await signUpWithCompany(page, 'Owner', 'Removed Calls')
+  await publishJob(page, 'Baker')
+  const jobId = jobIdOf(page)
+  const { date, time, zone } = fields(page)
+  const title = page.getByLabel('Job title')
+  const refusal = page.getByText(
+    'Someone else changed this job after you opened it. Copy your changes, then reload the page.',
+  )
+  const savedNote = page.getByText('Saved. Your careers page is up to date.')
+  /** As a teammate does. */
+  const setClosing = (at: string) =>
+    queryDatabase(
+      'open',
+      `update job set closes_at = nullif($2, '')::timestamptz,
+         closes_at_time_zone = case when $2 <> '' then 'UTC' end
+       where id = $1`,
+      [jobId, at],
+    )
+  const stored = async () =>
+    (
+      await queryDatabase<{ closes_at: Date | null; title: string }>(
+        'open',
+        'select closes_at, title from job where id = $1',
+        [jobId],
+      )
+    )[0]
+  /** Opens the form with a closing date. */
+  const start = async () => {
+    await setClosing('2099-01-31 10:00Z')
+    await page.reload({ waitUntil: 'networkidle' })
+    await ready(page)
+    await expect(date).toHaveValue('2099-01-31')
+    await expect(closes(page)).toBeVisible()
+  }
+  const update = () =>
+    expect(async () => {
+      await comeBack(page)
+      await expect(closes(page)).toHaveCount(0, { timeout: 500 })
+    }).toPass()
+  const expectFields = async (...values: [string, string, string]) => {
+    await expect(date).toHaveValue(values[0])
+    await expect(time).toHaveValue(values[1])
+    await expect(zone).toHaveValue(values[2])
+  }
+
+  const changes = [
+    {
+      change: () => date.fill('2099-02-15'),
+      is: ['2099-02-15', '10:00', 'UTC'],
+    },
+    { change: () => time.fill('11:30'), is: ['2099-01-31', '11:30', 'UTC'] },
+    {
+      change: () => zone.selectOption('Europe/Paris'),
+      is: ['2099-01-31', '10:00', 'Europe/Paris'],
+    },
+  ] satisfies {
+    change: () => Promise<unknown>
+    is: Parameters<typeof expectFields>
+  }[]
+  for (const { change, is } of changes) {
+    await start()
+    await change()
+    await setClosing('')
+    // Once before the page has updated itself, and once after.
+    await saveButton(page).click()
+    await expect(refusal).toBeVisible()
+    await expectFields(...is)
+    await update()
+    await expectFields(...is)
+    // The first refusal is still there.
+    const answer = page.waitForResponse((response) =>
+      Boolean(response.request().postData()?.includes('closingDate')),
+    )
+    await saveButton(page).click()
+    await answer
+    await expect(saveButton(page)).toBeEnabled()
+    await expect(refusal).toBeVisible()
+    await expectFields(...is)
+    expect(await stored()).toEqual({ closes_at: null, title: 'Baker' })
+  }
+  // Starting again from what is stored is a way out.
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await expect(date).toHaveValue('')
+  await date.fill('2099-03-01')
+  await saveButton(page).click()
+  await expect(savedNote).toBeVisible()
+  await expect(closes(page)).toBeVisible()
+
+  // The update comes during the save that is refused.
+  await start()
+  await date.fill('2099-02-15')
+  await setClosing('')
+  const held = Promise.withResolvers<void>()
+  await page.route(
+    '**/_serverFn/**',
+    async (route) => {
+      await held.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await saveButton(page).click()
+  await expect(saveButton(page)).toBeDisabled()
+  await update()
+  held.resolve()
+  await expect(refusal).toBeVisible()
+  await expectFields('2099-02-15', '10:00', 'UTC')
+  expect((await stored())?.closes_at).toBeNull()
+
+  // Without a change there, the form follows.
+  await start()
+  await title.fill('Night baker')
+  await setClosing('')
+  await update()
+  await expect(date).toHaveValue('')
+  await saveButton(page).click()
+  await expect(savedNote).toBeVisible()
+  expect(await stored()).toEqual({ closes_at: null, title: 'Night baker' })
+
+  // Who removed it too agrees.
+  for (const isUpdated of [false, true]) {
+    await start()
+    await date.fill('')
+    await setClosing('')
+    if (isUpdated) {
+      await update()
+      // Nothing is left to save.
+      await expect(saveButton(page)).toBeDisabled()
+      await title.fill('Baker')
+    }
+    await saveButton(page).click()
+    await expect(savedNote).toBeVisible()
+    expect((await stored())?.closes_at).toBeNull()
+  }
+})
+
+test('a new closing date is saved after reopening a job that could not be loaded again', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Later Chance')
+  await publishJob(page, 'Baker')
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  // Only now, or the background job can close it first.
+  await expire(jobIdOf(page))
+  await page.reload({ waitUntil: 'networkidle' })
+  await ready(page)
+  const { date } = fields(page)
+  await expect(date).not.toHaveValue('')
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback(),
+  )
+  await choose(page, 'Reopen job')
+  // The page asks a few times before it gives up.
+  await expect(page.locator('[data-sonner-toast]')).toContainText(
+    /^Job reopened\. .*This page could not be updated\./,
+    { timeout: 20_000 },
+  )
+  await expect(date).toHaveValue('')
+  await date.fill('2099-02-15')
+  await saveButton(page).click()
+  await expect(page.getByText(/^Saved\./)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText(/Someone else changed/)).toHaveCount(0)
+})
+
 test('a menu that is still closing leaves the focus in the next field', async ({
   page,
 }) => {

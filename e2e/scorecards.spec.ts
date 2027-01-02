@@ -376,8 +376,10 @@ test('a stage of a job starts from a scorecard, and goes its own way', async ({
   await expect(page.getByText('Scorecard of Interview saved.')).toBeVisible()
   await expect(row(page, 'Interview')).toContainText(traits)
 
-  // Without any it goes away, until Undo.
-  await button(page, 'Scorecard of Interview').click()
+  // Without any it goes away, until Undo. With a key: the button is now where "Save
+  // scorecard" was, so a click this soon counts as the rest of a double click.
+  await expect(button(page, 'Scorecard of Interview')).toBeFocused()
+  await page.keyboard.press('Enter')
   for (let left = 3; left > 0; left--) {
     await button(panel, 'Remove trait 1').click()
   }

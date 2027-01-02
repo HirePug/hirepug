@@ -47,7 +47,12 @@ import {
   jobsKey,
   removeSampleData,
 } from '#/lib/functions/jobs.ts'
-import { jobActions, jobStatuses, jobVisibilities } from '#/lib/jobs.ts'
+import {
+  jobActions,
+  jobStatuses,
+  jobVisibilities,
+  noClosingDate,
+} from '#/lib/jobs.ts'
 import type { JobRight } from '#/lib/jobs.ts'
 
 /** The tabs of a job, each with the right that it needs. */
@@ -145,6 +150,7 @@ function JobLayout() {
     document.title = `${job.title} · HirePug`
   }, [job.title])
   const router = useRouter()
+  const queryClient = useQueryClient()
   const runAction = useAction(jobsKey)
   const [unsaved, setUnsaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -320,10 +326,23 @@ function JobLayout() {
                       onSelect={async () => {
                         setReopening(true)
                         await run(
-                          () =>
-                            changeJobStatus({
+                          async () => {
+                            const removed = await changeJobStatus({
                               data: { jobId, action: 'reopen' },
-                            }),
+                            })
+                            // Before the reload, which can fail.
+                            if (removed)
+                              queryClient.setQueryData(
+                                jobQuery(jobId).queryKey,
+                                (found) =>
+                                  found && {
+                                    ...found,
+                                    ...noClosingDate,
+                                    closesAt: null,
+                                  },
+                              )
+                            return removed
+                          },
                           (removed) => {
                             if (!removed) return jobActions.reopen.done
                             // The details form still has the old date.

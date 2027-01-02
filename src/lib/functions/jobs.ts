@@ -248,6 +248,26 @@ export const saveStageScorecard = createServerFn({ method: 'POST' })
     ),
   )
 
+export const saveStageEventTemplate = createServerFn({ method: 'POST' })
+  .middleware([requireMember])
+  .validator(
+    z.object({
+      stageId: z.uuid(),
+      eventTemplateId: z.uuid().nullable(),
+      original: z.uuid().nullable(),
+      isUndo: z.boolean().optional(),
+    }),
+  )
+  .handler(({ data, context }) =>
+    jobs.saveStageEventTemplate(
+      context.membership,
+      data.stageId,
+      data.eventTemplateId,
+      data.original,
+      data.isUndo,
+    ),
+  )
+
 export const saveAutomaticEmail = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(

@@ -17,9 +17,9 @@ import {
 import type { DetailsSave } from '#/components/candidate-form.tsx'
 import { Conversation, useOlderEmails } from '#/components/conversation.tsx'
 import type { LoadOlder } from '#/components/conversation.tsx'
-import { ExportLink } from '#/components/export-link.tsx'
+import { ExportLink, useIsDownloadWaiting } from '#/components/export-link.tsx'
 import { errorMessage } from '#/components/form.tsx'
-import { BackIcon, DownloadIcon } from '#/components/icons.tsx'
+import { BackIcon, DownloadIcon, WaitingIcon } from '#/components/icons.tsx'
 import { NotFoundPart, Section, notFoundTitle } from '#/components/page.tsx'
 import {
   PersonHeader,
@@ -357,6 +357,7 @@ function Emails({
 function PersonalData({ id, name }: { id: string; name: string }) {
   const queryClient = useQueryClient()
   const leave = useLeavePerson()
+  const waiting = useIsDownloadWaiting(`candidates/${id}`)
 
   async function remove() {
     try {
@@ -376,10 +377,13 @@ function PersonalData({ id, name }: { id: string; name: string }) {
       title="Personal data"
       description="The download has everything about this person, including your team’s notes, also private ones, and reviews. If it has reviews that are still hidden from you, the timeline will say that you downloaded them. Read it before you pass it on."
     >
+      <span aria-live="polite" className="sr-only">
+        {waiting && 'Preparing your file…'}
+      </span>
       <div className="flex flex-wrap gap-3">
         <Button asChild variant="outline">
           <ExportLink path={`candidates/${id}`}>
-            <DownloadIcon />
+            {waiting ? <WaitingIcon /> : <DownloadIcon />}
             Download data
           </ExportLink>
         </Button>

@@ -439,6 +439,7 @@ export const locationNameSchema = itemName('location')
 export const reasonNameSchema = itemName('reason')
 export const tagNameSchema = itemName('tag')
 export const scorecardNameSchema = itemName('scorecard')
+export const eventTemplateNameSchema = itemName('event template')
 export const sourceNameSchema = itemName('source').refine(
   (name) => name.toLowerCase() !== ADDED_BY_TEAM.toLowerCase(),
   `"${ADDED_BY_TEAM}" is shown for candidates without a source. Choose another name.`,

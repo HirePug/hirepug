@@ -99,7 +99,8 @@ export function TimeZoneField({
   const chosen = timeZone || (hydrated ? viewerTimeZone() : 'UTC')
   // The order of the choices never changes. Moving or removing the selected one
   // when another zone is given would select something else.
-  const [first] = useState(chosen)
+  const [given, setGiven] = useState([chosen])
+  if (!given.includes(chosen)) setGiven([...given, chosen])
   return (
     <NativeSelectField
       // Starts again when the browser fills in the viewer's zone. A given zone
@@ -113,10 +114,10 @@ export function TimeZoneField({
       {/* Browsers leave out UTC, and some names of the same zone. */}
       {[
         ...new Set([
-          first,
+          given[0]!,
           'UTC',
           ...(hydrated ? Intl.supportedValuesOf('timeZone') : []),
-          chosen,
+          ...given,
         ]),
       ].map((zone) => (
         <option key={zone} value={zone}>

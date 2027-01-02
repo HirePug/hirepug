@@ -43,18 +43,38 @@ async function findRefusal(): Promise<Message | undefined> {
   }
 }
 
-/** How many downloads have not started yet. Not in a component: they go on when
- * the link goes away, such as with its menu or panel. */
-let waiting = 0
+/** The files that have not started yet, and how to give each of them up without a
+ * word. Not in a component: they go on when the link goes away, such as with its
+ * menu or panel. */
+const waiting = new Map<string, () => void>()
 const listeners = new Set<() => void>()
-function addWaiting(change: 1 | -1) {
-  waiting += change
+function tellListeners() {
   for (const listener of listeners) listener()
 }
 
+const fileOf = (path: string, filters?: URLSearchParams) =>
+  `${path}?${filters ?? ''}`
+
 const MINUTE = 60_000
 
-async function download(href: string) {
+/** How long to wait, and what to say after it. A CSV of a large organization
+ * takes minutes to make. */
+const limits = {
+  csv: [
+    10 * MINUTE,
+    'Nothing was downloaded. It took too long, or the connection broke. Try again.',
+  ],
+  person: [
+    MINUTE,
+    'Nothing was downloaded. Check your connection and try again.',
+  ],
+} as const
+
+async function download(href: string, file: string) {
+  // A slash is only in the path for one person: filters have it encoded.
+  const [limit, tooLate] = limits[file.includes('/') ? 'person' : 'csv']
+  // This press takes the place of the one before.
+  waiting.get(file)?.()
   // Browsers offer `crypto.randomUUID` only over HTTPS.
   const id = Math.random().toString(36).slice(2)
   const cookie = startedCookie(id)
@@ -64,41 +84,41 @@ async function download(href: string) {
   const frame = document.createElement('iframe')
   const start = Date.now()
   const ended = new AbortController()
-  function end(message?: Message) {
+  function end() {
     ended.abort()
     clearInterval(timer)
     frame.onload = null
-    if (message) {
-      // This also stops a file that would still come. Otherwise the frame stays:
-      // the browser may only just be taking the file from it.
-      frame.remove()
-      say(...message)
-    }
-    addWaiting(-1)
+    waiting.delete(file)
+    tellListeners()
+  }
+  function giveUp(message?: Message) {
+    end()
+    // This also stops a file that would still come. After one that has started,
+    // the frame stays: the browser may only just be taking the file from it.
+    frame.remove()
+    if (message) say(...message)
   }
   const timer = setInterval(() => {
     if (document.cookie.includes(cookie)) {
       document.cookie = `${cookie}; Path=/; Max-Age=0`
       end()
-    } else if (Date.now() - start >= MINUTE) {
-      end([
-        'Nothing was downloaded. Check your connection and try again.',
-        untilClosed,
-      ])
+    } else if (Date.now() - start >= limit) {
+      giveUp([tooLate, untilClosed])
     }
   }, 100)
-  addWaiting(1)
+  waiting.set(file, giveUp)
+  tellListeners()
   const refusal = await findRefusal()
   // Given up meanwhile.
   if (ended.signal.aborted) return
-  if (refusal) return end(refusal)
+  if (refusal) return giveUp(refusal)
   toast.dismiss(lastMessage)
   frame.hidden = true
   frame.src = `${href}&download=${id}`
   // Only an answer that is not a file loads in the frame.
   frame.onload = () => {
     const answer = frame.contentDocument?.body.textContent
-    end([
+    giveUp([
       answer?.includes(notFromHirePugMessage)
         ? notFromHere
         : 'Nothing was downloaded. Reload this page and try again.',
@@ -108,15 +128,18 @@ async function download(href: string) {
   document.body.append(frame)
 }
 
-/** Whether a download has not started yet. Leaving the page would stop it, in
- * Safari and Firefox without a word. */
-export const useIsDownloadWaiting = () =>
+/** Whether this file, or without a `path` any file, has not started yet. Leaving
+ * the page would stop it, in Safari and Firefox without a word. */
+export const useIsDownloadWaiting = (
+  path?: string,
+  filters?: URLSearchParams,
+) =>
   useSyncExternalStore(
     (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    () => waiting > 0,
+    () => (path ? waiting.has(fileOf(path, filters)) : waiting.size > 0),
     () => false,
   )
 
@@ -148,7 +171,7 @@ export function ExportLink({
         // First: a menu stays open when the click is already prevented.
         onClick?.(event)
         event.preventDefault()
-        void download(href)
+        void download(href, fileOf(path, filters))
       }}
     />
   )

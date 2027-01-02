@@ -83,7 +83,10 @@ const meeting = {
   time: '10:00',
   timeZone: 'Asia/Kolkata',
   durationMinutes: 45,
+  locationType: 'video' as const,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: false,
 }
@@ -554,13 +557,19 @@ describe('an interview that changed since it was opened', () => {
   const save = async (
     input: Partial<typeof meeting & { interviewerIds: string[] }>,
     startedFrom: Partial<Awaited<ReturnType<typeof stored>>> = {},
+    attempts: (typeof startedFrom)[] = [],
   ) =>
     feedback.saveInterview(
       asOwner(orgA, ada),
       id,
       (await stored()).id,
       { ...meeting, interviewerIds: [ada], sendEmail: true, ...input },
-      { ...(await stored()), ...startedFrom },
+      await Promise.all(
+        [startedFrom, ...attempts].map(async (version) => ({
+          ...(await stored()),
+          ...version,
+        })),
+      ),
     )
 
   beforeEach(async () => {
@@ -593,6 +602,25 @@ describe('an interview that changed since it was opened', () => {
   it('is saved again when it is the same', async () => {
     await save({}, { notes: 'Older', interviewerIds: [bob] })
     expect(await stored()).toMatchObject({ interviewerIds: [ada] })
+  })
+
+  it('is saved when it is what the form sent before, and not otherwise', async () => {
+    const older = { notes: 'Older' }
+    // A teammate has changed it since.
+    await expect(
+      save({ notes: 'New' }, older, [
+        { notes: 'Typed' },
+        { durationMinutes: 15 },
+        { locationType: 'phone' },
+        { instructions: 'Older' },
+        { includeCandidate: false },
+      ]),
+    ).rejects.toThrow(interviewChanged)
+    expect(await stored()).toMatchObject({ notes: meeting.notes })
+    expect(await emails()).toHaveLength(0)
+    // One of the earlier attempts was stored, and its answer lost.
+    await save({ notes: 'New' }, older, [{ notes: 'Typed' }, {}, older])
+    expect(await stored()).toMatchObject({ notes: 'New' })
   })
 
   it('is saved from what is stored, in any order of its interviewers', async () => {
@@ -670,6 +698,7 @@ it('puts the next interview of each application on its card', async () => {
   await plan({ startsAt: sooner, locationOrLink: 'Office' })
   expect((await card('Grace'))!.interview).toEqual({
     startsAt: sooner,
+    locationType: 'video',
     locationOrLink: 'Office',
   })
   const running = await plan({ startsAt: now })

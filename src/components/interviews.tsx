@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ConfirmButton,
@@ -12,6 +12,10 @@ import {
 } from '#/components/actions.tsx'
 import { EmailNotSetUp } from '#/components/email-composer.tsx'
 import {
+  InviteCandidateBox,
+  PlaceFields,
+} from '#/components/event-template-form.tsx'
+import {
   Field,
   FormError,
   SubmitButton,
@@ -19,15 +23,17 @@ import {
   errorMessage,
   useForm,
 } from '#/components/form.tsx'
-import { PlusIcon, VideoIcon } from '#/components/icons.tsx'
+import { PlusIcon, placeIcons } from '#/components/icons.tsx'
 import { Section, TextOrLink } from '#/components/page.tsx'
 import { LocalTime, TimeZoneField, TimeZoneNote } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
+  DialogBottom,
   DialogClose,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -41,11 +47,15 @@ import {
 import type { ApplicationDetails } from '#/lib/functions/applications.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
+  candidateInvited,
   interviewChanged,
+  interviewNotLoaded,
   interviewSchema,
   interviewStatuses,
+  placeOf,
   toZonedTime,
 } from '#/lib/interviews.ts'
+import type { InterviewVersion, LocationType } from '#/lib/interviews.ts'
 import { keysOf } from '#/lib/jobs.ts'
 
 type Interview = ApplicationDetails['interviews'][number] & {
@@ -54,16 +64,20 @@ type Interview = ApplicationDetails['interviews'][number] & {
   isOutdated?: boolean
 }
 
+type EventTemplate = NonNullable<
+  ApplicationDetails['stages'][number]['eventTemplate']
+>
+
 export function Interviews({
   application,
 }: {
   application: ApplicationDetails
 }) {
-  const { canWork, job } = application
+  const { canWork } = application
   const interviews: Interview[] = application.interviews
   const queryClient = useQueryClient()
   const run = useAction(jobsKey)
-  const sayNotUpdated = useNotUpdated()
+  const { remember, say } = useNotUpdated()
   const [dialog, setDialog] = useState<{ interview?: Interview }>()
   // The interviews with a change on its way. Their dialog can be closed by now.
   const [saving, setSaving] = useState<string[]>([])
@@ -95,8 +109,10 @@ export function Interviews({
       const { queryKey } = applicationQuery(application.id)
       const state = queryClient.getQueryState(queryKey)
       // Without an error, the reload after the change is still on its way.
-      if (state?.error || state?.fetchStatus === 'idle')
-        sayNotUpdated(queryClient.getQueryCache().findAll({ queryKey }))
+      if (state?.error || state?.fetchStatus === 'idle') {
+        remember(queryClient.getQueryCache().findAll({ queryKey }))
+        say()
+      }
       return
     }
     opener.current = button
@@ -109,83 +125,101 @@ export function Interviews({
         <>
           <TimeZoneNote withRoom />
           <ul className="grid gap-3">
-            {interviews.map((interview) => (
-              <li
-                key={interview.id}
-                className="grid gap-1 rounded-2xl bg-tint px-4 py-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <VideoIcon className="size-5 text-link" />
-                  <span className="font-semibold">
-                    <LocalTime at={interview.startsAt} />
-                  </span>
-                  <Badge
-                    variant={
-                      interview.status === 'scheduled' ? 'secondary' : 'outline'
-                    }
-                  >
-                    {interviewStatuses[interview.status]}
-                  </Badge>
-                </div>
-                <p className="wrap-anywhere">
-                  {interview.durationMinutes} minutes with{' '}
-                  {interview.interviewers
-                    .map((person) => person.name)
-                    .join(', ') || 'nobody'}
-                </p>
-                {interview.locationOrLink && (
+            {interviews.map((interview) => {
+              const Icon = placeIcons[interview.locationType]
+              const place = placeOf(
+                interview.locationType,
+                interview.locationOrLink,
+              )
+              return (
+                <li
+                  key={interview.id}
+                  className="grid gap-1 rounded-2xl bg-tint px-4 py-3"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Icon className="size-5 text-link" />
+                    <span className="font-semibold">
+                      <LocalTime at={interview.startsAt} />
+                    </span>
+                    <Badge
+                      variant={
+                        interview.status === 'scheduled'
+                          ? 'secondary'
+                          : 'outline'
+                      }
+                    >
+                      {interviewStatuses[interview.status]}
+                    </Badge>
+                    {!interview.includeCandidate && (
+                      <Badge variant="outline">Team only</Badge>
+                    )}
+                  </div>
                   <p className="wrap-anywhere">
-                    <TextOrLink text={interview.locationOrLink} />
+                    {interview.durationMinutes} minutes with{' '}
+                    {interview.interviewers
+                      .map((person) => person.name)
+                      .join(', ') || 'nobody'}
                   </p>
-                )}
-                {interview.notes && (
-                  <p className="wrap-anywhere whitespace-pre-line text-muted-foreground">
-                    {interview.notes}
-                  </p>
-                )}
-                {canWork && interview.status === 'scheduled' && (
-                  <InterviewButtons>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-disabled={
-                        saving.includes(interview.id) ||
-                        interview.isOutdated === true
-                      }
-                      className={whileBusy}
-                      onClick={(event) => edit(interview, event.currentTarget)}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-disabled={saving.includes(interview.id)}
-                      className={whileBusy}
-                      onClick={() => {
-                        if (!saving.includes(interview.id))
-                          void close(interview.id, 'completed')
-                      }}
-                    >
-                      Mark completed
-                    </Button>
-                    <ConfirmButton
-                      label="Cancel interview"
-                      ariaLabel="Cancel interview"
-                      title="Cancel this interview?"
-                      cancelLabel="Keep it"
-                      description={
-                        interview.invited
-                          ? `${job.isSample ? 'The interviewers' : 'The candidate and the interviewers'} get an email that takes it out of their calendars.`
-                          : 'Nobody gets an email, because no invitation was sent.'
-                      }
-                      busy={saving.includes(interview.id)}
-                      onConfirm={() => close(interview.id, 'canceled')}
-                    />
-                  </InterviewButtons>
-                )}
-              </li>
-            ))}
+                  {place && (
+                    <p className="wrap-anywhere">
+                      <TextOrLink text={place} />
+                    </p>
+                  )}
+                  <TextBlock
+                    title="Instructions"
+                    text={interview.instructions}
+                  />
+                  <TextBlock
+                    title="Notes"
+                    text={interview.notes}
+                    className="text-muted-foreground"
+                  />
+                  {canWork && interview.status === 'scheduled' && (
+                    <InterviewButtons>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-disabled={
+                          saving.includes(interview.id) ||
+                          interview.isOutdated === true
+                        }
+                        className={whileBusy}
+                        onClick={(event) =>
+                          edit(interview, event.currentTarget)
+                        }
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-disabled={saving.includes(interview.id)}
+                        className={whileBusy}
+                        onClick={() => {
+                          if (!saving.includes(interview.id))
+                            void close(interview.id, 'completed')
+                        }}
+                      >
+                        Mark completed
+                      </Button>
+                      <ConfirmButton
+                        label="Cancel interview"
+                        ariaLabel="Cancel interview"
+                        title="Cancel this interview?"
+                        cancelLabel="Keep it"
+                        description={
+                          interview.invited
+                            ? `${interview.candidateInvited ? 'The candidate and the interviewers' : 'The interviewers'} get an email that takes it out of their calendars.`
+                            : 'Nobody gets an email, because no invitation was sent.'
+                        }
+                        busy={saving.includes(interview.id)}
+                        onConfirm={() => close(interview.id, 'canceled')}
+                      />
+                    </InterviewButtons>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </>
       ) : (
@@ -226,6 +260,29 @@ export function Interviews({
   )
 }
 
+/** A text of an interview under its own heading, so that nobody takes the notes
+ * for a part of the instructions. */
+function TextBlock({
+  title,
+  text,
+  className = '',
+}: {
+  title: string
+  text: string
+  className?: string
+}) {
+  return (
+    text && (
+      <div className="py-1">
+        <h3 className="text-[15px] font-semibold">{title}</h3>
+        <p className={`wrap-anywhere whitespace-pre-line ${className}`}>
+          {text}
+        </p>
+      </div>
+    )
+  )
+}
+
 /** The buttons of an interview. When they go away while one of them has the
  * focus, the box of the interview gets it. */
 function InterviewButtons({ children }: { children: ReactNode }) {
@@ -254,11 +311,27 @@ const fieldsOf = (interview: Interview) => ({
   timeZone: interview.timeZone,
   durationMinutes: String(interview.durationMinutes),
   locationOrLink: interview.locationOrLink,
+  instructions: interview.instructions,
   notes: interview.notes,
 })
 
+/** The same for a new one, in a stage with or without an event template. */
+const newFields = (template: EventTemplate | null) => ({
+  durationMinutes: String(template?.durationMinutes ?? 60),
+  locationOrLink: template?.location ?? '',
+  instructions: template?.instructions ?? '',
+})
+
 function InterviewDialog({
-  application: { id: applicationId, candidate, job, team, viewerId },
+  application: {
+    id: applicationId,
+    candidate,
+    job,
+    stageId,
+    stages,
+    team,
+    viewerId,
+  },
   interview,
   onSaving,
   onAnswer,
@@ -278,28 +351,42 @@ function InterviewDialog({
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
   const report = useReport(jobsKey)
-  const fields = interview && fieldsOf(interview)
+  const template = interview
+    ? null
+    : (stages.find(({ id }) => id === stageId)?.eventTemplate ?? null)
+  const fields: Partial<ReturnType<typeof fieldsOf>> = interview
+    ? fieldsOf(interview)
+    : newFields(template)
+  // Only what someone chose here, so that the rest follows a newer version.
+  const [chosenType, setChosenType] = useState<LocationType>()
+  const [chosenInvite, setChosenInvite] = useState<boolean>()
+  const locationType =
+    chosenType ?? (interview ?? template)?.locationType ?? 'video'
+  const candidateKnows = interview?.candidateInvited ?? false
+  const includeCandidate =
+    candidateKnows ||
+    (chosenInvite ?? (interview ?? template)?.includeCandidate ?? true)
   const chosen = interview?.interviewers.map((person) => person.id) ?? [
     viewerId,
   ]
   const formRef = useRef<HTMLFormElement>(null)
-  // A teammate changed it meanwhile. Saving would put the old values back. What
-  // someone changed here stays.
-  const shown = useRef(interview)
+  // A teammate changed it meanwhile, or moved the candidate to another stage. Saving
+  // would put the old values back. What someone changed here stays.
+  const shown = useRef({ interview, fields })
   useLayoutEffect(() => {
-    const before = shown.current
-    shown.current = interview
+    const { interview: before, fields: was } = shown.current
+    shown.current = { interview, fields }
     const form = formRef.current
-    if (!interview || !before || !form) return
-    const was = fieldsOf(before)
-    const now = fieldsOf(interview)
+    if (!form) return
     for (const name of keysOf(was)) {
       const field = form.querySelector<HTMLInputElement>(`[name=${name}]`)
-      if (field?.value === was[name] && now[name] !== was[name])
-        field.value = now[name]
+      const now = fields[name]
+      if (field && now !== undefined && field.value === was[name])
+        field.value = now
     }
+    if (!interview || !before) return
     for (const box of form.querySelectorAll<HTMLInputElement>(
-      '[type=checkbox]',
+      '[name=interviewer], [name=sendEmail]',
     )) {
       const isOn = ({ invited, interviewers }: Interview) =>
         box.name === 'sendEmail'
@@ -307,12 +394,16 @@ function InterviewDialog({
           : interviewers.some(({ id }) => id === box.value)
       if (box.checked === isOn(before)) box.checked = isOn(interview)
     }
-  }, [interview])
+  }, [interview, template])
+  // What was sent from here. An answer can be lost, and what is stored is then the
+  // viewer's own.
+  const attempts = useRef<InterviewVersion[]>([])
+  const { queryKey } = applicationQuery(applicationId)
   /** Until the page has loaded it again. */
   const markOutdated = () =>
     interview &&
     queryClient.setQueryData(
-      applicationQuery(applicationId).queryKey,
+      queryKey,
       (found) =>
         found && {
           ...found,
@@ -321,6 +412,12 @@ function InterviewDialog({
           ),
         },
     )
+  const isMarked = () =>
+    queryClient
+      .getQueryData(queryKey)
+      ?.interviews.some(
+        (row: Interview) => row.id === interview?.id && row.isOutdated,
+      )
   const { form, errors, formError, pending } = useForm(
     interviewSchema,
     async (input, raw) => {
@@ -329,16 +426,25 @@ function InterviewDialog({
         throw new Error('Choose at least one interviewer.')
       }
       if (interview) onSaving(interview.id)
+      const earlier = attempts.current
+      attempts.current = [
+        ...earlier,
+        { ...input, includeCandidate, interviewerIds },
+      ]
       try {
         await orRefused(
           saveInterview({
             data: {
               ...input,
+              includeCandidate,
               applicationId,
               interview: interview && {
                 ...fieldsOf(interview),
                 id: interview.id,
+                locationType: interview.locationType,
+                includeCandidate: interview.includeCandidate,
                 interviewerIds: chosen,
+                attempts: earlier,
               },
               interviewerIds,
               sendEmail: raw.has('sendEmail'),
@@ -353,7 +459,10 @@ function InterviewDialog({
         // A teammate may have closed it. The error does not wait for that.
         const reload = queryClient.invalidateQueries({ queryKey: jobsKey })
         // But the form follows a newer version before Save works again.
-        if (errorMessage(error) === interviewChanged) await reload
+        if (errorMessage(error) === interviewChanged) {
+          await reload
+          if (isMarked()) throw new Error(interviewNotLoaded)
+        }
         throw error
       } finally {
         if (interview) onAnswer(interview.id)
@@ -365,22 +474,17 @@ function InterviewDialog({
     (message) =>
       sayNotSaved(
         `The interview with ${candidate.fullName} was not saved.`,
-        message === interviewChanged
+        [interviewChanged, interviewNotLoaded].includes(message)
           ? 'It has changed in the meantime.'
           : message,
       ),
   )
-  const content = useRef<HTMLDivElement>(null)
-  // The error makes the dialog longer, and would push the buttons out of view.
-  useEffect(() => {
-    if (formError) content.current?.scrollTo(0, content.current.scrollHeight)
-  }, [formError])
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        ref={content}
-        aria-describedby={undefined}
-        className="max-h-[90svh] overflow-y-auto"
+        // Without the line about the event template, nothing describes it.
+        {...(!template && { 'aria-describedby': undefined })}
+        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus()
@@ -390,6 +494,11 @@ function InterviewDialog({
           <DialogTitle>
             {interview ? 'Edit interview' : 'Add interview'}
           </DialogTitle>
+          {template && (
+            <DialogDescription className="wrap-anywhere">
+              Filled in from the event template "{template.name}".
+            </DialogDescription>
+          )}
         </DialogHeader>
         <form {...form} ref={formRef} className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -397,14 +506,14 @@ function InterviewDialog({
               label="Date"
               name="date"
               type="date"
-              defaultValue={fields?.date}
+              defaultValue={fields.date}
               error={errors.date}
             />
             <Field
               label="Start time"
               name="time"
               type="time"
-              defaultValue={fields?.time}
+              defaultValue={fields.time}
               error={errors.time}
             />
             <Field
@@ -413,7 +522,7 @@ function InterviewDialog({
               type="number"
               min={5}
               step={5}
-              defaultValue={interview?.durationMinutes ?? 60}
+              defaultValue={fields.durationMinutes}
               error={errors.durationMinutes}
             />
             <TimeZoneField
@@ -442,18 +551,33 @@ function InterviewDialog({
               ))}
             </div>
           </fieldset>
-          <Field
-            label="Location or meeting link (optional)"
-            name="locationOrLink"
-            defaultValue={interview?.locationOrLink}
-            autoComplete="off"
-            error={errors.locationOrLink}
+          <PlaceFields
+            type={locationType}
+            onTypeChange={setChosenType}
+            includeCandidate={includeCandidate}
+            typeError={errors.locationType}
+            place={{
+              name: 'locationOrLink',
+              defaultValue: fields.locationOrLink,
+              error: errors.locationOrLink,
+            }}
+            instructions={{
+              name: 'instructions',
+              defaultValue: fields.instructions,
+              error: errors.instructions,
+            }}
           />
           <TextareaField
             label="Notes (optional)"
             name="notes"
-            defaultValue={interview?.notes}
+            defaultValue={fields.notes}
             error={errors.notes}
+          />
+          <InviteCandidateBox
+            checked={includeCandidate}
+            disabled={candidateKnows}
+            hint={candidateKnows && candidateInvited}
+            onChange={setChosenInvite}
           />
           <label className="flex items-start gap-2.5 leading-normal">
             <input
@@ -466,19 +590,23 @@ function InterviewDialog({
             <span>
               {job.isSample
                 ? 'Email the interviewers, with a calendar file. Sample candidates never get emails.'
-                : 'Email the candidate and the interviewers, with a calendar file. The candidate does not see the notes.'}
+                : includeCandidate
+                  ? 'Email the candidate and the interviewers, with a calendar file. The candidate does not see the notes.'
+                  : 'Email the interviewers, with a calendar file.'}
             </span>
           </label>
           <EmailNotSetUp />
-          <FormError>{orWithoutEmail(formError, 'save it')}</FormError>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
-            <SubmitButton pending={pending}>Save</SubmitButton>
-          </DialogFooter>
+          <DialogBottom>
+            <FormError>{orWithoutEmail(formError, 'save it')}</FormError>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <SubmitButton pending={pending}>Save</SubmitButton>
+            </DialogFooter>
+          </DialogBottom>
         </form>
       </DialogContent>
     </Dialog>

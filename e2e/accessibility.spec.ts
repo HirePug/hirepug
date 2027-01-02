@@ -233,6 +233,7 @@ test('the main pages have no accessibility problems axe can find', async ({
     ['/settings/team', 'Settings'],
     ['/settings/stages', 'Settings'],
     ['/settings/scorecards', 'Settings'],
+    ['/settings/event-templates', 'Settings'],
     ['/settings/templates', 'Settings'],
     ['/settings/departments', 'Settings'],
     ['/settings/locations', 'Settings'],
@@ -282,6 +283,22 @@ test('the main pages have no accessibility problems axe can find', async ({
   found.push(...(await problems(page, 'the scorecard of a stage')))
   await page.getByRole('button', { name: 'Save scorecard' }).click()
   await expect(page.getByText('Scorecard of Applied saved.')).toBeVisible()
+  await page.getByRole('button', { name: 'Event template of Applied' }).click()
+  await page
+    .getByLabel('Event template', { exact: true })
+    .selectOption('Phone screen')
+  found.push(...(await problems(page, 'the event template of a stage')))
+  await page.getByRole('button', { name: 'Save event template' }).click()
+  await expect(page.getByText('Event template of Applied saved.')).toBeVisible()
+
+  await page.goto('/settings/event-templates')
+  await page
+    .getByRole('button', { name: 'Edit details of Phone screen' })
+    .click()
+  await page.getByLabel('Length in minutes').fill('4')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Enter at least 5 minutes.')).toBeVisible()
+  found.push(...(await problems(page, 'the details of an event template')))
 
   await page.goto('/settings/locations')
   await page.getByRole('button', { name: 'Edit address of Greenhouse' }).click()

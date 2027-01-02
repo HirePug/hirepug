@@ -6,9 +6,11 @@ import {
   AutomaticEmailForm,
   AutomaticEmailLine,
 } from '#/components/stage-automation.tsx'
+import { EventTemplateChoice } from '#/components/stage-choice.tsx'
 import { StageList } from '#/components/stage-list.tsx'
 import { TraitsEditor, traitsLine } from '#/components/traits-editor.tsx'
 import { askIfEmailIsSetUp } from '#/lib/functions/emails.ts'
+import { eventTemplatesQuery } from '#/lib/functions/event-templates.ts'
 import {
   deleteStage,
   jobQuery,
@@ -16,14 +18,19 @@ import {
   reorder,
   saveAutomaticEmail,
   saveStage,
+  saveStageEventTemplate,
   saveStageScorecard,
 } from '#/lib/functions/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/stages')({
   // The stage to show first, for links from the board.
   validateSearch: z.object({ stage: z.uuid().optional().catch(undefined) }),
-  // For the form of an automatic email.
-  loader: ({ context: { queryClient } }) => askIfEmailIsSetUp(queryClient),
+  loader: ({ context: { queryClient } }) =>
+    Promise.all([
+      // For the form of an automatic email.
+      askIfEmailIsSetUp(queryClient),
+      queryClient.ensureQueryData(eventTemplatesQuery),
+    ]),
   component: Stages,
 })
 
@@ -31,6 +38,9 @@ function Stages() {
   const { jobId } = Route.useParams()
   const { stage: highlight } = Route.useSearch()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
+  // For the form below a stage: what nothing on the page uses is forgotten after a
+  // while, and the page would go away while it loads again.
+  useSuspenseQuery(eventTemplatesQuery)
   const { stages, automaticEmails, senders } = job
   const changes = useListChanges(jobsKey)
 
@@ -53,6 +63,7 @@ function Stages() {
         return {
           ...stage,
           scorecard: traitsLine(stage.scorecard),
+          eventTemplate: stage.eventTemplate?.name,
           automaticEmail: email && (
             <AutomaticEmailLine email={email} senders={senders} />
           ),
@@ -100,6 +111,38 @@ function Stages() {
                 traits.length === 0,
               )
             }
+          />
+        )
+      }}
+      eventPanel={(stageId, { onSave, ...panel }) => {
+        const stage = stages.find(({ id }) => id === stageId)!
+        const original = stage.eventTemplate?.id ?? null
+        return (
+          <EventTemplateChoice
+            {...panel}
+            stage={stage.name}
+            current={stage.eventTemplate ?? undefined}
+            onSave={(chosen) => {
+              const eventTemplateId = chosen ?? null
+              return onSave(
+                {
+                  save: () =>
+                    saveStageEventTemplate({
+                      data: { stageId, eventTemplateId, original },
+                    }),
+                  undo: () =>
+                    saveStageEventTemplate({
+                      data: {
+                        stageId,
+                        eventTemplateId: original,
+                        original: eventTemplateId,
+                        isUndo: true,
+                      },
+                    }),
+                },
+                !eventTemplateId,
+              )
+            }}
           />
         )
       }}

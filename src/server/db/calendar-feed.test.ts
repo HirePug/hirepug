@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import ICAL from 'ical.js'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import type { LocationType } from '#/lib/interviews.ts'
 import type { JobRole } from '#/lib/jobs.ts'
 import { Route } from '#/routes/api/calendar/$file.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -89,7 +90,10 @@ const meeting = {
   time: '10:00',
   timeZone: 'Europe/Berlin',
   durationMinutes: 45,
+  locationType: 'video' as LocationType,
   locationOrLink: '',
+  instructions: '',
+  includeCandidate: true,
   notes: '',
   sendEmail: false,
 }
@@ -238,6 +242,8 @@ it('says nothing about notes, contact details or other people', async () => {
   await plan(orgA, jobA, 'Ann', {
     interviewerIds: [cem, ada],
     notes: 'Ask about the gap',
+    instructions: 'Keep a pen at hand',
+    locationType: 'phone',
     locationOrLink: 'Call +49 170 7654321',
   })
   await plan(orgA, jobA, 'Bob', {
@@ -245,7 +251,9 @@ it('says nothing about notes, contact details or other people', async () => {
   })
   const text = (await (await get(url)).text()).replaceAll('\r\n ', '')
   expect(text).toContain('Ann')
-  expect(text).not.toMatch(/gap|@secret|1234567|7654321|Ada|Cem|x\.com/)
+  expect(text).not.toMatch(
+    /gap|pen at hand|@secret|1234567|7654321|Ada|Cem|x\.com/,
+  )
   expect(
     (await events()).map(({ location }) => location).filter(Boolean),
   ).toEqual(['https://meet.example/a?b=1,2'])

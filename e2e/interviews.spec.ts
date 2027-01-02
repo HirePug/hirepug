@@ -8,6 +8,7 @@ import {
   loseAnswer,
   openTab,
   queryDatabase,
+  signIn,
   signUpWithCompany,
   test,
   watchFocus,
@@ -17,6 +18,8 @@ const wrong = 'Something went wrong. Please try again.'
 const notSaved = `The interview with Ann One was not saved. ${wrong}`
 const notUpdated =
   'This page could not be updated. Reload it to see the change.'
+const changedMeanwhile =
+  'This interview has changed in the meantime. Check the details. If you save again, this version replaces the newer one.'
 const outdated = `Interview saved. ${notUpdated}`
 
 const button = (at: Page | Locator, name: string) =>
@@ -70,10 +73,11 @@ async function saveAndLeave(page: Page) {
 }
 
 async function openPerson(page: Page, company: string) {
-  await signUpWithCompany(page, 'Olga Owner', company)
+  const email = await signUpWithCompany(page, 'Olga Owner', company)
   await createBoard(page, 'Baker', { Applied: ['Ann One'] })
   await page.getByRole('link', { name: 'Ann One' }).click()
   await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  return email
 }
 
 const row = (page: Page, note: string) =>
@@ -97,6 +101,16 @@ const setMinutes = (page: Page, to: string) =>
     'open',
     'update interview set duration_minutes = $2 where application_id = $1',
     [page.url().split('/').at(-1)!, to],
+  )
+
+/** A teammate changes only the time zone of all interviews. The length says when
+ * the page has it. */
+const setZone = (page: Page, zone: string, length: string) =>
+  queryDatabase(
+    'open',
+    `update interview set time_zone = $2, duration_minutes = $3
+     where application_id = $1`,
+    [page.url().split('/').at(-1)!, zone, length],
   )
 
 /** Lets the page load nothing, until the function that it returns says so. */
@@ -611,7 +625,7 @@ test('an open interview follows what a teammate changes', async ({
   )
   await expect(dialog(page).getByLabel('Start time')).toHaveValue('13:15')
   await expect(zone).toHaveValue('Asia/Tokyo')
-  await expect(dialog(page).getByLabel(/^Location/)).toHaveValue('Room 2')
+  await expect(dialog(page).getByLabel(/^Meeting link/)).toHaveValue('Room 2')
   await expect(box('Olga Owner')).toBeChecked()
   await expect(box('Mia Mate')).toBeChecked()
   await expect(box(/^Email the candidate/)).toBeChecked()
@@ -643,8 +657,6 @@ test('an open interview follows what a teammate changes', async ({
 test('an interview that a teammate changed is not written over unseen', async ({
   page,
 }) => {
-  const changed =
-    'This interview has changed in the meantime. Check the details. If you save again, this version replaces the newer one.'
   await openPerson(page, 'Crossed Talks')
   await plan(page, 'First')
   await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
@@ -653,7 +665,7 @@ test('an interview that a teammate changed is not written over unseen', async ({
   await notes(page).fill('Typed')
   await setMinutes(page, '30')
   await save(page).click()
-  await expect(dialog(page).getByRole('alert')).toHaveText(changed)
+  await expect(dialog(page).getByRole('alert')).toHaveText(changedMeanwhile)
   await expect(toasts(page)).toHaveCount(0)
   await expect(minutes(page)).toHaveValue('30')
   await expect(notes(page)).toHaveValue('Typed')
@@ -681,6 +693,253 @@ test('an interview that a teammate changed is not written over unseen', async ({
   expect(await saved(page)).toMatchObject([
     { duration_minutes: 20, notes: 'Typed' },
   ])
+})
+
+test('the message that a page could not be updated comes back with the page', async ({
+  page,
+}) => {
+  test.slow()
+  await page.clock.install()
+  const email = await openPerson(page, 'Returning Talks')
+  await plan(page, 'First')
+  const person = page.url()
+  const expectToasts = (texts: string[]) =>
+    expect(async () => {
+      await page.clock.runFor(1000)
+      await expect(toasts(page)).toHaveText(texts, { timeout: 500 })
+    }).toPass()
+  /** A page that shows nothing of an interview, and is in memory. */
+  const openProfile = async () => {
+    await page.getByRole('button', { name: /account menu$/ }).click()
+    await page.getByRole('menuitem', { name: 'My profile' }).click()
+    await expect(
+      page.getByRole('heading', { name: 'My profile' }),
+    ).toBeVisible()
+  }
+  const goBack = async () => {
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  }
+  const close = button(page, 'Close message')
+  const change = async (length: string) => {
+    await button(planned(page), 'Edit').click()
+    await minutes(page).fill(length)
+    await save(page).click()
+    await expectToasts([outdated])
+    // Long enough to read what was done.
+    await page.clock.runFor(5000)
+  }
+  await openProfile()
+  await page.waitForLoadState('networkidle')
+  await goBack()
+  await expectToasts([])
+
+  const letLoad = await cutReloads(page)
+  await change('45')
+  await openProfile()
+  await expectToasts([])
+  await goBack()
+  await expect(planned(page)).toContainText('60 minutes')
+  await expectToasts([notUpdated])
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveText([notUpdated])
+
+  // Closed, it stays closed here, and comes back the next time.
+  await close.click()
+  await expectToasts([])
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveCount(0)
+  await openProfile()
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveCount(0)
+  await goBack()
+  await expectToasts([notUpdated])
+
+  // Nothing is said when the page can be loaded again, not even for a moment.
+  await openProfile()
+  await expectToasts([])
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('[data-sonner-toast]'))
+        document.body.dataset.sawMessage = ''
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  letLoad()
+  await goBack()
+  await expect(planned(page)).toContainText('45 minutes')
+  await page.clock.runFor(15_000)
+  await expect(page.locator('body')).not.toHaveAttribute('data-saw-message')
+
+  // A page that is left before its reload has failed.
+  letLoad(false)
+  await button(planned(page), 'Edit').click()
+  await minutes(page).fill('50')
+  await save(page).click()
+  await expect
+    .poll(async () => (await saved(page))[0]?.duration_minutes)
+    .toBe(50)
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+  await openProfile()
+  await expectToasts(['Interview saved'])
+  await expectToasts([])
+  await goBack()
+  await expectToasts([notUpdated])
+
+  // Not for whoever signs in next.
+  await page.getByRole('button', { name: /account menu$/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/sign-in/)
+  await signIn(page, email)
+  await expect(page).toHaveURL(/dashboard/)
+  await page.goto(person, { waitUntil: 'networkidle' })
+  await expect(planned(page)).toContainText('50 minutes')
+  await page.clock.runFor(15_000)
+  await expect(toasts(page)).toHaveCount(0)
+})
+
+test('an interview whose answer was lost is saved again from its dialog', async ({
+  page,
+}) => {
+  test.slow()
+  await openPerson(page, 'Repeated Talks')
+  await plan(page, 'First')
+  await cutReloads(page)
+  await loseAnswer(page, 'durationMinutes')
+  await button(planned(page), 'Edit').click()
+  await minutes(page).fill('45')
+  await notes(page).fill('Typed')
+  // All of it is compared with what is stored.
+  await dialog(page).getByLabel('Type').selectOption('Phone call')
+  await dialog(page).getByLabel('Instructions (optional)').fill('Be near it')
+  await dialog(page).getByLabel('Invite the candidate').uncheck()
+  await save(page).click()
+  await expect(dialog(page).getByRole('alert')).not.toBeEmpty()
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 45, notes: 'Typed' },
+  ])
+  await notes(page).fill('Typed on')
+  await save(page).click()
+  await expect(dialog(page)).toHaveCount(0, { timeout: 20_000 })
+  await expect(toasts(page)).toHaveText([outdated])
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 45, notes: 'Typed on' },
+  ])
+  expect(
+    await queryDatabase(
+      'open',
+      `select location_type, instructions, include_candidate from interview
+       where application_id = $1`,
+      [page.url().split('/').at(-1)!],
+    ),
+  ).toEqual([
+    {
+      location_type: 'phone',
+      instructions: 'Be near it',
+      include_candidate: false,
+    },
+  ])
+})
+
+test('an interview that a teammate changed says when the newer version is not there', async ({
+  page,
+}) => {
+  test.slow()
+  const alert = dialog(page).getByRole('alert')
+  const notLoaded =
+    'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try Save again in a moment.'
+  await openPerson(page, 'Hidden Talks')
+  await plan(page, 'First')
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  const letLoad = await cutReloads(page)
+  await button(planned(page), 'Edit').click()
+  await notes(page).fill('Typed')
+  await setMinutes(page, '30')
+  const theirs = [{ duration_minutes: 30, notes: 'First' }]
+  // Each time, as it may be another version by then.
+  for (const text of ['Typed', 'Typed on']) {
+    await notes(page).fill(text)
+    await save(page).click()
+    await expect(save(page)).toBeDisabled()
+    // The page asks a few times before it gives up.
+    await expect(save(page)).toBeEnabled({ timeout: 20_000 })
+    await expect(alert).toHaveText(notLoaded)
+    await expect(alert).toBeInViewport()
+    await expect(notes(page)).toHaveValue(text)
+    expect(await saved(page)).toMatchObject(theirs)
+  }
+  letLoad()
+  await save(page).click()
+  await expect(alert).toHaveText(changedMeanwhile)
+  await expect(minutes(page)).toHaveValue('30')
+  await expect(notes(page)).toHaveValue('Typed on')
+  expect(await saved(page)).toMatchObject(theirs)
+  await save(page).click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await saved(page)).toMatchObject([
+    { duration_minutes: 30, notes: 'Typed on' },
+  ])
+
+  // With the dialog closed before the answer.
+  await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })
+  const release = await holdSave(page)
+  await button(planned(page), 'Edit').click()
+  await notes(page).fill('Typed again')
+  await saveAndLeave(page)
+  await setMinutes(page, '20')
+  letLoad(false)
+  release()
+  await expect(toasts(page)).toHaveText(
+    [
+      'The interview with Ann One was not saved. It has changed in the meantime.',
+    ],
+    { timeout: 20_000 },
+  )
+})
+
+test('the time zone of an open interview is never one that nobody chose', async ({
+  page,
+}) => {
+  await openPerson(page, 'Moving Talks')
+  await plan(page, 'First')
+  const stored = () =>
+    queryDatabase<{ time_zone: string; starts_at: Date }>(
+      'open',
+      'select time_zone, starts_at from interview where application_id = $1',
+      [page.url().split('/').at(-1)!],
+    )
+  const [{ starts_at } = { starts_at: new Date() }] = await stored()
+  const zone = dialog(page).getByLabel('Time zone')
+  const change = async (to: string, length: string) => {
+    await setZone(page, to, length)
+    await comeBack(page, () =>
+      expect(minutes(page)).toHaveValue(length, { timeout: 500 }),
+    )
+  }
+  await button(planned(page), 'Edit').click()
+  await expect(zone.locator('[value="US/Eastern"]')).toHaveCount(0)
+  await change('US/Eastern', '30')
+  await expect(zone).toHaveValue('US/Eastern')
+  await change('Asia/Tokyo', '35')
+  await expect(zone).toHaveValue('Asia/Tokyo')
+  await notes(page).fill('Typed')
+  await save(page).click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await saved(page)).toMatchObject([{ notes: 'Typed' }])
+  expect(await stored()).toEqual([{ time_zone: 'Asia/Tokyo', starts_at }])
+
+  // What was chosen here stays, also when it is a name that is not listed.
+  await button(planned(page), 'Edit').click()
+  await change('US/Eastern', '40')
+  await change('Asia/Tokyo', '45')
+  await zone.selectOption('US/Eastern')
+  await change('US/Pacific', '50')
+  await expect(zone).toHaveValue('US/Eastern')
+  await change('Europe/Paris', '55')
+  await expect(zone).toHaveValue('US/Eastern')
+  await save(page).click()
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await stored()).toMatchObject([{ time_zone: 'US/Eastern' }])
 })
 
 test('the focus stays at an interview that is completed', async ({ page }) => {

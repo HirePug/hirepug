@@ -589,7 +589,8 @@ test('a template that is being saved cannot be changed, and moves nobody', async
   await expect(list).toBeVisible()
 
   const edit = () => page.getByRole('link', { name: 'Edit Hello' }).click()
-  const toList = () => page.getByRole('link', { name: /templates/i }).click()
+  const toList = () =>
+    page.getByRole('link', { name: 'Email templates' }).click()
   // Leaves during a save. Before one, it says that there is something to lose.
   const allTemplates = () => button(page, 'All templates').click()
   const sendTest = button(page, 'Send me a test')
@@ -1438,6 +1439,39 @@ test('what was done is still said to who comes back to the page', async ({
   ).toHaveCount(0)
   await page.clock.runFor(5000)
   await expect(toasts(page)).toHaveCount(0)
+})
+
+test('a role that could not be loaded again is said each time the page opens', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Returning Roles')
+  await addTeammate(page, browser, 'Mia Mate')
+  await page.clock.install()
+  const expectToasts = (texts: string[]) =>
+    expect(async () => {
+      await page.clock.runFor(1000)
+      await expect(toasts(page)).toHaveText(texts, { timeout: 500 })
+    }).toPass()
+  // Both pages are in memory.
+  await open(page, '/settings/tags')
+  await link(page, 'Team').click()
+  await expect(heading(page, 'Members')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback(),
+  )
+  await page.getByRole('combobox', { name: 'Role of Mia Mate' }).click()
+  await page.getByRole('option', { name: 'Admin' }).click()
+  await expectToasts([`Mia Mate is now Admin. ${notUpdated}`])
+  await page.clock.runFor(5000)
+  await link(page, 'Tags').click()
+  await expect(heading(page, 'Members')).toHaveCount(0)
+  await expectToasts([])
+  await page.goBack()
+  await expect(heading(page, 'Members')).toBeVisible()
+  await expectToasts([notUpdated])
 })
 
 for (const view of ['board', 'table']) {

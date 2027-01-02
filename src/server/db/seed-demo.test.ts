@@ -74,6 +74,17 @@ it('makes a believable company that follows HirePug’s rules', async () => {
       sql`select count(*) n from interview where status = 'scheduled' and starts_at > now()`,
     ),
   ).toBeGreaterThan(0)
+  expect(
+    await count(sql`select count(*) n from stage s
+      join event_template t on t.id = s.event_template_id
+      where (s.name, t.name) in (('Screening', 'Phone screen'), ('Interview', 'Video interview'))`),
+  ).toBe(2 * (await count(sql`select count(*) n from job`)))
+  // A link only for a video call.
+  expect(
+    await count(
+      sql`select count(*) n from interview where (location_type = 'video') <> (location_or_link like 'https://%')`,
+    ),
+  ).toBe(0)
   // Nothing goes out: emails are only on the timeline.
   expect(
     await count(

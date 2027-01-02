@@ -1473,7 +1473,7 @@ test.describe('two teammates', () => {
     await dialog.getByLabel('Start time').fill('10:00')
     await expect(dialog.getByLabel('Olga Owner')).toBeChecked()
     await dialog.getByLabel('Mia Mate').check()
-    await dialog.getByLabel(/meeting link/).fill('https://meet.example/court')
+    await dialog.getByLabel(/Meeting link/).fill('https://meet.example/court')
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(section(page, 'Timeline')).toContainText(
       `Olga Owner scheduled an interview for ${shown}, 10:00`,

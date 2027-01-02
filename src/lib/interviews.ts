@@ -9,6 +9,13 @@ export const interviewStatuses = {
   canceled: 'Canceled',
 }
 
+export const locationTypes = {
+  video: 'Video call',
+  phone: 'Phone call',
+  address: 'Address',
+}
+export type LocationType = keyof typeof locationTypes
+
 export function isTimeZone(timeZone: string) {
   try {
     new Intl.DateTimeFormat('en', { timeZone })
@@ -21,6 +28,17 @@ export function isTimeZone(timeZone: string) {
 /** Whether a text is nothing but a web address. */
 export const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text)
 
+/** What to show of the link, number or address of an interview. Empty for an
+ * address that nobody filled in. */
+export const placeOf = (type: LocationType, text: string) =>
+  text || (type === 'address' ? '' : locationTypes[type])
+
+/** The same for an email, which has no icon that tells the type. */
+export const placeInEmail = (type: LocationType, text: string) =>
+  text && type !== 'address' && !(type === 'video' && isLink(text))
+    ? `${locationTypes[type]}: ${text}`
+    : placeOf(type, text)
+
 export const interviewSchema = z.object({
   date: z.iso.date('Choose a date.'),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Choose a time.'),
@@ -31,14 +49,58 @@ export const interviewSchema = z.object({
     .int('Enter a whole number.')
     .min(5, 'Enter at least 5 minutes.')
     .max(1440, 'Enter at most 1,440 minutes.'),
+  locationType: z.enum(
+    // Not `keysOf` from lib/jobs.ts, which imports this file.
+    Object.keys(locationTypes) as [LocationType, ...LocationType[]],
+    'Choose a type.',
+  ),
   locationOrLink: z.string().trim().max(500, 'Use at most 500 characters.'),
+  instructions: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
   notes: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
 })
 export type InterviewInput = z.output<typeof interviewSchema>
+/** All that can be changed of an interview. */
+export type InterviewVersion = InterviewInput & {
+  includeCandidate: boolean
+  interviewerIds: string[]
+}
+
+/** What an event template holds besides its name, and if it invites the
+ * candidate. */
+export const eventTemplateSchema = z.object({
+  durationMinutes: interviewSchema.shape.durationMinutes,
+  locationType: interviewSchema.shape.locationType,
+  location: interviewSchema.shape.locationOrLink,
+  instructions: interviewSchema.shape.instructions,
+})
+export type EventTemplateDetails = z.output<typeof eventTemplateSchema> & {
+  includeCandidate: boolean
+}
+
+/** What a company starts with. It can change them in the settings. */
+export const defaultEventTemplates: (Pick<
+  EventTemplateDetails,
+  'durationMinutes' | 'locationType'
+> & { name: string })[] = [
+  { name: 'Phone screen', durationMinutes: 30, locationType: 'phone' },
+  { name: 'Video interview', durationMinutes: 60, locationType: 'video' },
+  { name: 'On-site interview', durationMinutes: 60, locationType: 'address' },
+]
+
+/** Why the details of an event template are not saved. */
+export const eventTemplateChanged = 'Someone else changed this event template.'
+
+/** Why the candidate stays part of an interview. */
+export const candidateInvited =
+  'The candidate already has an invitation. To leave them out, cancel this interview and add a new one.'
 
 /** Why a changed interview is not saved: a teammate changed it. */
 export const interviewChanged =
   'This interview has changed in the meantime. Check the details. If you save again, this version replaces the newer one.'
+
+/** In its place when the form could not follow that change. */
+export const interviewNotLoaded =
+  'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try Save again in a moment.'
 
 /** The date and time that clocks in a time zone show, as form fields use them. */
 export function toZonedTime(at: Date, timeZone: string) {

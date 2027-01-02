@@ -1,14 +1,17 @@
 import { isDeepStrictEqual } from 'node:util'
 import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import type { Column } from 'drizzle-orm'
 import { noteChanged } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
 import { findMentions } from '#/lib/email-templates.ts'
 import {
+  candidateInvited,
   fromZonedTime,
   interviewChanged,
+  placeInEmail,
   toZonedTime,
 } from '#/lib/interviews.ts'
-import type { InterviewInput } from '#/lib/interviews.ts'
+import type { InterviewVersion } from '#/lib/interviews.ts'
 import { renderCalendar } from '#/server/calendar.ts'
 import { isNotOver } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -245,6 +248,13 @@ export async function deleteNote(viewer: Viewer, noteId: string) {
   if (rows.length === 0) throw new Error('You can only delete your own notes.')
 }
 
+/** The emails to the candidate about an interview: its id, or a column. */
+const invitesCandidate = (interviewId: string | Column) =>
+  and(
+    eq(emailMessage.interviewId, interviewId),
+    eq(emailMessage.toCandidate, true),
+  )
+
 export function listInterviews(viewer: Viewer, applicationId: string) {
   return getDb()
     .select({
@@ -252,10 +262,15 @@ export function listInterviews(viewer: Viewer, applicationId: string) {
       startsAt: interview.startsAt,
       durationMinutes: interview.durationMinutes,
       timeZone: interview.timeZone,
+      locationType: interview.locationType,
       locationOrLink: interview.locationOrLink,
+      instructions: interview.instructions,
+      includeCandidate: interview.includeCandidate,
       notes: interview.notes,
       status: interview.status,
+      /** Whether anyone was. */
       invited: sql<boolean>`${interview.invitesSent} > 0`,
+      candidateInvited: sql<boolean>`exists (select 1 from ${emailMessage} where ${invitesCandidate(interview.id)})`,
       interviewers: sql<{ id: string; name: string }[]>`
         coalesce(
           json_agg(json_build_object('id', ${user.id}, 'name', ${user.name}) order by ${user.name})
@@ -288,6 +303,7 @@ export function listUpcomingInterviews(viewer: Viewer) {
       applicationId: interview.applicationId,
       startsAt: interview.startsAt,
       durationMinutes: interview.durationMinutes,
+      locationType: interview.locationType,
       locationOrLink: interview.locationOrLink,
       candidateId: candidate.id,
       candidate: candidate.fullName,
@@ -319,13 +335,14 @@ export function listUpcomingInterviews(viewer: Viewer) {
 
 const notScheduled = 'This interview is no longer scheduled.'
 
-type InterviewVersion = InterviewInput & { interviewerIds: string[] }
-
 const comparable = (version: InterviewVersion) => [
   fromZonedTime(version.date, version.time, version.timeZone).getTime(),
   version.timeZone,
   version.durationMinutes,
+  version.locationType,
   version.locationOrLink,
+  version.instructions,
+  version.includeCandidate,
   version.notes,
   ...[...version.interviewerIds].sort(),
 ]
@@ -342,12 +359,12 @@ export function saveInterview(
     time,
     ...input
   }: InterviewVersion & {
-    /** Invites the candidate and the interviewers, or tells them what changed. */
+    /** Invites everyone who takes part, or tells them what changed. */
     sendEmail: boolean
   },
-  /** The interview as the form last showed it. Refused when it has changed
-   * since. */
-  startedFrom?: InterviewVersion,
+  /** The interview as the form last showed it, and what the form sent before, of
+   * which the answer can be lost. Refused when it is something else by now. */
+  known?: InterviewVersion[],
 ) {
   return getDb().transaction(async (tx) => {
     const jobId = await checkApplication(
@@ -369,7 +386,7 @@ export function saveInterview(
 
     const startsAt = fromZonedTime(date, time, input.timeZone)
     const values = { ...input, startsAt }
-    if (interviewId && startedFrom) {
+    if (interviewId && known) {
       const [row] = await tx
         .select()
         .from(interview)
@@ -387,12 +404,18 @@ export function saveInterview(
       const next = { ...input, date, time, interviewerIds }
       // Not when it was saved already, and only the answer got lost.
       if (
-        ![startedFrom, next].some((version) =>
+        ![...known, next].some((version) =>
           isDeepStrictEqual(comparable(version), stored),
         )
       )
         throw new Error(interviewChanged)
     }
+    if (
+      interviewId &&
+      !input.includeCandidate &&
+      (await wasCandidateInvited(tx, interviewId))
+    )
+      throw new Error(candidateInvited)
     const [saved] = interviewId
       ? await tx
           .update(interview)
@@ -435,9 +458,13 @@ export function saveInterview(
   })
 }
 
+const wasCandidateInvited = async (tx: Tx, interviewId: string) =>
+  (await tx.$count(emailMessage, invitesCandidate(interviewId))) > 0
+
 /**
- * Sends a calendar invitation to the candidate and the interviewers, or takes
- * it back. Interviewers who are no longer part of it get a cancellation.
+ * Sends a calendar invitation to the candidate, unless it is only for the team,
+ * and the interviewers, or takes it back. Interviewers who are no longer part of
+ * it get a cancellation.
  */
 async function emailInterview(
   tx: Tx,
@@ -453,7 +480,8 @@ async function emailInterview(
     .where(eq(interview.id, interviewId))
     .returning()
   const { organizationId: orgId, applicationId, startsAt, timeZone } = sent!
-  const { durationMinutes, locationOrLink, notes, invitesSent } = sent!
+  const { durationMinutes, locationType, locationOrLink, notes } = sent!
+  const { includeCandidate, instructions, invitesSent } = sent!
   // Everyone who took part before has an invitation already.
   const changed = invitesSent > 1
   const [about] = await tx
@@ -469,6 +497,7 @@ async function emailInterview(
     .innerJoin(organization, eq(organization.id, application.organizationId))
     .where(eq(application.id, applicationId))
   const { candidate: name, job: title, company } = about!
+  const candidateKnows = await wasCandidateInvited(tx, interviewId)
   // One that is still waiting, perhaps after a failed attempt, must not arrive
   // after this one.
   await tx
@@ -491,6 +520,7 @@ async function emailInterview(
     chosen.some((row) => row.userId === id),
   )
 
+  const place = placeInEmail(locationType, locationOrLink)
   const details = [
     `When: ${startsAt.toLocaleString('en-GB', {
       dateStyle: 'full',
@@ -498,7 +528,7 @@ async function emailInterview(
       timeZone,
     })} (${timeZone.replaceAll('_', ' ')})`,
     `Length: ${durationMinutes} minutes`,
-    locationOrLink && `Where: ${locationOrLink}`,
+    place && `Where: ${place}`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -520,28 +550,39 @@ async function emailInterview(
       }),
     })
 
-  await emailCandidates(
-    tx,
-    orgId,
-    [applicationId],
-    method === 'REQUEST'
-      ? 'interview'
-      : {
-          subject: 'Canceled: interview for [job title] at [company]',
-          body: 'Hi [first name],\n\nThis interview will not take place:',
-        },
-    {
-      senderId,
-      prefix: method === 'REQUEST' && changed ? 'Changed: ' : '',
-      details,
-      interviewId,
-      // Or the candidate would turn up.
-      dailyLimit:
-        method === 'CANCEL' ? 'counts, but is never refused' : undefined,
-      // Without the notes, which are for the team.
-      attach: attach(method, `Interview: ${title} at ${company}`, ''),
-    },
-  )
+  // Nobody needs them for an interview that does not take place.
+  const instructionsFor = (as: 'REQUEST' | 'CANCEL') =>
+    as === 'REQUEST' ? instructions : ''
+  const paragraphs = (...texts: string[]) => texts.filter(Boolean).join('\n\n')
+
+  if (method === 'REQUEST' ? includeCandidate : candidateKnows) {
+    await emailCandidates(
+      tx,
+      orgId,
+      [applicationId],
+      method === 'REQUEST'
+        ? 'interview'
+        : {
+            subject: 'Canceled: interview for [job title] at [company]',
+            body: 'Hi [first name],\n\nThis interview will not take place:',
+          },
+      {
+        senderId,
+        prefix: method === 'REQUEST' && candidateKnows ? 'Changed: ' : '',
+        details: paragraphs(details, instructionsFor(method)),
+        interviewId,
+        // Or the candidate would turn up.
+        dailyLimit:
+          method === 'CANCEL' ? 'counts, but is never refused' : undefined,
+        // Without the notes, which are for the team.
+        attach: attach(
+          method,
+          `Interview: ${title} at ${company}`,
+          instructionsFor(method),
+        ),
+      },
+    )
+  }
 
   const tellTeam = (
     people: { name: string; email: string }[],
@@ -555,14 +596,14 @@ async function emailInterview(
       people,
       {
         subject: `${prefix}Interview with ${name} for ${title}`,
-        body: [details, notes].filter(Boolean).join('\n\n'),
+        body: paragraphs(details, instructionsFor(as), notes),
         sentBy: senderId,
         interviewId,
       },
       attach(
         as,
         `Interview: ${name}, ${title}`,
-        [applicationUrl(applicationId), notes].filter(Boolean).join('\n\n'),
+        paragraphs(applicationUrl(applicationId), instructionsFor(as), notes),
       ),
     )
   if (method === 'CANCEL') return tellTeam(interviewers, 'CANCEL')

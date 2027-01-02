@@ -50,7 +50,7 @@ import {
   salaryPeriods,
   workplaceTypes,
 } from '#/lib/jobs.ts'
-import type { JobInput, JobStatus } from '#/lib/jobs.ts'
+import type { ClosingFields, JobInput, JobStatus } from '#/lib/jobs.ts'
 import { readAmount, salaryNote } from '#/lib/salary.ts'
 
 export const newJob: JobInput = {
@@ -104,6 +104,16 @@ export const UnsavedContext = createContext<(unsaved: boolean) => void>(
   () => {},
 )
 
+const closingOf = ({
+  closingDate,
+  closingTime,
+  closingTimeZone,
+}: ClosingFields): ClosingFields => ({
+  closingDate,
+  closingTime,
+  closingTimeZone,
+})
+
 const serialize = (form: HTMLFormElement | null) =>
   form ? JSON.stringify([...new FormData(form)]) : ''
 
@@ -126,6 +136,8 @@ type Submit = (
   form: {
     /** Call it once the job is saved, so that leaving asks nothing any more. */
     saved: () => void
+    /** The closing date that the form started from. */
+    startedFrom: ClosingFields
     /** Whether the form is still there, see `useIsOpen`. */
     isOpen: () => boolean
   },
@@ -256,7 +268,7 @@ function Form({
     return () => element?.removeEventListener('formdata', tidy)
   }, [])
   // Like `saved`: what the form started from, not what a colleague saved since.
-  const savedClosing = useRef(closingMoment(job))
+  const savedClosing = useRef(closingOf(job))
   // A default that changes also changes a field nobody touched. Removing the
   // date resets the stored time, which would then look like an unsaved change.
   const [initial] = useState(job)
@@ -284,16 +296,22 @@ function Form({
     setDirty(serialize(formRef.current) !== saved.current)
   }, [hydrated])
 
-  // "Reopen job" removes a date that has passed, and the page may show that only
-  // later. What someone typed stays.
+  // Someone removed the closing date, also by reopening the job. Without a change
+  // to it here, the form follows. What someone typed stays, and Save then says that
+  // the job has changed.
   const shown = useRef(job)
   useEffect(() => {
     const { closingDate } = shown.current
     shown.current = job
-    const field = dateRef.current
-    if (!closingDate || job.closingDate || !field) return
-    if (field.value === closingDate) field.value = ''
-    savedClosing.current = null
+    if (!closingDate || job.closingDate) return
+    if (!formRef.current || !dateRef.current) return
+    const now = new FormData(formRef.current)
+    const isChanged = keysOf(noClosingDate).some(
+      (name) => now.get(name) !== savedClosing.current[name],
+    )
+    if (now.get('closingDate') && isChanged) return
+    dateRef.current.value = ''
+    savedClosing.current = noClosingDate
     const fields = new Map<string, string>(JSON.parse(saved.current))
     fields.set('closingDate', '')
     saved.current = JSON.stringify([...fields])
@@ -333,7 +351,10 @@ function Form({
   }
   const { form, errors, setErrors, formError, pending } = useForm(
     jobSchema.refine(
-      (data) => canCloseAt(closingMoment(data), savedClosing.current),
+      (data) =>
+        canCloseAt(closingMoment(data), closingMoment(savedClosing.current)) ||
+        // Someone removed it. That is what the answer to Save says.
+        (savedClosing.current.closingDate && !job.closingDate),
       { path: ['closingTime'], error: closingDateInPast },
     ),
     async (data, _, isOpen) => {
@@ -341,15 +362,18 @@ function Form({
       saved.current = serialize(formRef.current)
       setDirty(false)
       saving.current = true
-      const answered = () => {
-        saving.current = false
-      }
       try {
-        await onSubmit(data, { saved: answered, isOpen })
-        savedClosing.current = closingMoment(data)
+        await onSubmit(data, {
+          saved: () => {
+            saving.current = false
+            savedClosing.current = closingOf(data)
+          },
+          startedFrom: savedClosing.current,
+          isOpen,
+        })
         setJustSaved(true)
       } catch (error) {
-        answered()
+        saving.current = false
         // They left. The page around it must not ask or wait for this form.
         if (!formRef.current) throw error
         saved.current = before
