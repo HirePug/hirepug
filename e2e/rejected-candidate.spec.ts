@@ -116,6 +116,7 @@ test('the banner says why, and the reason can be changed', async ({ page }) => {
     page.getByRole('listitem').filter({ hasText: /^Other/ }),
   ).toContainText('In use: 1')
   await page.goto(application)
+  await expect(requalify(page)).toBeEnabled()
   await requalify(page).focus()
   await page.keyboard.press('Enter')
   const stage = page.getByRole('combobox', { name: 'Stage' })

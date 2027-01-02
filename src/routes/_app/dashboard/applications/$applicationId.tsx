@@ -675,6 +675,7 @@ function RejectionBanner({
   onReason: (reasonId: string) => void
   onRequalify: () => void
 }) {
+  const hydrated = useHydrated()
   const { data: reasons, error } = useQuery(rejectionReasonsQuery)
   const [choosing, setChoosing] = useState(false)
   const choices = [
@@ -748,6 +749,8 @@ function RejectionBanner({
       {canChange && (
         <Button
           size="sm"
+          // Before the page is ready, a press would be lost.
+          disabled={!hydrated}
           aria-disabled={busy}
           className={whileBusy}
           onClick={() => {
