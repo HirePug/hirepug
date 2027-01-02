@@ -52,6 +52,8 @@ export function InterviewWeek({
   const { date, time, timeZone, interviewerIds } = chosen
   // Until another date is chosen.
   const [turned, setTurned] = useState<{ from: string; monday: string }>()
+  // Or a date that is chosen again would show the week that was turned to.
+  if (turned && turned.from !== date) setTurned(undefined)
   const monday =
     turned?.from === date
       ? turned.monday

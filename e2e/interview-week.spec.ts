@@ -162,6 +162,11 @@ test('a time from the week, and an email that is read before it goes', async ({
   await expect(day(page, '2098-12-29')).toBeVisible()
   await expect(date(page)).toHaveValue('2099-01-05')
   await button(page, 'Next week').click()
+  // A date that is chosen again shows its own week, not the turned one.
+  await button(page, 'Next week').click()
+  await date(page).fill('2099-03-02')
+  await date(page).fill('2099-01-05')
+  await expect(day(page, '2099-01-05')).toBeVisible()
   // Nothing is saved by it, and the errors of what was empty are gone.
   await button(page, 'Save').click()
   await expect(dialog(page).getByText('Choose a time.')).toBeVisible()
@@ -210,6 +215,7 @@ test('a time from the week, and an email that is read before it goes', async ({
 
   await button(page, 'Back').click()
   await expect(preview).toBeVisible()
+  await expect(mark(page)).toBeInViewport()
   await expect(time(page)).toHaveValue('14:30')
   await expect(page.getByLabel('Notes (optional)')).toHaveValue('For us')
   await expect(invite(page)).toBeChecked()
@@ -310,6 +316,29 @@ test('an email that changed after it was read is not sent', async ({
   await expect(minutes(page)).toHaveValue('25')
   await expect(page.getByLabel('Notes (optional)')).toHaveValue('Mine')
   await expect(button(page, 'Next: Preview')).toBeEnabled()
+
+  // Closed while it is on its way, and the email is another one by then.
+  await button(page, 'Next: Preview').click()
+  await expect(message(page)).toContainText('New words')
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await held.promise
+    await route.fallback()
+  })
+  await button(page, 'Send and save').click()
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+  await queryDatabase(
+    'open',
+    `update email_template set body = 'Other words'
+     from organization where organization.id = organization_id
+       and organization.name = $1 and kind = 'interview'`,
+    ['Week Rewrites'],
+  )
+  held.resolve()
+  await expect(page.locator('[data-sonner-toast]')).toContainText([
+    'The interview with Rea Write was not saved. The email has changed.',
+  ])
 })
 
 test('the week shows what the chosen interviewers have, and no more than someone may see', async ({
