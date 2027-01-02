@@ -64,11 +64,21 @@ export const interviewSchema = z.object({
   notes: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
 })
 export type InterviewInput = z.output<typeof interviewSchema>
+const interviewVersionSchema = interviewSchema.extend({
+  includeCandidate: z.boolean(),
+  interviewerIds: z.array(z.uuid()).max(100),
+})
 /** All that can be changed of an interview. */
-export type InterviewVersion = InterviewInput & {
-  includeCandidate: boolean
-  interviewerIds: string[]
-}
+export type InterviewVersion = z.output<typeof interviewVersionSchema>
+
+/** How many of its earlier attempts a form sends along with a save. */
+export const maxAttempts = 20
+
+/** An interview as its form last showed it, with what the form sent before. */
+export const startedFromSchema = interviewVersionSchema.extend({
+  id: z.uuid(),
+  attempts: z.array(interviewVersionSchema).max(maxAttempts),
+})
 
 /** What an event template holds besides its name, and if it invites the
  * candidate. */

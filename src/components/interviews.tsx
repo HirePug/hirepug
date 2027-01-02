@@ -54,6 +54,7 @@ import {
   interviewNotLoaded,
   interviewSchema,
   interviewStatuses,
+  maxAttempts,
   placeOf,
   toZonedTime,
 } from '#/lib/interviews.ts'
@@ -433,16 +434,20 @@ function InterviewDialog({
   const { form, errors, formError, pending } = useForm(
     interviewSchema,
     async (input, raw) => {
-      const interviewerIds = raw.getAll('interviewer').map(String)
+      // In one order, so that the same version is never sent twice below.
+      const interviewerIds = raw.getAll('interviewer').map(String).sort()
       if (interviewerIds.length === 0) {
         throw new Error('Choose at least one interviewer.')
       }
       if (interview) onSaving(interview.id)
       const earlier = attempts.current
+      const version = { ...input, includeCandidate, interviewerIds }
       attempts.current = [
-        ...earlier,
-        { ...input, includeCandidate, interviewerIds },
-      ]
+        ...earlier.filter(
+          (other) => JSON.stringify(other) !== JSON.stringify(version),
+        ),
+        version,
+      ].slice(-maxAttempts)
       try {
         await orRefused(
           saveInterview({

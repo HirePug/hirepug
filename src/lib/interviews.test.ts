@@ -4,6 +4,7 @@ import {
   interviewSchema,
   placeInEmail,
   placeOf,
+  startedFromSchema,
   toZonedTime,
 } from './interviews.ts'
 
@@ -57,4 +58,28 @@ it.each([
 ] as const)('a %s at "%s" is "%s" in an email', (type, text, inEmail) => {
   expect(placeInEmail(type, text)).toBe(inEmail)
   expect(placeOf(type, text)).toBe(text || inEmail)
+})
+
+it('takes at most 20 earlier attempts, and 100 interviewers in each', () => {
+  const id = crypto.randomUUID()
+  const version = (interviewers = 1) => ({
+    date: '2099-01-05',
+    time: '14:00',
+    timeZone: 'UTC',
+    durationMinutes: 30,
+    locationType: 'video',
+    locationOrLink: '',
+    instructions: '',
+    notes: '',
+    includeCandidate: true,
+    interviewerIds: Array(interviewers).fill(id),
+  })
+  const takes = (attempts: unknown[], interviewers?: number) =>
+    startedFromSchema.safeParse({ ...version(interviewers), id, attempts })
+      .success
+  expect(takes(Array(20).fill(version()))).toBe(true)
+  expect(takes(Array(21).fill(version()))).toBe(false)
+  expect(takes([version(100)], 100)).toBe(true)
+  expect(takes([version(101)])).toBe(false)
+  expect(takes([], 101)).toBe(false)
 })
