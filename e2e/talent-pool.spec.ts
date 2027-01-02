@@ -582,6 +582,169 @@ test('the page does not wait for a slow answer about the switch', async ({
   })
 })
 
+test('an address of the talent pool waits for the answer about the switch', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Awaited')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  await fillPool(board, 'Pat Pool')
+  await setRole(board, 'can_hire')
+  await mia.goto(pool, { waitUntil: 'networkidle' })
+  await expect(names(mia)).toHaveText(['Pat Pool'])
+
+  // Of the list of jobs.
+  let pathname = ''
+  const openHome = async () => {
+    await mia.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(heading(mia, 'Home')).toBeVisible()
+  }
+  /** They lose the right on the page, and go on to another one. */
+  const loseRight = async () => {
+    await setRole(board, 'can_review')
+    // Only the list of jobs says this.
+    const jobs = mia.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') &&
+        (await response.text()).includes('canMove'),
+    )
+    await comeBack(mia)
+    pathname = new URL((await jobs).url()).pathname
+    await expect(names(mia)).toHaveText(['Ann One'])
+    await expect(switches(mia)).toHaveCount(0)
+    await openHome()
+  }
+  /** Goes back while the list of jobs has no answer, and then lets it come. */
+  const goBackSlowly = async () => {
+    const held = Promise.withResolvers<void>()
+    await mia.route(
+      (url) => url.pathname === pathname,
+      async (route) => {
+        await held.promise
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    const seen = await mia.evaluateHandle(() => {
+      const result = { rows: '' }
+      new MutationObserver(() => {
+        for (const row of document.querySelectorAll('tbody th'))
+          result.rows += row.textContent
+      }).observe(document, { childList: true, subtree: true })
+      return result
+    })
+    await mia.goBack()
+    await expect(mia.getByText('Loading…')).toBeVisible()
+    // Longer than the list by job waits.
+    await mia.waitForTimeout(500)
+    await expect(mia.getByText('Loading…')).toBeVisible()
+    expect(await seen.evaluate(({ rows }) => rows)).toBe('')
+    held.resolve()
+    return () => seen.evaluate(({ rows }) => rows)
+  }
+
+  await test.step('with the right to hire since', async () => {
+    await loseRight()
+    await setRole(board, 'can_hire')
+    const rows = await goBackSlowly()
+    await expect(names(mia)).toHaveText(['Pat Pool'])
+    await expect(switches(mia)).toBeVisible()
+    expect(await rows()).not.toContain('Ann One')
+  })
+  await test.step('still without it', async () => {
+    await loseRight()
+    await goBackSlowly()
+    await expect(names(mia)).toHaveText(['Ann One'])
+    await expect(switches(mia)).toHaveCount(0)
+  })
+  await test.step('without an answer', async () => {
+    await openHome()
+    await mia.route(
+      (url) => url.pathname === pathname,
+      (route) => route.abort(),
+    )
+    await mia.goBack()
+    await expect(mia.getByText('Loading…')).toBeVisible()
+    // After it has asked three times more.
+    await expect(names(mia)).toHaveText(['Ann One'], { timeout: 15_000 })
+    await expect(heading(mia, 'Candidates')).toBeVisible()
+    await expect(switches(mia)).toHaveCount(0)
+  })
+})
+
+test('an email address wraps before its @', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Pool Addresses')
+  const people = {
+    Short: ['a', '@b.co'],
+    Usual: ['thandiwe.novak', '@example.com'],
+    Hyphens: ['ann-marie', '@north-bay.co.uk'],
+    'Wide Name': ['wolfeschlegelsteinhausenbergerdorff.maximiliane', '@b.co'],
+    'Wide Domain': ['ann', '@wolfeschlegelsteinhausenbergerdorff-maxi.com'],
+  }
+  const order = Object.keys(people)
+  const board = await createBoard(page, 'Cook', { Applied: order })
+  await fillPool(board, ...order)
+  for (const [name, parts] of Object.entries(people))
+    await queryDatabase(
+      'open',
+      `update candidate set email = $3
+       from job
+       where job.id = $1 and full_name = $2
+         and candidate.organization_id = job.organization_id`,
+      [jobOf(board), name, parts.join('')],
+    )
+  const wrapped = new Set<string>()
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const path of ['/dashboard/candidates', pool, `${board}?view=table`])
+      await test.step(`${path} at ${width}`, async () => {
+        await page.goto(path)
+        for (const [name, parts] of Object.entries(people)) {
+          const email = page.getByText(parts.join(''), { exact: true })
+          await expect(email).toBeVisible()
+          const { lines, copied, inside } = await email.evaluate((element) => {
+            const range = document.createRange()
+            range.selectNodeContents(element)
+            getSelection()?.removeAllRanges()
+            getSelection()?.addRange(range)
+            const copied = String(getSelection())
+            const column = element.closest('th')!.getBoundingClientRect().right
+            const inside = [...range.getClientRects()].every(
+              ({ right }) => right <= column,
+            )
+            const lines = new Map<number, string>()
+            const texts = document.createTreeWalker(
+              element,
+              NodeFilter.SHOW_TEXT,
+            )
+            while (texts.nextNode()) {
+              const text = texts.currentNode as Text
+              for (let at = 0; at < text.length; at++) {
+                range.setStart(text, at)
+                range.setEnd(text, at + 1)
+                const top = Math.round(range.getBoundingClientRect().top)
+                lines.set(top, (lines.get(top) ?? '') + text.data[at])
+              }
+            }
+            return { lines: [...lines.values()], copied, inside }
+          })
+          expect(copied).toBe(parts.join(''))
+          expect(inside, name).toBe(true)
+          if (lines.length === 1) continue
+          wrapped.add(name)
+          // Too wide for a line of its own, so it breaks inside as well.
+          if (name === 'Wide Name') continue
+          const [first, ...rest] = lines
+          expect([first, rest.join('')]).toEqual(parts)
+          if (name !== 'Wide Domain') expect(rest).toHaveLength(1)
+        }
+        expect(await sideways(page)).toBeLessThanOrEqual(0)
+      })
+  }
+  expect([...wrapped].sort()).toEqual(order.slice(1).sort())
+})
+
 test('someone of whom only the sample job has an application', async ({
   page,
 }) => {

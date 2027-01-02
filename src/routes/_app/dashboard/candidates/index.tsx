@@ -115,13 +115,20 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
       // They can have got the right to hire since, and the switch would come
       // later and move the list. Without a quick answer, the page opens as it
       // was, before "Loading…" comes, and the switch appears with the answer.
+      // For an address of the talent pool it waits: the list by job would turn
+      // into the pool by itself.
       const known = queryClient.getQueryData(jobStagesQuery.queryKey)
       if (known && !known.some((row) => row.canMove)) {
-        await Promise.race([
-          // Never fails. Asks again when an earlier request still waits.
-          queryClient.refetchQueries({ queryKey: jobStagesQuery.queryKey }),
-          new Promise((resolve) => setTimeout(resolve, 200)),
-        ])
+        // Never fails. Asks again when an earlier request still waits.
+        const answer = queryClient.refetchQueries({
+          queryKey: jobStagesQuery.queryKey,
+        })
+        await (search.view === 'pool'
+          ? answer
+          : Promise.race([
+              answer,
+              new Promise((resolve) => setTimeout(resolve, 200)),
+            ]))
       }
       return
     }
