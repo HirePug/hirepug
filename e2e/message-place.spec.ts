@@ -1142,7 +1142,8 @@ for (const size of [wide, phone])
       await menu.click()
       await page.getByRole('menuitem', { name: /^Candidates/ }).click()
       await expect(front).toHaveAttribute('data-front', 'true')
-      await expect(older).toHaveAttribute('data-front', 'false')
+      // It gets smaller for as long as its text fades out.
+      await expect(text).toHaveCSS('opacity', '0')
       await expect(moving(page)).toHaveCount(0)
       const folded = await boxOf(older)
       const expectFolded = async () => {
@@ -1217,6 +1218,8 @@ test('the keyboard spreads the messages beside a question', async ({
     const question = page.getByRole('alertdialog')
     await question.getByRole('link', { name: 'Export them as CSV' }).click()
     await expect(front).toHaveAttribute('data-front', 'true')
+    // It gets smaller for as long as its text fades out.
+    await expect(older.locator('[data-content]')).toHaveCSS('opacity', '0')
     await expect(moving(page)).toHaveCount(0)
     const folded = await boxOf(older)
     for (const key of ['Tab', 'Shift+Tab']) {
