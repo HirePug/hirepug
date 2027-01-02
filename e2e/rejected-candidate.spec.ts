@@ -270,6 +270,7 @@ test('the focus stays in the header after withdrawing, and after undoing it', as
     await page.setViewportSize({ width, height: 600 })
     await page.reload({ waitUntil: 'networkidle' })
     const withdraw = page.getByRole('button', { name: 'Mark withdrawn' })
+    await expect(withdraw).toBeEnabled()
     await withdraw.focus()
     const scrolled = await page.evaluate(() => window.scrollY)
     const expectNotScrolled = async () =>
@@ -306,6 +307,7 @@ test('the focus stays in the header after someone is hired', async ({
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 600 })
     await page.reload({ waitUntil: 'networkidle' })
+    await expect(hire).toBeEnabled()
     await hire.focus()
     const scrolled = await page.evaluate(() => window.scrollY)
     await page.keyboard.press('Enter')
@@ -345,6 +347,7 @@ test('a button of the header keeps the focus while it saves, and saves once', as
   const press = async (name: string, others: string[]) => {
     const { release, fail } = await holdSending(page)
     const before = sent
+    await expect(button(name)).toBeEnabled()
     await button(name).focus()
     await page.keyboard.press('Enter')
     for (const one of [name, ...others]) {
