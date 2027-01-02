@@ -477,13 +477,20 @@ test('a page opens while it is being turned on', async ({ page }) => {
 test('a page opens while it is being turned off, also in another tab', async ({
   page,
 }) => {
-  await signUpWithCompany(
+  const email = await signUpWithCompany(
     page,
     'Lars Owner',
     unique('Leaves While Turning Off'),
   )
   await openProfile(page)
   await turnOn(page)
+  // As if it was on for longer. Within 30 seconds the new session stays.
+  await queryDatabase(
+    'open',
+    `update session set expires_at = now() where expires_at < now() + interval '1 minute'
+       and user_id = (select id from "user" where email = $1)`,
+    [email],
+  )
   await button(page, 'Done').click()
   await button(page, 'Turn off').click()
   await page.getByLabel('Your password').fill(password)

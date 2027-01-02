@@ -6,6 +6,7 @@ import {
 import type { MicrosoftEntraIDProfile } from '@better-auth/core/social-providers'
 import { appendQueryParams } from '@better-auth/core/utils/url'
 import { betterAuth } from 'better-auth'
+import type { Session } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import {
   APIError,
@@ -61,7 +62,7 @@ import {
   findLastOrganization,
   hasUsableInvitation,
   organizationExists,
-  setLastOrganization,
+  switchOrganization,
 } from '#/server/db/organizations.ts'
 import { createSampleJob } from '#/server/db/sample-job.ts'
 import * as schema from '#/server/db/schema.ts'
@@ -365,14 +366,75 @@ const replacedFor = 30_000
  * already, or is about to end by itself. */
 const replacedBy = () => new Date(Date.now() + replacedFor)
 
-/** The token of this request's session, when that one was replaced. */
-const replacedToken = defineRequestState<string | undefined>(() => undefined)
+/** The session that a change of two-factor in this request replaces, if any. */
+const findReplaced = (ctx: GenericEndpointContext | null) =>
+  isTwoFactorPath(ctx?.path) ? ctx?.context.session?.session : undefined
+
+/** Lets the new session take the place of the old one, or of the one that did so
+ * just before. Returns the one to go on with, or nothing when it ended meanwhile.
+ * All sessions of one browser have the time of signing in of the first. */
+function takePlace(oldId: string, made: Session, expiresAt: Date) {
+  const { session, user } = schema
+  return getDb().transaction(async (tx) => {
+    // One at a time, and not during `switchOrganization`.
+    await tx
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.id, made.userId))
+      .for('no key update')
+    const working = await tx
+      .select()
+      .from(session)
+      .where(
+        and(
+          eq(session.userId, made.userId),
+          eq(session.createdAt, made.createdAt),
+          gt(session.expiresAt, new Date()),
+        ),
+      )
+    const end = replacedBy()
+    const lasting = working.find((row) => row.expiresAt > end)
+    // One was replaced within the last 30 seconds. Answers with the lasting one can
+    // still be on their way, and the last to arrive decides which cookie the browser
+    // keeps. So they all have the same.
+    if (lasting && working.length > 1) {
+      await tx.delete(session).where(eq(session.id, made.id))
+      return lasting
+    }
+    if (lasting) {
+      await tx
+        .update(session)
+        .set({ expiresAt: end })
+        .where(eq(session.id, lasting.id))
+    }
+    const old = working.find(({ id }) => id === oldId)
+    const [started] = await tx
+      .update(session)
+      .set({
+        expiresAt,
+        // Another tab can have switched since Better Auth read the old one.
+        ...(old && { activeOrganizationId: old.activeOrganizationId }),
+      })
+      .where(eq(session.id, made.id))
+      .returning()
+    return started
+  })
+}
+
+/** The token of the session that this request has written to. */
+const writtenToken = defineRequestState<string | undefined>(() => undefined)
 
 /** Better Auth sets the cookie again when it writes to a session. For one that was
  * replaced, that could reach the browser after the new cookie, and undo it. */
 async function keepNewCookie(name: string, headers?: Headers) {
-  const token = await replacedToken.get()
+  const token = await writtenToken.get()
   if (!token || !headers) return
+  const { session } = schema
+  const [replaced] = await getDb()
+    .select({ id: session.id })
+    .from(session)
+    .where(and(eq(session.token, token), lte(session.expiresAt, replacedBy())))
+  if (!replaced) return
   const cookies = headers.getSetCookie()
   headers.delete('set-cookie')
   for (const cookie of cookies) {
@@ -910,50 +972,61 @@ function createAuth() {
     databaseHooks: {
       session: {
         create: {
-          before: async ({ userId, activeOrganizationId }) => ({
+          before: async ({ userId, activeOrganizationId }, ctx) => ({
             data: {
               activeOrganizationId:
                 activeOrganizationId ?? (await findLastOrganization(userId)),
+              // It starts in `takePlace`. Until then it counts as none.
+              ...(findReplaced(ctx) && { expiresAt: new Date(0) }),
             },
           }),
           after: async (session, ctx) => {
             await endIfDisconnected(session)
-            const replaced = isTwoFactorPath(ctx?.path) && ctx?.context.session
+            const replaced = findReplaced(ctx)
             await (replaced ? replacedSession : signedIn).set(true)
+            if (!ctx || !replaced) return
+            const { expiresIn } = ctx.context.sessionConfig
+            const end = new Date(Date.now() + expiresIn * 1000)
+            // Better Auth sets the cookie from this object.
+            Object.assign(session, await takePlace(replaced.id, session, end))
           },
         },
         update: {
           // Covers the menu, a new organization and an invitation. Not `after`,
           // which cannot tell a switch from a session that is only extended.
-          before: async ({ activeOrganizationId }, ctx) => {
+          before: async ({ activeOrganizationId, expiresAt }, ctx) => {
             const { user: person, session } = ctx?.context.session ?? {}
-            if (person && typeof activeOrganizationId === 'string') {
-              await setLastOrganization(person.id, activeOrganizationId)
+            if (!person || !session) return
+            await writtenToken.set(session.token)
+            if (typeof activeOrganizationId === 'string') {
+              await switchOrganization(
+                person.id,
+                session.id,
+                activeOrganizationId,
+              )
             }
-            // Or using a session that was replaced makes it last.
-            if (session && session.expiresAt <= replacedBy()) {
-              await replacedToken.set(session.token)
-              return { data: { expiresAt: session.expiresAt } }
+            if (!expiresAt) return
+            // Or using a session that was replaced makes it last, also when that
+            // happened after Better Auth read it: its end is another one then.
+            if (session.expiresAt > replacedBy()) {
+              const table = schema.session
+              await getDb()
+                .update(table)
+                .set({ expiresAt })
+                .where(
+                  and(
+                    eq(table.id, session.id),
+                    eq(table.expiresAt, session.expiresAt),
+                  ),
+                )
             }
+            // Better Auth then leaves it as it is.
+            return { data: { expiresAt: undefined } }
           },
         },
         delete: {
-          before: async ({ token }) => {
-            if (!(await replacedSession.get())) return
-            const { session } = schema
-            await getDb()
-              .update(session)
-              .set({ expiresAt: replacedBy() })
-              .where(
-                // Replaced twice, it still ends when it would have.
-                and(
-                  eq(session.token, token),
-                  gt(session.expiresAt, replacedBy()),
-                ),
-              )
-            // Better Auth then does not delete it.
-            return false
-          },
+          // `takePlace` has set its end.
+          before: async () => !(await replacedSession.get()),
         },
       },
       user: {
