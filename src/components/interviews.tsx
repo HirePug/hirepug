@@ -38,6 +38,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  fieldsAboveBottom,
 } from '#/components/ui/dialog.tsx'
 import { orWithoutEmail } from '#/lib/email-limit.ts'
 import {
@@ -486,7 +487,7 @@ function InterviewDialog({
       <DialogContent
         // Without the line about the event template, nothing describes it.
         {...(!template && { 'aria-describedby': undefined })}
-        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
+        className={fieldsAboveBottom}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus()

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MAX_RESUME_BYTES,
+  addCandidateSchema,
   answersSchema,
   applicationFilterSchema,
   applicationSchema,
@@ -190,13 +191,11 @@ describe('applicationSchema', () => {
   )
 
   it('accepts only days between 1900 and today', () => {
-    const tomorrow = new Date()
-    tomorrow.setDate(tomorrow.getDate() + 1)
     for (const day of ['1900-01-01', '1990-03-04', today()])
       expect(problems({}, { birthDate: day }), day).toBeUndefined()
     for (const day of [
       '1899-12-31',
-      tomorrow.toLocaleDateString('sv'),
+      today(2),
       '12026-01-01',
       '1990-02-30',
       '4 March 1990',
@@ -206,6 +205,36 @@ describe('applicationSchema', () => {
       const person = { ...empty, location: '', birthDate: day }
       expect(candidateSchema.safeParse(person).success, day).toBe(false)
     }
+  })
+
+  describe('on the last day of a year', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    })
+
+    it.each([
+      ['server also accepts the day after', '2027-01-01', '2027-01-02'],
+      ['browser accepts nothing after', '2026-12-31', '2027-01-01'],
+    ])('the %s its own today', (where, last, tooLate) => {
+      vi.useFakeTimers({ now: new Date(2026, 11, 31, 23, 59) })
+      if (where.startsWith('browser')) vi.stubGlobal('document', {})
+      const person = { ...empty, location: '', sourceId: '' }
+      for (const schema of [
+        applicationSchema(settings, false),
+        applicationSchema(all('required'), false).pick({ birthDate: true }),
+        candidateSchema,
+        addCandidateSchema,
+      ]) {
+        const parse = (birthDate: string) =>
+          schema.safeParse({ ...person, birthDate })
+        expect(parse('2026-12-31').success).toBe(true)
+        expect(parse(last).success).toBe(true)
+        expect(
+          parse(tooLate).error?.issues.map(({ message }) => message),
+        ).toEqual(['Enter a date between 1900 and today.'])
+      }
+    })
   })
 
   it('limits the pronouns and the address, with a line break as one', () => {

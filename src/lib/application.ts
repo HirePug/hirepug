@@ -289,7 +289,11 @@ const link = (required: boolean) =>
 export const FIRST_BIRTH_DATE = '1900-01-01'
 
 /** The day where this runs, such as "2026-12-22". Swedes write it like that. */
-export const today = () => new Date().toLocaleDateString('sv')
+export const today = (daysLater = 0) => {
+  const day = new Date()
+  day.setDate(day.getDate() + daysLater)
+  return day.toLocaleDateString('sv')
+}
 
 const birthDate = (required: boolean) =>
   z
@@ -300,7 +304,9 @@ const birthDate = (required: boolean) =>
         !day ||
         (z.iso.date().safeParse(day).success &&
           day >= FIRST_BIRTH_DATE &&
-          day <= today()),
+          // For someone who is ahead of the server, its tomorrow can be today.
+          // Their browser knows their day.
+          day <= today(typeof document === 'undefined' ? 1 : 0)),
       'Enter a date between 1900 and today.',
     )
     .transform(emptyToNull)

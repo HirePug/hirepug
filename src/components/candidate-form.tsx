@@ -29,6 +29,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  fieldsAboveBottom,
 } from '#/components/ui/dialog.tsx'
 import {
   ADDED_BY_TEAM,
@@ -66,7 +67,7 @@ export function CandidateFields({
     <>
       <Field label="Full name" {...field('fullName')} />
       <Field label="Email" type="email" {...field('email')} />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field label="Phone (optional)" type="tel" {...field('phone')} />
         <Field label="Pronouns (optional)" {...field('pronouns')} />
         <BirthDateField
@@ -75,15 +76,7 @@ export function CandidateFields({
         />
         <Field label="Location (optional)" {...field('location')} />
         <div className="sm:col-span-2">
-          <TextareaField
-            label="Address (optional)"
-            {...field('address')}
-            // The browser shows only the line with the cursor.
-            onKeyUp={({ key, currentTarget }) => {
-              if (key === 'Tab')
-                currentTarget.scrollIntoView({ block: 'nearest' })
-            }}
-          />
+          <TextareaField label="Address (optional)" {...field('address')} />
         </div>
         <Field label="LinkedIn URL (optional)" {...field('linkedinUrl')} />
         <Field label="GitHub URL (optional)" {...field('githubUrl')} />
@@ -143,7 +136,7 @@ export function AddCandidateDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
+        className={fieldsAboveBottom}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
@@ -283,7 +276,7 @@ export function EditCandidateDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
+        className={fieldsAboveBottom}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()
