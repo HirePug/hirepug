@@ -216,7 +216,8 @@ test('a failed Undo keeps its button, in every list', async ({ page }) => {
   await button(page, 'Rename Interview').click()
   await expect(page.getByText(unreachable)).toHaveCount(0)
   await page.getByLabel('Stage name').fill('Talk')
-  await page.keyboard.press('Enter')
+  // Not with Enter, which does nothing while the list still loads after the failed Undo.
+  await button(page, 'Save name').click()
   await expect(page.getByText('Interview is now called Talk.')).toBeVisible()
   await undo.click()
   await expect(button(page, 'Rename Interview')).toBeVisible()
