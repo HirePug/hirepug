@@ -220,8 +220,9 @@ test('someone who was deleted is restored with their application, note and resum
 test('only owners and admins get there, also on a page that is open', async ({
   page,
   browser,
-}) => {
-  const company = 'Members Only Bin'
+}, { repeatEachIndex }) => {
+  // Another company each time with --repeat-each.
+  const company = `Members Only Bin ${repeatEachIndex}`
   await signUpWithCompany(page, 'Olga Owner', company)
   await createDraft(page, 'Gardener', 'Plants')
   const mia = await addTeammate(page, browser, 'Mia Member')
@@ -257,7 +258,15 @@ test('only owners and admins get there, also on a page that is open', async ({
     },
   ]) {
     await become('admin')
+    // The page asks for its list once more by itself. If the role changes before
+    // that answer, the page is gone before the press.
+    const answered = mia.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') &&
+        (await response.text()).includes('Ann One'),
+    )
     await mia.goto(path)
+    await answered
     await expect(restore(mia, 'Ann One')).toBeEnabled()
     await become('member')
     await press()
