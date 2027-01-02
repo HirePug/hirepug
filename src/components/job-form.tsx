@@ -458,6 +458,8 @@ function Form({
       {...form}
       ref={formRef}
       data-message-room
+      // The fields do not tell, such as the description.
+      data-unsaved={isDirty || pending || addingDepartment || addingLocation}
       onSubmit={(event) => {
         setTried(true)
         return form.onSubmit(event)

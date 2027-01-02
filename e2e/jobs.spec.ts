@@ -377,6 +377,270 @@ test('duplicating asks first when something is not saved', async ({ page }) => {
   expect(await jobs()).toHaveLength(3)
 })
 
+/** A draft, and how to copy it with the answer held back. */
+async function startCopies(page: Page, company: string) {
+  await signUpWithCompany(page, 'Owner', company)
+  await createBoard(page, 'Original', {})
+  // Ready to be typed in.
+  await page.reload({ waitUntil: 'networkidle' })
+  const asked: string[] = []
+  const answers = { leave: true }
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message())
+    return answers.leave ? dialog.accept() : dialog.dismiss()
+  })
+  const title = (name: string) =>
+    page.getByRole('heading', { name, exact: true, level: 1 })
+  const openCopy = page.getByRole('button', { name: 'Open copy' })
+  return {
+    asked,
+    answers,
+    openCopy,
+    original: title('Original'),
+    copy: title('Original (copy)'),
+    trait: page.getByLabel('Trait 1', { exact: true }),
+    description: page.getByRole('textbox', { name: 'Description' }),
+    openScorecard: async () => {
+      await tab(page, 'Stages').click()
+      await page
+        .getByRole('button', { name: 'Scorecard of Interview', exact: true })
+        .click()
+    },
+    /** Returns what lets the server answer. */
+    duplicate: async () => {
+      const { release } = await holdSending(page)
+      const sent = page.waitForRequest((request) => request.method() === 'POST')
+      await page.getByRole('button', { name: 'More' }).click()
+      await page.getByRole('menuitem', { name: 'Duplicate job' }).click()
+      await sent
+      return async () => {
+        release()
+        await expect(page.getByText('Copied to a new draft')).toBeVisible()
+        await page.unrouteAll({ behavior: 'wait' })
+      }
+    },
+    /** Leaves no message for the next one to be taken for. */
+    closeMessage: async () => {
+      await page.getByRole('button', { name: 'Close message' }).click()
+      await expect(openCopy).toHaveCount(0)
+    },
+  }
+}
+
+test('a copy opens also from another tab of the job', async ({ page }) => {
+  const { asked, original, copy, openCopy, ...on } = await startCopies(
+    page,
+    'Opened Copies',
+  )
+  const expectOpened = async () => {
+    await expect(copy).toBeVisible()
+    await expect(page).toHaveURL(/\/details$/)
+    await expect(openCopy).toHaveCount(0)
+  }
+  const back = async () => {
+    await page.goBack()
+    await expect(original).toBeVisible()
+    await expect(page.getByText('Copied to a new draft')).toHaveCount(0)
+  }
+  // What they agreed to drop does not hold it back.
+  await on.openScorecard()
+  await on.trait.fill('Speed')
+  let answer = await on.duplicate()
+  await answer()
+  await expectOpened()
+  expect(asked).toHaveLength(1)
+
+  await back()
+  answer = await on.duplicate()
+  await tab(page, 'Application form').click()
+  await expect(
+    page.getByRole('heading', { name: 'Standard fields' }),
+  ).toBeVisible()
+  await answer()
+  await expectOpened()
+
+  // Also after a visit to another page.
+  await back()
+  answer = await on.duplicate()
+  await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
+  await page.goBack()
+  await expect(original).toBeVisible()
+  await answer()
+  await expectOpened()
+  expect(asked).toHaveLength(1)
+})
+
+test('what is typed while a copy is made stays', async ({ page }) => {
+  test.slow()
+  const { asked, answers, original, copy, openCopy, ...on } = await startCopies(
+    page,
+    'Kept Words',
+  )
+  const expectHeld = async () => {
+    await expect(openCopy).toBeVisible()
+    await expect(original).toBeVisible()
+  }
+  // After the question about it.
+  await on.openScorecard()
+  await on.trait.fill('Speed')
+  let answer = await on.duplicate()
+  await on.trait.fill('Speed and care')
+  await answer()
+  await expectHeld()
+  await expect(on.trait).toHaveValue('Speed and care')
+  expect(asked).toHaveLength(1)
+
+  // "Open copy" asks.
+  answers.leave = false
+  await openCopy.click()
+  await expect.poll(() => asked.length).toBe(2)
+  await expectHeld()
+  await expect(on.trait).toHaveValue('Speed and care')
+  await on.closeMessage()
+
+  // The same text again, after a visit to another page.
+  answers.leave = true
+  answer = await on.duplicate()
+  await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Candidates' })).toBeVisible()
+  await page.goBack()
+  await on.openScorecard()
+  await on.trait.fill('Speed and care')
+  asked.length = 0
+  await answer()
+  await expectHeld()
+  await expect(on.trait).toHaveValue('Speed and care')
+  expect(asked).toEqual([])
+  await on.closeMessage()
+
+  // On another tab, and only in the description.
+  answer = await on.duplicate()
+  await tab(page, 'Details').click()
+  await on.description.fill('Another text')
+  asked.length = 0
+  await answer()
+  await expectHeld()
+  await expect(on.description).toHaveText('Another text')
+  expect(asked).toEqual([])
+  answers.leave = false
+  await openCopy.click()
+  await expect.poll(() => asked.length).toBe(1)
+  await expect(on.description).toHaveText('Another text')
+  await on.closeMessage()
+  await page.getByRole('button', { name: 'Discard' }).click()
+
+  // In fields that other pages do not ask about.
+  answers.leave = true
+  await tab(page, 'Stages').click()
+  answer = await on.duplicate()
+  await page.getByRole('button', { name: 'Add stage' }).click()
+  const stage = page.getByLabel('Name of the new stage')
+  await stage.fill('Trial day')
+  await answer()
+  await expectHeld()
+  await expect(stage).toHaveValue('Trial day')
+  await on.closeMessage()
+
+  await tab(page, 'Application form').click()
+  answer = await on.duplicate()
+  await page.getByRole('button', { name: 'Add question' }).click()
+  const question = page.getByLabel('Question', { exact: true })
+  await question.fill('Why us?')
+  await answer()
+  await expectHeld()
+  await expect(question).toHaveValue('Why us?')
+  asked.length = 0
+  await openCopy.click()
+  await expect(copy).toBeVisible()
+  await expect(openCopy).toHaveCount(0)
+  expect(asked).toHaveLength(1)
+})
+
+test('what is typed while the copy opens stays', async ({ page }) => {
+  const { original, openCopy, ...on } = await startCopies(page, 'Late Words')
+  await tab(page, 'Stages').click()
+  const answer = await on.duplicate()
+  await page.getByRole('button', { name: 'Add stage' }).click()
+  const stage = page.getByLabel('Name of the new stage')
+  // Each page that opens loads a job.
+  const loading = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'GET') await loading.promise
+    await route.fallback()
+  })
+  const answered = answer()
+  await expect(page).not.toHaveURL(/\/stages$/)
+  await stage.fill('Trial day')
+  loading.resolve()
+  await answered
+  await expect(openCopy).toBeVisible()
+  await expect(page).toHaveURL(/\/stages$/)
+  await expect(original).toBeVisible()
+  await expect(stage).toHaveValue('Trial day')
+})
+
+test('a dialog stays open when a copy is ready', async ({ page }) => {
+  const { asked, answers, copy, openCopy, ...on } = await startCopies(
+    page,
+    'Steady Dialogs',
+  )
+  await page.setViewportSize({ width: 375, height: 720 })
+  await tab(page, 'Applicants').click()
+  const answer = await on.duplicate()
+  await page.getByRole('button', { name: 'Add candidate' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Add candidate' })
+  const name = dialog.getByLabel('Full name')
+  await name.fill('Ann One')
+  await answer()
+  await expect(name).toHaveValue('Ann One')
+  // The dialog hides the page from screen readers.
+  await expect(page.locator('h1')).toHaveText('Original')
+  expect(asked).toEqual([])
+  const { scrollWidth, clientWidth } = await page.evaluate(
+    () => document.documentElement,
+  )
+  expect(scrollWidth).toBe(clientWidth)
+
+  // It closes only after the question, and never goes along to the copy.
+  answers.leave = false
+  await openCopy.click()
+  await expect.poll(() => asked.length).toBe(1)
+  await expect(name).toHaveValue('Ann One')
+  answers.leave = true
+  await openCopy.click()
+  await expect(copy).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  await expect(copy).toBeFocused()
+  await page.goBack()
+  await expect(page.locator('h1')).toHaveText('Original')
+  await expect(dialog).toHaveCount(0)
+})
+
+test('the message about a copy that did not open stays, and opens it', async ({
+  page,
+}) => {
+  test.slow()
+  const { asked, copy, openCopy, ...on } = await startCopies(
+    page,
+    'Far Away Copies',
+  )
+  const answer = await on.duplicate()
+  await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+  const candidates = page.getByRole('heading', { name: 'Candidates', level: 1 })
+  await expect(candidates).toBeVisible()
+  await answer()
+  // Longer than other messages.
+  await page.waitForTimeout(10_000)
+  await expect(openCopy).toBeVisible()
+  await expect(candidates).toBeVisible()
+  await openCopy.click()
+  await expect(copy).toBeVisible()
+  await expect(page).toHaveURL(/\/details$/)
+  await expect(openCopy).toHaveCount(0)
+  expect(asked).toEqual([])
+})
+
 test('the jobs list filters by status and title', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Many Jobs')
   await createDraft(page, 'Designer', 'Draw')

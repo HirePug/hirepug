@@ -145,7 +145,11 @@ export function SearchSelect({
     <Popover.Root open={open} onOpenChange={close}>
       <input type="hidden" name={fieldName} value={chosen.id} />
       <Popover.Anchor asChild>
-        <div ref={anchor} className="relative">
+        <div
+          ref={anchor}
+          data-unsaved={typed === undefined ? undefined : ''}
+          className="relative"
+        >
           <Input
             {...input}
             role="combobox"
