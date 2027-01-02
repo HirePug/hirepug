@@ -445,19 +445,22 @@ async function lockPeriods(
   return found && periodsOf(found)
 }
 
+const isSame = (one: RetentionPeriods | null, other: RetentionPeriods | null) =>
+  one?.withConsent === other?.withConsent &&
+  one?.withoutConsent === other?.withoutConsent
+
+/** Saves the periods, unless a teammate changed them since this person saw them.
+ * Returns what is saved afterwards. */
 export function setRetention(
   orgId: string,
   actorId: string,
   periods: RetentionPeriods | null,
+  /** What was saved when this person chose. */
+  seen: RetentionPeriods | null,
 ) {
   return getDb().transaction(async (tx) => {
-    const before = await lockPeriods(tx, orgId, 'no key update')
-    if (
-      before === undefined ||
-      (before?.withConsent === periods?.withConsent &&
-        before?.withoutConsent === periods?.withoutConsent)
-    )
-      return
+    const before = (await lockPeriods(tx, orgId, 'no key update')) ?? null
+    if (isSame(before, periods) || !isSame(before, seen)) return before
     await tx
       .update(organization)
       .set({
@@ -469,6 +472,7 @@ export function setRetention(
       from: before,
       to: periods,
     })
+    return periods
   })
 }
 
