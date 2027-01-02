@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 import {
   addTeammate,
+  comeBack,
   createDraft,
   expect,
+  holdSending,
   newVisitor,
   publishJob,
   queryDatabase,
@@ -766,6 +768,196 @@ test('a job gets its editor only once its choice is saved', async ({
   await expect(button(page, 'Add person')).toBeVisible()
   await expect(note).toHaveCount(0)
   await expect(own).toHaveAttribute('aria-pressed', 'true')
+})
+
+const notPublic =
+  "It is not public, because this job shows the careers page's sections."
+
+/** A job with a perk of its own, which is public, and its tab in two browser
+ * tabs: `switchJob` changes the choice in the other one. */
+async function openTwice(page: Page, company: string) {
+  await signUpWithCompany(page, 'Owner', company)
+  const job = new URL(await publishJob(page, 'Cook', 'Food')).pathname
+  await open(page, new URL(page.url()).pathname.replace(/[a-z]+$/, 'sections'))
+  await button(page, 'Its own').click()
+  await fillPerks(page, ['First perk', ''])
+  await save(page, 'Perks')
+  const other = await page.context().newPage()
+  const switchJob = async (to: 'Its own' | 'Same as the careers page') => {
+    await open(other, page.url())
+    await button(other, to).click()
+    await expect(other.getByText(/^This job now has/)).toBeVisible()
+  }
+  /** What was loaded less than a second ago is not loaded again. */
+  const comeBackTo = (choice: 'Its own' | 'Same as the careers page') =>
+    expect(async () => {
+      await comeBack(page)
+      await expect(button(page, choice)).toHaveAttribute(
+        'aria-pressed',
+        'true',
+        { timeout: 500 },
+      )
+    }).toPass()
+  return { job, switchJob, comeBackTo }
+}
+
+test('an open form stays when someone else switches the job', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  const { job, switchJob, comeBackTo } = await openTwice(page, 'Section Kept')
+  const visitor = await newVisitor(browser, baseURL)
+  const own = button(page, 'Its own')
+  const same = button(page, 'Same as the careers page')
+  const note = page
+    .getByRole('status')
+    .getByText(/^This job now shows the same/)
+  const atOnce = page.getByText(/Changes are public at once/)
+  const perk = page.getByRole('form', { name: 'Perks' }).getByLabel('Title')
+  const name = page.getByRole('form', { name: 'Team' }).getByLabel('Name')
+  const expectKept = async () => {
+    await expect(note).toBeVisible()
+    await expect(same).toHaveAttribute('aria-pressed', 'true')
+    await expect(atOnce).toHaveCount(0)
+  }
+  const expectGone = async () => {
+    await expect(page.getByText(/No section is on/)).toBeVisible()
+    await expect(page.getByRole('link', { name: /in Settings/ })).toBeVisible()
+    await expect(note).toHaveCount(0)
+    await expect(show(page, 'Perks')).toHaveCount(0)
+    await expect(atOnce).toBeVisible()
+    await expect(same).toBeFocused()
+  }
+
+  // Two forms, and the page loads again when its person comes back.
+  await button(page, 'Edit Perks').click()
+  await perk.fill('Second perk')
+  await button(page, 'Add person').click()
+  await name.fill('Ann')
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expectKept()
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue('Ann')
+  await expect(perk).toHaveValue('Second perk')
+  await page.setViewportSize({ width: 375, height: 720 })
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(375)
+
+  // Leaving asks.
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(page).toHaveURL(/sections$/)
+  await expect(name).toHaveValue('Ann')
+
+  // The other person changes their mind, twice.
+  await switchJob('Its own')
+  await comeBackTo('Its own')
+  await expect(note).toHaveCount(0)
+  await expect(atOnce).toBeVisible()
+  await expect(name).toHaveValue('Ann')
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expectKept()
+
+  // A choice that is being saved, and then fails.
+  const sending = await holdSending(page)
+  await own.click()
+  await expect(own).toHaveAttribute('aria-pressed', 'true')
+  await expect(note).toHaveCount(0)
+  await expect(name).toHaveValue('Ann')
+  sending.fail()
+  await expectKept()
+  await expect(name).toHaveValue('Ann')
+  await expect(perk).toHaveValue('Second perk')
+
+  // A save that fails leaves its form open, with the error.
+  await button(page, 'Save perks').click()
+  await expect(
+    page.getByRole('form', { name: 'Perks' }).getByRole('alert'),
+  ).not.toBeEmpty()
+  await expectKept()
+  await page.unrouteAll()
+
+  // One is saved, the other one stays.
+  await button(page, 'Save perks').click()
+  await expect(page.getByText(`Perks saved. ${notPublic}`)).toBeVisible()
+  await expect(perk).toHaveCount(0)
+  await expectKept()
+  await expect(name).toHaveValue('Ann')
+  await button(page, 'Cancel').click()
+  await expectGone()
+  await visitor.goto(job)
+  await expect(headings(visitor)).toHaveText(['Apply'])
+
+  // What was saved is there, and public again. What was cancelled is not.
+  await own.click()
+  await expect(button(page, 'Add person')).toBeVisible()
+  await visitor.reload()
+  await expect(visitor.getByText('Second perk')).toBeVisible()
+  await button(page, 'Edit Perks').click()
+  await expect(perk).toHaveValue('Second perk')
+
+  // With the form open, the job gets its own sections again.
+  await perk.fill('Third perk')
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expectKept()
+  await own.click()
+  await expect(
+    page.getByText('This job now has its own sections').last(),
+  ).toBeVisible()
+  await expect(note).toHaveCount(0)
+  await expect(perk).toHaveValue('Third perk')
+  await save(page, 'Perks')
+  await visitor.reload()
+  await expect(visitor.getByText('Third perk')).toBeVisible()
+
+  // Without an open form, the page changes.
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expect(show(page, 'Perks')).toHaveCount(0)
+  await expect(note).toHaveCount(0)
+})
+
+test('a save tells that someone else switched the job', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { job, switchJob } = await openTwice(page, 'Section Unaware')
+  await button(page, 'Edit Perks').click()
+  await page.getByLabel('Title').fill('Second perk')
+  await switchJob('Same as the careers page')
+  await expect(button(page, 'Its own')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Save perks').click()
+  const message = page.getByText(`Perks saved. ${notPublic}`)
+  await expect(message).toBeVisible()
+  await expect(show(page, 'Perks')).toHaveCount(0)
+  await expect(button(page, 'Same as the careers page')).toBeFocused()
+  // It does not go away with the list.
+  await page.waitForTimeout(2000)
+  await expect(message).toBeVisible()
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(job)
+  await expect(headings(visitor)).toHaveText(['Apply'])
+
+  // The same with a save that is still under way when its form is closed.
+  await button(page, 'Its own').click()
+  await button(page, 'Edit Perks').click()
+  await page.getByLabel('Title').fill('Third perk')
+  await switchJob('Same as the careers page')
+  const sending = await holdSending(page)
+  await button(page, 'Save perks').click()
+  await expect(button(page, 'Save perks')).toBeDisabled()
+  await button(page, 'Cancel').click()
+  await expect(message).toHaveCount(0)
+  sending.release()
+  await expect(message).toBeVisible()
+  await expect(show(page, 'Perks')).toHaveCount(0)
 })
 
 test("unsaved sections turn off the job's actions", async ({ page }) => {
