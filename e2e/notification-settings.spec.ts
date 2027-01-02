@@ -654,7 +654,7 @@ test('the controls wait for the scripts, and fit on a phone', async ({
         .getBoundingClientRect()
       return {
         name: name.textContent,
-        gap: control.left - text.right,
+        gap: Math.round(control.left - text.right),
         isBeside:
           text.top >= control.top - 5 && text.bottom <= control.bottom + 5,
       }

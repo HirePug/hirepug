@@ -253,7 +253,7 @@ function Type({
   return (
     <TableRow
       role="row"
-      className="hover:bg-transparent max-sm:flex max-sm:flex-wrap max-sm:gap-x-6 max-sm:pt-4 max-sm:pb-2"
+      className="hover:bg-transparent max-sm:flex max-sm:flex-wrap max-sm:gap-x-6 max-sm:gap-y-2 max-sm:pt-4 max-sm:pb-2"
     >
       <th
         role="rowheader"
