@@ -308,7 +308,7 @@ export function listInterviews(viewer: Viewer, applicationId: string) {
       ),
     )
     .groupBy(interview.id)
-    .orderBy(desc(interview.startsAt))
+    .orderBy(desc(interview.startsAt), asc(interview.id))
 }
 
 /** For queries with `application`. */
@@ -351,7 +351,7 @@ export function listUpcomingInterviews(viewer: Viewer) {
         isUpcoming,
       ),
     )
-    .orderBy(asc(interview.startsAt))
+    .orderBy(asc(interview.startsAt), asc(interview.id))
 }
 
 /** How many interviews come at a time. */
