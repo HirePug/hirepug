@@ -847,11 +847,11 @@ test('Back to the talent pool without the right shows the list by job', async ({
     const jobs = await holdJobs()
     await expect(mia).toHaveURL(/view=pool/)
     await mia.getByLabel('Search by name or email').fill('')
-    await expect(names(mia)).toHaveCount(2, { timeout: 2000 })
+    await expect(names(mia)).toHaveCount(2)
     await button(mia, 'Name').click()
     await expect(
       mia.getByRole('columnheader', { name: 'Name' }),
-    ).toHaveAttribute('aria-sort', 'ascending', { timeout: 2000 })
+    ).toHaveAttribute('aria-sort', 'ascending')
     await expect(names(mia)).toHaveText(['Ann One', 'Patty Job'])
     await expect(mia).toHaveURL(/view=pool/)
     await expect(switches(mia)).toHaveCount(0)
