@@ -66,22 +66,36 @@ function AuditLog() {
   const body = useRef<HTMLTableSectionElement>(null)
   /** The last entry when "Show older" was pressed, until the older ones come. */
   const lastBefore = useRef<string>(undefined)
+  const filters = useRef<HTMLDivElement>(null)
+  /** Finds the filter chosen last, until its list comes. */
+  const chosen = useRef<'[aria-pressed=true]' | 'select'>(undefined)
   // With the last ones the button goes away, and the focus with it. It goes to
-  // the first new entry, unless someone has gone on to another control.
+  // the first new entry, or to the filter when the whole list is new, unless
+  // someone has gone on to another control.
   useLayoutEffect(() => {
     if (isPlaceholderData) return
     const last = lastBefore.current
+    const filter = chosen.current
     lastBefore.current = undefined
+    chosen.current = undefined
     // The first page: they chose another type or person meanwhile.
     if (!last || !data || data.more || limit === PAGE) return
     if (document.activeElement !== document.body) return
     const at = data.rows.findIndex(({ id }) => id === last)
-    body.current?.rows[at + 1]?.focus({ preventScroll: true })
+    const next = filter
+      ? filters.current?.querySelector<HTMLElement>(filter)
+      : body.current?.rows[at + 1]
+    next?.focus({ preventScroll: true })
   }, [data, isPlaceholderData, limit])
   if (!data) return null
   const filtered = group !== undefined || actor !== ''
   const empty = !filtered && data.rows.length === 0
 
+  const chooseGroup = (next?: AuditGroup) => {
+    chosen.current = '[aria-pressed=true]'
+    setGroup(next)
+    setLimit(PAGE)
+  }
   const reset = () => {
     setGroup(undefined)
     setActor('')
@@ -119,29 +133,23 @@ function AuditLog() {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <div
+            ref={filters}
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
+          >
             <div
               role="group"
               aria-label="Show"
               className="flex flex-wrap gap-2"
             >
-              <Chip
-                on={group === undefined}
-                onClick={() => {
-                  setGroup(undefined)
-                  setLimit(PAGE)
-                }}
-              >
+              <Chip on={group === undefined} onClick={() => chooseGroup()}>
                 All
               </Chip>
               {groups.map((name) => (
                 <Chip
                   key={name}
                   on={group === name}
-                  onClick={() => {
-                    setGroup(name)
-                    setLimit(PAGE)
-                  }}
+                  onClick={() => chooseGroup(name)}
                 >
                   {name}
                 </Chip>
@@ -152,6 +160,7 @@ function AuditLog() {
               className={`rounded-full ${nativeSelectClass}`}
               value={actor}
               onChange={(event) => {
+                chosen.current = 'select'
                 setActor(event.target.value)
                 setLimit(PAGE)
               }}
@@ -227,6 +236,8 @@ function AuditLog() {
                     variant="secondary"
                     size="sm"
                     onClick={() => {
+                      // This list is the chosen one.
+                      if (!isPlaceholderData) chosen.current = undefined
                       lastBefore.current = data.rows.at(-1)?.id
                       setLimit(limit + PAGE)
                     }}

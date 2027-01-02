@@ -204,11 +204,13 @@ for (const [when, company] of [
   })
 }
 
-test('a draft that is saved last does not hide another save', async ({
-  page,
+test('a draft that is saved last does not hide another save', async ({ page }, {
+  repeatEachIndex,
 }) => {
   page.on('dialog', (dialog) => dialog.accept())
-  await signUpWithCompany(page, 'Olga Owner', 'Outrun Drafts')
+  // Another company each time with --repeat-each.
+  const company = `Outrun Drafts ${repeatEachIndex}`
+  await signUpWithCompany(page, 'Olga Owner', company)
   await createBoard(page, 'Baker', { Screening: ['Ann One'] })
   await page.getByRole('link', { name: 'Ann One' }).click()
   await expect(heading(page, 'Ann One')).toBeVisible()
@@ -231,7 +233,9 @@ test('a draft that is saved last does not hide another save', async ({
   const sending = page.waitForRequest(sent('Half a thought'))
   await stage.getByLabel('Takeaways (optional)').fill('Half a thought')
   await sending
-  await page.goBack()
+  // To the board, as from the browser's list of pages. One Back would only close
+  // the drawer, which stays with the candidate until the draft is saved.
+  await page.evaluate(() => window.history.go(-2))
   await expect(heading(page, 'Baker')).toBeVisible()
   // Whoever comes back does that within a second.
   await page.clock.setFixedTime(await page.evaluate(() => Date.now()))

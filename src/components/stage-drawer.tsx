@@ -1,5 +1,5 @@
 import { useHydrated } from '@tanstack/react-router'
-import { useId, useImperativeHandle, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { whileBusy } from '#/components/actions.tsx'
@@ -72,7 +72,6 @@ export function StageDrawer({
   application,
   opened,
   busy,
-  close,
   focusNext,
   onMove,
   onReject,
@@ -82,8 +81,6 @@ export function StageDrawer({
   opened: OpenedStage
   /** While the candidate is moved or rejected. */
   busy: boolean
-  /** Gets what "Close" does, for Back. */
-  close: RefObject<(() => void) | null>
   /** What gets the focus after the drawer, if not what opened it. */
   focusNext: RefObject<HTMLElement | null>
   /** Tells whether it worked. */
@@ -127,7 +124,6 @@ export function StageDrawer({
     // At once, for `useBackCloses`.
     if (await mayLeave()) flushSync(onClose)
   }
-  useImperativeHandle(close, () => leave)
 
   return (
     <Dialog open onOpenChange={leave}>
