@@ -109,6 +109,12 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
+            // Radix moves the focus here from the first field without scrolling. Not
+            // for a mouse, which would then let go beside it.
+            onFocus={({ currentTarget }) => {
+              if (currentTarget.matches(':focus-visible'))
+                currentTarget.scrollIntoView({ block: 'nearest' })
+            }}
             className="absolute top-5 right-5 grid size-11 place-items-center rounded-full opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <XIcon />
@@ -130,15 +136,34 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   )
 }
 
+/** For a dialog with fields to type in and a `DialogBottom`. What gets the focus
+ * then scrolls to above the bar, and far enough down to show its label. */
+const fieldsAboveBottom =
+  'max-h-[90svh] scroll-pt-8 scroll-pb-(--bottom-room) overflow-y-auto pb-0'
+
+/** Tells the dialog how tall the bar is, with room above it for four lines of an
+ * error below a field. */
+function keepBottomRoom(bar: HTMLElement | null) {
+  const dialog = bar?.closest<HTMLElement>('[data-slot=dialog-content]')
+  if (!bar || !dialog) return
+  const observer = new ResizeObserver(() =>
+    dialog.style.setProperty('--bottom-room', `${bar.offsetHeight + 112}px`),
+  )
+  observer.observe(bar)
+  return () => observer.disconnect()
+}
+
 /** Around the error and the footer of a dialog that can scroll, so that they stay
- * in sight. The dialog itself needs `pb-0`, and with fields to type in also
- * `scroll-pb-36`: room for this, and for an error below a field. */
+ * in sight. The dialog itself needs `pb-0`, or `fieldsAboveBottom`. */
 function DialogBottom({ children }: React.ComponentProps<'div'>) {
   return (
     // As wide as the dialog, with its padding below. The line tells that there can
     // be more behind it, and the shadow hides a last line of that below. The
     // margin is because this is in sight already, in the room kept for it.
-    <div className="sticky bottom-0 -mx-7 grid gap-4 border-t border-input bg-background px-7 pt-3 pb-7 shadow-[0_1px_var(--background)] [&_*]:-scroll-mb-36">
+    <div
+      ref={keepBottomRoom}
+      className="sticky bottom-0 -mx-7 grid gap-4 border-t border-input bg-background px-7 pt-3 pb-7 shadow-[0_1px_var(--background)] [&_*]:-scroll-mb-(--bottom-room)"
+    >
       {children}
     </div>
   )
@@ -210,4 +235,5 @@ export {
   DialogTitle,
   DialogTrigger,
   closeTopDialog,
+  fieldsAboveBottom,
 }

@@ -47,6 +47,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  fieldsAboveBottom,
 } from '#/components/ui/dialog.tsx'
 import {
   Table,
@@ -179,7 +180,7 @@ export function AddToPoolDialog({
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="max-h-[90svh] scroll-pb-36 overflow-y-auto pb-0"
+        className={fieldsAboveBottom}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocus.current?.focus()

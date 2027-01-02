@@ -270,6 +270,142 @@ test('the new fields go from the settings through the form to the candidate', as
   await expectNothingWider(dialog)
 })
 
+for (const width of [1280, 375])
+  test(`nothing below the count moves while someone chooses, at ${width}`, async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', `Contact Rows ${width}`)
+    await createBoard(page, 'Cook', {})
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto(`${page.url().match(/.*jobs\/[0-9a-f-]{36}/)![0]}/form`, {
+      waitUntil: 'networkidle',
+    })
+    const main = page.getByRole('main')
+    const places = () =>
+      main.evaluate((element) =>
+        [...element.querySelectorAll('[role=group], h2')].map(
+          (part) =>
+            part.getBoundingClientRect().top -
+            element.querySelector('h1')!.getBoundingClientRect().top,
+        ),
+      )
+    const count = page
+      .getByText('Applicants must fill in')
+      .filter({ visible: true })
+    const set: Record<string, string> = {
+      ...Object.fromEntries(fields.map((field) => [field, 'Off'])),
+      Phone: 'Optional',
+      'LinkedIn profile': 'Optional',
+      Resume: 'Required',
+      'Cover letter': 'Optional',
+    }
+    const before = await places()
+    expect(before.length).toBeGreaterThan(fields.length)
+    for (const setting of ['Required', 'Optional', 'Off'])
+      for (const field of fields) {
+        await choice(page, field, setting).click()
+        set[field] = setting
+        const of = (value: string) =>
+          Object.values(set).filter((one) => one === value).length
+        const must = of('Required') + 2
+        const may = of('Optional')
+        await expect(count).toHaveText(
+          `Applicants must fill in ${must} things${may ? ` and can skip ${may}` : ''}.${
+            must > 8
+              ? ' Shorter forms get more applicants, so make some of these optional.'
+              : ''
+          }`,
+        )
+        expect(await places(), `${field} ${setting}`).toEqual(before)
+      }
+    await expectNothingWider(main)
+  })
+
+test('the last of several quick choices is the one that stays', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Contact Clicks')
+  await createBoard(page, 'Cook', {})
+  await page.goto(`${page.url().match(/.*jobs\/[0-9a-f-]{36}/)![0]}/form`, {
+    waitUntil: 'networkidle',
+  })
+  // Each save of a field waits until its function here is called.
+  const held: ((then: 'continue' | 'abort') => void)[] = []
+  await page.route('**/_serverFn/**', async (route) => {
+    if (!route.request().postData()?.includes('formFields'))
+      return route.fallback()
+    const then = await new Promise<'continue' | 'abort'>((resolve) =>
+      held.push(resolve),
+    )
+    await route[then]()
+  })
+  const choose = async (field: string, ...settings: string[]) => {
+    for (const setting of settings) await choice(page, field, setting).click()
+  }
+
+  await choose('Pronouns', 'Required', 'Optional', 'Required')
+  // Everything that the field shows from here on.
+  const shown = await page
+    .getByRole('group', { name: 'Pronouns', exact: true })
+    .evaluateHandle((group) => {
+      const seen = new Set<string | null | undefined>()
+      const look = () =>
+        seen.add(group.querySelector('[aria-pressed=true]')?.textContent)
+      look()
+      new MutationObserver(look).observe(group, {
+        subtree: true,
+        attributes: true,
+      })
+      return seen
+    })
+  await expect.poll(() => held.length).toBe(1)
+  // Another field does not wait, and what it loads is from before the others.
+  await choose('Address', 'Required')
+  await expect.poll(() => held.length).toBe(2)
+  held[1]!('continue')
+  await expect(page.getByText('Address is now required')).toBeVisible()
+  await expect(
+    page.getByText('Applicants must fill in 5 things and can skip 3.'),
+  ).toBeVisible()
+  held[0]!('continue')
+  await expect.poll(() => held.length).toBe(3)
+  held[2]!('continue')
+  await expect(page.getByText('Pronouns is now required')).toHaveCount(1)
+  expect(await shown.evaluate((seen) => [...seen])).toEqual(['Required'])
+  await page.reload({ waitUntil: 'networkidle' })
+  await isChosen(page, 'Pronouns', 'Required')
+  await isChosen(page, 'Address', 'Required')
+
+  // The last one fails: the one before it was saved.
+  held.length = 0
+  await choose('Pronouns', 'Optional', 'Off')
+  await expect.poll(() => held.length).toBe(1)
+  held[0]!('continue')
+  await expect.poll(() => held.length).toBe(2)
+  await isChosen(page, 'Pronouns', 'Off')
+  held[1]!('abort')
+  await expect(page.getByText(/could not be reached/)).toBeVisible()
+  await isChosen(page, 'Pronouns', 'Optional')
+  // And the next choice is sent.
+  await choose('Pronouns', 'Required')
+  await expect.poll(() => held.length).toBe(3)
+  held[2]!('continue')
+  await expect(page.getByText('Pronouns is now required')).toBeVisible()
+
+  // Saved, but the page cannot be loaded again.
+  held.length = 0
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback(),
+  )
+  await choose('Website', 'Optional')
+  await expect.poll(() => held.length).toBe(1)
+  held[0]!('continue')
+  await expect(
+    page.getByText(/Website is now optional\. This page could not be updated/),
+  ).toBeVisible({ timeout: 15_000 })
+  await isChosen(page, 'Website', 'Optional')
+})
+
 const details = {
   Pronouns: 'they/them',
   'Date of birth': '1990-03-04',
@@ -364,12 +500,50 @@ for (const [width, height] of [
   test(`the buttons and the error stay in sight in a window of ${width} by ${height}`, async ({
     page,
   }) => {
+    test.slow()
     await signUpWithCompany(page, 'Olga Owner', `Contact Corner ${width}`)
     const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
     await page.setViewportSize({ width, height })
     const dialog = page.getByRole('dialog')
     const button = (name: string) =>
       dialog.getByRole('button', { name, exact: true })
+
+    /** Goes around the dialog with the keyboard, from the focus until it is back
+     * there: each control is above the bar, with its error. */
+    const goAround = async (key: 'Tab' | 'Shift+Tab') => {
+      const look = () =>
+        dialog.evaluate((element) => {
+          const control = document.activeElement
+          const bar = element.querySelector('[role=alert]')?.parentElement
+          if (!bar || !(control instanceof HTMLElement)) return
+          const error = control.matches('[aria-invalid]')
+            ? document.getElementById(control.getAttribute('aria-describedby')!)
+            : null
+          const { top, bottom } = element.getBoundingClientRect()
+          const end = bar.contains(control)
+            ? bottom
+            : bar.getBoundingClientRect().top
+          return {
+            name: control.getAttribute('name') ?? control.textContent,
+            inSight:
+              control.getBoundingClientRect().top >= top &&
+              (error ?? control).getBoundingClientRect().bottom <= end,
+          }
+        })
+      const first = (await look())?.name
+      const seen = new Set<string | undefined>()
+      do {
+        await page.keyboard.press(key)
+        seen.add((await look())?.name)
+        await expect
+          .poll(look, `${key} to ${[...seen].at(-1)}`)
+          .toMatchObject({ inSight: true })
+      } while ((await look())?.name !== first || seen.size < 2)
+      // With Close, Cancel and the button that saves.
+      expect(seen.size).toBe(
+        (await dialog.locator('input, select, textarea').count()) + 3,
+      )
+    }
 
     const staysInSight = async (open: string, save: string) => {
       await expect(async () => {
@@ -431,7 +605,39 @@ for (const [width, height] of [
       await expect(dialog.getByRole('alert')).toHaveText(/could not be reached/)
       await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 })
       await inSight()
+      await expect(button(save)).toBeFocused()
+      await goAround('Tab')
+      await goAround('Shift+Tab')
       await page.unroute('**/_serverFn/**')
+
+      // An error moves neither the label nor the box beside it.
+      const field = (label: string) => dialog.getByLabel(`${label} (optional)`)
+      const top = async (part: Locator) => (await part.boundingBox())?.y
+      const wrong = { 'Date of birth': '2999-01-01', 'X URL': 'ada' }
+      for (const [label, beside] of [
+        ['Date of birth', 'Location'],
+        ['X URL', 'Website'],
+      ] as const) {
+        await field(label).fill(wrong[label])
+        await button(save).click()
+        await expect(field(label)).toHaveAttribute('aria-invalid')
+        await expect(dialog.locator('[aria-invalid]')).toHaveCount(1)
+        if (width === 1280) {
+          expect(await top(field(beside))).toBe(await top(field(label)))
+          const name = (text: string) =>
+            dialog.locator('label').filter({ hasText: text })
+          expect(await top(name(beside))).toBe(await top(name(label)))
+        }
+        await field(label).fill('')
+      }
+      for (const [label, value] of Object.entries(wrong))
+        await field(label).fill(value)
+      await field('Website').fill('ada')
+      await button(save).click()
+      await expect(dialog.locator('[aria-invalid]')).toHaveCount(3)
+      await button(save).focus()
+      await goAround('Tab')
+      await goAround('Shift+Tab')
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
     }
