@@ -310,7 +310,15 @@ export function TwoFactorSection({
             </p>
             {requirement}
             <div className="flex flex-wrap gap-3">
-              {next && <Button onClick={next.go}>{next.label}</Button>}
+              {next && (
+                <Button
+                  // The name of an organization can be longer than the line.
+                  className="h-auto min-h-12 shrink py-2 wrap-anywhere whitespace-normal"
+                  onClick={next.go}
+                >
+                  {next.label}
+                </Button>
+              )}
               {(
                 [
                   ['new-codes', 'Get new backup codes'],

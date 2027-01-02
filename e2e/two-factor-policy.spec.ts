@@ -5,6 +5,7 @@ import { totp } from '../test/totp.ts'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   createCompany,
   createDraft,
   expect,
@@ -539,6 +540,26 @@ test('the section, the bar and the screen fit a phone and the keyboard', async (
   await mate.getByRole('menuitem', { name: company }).click()
   await expect(heading(mate, setupTitle)).toBeVisible()
   await expectNoProblems(mate)
+
+  // Turned on in another tab, so this one has no backup codes to show.
+  const mateId = await personId(mate)
+  const open = button(mate, `Open ${company}`)
+  await setTwoFactor(mateId, true)
+  await expect(async () => {
+    await comeBack(mate)
+    await expect(open).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await expectNoProblems(mate)
+  const card = (await section(mate).boundingBox())!
+  const box = (await open.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width + 1)
+  await open.focus()
+  await mate.keyboard.press('Enter')
+  await expect(heading(mate, 'Home')).toBeVisible()
+  await setTwoFactor(mateId, false)
+  await mate.goto('/dashboard')
+  await expect(heading(mate, setupTitle)).toBeVisible()
+
   await button(mate, 'Turn on').focus()
   await mate.keyboard.press('Enter')
   await mate.keyboard.type(password)
