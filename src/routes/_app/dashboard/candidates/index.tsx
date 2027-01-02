@@ -55,7 +55,6 @@ import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import {
   applicationsQuery,
   jobStagesQuery,
-  listJobStages,
 } from '#/lib/functions/applications.ts'
 import {
   countEmailsToReview,
@@ -114,11 +113,15 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     if (!viewer?.organization?.canManage) {
       // They can have got the right to hire since, and the switch would come
-      // later and move the list. Without an answer, the page opens as it was.
+      // later and move the list. Without a quick answer, the page opens as it
+      // was, before "Loading…" comes, and the switch appears with the answer.
       const known = queryClient.getQueryData(jobStagesQuery.queryKey)
       if (known && !known.some((row) => row.canMove)) {
-        const latest = await listJobStages().catch(() => undefined)
-        queryClient.setQueryData(jobStagesQuery.queryKey, latest)
+        await Promise.race([
+          // Never fails. Asks again when an earlier request still waits.
+          queryClient.refetchQueries({ queryKey: jobStagesQuery.queryKey }),
+          new Promise((resolve) => setTimeout(resolve, 200)),
+        ])
       }
       return
     }
@@ -129,7 +132,6 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
   },
   loaderDeps: ({ search }) => search,
   loader: async ({ context: { queryClient }, deps, cause }) => {
-    const knewJobs = queryClient.getQueryData(jobStagesQuery.queryKey)
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     const asksPool =
       viewer?.organization?.canManage ||
@@ -137,8 +139,10 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
         (row) => row.canMove,
       )
     const inPool = deps.view === 'pool' && asksPool
-    // They can have got the right to see it since. Never fails.
-    if (knewJobs && !asksPool) void queryClient.prefetchQuery(jobStagesQuery)
+    // They can have got the right to see it since. Never fails. When the page
+    // opens, `beforeLoad` asks.
+    if (cause === 'stay' && !asksPool)
+      void queryClient.prefetchQuery(jobStagesQuery)
     const before = inPool
       ? talentPoolQuery(poolListOf(beforeMore(deps)))
       : applicationsQuery(listOf(beforeMore(deps)))
@@ -224,6 +228,42 @@ const candidates = (count: number) =>
 const people = (count: number) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'person' : 'people'}`
 
+function ReviewLink({ count, isDone }: { count: number; isDone: boolean }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  // It hides with the last email, and goes away with the right to manage. The
+  // focus would go with it.
+  useLayoutEffect(() => {
+    const link = ref.current
+    return () => {
+      if (document.activeElement !== link) return
+      const title = document.querySelector('h1')
+      // Once React is done. Not when the whole page goes away, the title too.
+      queueMicrotask(() => {
+        if (!title) return
+        title.tabIndex = -1
+        title.focus({ preventScroll: true })
+      })
+    }
+  }, [isDone])
+  return (
+    <Button
+      ref={ref}
+      asChild
+      variant="link"
+      // It gets what the button beside it leaves.
+      className={cn(
+        'min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial',
+        isDone && 'invisible',
+      )}
+    >
+      <Link to="/dashboard/candidates/needs-review">
+        {count.toLocaleString('en-US')}{' '}
+        {count === 1 ? 'email needs review' : 'emails need review'}
+      </Link>
+    </Button>
+  )
+}
+
 function Candidates() {
   const search = Route.useSearch()
   const { q } = search
@@ -303,31 +343,8 @@ function Candidates() {
   if (linkCount > 0 && toReview > 0 && toReview !== linkCount) {
     setLinkCount(toReview)
   }
-  const review = useRef<HTMLButtonElement>(null)
-  // The link hides with the last email, and the focus would go with it.
-  useLayoutEffect(() => {
-    if (toReview > 0 || document.activeElement !== review.current) return
-    const title = document.querySelector('h1')
-    if (!title) return
-    title.tabIndex = -1
-    title.focus({ preventScroll: true })
-  }, [toReview])
   const reviewLink = canManage && linkCount > 0 && (
-    <Button
-      ref={review}
-      asChild
-      variant="link"
-      // It gets what the button beside it leaves.
-      className={cn(
-        'min-w-26 flex-1 justify-start text-left whitespace-normal sm:flex-initial',
-        toReview === 0 && 'invisible',
-      )}
-    >
-      <Link to="/dashboard/candidates/needs-review">
-        {linkCount.toLocaleString('en-US')}{' '}
-        {linkCount === 1 ? 'email needs review' : 'emails need review'}
-      </Link>
-    </Button>
+    <ReviewLink count={linkCount} isDone={toReview === 0} />
   )
   const moves = useStageChanges(jobs.flatMap(({ stages }) => stages))
   const stagesOf = new Map(

@@ -384,10 +384,7 @@ function Header({
     ending.current = true
     setRejecting(undefined)
   }
-  const closeDrawer = useRef<() => void>(null)
-  useBackCloses(drawer !== undefined, () =>
-    canWork && rejecting ? stopRejecting() : closeDrawer.current?.(),
-  )
+  useBackCloses(drawer !== undefined)
   const bringBack = async (focus: FocusOptions) => {
     toStageMenu.current = focus
     const worked = await change({ action: 'restore' }, 'Back in the pipeline')
@@ -520,6 +517,7 @@ function Header({
                 <>
                   <Button
                     variant="outline"
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={async () => {
@@ -537,6 +535,7 @@ function Header({
                   <Button
                     ref={rejectButton}
                     variant="destructive-outline"
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={() => {
@@ -547,6 +546,7 @@ function Header({
                   </Button>
                   {hired && status === 'active' && (
                     <Button
+                      disabled={!hydrated}
                       aria-disabled={busy}
                       className={whileBusy}
                       onClick={async () => {
@@ -614,7 +614,6 @@ function Header({
           application={application}
           opened={drawer}
           busy={busy}
-          close={closeDrawer}
           focusNext={focusNext}
           onMove={moveTo}
           onReject={setRejecting}

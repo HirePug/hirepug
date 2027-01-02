@@ -460,6 +460,34 @@ test('after saves that failed, the tags are those that are saved', async ({
   await expect(tags).toHaveText(['Greek', 'Dutch'])
 })
 
+/** How much of the last tag in view shows, and the room below it. */
+const endOfList = (page: Page) =>
+  page.getByRole('listbox').evaluate((list) => {
+    const { bottom } = list.getBoundingClientRect()
+    const rows = [...list.children].map((child) =>
+      child.getBoundingClientRect(),
+    )
+    const last = rows.filter(({ top }) => top < bottom).at(-1)!
+    return {
+      hidden: rows.length - rows.indexOf(last) - 1,
+      shows: Math.min(1, (bottom - last.top) / last.height),
+      below: bottom - last.bottom,
+    }
+  })
+const expectCut = (page: Page) =>
+  expect(async () => {
+    const { shows } = await endOfList(page)
+    expect(shows).toBeGreaterThan(0.25)
+    expect(shows).toBeLessThan(0.75)
+  }).toPass({ timeout: 5000 })
+/** With only the space at the end of the list. */
+const expectWhole = (page: Page) =>
+  expect(async () => {
+    const { hidden, shows, below } = await endOfList(page)
+    expect([hidden, shows]).toEqual([0, 1])
+    expect(below).toBeCloseTo(6, 0)
+  }).toPass({ timeout: 5000 })
+
 test('a list with more tags than it shows ends halfway a tag', async ({
   page,
 }) => {
@@ -471,33 +499,6 @@ test('a list with more tags than it shows ends halfway a tag', async ({
       'Nobody',
       ...Array.from({ length: to - from }, (_, at) => `Tag ${from + at + 1}`),
     )
-  /** How much of the last tag in view shows, and the room below it. */
-  const end = () =>
-    page.getByRole('listbox').evaluate((list) => {
-      const { bottom } = list.getBoundingClientRect()
-      const rows = [...list.children].map((child) =>
-        child.getBoundingClientRect(),
-      )
-      const last = rows.filter(({ top }) => top < bottom).at(-1)!
-      return {
-        hidden: rows.length - rows.indexOf(last) - 1,
-        shows: Math.min(1, (bottom - last.top) / last.height),
-        below: bottom - last.bottom,
-      }
-    })
-  const expectCut = () =>
-    expect(async () => {
-      const { shows } = await end()
-      expect(shows).toBeGreaterThan(0.25)
-      expect(shows).toBeLessThan(0.75)
-    }).toPass({ timeout: 5000 })
-  /** With only the space at the end of the list. */
-  const expectWhole = () =>
-    expect(async () => {
-      const { hidden, shows, below } = await end()
-      expect([hidden, shows]).toEqual([0, 1])
-      expect(below).toBeCloseTo(6, 0)
-    }).toPass({ timeout: 5000 })
 
   // On a page with the button near the top, so that the window limits the list.
   await page.getByRole('link', { name: 'Ann One', exact: true }).click()
@@ -508,7 +509,7 @@ test('a list with more tags than it shows ends halfway a tag', async ({
   await page.reload()
   await openTags(page, 'Ann One')
   await expect(options(page)).toHaveCount(2)
-  await expectWhole()
+  await expectWhole(page)
 
   await add(2, 5)
   await page.reload()
@@ -518,9 +519,9 @@ test('a list with more tags than it shows ends halfway a tag', async ({
   // Just enough room for all of them, and just not.
   const low = Math.ceil(list.y + list.height + 8)
   await page.setViewportSize({ width: 1280, height: low })
-  await expectWhole()
+  await expectWhole(page)
   await page.setViewportSize({ width: 1280, height: low - 4 })
-  await expectCut()
+  await expectCut(page)
 
   await add(5, 12)
   for (const [width, height] of [
@@ -536,7 +537,7 @@ test('a list with more tags than it shows ends halfway a tag', async ({
       await page.reload()
       await openTags(page, 'Ann One')
       await expect(options(page)).toHaveCount(12)
-      await expectCut()
+      await expectCut(page)
       expect(
         (await picker(page, 'Ann One').boundingBox())!.height,
       ).toBeLessThanOrEqual(392)
@@ -548,7 +549,103 @@ test('a list with more tags than it shows ends halfway a tag', async ({
   sending.fail()
   await option(page, 'Tag 1').click()
   await expect(picker(page, 'Ann One').getByRole('alert')).toBeVisible()
-  await expectCut()
+  await expectCut(page)
+})
+
+test('a list with long names ends in the middle of a tag too', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Tag Lines')
+  const board = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  const long = (from: number, to: number) =>
+    Array.from(
+      { length: to - from },
+      (_, at) => `Knows how to run a busy kitchen alone ${from + at + 1}`,
+    )
+  /** Opens the list again, with this many tags. */
+  const open = async (count: number) => {
+    await page.reload()
+    await openTags(page, 'Ann One')
+    await expect(options(page)).toHaveCount(count)
+  }
+  /** Of a tag that takes two lines. */
+  const expectTwoLines = async () =>
+    expect((await options(page).nth(1).boundingBox())!.height).toBe(60)
+  await page.getByRole('link', { name: 'Ann One', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Ann One', level: 1 }),
+  ).toBeVisible()
+
+  await giveTags(board, 'Nobody', 'Dutch', ...long(0, 1))
+  await open(2)
+  await expectTwoLines()
+  await expectWhole(page)
+
+  // Few enough for the room if each took one line.
+  await giveTags(board, 'Nobody', ...long(1, 6))
+  await open(7)
+  const { y } = (await picker(page, 'Ann One').boundingBox())!
+  const low = Math.round(y + 385)
+  await page.setViewportSize({ width: 1280, height: low })
+  await expectCut(page)
+  await open(7)
+  await expectCut(page)
+
+  await giveTags(board, 'Nobody', 'Greek', 'Danish', ...long(6, 9))
+  for (const [width, height] of [
+    [1280, 800],
+    [375, 812],
+    [1280, low],
+  ] as const) {
+    await test.step(`${width}x${height}`, async () => {
+      await page.setViewportSize({ width, height })
+      await open(12)
+      await expectTwoLines()
+      await expectCut(page)
+    })
+  }
+  // While it is open, lower and higher again.
+  for (const less of [20, 40, 60, 80, 100, 50, 0]) {
+    await test.step(`${less} lower`, async () => {
+      await page.setViewportSize({ width: 1280, height: low - less })
+      await expect
+        .poll(async () => {
+          const box = (await picker(page, 'Ann One').boundingBox())!
+          const room = low - less - 8 - (box.y + box.height)
+          // No more room is left than half a tag takes.
+          return room >= 0 && room < 44
+        })
+        .toBe(true)
+      await expectCut(page)
+    })
+  }
+
+  // An error that takes fewer lines in a wider window.
+  const taken = 'a busy kitchen alone'
+  await giveTags(board, 'Nobody', taken)
+  await queryDatabase(
+    'open',
+    `update tag set archived = true from job
+     where tag.organization_id = job.organization_id and job.id = $1
+       and tag.name = $2`,
+    [board.split('/')[3]!, taken],
+  )
+  await page.setViewportSize({ width: 320, height: 700 })
+  await open(12)
+  await field(page).fill(taken)
+  await option(page, `Add "${taken}"`).click()
+  const error = picker(page, 'Ann One').getByRole('alert')
+  await expect(error).toBeVisible()
+  await page.getByRole('listbox').evaluate((list) => list.scrollTo(0, 0))
+  await expectCut(page)
+  const errorHeight = async () => (await error.boundingBox())!.height
+  const high = await errorHeight()
+  await page.setViewportSize({ width: 640, height: 700 })
+  await expect.poll(errorHeight).toBeLessThan(high)
+  await expectCut(page)
+  await page.setViewportSize({ width: 320, height: 700 })
+  await expect.poll(errorHeight).toBe(high)
+  await expectCut(page)
 })
 
 test('the list opens where it has room, and keeps that side', async ({
