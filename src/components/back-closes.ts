@@ -1,5 +1,5 @@
 import type { HistoryLocation, RouterHistory } from '@tanstack/react-router'
-import { useEffectEvent, useLayoutEffect } from 'react'
+import { useLayoutEffect } from 'react'
 
 declare module '@tanstack/history' {
   interface HistoryState {
@@ -8,8 +8,7 @@ declare module '@tanstack/history' {
   }
 }
 
-/** What Back does while the drawer is open. */
-let close: (() => void) | undefined
+let isOpen = false
 /** Whether the last drawer that opened has had its entry. */
 let isAdded = false
 /** Whether the browser is on that entry, as far as we have heard. */
@@ -26,7 +25,6 @@ const isDrawer = (state: HistoryLocation['state'] | null) =>
 function settle() {
   if (isMoving) return
   const { history } = window
-  const isOpen = close !== undefined
   isOn = isDrawer(history.state)
   if (isOpen && !isAdded) {
     // Not with the `pushState` that the router has put in its place.
@@ -44,19 +42,19 @@ function settle() {
   }
 }
 
-/** Lets Back close the drawer of a stage, which gets an entry in the browser's
- * history for that, equal to the one of its page. */
-export function useBackCloses(isOpen: boolean, onBack: () => void) {
-  const back = useEffectEvent(onBack)
+/** Lets Back close what is on top while the drawer of a stage is open: the drawer,
+ * or a dialog or list over it. The drawer gets an entry in the browser's history
+ * for that, equal to the one of its page. */
+export function useBackCloses(isDrawerOpen: boolean) {
   useLayoutEffect(() => {
-    close = isOpen ? () => back() : undefined
+    isOpen = isDrawerOpen
     if (isOpen) isAdded = false
     settle()
     return () => {
-      close = undefined
+      isOpen = false
       settle()
     }
-  }, [isOpen])
+  }, [isDrawerOpen])
 }
 
 /** Keeps from the router that the browser went to or from the entry of a drawer.
@@ -76,7 +74,9 @@ export function hideDrawerEntry(
   if (isOurs) event.stopImmediatePropagation()
   if (!stays) return
   if (isBack) {
-    if (close) close()
+    // Radix knows what is on top, and closes only that.
+    if (isOpen)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     // From a page that opened on the entry, one Back leaves too.
     else window.history.go(-1)
   }
