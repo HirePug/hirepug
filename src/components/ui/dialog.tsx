@@ -46,11 +46,25 @@ function DialogOverlay({
   )
 }
 
+/** One that fades out is closed already. */
+const hasOpenQuestion = () =>
+  document.querySelector('[role=alertdialog][data-state=open]') !== null
+
+/** For Escape while a question fades out: Radix still gives the question the key. */
+function closeTopDialog() {
+  if (hasOpenQuestion()) return
+  const closes = document.querySelectorAll<HTMLElement>(
+    '[data-slot=dialog-content][data-state=open] [data-slot=dialog-close]',
+  )
+  ;[...closes].at(-1)?.click()
+}
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
   overlayClassName,
+  onEscapeKeyDown,
   onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
@@ -66,6 +80,11 @@ function DialogContent({
           'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-2.5 rounded-[20px] bg-background p-7 transition-none duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-[480px]',
           className,
         )}
+        onEscapeKeyDown={(event) => {
+          // Radix gives a question over this the key a moment after it shows.
+          if (hasOpenQuestion()) event.preventDefault()
+          else onEscapeKeyDown?.(event)
+        }}
         onInteractOutside={(event) => {
           // Closing a message leaves the dialog open.
           if (
@@ -190,4 +209,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  closeTopDialog,
 }
