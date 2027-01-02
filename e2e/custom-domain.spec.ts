@@ -220,6 +220,31 @@ test.describe('where careers domains are on', () => {
     expect(checks).toBe(1)
   })
 
+  test('a check that fails after the page was left says so once', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Gus Owner', 'Domain Left')
+    await open(page)
+    await add(page, 'jobs.left.com')
+    await expect(section(page).getByText('Pending')).toBeVisible()
+    let answer = () => {}
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await new Promise<void>((resolve) => {
+        answer = resolve
+      })
+      await route.abort()
+    })
+    await button(page, 'Check').click()
+    await expect(button(page, 'Checking…')).toBeVisible()
+    await page.getByRole('link', { name: 'Departments' }).click()
+    await expect(button(page, 'Add department')).toBeVisible()
+    answer()
+    const said = page.getByText(/HirePug could not be reached/)
+    await expect(said.first()).toBeVisible()
+    await expect(said).toHaveCount(1)
+  })
+
   test('a failed press says so, and keeps what was typed', async ({ page }) => {
     await signUpWithCompany(page, 'Fay Owner', 'Domain Fails')
     await open(page)

@@ -210,12 +210,14 @@ function Entry({
         queryClient.getQueryData(queryKey)?.customDomain?.entry?.status,
       )
     } catch (error) {
+      // Before the reload, which can take the section away.
+      const saidHere = isOpen(box.current)
       // At once: when nothing can be loaded, trying again takes seconds.
       show([errorMessage(error)])
       setBusy(undefined)
       await queryClient.invalidateQueries({ queryKey })
       // Removed by a teammate, and the message with it.
-      if (!box.current) toast.error(errorMessage(error))
+      if (saidHere && !box.current) toast.error(errorMessage(error))
     }
     setBusy(undefined)
   }
