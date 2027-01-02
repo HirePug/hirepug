@@ -18,6 +18,17 @@ const accepted = 'You accepted this interview.'
 const declined = 'You declined this interview.'
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true })
+/** The only button for an answer: filled, or the quiet one. */
+async function expectButton(
+  page: Page,
+  name: string,
+  variant: 'default' | 'outline',
+) {
+  await expect(
+    page.getByRole('button', { name: /^(Accept|Decline) / }),
+  ).toHaveText([name])
+  await expect(button(page, name)).toHaveAttribute('data-variant', variant)
+}
 const message = (page: Page, text: string) =>
   page.getByRole('paragraph').filter({ hasText: text })
 
@@ -141,7 +152,7 @@ test('a candidate declines and accepts, and the team sees it', async ({
 
   await button(visitor, 'Accept instead').click()
   await expect(message(visitor, accepted)).toBeFocused()
-  await expect(button(visitor, 'Decline interview')).toBeEnabled()
+  await expect(button(visitor, 'Decline instead')).toBeEnabled()
   await page.reload()
   // The first keeps the answer that it was made for.
   await expect(told).toContainText([
@@ -157,7 +168,7 @@ test('a candidate declines and accepts, and the team sees it', async ({
   await expect(message(visitor, accepted)).toBeVisible()
   await button(visitor, 'Decline instead').click()
   await expect(message(visitor, declined)).toBeFocused()
-  await expect(button(visitor, 'Accept interview')).toBeEnabled()
+  await expect(button(visitor, 'Accept instead')).toBeEnabled()
   await visitor.getByRole('link', { name: 'Reply Bakery' }).click()
   await expect(
     visitor.getByRole('heading', { name: 'Jobs at Reply Bakery' }),
@@ -208,18 +219,70 @@ test('a press is never lost, doubled or for a time that nobody saw', async ({
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(badge(page, 'No answer yet')).toBeVisible()
-  await button(visitor, 'Accept interview').click()
+  await button(visitor, 'Accept instead').click()
   await expect(visitor.getByRole('alert')).toHaveText(
     'The time of this interview has changed. Check the new time, then answer again.',
   )
   await expect(visitor.getByRole('main')).toContainText('at 15:00')
   await expect(message(visitor, declined)).toHaveCount(0)
+  // Nothing was saved, so this is the next step again.
+  await expectButton(visitor, 'Accept interview', 'default')
   await page.reload()
   await expect(badge(page, 'No answer yet')).toBeVisible()
   await button(visitor, 'Accept interview').click()
   await expect(message(visitor, accepted)).toBeFocused()
   await page.reload()
   await expect(badge(page, 'Accepted')).toBeVisible()
+})
+
+test('after a press, the button for the other answer is the quiet one', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const { accept, decline } = await inviteOne(
+    page,
+    'Quiet Button Bakery',
+    'Quinn Quiet',
+  )
+  const { visitor } = await openLink(browser, decline)
+  await expectButton(visitor, 'Decline interview', 'default')
+  await button(visitor, 'Decline interview').click()
+  await expect(message(visitor, declined)).toBeFocused()
+  await expectButton(visitor, 'Accept instead', 'outline')
+
+  // What a link shows when it is opened does not depend on the presses before.
+  await visitor.reload()
+  await expectButton(visitor, 'Accept instead', 'outline')
+  for (let time = 0; time < 2; time++) {
+    await button(visitor, 'Accept instead').click()
+    await expect(message(visitor, accepted)).toBeFocused()
+    await expectButton(visitor, 'Decline instead', 'outline')
+    if (time === 0) {
+      await button(visitor, 'Decline instead').click()
+      await expect(message(visitor, declined)).toBeFocused()
+      await expectButton(visitor, 'Accept instead', 'outline')
+    }
+  }
+  // A failed one changes nothing.
+  const failing = await holdSending(visitor)
+  await button(visitor, 'Decline instead').click()
+  await expect(button(visitor, 'Saving…')).toBeDisabled()
+  failing.fail()
+  await expect(visitor.getByRole('alert')).toBeVisible()
+  await expect(message(visitor, accepted)).toBeVisible()
+  await expectButton(visitor, 'Decline instead', 'outline')
+  await visitor.unroute('**/_serverFn/**')
+
+  await visitor.reload()
+  await expectButton(visitor, 'Decline interview', 'default')
+  await visitor.goto(accept)
+  await expectButton(visitor, 'Decline instead', 'outline')
+  await button(visitor, 'Decline instead').click()
+  await expect(message(visitor, declined)).toBeFocused()
+  await expectButton(visitor, 'Accept instead', 'outline')
+  await visitor.reload()
+  await expectButton(visitor, 'Accept interview', 'default')
 })
 
 test('a link stops with its interview, and while the candidate is deleted', async ({

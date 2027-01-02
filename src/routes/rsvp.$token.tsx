@@ -35,6 +35,7 @@ function Rsvp() {
   const { token } = Route.useParams()
   /** The interview as it was after the last press. */
   const [saved, setSaved] = useState<typeof opened>()
+  const [hasAnswered, setHasAnswered] = useState(false)
   const { organization, jobTitle, when, durationMinutes, answer, startsAt } =
     saved ?? opened
   const next =
@@ -43,10 +44,12 @@ function Rsvp() {
       : answer === 'accepted'
         ? 'declined'
         : 'accepted'
-  const isAsked = next === linkAnswer
+  // After their own answer, the other one is not the next step.
+  const isAsked = next === linkAnswer && !hasAnswered
   const { form, formError, pending } = useForm(z.object({}), async () => {
     const now = await sendRsvp({ data: { token, answer: next, startsAt } })
     setSaved(now)
+    setHasAnswered(now.answer === next)
     if (now.answer !== next)
       throw new Error(
         'The time of this interview has changed. Check the new time, then answer again.',

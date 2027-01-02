@@ -47,6 +47,8 @@ export const Route = createFileRoute('/_app/dashboard/notifications')({
 const { queryKey } = notificationSettingsQuery
 const emailChoice = notificationSettingsSchema.shape.applicationEmails
 
+const columns = { 'in-app': 'In app', email: 'Email' }
+
 type Change = Partial<NotificationSettings>
 
 /** The settings as they are chosen, also while they are being saved. */
@@ -99,57 +101,71 @@ function Notifications() {
         title="Notification settings"
         description="These settings are only for you, and only for this organization. Invitations and changes to interviews you take part in always come by email, at once."
       />
-      <Table aria-label="Notification settings">
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">
+      <Table
+        aria-label="Notification settings"
+        className="max-sm:block"
+        // The roles are written out because some browsers drop them when the
+        // parts are not laid out as a table, as on a phone.
+        role="table"
+      >
+        <TableHeader role="rowgroup" className="max-sm:sr-only">
+          <TableRow role="row">
+            <TableHead role="columnheader" scope="col">
               <span className="sr-only">Type</span>
             </TableHead>
-            <TableHead scope="col" id="in-app">
-              In app
+            <TableHead role="columnheader" scope="col" id="in-app">
+              {columns['in-app']}
             </TableHead>
-            <TableHead scope="col" id="email" className="pr-0">
-              Email
+            <TableHead
+              role="columnheader"
+              scope="col"
+              id="email"
+              className="pr-0"
+            >
+              {columns.email}
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody role="rowgroup" className="max-sm:block">
           <Type
             id="applications"
             name="New applications"
             description="For the jobs whose hiring team you are on, if you can see their candidates."
             inApp={
               <Toggle
-                labelledBy="applications in-app"
+                type="applications"
+                column="in-app"
                 checked={settings.applicationsInApp}
                 onChange={(applicationsInApp) => save({ applicationsInApp })}
               />
             }
             email={
-              <Select
-                value={settings.applicationEmails}
-                onValueChange={(value) =>
-                  save({ applicationEmails: emailChoice.parse(value) })
-                }
-                disabled={!hydrated}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-labelledby="applications email"
-                  // Or it does not fit beside the rest on a phone.
-                  className="w-36 max-sm:w-32 max-sm:gap-1 max-sm:px-2.5"
-                  savesAtOnce
+              <div className="flex items-center gap-2">
+                <ColumnName column="email" />
+                <Select
+                  value={settings.applicationEmails}
+                  onValueChange={(value) =>
+                    save({ applicationEmails: emailChoice.parse(value) })
+                  }
+                  disabled={!hydrated}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {keysOf(notificationSettings).map((setting) => (
-                    <SelectItem key={setting} value={setting}>
-                      {notificationSettings[setting]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                  <SelectTrigger
+                    size="sm"
+                    aria-labelledby="applications email"
+                    className="w-36"
+                    savesAtOnce
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {keysOf(notificationSettings).map((setting) => (
+                      <SelectItem key={setting} value={setting}>
+                        {notificationSettings[setting]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             }
           />
           <Type
@@ -158,14 +174,16 @@ function Notifications() {
             description="For the jobs you lead, and the candidates you wrote to."
             inApp={
               <Toggle
-                labelledBy="answers in-app"
+                type="answers"
+                column="in-app"
                 checked={settings.answersInApp}
                 onChange={(answersInApp) => save({ answersInApp })}
               />
             }
             email={
               <Toggle
-                labelledBy="answers email"
+                type="answers"
+                column="email"
                 checked={settings.answerEmails}
                 onChange={(answerEmails) => save({ answerEmails })}
               />
@@ -177,14 +195,16 @@ function Notifications() {
             description="When a teammate mentions you in a note, by name or in a group."
             inApp={
               <Toggle
-                labelledBy="mentions in-app"
+                type="mentions"
+                column="in-app"
                 checked={settings.mentionsInApp}
                 onChange={(mentionsInApp) => save({ mentionsInApp })}
               />
             }
             email={
               <Toggle
-                labelledBy="mentions email"
+                type="mentions"
+                column="email"
                 checked={settings.mentionEmails}
                 onChange={(mentionEmails) => save({ mentionEmails })}
               />
@@ -196,14 +216,16 @@ function Notifications() {
             description="When a candidate answers the invitation to an interview you added."
             inApp={
               <Toggle
-                labelledBy="rsvps in-app"
+                type="rsvps"
+                column="in-app"
                 checked={settings.rsvpsInApp}
                 onChange={(rsvpsInApp) => save({ rsvpsInApp })}
               />
             }
             email={
               <Toggle
-                labelledBy="rsvps email"
+                type="rsvps"
+                column="email"
                 checked={settings.rsvpEmails}
                 onChange={(rsvpEmails) => save({ rsvpEmails })}
               />
@@ -229,37 +251,60 @@ function Type({
   email: ReactNode
 }) {
   return (
-    <TableRow className="hover:bg-transparent">
-      <th scope="row" className="py-4 pr-3 text-left font-normal">
+    <TableRow
+      role="row"
+      className="hover:bg-transparent max-sm:flex max-sm:flex-wrap max-sm:gap-x-6 max-sm:pt-4 max-sm:pb-2"
+    >
+      <th
+        role="rowheader"
+        scope="row"
+        className="py-4 pr-3 text-left font-normal max-sm:basis-full max-sm:p-0"
+      >
         <span id={id} className="block text-[17px] font-semibold">
           {name}
         </span>
-        <span className="block max-w-[45ch] text-[15px] leading-[1.45] text-pretty text-muted-foreground">
+        <span className="block text-[15px] leading-[1.45] text-pretty text-muted-foreground sm:max-w-[45ch]">
           {description}
         </span>
       </th>
-      <TableCell>{inApp}</TableCell>
-      <TableCell className="pr-0">{email}</TableCell>
+      <TableCell role="cell" className="max-sm:p-0">
+        {inApp}
+      </TableCell>
+      <TableCell role="cell" className="pr-0 max-sm:p-0">
+        {email}
+      </TableCell>
     </TableRow>
   )
 }
 
+/** Beside each control on a phone, where the headings are out of sight. It is
+ * already in the name of the control. */
+const ColumnName = ({ column }: { column: keyof typeof columns }) => (
+  <span aria-hidden className="text-[15px] sm:hidden">
+    {columns[column]}
+  </span>
+)
+
 function Toggle({
-  labelledBy,
+  type,
+  column,
   checked,
   onChange,
 }: {
-  /** The ids of its row and its column. */
-  labelledBy: string
+  /** The id of its row. */
+  type: string
+  /** The id of its column. */
+  column: keyof typeof columns
   checked: boolean
   onChange: (checked: boolean) => void
 }) {
   const hydrated = useHydrated()
   return (
     // As large as a finger needs. The outline is around all of it.
-    <label className="-ml-2 flex h-11 w-12 cursor-pointer items-center justify-center rounded-full has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ring">
+    <label className="-ml-2 flex h-11 w-12 cursor-pointer items-center justify-center rounded-full max-sm:-ml-1.5 max-sm:w-auto max-sm:gap-2 max-sm:px-1.5 has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ring">
+      <ColumnName column={column} />
       <Switch
-        aria-labelledby={labelledBy}
+        aria-labelledby={`${type} ${column}`}
         checked={checked}
         onCheckedChange={onChange}
         disabled={!hydrated}
