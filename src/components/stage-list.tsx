@@ -3,6 +3,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { sayNotSaved } from '#/components/actions.tsx'
 import {
+  confirmLeaving,
+  hasUnsavedText,
   useFormSave,
   useUnsavedQuestion,
 } from '#/components/candidate-stepper.tsx'
@@ -168,6 +170,10 @@ export function StageList({
   const isOpenPage = useIsOpen()
   const saveForm = useFormSave()
   useUnsavedQuestion()
+  /** Asks before the forms below a stage go away with something not saved. Undo
+   * needs no question: opening a form takes its note away. */
+  const keepsForms = (id: string) =>
+    hasUnsavedText(`main ${rowOf(id)} [data-panel] form`) && !confirmLeaving()
 
   const start = (next: Mode | undefined, text = '') => {
     setMode(next)
@@ -419,6 +425,8 @@ export function StageList({
                 const name = checkName(stage.id)
                 if (!name) return
                 if (name === stage.name) return cancel()
+                // A default stage is known by its name, so its forms would close.
+                if (stage.id === stage.name && keepsForms(stage.id)) return
                 await saveName(
                   name,
                   onRename(stage, name),
@@ -573,6 +581,7 @@ export function StageList({
                                 disabled={changes.busy}
                                 onClick={() => {
                                   if (applicants === 0) {
+                                    if (keepsForms(stage.id)) return
                                     start(undefined)
                                     void remove()
                                     return
@@ -623,7 +632,9 @@ export function StageList({
                           stage.automaticEmail ? 'canceled-emails' : undefined
                         }
                         disabled={changes.busy}
-                        onClick={() => remove(target)}
+                        onClick={() => {
+                          if (!keepsForms(stage.id)) void remove(target)
+                        }}
                       >
                         Move and delete
                       </Button>
