@@ -225,10 +225,13 @@ function ApplicationParts({
       ignoreBlocker: true,
     })
   }, [lostHash, navigate])
-  // Whoever opens the application has seen what they were told about it.
+  // Whoever opens the application has seen what they were told about it, but not
+  // what came after the page was read.
   const queryClient = useQueryClient()
+  const { newestUnread } = application
   useEffect(() => {
-    const which = { applicationId: application.id }
+    if (!newestUnread) return
+    const which = { applicationId: application.id, upTo: newestUnread }
     markRead({ data: which }).then(
       (marked) => {
         if (marked) void showNotificationsAsRead(queryClient, which)
@@ -236,7 +239,7 @@ function ApplicationParts({
       // They stay unread, and nobody has to do anything about that.
       () => {},
     )
-  }, [application.id, queryClient])
+  }, [application.id, newestUnread, queryClient])
   // Once the router is done with this page, and has scrolled it.
   const hash = useRouterState({
     select: ({ resolvedLocation }) =>

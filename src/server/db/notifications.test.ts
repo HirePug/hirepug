@@ -34,6 +34,7 @@ import * as jobs from '#/server/db/jobs.ts'
 import {
   addNotifications,
   countUnread,
+  findNewestUnread,
   listNotifications,
   markRead,
 } from '#/server/db/notifications.ts'
@@ -141,14 +142,12 @@ const setRole = (person: Viewer, role: Exclude<JobRole, 'lead'>) =>
   changeTeamRole(ada, jobId, person.userId, role)
 const items = async (viewer: Viewer) => (await listNotifications(viewer)).items
 const unread = async (viewer: Viewer) => (await countUnread(viewer)).older
-/** Up to a place that everything is before. */
-const markAll = (viewer: Viewer) =>
-  markRead(viewer, {
-    upTo: {
-      createdAt: '2100-01-01T00:00:00.000Z',
-      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
-    },
-  })
+/** A place that everything is before. */
+const farAhead = {
+  createdAt: '2100-01-01T00:00:00.000Z',
+  id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+}
+const markAll = (viewer: Viewer) => markRead(viewer, { upTo: farAhead })
 const types = async (viewer: Viewer) =>
   (await items(viewer)).map(({ type }) => type)
 
@@ -551,17 +550,24 @@ it('is only of one person in one company', async () => {
   for (const viewer of [adaElsewhere, spy, bea, dan]) {
     expect(await items(viewer)).toEqual([])
     expect(await unread(viewer)).toBe(0)
-    expect(await markRead(viewer, { applicationId: id })).toBe(false)
+    expect(await findNewestUnread(viewer, id)).toBeUndefined()
+    expect(await markRead(viewer, { upTo: farAhead, applicationId: id })).toBe(
+      false,
+    )
     expect(await markAll(viewer)).toBe(false)
   }
   expect(await unread(ada)).toBe(2)
 
   // Only what is about one application, and not that of a teammate.
-  expect(await markRead(ada, { applicationId: id })).toBe(true)
-  expect(await markRead(ada, { applicationId: id })).toBe(false)
+  const upTo = (await findNewestUnread(ada, id))!
+  // One that came after that stays unread.
+  await answer(id)
+  expect(await markRead(ada, { upTo, applicationId: id })).toBe(true)
+  expect(await markRead(ada, { upTo, applicationId: id })).toBe(false)
   expect(
     (await items(ada)).map((item) => [item.applicationId, item.isUnread]),
   ).toEqual([
+    [id, true],
     [other, true],
     [id, false],
   ])

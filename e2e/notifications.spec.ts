@@ -285,6 +285,16 @@ test('opening an application reads what is about it, for one person', async ({
   await page.getByRole('button', { name: 'Next candidate' }).click()
   await expect(heading(page, 'Ben Two')).toBeVisible()
   await expectNumber(page, '', 'Ben Two, Cook')
+
+  // One that came since a page was last open. What loaded less than a second ago
+  // would not be asked for again.
+  await tell(company, 'Ann One', 1, 'Olga%')
+  await page.clock.install()
+  await page.clock.fastForward(2000)
+  await page.getByRole('button', { name: 'Previous candidate' }).click()
+  await expect(heading(page, 'Ann One')).toBeVisible()
+  await expect.poll(() => unreadOf(company)).toEqual({ 'Mia Mate': 3 })
+  await expectNumber(page, '', 'Ann One, Cook')
 })
 
 test('the number stays in the title, whatever changes that', async ({

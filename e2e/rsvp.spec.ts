@@ -106,7 +106,9 @@ test('a candidate declines and accepts, and the team sees it', async ({
   await expect(main).toContainText(/When: Tuesday,? 6 January 2099 at 14:00 \(/)
   await expect(main).toContainText('Length: 60 minutes')
   expect(await visitor.content()).not.toMatch(/Rita|Olga|Secret|example\.com/)
-  await page.reload()
+  // The team's page is slow: its scripts start after the candidate's answer.
+  const release = await holdScripts(page)
+  await page.reload({ waitUntil: 'commit' })
   await expect(badge(page, 'No answer yet')).toBeVisible()
   await expect(answers(page)).toHaveCount(0)
 
@@ -116,6 +118,10 @@ test('a candidate declines and accepts, and the team sees it', async ({
     'To find another time, reply to the invitation email.',
   )
   await expect(button(visitor, 'Accept instead')).toBeEnabled()
+  await release()
+  await page.waitForLoadState('networkidle')
+  // It does not show the answer, so it does not mark it as read.
+  await expect(badge(page, 'No answer yet')).toBeVisible()
   await page.goto('/dashboard/feed')
   const told = page
     .getByRole('list', { name: 'Notifications' })
