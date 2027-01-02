@@ -84,6 +84,7 @@ import {
 import { PersonTags } from '#/components/tags.tsx'
 import { PoolButton } from '#/components/talent-pool.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
+import { closeMovedBack } from '#/components/stage-change.tsx'
 import { StageDrawer, StageRow } from '#/components/stage-drawer.tsx'
 import {
   LocalTime,
@@ -354,8 +355,11 @@ function Header({
     setBusy(false)
     return worked
   }
-  const change = (what: ApplicationChange, done: string) =>
-    report(changeApplication(id, what), done)
+  const change = (what: ApplicationChange, done: string) => {
+    // Another reason cancels no email.
+    if (what.action !== 'change_reason') closeMovedBack()
+    return report(changeApplication(id, what), done)
+  }
   const moveTo = (stage: { id: string; name: string }) =>
     change({ action: 'move', stageId: stage.id }, `Moved to ${stage.name}`)
   const hired = stages.find((stage) => stage.kind === 'hired')
@@ -628,6 +632,7 @@ function Header({
           otherwiseFocus={title}
           onReject={async (what) => {
             setBusy(true)
+            closeMovedBack()
             const saved = changeApplication(id, what)
             try {
               await saved

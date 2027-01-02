@@ -482,6 +482,149 @@ test('what an Undo said goes when the next change starts', async ({ page }) => {
   await expect(toast(page, '2 candidates moved to Offer')).toBeVisible()
 })
 
+/** Moves Noah Abara to Interview, with its automatic email, and then to Offer,
+ * and undoes that. The server saves the Undo, but its answer waits for `answer`. */
+async function undoWithoutAnswer(page: Page, board: string) {
+  await page.goto(board, { waitUntil: 'networkidle' })
+  for (const stage of ['Screening', 'Interview', 'Offer']) {
+    await button(page, 'Move Noah Abara to another stage').click()
+    await page.getByRole('menuitem', { name: stage }).click()
+    await expect(note(page)).toContainText(`Noah Abara moved to ${stage}`)
+  }
+  const saved = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    const body = route.request().postDataBuffer()?.toString('latin1')
+    if (!body?.includes('"isUndo":true')) return route.fallback()
+    const response = await route.fetch()
+    saved.resolve()
+    await held.promise
+    await route.fulfill({ response })
+  })
+  await button(note(page), 'Undo').click()
+  await saved.promise
+  return async () => {
+    // The page loads again after what the Undo says.
+    const reload = page.waitForRequest(
+      (request) =>
+        request.url().includes('/_serverFn/') && request.method() === 'GET',
+    )
+    held.resolve()
+    await (await reload).response()
+  }
+}
+
+const movedBack = 'Noah Abara moved back to Interview. Email in 30 minutes.'
+/** Checked long before it would go by itself. */
+const expectNotMovedBack = (page: Page) =>
+  expect(page.getByText(/moved back to/)).toHaveCount(0, { timeout: 1500 })
+
+test('what an Undo says after a change of page stays away when several people were changed since', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Overtaking Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara', 'Mary Moss'],
+  })
+  await automate('Overtaking Stages', 'Interview')
+  const openCandidates = async () => {
+    await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Candidates', exact: true }),
+    ).toBeVisible()
+  }
+
+  // Nothing was changed since.
+  let answer = await undoWithoutAnswer(page, board)
+  await openCandidates()
+  await expectNotMovedBack(page)
+  await answer()
+  await expect(toast(page, movedBack)).toBeVisible()
+
+  for (const [change, result] of [
+    [
+      async () => {
+        await button(page, 'Move to…').click()
+        await page.getByRole('menuitem', { name: 'Offer' }).click()
+      },
+      '2 candidates moved to Offer',
+    ],
+    [
+      async () => {
+        await button(page, 'Reject…').click()
+        await button(page.getByRole('dialog'), 'Reject').click()
+      },
+      '2 candidates rejected',
+    ],
+  ] as const) {
+    answer = await undoWithoutAnswer(page, board)
+    await openCandidates()
+    await page.getByRole('link', { name: 'Jobs', exact: true }).click()
+    await page.getByRole('link', { name: 'Draft' }).click()
+    await page.getByRole('link', { name: 'Designer', exact: true }).click()
+    await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+    await button(page, 'Table').click()
+    for (const name of ['Noah Abara', 'Mary Moss'])
+      await page.getByLabel(`Select ${name}`).check()
+    await change()
+    await expect(toast(page, result)).toBeVisible()
+    await answer()
+    await expectNotMovedBack(page)
+  }
+})
+
+test('what an Undo says stays away or goes when someone is changed on their own page', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Outrunning Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara', 'Mary Moss'],
+  })
+  await automate('Outrunning Stages', 'Interview')
+  const link = (name: string) =>
+    page.getByRole('main').getByRole('link', { name }).first()
+
+  // Moved.
+  let answer = await undoWithoutAnswer(page, board)
+  await link('Noah Abara').click()
+  await page.getByRole('combobox', { name: 'Stage' }).click()
+  await page.getByRole('option', { name: 'Offer' }).click()
+  await expect(toast(page, 'Moved to Offer')).toBeVisible()
+  await answer()
+  await expectNotMovedBack(page)
+
+  // Also when the later change fails.
+  answer = await undoWithoutAnswer(page, board)
+  await link('Noah Abara').click()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().postDataBuffer()?.includes('"action":"withdraw"')
+      ? route.abort()
+      : route.fallback(),
+  )
+  await button(page, 'Mark withdrawn').click()
+  await expect(
+    page.locator('[data-sonner-toast][data-type="error"]'),
+  ).toBeVisible()
+  await answer()
+  await expectNotMovedBack(page)
+
+  // It is on the screen already, and stays there while the mouse is on it.
+  answer = await undoWithoutAnswer(page, board)
+  await answer()
+  await toast(page, movedBack).hover()
+  await link('Mary Moss').press('Enter')
+  await button(page, 'Reject…').press('Enter')
+  const saving = await holdSending(page)
+  await expect(toast(page, movedBack)).toBeVisible()
+  await button(page.getByRole('dialog'), 'Reject').press('Enter')
+  // Before the change is saved.
+  await expectNotMovedBack(page)
+  saving.release()
+  await expect(toast(page, 'Rejected')).toBeVisible()
+})
+
 test('a move says that it emails someone, and Undo cancels that', async ({
   page,
 }) => {

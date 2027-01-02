@@ -53,9 +53,15 @@ export const tablesKey = [...jobsKey, 'applications']
 
 /** What the last Undo said. Not undefined, which would dismiss all messages. */
 let movedBack: string | number = ''
+/** The last change, while no other has started since, on any page. */
+let latest: StageChange | undefined
 
-/** For when the next change starts: the message can be untrue from then on. */
-export const closeMovedBack = () => toast.dismiss(movedBack)
+/** For when the next change starts: what an Undo said, or still would say once
+ * it is saved, can be untrue from then on. */
+export const closeMovedBack = () => {
+  latest = undefined
+  toast.dismiss(movedBack)
+}
 
 /**
  * Moves or rejects one person at once, on the board and in the tables, and
@@ -127,8 +133,10 @@ export function useStageChanges(
             ? { action: 'restore' }
             : { action: 'move', stageId: to.id, isUndo: undoes !== undefined },
       ),
-    onMutate: async ({ card, to }) => {
+    onMutate: async (started) => {
+      const { card, to } = started
       closeMovedBack()
+      latest = started
       setSaving((ids) => [...ids, card.id])
       await Promise.all([
         queryClient.cancelQueries({
@@ -155,8 +163,8 @@ export function useStageChanges(
         if (
           automatic &&
           typeof done.to === 'object' &&
-          // No newer change is on its way.
-          queryClient.isMutating({ mutationKey }) === 1
+          // No other change has started since.
+          latest === done
         ) {
           movedBack = toast.success(
             withAutomaticEmails(
