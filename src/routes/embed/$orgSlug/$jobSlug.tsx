@@ -22,8 +22,9 @@ export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
   gcTime: 0,
   preloadGcTime: 0,
   remountDeps: ({ params }) => params,
-  head: ({ loaderData }) =>
-    loaderData
+  head: ({ loaderData, match }) =>
+    // A failed page still has what was loaded ahead.
+    loaderData && match.status === 'success'
       ? {
           meta: [
             {

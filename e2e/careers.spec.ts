@@ -985,12 +985,16 @@ test('a job that was loaded ahead is never shown as it was then', async ({
     )
   using site = await website(script(baseURL, 'data-org="long-lookers"'))
   const visitor = await newVisitor(browser, baseURL)
-  // Remembers the old text and the form, however short they were there.
+  // Remembers the old text, also as the tab's title, and the form, however short they were there.
   await visitor.addInitScript(() =>
     new MutationObserver(() => {
       const body = document.querySelector('body')
       if (!body) return
-      if (body.innerText.includes('Swings high')) body.dataset.old = ''
+      if (
+        body.innerText.includes('Swings high') ||
+        document.title.startsWith('Acrobat ·')
+      )
+        body.dataset.old = ''
       if (body.innerText.includes('Full name')) body.dataset.form = ''
     }).observe(document, {
       childList: true,
