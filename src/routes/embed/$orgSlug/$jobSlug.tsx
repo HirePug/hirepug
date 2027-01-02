@@ -7,9 +7,13 @@ import { countsViews, getEmbeddedJob } from '#/lib/functions/careers.ts'
 
 export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
-  loader: ({ params, cause }) => {
-    countsViews.onLoad(cause, params)
-    return getEmbeddedJob({ data: params })
+  loader: {
+    // What was loaded ahead can be old, so it is not shown in the meantime.
+    staleReloadMode: 'blocking',
+    handler: ({ params, cause }) => {
+      countsViews.onLoad(cause, params)
+      return getEmbeddedJob({ data: params })
+    },
   },
   onEnter: countsViews.onEnter,
   shouldReload: onlyOnEnter,
@@ -18,8 +22,9 @@ export const Route = createFileRoute('/embed/$orgSlug/$jobSlug')({
   gcTime: 0,
   preloadGcTime: 0,
   remountDeps: ({ params }) => params,
-  head: ({ loaderData }) =>
-    loaderData
+  head: ({ loaderData, match }) =>
+    // A failed page still has what was loaded ahead.
+    loaderData && match.status === 'success'
       ? {
           meta: [
             {
