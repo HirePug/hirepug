@@ -119,6 +119,15 @@ export function getRouter() {
     router.subscribe('onResolved', () => {
       isLoadingShown = false
     })
+    // The router applies `preloadGcTime` only to what has loaded by the time
+    // that a page is shown. What still loads ahead then would be kept, and a
+    // jump in the history would show it, however old it is.
+    router.subscribe('onLoad', () =>
+      router.clearCache({
+        filter: ({ routeId }) =>
+          router.routesById[routeId].options.preloadGcTime === 0,
+      }),
+    )
   }
   return router
 }
