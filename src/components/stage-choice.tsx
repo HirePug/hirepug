@@ -53,6 +53,7 @@ export function StageChoice({
   const [saving, setSaving] = useState(false)
   const focusWhileSaving = useFocusWhileSaving(saving)
   const value = chosen?.id ?? current?.id ?? ''
+  const isUnsaved = value !== (current?.id ?? '')
   // It stays chosen, so that nothing is saved without it by accident.
   const gone =
     chosen?.id && !items.some(({ id }) => id === value) ? chosen : undefined
@@ -60,12 +61,13 @@ export function StageChoice({
     <form
       {...focusWhileSaving}
       method="post"
+      data-saving={saving ? '' : undefined}
       aria-label={`${label} of ${stage}`}
       onSubmit={async (event) => {
         event.preventDefault()
         if (saving || busy) return
         takeSecondClick()
-        if (value === (current?.id ?? '')) return onCancel()
+        if (!isUnsaved) return onCancel()
         setError('')
         setSaving(true)
         try {
@@ -83,6 +85,7 @@ export function StageChoice({
       <NativeSelectField
         label={label}
         name="choice"
+        data-unsaved={isUnsaved ? '' : undefined}
         autoFocus
         disabled={saving}
         value={value}

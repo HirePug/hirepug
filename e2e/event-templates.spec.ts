@@ -541,3 +541,261 @@ test('long event templates fit on a phone', async ({ page }) => {
   await expect(page.getByText(/25 minutes by phone/)).toBeVisible()
   await fits(page)
 })
+
+const question = 'You have unsaved changes. Leave without saving?'
+
+/** Answers the questions of the browser, and keeps them. */
+function answerQuestions(page: Page) {
+  const answers = { leave: false, asked: [] as string[] }
+  page.on('dialog', (asks) => {
+    answers.asked.push(asks.message())
+    return answers.leave ? asks.accept() : asks.dismiss()
+  })
+  return answers
+}
+
+/** Holds back every save until the function it returns is called. */
+async function holdSaves(page: Page) {
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await held.promise
+    await route.continue()
+  })
+  return async () => {
+    held.resolve()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+}
+
+test('Escape asks before it drops a change in a form below a row', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Event Escapes')
+  const answers = answerQuestions(page)
+  await open(page, '/settings/locations')
+  await button(page, 'Add location').click()
+  await page.getByLabel('Name of the new location').fill('Berlin')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Berlin added.')).toBeVisible()
+  await createDraft(page, 'Baker', 'Bread')
+  const stages = page.url().replace(/\/[^/]*$/, '/stages')
+
+  for (const [path, opener, name, label, menu, save] of [
+    [
+      '/settings/event-templates',
+      'Edit details of Phone screen',
+      'Details of Phone screen',
+      'Instructions (optional)',
+      'Type',
+      'Save details',
+    ],
+    [
+      '/settings/locations',
+      'Edit address of Berlin',
+      'Address of Berlin',
+      'Street and number',
+      'Country',
+      'Save address',
+    ],
+    [
+      '/settings/scorecards',
+      'Edit traits of Skills interview',
+      'Traits of Skills interview',
+      'Trait 1',
+      undefined,
+      'Save traits',
+    ],
+    [
+      stages,
+      'Scorecard of Interview',
+      'Scorecard of Interview',
+      'Trait 1',
+      'Start from',
+      'Save scorecard',
+    ],
+  ] as const) {
+    await test.step(name, async () => {
+      await open(page, path)
+      const opens = button(page, opener)
+      const panel = form(page, name)
+      const field = panel.getByLabel(label, { exact: true })
+      const expectClosed = async () => {
+        await expect(panel).toHaveCount(0)
+        await expect(opens).toBeFocused()
+      }
+      answers.asked = []
+      answers.leave = false
+
+      // Nothing changed, or put back.
+      await opens.click()
+      const saved = await field.inputValue()
+      await field.press('Escape')
+      await expectClosed()
+      await opens.click()
+      await field.fill('Typed')
+      await field.fill(saved)
+      await field.press('Escape')
+      await expectClosed()
+
+      await opens.click()
+      await field.fill('Typed')
+      await button(page, 'Cancel').click()
+      await expectClosed()
+      expect(answers.asked).toEqual([])
+
+      await opens.click()
+      await field.fill('Typed')
+      await field.press('Escape')
+      expect(answers.asked).toEqual([question])
+      await expect(field).toHaveValue('Typed')
+      await expect(field).toBeFocused()
+      if (menu) {
+        await panel.getByLabel(menu, { exact: true }).press('Escape')
+        await expect(field).toHaveValue('Typed')
+        expect(answers.asked).toEqual([question])
+      }
+      answers.leave = true
+      await field.press('Escape')
+      await expectClosed()
+      expect(answers.asked).toEqual([question, question])
+      await opens.click()
+      await expect(field).toHaveValue(saved)
+
+      answers.asked = []
+      await field.fill('Typed')
+      const release = await holdSaves(page)
+      await button(page, save).click()
+      await expect(button(page, save)).toBeDisabled()
+      await expect(button(page, save)).not.toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(panel).toHaveCount(0)
+      await release()
+      await expect(page.getByText(`${name} saved.`)).toBeVisible()
+      await opens.click()
+      await expect(field).toHaveValue('Typed')
+      expect(answers.asked).toEqual([])
+    })
+  }
+
+  await test.step('only about its own form', async () => {
+    await button(page, 'Scorecard of Offer').click()
+    await form(page, 'Scorecard of Interview')
+      .getByLabel('Trait 1', { exact: true })
+      .fill('Own')
+    const other = form(page, 'Scorecard of Offer')
+    await other.getByLabel('Trait 1', { exact: true }).press('Escape')
+    await expect(other).toHaveCount(0)
+    expect(answers.asked).toEqual([])
+  })
+})
+
+test('a choice below a stage that is not saved asks before leaving', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Event Choices'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const answers = answerQuestions(page)
+  const jobs = () =>
+    queryDatabase(
+      'open',
+      `select job.id from job join organization
+         on organization.id = job.organization_id where organization.name = $1`,
+      [company],
+    )
+  const duplicate = async () => {
+    await button(page, 'More').click()
+    await page.getByRole('menuitem', { name: 'Duplicate job' }).click()
+  }
+  const wouldAskBeforeReload = () =>
+    page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    )
+  await createDraft(page, 'Baker', 'Bread')
+  const stages = page.url().replace(/\/[^/]*$/, '/stages')
+
+  for (const [path, label, name] of [
+    [stages, 'Event template', 'Phone screen'],
+    ['/settings/stages', 'Event template', 'Phone screen'],
+    ['/settings/stages', 'Scorecard', 'Values interview'],
+  ] as const) {
+    await test.step(`${label} on ${path}`, async () => {
+      const opens = button(page, `${label} of Interview`)
+      const panel = form(page, `${label} of Interview`)
+      const menu = panel.getByLabel(label, { exact: true })
+      const none = `No ${label.toLowerCase()}`
+      const save = button(page, `Save ${label.toLowerCase()}`)
+      const leave = async () => {
+        await page
+          .getByRole('link', { name: 'Candidates', exact: true })
+          .click()
+        await expect(
+          page.getByRole('heading', { name: 'Candidates', level: 1 }),
+        ).toBeVisible()
+      }
+      const stays = async () => {
+        await expect.poll(() => answers.asked).toEqual([question])
+        await expect(menu.locator('option:checked')).toHaveText(name)
+        answers.asked = []
+      }
+      answers.asked = []
+      answers.leave = false
+      await open(page, path)
+      await opens.click()
+      await menu.selectOption(name)
+      if (path === stages) {
+        const before = await jobs()
+        await duplicate()
+        await stays()
+        expect(await jobs()).toEqual(before)
+      }
+      await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+      await stays()
+      expect(await wouldAskBeforeReload()).toBe(true)
+
+      // What the stage has, chosen again.
+      await menu.selectOption(none)
+      expect(await wouldAskBeforeReload()).toBe(false)
+      await leave()
+
+      for (const close of ['Cancel', 'Escape']) {
+        await open(page, path)
+        await opens.click()
+        await menu.selectOption(name)
+        if (close === 'Cancel') await button(page, close).click()
+        else await menu.press(close)
+        await expect(panel).toHaveCount(0)
+        await leave()
+      }
+
+      await open(page, path)
+      await opens.click()
+      await menu.selectOption(name)
+      const release = await holdSaves(page)
+      await save.click()
+      await expect(save).toBeDisabled()
+      expect(await wouldAskBeforeReload()).toBe(true)
+      await leave()
+      await release()
+      await expect.poll(wouldAskBeforeReload).toBe(false)
+
+      await open(page, path)
+      await expect(row(page, 'Interview')).toContainText(name)
+      await opens.click()
+      await menu.selectOption(none)
+      await save.click()
+      await expect(
+        page.getByText(`${label} of Interview removed.`),
+      ).toBeVisible()
+      if (path === stages) {
+        await duplicate()
+        await expect(
+          page.getByRole('heading', { name: 'Baker (copy)' }),
+        ).toBeVisible()
+      } else await leave()
+      expect(answers.asked).toEqual([])
+    })
+  }
+})

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { XIcon } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
+import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import {
   FieldShell,
@@ -190,7 +191,9 @@ export function TraitsEditor({
         if (
           event.key === 'Escape' &&
           !event.nativeEvent.isComposing &&
-          !(event.target instanceof HTMLSelectElement)
+          !(event.target instanceof HTMLSelectElement) &&
+          // What is being saved goes on.
+          (saving || !isChanged || confirmLeaving())
         ) {
           onCancel()
         }

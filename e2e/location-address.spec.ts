@@ -11,6 +11,11 @@ test('an address can be closed while something is being saved', async ({
   const search = page.getByLabel('Search locations')
   const press = (name: string) =>
     page.getByRole('button', { name, exact: true }).click()
+  let asked = 0
+  page.on('dialog', (dialog) => {
+    asked++
+    return dialog.accept()
+  })
   for (const name of ['Berlin', 'Rome']) {
     // Works once React is ready.
     await expect(async () => {
@@ -28,6 +33,7 @@ test('an address can be closed while something is being saved', async ({
     for (const close of ['Cancel', 'Escape']) {
       for (const fails of [true, false]) {
         const what = `${own} ${close} ${fails}`
+        asked = 0
         await press('Edit address of Berlin')
         await street.fill(what)
         const { promise, resolve } = Promise.withResolvers<void>()
@@ -42,6 +48,8 @@ test('an address can be closed while something is being saved', async ({
         ).toBeDisabled()
         if (close === 'Cancel') await press('Cancel')
         else await street.press('Escape')
+        // About what is typed, unless that is what is being saved.
+        expect(asked).toBe(!own && close === 'Escape' ? 1 : 0)
         await expect(street).toHaveCount(0)
         await search.fill('e')
         resolve()

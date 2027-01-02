@@ -186,6 +186,7 @@ test('the traits editor moves the focus along, and stops at ten', async ({
   await expect(
     editor.getByText('A scorecard has at most 10 traits.'),
   ).toBeVisible()
+  page.once('dialog', (dialog) => dialog.accept())
   await page.keyboard.press('Escape')
   await expect(editor).toHaveCount(0)
   await expect(button(page, 'Edit traits of Skills interview')).toBeFocused()
@@ -518,9 +519,12 @@ test('typed traits are not dropped for another edit unasked', async ({
     await trait(editor, 1).fill('Speed')
     if (close === 'Cancel') await button(editor, 'Cancel').click()
     else await page.keyboard.press('Escape')
+    // Escape has asked already.
+    expect(answers.asked).toEqual(close === 'Cancel' ? [] : [question])
     await button(page, 'Add scorecard').click()
     await expect(newName).toBeVisible()
   }
+  answers.asked = []
   await edit.click()
   await trait(editor, 1).fill('Speed')
   await button(editor, 'Save traits').click()

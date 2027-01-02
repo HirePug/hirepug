@@ -352,6 +352,7 @@ test('an address is entered, changed and cleared by keyboard', async ({
     await expect(street).toBeFocused({ timeout: 1000 })
   }).toPass()
   await street.fill('Elsewhere')
+  page.once('dialog', (dialog) => dialog.accept())
   await page.keyboard.press('Escape')
   await expect(edit).toBeFocused()
   await edit.press('Enter')
