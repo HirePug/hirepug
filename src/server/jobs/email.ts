@@ -171,16 +171,20 @@ export async function forgetInvitations(tx: Tx, orgId: string): Promise<void> {
       and data->>'text' like '%/invite/' || ${invitation.id} || '%'`)
 }
 
-/** Whether the queue still has an attempt to send a scheduled email. One that was
- * moved to another time has a job for each time. */
+/** Whether the queue still has an attempt to send a scheduled email at its time.
+ * One that was moved has a job for each time, and that for a later one does not
+ * count. A retry always does: the queue moves its start. */
 export async function hasAttemptLeft(
   tx: Tx,
   recordId: string,
 ): Promise<boolean> {
   const { rows } = await tx.execute(sql`
     select from pgboss.job where name = ${SCHEDULED_QUEUE}
-      and state in ('created', 'retry', 'active')
       and data->>'recordId' = ${recordId}
+      and (state in ('retry', 'active') or state = 'created' and start_after <= (
+        select ${emailMessage.scheduledFor} from ${emailMessage}
+        where ${eq(emailMessage.id, recordId)}
+      ))
     limit 1`)
   return rows.length > 0
 }

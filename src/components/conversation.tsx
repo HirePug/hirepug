@@ -122,6 +122,11 @@ export function isOnScreen(element: HTMLElement) {
   return top >= 0 && bottom <= window.innerHeight
 }
 
+/** Whether it is in a closed <details>. It then has a size and a place all the
+ * same, but nobody sees it, and it moves nothing below it. */
+const isInClosed = (element: HTMLElement) =>
+  element.closest('details:not([open])') !== null
+
 /** Remembers where an edge of an element is on the screen. Returns what moves the
  * page so that it is there again. */
 function rememberPlace(element: HTMLElement, edge: 'top' | 'bottom') {
@@ -155,10 +160,8 @@ class HoldBelow extends Component<{ children: ReactNode }> {
     const box = this.box.current
     const last = box?.querySelector(':scope > ol > li:last-child')
     const { bottom = 0, height = 0 } = last?.getBoundingClientRect() ?? {}
-    // Nothing has a height in a tab that is not open. In a closed <details> it
-    // has one all the same, and what comes below it does not move.
-    if (!box || height === 0 || bottom > 0) return null
-    if (box.closest('details:not([open])')) return null
+    // Nothing has a height in a tab that is not open.
+    if (!box || height === 0 || bottom > 0 || isInClosed(box)) return null
     const before = box.offsetHeight
     const restore = rememberPlace(box, 'bottom')
     return () => {
@@ -199,7 +202,8 @@ function useInPlace<T extends number | undefined>(
       const change = () => setShown(value)
       const element = find()
       const { top = 0, bottom = 0 } = element?.getBoundingClientRect() ?? {}
-      if (element && bottom > 0 && top < window.innerHeight)
+      const isSeen = bottom > 0 && top < window.innerHeight
+      if (element && isSeen && !isInClosed(element))
         keepInPlace(element, change)
       else change()
     })
@@ -303,6 +307,7 @@ export function OlderEmailsButton({
   /** How many were not loaded then. With fewer, the error is not true any more.
    * More is no reason: an old email can be attached by hand. */
   const [failedAt, setFailedAt] = useState<number>()
+  if (failedAt !== undefined && count < failedAt) setFailedAt(undefined)
   async function press(button: HTMLElement) {
     if (loading) return
     setState('loading')
@@ -339,9 +344,7 @@ export function OlderEmailsButton({
         {state === 'slow' && 'Loading…'}
       </span>
       <FormError>
-        {failedAt !== undefined &&
-          count >= failedAt &&
-          'Could not load older emails. Try again.'}
+        {failedAt !== undefined && 'Could not load older emails. Try again.'}
       </FormError>
     </div>
   )
