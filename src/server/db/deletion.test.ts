@@ -17,6 +17,7 @@ import {
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import { describeAudit } from '#/lib/audit.ts'
+import type { RetentionPeriods } from '#/lib/schemas.ts'
 import { saveApplication } from '#/server/applications.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import { handleBillingWebhook } from '#/server/billing/webhook.ts'
@@ -883,25 +884,60 @@ it('a time limit that a teammate changed in the meantime is not replaced', async
   )
   const winner = await savedNow()
   expect([theirs, mine]).toContainEqual(winner)
-  expect(answers).toEqual([winner, winner])
+  expect(answers.map((answer) => answer.periods)).toEqual([winner, winner])
   expect(await changes()).toBe(1)
+
+  const save = async (
+    periods: RetentionPeriods | null,
+    seen: RetentionPeriods | null,
+  ) => (await deletion.setRetention(orgA, ada, periods, seen)).periods
 
   // Not turned off by someone who saw other periods either.
   const other = samePeriod(60)
-  expect(await deletion.setRetention(orgA, ada, null, other)).toEqual(winner)
+  expect(await save(null, other)).toEqual(winner)
   // What is saved already is fine, whatever they saw.
-  expect(await deletion.setRetention(orgA, ada, winner, other)).toEqual(winner)
+  expect(await save(winner, other)).toEqual(winner)
   expect(await savedNow()).toEqual(winner)
   expect(await changes()).toBe(1)
 
-  expect(await deletion.setRetention(orgA, ada, other, winner)).toEqual(other)
+  expect(await save(other, winner)).toEqual(other)
   expect(await savedNow()).toEqual(other)
-  expect(await deletion.setRetention(orgA, ada, mine, null)).toEqual(other)
-  expect(await deletion.setRetention(orgA, ada, null, other)).toBeNull()
+  expect(await save(mine, null)).toEqual(other)
+  expect(await save(null, other)).toBeNull()
   // And not turned on again.
-  expect(await deletion.setRetention(orgA, ada, mine, other)).toBeNull()
+  expect(await save(mine, other)).toBeNull()
   expect(await savedNow()).toBeNull()
   expect(await changes()).toBe(3)
+})
+
+it('tells only the person who saved the time limits that they are theirs', async () => {
+  const periods = samePeriod(90)
+  const areMine = () =>
+    Promise.all(
+      [ada, spy].map(
+        async (id) => (await deletion.findRetention(orgA, id)).mine,
+      ),
+    )
+  expect(await areMine()).toEqual([false, false])
+
+  await deletion.setRetention(orgA, spy, periods, null)
+  expect(await areMine()).toEqual([false, true])
+  // Refused, or saved already: still not hers.
+  for (const choice of [samePeriod(30), periods])
+    expect(await deletion.setRetention(orgA, ada, choice, null)).toEqual({
+      periods,
+      mine: false,
+    })
+  // Nor by what she saves elsewhere.
+  await deletion.setRetention(orgB, ada, periods, null)
+  expect(await deletion.findRetention(orgA, ada)).toEqual({
+    periods,
+    mine: false,
+  })
+
+  await deletion.setRetention(orgA, ada, null, periods)
+  await deletion.setRetention(orgA, ada, periods, null)
+  expect(await areMine()).toEqual([true, false])
 })
 
 it('the box to be kept for longer is of one company only', async () => {

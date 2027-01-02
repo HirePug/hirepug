@@ -28,10 +28,10 @@ import { getEnv } from '#/server/env.ts'
 
 export const getPrivacySettings = createServerFn()
   .middleware([requireAdmin])
-  .handler(async ({ context: { orgId } }) => {
+  .handler(async ({ context: { orgId, user } }) => {
     const organization = (await findOrganization(orgId))!
     return {
-      periods: deletion.periodsOf(organization),
+      ...(await deletion.findRetention(orgId, user.id)),
       consent: {
         text: organization.retentionConsentText,
         required: organization.retentionConsentRequired,

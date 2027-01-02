@@ -192,8 +192,9 @@ const savedNow = (periods: RetentionPeriods | null) =>
 
 type Save = {
   form: Form
-  /** Of the page that it was pressed on, to tell pages apart. */
-  button: RefObject<HTMLButtonElement | null>
+  /** Of the page that it was pressed on, to tell pages apart. Gone once its choice
+   * was discarded. */
+  button?: RefObject<HTMLButtonElement | null>
   /** It has ended, but it may be stored without the page knowing. */
   ended?: boolean
 }
@@ -236,25 +237,30 @@ function PrivacySettings() {
 
   const key = keyOf(data.periods)
   if (key !== keyOf(periodsIn(saved))) {
-    const own = [...unsettled].find(
-      (save) => keyOf(periodsIn(save.form)) === key,
-    )
+    const sent = [...unsettled]
+    const own = data.mine
+      ? sent.find((save) => keyOf(periodsIn(save.form)) === key)
+      : undefined
     const now =
       own?.form ??
       // Without periods, there is nothing newer to show for them.
       (data.periods ? formFor(data.periods) : { ...saved, on: false })
-    // What they changed since their own save stays a change.
-    const next = own?.button === saveButton ? form : follow(form, saved, now)
+    // What they sent from this form, and changed in it since, stays as it is.
+    const next =
+      own && sent.some(({ button }) => button === saveButton)
+        ? form
+        : follow(form, saved, now)
     const choice = keyOf(periodsIn(form))
     const isSame = choice === key
     const moves = keyOf(periodsIn(next)) !== choice
+    const isSaved = keyOf(periodsIn(next)) === key
     setSaved(now)
     setForm(next)
     if (asking && isSame) setNews('same')
     else if (!own) setNews('theirs')
     else if (asking && moves) setNews('own')
     if (!own || isSame || moves) setAsking(false)
-    if (!own || isSame) {
+    if (!own || isSaved) {
       // The answer to their own save was lost, or it tells this itself.
       setDone(own && !asking && !pending ? key : undefined)
       setFailure(undefined)
@@ -360,30 +366,33 @@ function PrivacySettings() {
     }
     /** What is saved afterwards: something else, if a teammate saved that and this
      * person had not seen it yet. */
-    let now = data.periods
+    let now: Awaited<ReturnType<typeof saveRetention>> = data
     const isStored = ({ form: sent }: Save) =>
-      keyOf(periodsIn(sent)) === keyOf(now)
+      keyOf(periodsIn(sent)) === keyOf(now.periods)
     try {
       await saveForm(async () => {
-        do now = await saveRetention({ data: { periods, seen: now } })
-        while (!isStored(save) && earlier.some(isStored))
+        do now = await saveRetention({ data: { periods, seen: now.periods } })
+        while (!isStored(save) && now.mine && earlier.some(isStored))
       })
       if (!isStored(save)) unsettled.delete(save)
       if (latest === save) {
-        if (!isStored(save))
+        if (!isStored(save)) {
           say(
-            `was not saved, because someone else changed it. ${savedNow(now)}`,
+            `was not saved, because someone else changed it. ${savedNow(now.periods)}`,
           )
+          // Also when the page had loaded it before this answer.
+          setNews('theirs')
+        }
         queryClient.setQueryData(
           privacySettingsQuery.queryKey,
-          (before) => before && { ...before, periods: now },
+          (before) => before && { ...before, ...now },
         )
         // Also for a page that is still opening: what it loads can be older.
         await queryClient.invalidateQueries({
           ...privacySettingsQuery,
           refetchType: 'all',
         })
-        setDone(keyOf(now))
+        if (isStored(save)) setDone(keyOf(now.periods))
         // Later, when an open page has seen what is saved.
         setTimeout(() => {
           for (const settled of [...earlier, save]) unsettled.delete(settled)
@@ -392,9 +401,10 @@ function PrivacySettings() {
     } catch (error) {
       const known = queryClient.getQueryData(privacySettingsQuery.queryKey)
       if (latest === save) {
-        // The answer was lost, but the page has loaded what it did.
+        // The answer was lost, but the page has loaded what it did, or a teammate
+        // saved the same.
         if (known && keyOf(known.periods) === keyOf(periods)) {
-          setDone(keyOf(periods))
+          if (known.mine) setDone(keyOf(periods))
         } else {
           say(
             `${isUnreachable(error) ? 'may not have been' : 'was not'} saved. ${errorMessage(error)}`,
@@ -571,7 +581,10 @@ function PrivacySettings() {
             setAsked(tonight)
             setAsking(true)
           }}
-          onDiscard={() => put(saved)}
+          onDiscard={() => {
+            for (const save of unsettled) delete save.button
+            put(saved)
+          }}
           note={note}
         />
       </Section>

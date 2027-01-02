@@ -39,6 +39,7 @@ import {
   activity,
   application,
   applicationTable,
+  auditLog,
   candidate,
   candidateTable,
   deletedOrganization,
@@ -455,8 +456,42 @@ const isSame = (one: RetentionPeriods | null, other: RetentionPeriods | null) =>
   one?.withConsent === other?.withConsent &&
   one?.withoutConsent === other?.withoutConsent
 
+/** The periods, and whether this person is who saved them. */
+export async function findRetention(
+  orgId: string,
+  userId: string,
+  db: Tx | ReturnType<typeof getDb> = getDb(),
+) {
+  const last = db
+    .select({ actorId: auditLog.actorId })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.organizationId, orgId),
+        eq(auditLog.type, 'retention_changed'),
+      ),
+    )
+    .orderBy(desc(auditLog.createdAt))
+    .limit(1)
+    .as('last')
+  // In one query, so that the two belong together.
+  const [found] = await db
+    .select({
+      retentionDaysWithConsent: organization.retentionDaysWithConsent,
+      retentionDaysWithoutConsent: organization.retentionDaysWithoutConsent,
+      actorId: last.actorId,
+    })
+    .from(organization)
+    .leftJoin(last, sql`true`)
+    .where(eq(organization.id, orgId))
+  return {
+    periods: found ? periodsOf(found) : null,
+    mine: found?.actorId === userId,
+  }
+}
+
 /** Saves the periods, unless a teammate changed them since this person saw them.
- * Returns what is saved afterwards. */
+ * Returns what is saved afterwards, as `findRetention` does. */
 export function setRetention(
   orgId: string,
   actorId: string,
@@ -466,7 +501,8 @@ export function setRetention(
 ) {
   return getDb().transaction(async (tx) => {
     const before = (await lockPeriods(tx, orgId, 'no key update')) ?? null
-    if (isSame(before, periods) || !isSame(before, seen)) return before
+    if (isSame(before, periods) || !isSame(before, seen))
+      return findRetention(orgId, actorId, tx)
     await tx
       .update(organization)
       .set({
@@ -478,7 +514,7 @@ export function setRetention(
       from: before,
       to: periods,
     })
-    return periods
+    return { periods, mine: true }
   })
 }
 
