@@ -1,6 +1,7 @@
 import { PgBoss } from 'pg-boss'
 import { getEnv } from '#/server/env.ts'
 import { registerClosingDates } from '#/server/jobs/closing-dates.ts'
+import { registerCustomDomains } from '#/server/jobs/custom-domains.ts'
 import { createEmailQueue, registerEmailWorker } from '#/server/jobs/email.ts'
 import { registerDailyEmails } from '#/server/jobs/daily-emails.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
@@ -18,7 +19,7 @@ import {
 import { runtime } from '#/server/runtime.ts'
 
 export async function startBoss(): Promise<void> {
-  const { DATABASE_URL, WORKER_MODE } = getEnv()
+  const { CUSTOM_DOMAINS_ENABLED, DATABASE_URL, WORKER_MODE } = getEnv()
   const worker = WORKER_MODE !== 'off'
 
   const boss = new PgBoss({
@@ -55,6 +56,7 @@ export async function startBoss(): Promise<void> {
     await registerWebhookWorker(boss)
     await registerRetention(boss)
     await registerClosingDates(boss)
+    if (CUSTOM_DOMAINS_ENABLED) await registerCustomDomains(boss)
     runtime.workerRunning = true
   }
   console.log(`[worker] mode: ${WORKER_MODE}`)

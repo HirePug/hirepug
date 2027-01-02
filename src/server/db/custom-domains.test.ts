@@ -1,0 +1,402 @@
+import { eq } from 'drizzle-orm'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+import { describeAudit } from '#/lib/audit.ts'
+import { txtRecord } from '#/lib/custom-domain.ts'
+import { listAuditLog } from '#/server/db/audit.ts'
+import { getDb } from '#/server/db/client.ts'
+import * as domains from '#/server/db/custom-domains.ts'
+import { deleteOrganization } from '#/server/db/deletion.ts'
+import {
+  customDomain,
+  emailMessage,
+  member,
+  organization,
+  user,
+} from '#/server/db/schema.ts'
+import { getEnv } from '#/server/env.ts'
+import { createEmailQueue } from '#/server/jobs/email.ts'
+import { runtime } from '#/server/runtime.ts'
+import { PgBoss } from 'pg-boss'
+
+const host = 'jobs.acme.com'
+const target = 'sites.hirepug.test'
+const taken = 'Another company on HirePug already uses this domain.'
+const noCname = `No CNAME record found for ${host}.`
+const noTxt = `The TXT record at _hirepug.${host} is missing or has another value.`
+const DAY = 24 * 60 * 60 * 1000
+
+/** What the fake DNS has. Without an entry, there is no such record. */
+let cname: Record<string, string>
+let txt: Record<string, string[]>
+let isDown: boolean
+
+vi.mock('#/server/drivers/dns/index.ts', () => ({
+  getDnsDriver: () => ({
+    cname: async (name: string) => {
+      if (isDown) throw new Error('ESERVFAIL')
+      return cname[name] ? [cname[name]] : []
+    },
+    txt: async (name: string) => {
+      if (isDown) throw new Error('ESERVFAIL')
+      return txt[name] ?? []
+    },
+  }),
+}))
+
+let boss: PgBoss
+let orgA: string
+let orgB: string
+let ada: string
+let bob: string
+
+beforeAll(async () => {
+  boss = new PgBoss(process.env.DATABASE_URL!)
+  await boss.start()
+  await createEmailQueue(boss)
+  runtime.boss = boss
+  return () => boss.stop()
+})
+
+beforeEach(async () => {
+  Object.assign(getEnv(), {
+    APP_URL: 'https://app.hirepug.test',
+    CAREERS_URL: 'https://careers.hirepug.test',
+    CUSTOM_DOMAINS_ENABLED: true,
+    CUSTOM_DOMAIN_CNAME_TARGET: target,
+  })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  cname = {}
+  txt = {}
+  isDown = false
+  await getDb().delete(organization)
+  await getDb().delete(user)
+  const people = await getDb()
+    .insert(user)
+    .values(
+      ['Ada', 'Bob', 'Adam', 'Mia'].map((name) => ({
+        name,
+        email: `${name.toLowerCase()}@x.com`,
+      })),
+    )
+    .returning()
+  const orgs = await getDb()
+    .insert(organization)
+    .values([
+      { name: 'Acme', slug: 'acme' },
+      { name: 'Other', slug: 'other' },
+    ])
+    .returning()
+  const [a, b, admin, plain] = people.map(({ id }) => id)
+  ada = a!
+  bob = b!
+  orgA = orgs[0]!.id
+  orgB = orgs[1]!.id
+  await getDb()
+    .insert(member)
+    .values([
+      { organizationId: orgA, userId: ada, role: 'owner' },
+      { organizationId: orgA, userId: admin!, role: 'admin' },
+      { organizationId: orgA, userId: plain!, role: 'member' },
+      { organizationId: orgB, userId: bob, role: 'owner' },
+    ])
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const entryOf = async (orgId: string) =>
+  (await domains.getCustomDomain(orgId))!.entry
+
+/** Adds the domain, and returns it. */
+async function add(orgId = orgA, actorId = ada, text = host) {
+  expect(await domains.addCustomDomain(orgId, actorId, text)).toBeNull()
+  return (await entryOf(orgId))!
+}
+
+const check = (orgId: string, id: string) =>
+  domains.checkCustomDomain(orgId, orgId === orgA ? ada : bob, id)
+
+/** Creates the right records of a company at the DNS provider. */
+function createRecords({ hostname, code }: { hostname: string; code: string }) {
+  cname[hostname] = target
+  const { name, value } = txtRecord(hostname, code)
+  txt[name] = ['v=something-else', value]
+}
+
+/** Moves the clock, and nothing that the database waits with. */
+const setNow = (ms: number) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: ms })
+}
+
+const auditOf = async (orgId: string) =>
+  (await listAuditLog(orgId, { group: 'Careers domain' })).rows
+    .map(
+      ({ actor, type, data }) =>
+        `${actor ?? 'HirePug'}: ${describeAudit(type, data)}`,
+    )
+    .reverse()
+
+it('has nothing to show while the feature is off', async () => {
+  await add()
+  Object.assign(getEnv(), { CUSTOM_DOMAINS_ENABLED: false })
+  expect(await domains.getCustomDomain(orgA)).toBeNull()
+})
+
+it('adds one domain, tidied, and refuses a second', async () => {
+  const entry = await add(orgA, ada, 'https://Jobs.Acme.com/')
+  expect(entry).toMatchObject({
+    hostname: host,
+    status: 'pending',
+    lastCheckedAt: null,
+  })
+  // A second press, or a teammate with the same one.
+  expect(await domains.addCustomDomain(orgA, ada, host)).toBeNull()
+  expect(await domains.addCustomDomain(orgA, ada, 'work.acme.com')).toBe(
+    `Your company already has ${host}. Remove it first.`,
+  )
+  expect(await entryOf(orgA)).toEqual(entry)
+  expect(await auditOf(orgA)).toEqual([`Ada: Added the careers domain ${host}`])
+})
+
+it.each(['app.hirepug.test', 'careers.hirepug.test', target])(
+  'refuses %s, which is of HirePug itself',
+  async (text) => {
+    expect(await domains.addCustomDomain(orgA, ada, text)).toBe(
+      'This address belongs to HirePug itself.',
+    )
+    expect(await entryOf(orgA)).toBeNull()
+  },
+)
+
+describe('the check', () => {
+  it('verifies with the right records, whatever the letters and the last dot', async () => {
+    const entry = await add()
+    createRecords(entry)
+    cname[host] = 'Sites.HirePug.Test.'
+    expect(await check(orgA, entry.id)).toEqual([])
+    const verified = await entryOf(orgA)
+    expect(verified).toMatchObject({ status: 'verified', code: entry.code })
+    expect(verified!.verifiedAt).toBeInstanceOf(Date)
+
+    // Again, and nothing is new.
+    expect(await check(orgA, entry.id)).toEqual([])
+    expect((await entryOf(orgA))!.verifiedAt).toEqual(verified!.verifiedAt)
+    expect(await auditOf(orgA)).toEqual([
+      `Ada: Added the careers domain ${host}`,
+      `Ada: Verified the careers domain ${host}`,
+    ])
+  })
+
+  it('says what is wrong with each record', async () => {
+    const entry = await add()
+    const failsWith = async (...problems: string[]) => {
+      expect(await check(orgA, entry.id)).toEqual(problems)
+      expect(await entryOf(orgA)).toMatchObject({
+        status: 'failed',
+        verifiedAt: null,
+        lastCheckedAt: expect.any(Date),
+      })
+    }
+    await failsWith(noCname, noTxt)
+    createRecords(entry)
+    delete cname[host]
+    await failsWith(noCname)
+    cname[host] = 'x.example.net'
+    await failsWith(
+      `The CNAME record of ${host} points at x.example.net, not at ${target}.`,
+    )
+    createRecords({ ...entry, code: 'of-another-company' })
+    await failsWith(noTxt)
+  })
+
+  it('changes nothing when DNS does not answer', async () => {
+    const entry = await add()
+    isDown = true
+    await expect(check(orgA, entry.id)).rejects.toThrow(
+      "We couldn't look up your DNS just now. Try again.",
+    )
+    expect(await entryOf(orgA)).toEqual(entry)
+
+    isDown = false
+    createRecords(entry)
+    await check(orgA, entry.id)
+    const verified = await entryOf(orgA)
+    isDown = true
+    await expect(check(orgA, entry.id)).rejects.toThrow("We couldn't look up")
+    expect(await entryOf(orgA)).toEqual(verified)
+  })
+})
+
+describe('two companies with one hostname', () => {
+  it('both can add it, and only one can have it verified', async () => {
+    const a = await add()
+    const b = await add(orgB, bob)
+    expect(b.code).not.toBe(a.code)
+    createRecords(b)
+    expect(await check(orgA, a.id)).toEqual([noTxt])
+    expect(await check(orgB, b.id)).toEqual([])
+
+    // Also with the right code of its own.
+    createRecords(a)
+    expect(await check(orgA, a.id)).toEqual([taken])
+    expect((await entryOf(orgA))!.status).toBe('failed')
+    await domains.removeCustomDomain(orgA, ada, a.id)
+    expect(await domains.addCustomDomain(orgA, ada, host)).toBe(taken)
+
+    await domains.removeCustomDomain(orgB, bob, b.id)
+    const again = await add()
+    createRecords(again)
+    expect(await check(orgA, again.id)).toEqual([])
+  })
+
+  it('only one gets it when both check at the same moment', async () => {
+    const a = await add()
+    const b = await add(orgB, bob)
+    createRecords(a)
+    txt[`_hirepug.${host}`]!.push(txtRecord(host, b.code).value)
+    const results = await Promise.all([check(orgA, a.id), check(orgB, b.id)])
+    expect(results).toContainEqual([])
+    expect(results).toContainEqual([taken])
+  })
+
+  it('neither sees, checks or removes the domain of the other', async () => {
+    const entry = await add()
+    createRecords(entry)
+    expect(await entryOf(orgB)).toBeNull()
+    await expect(check(orgB, entry.id)).rejects.toThrow('removed')
+    await domains.removeCustomDomain(orgB, bob, entry.id)
+    expect(await entryOf(orgA)).toEqual(entry)
+    expect(await auditOf(orgB)).toEqual([])
+  })
+})
+
+it('gives a new code after removing, and logs both', async () => {
+  const entry = await add()
+  await domains.removeCustomDomain(orgA, ada, entry.id)
+  // A teammate with the same page open.
+  await domains.removeCustomDomain(orgA, ada, entry.id)
+  expect(await entryOf(orgA)).toBeNull()
+  expect((await add()).code).not.toBe(entry.code)
+  expect(await auditOf(orgA)).toEqual([
+    `Ada: Added the careers domain ${host}`,
+    `Ada: Removed the careers domain ${host}`,
+    `Ada: Added the careers domain ${host}`,
+  ])
+})
+
+it('goes with its company', async () => {
+  await add()
+  await deleteOrganization(orgA, 'Acme')
+  expect(await getDb().select().from(customDomain)).toEqual([])
+})
+
+describe('the daily check', () => {
+  const start = Date.now()
+  const emails = () =>
+    getDb()
+      .select({ to: emailMessage.to, subject: emailMessage.subject })
+      .from(emailMessage)
+      .where(eq(emailMessage.organizationId, orgA))
+      .orderBy(emailMessage.to)
+
+  /** A verified domain whose records are gone. */
+  async function loseRecords() {
+    const entry = await add()
+    createRecords(entry)
+    await check(orgA, entry.id)
+    cname = {}
+    return entry
+  }
+
+  it('verifies a domain whose records are right by now', async () => {
+    const entry = await add()
+    const other = await add(orgB, bob, 'work.other.com')
+    await domains.checkAllCustomDomains()
+    expect((await entryOf(orgA))!.status).toBe('failed')
+    createRecords(entry)
+    createRecords(other)
+    await domains.checkAllCustomDomains()
+    expect((await entryOf(orgA))!.status).toBe('verified')
+    expect((await entryOf(orgB))!.status).toBe('verified')
+    expect(await auditOf(orgA)).toEqual([
+      `Ada: Added the careers domain ${host}`,
+      `HirePug: Verified the careers domain ${host}`,
+    ])
+  })
+
+  it('takes a domain back after 7 days without its records, and tells owners and admins once', async () => {
+    await loseRecords()
+    setNow(start + DAY)
+    await domains.checkAllCustomDomains()
+    for (const days of [2, 7.9]) {
+      setNow(start + days * DAY)
+      await domains.checkAllCustomDomains()
+      expect(await entryOf(orgA)).toMatchObject({
+        status: 'verified',
+        failingSince: new Date(start + DAY),
+      })
+    }
+    expect(await emails()).toEqual([])
+
+    setNow(start + 8 * DAY)
+    await domains.checkAllCustomDomains()
+    expect(await entryOf(orgA)).toMatchObject({
+      status: 'pending',
+      verifiedAt: null,
+      failingSince: null,
+    })
+    setNow(start + 9 * DAY)
+    await domains.checkAllCustomDomains()
+    const subject = `Your careers domain ${host} is no longer verified`
+    expect(await emails()).toEqual([
+      { to: 'ada@x.com', subject },
+      { to: 'adam@x.com', subject },
+    ])
+    expect((await auditOf(orgA)).slice(2)).toEqual([
+      `HirePug: The careers domain ${host} is no longer verified`,
+    ])
+    // Free for the other company.
+    await add(orgB, bob)
+  })
+
+  it('counts the 7 days again after a pass', async () => {
+    const entry = await loseRecords()
+    setNow(start + DAY)
+    // By hand, it does the same.
+    expect(await check(orgA, entry.id)).toEqual([noCname])
+    expect((await entryOf(orgA))!.status).toBe('verified')
+    createRecords(entry)
+    setNow(start + 5 * DAY)
+    await domains.checkAllCustomDomains()
+    expect((await entryOf(orgA))!.failingSince).toBeNull()
+    cname = {}
+    for (const days of [6, 12]) {
+      setNow(start + days * DAY)
+      await domains.checkAllCustomDomains()
+      expect((await entryOf(orgA))!.status).toBe('verified')
+    }
+  })
+
+  it('goes on with the others after a failure', async () => {
+    await add()
+    const other = await add(orgB, bob, 'work.other.com')
+    createRecords(other)
+    txt[`_hirepug.${host}`] = new Proxy([], {
+      get: () => {
+        throw new Error('broken')
+      },
+    })
+    await domains.checkAllCustomDomains()
+    expect((await entryOf(orgB))!.status).toBe('verified')
+  })
+})

@@ -85,5 +85,16 @@ describe('audit log', () => {
     expect(
       describeAudit('csv_exported', { kind: 'candidates', count: 1 }),
     ).toBe('Exported 1 candidate as CSV')
+    const domain = 'jobs.acme.com'
+    expect(
+      auditGroups['Careers domain'].map((type) =>
+        describeAudit(type, { domain }),
+      ),
+    ).toEqual([
+      'Added the careers domain jobs.acme.com',
+      'Removed the careers domain jobs.acme.com',
+      'Verified the careers domain jobs.acme.com',
+      'The careers domain jobs.acme.com is no longer verified',
+    ])
   })
 })

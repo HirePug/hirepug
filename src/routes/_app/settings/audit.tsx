@@ -109,9 +109,12 @@ function AuditLog() {
           Who did what
         </h2>
         <p className="max-w-[90ch] text-[15px] leading-[1.45] text-muted-foreground">
-          Sign-ins, role changes, deletions and exports. Only owners can see
-          this. Candidates aren't named, because this log stays after they're
-          deleted.
+          Sign-ins, role changes, deletions
+          {data.customDomains
+            ? ', exports and changes to the careers domain'
+            : ' and exports'}
+          . Only owners can see this. Candidates aren't named, because this log
+          stays after they're deleted.
         </p>
       </div>
       {empty ? (
@@ -145,15 +148,19 @@ function AuditLog() {
               <Chip on={group === undefined} onClick={() => chooseGroup()}>
                 All
               </Chip>
-              {groups.map((name) => (
-                <Chip
-                  key={name}
-                  on={group === name}
-                  onClick={() => chooseGroup(name)}
-                >
-                  {name}
-                </Chip>
-              ))}
+              {groups
+                .filter(
+                  (name) => data.customDomains || name !== 'Careers domain',
+                )
+                .map((name) => (
+                  <Chip
+                    key={name}
+                    on={group === name}
+                    onClick={() => chooseGroup(name)}
+                  >
+                    {name}
+                  </Chip>
+                ))}
             </div>
             <select
               aria-label="Person"

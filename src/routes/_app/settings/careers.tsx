@@ -5,12 +5,18 @@ import type { ComponentProps, Ref } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { useFormSave } from '#/components/candidate-stepper.tsx'
+import { CareersDomain } from '#/components/careers-domain.tsx'
+import {
+  CopyButton,
+  CopyRefused,
+  copyRefused,
+  useCopy,
+} from '#/components/copy-button.tsx'
 import {
   errorMessage,
   nativeSelectClass,
   useIsOpen,
 } from '#/components/form.tsx'
-import { CopyIcon } from '#/components/icons.tsx'
 import { PageSectionsEditor } from '#/components/page-sections-editor.tsx'
 import { Section } from '#/components/page.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
@@ -66,63 +72,6 @@ export const Route = createFileRoute('/_app/settings/careers')({
   component: CareersSettings,
 })
 
-type Copy = { label: string; copy: () => void }
-
-const copyRefused =
-  "Your browser didn't allow copying. Select the text and copy it yourself."
-
-/** Copy buttons that say "Copied" until something else is copied. */
-function useCopy() {
-  const [copied, setCopied] = useState('')
-  // Which one the browser refused.
-  const [failed, setFailed] = useState('')
-  const button = (key: string, text: string, label: string): Copy => ({
-    label: copied === key ? 'Copied' : label,
-    copy: async () => {
-      try {
-        await navigator.clipboard.writeText(text)
-        setCopied(key)
-        setFailed('')
-      } catch {
-        setCopied('')
-        setFailed(key)
-      }
-    },
-  })
-  return { button, copied, failed, reset: () => setCopied('') }
-}
-
-function CopyButton({ copy, primary }: { copy: Copy; primary?: boolean }) {
-  return (
-    <Button
-      size="sm"
-      variant={primary ? 'default' : 'secondary'}
-      onClick={copy.copy}
-    >
-      <CopyIcon />
-      <span aria-live="polite">{copy.label}</span>
-    </Button>
-  )
-}
-
-/** Says so beside a copy button when the browser refused it. */
-function CopyRefused({
-  copies,
-  of,
-}: {
-  copies: ReturnType<typeof useCopy>
-  of: string
-}) {
-  return (
-    <span
-      role="status"
-      className="text-[15px] leading-[1.45] text-muted-foreground"
-    >
-      {copies.failed === of && copyRefused}
-    </span>
-  )
-}
-
 function CareersSettings() {
   const { data } = useSuspenseQuery(careersSettingsQuery)
   const copies = useCopy()
@@ -151,6 +100,9 @@ function CareersSettings() {
           <CopyRefused copies={copies} of="link" />
         </div>
       </Section>
+      {data.customDomain && (
+        <CareersDomain {...data.customDomain} copies={copies} />
+      )}
       <LookSection />
       {/* Its editor asks before changes are dropped, for all of this page. */}
       <PageSectionsPart />

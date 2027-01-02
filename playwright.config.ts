@@ -29,6 +29,8 @@ function server(
     INBOUND_DOMAIN: '',
     RESEND_API_KEY: '',
     CAPTCHA_DRIVER: 'none',
+    CUSTOM_DOMAINS_ENABLED: 'false',
+    DNS_DRIVER: 'system',
     ...extra,
   }
   const start = image
@@ -90,12 +92,16 @@ export default defineConfig({
       MICROSOFT_CLIENT_ID: 'id',
       MICROSOFT_CLIENT_SECRET: 'secret',
     }),
-    // HirePug Cloud's plans, with the fake payment driver.
+    // HirePug Cloud's plans, with the fake payment driver, and careers domains,
+    // with records from a file that the tests write.
     server('billing', 3105, {
       BILLING_ENABLED: 'true',
       BILLING_DRIVER: 'fake',
       CREEM_WEBHOOK_SECRET: 'whsec_e2e',
       EMAIL_DAILY_CAP_TRIAL: '2',
+      CUSTOM_DOMAINS_ENABLED: 'true',
+      CUSTOM_DOMAIN_CNAME_TARGET: 'sites.hirepug.example',
+      DNS_DRIVER: 'fake',
       GOOGLE_CLIENT_ID: 'id',
       GOOGLE_CLIENT_SECRET: 'secret',
       MICROSOFT_CLIENT_ID: 'id',
