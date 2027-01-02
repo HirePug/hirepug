@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Toaster } from 'sonner'
+import { Toaster, toast } from 'sonner'
 
 /** Around a message, and below it when nothing sticks to the bottom. */
 const gap = 12
@@ -103,8 +103,9 @@ function scrollOn(distance: number) {
  * when there is no room for all of it. */
 function showWhole(box: HTMLElement, start: number) {
   const { top, bottom } = box.getBoundingClientRect()
-  const below = bottom > start ? bottom + peek + 2 - start : 0
-  const distance = Math.min(below, top)
+  if (top >= 0 && bottom <= start) return
+  const ring = parseFloat(getComputedStyle(box).scrollMarginTop)
+  const distance = Math.min(Math.max(0, bottom + peek + 2 - start), top - ring)
   if (distance !== 0) scrollOn(distance)
 }
 
@@ -147,6 +148,7 @@ function place(
   messages: HTMLElement,
   pressed: HTMLElement | null,
   whole: HTMLElement | null,
+  kept: HTMLElement | null,
 ) {
   const root = document.documentElement
   const front = messages.querySelector<HTMLElement>('[data-front=true]')
@@ -184,6 +186,9 @@ function place(
     // The drawer is as tall as the window, and has room for a message at its end.
     if (!dialog.matches('[data-stage-drawer]')) fitDialog(dialog, start)
   if (whole) showWhole(whole, start)
+  // Not for a message that is about to go.
+  else if (kept && shown.length <= toast.getToasts().length)
+    showWhole(kept, Math.min(start, window.innerHeight))
   else if (front && pressed) uncover(pressed, front, start)
 }
 
@@ -242,8 +247,11 @@ export function Messages() {
     /** What must be seen whole, once the page has scrolled to it. */
     let seen: Element | null = null
     const update = () => {
+      // What a page keeps in sight until the person goes on. It takes this away
+      // itself.
+      const kept = document.querySelector<HTMLElement>('[data-keep-in-sight]')
       // Once more after the last message has gone, and while its room is left.
-      const using = messages.childElementCount > 0 || room > 0
+      const using = messages.childElementCount > 0 || room > 0 || Boolean(kept)
       if (using || used) {
         const shown = [...messages.querySelectorAll('[data-removed=false]')]
         const front = messages.querySelector<HTMLElement>('[data-front=true]')
@@ -267,6 +275,7 @@ export function Messages() {
           messages,
           isNew && !isDown ? pressed : null,
           isUnseen ? whole : null,
+          kept,
         )
         if (!isDown) isNew = false
       }
@@ -285,7 +294,12 @@ export function Messages() {
       subtree: true,
       childList: true,
       characterData: true,
-      attributeFilter: ['data-front', 'data-removed', 'data-table-note'],
+      attributeFilter: [
+        'data-front',
+        'data-removed',
+        'data-table-note',
+        'data-keep-in-sight',
+      ],
     })
     window.addEventListener('scroll', update, { passive: true, signal })
     window.addEventListener('resize', update, { signal })
