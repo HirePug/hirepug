@@ -20,6 +20,7 @@ import {
   activityTypes,
   applicationOrigins,
   applicationStatuses,
+  defaultRetentionConsent,
   systemSources,
 } from '#/lib/application.ts'
 import type {
@@ -117,8 +118,13 @@ export const organization = pgTable('organization', {
   embedOpen: text({ enum: ['widget', 'page'] })
     .notNull()
     .default('widget'),
-  // Empty: candidates are kept until someone deletes them.
-  candidateRetentionDays: integer(),
+  // For how many days candidates are kept after the last contact. Both are empty
+  // when they are kept until someone deletes them.
+  retentionDaysWithConsent: integer(),
+  retentionDaysWithoutConsent: integer(),
+  // The box on the apply form that gives this consent.
+  retentionConsentText: text().notNull().default(defaultRetentionConsent),
+  retentionConsentRequired: boolean().notNull().default(false),
   // Copied into every new job. Not declared to Better Auth either.
   defaultStages: jsonb()
     .$type<DefaultStages>()
@@ -506,6 +512,8 @@ export const candidateTable = pgTable(
     githubUrl: text(),
     xUrl: text(),
     websiteUrl: text(),
+    /** When they last agreed to be kept for future openings. */
+    retentionConsentAt: timestamp({ withTimezone: true }),
     // Made up, and only in the sample job. In a real job, they are real.
     isSample: boolean().notNull().default(false),
     /** When they were added to the talent pool. Empty: they are not in it. */
@@ -992,6 +1000,8 @@ export const emailMessage = pgTable(
     // Only while it is scheduled. The subject and the body are filled in.
     draft: jsonb().$type<EmailDraft>(),
     unsentReason: text({ enum: unsentReasons }),
+    // The days until candidates are deleted start at the `updatedAt` of an email
+    // that was sent, so nothing else may change one later.
     status: text({
       enum: ['queued', 'sent', 'failed', 'replaced', ...unsentStatuses],
     })

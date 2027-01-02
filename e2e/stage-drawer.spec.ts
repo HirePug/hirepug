@@ -1,7 +1,8 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
   closeStage,
+  comeBack,
   createBoard,
   expect,
   holdScripts,
@@ -258,6 +259,255 @@ test('changes to a submitted review ask before they go', async ({ page }) => {
   await expect(drawer(page)).toHaveCount(0)
   await expect(chips(part(page, 'Screening'))).toHaveText(['1 × Yes'])
   await expect(current(page)).toHaveText('Screening')
+})
+
+/** On the page of Ann One, opened from a board with one more person. */
+async function openFromBoard(page: Page, company: string) {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Cook', {
+    Screening: ['Ann One', 'Ben Two'],
+  })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expectAnn(page)
+  return board
+}
+
+async function expectAnn(page: Page) {
+  await expect(
+    page.getByRole('heading', { name: 'Ann One', level: 1 }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('group', { name: 'Step through candidates' }),
+  ).toHaveText('1 of 2')
+}
+
+for (const width of [1280, 375]) {
+  test(`Back closes the drawer, and the next one leaves, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const board = await openFromBoard(page, `Way Back ${width}`)
+    const address = page.url()
+    await page.waitForLoadState('networkidle')
+    const requests: string[] = []
+    page.on('request', (request) => requests.push(request.url()))
+    const stage = button(row(page), 'Interview')
+    await stage.scrollIntoViewIfNeeded()
+    const place = await page.evaluate(() => window.scrollY)
+    await openStage(page, 'Interview')
+    await page.goBack()
+    await expect(drawer(page)).toHaveCount(0)
+    await expect(stage).toBeFocused()
+    await expectAnn(page)
+    expect(page.url()).toBe(address)
+    expect(await page.evaluate(() => window.scrollY)).toBe(place)
+    expect(requests).toEqual([])
+
+    // Forward does not open it again, and changes nothing for Back.
+    await page.goForward()
+    await expect
+      .poll(() => page.evaluate(() => window.history.state.drawer))
+      .toBeUndefined()
+    await expect(drawer(page)).toHaveCount(0)
+
+    await button(page, 'Add review for Screening').click()
+    await expect(drawer(page)).toBeVisible()
+    await page.goBack()
+    await expect(drawer(page)).toHaveCount(0)
+    await expect(button(page, 'Add review for Screening')).toBeFocused()
+    await page.goBack()
+    await expect(page).toHaveURL(board)
+  })
+}
+
+test('one Back leaves the page, however the drawer was closed', async ({
+  page,
+}) => {
+  const board = await openFromBoard(page, 'Many Closings')
+  const address = page.url()
+  for (const close of ['Close', 'Escape', 'beside', 'Back', 'Close']) {
+    await openStage(page, 'Interview')
+    if (close === 'Close') await button(page, 'Close').click()
+    else if (close === 'Escape') await page.keyboard.press('Escape')
+    else if (close === 'beside') await page.mouse.click(20, 300)
+    else await page.goBack()
+    await expect(drawer(page)).toHaveCount(0)
+  }
+  await page.goBack()
+  await expect(page).toHaveURL(board)
+
+  // Opened by its address.
+  await open(page, '/settings/team')
+  await open(page, address)
+  await openStage(page, 'Interview')
+  await page.goBack()
+  await expect(drawer(page)).toHaveCount(0)
+  expect(page.url()).toBe(address)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/settings\/team$/)
+
+  // Also when the page comes back with the entry of the drawer.
+  for (const leave of ['reload', 'another page', 'and opened again']) {
+    await open(page, address)
+    await openStage(page, 'Interview')
+    if (leave === 'another page') {
+      await page.goto('/settings/organization')
+      await page.goBack()
+    } else await page.reload()
+    await expect(button(row(page), 'Interview')).toBeEnabled()
+    await expect(drawer(page)).toHaveCount(0)
+    if (leave === 'and opened again') {
+      await openStage(page, 'Interview')
+      await page.goBack()
+      await expect(drawer(page)).toHaveCount(0)
+      await openStage(page, 'Interview')
+      await closeStage(page)
+    }
+    expect(page.url()).toBe(address)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/settings\/team$/)
+  }
+})
+
+test('one Back leaves the page after moving on and rejecting', async ({
+  page,
+}) => {
+  const board = await openFromBoard(page, 'Last Moves')
+  await openStage(page, 'Screening')
+  await button(page, 'Advance to next stage').click()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(current(page)).toHaveText('Interview')
+  await page.goBack()
+  await expect(page).toHaveURL(board)
+
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  const interview = await openStage(page, 'Interview')
+  const dialog = page.getByRole('dialog', { name: 'Reject Ann One?' })
+  await takeaways(page).fill('Half a thought')
+  await button(interview, 'Reject…').click()
+  await expect(dialog).toBeVisible()
+  // Back closes only the dialog on top.
+  await page.goBack()
+  await expect(dialog).toHaveCount(0)
+  await expect(button(interview, 'Reject…')).toBeFocused()
+  await expect(takeaways(page)).toHaveValue('Half a thought')
+  await expect
+    .poll(() => page.evaluate(() => window.history.state.drawer))
+    .toBe(true)
+  await page.goBack()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(button(row(page), 'Interview')).toBeFocused()
+
+  await openStage(page, 'Interview')
+  await button(interview, 'Reject…').click()
+  await button(dialog, 'Reject').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.goBack()
+  await expect(page).toHaveURL(board)
+})
+
+test('Back saves a draft first, and asks when that fails', async ({ page }) => {
+  await openCandidate(page, 'Hasty Back')
+  const address = page.url()
+  const answers = watchQuestions(page)
+  await button(page, 'Add review for Screening').click()
+  const saving = await holdSending(page)
+  await takeaways(page).fill('Typed and gone')
+  // The second one while the first is still saving.
+  for (let press = 0; press < 2; press++) {
+    await page.goBack()
+    await expect(page.getByText('Saving draft…')).toBeVisible()
+    await expect
+      .poll(() => page.evaluate(() => window.history.state.drawer))
+      .toBe(true)
+    await expect(drawer(page)).toBeVisible()
+  }
+  saving.release()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(button(page, 'Continue review for Screening')).toBeFocused()
+  expect(page.url()).toBe(address)
+  expect(answers.asked).toEqual([])
+  await page.reload()
+  await button(page, 'Continue review for Screening').click()
+  await expect(takeaways(page)).toHaveValue('Typed and gone')
+
+  const failing = await holdSending(page)
+  failing.fail()
+  await takeaways(page).fill('Never saved')
+  await page.goBack()
+  await expect.poll(() => answers.asked).toEqual([question])
+  await expect(takeaways(page)).toHaveValue('Never saved')
+  await expect(page.getByText(/^Draft not saved\./)).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => window.history.state.drawer))
+    .toBe(true)
+  answers.leave = true
+  await page.goBack()
+  await expect(drawer(page)).toHaveCount(0)
+  expect(answers.asked).toEqual([question, question])
+  expect(page.url()).toBe(address)
+})
+
+for (const width of [1280, 375]) {
+  test(`Back asks about changes to a submitted review, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const board = await openFromBoard(page, `Doubts Going Back ${width}`)
+    const answers = watchQuestions(page)
+    await openStage(page, 'Screening')
+    await submit(page, 'Yes')
+    await button(page, 'Edit').click()
+    await verdict(page, 'No').check()
+    const entries = await page.evaluate(() => window.history.length)
+    for (const asked of [[question], [question, question]]) {
+      await page.goBack()
+      await expect.poll(() => answers.asked).toEqual(asked)
+      await expect(verdict(page, 'No')).toBeChecked()
+      await expect
+        .poll(() => page.evaluate(() => window.history.state.drawer))
+        .toBe(true)
+    }
+    // A phone can skip an entry that is added without a tap.
+    expect(await page.evaluate(() => window.history.length)).toBe(entries)
+    answers.leave = true
+    await page.goBack()
+    await expect(drawer(page)).toHaveCount(0)
+    expect(answers.asked).toHaveLength(3)
+    await expectAnn(page)
+    await expect(chips(part(page, 'Screening'))).toHaveText(['1 × Yes'])
+    await page.goBack()
+    await expect(page).toHaveURL(board)
+    expect(answers.asked).toHaveLength(3)
+  })
+}
+
+test('a note on the page does not make the drawer ask', async ({ page }) => {
+  const board = await openFromBoard(page, 'Half A Note')
+  const answers = watchQuestions(page)
+  await page.getByRole('tab', { name: 'Notes' }).click()
+  const note = page.getByLabel('Add a note')
+  await note.fill('Call her on Monday')
+  for (const close of ['Back', 'Close']) {
+    await openStage(page, 'Interview')
+    if (close === 'Back') await page.goBack()
+    else await button(page, 'Close').click()
+    await expect(drawer(page)).toHaveCount(0)
+    await expect(note).toHaveValue('Call her on Monday')
+  }
+  expect(answers.asked).toEqual([])
+  await page.goBack()
+  await expect.poll(() => answers.asked).toEqual([question])
+  await expect(note).toHaveValue('Call her on Monday')
+  // Still works after the router has brought the page back.
+  await openStage(page, 'Interview')
+  await page.goBack()
+  await expect(drawer(page)).toHaveCount(0)
+  expect(answers.asked).toEqual([question])
+  answers.leave = true
+  await page.goBack()
+  await expect(page).toHaveURL(board)
+  expect(answers.asked).toEqual([question, question])
 })
 
 test('the drawer moves the candidate on, up to Hired', async ({ page }) => {
@@ -554,6 +804,121 @@ test('stars stay when another scorecard is chosen', async ({ page }) => {
   await expectKept()
 })
 
+test('stars that are not saved keep their scorecard when the draft is deleted', async ({
+  page,
+}) => {
+  const company = 'Left Stars'
+  const address = await openCandidate(page, company)
+  await open(page, address)
+  await openStage(page, 'Screening')
+  /** As another tab does, until this star goes. */
+  const deleteDraft = async (going: Locator) => {
+    await queryDatabase(
+      'open',
+      `delete from review using organization
+       where organization.id = organization_id and organization.name = $1`,
+      [company],
+    )
+    // The page does not ask again within a second.
+    await expect(async () => {
+      await comeBack(page)
+      await expect(going).not.toBeChecked({ timeout: 500 })
+    }).toPass()
+  }
+  await menu(page).selectOption('Skills interview')
+  await star(page, 'Job knowledge', 3).check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+  await star(page, 'Problem solving', 4).check()
+  await expect(page.getByText(/^Draft not saved\./)).toBeVisible()
+  await deleteDraft(star(page, 'Job knowledge', 3))
+  await expect(star(page, 'Problem solving', 4)).toBeChecked()
+  await expect(menu(page).locator('option:checked')).toHaveText(
+    'Skills interview',
+  )
+  await expect(page.getByText('Not on this scorecard')).toHaveCount(0)
+
+  // Nothing is left of a draft that was saved.
+  await page.unrouteAll({ behavior: 'wait' })
+  await star(page, 'Problem solving', 5).check()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await deleteDraft(star(page, 'Problem solving', 5))
+  await expect(menu(page)).toHaveValue('')
+})
+
+test('a review goes back to a scorecard that was archived since', async ({
+  page,
+}) => {
+  test.slow()
+  const company = 'Returned Cards'
+  const address = await openCandidate(page, company)
+  await setTraits(company, screening)
+  await open(page, address)
+  await openStage(page, 'Screening')
+  const saved = async () => {
+    const [review] = await queryDatabase<{ name: string | null }>(
+      'open',
+      `select scorecard->>'name' as name from review
+       join organization on organization.id = organization_id
+       where organization.name = $1`,
+      [company],
+    )
+    return review?.name
+  }
+  const chosen = menu(page).locator('option:checked')
+  await menu(page).selectOption('Skills interview')
+  await star(page, 'Job knowledge', 3).check()
+  await expect.poll(saved).toBe('Skills interview')
+  await queryDatabase(
+    'open',
+    `update scorecard set archived = true from organization
+     where organization.id = organization_id and organization.name = $1
+       and scorecard.name = 'Skills interview'`,
+    [company],
+  )
+  await open(page, address)
+  await openStage(page, 'Screening')
+  const refused = page.getByText(/no longer in the list/)
+  /** Chooses another one, and this one again while that is being saved. */
+  const goBack = async (other: string) => {
+    const { release } = await holdSending(page)
+    const sent = page.waitForRequest((request) => request.method() === 'POST')
+    await menu(page).selectOption(other)
+    await sent
+    await menu(page).selectOption('Skills interview')
+    return release
+  }
+  for (const other of ['Values interview', 'Scorecard of this stage']) {
+    const release = await goBack(other)
+    release()
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await expect(chosen).toHaveText('Skills interview')
+    await expect.poll(saved).toBe('Skills interview')
+    await page.unrouteAll({ behavior: 'wait' })
+
+    // Also once that is saved.
+    await menu(page).selectOption(other)
+    await expect.poll(saved).toBe(other.startsWith('Values') ? other : null)
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await menu(page).selectOption('Skills interview')
+    await expect.poll(saved).toBe('Skills interview')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    await expect(refused).toHaveCount(0)
+    await expect(star(page, 'Job knowledge', 3)).toBeChecked()
+  }
+
+  const release = await goBack('Values interview')
+  await verdict(page, 'Yes').check()
+  await button(page, 'Submit review').click()
+  release()
+  await expect(page.getByText('Review submitted')).toBeVisible()
+  await expect(page.getByText('Scorecard: Skills interview')).toBeVisible()
+  await expect(page.getByText('3 of 5')).toHaveCount(2)
+  await expect(refused).toHaveCount(0)
+})
+
 test('a scorecard that left the list is refused, and the form stays', async ({
   page,
 }) => {
@@ -585,11 +950,96 @@ test('a scorecard that left the list is refused, and the form stays', async ({
   }
 })
 
-test('the form works when the scorecards do not load', async ({ page }) => {
-  await openCandidate(page, 'Lost Menus')
-  await page.route('**/_serverFn/**', (route) =>
-    route.request().method() === 'GET' ? route.abort() : route.continue(),
+/** Whether these are the scorecards of the settings: only they have the names. */
+const hasScorecards = async (answer: { text: () => Promise<string> }) =>
+  (await answer.text()).includes('Values interview')
+
+/** Says what happens when the page asks for them. */
+const loadScorecards = (page: Page, handle: (route: Route) => Promise<void>) =>
+  page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    return (await hasScorecards(response))
+      ? handle(route)
+      : route.fulfill({ response })
+  })
+
+test('the stars do not move when there is no scorecard to choose', async ({
+  page,
+}) => {
+  const company = 'Steady Forms'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  await setTraits(company, screening)
+  // A company gets its first ones when someone asks for them.
+  await page.goto('/settings/scorecards')
+  await queryDatabase(
+    'open',
+    `update scorecard set archived = true from organization
+     where organization.id = organization_id and organization.name = $1`,
+    [company],
   )
+  // A connection that is not quick.
+  await loadScorecards(page, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await route.continue()
+  })
+  await open(page, board)
+  const expectStill = async () => {
+    const seen = await page.evaluateHandle(() => {
+      const all = { menus: 0, places: new Set<number>() }
+      new MutationObserver(() => {
+        const form = document.querySelector('[data-stage-drawer] form')
+        const first = form?.querySelector('[type=radio]')
+        if (form?.querySelector('[name=scorecard]')) all.menus++
+        if (first) all.places.add(first.getBoundingClientRect().top)
+      }).observe(document.body, { childList: true, subtree: true })
+      return all
+    })
+    // The form asks again, for what changed since.
+    const answer = page.waitForResponse(
+      async (response) =>
+        response.url().includes('/_serverFn/') && hasScorecards(response),
+    )
+    await openStage(page, 'Screening')
+    await expect(star(page, 'Motivation', 1)).toBeVisible()
+    await answer
+    await expect(menu(page)).toHaveCount(0)
+    expect(
+      await seen.evaluate(({ menus, places }) => [menus, places.size]),
+    ).toEqual([0, 1])
+  }
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  await expectStill()
+  await page.reload()
+  await expect(button(row(page), 'Screening')).toBeEnabled()
+  await expectStill()
+})
+
+test('a page opens although the scorecards take long', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Late Menus')
+  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  const held = Promise.withResolvers<void>()
+  await loadScorecards(page, async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await openStage(page, 'Screening')
+  await expect(menu(page).getByRole('option')).toHaveText(['Loading…'])
+  await verdict(page, 'Yes').check()
+  held.resolve()
+  await expect(menu(page).getByRole('option')).not.toHaveText(['Loading…'])
+  await expect(verdict(page, 'Yes')).toBeChecked()
+})
+
+test('the form works when the scorecards do not load', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Lost Menus')
+  await createBoard(page, 'Cook', { Screening: ['Ann One'] })
+  await loadScorecards(page, (route) => route.abort())
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
   await openStage(page, 'Screening')
   await expect(menu(page).getByRole('option')).toHaveText(['Loading…'])
   await takeaways(page).fill('Fine without')

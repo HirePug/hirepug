@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { defaultRetentionConsent } from '#/lib/application.ts'
 
 // Paths and words that must not become a company's public address.
 const RESERVED_SLUGS = new Set([
@@ -102,17 +103,29 @@ export const careersSettingsSchema = z.object({
     ),
 })
 
-/** For how many days closed candidates are kept. Null: for good. */
-export const retentionSchema = z.object({
-  days: z
-    .union([z.string(), z.number(), z.null()])
-    .transform((days) => (days === '' || days === null ? null : Number(days)))
-    .refine(
-      (days) =>
-        days === null || (Number.isInteger(days) && days >= 1 && days <= 3650),
-      'Enter a number of days from 1 to 3650, or leave this empty.',
-    ),
+const days = z
+  .int('Enter a number of days from 1 to 3650.')
+  .min(1, 'Enter a number of days from 1 to 3650.')
+  .max(3650, 'Enter a number of days from 1 to 3650.')
+
+/** For how many days candidates are kept after the last contact, when they agreed
+ * to be kept for future openings and when they did not. Null: for good. */
+export const retentionSchema = z
+  .object({ withConsent: days, withoutConsent: days })
+  .nullable()
+export type RetentionPeriods = NonNullable<z.output<typeof retentionSchema>>
+
+/** The box on the apply form that gives this consent. */
+export const retentionConsentSchema = z.object({
+  text: z
+    .string()
+    .transform(
+      (text) => text.trim().replace(/\s+/g, ' ') || defaultRetentionConsent,
+    )
+    .pipe(z.string().max(300, 'Use at most 300 characters.')),
+  required: z.boolean(),
 })
+export type RetentionConsent = z.output<typeof retentionConsentSchema>
 
 const newPassword = z
   .string()

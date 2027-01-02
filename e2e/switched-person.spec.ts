@@ -1,5 +1,6 @@
 import type { Browser, Page } from '@playwright/test'
 import {
+  withoutConsent,
   addCandidate,
   addTeammate,
   chooseDepartment,
@@ -141,7 +142,7 @@ test('changes are refused and typed text stays, until the first person is back',
   await dialog.getByRole('button', { name: 'Next: write email' }).click()
   await careers.getByLabel('Intro text').fill('Intro by Ada')
   await privacy.getByLabel('Delete them automatically').check()
-  await button(privacy, '90 days').click()
+  await withoutConsent(privacy).getByRole('button', { name: '90 days' }).click()
   await expect(button(privacy, 'Save changes')).toBeEnabled()
 
   await signInAs(bea)
@@ -176,7 +177,7 @@ test('changes are refused and typed text stays, until the first person is back',
   await expect(careers.getByLabel('Intro text')).toHaveValue('Intro by Ada')
 
   await expectRefusal(privacy, loadRefused, () =>
-    button(privacy, '6 months').click(),
+    withoutConsent(privacy).getByRole('button', { name: '6 months' }).click(),
   )
   await expect(privacy.getByText(/another organization/)).toHaveCount(0)
   await expect(button(privacy, 'Save changes')).toBeDisabled()

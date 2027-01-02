@@ -1269,7 +1269,7 @@ test('after a refused note, Save and the error are in view on a phone', async ({
 const notUpdated =
   'This page could not be updated. Reload it to see the change.'
 
-test('the message that a page could not be updated stays until it is closed', async ({
+test('the message that a page could not be updated stays until it is closed or no longer true', async ({
   page,
   browser,
 }) => {
@@ -1326,6 +1326,7 @@ test('the message that a page could not be updated stays until it is closed', as
   await choose('Admin')
   await expectToasts(`${isAdmin}. ${notUpdated}`)
   await update('Admin')
+  await expect(toasts(page)).toHaveCount(0)
   loads = false
   await choose('Member')
   await expectToasts(`${isMember} ${notUpdated}`)
@@ -1370,9 +1371,8 @@ test('the message that a page could not be updated stays until it is closed', as
   loads = false
   await choose('Admin')
   await expectToasts(`${isAdmin}. ${notUpdated}`)
-  await update('Admin')
   saves = false
-  await choose('Member')
+  await choose('Admin')
   await expect(toasts(page)).toHaveCount(2)
   await expect(toast(page, `${isAdmin}. ${notUpdated}`)).toBeVisible()
   await expect(close).toHaveCount(1)
@@ -1394,9 +1394,48 @@ test('the message that a page could not be updated stays until it is closed', as
   await page.clock.runFor(5000)
   await expect(toasts(page)).toHaveText([`${isAdmin}. ${notUpdated}`])
   saves = true
-  await choose('Member')
-  await expect(toasts(page)).toHaveText([isMember])
+  loads = true
+  await choose('Admin')
+  await expect(toasts(page)).toHaveText([isAdmin])
+  await expect(roleMenu).toHaveText('Admin')
   await expect(close).toHaveCount(0)
+  await page.clock.runFor(5000)
+  await expect(toasts(page)).toHaveCount(0)
+})
+
+test('what was done is still said to who comes back to the page', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Returning Readers')
+  await addTeammate(page, browser, 'Mia Mate')
+  await page.clock.install()
+  await open(page, '/settings/team')
+  const roleMenu = page.getByRole('combobox', { name: 'Role of Mia Mate' })
+  let loads = false
+  await page.route('**/_serverFn/**', (route) =>
+    loads ? route.fallback() : route.abort(),
+  )
+  await roleMenu.click()
+  await page.getByRole('option', { name: 'Admin' }).click()
+  // The page asks a few times before it gives up.
+  await expect(async () => {
+    await page.clock.runFor(1000)
+    await expect(toasts(page)).toHaveText(
+      [`Mia Mate is now Admin. ${notUpdated}`],
+      { timeout: 500 },
+    )
+  }).toPass()
+  await page.clock.runFor(10_000)
+  loads = true
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  )
+  await expect(toasts(page)).toHaveText(['Mia Mate is now Admin'])
+  await expect(roleMenu).toHaveText('Admin')
+  await expect(
+    toasts(page).getByRole('button', { name: 'Close message' }),
+  ).toHaveCount(0)
   await page.clock.runFor(5000)
   await expect(toasts(page)).toHaveCount(0)
 })

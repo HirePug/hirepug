@@ -347,7 +347,16 @@ const numberEarlyPress = `{
 
 /** A job's description with the application form. */
 export function JobPage({
-  page: { url, job, organization, questions, openedAt, captcha, canEmailLink },
+  page: {
+    url,
+    job,
+    organization,
+    questions,
+    retentionConsent,
+    openedAt,
+    captcha,
+    canEmailLink,
+  },
   source,
   onApplied,
   children,
@@ -459,6 +468,7 @@ export function JobPage({
           <ApplicationForm
             job={job}
             questions={questions}
+            retentionConsent={retentionConsent}
             organization={organization}
             openedAt={openedAt}
             captcha={captcha}

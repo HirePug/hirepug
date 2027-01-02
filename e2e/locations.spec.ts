@@ -4,6 +4,7 @@ import {
   chooseDepartment,
   chooseLocation,
   closeJob,
+  comeBack,
   createDraft,
   departmentField,
   expect,
@@ -498,6 +499,84 @@ test('a typed address is not dropped unasked', async ({ page }) => {
     page.getByText(/^The address of Berlin was not saved\. ./),
   ).toBeVisible()
   expect(asked).toEqual([])
+})
+
+test('an address stays as it was sent while it is saved', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Held Places')
+  await addLocations(page, 'Berlin')
+  await press(page, 'Edit address of Berlin')
+  const country = page.getByLabel('Country')
+  const sent = {
+    'Street and number': 'Main Street 1',
+    'Postal code': '14467',
+    City: 'Potsdam',
+    'Region or state': 'BB',
+  }
+  for (const [label, value] of Object.entries(sent))
+    await page.getByLabel(label).fill(value)
+  await country.selectOption('Germany')
+  for (const works of [false, true]) {
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      if (route.request().method() === 'GET') return route.continue()
+      await held.promise
+      await (works ? route.continue() : route.abort())
+    })
+    await press(page, 'Save address')
+    for (const [label, value] of Object.entries(sent)) {
+      await expect(page.getByLabel(label)).not.toBeEditable()
+      await page.getByLabel(label).focus()
+      await page.keyboard.type('x')
+      await expect(page.getByLabel(label)).toHaveValue(value)
+    }
+    await expect(country).toBeDisabled()
+    // The way out is still there, and the save goes on.
+    if (works) {
+      await page.keyboard.press('Escape')
+      await expect(country).toHaveCount(0)
+    }
+    held.resolve()
+    if (!works) {
+      await expect(main(page).getByRole('alert')).toHaveText(/./)
+      for (const [label, value] of Object.entries(sent)) {
+        await expect(page.getByLabel(label)).toBeEditable()
+        await expect(page.getByLabel(label)).toHaveValue(value)
+      }
+      await expect(country).toBeEnabled()
+      await expect(country).toHaveValue('DE')
+    }
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+  await expect(listNote(page)).toContainText('Address of Berlin saved.')
+  await expect(row(page, 'Berlin')).toContainText('14467 Potsdam')
+})
+
+test('an open address follows a teammate who clears it', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Cleared Places')
+  await addLocations(page, 'Berlin')
+  const full = {
+    'Street and number': 'Main Street 1',
+    'Postal code': '10115',
+    City: 'Berlin',
+    'Region or state': 'BE',
+  }
+  await saveAddress(page, 'Berlin', full, 'Germany')
+  await press(page, 'Edit address of Berlin')
+  await page.getByLabel('City').fill('Potsdam')
+
+  const other = await page.context().newPage()
+  await openLocations(other)
+  const nothing = Object.fromEntries(Object.keys(full).map((key) => [key, '']))
+  await saveAddress(other, 'Berlin', nothing, 'No country')
+  // This one always follows, so it says when the new data is there. The page does
+  // not ask again within a second.
+  await expect(async () => {
+    await comeBack(page)
+    await expect(page.getByLabel('Country')).toHaveValue('', { timeout: 500 })
+  }).toPass()
+  for (const label of ['Street and number', 'Postal code', 'Region or state'])
+    await expect(page.getByLabel(label)).toHaveValue('')
+  await expect(page.getByLabel('City')).toHaveValue('Potsdam')
 })
 
 test('nothing can be opened while a change is being saved', async ({

@@ -39,25 +39,20 @@ const emails: string[] = []
 
 /** Deletes the companies of these people, whatever they are called by now. */
 const deleteCompanies = (people: string[]) =>
-  Promise.all(
-    servers.map((server) =>
-      queryDatabase(
-        server,
-        `with people as (
-           select id from "user" where email = any(string_to_array($1, ','))
-         )
-         delete from organization where id in (
-           select organization_id from member where user_id in (table people)
-           -- Some tests take the owner out of the company.
-           union
-           select active_organization_id from session
-           where user_id in (table people)
-           union
-           select organization_id from job where created_by in (table people)
-         )`,
-        [people.join(',')],
-      ),
-    ),
+  queryDatabases(
+    `with people as (
+       select id from "user" where email = any(string_to_array($1, ','))
+     )
+     delete from organization where id in (
+       select organization_id from member where user_id in (table people)
+       -- Some tests take the owner out of the company.
+       union
+       select active_organization_id from session
+       where user_id in (table people)
+       union
+       select organization_id from job where created_by in (table people)
+     )`,
+    [people.join(',')],
   )
 
 export const test = base.extend<{
@@ -124,20 +119,15 @@ export const withoutSample = (page: Page, company: string) =>
   page.route(
     '**/dashboard',
     async (route) => {
-      await Promise.all(
-        servers.map((server) =>
-          queryDatabase(
-            server,
-            `with company as (select id from organization where name = $1),
-             people as (
-               delete from candidate
-               where organization_id in (table company) and is_sample
-             )
-             delete from job
-             where organization_id in (table company) and is_sample`,
-            [company],
-          ),
-        ),
+      await queryDatabases(
+        `with company as (select id from organization where name = $1),
+         people as (
+           delete from candidate
+           where organization_id in (table company) and is_sample
+         )
+         delete from job
+         where organization_id in (table company) and is_sample`,
+        [company],
       )
       await route.continue()
     },
@@ -298,6 +288,13 @@ export async function queryDatabase<T extends object>(
   } finally {
     await client.end()
   }
+}
+
+/** Changes the databases of all test servers. One after the other: the servers
+ * leave few of Postgres's connections, and tests that run at the same time share
+ * those. */
+async function queryDatabases(text: string, values: string[]) {
+  for (const server of servers) await queryDatabase(server, text, values)
 }
 
 /** Returns the link in the newest email queued for an address. */
@@ -602,6 +599,21 @@ export const resetButton = (page: Page) =>
   page
     .getByRole('group', { name: 'Filters' })
     .getByRole('button', { name: 'Reset' })
+
+/** On the apply form: the box that everyone who applies has to tick. */
+export const agreeBox = (at: Page | FrameLocator) =>
+  at.getByRole('checkbox', { name: /^I agree that/ })
+
+/** In the privacy settings: for people who did not ask to be kept for longer. */
+export const withoutConsent = (page: Page) =>
+  page.getByRole('group', { name: 'Without consent' })
+
+/** Types a number of days there. */
+export async function keepFor(page: Page, days: string) {
+  const period = withoutConsent(page)
+  await period.getByRole('button', { name: 'Other' }).click()
+  await period.getByRole('textbox', { name: 'Delete after' }).fill(days)
+}
 
 /** Asks before someone leaves while their application is being sent. */
 export const leaveQuestion = (at: Page | FrameLocator) =>

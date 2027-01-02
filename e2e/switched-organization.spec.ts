@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import {
+  withoutConsent,
+  keepFor,
   addCandidate,
   addTeammate,
   chooseDepartment,
@@ -145,14 +147,14 @@ test('a time limit for candidates says why it is refused, and then saves', async
   const limits = () =>
     queryDatabase(
       'open',
-      `select candidate_retention_days as days from organization
+      `select retention_days_without_consent as days from organization
        where name in ('Limit One', 'Limit Two') order by name`,
       [],
     )
   const saved = page.getByText('Saved. Automatic deletion is on.')
   await page.goto('/settings/privacy')
   await page.getByLabel('Delete them automatically').check()
-  await button(page, '90 days').click()
+  await withoutConsent(page).getByRole('button', { name: '90 days' }).click()
   await expect(button(page, 'Save changes')).toBeEnabled()
 
   await switchTo(other, 'Limit Two')
@@ -166,7 +168,7 @@ test('a time limit for candidates says why it is refused, and then saves', async
 
   // Another limit is counted first, and that is refused already.
   await switchTo(other, 'Limit Two')
-  await button(page, '6 months').click()
+  await withoutConsent(page).getByRole('button', { name: '6 months' }).click()
   await expectRefusal(page)
   await expect(button(page, 'Save changes')).toBeDisabled()
   await switchTo(other, 'Limit One')
@@ -489,7 +491,10 @@ async function expectNoFile(page: Page, click: () => Promise<void>) {
   page.on('download', count)
   // Without the message of a refusal before this one.
   await expect(page.getByText(message)).toHaveCount(0, { timeout: 10_000 })
+  const refused = page.waitForResponse((response) => response.status() === 409)
   await click()
+  // The short time after it is for the page, not for the server to answer.
+  await refused
   await expectRefusal(page)
   expect(files).toBe(0)
   page.off('download', count)
@@ -683,8 +688,7 @@ test('the exports in the settings dialogs are refused above the dialog', async (
   await confirm.fill('Dialog')
   await page.goto('/settings/privacy')
   await page.getByLabel('Delete them automatically').check()
-  await button(page, 'Other').click()
-  await page.getByRole('textbox', { name: 'Delete after' }).fill('1')
+  await keepFor(page, '1')
   await button(page, 'Save changes').click()
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toBeVisible()

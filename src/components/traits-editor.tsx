@@ -46,6 +46,19 @@ const toRow = (text: string, isNew = false): Row => ({
   isNew,
 })
 
+/** Props for a form that Escape closes. The browser takes the focus away from the
+ * button that is off while the form is saved, and Escape would then do nothing. */
+export function useFocusWhileSaving(saving: boolean) {
+  const ref = useRef<HTMLFormElement>(null)
+  // After `SubmitButton` has seen that it had the focus, which it takes back.
+  useLayoutEffect(() => {
+    if (saving && document.activeElement?.matches('body, :disabled')) {
+      ref.current?.focus({ preventScroll: true })
+    }
+  }, [saving])
+  return { ref, tabIndex: saving ? -1 : undefined }
+}
+
 const inputOf = (id: string) => `${rowOf(id)} input`
 
 /** For a scorecard's traits on one line. */
@@ -94,6 +107,7 @@ export function TraitsEditor({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
+  const focusWhileSaving = useFocusWhileSaving(saving)
   const { root, setFocus } = useListFocus(false)
   const filledIn = rows.map(({ text }) => text.trim()).filter(Boolean)
   const isChanged = JSON.stringify(filledIn) !== JSON.stringify(original)
@@ -164,6 +178,7 @@ export function TraitsEditor({
   const isFull = rows.length >= MAX_TRAITS
   return (
     <form
+      {...focusWhileSaving}
       method="post"
       noValidate
       data-saving={saving ? '' : undefined}
@@ -180,7 +195,7 @@ export function TraitsEditor({
           onCancel()
         }
       }}
-      className="max-w-lg min-w-0 flex-[1_1_260px]"
+      className="max-w-lg min-w-0 flex-[1_1_260px] outline-none"
     >
       <div
         ref={root}

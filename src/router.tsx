@@ -9,6 +9,7 @@ import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequestUrl } from '@tanstack/react-start/server'
 import { useLayoutEffect } from 'react'
+import { hideDrawerEntry } from '#/components/back-closes.ts'
 import { isCareersHost } from '#/server/careers-url.ts'
 import { routeTree } from './routeTree.gen'
 
@@ -65,10 +66,11 @@ export function getRouter() {
   if (typeof document !== 'undefined') {
     // A search that leaves the window where it is can still load when someone
     // goes back. The page before gets its own place all the same.
-    addEventListener(
+    window.addEventListener(
       'popstate',
-      () => {
+      (event) => {
         router._scroll.n = true
+        hideDrawerEntry(event, router.history)
       },
       // Before the listener of the router, which can have the page ready at once.
       { capture: true },

@@ -16,6 +16,7 @@ import {
   vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
+import { describeAudit } from '#/lib/audit.ts'
 import { saveApplication } from '#/server/applications.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import { handleBillingWebhook } from '#/server/billing/webhook.ts'
@@ -29,6 +30,10 @@ import * as feedback from '#/server/db/feedback.ts'
 import { storeReceivedEmail } from '#/server/db/inbound.ts'
 import { addToTeam } from '#/server/db/job-access.ts'
 import * as jobs from '#/server/db/jobs.ts'
+import {
+  findOrganization,
+  setRetentionConsent,
+} from '#/server/db/organizations.ts'
 import { saveReview, skipReview } from '#/server/db/reviews.ts'
 import {
   activity,
@@ -57,11 +62,16 @@ import {
 } from '#/server/drivers/billing/creem.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 import { getEnv } from '#/server/env.ts'
-import { createEmailQueue, queueEmail, sendEmail } from '#/server/jobs/email.ts'
+import {
+  createEmailQueue,
+  deliver as deliverEmail,
+  queueEmail,
+  sendEmail,
+} from '#/server/jobs/email.ts'
 import { createFileQueue, registerFileWorker } from '#/server/jobs/files.ts'
 import { createWebhookQueue } from '#/server/jobs/webhooks.ts'
 import { runtime } from '#/server/runtime.ts'
-import { daysPass, deleteForGood } from '../../../test/deletion.ts'
+import { samePeriod, daysPass, deleteForGood } from '../../../test/deletion.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 let boss: PgBoss
@@ -135,7 +145,11 @@ async function apply(name: string) {
 
 /** Stores an answer from a candidate, sent to the address of an application, with
  * a file and one that was not saved. Returns where the file is. */
-async function receive(applicationId: string, text: string) {
+async function receive(
+  applicationId: string,
+  text: string,
+  receivedAt = new Date('2026-04-03T22:13:42Z'),
+) {
   getEnv().INBOUND_DOMAIN = 'reply.example.com'
   onTestFinished(() => {
     getEnv().INBOUND_DOMAIN = undefined
@@ -150,7 +164,7 @@ async function receive(applicationId: string, text: string) {
   await getStorageDriver().put(key, Buffer.from(`%PDF ${text}`))
   const email = {
     id: text,
-    receivedAt: new Date('2026-04-03T22:13:42Z'),
+    receivedAt,
     recipients: [`reply+${row!.token}@reply.example.com`],
     from: 'private@home.example',
     subject: `About ${text}`,
@@ -170,12 +184,16 @@ async function receive(applicationId: string, text: string) {
 
 /** Stores an email that answers none, for "Needs review", with a file. Returns
  * where the file is. */
-async function receiveNew(from: string, text: string) {
+async function receiveNew(
+  from: string,
+  text: string,
+  receivedAt = new Date('2026-04-03T22:13:42Z'),
+) {
   const key = `${orgA}/attachments/${crypto.randomUUID()}.pdf`
   await getStorageDriver().put(key, Buffer.from(`%PDF ${text}`))
   const email = {
     id: text,
-    receivedAt: new Date('2026-04-03T22:13:42Z'),
+    receivedAt,
     recipients: ['hello@reply.example.com'],
     from,
     subject: `About ${text}`,
@@ -349,9 +367,10 @@ it('someone in two jobs with one resume can be downloaded and deleted', async ()
     xUrl: 'https://x.com/hopper',
     websiteUrl: 'https://hopper.example.com',
   }
+  const retentionConsentAt = new Date('2026-05-01T10:00:00Z')
   await getDb()
     .update(candidate)
-    .set(details)
+    .set({ ...details, retentionConsentAt })
     .where(eq(candidate.id, candidateId))
   await applications.addToJob(viewer, {
     candidateId,
@@ -366,7 +385,10 @@ it('someone in two jobs with one resume can be downloaded and deleted', async ()
   )
   execFileSync('unzip', ['-q', path, '-d', folder])
   const data = JSON.parse(readFileSync(join(folder, 'candidate.json'), 'utf8'))
-  expect(data.candidate).toMatchObject(details)
+  expect(data.candidate).toMatchObject({
+    ...details,
+    agreedToBeKeptAt: '2026-05-01T10:00:00.000Z',
+  })
   expect(data.applications).toMatchObject([{ job: 'Waiter' }, { job: 'Cook' }])
   for (const { resume } of data.applications) {
     expect(readFileSync(join(folder, resume.file), 'utf8')).toBe('%PDF Grace')
@@ -487,7 +509,7 @@ it('deleting people or a company also deletes what webhooks have of them', async
     .update(activity)
     .set({ createdAt: longAgo })
     .where(inArray(activity.applicationId, others))
-  await deletion.setRetention(orgA, ada, 30)
+  await deletion.setRetention(orgA, ada, samePeriod(30), null)
   await deletion.deleteExpiredCandidates()
   // At once, and not only after 30 days.
   expect(await deliveries('grace')).toEqual([])
@@ -503,7 +525,8 @@ it('deleting people or a company also deletes what webhooks have of them', async
 }, 20_000)
 
 describe('the time limit', () => {
-  /** Rejects someone who applied 200 days ago, as if that was `days` ago. */
+  /** Rejects someone who applied 200 or more days ago, as if that was `days`
+   * ago. */
   async function rejected(name: string, days: number) {
     const { id } = await apply(name)
     await applications.changeApplications(asOwner(orgA, ada), [id], {
@@ -511,7 +534,7 @@ describe('the time limit', () => {
     })
     await getDb()
       .update(application)
-      .set({ appliedAt: new Date(Date.now() - 200 * 86_400_000) })
+      .set({ appliedAt: daysAgo(Math.max(200, days)) })
       .where(eq(application.id, id))
     await getDb()
       .update(activity)
@@ -519,6 +542,13 @@ describe('the time limit', () => {
       .where(eq(activity.applicationId, id))
     return { id }
   }
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000)
+  /** As if they ticked the box long ago. */
+  const agree = (name: string) =>
+    getDb()
+      .update(candidate)
+      .set({ retentionConsentAt: daysAgo(500) })
+      .where(eq(candidate.fullName, name))
   const names = async () =>
     (
       await getDb()
@@ -567,10 +597,10 @@ describe('the time limit', () => {
     expect(await names()).toEqual(['Again', 'Both', 'Old', 'Recent'])
     expect(await notified()).toHaveLength(2)
 
-    await deletion.setRetention(orgA, ada, 30)
-    expect(await deletion.countExpiring(orgA, 30, 0)).toBe(1)
-    expect(await deletion.countExpiring(orgA, 30, 30)).toBe(2)
-    expect(await deletion.countExpiring(orgB, 30, 30)).toBe(0)
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
+    expect(await deletion.countExpiring(orgA, samePeriod(30), 0)).toBe(1)
+    expect(await deletion.countExpiring(orgA, samePeriod(30), 30)).toBe(2)
+    expect(await deletion.countExpiring(orgB, samePeriod(30), 30)).toBe(0)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Again', 'Both', 'Recent'])
     // Nothing of theirs is gone yet.
@@ -596,7 +626,7 @@ describe('the time limit', () => {
     expect(rows).toMatchObject([
       { type: 'candidates_purged', actor: null, data: { count: 1 } },
       { type: 'candidates_expired', actor: null, data: { count: 1 } },
-      { type: 'retention_changed', data: { from: null, to: 30 } },
+      { type: 'retention_changed', data: { from: null, to: samePeriod(30) } },
     ])
   }, 20_000)
 
@@ -638,17 +668,125 @@ describe('the time limit', () => {
     })
     await pooled('Active', 200)
 
-    await deletion.setRetention(orgA, ada, 90)
-    expect(await deletion.countExpiring(orgA, 90, 0)).toBe(3)
+    await deletion.setRetention(orgA, ada, samePeriod(90), null)
+    expect(await deletion.countExpiring(orgA, samePeriod(90), 0)).toBe(3)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Active', 'Kept', 'Later', 'New'])
-    expect(await deletion.countExpiring(orgA, 90, 0)).toBe(0)
+    expect(await deletion.countExpiring(orgA, samePeriod(90), 0)).toBe(0)
   }, 20_000)
+
+  it('is another one for people who agreed to be kept', async () => {
+    await rejected('Asked', 31)
+    await rejected('Agreed', 31)
+    await agree('Agreed')
+    await rejected('Long ago', 366)
+    await agree('Long ago')
+    await rejected('Recent', 29)
+    const periods = { withConsent: 365, withoutConsent: 30 }
+    await deletion.setRetention(orgA, ada, periods, null)
+    expect(await deletion.countExpiring(orgA, periods, 0)).toBe(2)
+    expect(await deletion.countExpiring(orgA, periods, 30)).toBe(3)
+    await deletion.deleteExpiredCandidates()
+    expect(await names()).toEqual(['Agreed', 'Recent'])
+
+    // It can be the shorter one too.
+    const swapped = { withConsent: 30, withoutConsent: 365 }
+    await deletion.setRetention(orgA, ada, swapped, periods)
+    await deletion.deleteExpiredCandidates()
+    expect(await names()).toEqual(['Recent'])
+    await deletion.setRetention(orgA, ada, null, swapped)
+    await deletion.setRetention(orgA, ada, null, null)
+    const { rows } = await listAuditLog(orgA)
+    expect(
+      rows
+        .filter(({ type }) => type === 'retention_changed')
+        .map(({ type, data }) => describeAudit(type, data)),
+    ).toEqual([
+      'Changed the time limits for candidates from 30 days with consent and 365 days without to no limit',
+      'Changed the time limits for candidates from 365 days with consent and 30 days without to 30 days with consent and 365 days without',
+      'Changed the time limits for candidates from no limit to 365 days with consent and 30 days without',
+    ])
+  }, 20_000)
+
+  it('starts again with an email from or to them', async () => {
+    const yesterday = daysAgo(1)
+    const replied = await rejected('Replied', 31)
+    await receive(replied.id, 'kiwi', yesterday)
+    const wroteLongAgo = await rejected('Wrote long ago', 50)
+    await receive(wroteLongAgo.id, 'plum', daysAgo(31))
+    await rejected('Unsorted', 31)
+    await receiveNew('unsorted@example.com', 'fig', yesterday)
+
+    /** An email as if it was written 31 days ago. */
+    const write = async (
+      applicationId: string,
+      values: Partial<typeof emailMessage.$inferInsert>,
+    ) => {
+      const [row] = await getDb()
+        .insert(emailMessage)
+        .values({
+          organizationId: orgA,
+          applicationId,
+          toCandidate: true,
+          to: 'someone@example.com',
+          subject: 'Hi',
+          body: 'Hi',
+          createdAt: daysAgo(31),
+          updatedAt: daysAgo(31),
+          ...values,
+        })
+        .returning({ id: emailMessage.id })
+      return row!.id
+    }
+    const emailed = await rejected('Emailed', 31)
+    await write(emailed.id, { status: 'sent', updatedAt: yesterday })
+    // Counts from now on, when it goes.
+    const sentNow = await rejected('Sent now', 31)
+    const recordId = await write(sentNow.id, { status: 'queued' })
+    await deliverEmail(
+      '1',
+      {
+        recordId,
+        to: 'someone@example.com',
+        subject: 'Hi',
+        text: '',
+        html: '',
+      },
+      false,
+    )
+    const emailedLongAgo = await rejected('Emailed long ago', 50)
+    await write(emailedLongAgo.id, { status: 'sent' })
+
+    // These did not go, or went to the team.
+    const now = { createdAt: new Date(), updatedAt: new Date() }
+    for (const status of [
+      'scheduled',
+      'queued',
+      'canceled',
+      'replaced',
+      'failed',
+      'not_sent',
+    ] as const) {
+      const { id } = await rejected(`Not ${status}`, 31)
+      await write(id, { ...now, status })
+    }
+    const toTeam = await rejected('To the team', 31)
+    await write(toTeam.id, { ...now, status: 'sent', toCandidate: false })
+
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
+    await deletion.deleteExpiredCandidates()
+    expect(await names()).toEqual([
+      'Emailed',
+      'Replied',
+      'Sent now',
+      'Unsorted',
+    ])
+  }, 30_000)
 
   it('also deletes their emails that belong to no application', async () => {
     await rejected('Old', 31)
     const key = await receiveNew('old@example.com', 'quince')
-    await deletion.setRetention(orgA, ada, 30)
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
     await deletion.deleteExpiredCandidates()
     await daysPass(31)
     expect(await rowsWith('quince')).toEqual([])
@@ -659,7 +797,7 @@ describe('the time limit', () => {
 
   it('waits for someone who is undoing a rejection', async () => {
     const { id } = await rejected('Lucky', 31)
-    await deletion.setRetention(orgA, ada, 30)
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
     let run: Promise<void> | undefined
     await getDb().transaction(async (tx) => {
       await tx
@@ -681,9 +819,89 @@ describe('the time limit', () => {
       action: 'move',
       stageId: stages.at(-1)!.id,
     })
-    expect(await deletion.countExpiring(orgA, 30, 29)).toBe(0)
-    expect(await deletion.countExpiring(orgA, 30, 30)).toBe(1)
+    expect(await deletion.countExpiring(orgA, samePeriod(30), 29)).toBe(0)
+    expect(await deletion.countExpiring(orgA, samePeriod(30), 30)).toBe(1)
   })
+})
+
+it('a time limit that a teammate changed in the meantime is not replaced', async () => {
+  const savedNow = async () =>
+    deletion.periodsOf((await findOrganization(orgA))!)
+  const changes = async () =>
+    (await listAuditLog(orgA)).rows.filter(
+      ({ type }) => type === 'retention_changed',
+    ).length
+  const [theirs, mine] = [samePeriod(90), samePeriod(30)]
+
+  // Two at the same time, by people who both saw no limit: one of them wins, and
+  // both learn which.
+  const answers = await Promise.all(
+    [theirs, mine].map((periods) =>
+      deletion.setRetention(orgA, ada, periods, null),
+    ),
+  )
+  const winner = await savedNow()
+  expect([theirs, mine]).toContainEqual(winner)
+  expect(answers).toEqual([winner, winner])
+  expect(await changes()).toBe(1)
+
+  // Not turned off by someone who saw other periods either.
+  const other = samePeriod(60)
+  expect(await deletion.setRetention(orgA, ada, null, other)).toEqual(winner)
+  // What is saved already is fine, whatever they saw.
+  expect(await deletion.setRetention(orgA, ada, winner, other)).toEqual(winner)
+  expect(await savedNow()).toEqual(winner)
+  expect(await changes()).toBe(1)
+
+  expect(await deletion.setRetention(orgA, ada, other, winner)).toEqual(other)
+  expect(await savedNow()).toEqual(other)
+  expect(await deletion.setRetention(orgA, ada, mine, null)).toEqual(other)
+  expect(await deletion.setRetention(orgA, ada, null, other)).toBeNull()
+  // And not turned on again.
+  expect(await deletion.setRetention(orgA, ada, mine, other)).toBeNull()
+  expect(await savedNow()).toBeNull()
+  expect(await changes()).toBe(3)
+})
+
+it('the box to be kept for longer is of one company only', async () => {
+  const boxOf = async (orgId: string) => {
+    const found = (await findOrganization(orgId))!
+    return [found.retentionConsentText, found.retentionConsentRequired]
+  }
+  const usual = ['Keep my details for future openings', false]
+  expect(await boxOf(orgA)).toEqual(usual)
+  await setRetentionConsent(orgA, { text: 'Keep me' })
+  await setRetentionConsent(orgA, { required: true })
+  await deletion.setRetention(orgA, ada, samePeriod(30), null)
+  expect(await boxOf(orgA)).toEqual(['Keep me', true])
+  expect(await boxOf(orgB)).toEqual(usual)
+  expect(deletion.periodsOf((await findOrganization(orgB))!)).toBeNull()
+})
+
+it('an application without the box leaves an earlier consent in place', async () => {
+  const applyTo = async (title: string, retentionConsentAt?: Date) => {
+    await applications.createApplication(
+      orgA,
+      await jobs.createJob(asOwner(orgA, ada), { ...newJob, title }),
+      {
+        fullName: 'Grace',
+        email: 'grace@example.com',
+        coverLetter: null,
+        source: 'careers_page',
+        consentGivenAt: new Date(),
+        retentionConsentAt,
+        resume: null,
+        answers: [],
+      },
+    )
+    const [person] = await getDb().select().from(candidate)
+    return person!.retentionConsentAt
+  }
+  const [first, later] = [new Date('2026-05-01'), new Date('2026-06-01')]
+  expect(await applyTo('Cook')).toBeNull()
+  expect(await applyTo('Waiter', first)).toEqual(first)
+  expect(await applyTo('Baker')).toEqual(first)
+  expect(await applyTo('Butcher', later)).toEqual(later)
 })
 
 it('deleteOrganization needs the name, and leaves other organizations alone', async () => {

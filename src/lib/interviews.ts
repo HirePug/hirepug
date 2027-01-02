@@ -36,6 +36,10 @@ export const interviewSchema = z.object({
 })
 export type InterviewInput = z.output<typeof interviewSchema>
 
+/** Why a changed interview is not saved: a teammate changed it. */
+export const interviewChanged =
+  'This interview has changed in the meantime. Check the details. If you save again, this version replaces the newer one.'
+
 /** The date and time that clocks in a time zone show, as form fields use them. */
 export function toZonedTime(at: Date, timeZone: string) {
   const parts = Object.fromEntries(

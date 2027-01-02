@@ -11,7 +11,7 @@ import {
 import { useListChanges } from '#/components/sortable-row.tsx'
 import { StageList } from '#/components/stage-list.tsx'
 import type { ScorecardPanel } from '#/components/stage-list.tsx'
-import { isOffered } from '#/components/traits-editor.tsx'
+import { isOffered, useFocusWhileSaving } from '#/components/traits-editor.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   defaultStagesQuery,
@@ -127,12 +127,14 @@ function ScorecardChoice({
   const [chosen, setChosen] = useState<{ id: string; name: string }>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const focusWhileSaving = useFocusWhileSaving(saving)
   const value = chosen?.id ?? current?.id ?? ''
   // It stays chosen, so that nothing is saved without it by accident.
   const gone =
     chosen?.id && !items.some(({ id }) => id === value) ? chosen : undefined
   return (
     <form
+      {...focusWhileSaving}
       method="post"
       aria-label={`Scorecard of ${stage}`}
       onSubmit={async (event) => {
@@ -152,7 +154,7 @@ function ScorecardChoice({
       onKeyDown={(event) => {
         if (event.key === 'Escape') onCancel()
       }}
-      className="flex max-w-lg flex-col gap-4"
+      className="flex max-w-lg flex-col gap-4 outline-none"
     >
       <NativeSelectField
         label="Scorecard"

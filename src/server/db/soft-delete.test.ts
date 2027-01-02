@@ -8,9 +8,10 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
-import { applicationFilterSchema } from '#/lib/application.ts'
+import { applicationFilterSchema, emailTakenText } from '#/lib/application.ts'
 import { describeAudit } from '#/lib/audit.ts'
 import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -59,7 +60,7 @@ import { createEmailQueue } from '#/server/jobs/email.ts'
 import { createFileQueue } from '#/server/jobs/files.ts'
 import { createWebhookQueue } from '#/server/jobs/webhooks.ts'
 import { runtime } from '#/server/runtime.ts'
-import { daysPass, deleteForGood } from '../../../test/deletion.ts'
+import { samePeriod, daysPass, deleteForGood } from '../../../test/deletion.ts'
 import { asOwner, joinAsOwner } from '../../../test/viewer.ts'
 
 // What Recently deleted hides, and what comes back.
@@ -294,7 +295,7 @@ describe('someone in Recently deleted', () => {
     const closed = await apply('Closed')
     await reject(closed.id)
     await remove(closed.candidateId)
-    return deletion.countExpiring(orgA, 30, 40)
+    return deletion.countExpiring(orgA, samePeriod(30), 40)
   }
 
   it('has no page and no files, for anyone', async () => {
@@ -500,6 +501,52 @@ describe('the same email address', () => {
     expect(await find(grace.id)).toMatchObject({ notes: [{}] })
   })
 
+  it('that someone gets while a restore is going on refuses it', async () => {
+    const grace = await apply('Grace')
+    await remove(grace.candidateId)
+    let restoring: Promise<unknown> | undefined
+    await getDb().transaction(async (tx) => {
+      // Nobody else sees it yet, but the restore must wait for it.
+      await tx.insert(candidateTable).values({
+        organizationId: orgA,
+        fullName: 'Grace New',
+        email: 'GRACE@example.com',
+      })
+      restoring = restore(grace.candidateId).catch((error: unknown) => error)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(sql`
+          select from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and query like 'update "candidate"%'`)
+        expect(rows).toHaveLength(1)
+      })
+    })
+    expect(await restoring).toEqual(new Error(emailTakenText('Grace')))
+    expect((await deleted()).map((row) => row.fullName)).toEqual(['Grace'])
+    const { rows } = await listAuditLog(orgA, { group: 'Deletions' })
+    expect(rows.map(({ type }) => type)).toEqual(['candidate_deleted'])
+  })
+
+  it('of two who are restored at once brings back one', async () => {
+    const first = await apply('Grace')
+    await remove(first.candidateId)
+    const second = await apply('grace')
+    await remove(second.candidateId)
+    const results = await Promise.allSettled([
+      restore(first.candidateId),
+      restore(second.candidateId),
+    ])
+    const left = await deleted()
+    expect(left).toHaveLength(1)
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+      1,
+    )
+    expect(results).toContainEqual({
+      status: 'rejected',
+      reason: new Error(emailTakenText(left[0]!.fullName)),
+    })
+  })
+
   it('can be given to someone else', async () => {
     const grace = await apply('Grace')
     const linus = await apply('Linus')
@@ -658,19 +705,22 @@ describe('at night', () => {
     const longAgo = new Date(Date.now() - 200 * 86_400_000)
     await getDb().update(applicationTable).set({ appliedAt: longAgo })
     await getDb().update(activity).set({ createdAt: longAgo })
-    await deletion.setRetention(orgA, ada.userId, 30)
+    await deletion.setRetention(orgA, ada.userId, samePeriod(30), null)
     await deletion.deleteExpiredCandidates()
     expect(await deleted()).toMatchObject([
       { fullName: 'Grace', isAutomatic: true },
     ])
     await restore(grace.candidateId)
-    expect(await deletion.countExpiring(orgA, 30, 1)).toBe(0)
+    expect(await deletion.countExpiring(orgA, samePeriod(30), 1)).toBe(0)
     await deletion.deleteExpiredCandidates()
     expect(await find(grace.id)).toMatchObject({ status: 'rejected' })
     expect(await entries()).toEqual([
       ['Ada', 'Restored 1 candidate'],
       [null, 'Deleted 1 candidate automatically'],
-      ['Ada', 'Changed the time limit for candidates from no limit to 30 days'],
+      [
+        'Ada',
+        'Changed the time limits for candidates from no limit to 30 days with consent and 30 days without',
+      ],
     ])
   })
 })

@@ -6,6 +6,7 @@ import {
   composer,
   createDraft,
   expect,
+  holdReload,
   holdSending,
   openTab,
   queryDatabase,
@@ -400,6 +401,139 @@ test('a template has files, which come into an email', async ({ page }) => {
   await button(form, 'Send').click()
   await expect(toast(page, 'Email queued')).toBeVisible()
   expect(await recorded(to)).toEqual([['own.pdf', 'new.pdf']])
+})
+
+test('a template that is opened again during its save keeps the files of both', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Brochure Keepers')
+  await addTemplate(page, 'Visit', pdf('x.pdf'))
+  const save = button(page, 'Save template')
+  const edit = () => link(page, 'Edit Visit').click()
+  const unsaved = page.getByText('You have unsaved changes.')
+  const expectFiles = async (...names: string[]) => {
+    await expect(files(page)).toHaveText(names)
+    await expect(
+      page.getByRole('region', { name: 'Preview' }).getByRole('listitem'),
+    ).toHaveText(names)
+  }
+  /** Saves with one more file, and opens the template again before the answer. */
+  const saveAndReopen = async (name: string, ...before: string[]) => {
+    await choose(page, page, pdf(name))
+    const held = await holdSending(page)
+    await save.click()
+    await expect(save).toBeDisabled()
+    await button(page, 'All templates').click()
+    await edit()
+    await expectFiles(...before)
+    return held
+  }
+  const reload = async () => {
+    await page.unroute('**/_serverFn/**')
+    await page.reload()
+    await expect(button(page, 'Add files')).toBeEnabled()
+  }
+
+  // One more in each.
+  await edit()
+  let held = await saveAndReopen('a.pdf', 'x.pdf')
+  await choose(page, page, pdf('b.pdf'))
+  held.release()
+  await expectFiles('x.pdf', 'a.pdf', 'b.pdf')
+  await expect(unsaved).toBeVisible()
+  await save.click()
+  await expect(link(page, 'Edit Visit')).toBeVisible()
+  await edit()
+  await reload()
+  await expectFiles('x.pdf', 'a.pdf', 'b.pdf')
+
+  // What was removed stays so.
+  held = await saveAndReopen('c.pdf', 'x.pdf', 'a.pdf', 'b.pdf')
+  await button(page, 'Remove x.pdf').click()
+  await choose(page, page, pdf('d.pdf'))
+  held.release()
+  await expectFiles('a.pdf', 'b.pdf', 'c.pdf', 'd.pdf')
+  await save.click()
+  await expect(link(page, 'Edit Visit')).toBeVisible()
+  await edit()
+  await reload()
+  await expectFiles('a.pdf', 'b.pdf', 'c.pdf', 'd.pdf')
+
+  // Also a file that was just saved, when the list is loaded after that.
+  held = await saveAndReopen('e.pdf', 'a.pdf', 'b.pdf', 'c.pdf', 'd.pdf')
+  await button(page, 'Remove a.pdf').click()
+  const load = await holdReload(page)
+  held.release()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'e.pdf')
+  await button(page, 'Remove e.pdf').click()
+  load()
+  await expect(save).toBeEnabled()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf')
+  await save.click()
+  await expect(link(page, 'Edit Visit')).toBeVisible()
+  await edit()
+  await reload()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf')
+
+  // Nothing touched, so nothing to save.
+  held = await saveAndReopen('f.pdf', 'b.pdf', 'c.pdf', 'd.pdf')
+  held.release()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'f.pdf')
+  await expect(link(page, 'Download f.pdf')).toBeVisible()
+  await expect(page.getByText('Saving…', { exact: true })).toHaveCount(0)
+  await expect(unsaved).toHaveCount(0)
+  await reload()
+
+  // A save that fails.
+  held = await saveAndReopen('g.pdf', 'b.pdf', 'c.pdf', 'd.pdf', 'f.pdf')
+  await choose(page, page, pdf('h.pdf'))
+  held.fail()
+  await expect(toast(page, 'Visit was not saved.')).toBeVisible()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'f.pdf', 'h.pdf')
+  await expect(save).toBeEnabled()
+  await button(page, 'Discard').click()
+  await reload()
+
+  // A file that is chosen again in its own place stays.
+  const answered = await holdReload(page)
+  await button(page, 'Remove f.pdf').click()
+  await choose(page, page, pdf('f.pdf'))
+  // The list is loaded again only once the answer is in the page.
+  const loading = page.waitForRequest(
+    (sent) => sent.method() === 'GET' && sent.url().includes('/_serverFn/'),
+  )
+  await save.click()
+  await loading
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'f.pdf')
+  answered()
+  await expect(link(page, 'Edit Visit')).toBeVisible()
+  await edit()
+  await reload()
+  await expectFiles('b.pdf', 'c.pdf', 'd.pdf', 'f.pdf')
+
+  // Too large together: nothing is dropped.
+  await choose(page, page, pdf('big.pdf', 6 * MB))
+  held = await holdSending(page)
+  await save.click()
+  await button(page, 'All templates').click()
+  await edit()
+  await choose(page, page, pdf('large.pdf', 6 * MB))
+  await button(page, 'All templates').click()
+  await expect(
+    page.getByText('Save your changes or discard them first.'),
+  ).toBeVisible()
+  held.release()
+  await expectFiles(
+    ...['b.pdf', 'c.pdf', 'd.pdf', 'f.pdf', 'big.pdf', 'large.pdf'],
+  )
+  await expect(problem(page)).toHaveText(
+    'The files are larger than 10 MB together. Remove one or more.',
+  )
+  await expect(page.getByText('Check the attachments.')).toBeVisible()
+  await expect(save).toBeDisabled()
+  await button(page, 'Remove big.pdf').click()
+  await expect(save).toBeEnabled()
 })
 
 test('a rejection starts with the files of its template', async ({ page }) => {

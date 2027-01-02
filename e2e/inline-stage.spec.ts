@@ -1214,6 +1214,8 @@ for (const touch of [false, true]) {
         const open = async () => {
           await page.goto(table)
           await page.waitForLoadState('networkidle')
+          // Once React is ready. A tap or a key before that does nothing.
+          await expect(menu(page, 'Person 09')).toBeEnabled()
           // The menu of this row is just in view, with others below it.
           await menu(page, 'Person 09').evaluate((button) => {
             const { left, bottom } = button.getBoundingClientRect()

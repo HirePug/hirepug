@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   careersSettingsSchema,
   localPathSchema,
+  retentionConsentSchema,
   retentionSchema,
   slugSchema,
   slugify,
@@ -73,18 +74,24 @@ it('takes an email for job boards, or none', () => {
   expect(problem(long(98))).toBe('Use at most 200 characters.')
 })
 
-it.each([
-  ['', null],
-  [null, null],
-  ['30', 30],
-  [30, 30],
-])('a time limit of %j is %j', (days, expected) => {
-  expect(retentionSchema.parse({ days })).toEqual({ days: expected })
+it('time limits need a number of days with and without consent', () => {
+  expect(retentionSchema.parse(null)).toBeNull()
+  const limits = { withConsent: 1, withoutConsent: 3650 }
+  expect(retentionSchema.parse(limits)).toEqual(limits)
+  for (const days of [0, -5, 1.5, 3651, Infinity, '30', null, undefined]) {
+    for (const key of ['withConsent', 'withoutConsent']) {
+      const { error } = retentionSchema.safeParse({ ...limits, [key]: days })
+      expect(error?.issues[0]?.message).toMatch(/^Enter a number of days/)
+    }
+  }
 })
-it.each(['0', '-5', '1.5', '3651', 'ten', ' '])(
-  'a time limit of %j is refused with an explanation',
-  (days) => {
-    const { error } = retentionSchema.safeParse({ days })
-    expect(error?.issues[0]?.message).toMatch(/^Enter a number of days/)
-  },
-)
+
+it('the text of the box to be kept is one line, with a default', () => {
+  const { text } = retentionConsentSchema.shape
+  expect(text.parse(' Keep \n me ')).toBe('Keep me')
+  expect(text.parse(' \n ')).toBe('Keep my details for future openings')
+  expect(text.parse(`${'a'.repeat(300)} `)).toHaveLength(300)
+  expect(text.safeParse('a'.repeat(301)).error?.issues[0]?.message).toBe(
+    'Use at most 300 characters.',
+  )
+})

@@ -1,11 +1,11 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
-import type { QueryKey } from '@tanstack/react-query'
-import { isNotFound } from '@tanstack/react-router'
+import type { Query, QueryKey } from '@tanstack/react-query'
+import { isNotFound, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, RefObject } from 'react'
 import { toast } from 'sonner'
 import type { ExternalToast } from 'sonner'
-import { errorMessage } from '#/components/form.tsx'
+import { errorMessage, useIsOpen } from '#/components/form.tsx'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,13 +41,99 @@ export const untilClosed: ExternalToast = {
 export const whileBusy =
   'transition aria-disabled:opacity-50 aria-disabled:delay-300'
 
-/** The last message that a page could not be updated. */
-let outdatedMessage: string | number = ''
+/** How long a message shows, as in sonner. */
+const readingTime = 4000
+
+/** The message that the page could not be updated, while there is one. */
+let notUpdated:
+  | {
+      /** What was loaded before a change, and not again since. */
+      old: Set<Query>
+      takeBack: () => void
+    }
+  | undefined
+
+/** The page itself says that the viewer may no longer see this. */
+const isGone = ({ state: { error } }: Query) =>
+  isNotFound(error) || isRefusal(errorMessage(error))
+
+/** Says that the page still shows something from before a change, such as what
+ * `queries` loaded. The message goes once nothing on the screen is from then. One
+ * about a failure stays, without this part, and so does what nobody had the time
+ * to read, for as long as any message. */
+export function useNotUpdated() {
+  const queryClient = useQueryClient()
+  const router = useRouter()
+  const isOpen = useIsOpen()
+  return (
+    queries: Query[],
+    kind: 'success' | 'error' | 'message' = 'message',
+    /** What comes before it. */
+    text = '',
+  ) => {
+    // It is said already.
+    if (notUpdated && !text) return
+    const old = new Set([...(notUpdated?.old ?? []), ...queries])
+    notUpdated?.takeBack()
+    const check = () => {
+      if (
+        notUpdated === current &&
+        // The next page can show something old too.
+        isOpen(document.body) &&
+        ![...old].some((query) => query.isActive() && !isGone(query))
+      )
+        current.takeBack()
+    }
+    let since = Date.now()
+    // The page loads again when someone comes back to it. They read it only now.
+    const restart = () => {
+      since = Date.now()
+    }
+    document.addEventListener('visibilitychange', restart)
+    const unsubscribe = [
+      () => document.removeEventListener('visibilitychange', restart),
+      queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.type === 'updated' &&
+          event.action.type === 'success' &&
+          // Not a change that the browser made itself to what it has.
+          !event.action.manual
+        )
+          old.delete(event.query)
+        // Later, when a page that opens has asked for what it shows.
+        setTimeout(check)
+      }),
+      router.subscribe('onResolved', () => setTimeout(check)),
+    ]
+    const stop = () => {
+      for (const end of unsubscribe) end()
+      if (notUpdated === current) notUpdated = undefined
+    }
+    // Always a new one: with the same id, it would go away with the old one.
+    const id = toast[kind](
+      `${text && `${text.replace(/\.$/, '')}. `}This page could not be updated. Reload it to see the change.`,
+      { ...untilClosed, onDismiss: stop },
+    )
+    const current = {
+      old,
+      takeBack: () => {
+        stop()
+        const left = since + readingTime - Date.now()
+        if (kind === 'error') toast.error(text, { ...untilClosed, id })
+        else if (text && left > 0)
+          toast[kind](text, { id, duration: left, closeButton: false })
+        else toast.dismiss(id)
+      },
+    }
+    notUpdated = current
+  }
+}
 
 /** Reloads the affected data after a change, then says what was done, and
  * whether the page could not be updated. */
 export function useReport(queryKey: QueryKey) {
   const queryClient = useQueryClient()
+  const sayNotUpdated = useNotUpdated()
   /** Whether the page still shows something from before the change, because a
    * reload since then failed. Not when the change took away the right to see it:
    * the page itself says that. */
@@ -56,15 +142,14 @@ export function useReport(queryKey: QueryKey) {
       .getQueryCache()
       .findAll({ queryKey, type: 'active' })
       .some(
-        ({ state }) =>
-          state.isInvalidated &&
+        (query) =>
+          query.state.isInvalidated &&
           // For another change, which then reports it.
-          state.fetchStatus !== 'fetching' &&
+          query.state.fetchStatus !== 'fetching' &&
           // Not a reload that was cancelled, which has no new error: what
           // cancelled it loads the data again, once there is a connection.
-          (state.errorUpdatedAt >= since || !onlineManager.isOnline()) &&
-          !isNotFound(state.error) &&
-          !isRefusal(errorMessage(state.error)),
+          (query.state.errorUpdatedAt >= since || !onlineManager.isOnline()) &&
+          !isGone(query),
       )
   return async (
     /** Called after the reload, so it can change what then starts with the new
@@ -77,12 +162,14 @@ export function useReport(queryKey: QueryKey) {
     await queryClient.invalidateQueries({ queryKey })
     const text = typeof message === 'string' ? message : message()
     if (!text) return
-    toast.dismiss(outdatedMessage)
     if (isOutdated(since)) {
-      // Always a new one: with the same id, it would go away with the old one.
-      outdatedMessage = toast[kind](
-        `${text.replace(/\.$/, '')}. This page could not be updated. Reload it to see the change.`,
-        untilClosed,
+      sayNotUpdated(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey })
+          .filter(({ state }) => state.isInvalidated),
+        kind,
+        text,
       )
     } else {
       toast[kind](text)
@@ -157,6 +244,7 @@ export function ConfirmButton({
   ariaLabel,
   title,
   description,
+  cancelLabel = 'Cancel',
   children,
   focusWithoutSection,
   busy,
@@ -166,6 +254,8 @@ export function ConfirmButton({
   ariaLabel: string
   title: string
   description: string
+  /** What closes the question, when "Cancel" could mean both answers. */
+  cancelLabel?: string
   children?: ReactNode
   /** Gets the focus when the whole section goes away. */
   focusWithoutSection?: RefObject<HTMLElement | null>
@@ -244,7 +334,7 @@ export function ConfirmButton({
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={confirm}>
             {label}
           </AlertDialogAction>
@@ -257,8 +347,14 @@ export function ConfirmButton({
 export function CopyButton({
   text,
   what = 'link',
+  onCopied,
   ...button
-}: ComponentProps<typeof Button> & { text: string; what?: string }) {
+}: ComponentProps<typeof Button> & {
+  text: string
+  what?: string
+  /** Not called over plain HTTP, where nobody knows whether it was copied. */
+  onCopied?: () => void
+}) {
   async function copy() {
     // Browsers only allow copying for us over HTTPS.
     if (!window.isSecureContext) {
@@ -268,6 +364,7 @@ export function CopyButton({
     try {
       await navigator.clipboard.writeText(text)
       toast.success(`Copied the ${what}`)
+      onCopied?.()
     } catch (error) {
       toast.error(errorMessage(error))
     }

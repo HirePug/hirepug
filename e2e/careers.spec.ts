@@ -1,5 +1,6 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import {
+  agreeBox,
   addTeammate,
   chooseDepartment,
   closeJob,
@@ -34,7 +35,7 @@ async function fillApplication(page: Page, name: string, email: string) {
   await page.getByLabel('Full name').fill(name)
   await page.getByLabel('Email').fill(email)
   await page.getByLabel(/Resume/).setInputFiles(pdf)
-  await page.getByRole('checkbox').check()
+  await agreeBox(page).check()
 }
 
 async function send(page: Page) {
@@ -222,7 +223,7 @@ test('the form follows the job settings, also on the server', async ({
   await expect(visitor.getByLabel(/Resume/)).toHaveCount(0)
   await visitor.getByLabel('Full name').fill('Caller')
   await visitor.getByLabel('Email').fill(uniqueEmail('caller'))
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   await visitor.getByRole('button', { name: 'Send application' }).click()
   await expect(visitor.getByText('Enter your phone number.')).toBeVisible()
   await expect(visitor.getByText('Choose an answer.')).toBeVisible()
@@ -253,13 +254,87 @@ test('the form follows the job settings, also on the server', async ({
   await visitor.getByLabel('Email').fill(uniqueEmail('late'))
   await visitor.getByLabel('Phone').fill('1')
   await visitor.getByLabel('Night shifts?').selectOption('No')
-  await visitor.getByRole('checkbox').check()
+  await agreeBox(visitor).check()
   await closeJob(page)
   await expect(page.getByText('Job closed')).toBeVisible()
   await send(visitor)
   await expect(
     visitor.getByText('This job is no longer accepting applications.'),
   ).toBeVisible()
+})
+
+test('visitors choose whether they are kept for future openings', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Future Openings')
+  const address = await publishJob(page, 'Futurist')
+  const box = (text: string) =>
+    visitor.getByRole('checkbox', { name: text, exact: true })
+  const change = (text: string, required: boolean) =>
+    queryDatabase(
+      'open',
+      `update organization
+       set retention_consent_text = $1, retention_consent_required = $2
+       where name = 'Future Openings'`,
+      [text, String(required)],
+    )
+  const agreed = (email: string) =>
+    queryDatabase<{ recently: boolean | null }>(
+      'open',
+      `select retention_consent_at > now() - interval '1 minute' as recently
+       from candidate where email = $1`,
+      [email],
+    )
+  const visitor = await newVisitor(browser, baseURL)
+  const usual = 'Keep my details for future openings'
+
+  for (const ticks of [false, true]) {
+    await visitor.goto(address)
+    const keep = box(`${usual} (optional)`)
+    await expect(keep).not.toBeChecked()
+    const email = uniqueEmail('kept')
+    await fillApplication(visitor, 'Fay Future', email)
+    if (ticks) await keep.check()
+    await send(visitor)
+    await expect(thanks(visitor)).toBeVisible()
+    expect(await agreed(email)).toEqual([{ recently: ticks || null }])
+  }
+
+  // It becomes mandatory while someone fills in the form.
+  await visitor.goto(address)
+  const email = uniqueEmail('asked')
+  await fillApplication(visitor, 'Ann Asked', email)
+  const long = 'x'.repeat(300)
+  await change(long, true)
+  await send(visitor)
+  await expect(
+    visitor.getByText(
+      'This form has changed since you opened it. Copy your answers, then reload the page.',
+    ),
+  ).toBeVisible()
+  expect(await agreed(email)).toEqual([])
+
+  await visitor.setViewportSize({ width: 375, height: 667 })
+  await visitor.reload()
+  await fillApplication(visitor, 'Ann Asked', email)
+  await send(visitor)
+  const problem = visitor.getByText('Tick this box to apply.')
+  await expect(problem).toBeVisible()
+  await expect(box(long)).toBeFocused()
+  await expect(box(long)).toHaveAccessibleDescription('Tick this box to apply.')
+  expect(
+    await visitor.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true)
+  expect(await agreed(email)).toEqual([])
+  await box(long).check()
+  await send(visitor)
+  await expect(thanks(visitor)).toBeVisible()
+  expect(await agreed(email)).toEqual([{ recently: true }])
 })
 
 test('nothing can be changed while an application is being sent', async ({
@@ -285,7 +360,7 @@ test('nothing can be changed while an application is being sent', async ({
   const why = visitor.getByLabel('Why locks?')
   const tools = visitor.getByLabel('Own tools?')
   const resume = visitor.getByLabel(/Resume/)
-  const consent = visitor.getByRole('checkbox')
+  const consent = agreeBox(visitor)
   const fields = [
     name,
     visitor.getByLabel('Email'),
@@ -293,6 +368,7 @@ test('nothing can be changed while an application is being sent', async ({
     why,
     tools,
     consent,
+    visitor.getByRole('checkbox', { name: /^Keep my details/ }),
   ]
   const email = uniqueEmail('locked')
 
@@ -832,7 +908,7 @@ test('a jump in the history to another job opens that job anew', async ({
       await expect(at.getByRole('heading', { name: 'Baker' })).toBeVisible()
       if (at === visitor) await expect(visitor).toHaveURL(second)
       await name.fill('Bert Across')
-      await at.getByRole('checkbox').check()
+      await agreeBox(at).check()
     }
     const jump = () => visitor.evaluate(() => history.go(-2))
 
@@ -843,7 +919,7 @@ test('a jump in the history to another job opens that job anew', async ({
       at.getByRole('heading', { name: 'Trapeze artist' }),
     ).toBeVisible()
     await expect(name).toHaveValue('')
-    await expect(at.getByRole('checkbox')).not.toBeChecked()
+    await expect(agreeBox(at)).not.toBeChecked()
 
     await toSecond()
     await change(`status = 'closed'`)

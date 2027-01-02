@@ -283,6 +283,22 @@ function Form({
     setDirty(serialize(formRef.current) !== saved.current)
   }, [hydrated])
 
+  // "Reopen job" removes a date that has passed, and the page may show that only
+  // later. What someone typed stays.
+  const shown = useRef(job)
+  useEffect(() => {
+    const { closingDate } = shown.current
+    shown.current = job
+    const field = dateRef.current
+    if (!closingDate || job.closingDate || !field) return
+    if (field.value === closingDate) field.value = ''
+    savedClosing.current = null
+    const fields = new Map<string, string>(JSON.parse(saved.current))
+    fields.set('closingDate', '')
+    saved.current = JSON.stringify([...fields])
+    check()
+  }, [job])
+
   const router = useRouter()
   // Someone who said so is not asked again while the next page loads.
   const leaves = useRef(false)

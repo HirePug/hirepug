@@ -300,6 +300,83 @@ test('a double click on Duplicate makes one copy', async ({ page }) => {
   await expect(page.getByRole('main').getByRole('row')).toHaveCount(3)
 })
 
+test('duplicating asks first when something is not saved', async ({ page }) => {
+  const company = 'Careful Copies'
+  await signUpWithCompany(page, 'Owner', company)
+  await createDraft(page, 'Original', 'Text')
+  const jobs = () =>
+    queryDatabase<{ title: string }>(
+      'open',
+      `select title from job join organization on organization.id = organization_id
+       where organization.name = $1 order by job.created_at`,
+      [company],
+    )
+  const asked: string[] = []
+  let leave = false
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.message())
+    return leave ? dialog.accept() : dialog.dismiss()
+  })
+  const question = 'You have unsaved changes. Leave without saving?'
+  const copied = page.getByText('Copied to a new draft')
+  const trait = page.getByLabel('Trait 1', { exact: true })
+  const more = page.getByRole('button', { name: 'More' })
+  const type = async () => {
+    await tab(page, 'Stages').click()
+    await page
+      .getByRole('button', { name: 'Scorecard of Interview', exact: true })
+      .click()
+    await trait.fill('Speed')
+  }
+  const duplicate = async () => {
+    await more.click()
+    await page.getByRole('menuitem', { name: 'Duplicate job' }).click()
+  }
+
+  await type()
+  await duplicate()
+  await expect.poll(() => asked).toEqual([question])
+  await expect(more).toBeFocused()
+  await expect(trait).toHaveValue('Speed')
+  expect(await jobs()).toHaveLength(1)
+
+  // The copy cannot be made.
+  leave = true
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+  await duplicate()
+  await expect(page.getByText(/could not be reached/)).toBeVisible()
+  expect(asked).toEqual([question, question])
+  await expect(trait).toHaveValue('Speed')
+  await page.unrouteAll({ behavior: 'wait' })
+
+  await duplicate()
+  await expect(
+    page.getByRole('heading', { name: 'Original (copy)' }),
+  ).toBeVisible()
+  await expect(copied).toBeVisible()
+  expect(asked).toEqual([question, question, question])
+  expect(await jobs()).toHaveLength(2)
+
+  // Somebody who has gone on meanwhile is not moved.
+  await expect(copied).toHaveCount(0)
+  await type()
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (route.request().method() === 'POST') await held.promise
+    await route.continue()
+  })
+  await duplicate()
+  await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+  const candidates = page.getByRole('heading', { name: 'Candidates', level: 1 })
+  await expect(candidates).toBeVisible()
+  held.resolve()
+  await expect(copied).toBeVisible()
+  await expect(candidates).toBeVisible()
+  expect(await jobs()).toHaveLength(3)
+})
+
 test('the jobs list filters by status and title', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Many Jobs')
   await createDraft(page, 'Designer', 'Draw')

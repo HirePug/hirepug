@@ -246,26 +246,31 @@ export function addOlderEmails(
   }
 }
 
-/** Leaves only the emails that a page starts with. */
+/** For a page that closes: leaves only the emails that it starts with. */
 export function forgetOlderEmails(
   queryClient: QueryClient,
   queryKey: QueryKey,
 ) {
-  queryClient.setQueryData<WithEmails>(queryKey, (found) => {
-    if (!found) return undefined
-    const kept = new Map<string, number>()
-    const newest = found.emails.filter(({ applicationId, status }) => {
-      if (status === 'scheduled') return true
-      const count = (kept.get(applicationId) ?? 0) + 1
-      kept.set(applicationId, count)
-      return count <= EMAILS_AT_ONCE
-    })
-    return { ...found, emails: newest }
+  const found = queryClient.getQueryData<WithEmails>(queryKey)
+  if (!found) return
+  const isOutdated =
+    queryClient.isFetching({ queryKey }) > 0 ||
+    queryClient.getQueryState(queryKey)?.isInvalidated
+  // What is on its way was asked for with the older ones. It can also be from
+  // before a save that ends later, and would count as new all the same. This
+  // also takes back what changed here meanwhile, so `found` was read before.
+  void queryClient.cancelQueries({ queryKey })
+  const kept = new Map<string, number>()
+  const newest = found.emails.filter(({ applicationId, status }) => {
+    if (status === 'scheduled') return true
+    const count = (kept.get(applicationId) ?? 0) + 1
+    kept.set(applicationId, count)
+    return count <= EMAILS_AT_ONCE
   })
-  // What is on its way was asked for with the older ones. Asked again, although
-  // the page is closed, so that it has what was just saved when it opens again.
-  if (queryClient.isFetching({ queryKey }) > 0) {
-    void queryClient.invalidateQueries({ queryKey, refetchType: 'all' })
+  queryClient.setQueryData<WithEmails>(queryKey, { ...found, emails: newest })
+  // Otherwise what was just set counts as new, and is not loaded again.
+  if (isOutdated) {
+    void queryClient.invalidateQueries({ queryKey, refetchType: 'none' })
   }
 }
 
@@ -587,20 +592,25 @@ export const deleteNote = createServerFn({ method: 'POST' })
 
 const reviewed = z.object({ applicationId: id, stageId: id })
 /** With the scorecard from the settings that its author chose, if any. */
-const authored = reviewed.extend({ scorecardId: id.nullable() })
+const authored = reviewed.extend({
+  scorecardId: id.nullable(),
+  /** Whether the draft had this scorecard before. */
+  hadScorecard: z.boolean().default(false),
+})
 
 /** Submits the viewer's review for a stage, or changes the submitted one. */
 export const saveReview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(authored.extend(reviewSchema.shape))
   .handler(({ data, context }) => {
-    const { applicationId, stageId, scorecardId, ...input } = data
+    const { applicationId, stageId, scorecardId, hadScorecard, ...input } = data
     return reviews.saveReview(
       context.membership,
       applicationId,
       stageId,
       input,
       scorecardId,
+      hadScorecard,
     )
   })
 
@@ -608,13 +618,14 @@ export const saveReviewDraft = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(authored.extend(reviewDraftSchema.shape))
   .handler(({ data, context }) => {
-    const { applicationId, stageId, scorecardId, ...input } = data
+    const { applicationId, stageId, scorecardId, hadScorecard, ...input } = data
     return reviews.saveDraft(
       context.membership,
       applicationId,
       stageId,
       input,
       scorecardId,
+      hadScorecard,
     )
   })
 
@@ -632,33 +643,40 @@ export function showReviews(
   saved: ApplicationDetails['reviews'],
 ) {
   const { queryKey } = applicationQuery(applicationId)
+  // Of another save. The reviews alone would make the page count as new.
+  const isOutdated = queryClient.getQueryState(queryKey)?.isInvalidated
   queryClient.setQueryData(
     queryKey,
     (found) => found && { ...found, reviews: saved },
   )
   // What is on its way may have been read before the save.
-  if (queryClient.isFetching({ queryKey }) > 0) {
+  if (isOutdated || queryClient.isFetching({ queryKey }) > 0) {
     void queryClient.invalidateQueries({ queryKey })
   }
 }
 
-/** Adds an interview, or changes the one with `interviewId`. */
+/** Adds an interview, or changes `interview`, given as the form last showed it.
+ * Strict, or a change that does not say what it started from would add one. */
 export const saveInterview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
   .validator(
-    interviewSchema.extend({
+    z.strictObject({
+      ...interviewSchema.shape,
       applicationId: id,
-      interviewId: id.optional(),
+      interview: interviewSchema
+        .extend({ id, interviewerIds: z.array(id) })
+        .optional(),
       interviewerIds: z.array(id).max(100),
       sendEmail: z.boolean(),
     }),
   )
-  .handler(({ data: { applicationId, interviewId, ...input }, context }) =>
+  .handler(({ data: { applicationId, interview, ...input }, context }) =>
     feedback.saveInterview(
       context.membership,
       applicationId,
-      interviewId,
+      interview?.id,
       input,
+      interview,
     ),
   )
 

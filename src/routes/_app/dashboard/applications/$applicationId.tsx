@@ -38,6 +38,7 @@ import { z } from 'zod'
 import { AddToJob } from '#/components/add-to-job.tsx'
 import { useAction, whileBusy } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
+import { useBackCloses } from '#/components/back-closes.ts'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
 import {
   CandidateStepper,
@@ -127,6 +128,10 @@ import {
   showAsRead as showNotificationsAsRead,
 } from '#/lib/functions/notifications.ts'
 import { rejectionReasonsQuery } from '#/lib/functions/rejection-reasons.ts'
+import {
+  askForScorecards,
+  scorecardsQuery,
+} from '#/lib/functions/scorecards.ts'
 import { whyNotLoaded } from '#/lib/page-organization.ts'
 
 const titleOf = ({ candidate, job }: ApplicationDetails) =>
@@ -143,6 +148,7 @@ export const Route = createFileRoute(
     const [application] = await Promise.all([
       queryClient.ensureQueryData(applicationQuery(params.applicationId)),
       askIfEmailIsSetUp(queryClient),
+      askForScorecards(queryClient),
     ])
     return application
   },
@@ -167,6 +173,9 @@ function Application() {
   const query = applicationQuery(applicationId)
   const { data: application } = useSuspenseQuery(query)
   const loadOlder = useOlderEmails(query.queryKey, applicationId)
+  // For the form in the drawer of a stage: what nothing on the page uses would be
+  // forgotten after a while, and the form would move when it has loaded again.
+  useQuery(scorecardsQuery)
   // The route sets its title only when it loads, not when the name changes.
   const title = titleOf(application)
   useEffect(() => {
@@ -352,27 +361,37 @@ function Header({
   const hired = stages.find((stage) => stage.kind === 'hired')
 
   // The button that brings someone back goes away, and the focus with it. So do
-  // "Mark withdrawn", and "Reject…" just after its dialog gave it the focus.
+  // "Mark hired", "Mark withdrawn", and "Reject…" just after its dialog gave it
+  // the focus.
   const stageMenu = useRef<HTMLButtonElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
-  const bringingBack = useRef<FocusOptions>(undefined)
+  /** How the stage menu gets the focus. */
+  const toStageMenu = useRef<FocusOptions>(undefined)
   const ending = useRef(false)
   /** What gets the focus after the drawer, if not what opened it. */
   const focusNext = useRef<HTMLElement>(null)
   useEffect(() => {
     // Someone can be somewhere else by now.
     if (document.activeElement === document.body) {
-      if (bringingBack.current && open)
-        stageMenu.current?.focus(bringingBack.current)
+      if (toStageMenu.current && open)
+        stageMenu.current?.focus(toStageMenu.current)
       if (ending.current && !open) title.current?.focus({ preventScroll: true })
     }
-    bringingBack.current = undefined
+    toStageMenu.current = undefined
     ending.current = false
-  }, [open])
+  }, [status, open])
+  const stopRejecting = () => {
+    ending.current = true
+    setRejecting(undefined)
+  }
+  const closeDrawer = useRef<() => void>(null)
+  useBackCloses(drawer !== undefined, () =>
+    canWork && rejecting ? stopRejecting() : closeDrawer.current?.(),
+  )
   const bringBack = async (focus: FocusOptions) => {
-    bringingBack.current = focus
+    toStageMenu.current = focus
     const worked = await change({ action: 'restore' }, 'Back in the pipeline')
-    if (!worked) bringingBack.current = undefined
+    if (!worked) toStageMenu.current = undefined
   }
 
   return (
@@ -501,8 +520,10 @@ function Header({
                 <>
                   <Button
                     variant="outline"
-                    disabled={busy}
+                    aria-disabled={busy}
+                    className={whileBusy}
                     onClick={async () => {
+                      if (busy) return
                       ending.current = true
                       const worked = await change(
                         { action: 'withdraw' },
@@ -516,13 +537,25 @@ function Header({
                   <Button
                     ref={rejectButton}
                     variant="destructive-outline"
-                    disabled={busy}
-                    onClick={() => setRejecting(rejectButton)}
+                    aria-disabled={busy}
+                    className={whileBusy}
+                    onClick={() => {
+                      if (!busy) setRejecting(rejectButton)
+                    }}
                   >
                     Reject…
                   </Button>
                   {hired && status === 'active' && (
-                    <Button disabled={busy} onClick={() => moveTo(hired)}>
+                    <Button
+                      aria-disabled={busy}
+                      className={whileBusy}
+                      onClick={async () => {
+                        if (busy) return
+                        toStageMenu.current = { preventScroll: true }
+                        if (!(await moveTo(hired)))
+                          toStageMenu.current = undefined
+                      }}
+                    >
                       Mark hired
                     </Button>
                   )}
@@ -530,8 +563,11 @@ function Header({
               ) : (
                 status === 'withdrawn' && (
                   <Button
-                    disabled={busy}
-                    onClick={() => bringBack({ preventScroll: true })}
+                    aria-disabled={busy}
+                    className={whileBusy}
+                    onClick={() => {
+                      if (!busy) void bringBack({ preventScroll: true })
+                    }}
                   >
                     Undo withdrawal
                   </Button>
@@ -578,6 +614,7 @@ function Header({
           application={application}
           opened={drawer}
           busy={busy}
+          close={closeDrawer}
           focusNext={focusNext}
           onMove={moveTo}
           onReject={setRejecting}
@@ -605,12 +642,13 @@ function Header({
               focusNext.current = title.current
               onDrawer(undefined)
             }
+            // "Reject…" goes away, so the name gets the focus at once. Now, or the
+            // dialog closes before it knows.
+            if (!drawer)
+              flushSync(() => setRejecting((from) => from && { current: null }))
             void report(saved, 'Rejected')
           }}
-          onClose={() => {
-            ending.current = true
-            setRejecting(undefined)
-          }}
+          onClose={stopRejecting}
         />
       )}
     </>

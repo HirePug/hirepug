@@ -33,6 +33,10 @@ const codeField = (page: Page) => page.getByLabel('6-digit code')
 const heading = (page: Page, name: string) =>
   page.getByRole('heading', { name, level: 1 })
 
+/** So that a test can run many times at once. */
+const unique = (company: string) =>
+  `${company} ${crypto.randomUUID().slice(0, 8)}`
+
 const openProfile = (page: Page) =>
   page.goto('/dashboard/profile', { waitUntil: 'networkidle' })
 
@@ -92,6 +96,37 @@ async function turnOn(page: Page) {
   const codes = page.getByRole('list', { name: 'Backup codes' })
   await expect(codes.getByRole('listitem')).toHaveCount(10)
   return { key, codes: await codes.getByRole('listitem').allInnerTexts() }
+}
+
+const sessionCookie = async (page: Page) =>
+  (await page.context().cookies()).find(({ name }) =>
+    name.endsWith('session_token'),
+  )?.value
+
+/** Presses "Reports" after the server has made this change, and before its answer
+ * is there. */
+async function leaveMeanwhile(page: Page, path: string, press: string) {
+  const changed = Promise.withResolvers<undefined>()
+  const answer = Promise.withResolvers<undefined>()
+  await page.route(path, async (route) => {
+    const cookies = await page.context().cookies()
+    const response = await route.fetch()
+    // `fetch` stores the new session. A browser has it only with the answer.
+    await page.context().addCookies(cookies)
+    changed.resolve(undefined)
+    await answer.promise
+    await route.fulfill({ response })
+  })
+  const old = await sessionCookie(page)
+  await button(page, press).click()
+  await changed.promise
+  await page.getByRole('link', { name: 'Reports' }).click()
+  await expect(heading(page, 'Reports')).toBeVisible()
+  expect(await sessionCookie(page)).toBe(old)
+  return async () => {
+    answer.resolve(undefined)
+    await expect.poll(() => sessionCookie(page)).not.toBe(old)
+  }
 }
 
 async function signOut(page: Page) {
@@ -417,11 +452,66 @@ test('someone without a password confirms with a code', async ({ page }) => {
   await expect(section(page)).toContainText(isOff)
 })
 
+test('a page opens while it is being turned on', async ({ page }) => {
+  await signUpWithCompany(page, 'Lena Owner', unique('Leaves While Turning On'))
+  await openProfile(page)
+  await button(page, 'Turn on').click()
+  await page.getByLabel('Your password').fill(password)
+  await button(page, 'Continue').click()
+  await codeField(page).fill(totp(await shownKey(page)))
+
+  const letThrough = await leaveMeanwhile(
+    page,
+    '**/api/auth/two-factor/verify-totp',
+    'Turn on',
+  )
+  await letThrough()
+  await expect(
+    page.getByText('Two-factor sign-in is on, but you left'),
+  ).toBeVisible()
+  await expect(heading(page, 'Reports')).toBeVisible()
+  await openProfile(page)
+  await expect(section(page)).toContainText(isOn)
+})
+
+test('a page opens while it is being turned off, also in another tab', async ({
+  page,
+}) => {
+  await signUpWithCompany(
+    page,
+    'Lars Owner',
+    unique('Leaves While Turning Off'),
+  )
+  await openProfile(page)
+  await turnOn(page)
+  await button(page, 'Done').click()
+  await button(page, 'Turn off').click()
+  await page.getByLabel('Your password').fill(password)
+
+  const letThrough = await leaveMeanwhile(
+    page,
+    '**/api/auth/two-factor/disable',
+    'Turn off',
+  )
+  const other = await page.context().newPage()
+  await openProfile(other)
+  await expect(section(other)).toContainText(isOff)
+  await expect(other.getByText('This device')).toHaveCount(1)
+  await expect(
+    other.getByText('You are not signed in anywhere else.'),
+  ).toBeVisible()
+  await letThrough()
+  await expect(page.getByText('Two-factor sign-in is off')).toBeVisible()
+  await expect(heading(page, 'Reports')).toBeVisible()
+  await openProfile(page)
+  await expect(section(page)).toContainText(isOff)
+})
+
 test('another tab, a lost answer and leaving show how things are', async ({
   page,
 }) => {
   test.slow()
-  await signUpWithCompany(page, 'Tara Owner', 'Two Factor Tabs')
+  await signUpWithCompany(page, 'Tara Owner', unique('Two Factor Tabs'))
   await openProfile(page)
   const other = await page.context().newPage()
   await openProfile(other)

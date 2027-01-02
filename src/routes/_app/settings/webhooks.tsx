@@ -121,9 +121,11 @@ function useFocusBack<T extends HTMLElement>(isOpen: boolean) {
   return place
 }
 
-/** A screen reader then reads it out. Not when the person is somewhere else. */
+/** A screen reader then reads it out. Not when the person is somewhere else. The
+ * page scrolls with `data-show-whole`. */
 const focus = (element: HTMLElement | null) => {
-  if (document.activeElement === document.body) element?.focus()
+  if (document.activeElement === document.body)
+    element?.focus({ preventScroll: true })
 }
 
 function AddWebhook({ count }: { count: number }) {
@@ -131,6 +133,7 @@ function AddWebhook({ count }: { count: number }) {
   const report = useReport(queryKey)
   const [adding, setAdding] = useState(false)
   const [secret, setSecret] = useState<string>()
+  const [copied, setCopied] = useState<string>()
   const place = useFocusBack<HTMLDivElement>(adding)
 
   function close() {
@@ -154,22 +157,35 @@ function AddWebhook({ count }: { count: number }) {
 
   if (secret) {
     return (
-      <div className="grid gap-4 rounded-2xl bg-tint px-5 py-4">
+      <form
+        // A form, because `useUnsavedQuestion` asks about what is in one.
+        // Above the message "Webhook added", see `messages.tsx`.
+        data-show-whole
+        className="grid gap-4 rounded-2xl bg-tint px-5 py-4"
+      >
         <p ref={focus} tabIndex={-1} className="leading-normal outline-none">
           <strong>This is the secret of your new webhook.</strong> Your tool
           needs it to check that a request comes from HirePug. You won't see
           this again.
         </p>
-        <code className="font-mono text-[15px] leading-[1.6] [overflow-wrap:anywhere]">
+        <code
+          data-unsaved={copied === secret ? undefined : ''}
+          className="font-mono text-[15px] leading-[1.6] [overflow-wrap:anywhere]"
+        >
           {secret}
         </code>
         <div className="flex flex-wrap gap-3">
-          <CopyButton text={secret} what="secret" />
-          <Button variant="outline" onClick={close}>
+          <CopyButton
+            type="button"
+            text={secret}
+            what="secret"
+            onCopied={() => setCopied(secret)}
+          />
+          <Button type="button" variant="outline" onClick={close}>
             Done
           </Button>
         </div>
-      </div>
+      </form>
     )
   }
   if (adding) {
@@ -270,7 +286,7 @@ function Row({ webhook }: { webhook: Webhook }) {
   } as const
   return (
     <li className="grid gap-1 border-b border-border py-3">
-      <div className="flex items-start gap-4">
+      <div className="sm:flex sm:items-start sm:gap-4">
         <div className="grid min-w-0 grow gap-0.5 pt-2.5">
           <span className="text-[17px] leading-snug font-semibold wrap-anywhere">
             {url}
@@ -284,7 +300,7 @@ function Row({ webhook }: { webhook: Webhook }) {
           </span>
         </div>
         {/* As large as a finger needs. The outline is around all of it. */}
-        <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full px-2 text-[15px] font-semibold has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ring">
+        <label className="flex min-h-11 w-fit shrink-0 cursor-pointer items-center gap-2 rounded-full px-2 text-[15px] font-semibold max-sm:-ml-2 has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ring">
           Active
           <Switch
             aria-label={`Active: ${url}`}
@@ -394,7 +410,7 @@ function WebhookForm({
         tabIndex={-1}
         disabled={pending}
         aria-describedby={errors.events && eventsErrorId}
-        className="min-w-0"
+        className="min-w-0 focus-visible:outline-offset-6"
       >
         <legend className="mb-1 font-semibold">Send an event when</legend>
         {keysOf(webhookEvents).map((event) => (

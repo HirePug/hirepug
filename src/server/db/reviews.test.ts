@@ -664,6 +664,42 @@ it('refuses a scorecard that is not in the list', async () => {
   }
 })
 
+it('takes back an archived scorecard that the review had before', async () => {
+  const at = stages.Interview!
+  const { id: had } = await cardOf('Skills interview')
+  const { id: other } = await cardOf('Values interview')
+  const { id: elsewhere } = await cardOf(
+    'Skills interview',
+    await createOrg('other'),
+  )
+  const expectSaved = async (scorecardId: string) =>
+    expect(await see(cem, 'Interview')).toMatchObject({
+      own: { scorecard: { id: scorecardId } },
+    })
+  await saveDraft(cem, applicationId, at, yes, had)
+  await scorecards.setScorecardArchived(orgId, had, true)
+  await saveDraft(cem, applicationId, at, yes, other)
+  await expect(saveDraft(cem, applicationId, at, yes, had)).rejects.toThrow(
+    scorecardGone,
+  )
+  await saveDraft(cem, applicationId, at, yes, had, true)
+  await expectSaved(had)
+  await saveDraft(cem, applicationId, at, yes, other)
+  for (const save of [saveDraft, saveReview]) {
+    await expect(
+      save(cem, applicationId, at, yes, elsewhere, true),
+    ).rejects.toThrow(scorecardGone)
+  }
+  await saveReview(cem, applicationId, at, yes, had, true)
+  await expectSaved(had)
+
+  await saveDraft(dan, applicationId, at, yes, other)
+  await scorecards.deleteScorecard(orgId, had)
+  await expect(
+    saveDraft(dan, applicationId, at, yes, had, true),
+  ).rejects.toThrow(scorecardGone)
+})
+
 it('only who manages the job makes a scorecard its default', async () => {
   const at = stages.Interview!
   const { traits } = await cardOf('Skills interview')

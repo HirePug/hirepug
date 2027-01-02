@@ -3,7 +3,7 @@ import type { LookupAddress } from 'node:dns'
 import { lookup } from 'node:dns/promises'
 import { request } from 'node:https'
 import { BlockList } from 'node:net'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, exists, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { fromDrizzle } from 'pg-boss'
 import type { Job, PgBoss } from 'pg-boss'
@@ -29,6 +29,8 @@ type Delivery = {
   webhookId: string
   /** Whose data the body has. A test event has none. */
   candidateId?: string
+  /** What the event is about. A test event has none. */
+  applicationId?: string
   /** The text itself, so that every attempt sends exactly the same. */
   body: string
 }
@@ -53,8 +55,8 @@ export async function registerWebhookWorker(boss: PgBoss): Promise<void> {
     {
       batchSize: 1,
       burstWhenBatchFull: true,
-      // Slow receivers of one company do not hold up those of the others.
-      localConcurrency: 5,
+      // Slow receivers of up to nine companies do not hold up those of the others.
+      localConcurrency: 20,
       localGroupConcurrency: 2,
     },
     async (jobs: Job<Delivery>[]) => {
@@ -154,14 +156,30 @@ async function post(url: string, body: string, signature: string) {
 }
 
 /** Makes one attempt. Throws when it has to be tried again. */
-export async function deliver({ webhookId, body }: Delivery): Promise<void> {
+export async function deliver({
+  webhookId,
+  applicationId,
+  body,
+}: Delivery): Promise<void> {
   const [webhook] = await getDb()
     .select({ url: webhookEndpoint.url, secret: webhookEndpoint.secret })
     .from(webhookEndpoint)
     .where(
-      and(eq(webhookEndpoint.id, webhookId), eq(webhookEndpoint.active, true)),
+      and(
+        eq(webhookEndpoint.id, webhookId),
+        eq(webhookEndpoint.active, true),
+        // `forgetCandidates` misses a job that is queued again at that moment.
+        applicationId
+          ? exists(
+              getDb()
+                .select({ id: application.id })
+                .from(application)
+                .where(eq(application.id, applicationId)),
+            )
+          : undefined,
+      ),
     )
-  // Switched off or deleted just now.
+  // The webhook is off, or it or the application was deleted.
   if (!webhook) return
   const time = Math.floor(Date.now() / 1000)
   const hash = createHmac('sha256', webhook.secret)
@@ -249,6 +267,7 @@ export async function queueEvents(
         .map(({ id }) => ({
           webhookId: id,
           candidateId: about.candidate.id,
+          applicationId,
           body,
         }))
     }),

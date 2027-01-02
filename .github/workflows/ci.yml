@@ -43,11 +43,11 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:17-alpine
@@ -87,7 +87,12 @@ jobs:
           -c 'SHOW synchronous_commit'
           -c 'SHOW log_min_duration_statement'
           -c 'SHOW log_lock_waits'
-      - run: bun run test:e2e --shard=${{ matrix.shard }}/4
+      - run: bun run test:e2e --shard=${{ matrix.shard }}/6
+        env:
+          # Playwright divides the files in order, by their number of tests, not by
+          # time. A smaller third share puts two slow files, inline-stage and
+          # message-place, on different machines. One number for each machine.
+          PWTEST_SHARD_WEIGHTS: '3:3:2:3:3:3'
       # The recordings of failed tries, also when the next try passed. Anyone can
       # download them, so no step above may get a real secret.
       - uses: actions/upload-artifact@v7

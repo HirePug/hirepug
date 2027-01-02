@@ -30,6 +30,7 @@ import type { FieldNote } from '#/components/slug-field.tsx'
 import { useOnTrial } from '#/components/trial.ts'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
+import { attachmentProblem } from '#/lib/application.ts'
 import type { Attachment } from '#/lib/application.ts'
 import {
   defaultTemplates,
@@ -97,6 +98,34 @@ const draftOf = ({ name, subject, body, files }: Draft): Draft => ({
 })
 
 const idsOf = (files: Attachment[]) => files.map(({ id }) => id).join()
+/** A list with the same files as the saved one is the saved one: no change. */
+const unlessSaved = (files: Attachment[], saved: Attachment[]) =>
+  idsOf(files) === idsOf(saved) ? saved : files
+
+/** The saved files without those that were removed from the draft, and then those
+ * that were added to it. `shown` is what was saved until now. */
+function followFiles(
+  draft: Attachment[],
+  shown: Attachment[],
+  saved: Attachment[],
+) {
+  const isIn = (files: Attachment[], { id }: Attachment) =>
+    files.some((file) => file.id === id)
+  const kept = saved.filter((file, index) => {
+    if (isIn(draft, file)) return true
+    if (isIn(shown, file)) return false
+    // One that was just saved gets another id when the list is loaded again.
+    const before = shown[index]
+    return (
+      !before ||
+      isIn(draft, before) ||
+      before.name !== file.name ||
+      before.size !== file.size
+    )
+  })
+  const added = draft.filter((file) => !isIn(shown, file) && !isIn(saved, file))
+  return unlessSaved([...kept, ...added], saved)
+}
 
 const blank = {
   ...defaultTemplates.find((row) => row.kind === 'custom')!,
@@ -134,21 +163,24 @@ function TemplateEditor() {
   // A save can be answered after its editor was left and opened again. What
   // nobody touched follows what is saved, or saving would put the old text back.
   const [shown, setShown] = useState(draft)
+  const [status, setStatus] = useState<FieldNote>()
   // Not when a teammate deleted it: the text is all that is left.
   if (saved.id && keysOf(shown).some((key) => shown[key] !== saved[key])) {
-    const follow = <TKey extends keyof Draft>(key: TKey) =>
+    const follow = (key: 'name' | 'subject' | 'body') =>
       draft[key] === shown[key] ? saved[key] : draft[key]
+    const files = followFiles(draft.files, shown.files, saved.files)
+    // An older note would hide that the files need a look.
+    if (attachmentProblem(files)) setStatus(undefined)
     setShown(draftOf(saved))
     setDraft({
       name: follow('name'),
       subject: follow('subject'),
       body: follow('body'),
-      files: follow('files'),
+      files,
     })
   }
   const attachments = useAttachments(draft.files)
   const [cursor, setCursor] = useState<number>()
-  const [status, setStatus] = useState<FieldNote>()
   const [pending, setPending] = useState(false)
   const editor = useRef<HTMLDivElement>(null)
   const isOpen = useIsOpen()
@@ -399,10 +431,7 @@ function TemplateEditor() {
             canDownload
             onChange={(files) =>
               // A file that was added and removed again is no change.
-              put({
-                files:
-                  idsOf(files) === idsOf(saved.files) ? saved.files : files,
-              })
+              put({ files: unlessSaved(files, saved.files) })
             }
           />
         </div>

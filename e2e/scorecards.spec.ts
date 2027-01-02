@@ -645,6 +645,174 @@ test('a reload asks while traits are saved, also after "Cancel"', async ({
   await expect.poll(wouldAsk).toBe(false)
 })
 
+test('a reload asks on another page too while a save goes on', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Distant Cards')
+  await createDraft(page, 'Cook', 'Work')
+  await link(page, 'Stages').click()
+  await expect(button(page, 'Scorecard of Interview')).toBeVisible()
+  const job = page.url()
+  await open(page, '/settings/locations')
+  await button(page, 'Add location').click()
+  await page.getByLabel('Name of the new location').fill('Berlin')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Berlin added.')).toBeVisible()
+  const asked: string[] = []
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type())
+    return dialog.dismiss()
+  })
+  const wouldAsk = () =>
+    page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    )
+  for (const [path, opener, change, save] of [
+    [
+      '/settings/scorecards',
+      'Edit traits of Skills interview',
+      () => trait(page, 1).fill('Speed'),
+      'Save traits',
+    ],
+    [
+      '/settings/stages',
+      'Scorecard of Interview',
+      () =>
+        page
+          .getByLabel('Scorecard', { exact: true })
+          .selectOption('Values interview'),
+      'Save scorecard',
+    ],
+    [
+      job,
+      'Automatic email of Interview',
+      async () => {
+        await page.getByLabel('Subject').fill('Next step')
+        await page.getByRole('textbox', { name: 'Message' }).fill('Hello')
+      },
+      'Save',
+    ],
+    [
+      '/settings/locations',
+      'Edit address of Berlin',
+      () => page.getByLabel('City').fill('Berlin'),
+      'Save address',
+    ],
+  ] as const) {
+    for (const works of [false, true]) {
+      await open(page, path)
+      await button(page, opener).click()
+      await change()
+      const release = await holdSaves(page)
+      await button(page, save).click()
+      await link(page, 'Candidates').click()
+      await expect(heading(page, 'Candidates')).toBeVisible()
+      expect(asked).toEqual([])
+      await page.evaluate(() => window.location.reload())
+      await expect.poll(() => asked).toEqual(['beforeunload'])
+      await expect(heading(page, 'Candidates')).toBeVisible()
+      await release(works)
+      await expect.poll(wouldAsk).toBe(false)
+      const failed = page.getByText(/not saved\. HirePug could not be reached/)
+      await expect(failed).toHaveCount(works ? 0 : 1)
+      asked.length = 0
+    }
+  }
+})
+
+test('Escape closes a scorecard that is being saved', async ({ page }) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Escaped Cards')
+  await createDraft(page, 'Cook', 'Work')
+  await link(page, 'Stages').click()
+  await expect(button(page, 'Scorecard of Interview')).toBeVisible()
+  const job = page.url()
+  for (const [path, opener, name, change, save] of [
+    [
+      '/settings/scorecards',
+      'Edit traits of Skills interview',
+      'Traits of Skills interview',
+      (text: string) => trait(page, 1).fill(text),
+      'Save traits',
+    ],
+    [
+      '/settings/stages',
+      'Scorecard of Interview',
+      'Scorecard of Interview',
+      (text: string) =>
+        page
+          .getByLabel('Scorecard', { exact: true })
+          .selectOption(text === 'Later' ? '' : 'Values interview'),
+      'Save scorecard',
+    ],
+    [
+      job,
+      'Scorecard of Interview',
+      'Scorecard of Interview',
+      (text: string) => trait(page, 1).fill(text),
+      'Save scorecard',
+    ],
+  ] as const) {
+    await open(page, path)
+    const panel = form(page, name)
+    for (const press of ['click', 'Enter', 'Space'] as const) {
+      const works = press === 'Space'
+      await button(page, opener).click()
+      await change(press)
+      const release = await holdSaves(page)
+      if (press === 'click') await button(panel, save).click()
+      else await button(panel, save).press(press)
+      // The browser takes the focus away from it a moment after it is off.
+      await expect(button(panel, save)).toBeDisabled()
+      await expect(button(panel, save)).not.toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(panel).toHaveCount(0)
+      await release(works)
+      await expect(
+        page
+          .locator('[data-table-note], main [role=status]')
+          .filter({
+            hasText: works ? /saved\./ : /could not be reached/,
+          })
+          .first(),
+      ).toBeVisible()
+      await expect(button(page, opener)).toBeFocused()
+    }
+
+    // Not from another control.
+    await button(page, opener).click()
+    await change('Later')
+    const release = await holdSaves(page)
+    await button(panel, save).press('Enter')
+    await expect(button(panel, save)).toBeDisabled()
+    await link(page, 'Candidates').focus()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeVisible()
+    await release(false)
+    await expect(panel.getByRole('alert')).toHaveText(/could not be reached/)
+    await expect(link(page, 'Candidates')).toBeFocused()
+  }
+})
+
+test('the focus is back on the button after a save that fails', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Focused Cards')
+  await open(page, '/settings/scorecards')
+  await button(page, 'Edit traits of Skills interview').click()
+  await trait(page, 1).fill('Speed')
+  const release = await holdSaves(page)
+  const save = button(page, 'Save traits')
+  await save.press('Enter')
+  await expect(save).toBeDisabled()
+  await release(false)
+  await expect(save).toBeFocused()
+  await expect(
+    form(page, 'Traits of Skills interview').getByRole('alert'),
+  ).toBeInViewport()
+})
+
 test('Undo works while traits are typed, except for the new scorecard', async ({
   page,
 }) => {
@@ -727,9 +895,14 @@ test('a late focus after "Remove trait" and "Try again" pulls nobody back', asyn
   await page.clock.runFor(1000)
   await expect(button(page, 'Move trait 1 down')).toBeFocused()
 
-  const answer = page.waitForResponse('**/_serverFn/**')
+  // Only the list has the names of the scorecards.
+  const answer = page.waitForResponse(
+    async (response) =>
+      response.url().includes('/_serverFn/') &&
+      (await response.text()).includes('Values interview'),
+  )
   await button(page, 'Try again').press('Enter')
-  await (await answer).finished()
+  await answer
   // The page has the answer by then, and waits for its clock.
   await page.waitForTimeout(500)
   await button(page, 'Add trait').focus()

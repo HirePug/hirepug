@@ -3,6 +3,7 @@ import {
   addCandidate,
   addTeammate,
   closeJob,
+  comeBack,
   createDraft,
   expect,
   fillSignUp,
@@ -765,6 +766,129 @@ test('Tab works right after a role is chosen, also during the save', async ({
   await expect(
     dialog.getByRole('heading', { name: 'Hiring team' }),
   ).toBeFocused()
+})
+
+test('a role menu that went away stays closed when it comes back', async ({
+  page,
+}) => {
+  const company = 'Shut Menus'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createDraft(page, 'Cook', 'Food')
+  const jobId = page.url().split('/')[5]!
+  await addPeople(company, ['Ann One', 'Ben Two'], jobId)
+  await addPeople(company, ['Cam Three'])
+  await page.reload({ waitUntil: 'networkidle' })
+  await teamButton(page).click()
+  const dialog = teamDialog(page)
+  const person = dialog.getByLabel('Person', { exact: true })
+  const row = rowOf(page, 'Ann One')
+  const role = row.getByRole('combobox')
+  const menu = page.getByRole('listbox')
+  /** What a teammate does meanwhile, which the open dialog then loads. */
+  const meanwhile = async (
+    ...queries: [sql: string, ...values: string[]][]
+  ) => {
+    for (const [sql, ...values] of queries) {
+      await queryDatabase('open', sql, [jobId, ...values])
+    }
+    await comeBack(page)
+  }
+  const giveRole = (name: string, newRole: string): [string, ...string[]] => [
+    `update job_member set role = $3 from "user"
+     where "user".id = user_id and job_id = $1 and name = $2`,
+    name,
+    newRole,
+  ]
+  const removeAnn = async () => {
+    await meanwhile([
+      `delete from job_member using "user"
+       where "user".id = user_id and job_id = $1 and name = 'Ann One'`,
+    ])
+    await expect(row).toHaveCount(0)
+    await expect(menu).toHaveCount(0)
+  }
+  const openMenu = async () => {
+    await role.click()
+    await expect(menu).toBeVisible()
+  }
+  const staysClosed = async () => {
+    // Not found by its role while a menu is open.
+    await expect(role).toHaveAttribute('aria-expanded', 'false')
+    await expect(menu).toHaveCount(0)
+    await expect(role).not.toBeFocused()
+  }
+
+  await test.step('a teammate removes and adds the person', async () => {
+    await openMenu()
+    await removeAnn()
+    await dialog.getByRole('button', { name: 'Invite someone new' }).click()
+    await dialog.getByRole('button', { name: 'Choose a colleague' }).click()
+    await expect(person).toBeFocused()
+    await meanwhile([
+      `insert into job_member (organization_id, job_id, user_id, role)
+       select job.organization_id, job.id, "user".id, 'can_review'
+       from job join member using (organization_id)
+       join "user" on "user".id = member.user_id
+       where job.id = $1 and name = 'Ann One'`,
+    ])
+    await staysClosed()
+    await expect(person).toBeFocused()
+    await setRole(page, 'Ann One', 'Can hire')
+    await expect(
+      page.getByText('Ann One now has the role Can hire'),
+    ).toBeVisible()
+    await expect(role).toHaveText('Can hire')
+  })
+
+  await test.step('the viewer adds the person again', async () => {
+    await openMenu()
+    await removeAnn()
+    await addPerson(page, 'Ann One')
+    await staysClosed()
+    await expect(person).toBeFocused()
+    await setRole(page, 'Ann One', 'Full access')
+    await expect(role).toHaveText('Full access')
+  })
+
+  await test.step('the person is the job lead for a while', async () => {
+    await openMenu()
+    await meanwhile(
+      giveRole('Olga Owner', 'full_access'),
+      giveRole('Ann One', 'lead'),
+    )
+    await expect(row).toContainText('Job lead')
+    await expect(role).toHaveCount(0)
+    await expect(menu).toHaveCount(0)
+    await meanwhile(
+      giveRole('Ann One', 'full_access'),
+      giveRole('Ben Two', 'lead'),
+    )
+    await staysClosed()
+  })
+
+  await test.step('the viewer may not change the team for a while', async () => {
+    await openMenu()
+    await meanwhile(
+      [
+        `update member set role = 'member' from job
+         where job.id = $1 and job.organization_id = member.organization_id`,
+      ],
+      giveRole('Olga Owner', 'can_create'),
+    )
+    await expect(dialog.getByRole('combobox')).toHaveCount(0)
+    await expect(menu).toHaveCount(0)
+    await expect(row).toBeVisible()
+    await meanwhile(giveRole('Olga Owner', 'full_access'))
+    await staysClosed()
+  })
+
+  await test.step('Escape closes the dialog after the menu went away', async () => {
+    await openMenu()
+    await removeAnn()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(teamButton(page)).toBeFocused()
+  })
 })
 
 test('the dialog says when the team cannot be loaded', async ({ page }) => {
