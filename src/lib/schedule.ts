@@ -1,7 +1,19 @@
-// How Home lays out a person's interviews: by day in their time zone, with
-// the ones that overlap marked.
+// How Home and Events lay out interviews: by day in the viewer's time zone. Home
+// also marks the ones that overlap.
 
+import { z } from 'zod'
 import { fromZonedTime } from '#/lib/interviews.ts'
+
+/** What the page "Events" can show. Its address has it. */
+export const eventViewSchema = z.object({
+  when: z.enum(['upcoming', 'past']).default('upcoming').catch('upcoming'),
+  who: z.enum(['mine', 'all']).default('mine').catch('mine'),
+})
+export type EventView = z.infer<typeof eventViewSchema>
+
+/** Where an interview is in that list. */
+export const eventPlaceSchema = z.object({ startsAt: z.date(), id: z.uuid() })
+export type EventPlace = z.infer<typeof eventPlaceSchema>
 
 const DAY = 86_400_000
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
@@ -56,10 +68,13 @@ export function describeDay(day: string, today: string) {
   )
   const name = ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : weekday
   const near = ahead === 0 || ahead === 1
+  const year = day.slice(0, 4)
   return {
     name,
     // "Today" and "Tomorrow" do not say which weekday it is.
     date: ahead <= 1 ? `${weekday.slice(0, 3)} ${short}` : short,
+    // For a list that also goes back: "Sat 2 Jan", "24 Dec 2026".
+    fullDate: `${near ? `${weekday.slice(0, 3)} ` : ''}${short}${today.startsWith(year) ? '' : ` ${year}`}`,
     // For a sentence: "today", "tomorrow", "on Thursday", "on 2 Jan".
     phrase: near ? name.toLowerCase() : `on ${ahead < 7 ? weekday : short}`,
     // Where there is little room: "today", "tomorrow", "24 Dec".
@@ -67,18 +82,21 @@ export function describeDay(day: string, today: string) {
   }
 }
 
-/** Interviews sorted by time, in one group per day. */
+/** Interviews that are in the order of their time, in one group per day. */
 export function groupByDay<T extends Interview>(
   interviews: T[],
   timeZone: string,
   now: Date,
 ) {
   const today = dayIn(now, timeZone)
-  const days: { day: string; name: string; date: string; interviews: T[] }[] =
-    []
-  for (const interview of [...interviews].sort(
-    (a, b) => a.startsAt.getTime() - b.startsAt.getTime(),
-  )) {
+  const days: {
+    day: string
+    name: string
+    date: string
+    fullDate: string
+    interviews: T[]
+  }[] = []
+  for (const interview of interviews) {
     const day = dayIn(interview.startsAt, timeZone)
     if (days.at(-1)?.day !== day) {
       days.push({ day, ...describeDay(day, today), interviews: [] })

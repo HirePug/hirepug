@@ -24,6 +24,7 @@ import {
   useForm,
 } from '#/components/form.tsx'
 import { PlusIcon, placeIcons } from '#/components/icons.tsx'
+import { RsvpBadges } from '#/components/interview-row.tsx'
 import { Section, TextOrLink } from '#/components/page.tsx'
 import { LocalTime, TimeZoneField, TimeZoneNote } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
@@ -150,21 +151,10 @@ export function Interviews({
                     >
                       {interviewStatuses[interview.status]}
                     </Badge>
-                    {!interview.includeCandidate && (
-                      <Badge variant="outline">Team only</Badge>
-                    )}
-                    {interview.candidateRsvp !== 'pending' ? (
-                      <Badge variant="outline">
-                        {interview.candidateRsvp === 'accepted'
-                          ? 'Accepted'
-                          : 'Declined'}
-                      </Badge>
-                    ) : (
-                      interview.status === 'scheduled' &&
-                      interview.candidateInvited && (
-                        <Badge variant="outline">No answer yet</Badge>
-                      )
-                    )}
+                    <RsvpBadges
+                      interview={interview}
+                      isOpen={interview.status === 'scheduled'}
+                    />
                   </div>
                   <p className="wrap-anywhere">
                     {interview.durationMinutes} minutes with{' '}

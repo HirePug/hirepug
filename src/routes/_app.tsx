@@ -36,6 +36,7 @@ import {
 import { errorMessage, unwrap } from '#/components/form.tsx'
 import {
   BellIcon,
+  CalendarIcon,
   HomeIcon,
   JobsIcon,
   PeopleIcon,
@@ -131,6 +132,7 @@ const links = linkOptions([
   { to: '/dashboard/feed', label: 'Notifications', icon: BellIcon },
   { to: '/dashboard/jobs', label: 'Jobs', icon: JobsIcon },
   { to: '/dashboard/candidates', label: 'Candidates', icon: PeopleIcon },
+  { to: '/dashboard/events', label: 'Events', icon: CalendarIcon },
   { to: '/dashboard/reports', label: 'Reports', icon: ReportsIcon },
 ])
 const settingsLink = linkOptions({

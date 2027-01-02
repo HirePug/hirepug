@@ -1,4 +1,8 @@
-import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import {
+  infiniteQueryOptions,
+  keepPreviousData,
+  queryOptions,
+} from '@tanstack/react-query'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
@@ -26,6 +30,8 @@ import { jobsKey } from '#/lib/functions/jobs.ts'
 import { interviewSchema } from '#/lib/interviews.ts'
 import { isRefusal } from '#/lib/jobs.ts'
 import { requireMember, requireMemberEvenIfReadOnly } from '#/lib/middleware.ts'
+import { eventPlaceSchema, eventViewSchema } from '#/lib/schedule.ts'
+import type { EventPlace, EventView } from '#/lib/schedule.ts'
 import { isUuid } from '#/lib/schemas.ts'
 import { readResume, saveApplication } from '#/server/applications.ts'
 import * as applications from '#/server/db/applications.ts'
@@ -741,3 +747,24 @@ export const upcomingInterviewsQuery = queryOptions({
   queryKey: [...jobsKey, 'interviews'],
   queryFn: () => listUpcomingInterviews(),
 })
+
+export const listEvents = createServerFn()
+  .middleware([requireMember])
+  .validator(eventViewSchema.extend({ after: eventPlaceSchema.optional() }))
+  .handler(({ data, context }) => feedback.listEvents(context.membership, data))
+
+export const eventsQuery = (view: EventView) =>
+  infiniteQueryOptions({
+    queryKey: [...jobsKey, 'events', view],
+    queryFn: ({ pageParam }) =>
+      listEvents({ data: { ...view, after: pageParam } }),
+    initialPageParam: undefined as EventPlace | undefined,
+    getNextPageParam: ({ items, hasMore }) => {
+      const last = items.at(-1)
+      return hasMore && last
+        ? { startsAt: last.startsAt, id: last.id }
+        : undefined
+    },
+    // Who presses "Show more" waits for the answer.
+    retry: false,
+  })

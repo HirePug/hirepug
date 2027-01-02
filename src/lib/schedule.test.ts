@@ -49,10 +49,10 @@ describe('groupByDay', () => {
     const now = new Date('2026-12-21T10:00:00Z')
     const days = groupByDay(
       [
-        at('2026-12-23T12:00:00Z', 30, 'C'),
+        at('2026-12-21T20:00:00Z', 30, 'A'),
         // 23:30 in Kolkata on the 22nd, still "Tomorrow" there.
         at('2026-12-22T18:00:00Z', 30, 'B'),
-        at('2026-12-21T20:00:00Z', 30, 'A'),
+        at('2026-12-23T12:00:00Z', 30, 'C'),
       ],
       'Asia/Kolkata',
       now,
@@ -69,6 +69,33 @@ describe('groupByDay', () => {
     ])
     expect(timeIn(new Date('2026-12-22T08:00:00Z'), 'Asia/Kolkata')).toBe(
       '13:30',
+    )
+  })
+
+  it('keeps the newest first, with the year of another one', () => {
+    const days = groupByDay(
+      [
+        at('2027-01-02T09:00:00Z', 30, 'D'),
+        at('2027-01-01T15:00:00Z', 30, 'C'),
+        at('2027-01-01T09:00:00Z', 30, 'B'),
+        at('2026-12-31T09:00:00Z', 30, 'A'),
+      ],
+      'UTC',
+      new Date('2027-01-02T12:00:00Z'),
+    )
+    expect(
+      days.map((day) => [
+        day.name,
+        day.fullDate,
+        day.interviews.map((row) => row.id),
+      ]),
+    ).toEqual([
+      ['Today', 'Sat 2 Jan', ['D']],
+      ['Friday', '1 Jan', ['C', 'B']],
+      ['Thursday', '31 Dec 2026', ['A']],
+    ])
+    expect(describeDay('2027-01-01', '2026-12-31').fullDate).toBe(
+      'Fri 1 Jan 2027',
     )
   })
 

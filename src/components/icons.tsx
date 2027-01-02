@@ -41,6 +41,12 @@ export const PeopleIcon = icon(
     <path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4.5a4 4 0 0 1 0 7M18.5 15.5c2.2.8 3.5 2.6 3.5 5.5" />
   </>,
 )
+export const CalendarIcon = icon(
+  <>
+    <rect x="3" y="5" width="18" height="16" rx="2" />
+    <path d="M3 10.5h18M8 2.5V7M16 2.5V7" />
+  </>,
+)
 export const ReportsIcon = icon(<path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />)
 export const SettingsIcon = icon(
   <>
