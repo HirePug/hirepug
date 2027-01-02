@@ -1,5 +1,16 @@
 import { isDeepStrictEqual } from 'node:util'
-import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  not,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { Column } from 'drizzle-orm'
 import { noteChanged } from '#/lib/application.ts'
 import type { ActivityData } from '#/lib/application.ts'
@@ -13,6 +24,7 @@ import {
   whenText,
 } from '#/lib/interviews.ts'
 import type { InterviewVersion } from '#/lib/interviews.ts'
+import type { EventPlace, EventView } from '#/lib/schedule.ts'
 import { renderCalendar } from '#/server/calendar.ts'
 import { isNotOver } from '#/server/db/applications.ts'
 import { getDb } from '#/server/db/client.ts'
@@ -299,6 +311,15 @@ export function listInterviews(viewer: Viewer, applicationId: string) {
     .orderBy(desc(interview.startsAt))
 }
 
+/** For queries with `application`. */
+const isUpcoming = and(
+  eq(interview.status, 'scheduled'),
+  // Not for people who were rejected or withdrew.
+  inArray(application.status, ['active', 'hired']),
+  // So the meeting link stays at hand.
+  isNotOver,
+)
+
 /** The interviews that a user still has to hold. */
 export function listUpcomingInterviews(viewer: Viewer) {
   return getDb()
@@ -327,14 +348,82 @@ export function listUpcomingInterviews(viewer: Viewer) {
         eq(interview.organizationId, viewer.orgId),
         eq(interviewInterviewer.userId, viewer.userId),
         hasRight(viewer, 'seeCandidates', job.id),
-        eq(interview.status, 'scheduled'),
-        // Not for people who were rejected or withdrew.
-        inArray(application.status, ['active', 'hired']),
-        // So the meeting link stays at hand.
-        isNotOver,
+        isUpcoming,
       ),
     )
     .orderBy(asc(interview.startsAt))
+}
+
+/** How many interviews come at a time. */
+export const EVENTS_STEP = 50
+
+/** What the page "Events" shows: the first interviews, or those after a place in
+ * the list. */
+export async function listEvents(
+  viewer: Viewer,
+  { when, who, after }: EventView & { after?: EventPlace },
+) {
+  const isPast = when === 'past'
+  const order = isPast ? desc : asc
+  const rows = await getDb()
+    .select({
+      id: interview.id,
+      applicationId: interview.applicationId,
+      startsAt: interview.startsAt,
+      durationMinutes: interview.durationMinutes,
+      locationType: interview.locationType,
+      locationOrLink: interview.locationOrLink,
+      status: interview.status,
+      includeCandidate: interview.includeCandidate,
+      candidateRsvp: interview.candidateRsvp,
+      candidateInvited: sql<boolean>`exists (select 1 from ${emailMessage} where ${invitesCandidate(interview.id)})`,
+      interviewers: sql<string[]>`(
+        select coalesce(json_agg(${user.name} order by ${user.name}), '[]')
+        from ${interviewInterviewer}
+        join ${user} on ${user.id} = ${interviewInterviewer.userId}
+        where ${interviewInterviewer.interviewId} = ${interview.id}
+      )`,
+      candidateId: candidate.id,
+      candidate: candidate.fullName,
+      job: job.title,
+    })
+    .from(interview)
+    .innerJoin(application, eq(application.id, interview.applicationId))
+    .innerJoin(candidate, eq(candidate.id, application.candidateId))
+    .innerJoin(job, eq(job.id, application.jobId))
+    .where(
+      and(
+        eq(interview.organizationId, viewer.orgId),
+        hasRight(viewer, 'seeCandidates', job.id),
+        who === 'mine'
+          ? exists(
+              getDb()
+                .select({ id: interviewInterviewer.id })
+                .from(interviewInterviewer)
+                .where(
+                  and(
+                    eq(interviewInterviewer.interviewId, interview.id),
+                    eq(interviewInterviewer.userId, viewer.userId),
+                  ),
+                ),
+            )
+          : undefined,
+        isPast
+          ? or(
+              eq(interview.status, 'completed'),
+              and(eq(interview.status, 'scheduled'), not(isNotOver)),
+            )
+          : isUpcoming,
+        after &&
+          sql`(${interview.startsAt}, ${interview.id}) ${sql.raw(isPast ? '<' : '>')} (${after.startsAt.toISOString()}::timestamptz, ${after.id}::uuid)`,
+      ),
+    )
+    .orderBy(order(interview.startsAt), order(interview.id))
+    .limit(EVENTS_STEP + 1)
+  return {
+    items: rows.slice(0, EVENTS_STEP),
+    hasMore: rows.length > EVENTS_STEP,
+  }
 }
 
 const notScheduled = 'This interview is no longer scheduled.'

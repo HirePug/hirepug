@@ -1,19 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Check } from 'lucide-react'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
-import { VideoIcon, WarningIcon, placeIcons } from '#/components/icons.tsx'
+import { VideoIcon, WarningIcon } from '#/components/icons.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
-import { PageTitle, TextOrLink } from '#/components/page.tsx'
+import {
+  InterviewDay,
+  InterviewRow,
+  useNow,
+  useZone,
+} from '#/components/interview-row.tsx'
+import { PageTitle } from '#/components/page.tsx'
 import { RecentlyViewed } from '#/components/recently-viewed.tsx'
-import { TimeZoneNote, viewerTimeZone } from '#/components/time.tsx'
+import { TimeZoneNote } from '#/components/time.tsx'
 import { CopyButton } from '#/components/actions.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { upcomingInterviewsQuery } from '#/lib/functions/applications.ts'
 import type { listUpcomingInterviews } from '#/lib/functions/applications.ts'
 import { jobsOverviewQuery, onboardingQuery } from '#/lib/functions/home.ts'
 import { viewerQuery } from '#/lib/functions/session.ts'
-import { isLink, placeOf } from '#/lib/interviews.ts'
+import { isLink } from '#/lib/interviews.ts'
 import {
   dayIn,
   describeDay,
@@ -38,30 +44,6 @@ type Interview = Awaited<ReturnType<typeof listUpcomingInterviews>>[number]
 
 /** How many days show before "Show later interviews". */
 const FIRST_DAYS = 4
-
-/** The current time, updated every 30 seconds. */
-function useNow() {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000)
-    return () => clearInterval(timer)
-  }, [])
-  return now
-}
-
-/**
- * Until the browser takes over, the times are in UTC and not to be seen. They
- * only take up room, so that a reload can go back to its old place. That place
- * must not move with the content above it, hence `overflow-anchor`.
- */
-function useZone() {
-  const hydrated = useHydrated()
-  return {
-    hydrated,
-    zone: hydrated ? viewerTimeZone() : 'UTC',
-    className: `[overflow-anchor:none] ${hydrated ? '' : 'invisible'}`,
-  }
-}
 
 function Home() {
   const { data: interviews } = useSuspenseQuery(upcomingInterviewsQuery)
@@ -342,25 +324,21 @@ function Upcoming({ interviews, now }: { interviews: Interview[]; now: Date }) {
       </div>
       <div>
         {(all ? days : days.slice(0, firstDays)).map((day) => (
-          <section
-            key={day.day}
-            className="flex flex-wrap gap-x-6 border-t-[1.5px] border-foreground"
-          >
-            <div className="flex flex-[1_0_128px] flex-col gap-0.5 pt-4 pb-1">
-              <h3 className="text-lg leading-6 font-bold">{day.name}</h3>
-              <span className="text-sm text-muted-foreground">{day.date}</span>
-            </div>
-            <ul className="min-w-0 flex-[999_1_480px]">
-              {day.interviews.map((interview) => (
-                <Row
-                  key={interview.id}
+          <InterviewDay key={day.day} name={day.name} date={day.date}>
+            {day.interviews.map((interview) => (
+              <InterviewRow
+                key={interview.id}
+                interview={interview}
+                zone={zone}
+                withPlace
+              >
+                <Overlap
                   interview={interview}
-                  zone={zone}
                   overlap={overlaps.get(interview.id)}
                 />
-              ))}
-            </ul>
-          </section>
+              </InterviewRow>
+            ))}
+          </InterviewDay>
         ))}
       </div>
       {!all && days.length > FIRST_DAYS && (
@@ -377,88 +355,33 @@ function Upcoming({ interviews, now }: { interviews: Interview[]; now: Date }) {
   )
 }
 
-function Row({
+function Overlap({
   interview,
-  zone,
   overlap,
 }: {
   interview: Interview
-  zone: string
   overlap?: { with: string[]; later: boolean }
 }) {
-  const end = new Date(
-    interview.startsAt.getTime() + interview.durationMinutes * 60_000,
-  )
-  const { locationType, locationOrLink: where } = interview
-  const place = placeOf(locationType, where)
-  const Icon = placeIcons[locationType]
-  const profile = {
-    to: '/dashboard/applications/$applicationId',
-    params: { applicationId: interview.applicationId },
-  } as const
   return (
-    <li className="flex min-h-[68px] flex-wrap items-center gap-x-5 gap-y-1 border-border py-2 not-first:border-t">
-      <div className="flex flex-[0_0_140px] flex-col gap-px whitespace-nowrap">
-        <span className="text-[17px] font-semibold">
-          {timeIn(interview.startsAt, zone)} – {timeIn(end, zone)}
-        </span>
-        <span className="text-sm text-muted-foreground">
-          {interview.durationMinutes} minutes
-        </span>
-      </div>
-      <div className="flex min-w-0 flex-[1_1_236px] items-center gap-3.5">
-        <CandidateAvatar id={interview.candidateId} />
-        <div className="flex min-w-0 flex-col gap-px">
-          <Link
-            {...profile}
-            className="text-[17px] font-semibold break-words hover:text-primary"
-          >
-            {interview.candidate}
-          </Link>
-          <span className="text-sm wrap-anywhere text-muted-foreground">
-            {interview.job}
+    <div className="flex-[0_0_230px]">
+      {overlap && (
+        <>
+          <span className="flex items-center gap-1.5 text-sm font-semibold wrap-anywhere text-destructive">
+            <WarningIcon className="size-4" />
+            Overlaps with {overlap.with.join(', ')}
           </span>
-        </div>
-      </div>
-      <div className="flex-[0_0_230px]">
-        {overlap && (
-          <>
-            <span className="flex items-center gap-1.5 text-sm font-semibold wrap-anywhere text-destructive">
-              <WarningIcon className="size-4" />
-              Overlaps with {overlap.with.join(', ')}
-            </span>
-            {overlap.later && interview.canChange && (
-              <Link
-                {...profile}
-                hash="interviews"
-                className="inline-flex min-h-11 items-center pl-[22px] text-sm font-semibold text-link underline"
-              >
-                Change the time
-              </Link>
-            )}
-          </>
-        )}
-      </div>
-      <div className="min-w-0 flex-[0_0_236px] text-[15px]">
-        {place &&
-          (locationType === 'video' && isLink(where) ? (
-            <a
-              href={where}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Join video call with ${interview.candidate}`}
-              className="flex min-h-11 items-center gap-2 font-semibold text-link hover:text-primary"
+          {overlap.later && interview.canChange && (
+            <Link
+              to="/dashboard/applications/$applicationId"
+              params={{ applicationId: interview.applicationId }}
+              hash="interviews"
+              className="inline-flex min-h-11 items-center pl-[22px] text-sm font-semibold text-link underline"
             >
-              <VideoIcon />
-              Video call
-            </a>
-          ) : (
-            <span className="flex min-h-11 items-center gap-2 wrap-anywhere text-muted-foreground">
-              <Icon />
-              <TextOrLink text={place} />
-            </span>
-          ))}
-      </div>
-    </li>
+              Change the time
+            </Link>
+          )}
+        </>
+      )}
+    </div>
   )
 }
