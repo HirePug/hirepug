@@ -284,6 +284,92 @@ test('a page stays where someone scrolled to before it was ready', async ({
   await expect.poll(() => scrollTop(page)).toBe(400)
 })
 
+for (const anchoring of ['none', 'auto']) {
+  test(`an early choice of who can find a job stays in place, with scroll anchoring ${anchoring}`, async ({
+    page,
+  }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Owner', `Early Places ${anchoring}`)
+    await createDraft(page, 'Baker', 'Bread')
+    await chooseLocation(page, 'Rome')
+    await save(page).click()
+    await expect(page.getByText('Changes saved')).toBeVisible()
+    const path = new URL(page.url()).pathname
+    const id = path.match(/jobs\/([0-9a-f-]{36})/)![1]!
+    const locationNote = page.getByText('A full address improves visibility.')
+    const radios = page
+      .getByRole('group', { name: 'Visibility' })
+      .getByRole('radio')
+    /** Where both are in the window, once the page has stopped moving. */
+    const places = () =>
+      radios.evaluateAll(async (nodes) => {
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise(requestAnimationFrame)
+        }
+        return nodes.map((node) => node.getBoundingClientRect().top)
+      })
+    for (const [saved, name, notes] of [
+      ['public', /^Unlisted/, 0],
+      ['unlisted', /^Public/, 1],
+    ] as const) {
+      await queryDatabase(
+        'open',
+        'update job set visibility = $2 where id = $1',
+        [id, saved],
+      )
+      const choice = page.getByRole('radio', { name })
+      for (const [width, height, place] of [
+        [1280, 720, 400],
+        [375, 720, 400],
+        // With the note in sight, Chrome holds what is above it in place.
+        [1280, 1050, 720],
+      ] as const) {
+        await page.setViewportSize({ width, height })
+        let before: number[] = []
+        const choose = async () => {
+          await styled(page)
+          // Chrome goes by the body, not by the root.
+          await page.evaluate(async (value) => {
+            await document.fonts.ready
+            document.body.style.setProperty('overflow-anchor', value)
+          }, anchoring)
+          await expect(locationNote).toHaveCount(1 - notes)
+          // Until the whole page has arrived there may be nothing to scroll.
+          await expect(async () => {
+            await choice.evaluate((node, to) => {
+              scrollBy(0, node.getBoundingClientRect().top - to)
+            }, place)
+            const top = await choice.evaluate(
+              (node) => node.getBoundingClientRect().top,
+            )
+            expect(Math.abs(top - place)).toBeLessThanOrEqual(1)
+          }).toPass()
+          await choice.click()
+          before = await places()
+        }
+        await openEarly(page, path, choose)
+        await expect(locationNote).toHaveCount(notes)
+        await expect(choice).toBeChecked()
+        await expectUnsaved(page)
+        // The page scrolls by whole pixels, and the note is not that high.
+        for (const [index, now] of (await places()).entries()) {
+          expect(Math.abs(now - before[index]!)).toBeLessThanOrEqual(1)
+        }
+
+        // Someone who is at the fields above by then stays there.
+        await openEarly(page, path, async () => {
+          await choose()
+          await scrollDown(page, 0)
+        })
+        await expect(locationNote).toHaveCount(notes)
+        await expectUnsaved(page)
+        await places()
+        expect(await scrollTop(page)).toBe(0)
+      }
+    }
+  })
+}
+
 /** The page stays where it is once everything on it is there. */
 async function expectPlace(page: Page, place: number) {
   await page.waitForTimeout(500)

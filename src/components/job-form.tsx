@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { keepInPlace } from '#/components/conversation.tsx'
@@ -230,28 +231,36 @@ function Form({
     setIsDirty(value)
     setUnsaved(value)
   }
+  const checkNow = () => {
+    // Discarded while a department or location was being added.
+    if (!formRef.current) return
+    setDirty(serialize(formRef.current) !== saved.current)
+    if (dirty.current) {
+      setJustSaved(false)
+    } else {
+      // Back to what was saved, so nothing is left to fix. Why a new name was
+      // refused goes away with the next choice in that field.
+      setTried(false)
+      setErrors(({ departmentId, locationId }) => ({
+        departmentId,
+        locationId,
+      }))
+    }
+  }
   // After React has put the change into the fields.
-  const check = () =>
-    setTimeout(() => {
-      // Discarded while a department or location was being added.
-      if (!formRef.current) return
-      setDirty(serialize(formRef.current) !== saved.current)
-      if (dirty.current) {
-        setJustSaved(false)
-      } else {
-        // Back to what was saved, so nothing is left to fix. Why a new name was
-        // refused goes away with the next choice in that field.
-        setTried(false)
-        setErrors(({ departmentId, locationId }) => ({
-          departmentId,
-          locationId,
-        }))
-      }
-    })
+  const check = () => setTimeout(checkNow)
   const changed = () => {
     setJustSaved(false)
     setTried(false)
     check()
+  }
+  /** Scrolls a choice to above the save bar, when that covers its explanation. */
+  const showExplanation = (choice: HTMLInputElement) => {
+    const row = choice.parentElement?.getBoundingClientRect()
+    const text = choice.nextElementSibling?.getBoundingClientRect()
+    const bar = buttons.current?.parentElement?.getBoundingClientRect()
+    if (row && text && bar && text.bottom > bar.top)
+      window.scrollBy(0, Math.ceil(row.bottom - bar.top))
   }
   // Every FormData of this form passes here.
   const dateRef = useRef<HTMLInputElement>(null)
@@ -288,7 +297,23 @@ function Form({
     setTo(String(early.salaryMax))
     setCurrency(String(early.salaryCurrency))
     setPeriod(early.salaryPeriod as keyof typeof salaryPeriods)
-    setVisibility(early.visibility as keyof typeof jobVisibilities)
+    const choose = () =>
+      setVisibility(early.visibility as keyof typeof jobVisibilities)
+    const first = formRef.current.querySelector<HTMLElement>(
+      '[name="visibility"]',
+    )
+    // The note under Location follows now. The choices stay in place, but not for
+    // someone who is at the fields above by then, and sees none of them.
+    if (
+      first &&
+      buttons.current &&
+      early.visibility !== visibility &&
+      first.getBoundingClientRect().top <
+        buttons.current.getBoundingClientRect().top
+    ) {
+      // React cannot change the page at once inside an effect.
+      queueMicrotask(() => keepInPlace(first, choose))
+    } else choose()
     for (const name of uncontrolled) {
       fields.set(name, String(initial[name] ?? ''))
     }
@@ -700,13 +725,26 @@ function Form({
                 name="visibility"
                 value={value}
                 defaultChecked={initial.visibility === value}
-                // The note under Location, above this, comes and goes with it.
-                onChange={(event) =>
-                  keepInPlace(event.currentTarget, () => setVisibility(value))
-                }
-                // Keeps the explanation above the save bar, which grows with the
-                // choice, on a keyboard. A click must not move the page that far.
-                className="mt-px size-[22px] flex-none accent-primary focus-visible:scroll-mb-64"
+                onChange={({ currentTarget }) => {
+                  // First the save bar, which can grow with the choice and cover
+                  // its explanation. A click must not move the page for that.
+                  flushSync(() => {
+                    setTried(false)
+                    checkNow()
+                  })
+                  if (currentTarget.matches(':focus-visible'))
+                    showExplanation(currentTarget)
+                  // The note under Location, above this, comes and goes with it.
+                  keepInPlace(currentTarget, () => setVisibility(value))
+                }}
+                // Not when the person only comes back from another window.
+                onFocus={({ currentTarget }) => {
+                  if (currentTarget.closest('[data-tabbing]'))
+                    showExplanation(currentTarget)
+                }}
+                // Until the scripts can do this, room for the explanation and the
+                // largest save bar.
+                className={`mt-px size-[22px] flex-none accent-primary ${hydrated ? '' : 'focus-visible:scroll-mb-64'}`}
               />
               <span className="flex flex-col gap-0.5">
                 <span className="text-[17px] font-semibold">
