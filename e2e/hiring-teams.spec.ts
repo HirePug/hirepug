@@ -768,6 +768,33 @@ test('Tab works right after a role is chosen, also during the save', async ({
   ).toBeFocused()
 })
 
+type TeamQuery = [sql: string, ...values: string[]]
+
+const giveRole = (name: string, newRole: string): TeamQuery => [
+  `update job_member set role = $3 from "user"
+   where "user".id = user_id and job_id = $1 and name = $2`,
+  name,
+  newRole,
+]
+
+const takeOff = (name: string): TeamQuery => [
+  `delete from job_member using "user"
+   where "user".id = user_id and job_id = $1 and name = $2`,
+  name,
+]
+
+/** What a teammate does meanwhile, which the open dialog then loads. */
+async function changeMeanwhile(
+  page: Page,
+  jobId: string,
+  ...queries: TeamQuery[]
+) {
+  for (const [sql, ...values] of queries) {
+    await queryDatabase('open', sql, [jobId, ...values])
+  }
+  await comeBack(page)
+}
+
 test('a role menu that went away stays closed when it comes back', async ({
   page,
 }) => {
@@ -784,26 +811,10 @@ test('a role menu that went away stays closed when it comes back', async ({
   const row = rowOf(page, 'Ann One')
   const role = row.getByRole('combobox')
   const menu = page.getByRole('listbox')
-  /** What a teammate does meanwhile, which the open dialog then loads. */
-  const meanwhile = async (
-    ...queries: [sql: string, ...values: string[]][]
-  ) => {
-    for (const [sql, ...values] of queries) {
-      await queryDatabase('open', sql, [jobId, ...values])
-    }
-    await comeBack(page)
-  }
-  const giveRole = (name: string, newRole: string): [string, ...string[]] => [
-    `update job_member set role = $3 from "user"
-     where "user".id = user_id and job_id = $1 and name = $2`,
-    name,
-    newRole,
-  ]
+  const meanwhile = (...queries: TeamQuery[]) =>
+    changeMeanwhile(page, jobId, ...queries)
   const removeAnn = async () => {
-    await meanwhile([
-      `delete from job_member using "user"
-       where "user".id = user_id and job_id = $1 and name = 'Ann One'`,
-    ])
+    await meanwhile(takeOff('Ann One'))
     await expect(row).toHaveCount(0)
     await expect(menu).toHaveCount(0)
   }
@@ -885,6 +896,148 @@ test('a role menu that went away stays closed when it comes back', async ({
   await test.step('Escape closes the dialog after the menu went away', async () => {
     await openMenu()
     await removeAnn()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(teamButton(page)).toBeFocused()
+  })
+})
+
+test('the title gets the focus when the row that had it goes away', async ({
+  page,
+}) => {
+  const company = 'Gone Rows'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await createDraft(page, 'Cook', 'Food')
+  const jobId = page.url().split('/')[5]!
+  const names = ['Ann', 'Ben', 'Cam', 'Dan', 'Eva', 'Fay', 'Gus', 'Hal', 'Ida']
+  await addPeople(company, [...names, 'Jon', 'Kim', 'Zoe'], jobId)
+  await addPeople(company, ['Not On It'])
+  await page.reload({ waitUntil: 'networkidle' })
+  await teamButton(page).click()
+  const dialog = teamDialog(page)
+  const title = dialog.getByRole('heading', { name: 'Hiring team' })
+  const roleOf = (name: string) =>
+    dialog.getByRole('combobox', { name: `Role of ${name}` })
+  const removeOf = (name: string) =>
+    dialog.getByRole('button', { name: `Remove ${name}` })
+  const menu = page.getByRole('listbox')
+  const question = page.getByRole('alertdialog')
+  const removeMeanwhile = async (name: string) => {
+    await changeMeanwhile(page, jobId, takeOff(name))
+    // First, because nothing in the dialog is found by its role behind them.
+    await expect(menu).toHaveCount(0)
+    await expect(question).toHaveCount(0)
+    await expect(dialog).toBeVisible()
+    await expect(rowOf(page, name)).toHaveCount(0)
+  }
+  const titleKeepsFocusInDialog = async () => {
+    await expect(title).toBeFocused()
+    for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab']) {
+      await page.keyboard.press(key)
+      await expect(dialog.locator(':focus')).toHaveCount(1)
+    }
+  }
+
+  await test.step('menu opened with the keyboard', async () => {
+    await roleOf('Ann').press('Enter')
+    await expect(menu).toBeVisible()
+    await removeMeanwhile('Ann')
+    await titleKeepsFocusInDialog()
+  })
+
+  await test.step('menu opened with the mouse', async () => {
+    await roleOf('Ben').click()
+    await expect(menu).toBeVisible()
+    await removeMeanwhile('Ben')
+    await titleKeepsFocusInDialog()
+  })
+
+  await test.step('question of Remove', async () => {
+    await removeOf('Cam').press('Enter')
+    await expect(question).toBeVisible()
+    await removeMeanwhile('Cam')
+    await titleKeepsFocusInDialog()
+  })
+
+  const closings = [
+    ['Cancel', 'Enter', 'Jon'],
+    ['Escape', 'Escape', 'Kim'],
+  ] as const
+  for (const [how, key, name] of closings) {
+    await test.step(`question closed with ${how}`, async () => {
+      const cancel = question.getByRole('button', { name: 'Cancel' })
+      const openAndClose = async () => {
+        await removeOf(name).press('Enter')
+        await expect(cancel).toBeFocused()
+        // Until then Escape closes the dialog behind the question too.
+        await expect(page.locator('[data-slot=dialog-content]')).toHaveCSS(
+          'pointer-events',
+          'none',
+        )
+        await page.keyboard.press(key)
+      }
+      await openAndClose()
+      await expect(removeOf(name)).toBeFocused()
+
+      // It then only goes away during the test because its row does.
+      const slow = await page.addStyleTag({
+        content: '[role=alertdialog] { animation-duration: 600s !important }',
+      })
+      await openAndClose()
+      await expect(question).toHaveAttribute('data-state', 'closed')
+      await expect(cancel).toBeFocused()
+      await removeMeanwhile(name)
+      await titleKeepsFocusInDialog()
+      await slow.evaluate((style: HTMLStyleElement) => style.remove())
+    })
+  }
+
+  await test.step('closed menu', async () => {
+    await roleOf('Dan').focus()
+    await removeMeanwhile('Dan')
+    await titleKeepsFocusInDialog()
+  })
+
+  await test.step('Remove', async () => {
+    await removeOf('Eva').focus()
+    await removeMeanwhile('Eva')
+    await titleKeepsFocusInDialog()
+  })
+
+  await test.step('the focus stays when it is somewhere else', async () => {
+    for (const [control, name] of [
+      [dialog.getByLabel('Person', { exact: true }), 'Fay'],
+      [roleOf('Zoe'), 'Gus'],
+    ] as const) {
+      await control.focus()
+      await removeMeanwhile(name)
+      await expect(control).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(control).not.toBeFocused()
+      await page.keyboard.press('Shift+Tab')
+      await expect(control).toBeFocused()
+    }
+  })
+
+  await test.step('the person becomes the job lead', async () => {
+    await roleOf('Hal').press('Enter')
+    await expect(menu).toBeVisible()
+    await changeMeanwhile(
+      page,
+      jobId,
+      giveRole('Olga Owner', 'full_access'),
+      giveRole('Hal', 'lead'),
+    )
+    await expect(menu).toHaveCount(0)
+    await expect(rowOf(page, 'Hal')).toContainText('Job lead')
+    await titleKeepsFocusInDialog()
+  })
+
+  await test.step('Escape then still closes the dialog', async () => {
+    await roleOf('Ida').press('Enter')
+    await expect(menu).toBeVisible()
+    await removeMeanwhile('Ida')
+    await titleKeepsFocusInDialog()
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(teamButton(page)).toBeFocused()

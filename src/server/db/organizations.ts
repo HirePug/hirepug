@@ -4,7 +4,6 @@ import type { z } from 'zod'
 import type { DefaultStages } from '#/lib/jobs.ts'
 import type { RetentionConsent, careersSettingsSchema } from '#/lib/schemas.ts'
 import { getDb } from '#/server/db/client.ts'
-import type { Tx } from '#/server/db/client.ts'
 import {
   candidate,
   eventTemplate,
@@ -63,25 +62,34 @@ export async function findLastOrganization(userId: string) {
   return row?.orgId
 }
 
-export const setLastOrganization = (
-  userId: string,
-  orgId: string,
-  db: Tx | ReturnType<typeof getDb> = getDb(),
-) =>
-  db.update(user).set({ lastOrganizationId: orgId }).where(eq(user.id, userId))
-
-/** Makes one of their organizations the current one of a session. */
+/** Makes one of their organizations the current one of a browser. It has more than
+ * one session just after one was replaced, all with the same time of signing in. */
 export const switchOrganization = (
   userId: string,
   sessionId: string,
   orgId: string,
 ) =>
   getDb().transaction(async (tx) => {
+    // First, so that it waits for a session that is being replaced.
+    await tx
+      .update(user)
+      .set({ lastOrganizationId: orgId })
+      .where(eq(user.id, userId))
     await tx
       .update(session)
       .set({ activeOrganizationId: orgId })
-      .where(eq(session.id, sessionId))
-    await setLastOrganization(userId, orgId, tx)
+      .where(
+        and(
+          eq(session.userId, userId),
+          inArray(
+            session.createdAt,
+            tx
+              .select({ createdAt: session.createdAt })
+              .from(session)
+              .where(eq(session.id, sessionId)),
+          ),
+        ),
+      )
   })
 
 export function listUserOrganizations(userId: string) {
@@ -152,21 +160,11 @@ export async function setLogoKey(orgId: string, logoKey: string | null) {
 
 export async function updateCareersSettings(
   orgId: string,
-  {
-    defaultBrandColor,
-    ...settings
-  }: Partial<z.output<typeof careersSettingsSchema>> & {
-    defaultBrandColor?: string
-  },
+  settings: Partial<z.output<typeof careersSettingsSchema>>,
 ) {
   await getDb()
     .update(organization)
-    .set({
-      ...(defaultBrandColor && {
-        brandColor: sql`coalesce(${organization.brandColor}, ${defaultBrandColor})`,
-      }),
-      ...settings,
-    })
+    .set(settings)
     .where(eq(organization.id, orgId))
 }
 

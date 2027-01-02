@@ -6,6 +6,7 @@ import {
   createCompany,
   createDraft,
   expect,
+  holdReload,
   holdScripts,
   holdSending,
   locationField,
@@ -37,6 +38,8 @@ const note = (page: Page) =>
   page.getByText(/Job boards need a location|improves visibility/)
 const press = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true }).click()
+const isTooWide = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
 const experience = (page: Page) => page.getByLabel('Experience level')
 
 async function save(page: Page) {
@@ -400,15 +403,107 @@ test('a member asks an owner or admin for the address', async ({
   const member = await addTeammate(page, browser, 'Mia Mate')
   await createDraft(member, 'Cook', 'Food')
   await chooseLocation(member, 'Rome')
-  await expect(note(member)).toHaveText(
-    'A full address improves visibility. Ask an owner or admin to add them.',
-  )
-  await press(member, 'Remote')
-  await expect(note(member)).toHaveText(
-    'A country improves visibility. Ask an owner or admin to add it.',
-  )
-  await expect(note(member).getByRole('link')).toHaveCount(0)
+  await member.setViewportSize({ width: 375, height: 720 })
+  const full =
+    'A full address improves visibility. Ask an owner or admin to add it.'
+  for (const [workplace, text] of [
+    ['On-site', full],
+    ['Hybrid', full],
+    [
+      'Remote',
+      'A country improves visibility. Ask an owner or admin to add it.',
+    ],
+  ] as const) {
+    await press(member, workplace)
+    await expect(note(member)).toHaveText(text)
+    await expect(note(member).getByRole('link')).toHaveCount(0)
+    expect(await isTooWide(member)).toBe(false)
+  }
 })
+
+test('the link in the note about the address stays on one line', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Unbroken Places')
+  await createDraft(page, 'Cook', 'Food')
+  await chooseLocation(page, 'Rome')
+  const link = page.getByRole('link', { name: 'Settings > Locations' })
+  for (const [workplace, text] of [
+    ['On-site', /^A full address/],
+    ['Remote', /^A country/],
+  ] as const) {
+    await press(page, workplace)
+    await expect(note(page)).toHaveText(text)
+    const broken: number[] = []
+    for (let width = 320; width <= 1440; width += 20) {
+      await page.setViewportSize({ width, height: 720 })
+      const lines = await link.evaluate((node) => node.getClientRects().length)
+      if (lines !== 1) broken.push(width)
+    }
+    expect(broken).toEqual([])
+    await page.setViewportSize({ width: 375, height: 720 })
+    expect(await isTooWide(page)).toBe(false)
+  }
+})
+
+for (const anchoring of ['none', 'auto']) {
+  test(`the choice of who can find a job stays in place, with scroll anchoring ${anchoring}`, async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Owner', `Steady Places ${anchoring}`)
+    await createDraft(page, 'Cook', 'Food')
+    await chooseLocation(page, 'Rome')
+    // Chrome goes by the body, not by the root.
+    await page.evaluate((value) => {
+      document.body.style.setProperty('overflow-anchor', value)
+    }, anchoring)
+    const radios = page
+      .getByRole('group', { name: 'Visibility' })
+      .getByRole('radio')
+    /** Where both are in the window, once the page has stopped moving. */
+    const places = () =>
+      radios.evaluateAll(async (nodes) => {
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise(requestAnimationFrame)
+        }
+        return nodes.map((node) => node.getBoundingClientRect().top)
+      })
+    const unlisted = page.getByRole('radio', { name: /^Unlisted/ })
+    const shown = page.getByRole('radio', { name: /^Public/ })
+    for (const [width, height, top] of [
+      [1280, 720, 300],
+      [375, 720, 300],
+      // With the note in sight, Chrome holds what is above it in place. So high
+      // that the arrow keys need not bring the choice out from under the bar.
+      [1280, 1050, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await unlisted.evaluate((node, to) => {
+        window.scrollBy(0, node.getBoundingClientRect().top - to)
+      }, top)
+      for (const [hide, show] of [
+        [() => unlisted.click(), () => shown.click()],
+        [
+          () => page.keyboard.press('ArrowDown'),
+          () => page.keyboard.press('ArrowUp'),
+        ],
+      ] as const) {
+        const before = await places()
+        for (const [choose, notes] of [
+          [hide, 0],
+          [show, 1],
+        ] as const) {
+          await choose()
+          await expect(note(page)).toHaveCount(notes)
+          // The page scrolls by whole pixels, and the note is not that high.
+          for (const [index, now] of (await places()).entries()) {
+            expect(Math.abs(now - before[index]!)).toBeLessThanOrEqual(1)
+          }
+        }
+      }
+    }
+  })
+}
 
 test('the address of the feed is copied in the settings', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', `Boards${'x'.repeat(40)}`)
@@ -753,4 +848,20 @@ test('a space in the email of the feed keeps no old address', async ({
   await store('last@example.com')
   await saveIntro('Three')
   await expect(boardEmail(page)).toHaveValue('last@example.com')
+
+  // Typed while the page reloads after a save.
+  await boardEmail(page).fill('ours@example.com')
+  const showReload = await holdReload(page)
+  const stored = page.waitForResponse((response) =>
+    Boolean(response.request().postData()?.includes('ours@example.com')),
+  )
+  await saveEmail(page).click()
+  await stored
+  await store('theirs@example.com')
+  await boardEmail(page).fill('ours@example.com ')
+  await boardEmail(page).blur()
+  showReload()
+  await expect(boards(page)).toContainText('Saved.')
+  await expect(boardEmail(page)).toHaveValue('theirs@example.com')
+  await expect(saveEmail(page)).toBeDisabled()
 })

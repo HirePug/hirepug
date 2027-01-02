@@ -113,12 +113,7 @@ export const careersSettingsQuery = queryOptions({
 /** Takes only what changed, so that it leaves alone what someone else saved. */
 export const saveCareersSettings = createServerFn({ method: 'POST' })
   .middleware([requireAdmin])
-  .validator(
-    careersSettingsSchema.partial().extend({
-      /** For a company without one. */
-      defaultBrandColor: careersSettingsSchema.shape.brandColor.optional(),
-    }),
-  )
+  .validator(careersSettingsSchema.partial())
   .handler(({ data, context }) => updateCareersSettings(context.orgId, data))
 
 /** Where the widget opens a job. Changes widgets that are already on websites. */

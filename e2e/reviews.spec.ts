@@ -708,6 +708,66 @@ test('a form without changes closes when another tab submits', async ({
   await expect(button(page, 'Edit')).toBeFocused()
 })
 
+test('a scorecard that the draft had leaves the menu once it is deleted', async ({
+  page,
+}) => {
+  const company = 'Dropped Cards'
+  await openCandidate(page, company)
+  const menu = page.getByLabel('Scorecard', { exact: true })
+  const choice = (name: string) => menu.getByRole('option', { name })
+  /** What a teammate does to this one. Ends once the menu has loaded again. */
+  const change = async (statement: string, left: number) => {
+    await queryDatabase(
+      'open',
+      `${statement} organization where organization.id = organization_id
+         and organization.name = $1 and scorecard.name = 'Skills interview'`,
+      [company],
+    )
+    const mark = `List ${++marks}`
+    await queryDatabase(
+      'open',
+      `insert into scorecard (organization_id, name, traits, position)
+       select id, $2, '{Any}', 9 from organization where name = $1`,
+      [company, mark],
+    )
+    await comeBack(page)
+    await expect(choice(mark)).toHaveCount(1)
+    await expect(choice('Skills interview')).toHaveCount(left)
+  }
+  let marks = 0
+  const saved = () =>
+    queryDatabase<{ name: string | null }>(
+      'open',
+      `select scorecard->>'name' as name from review
+       join organization on organization.id = organization_id
+       where organization.name = $1`,
+      [company],
+    ).then(([review]) => review?.name)
+  const choose = async (name: string) => {
+    await menu.selectOption(name)
+    await expect.poll(saved).toBe(name)
+    await expect(page.getByText('Draft saved')).toBeVisible()
+  }
+  await menu.selectOption('Skills interview')
+  const stars = page
+    .getByRole('group', { name: 'Job knowledge' })
+    .getByRole('radio', { name: '3 stars', exact: true })
+  await stars.check()
+  await expect.poll(saved).toBe('Skills interview')
+  await choose('Values interview')
+
+  // An archived one can be chosen again.
+  await change('update scorecard set archived = true from', 1)
+  await choose('Skills interview')
+  await choose('Values interview')
+
+  await change('update scorecard set traits = default from', 0)
+  await change(`update scorecard set traits = '{Other}' from`, 1)
+  await change('delete from scorecard using', 0)
+  await expect(menu.locator('option:checked')).toHaveText('Values interview')
+  await expect(stars).toBeChecked()
+})
+
 test('an emptied draft is deleted, and its form closes', async ({
   page,
   browser,

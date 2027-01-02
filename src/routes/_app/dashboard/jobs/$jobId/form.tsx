@@ -4,7 +4,7 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ConfirmButton, useAction } from '#/components/actions.tsx'
 import { Field, NativeSelectField, TextareaField } from '#/components/form.tsx'
 import { LockIcon, PlusIcon } from '#/components/icons.tsx'
@@ -160,6 +160,29 @@ function StandardFields({
   )
 }
 
+/** The last save of each job's confirmation email. It goes on when its page is
+ * left, and the next one waits for it, so that the last choice is what stays. */
+const saving = new Map<string, Promise<boolean>>()
+
+/** The jobs with a choice that has waited so long that the page says so, until
+ * none of their choices waits. */
+const late = new Set<string>()
+const lateListeners = new Set<() => void>()
+function setLate(jobId: string, isLate: boolean) {
+  if (isLate) late.add(jobId)
+  else late.delete(jobId)
+  for (const listener of lateListeners) listener()
+}
+const useIsLate = (jobId: string) =>
+  useSyncExternalStore(
+    (listener) => {
+      lateListeners.add(listener)
+      return () => lateListeners.delete(listener)
+    },
+    () => late.has(jobId),
+    () => false,
+  )
+
 function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
@@ -169,8 +192,7 @@ function ConfirmationEmail() {
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.
   const [chosen, setChosen] = useState<string>()
-  // One after the other, so that the last choice is what stays.
-  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const isLate = useIsLate(jobId)
   const lastTyped = useRef(-Infinity)
   const value = chosen ?? job.confirmationTemplateId ?? ''
   const templates = data?.templates.filter(
@@ -199,21 +221,26 @@ function ConfirmationEmail() {
 
   async function choose(id: string) {
     setChosen(id)
-    const save: Promise<boolean> = saving.current.then(() =>
+    const isNewest = () => saving.get(jobId) === save
+    const timer = setTimeout(() => setLate(jobId, true), 10_000)
+    const save: Promise<boolean> = Promise.resolve(saving.get(jobId)).then(() =>
       run(
         () =>
           updateFormSettings({
             data: { jobId, settings: { confirmationTemplateId: id || null } },
+          }).finally(() => {
+            clearTimeout(timer)
+            // The newest is sent last.
+            if (isNewest()) setLate(jobId, false)
           }),
         // The field already shows a newer choice, which reports itself.
-        () =>
-          saving.current === save ? 'Confirmation email saved' : undefined,
+        () => (isNewest() ? 'Confirmation email saved' : undefined),
       ),
     )
-    saving.current = save
+    saving.set(jobId, save)
     const saved = await save
     await wordTyped()
-    if (saving.current === save) setChosen(undefined)
+    if (isNewest()) setChosen(undefined)
     // Perhaps it can no longer be used, and leaves the list.
     if (!saved)
       void queryClient.invalidateQueries({ queryKey: templatesQuery.queryKey })
@@ -264,11 +291,23 @@ function ConfirmationEmail() {
           </>
         )}
       </NativeSelectField>
+      {/* Always there, or screen readers do not announce the text. */}
+      <p
+        role="status"
+        className="text-[15px] leading-[1.45] wrap-anywhere empty:absolute"
+      >
+        {isLate &&
+          'Your choice is not saved yet. HirePug has not answered. Reload the page, then check the template.'}
+      </p>
     </Section>
   )
 }
 
 type Draft = Omit<QuestionInput, 'options'> & { options: string }
+const toDraft = (question: QuestionInput): Draft => ({
+  ...question,
+  options: question.options.join('\n'),
+})
 const blank: Draft = {
   label: '',
   type: 'short_text',
@@ -355,6 +394,9 @@ function Questions() {
   const editor = (question?: Question) => (
     <QuestionEditor
       draft={draft}
+      isChanged={keysOf(blank).some(
+        (key) => draft[key] !== (question ? toDraft(question) : blank)[key],
+      )}
       onDraft={(change) => setDraft({ ...draft, ...change })}
       saveLabel={question ? 'Save question' : 'Add question'}
       busy={changes.busy}
@@ -414,12 +456,7 @@ function Questions() {
                       size="sm"
                       className="px-3.5 text-link"
                       aria-label={`Edit: ${question.label}`}
-                      onClick={() =>
-                        start(question.id, {
-                          ...question,
-                          options: question.options.join('\n'),
-                        })
-                      }
+                      onClick={() => start(question.id, toDraft(question))}
                     >
                       Edit
                     </Button>
@@ -482,6 +519,7 @@ function Questions() {
 
 function QuestionEditor({
   draft,
+  isChanged,
   onDraft,
   saveLabel,
   busy,
@@ -489,6 +527,7 @@ function QuestionEditor({
   onCancel,
 }: {
   draft: Draft
+  isChanged: boolean
   onDraft: (change: Partial<Draft>) => void
   saveLabel: string
   busy: boolean
@@ -497,6 +536,7 @@ function QuestionEditor({
 }) {
   return (
     <div
+      data-unsaved={isChanged ? '' : undefined}
       className="flex flex-col gap-4 rounded-[14px] bg-tint p-[18px]"
       onKeyDown={(event) => {
         if (event.key === 'Escape') onCancel()

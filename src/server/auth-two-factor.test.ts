@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createSign, generateKeyPairSync } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { inspect } from 'node:util'
+import { applySetCookies } from 'better-auth/cookies'
 import { eq, sql } from 'drizzle-orm'
 import { escapeLiteral } from 'pg'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -172,6 +173,25 @@ const sessionId = async ({ request }: Server, cookie: string) => {
   return (answer as { session: { id: string } }).session.id
 }
 
+const hour = 60 * 60
+const week = 7 * 24 * hour
+
+/** Whether the session has just been made or extended. */
+const lastsAWeek = async ({ auth }: Server, cookie: string) => {
+  const found = await auth.api.getSession({
+    headers: new Headers({ cookie }),
+    query: { disableRefresh: true },
+  })
+  const left = Number(found?.session.expiresAt) - Date.now()
+  return left > (week - 60) * 1000 && left <= week * 1000
+}
+
+/** What an answer does to the cookie of the session, if anything. */
+const sessionCookieOf = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .find((value) => value.includes('session_token='))
+
 /** As if the time went by since. */
 const goBy = (seconds: number) =>
   getDb()
@@ -270,19 +290,14 @@ describe('turning it on', () => {
   })
 
   it('tells no codes when a session is only extended', async () => {
-    const { request, cookie } = await withTwoFactor()
-    await getDb()
-      .update(session)
-      .set({
-        updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
-        expiresAt: new Date(Date.now() + 6 * 24 * 60 * 60 * 1000),
-      })
+    const { server, request, cookie } = await withTwoFactor()
+    await goBy(2 * hour)
     const wrong = await request(
       '/two-factor/verify-totp',
       { code: wrongCode },
       cookie,
     )
-    expect(cookiesOf(wrong)).toMatch(/session_token=[^;]/)
+    expect(await lastsAWeek(server, cookie)).toBe(true)
     expect(await json(wrong)).not.toHaveProperty('backupCodes')
   })
 
@@ -473,16 +488,10 @@ describe('signing in', () => {
 
   it('still asks for the code once a session was extended', async () => {
     const { server, cookie } = await withTwoFactor()
-    // Better Auth then sets the cookie of the session again.
-    await getDb()
-      .update(session)
-      .set({
-        updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
-        expiresAt: new Date(Date.now() + 6 * 24 * 60 * 60 * 1000),
-      })
-    const response = await server.request('/get-session', undefined, cookie)
-    expect(cookiesOf(response)).toMatch(/session_token=[^;]/)
+    // To Better Auth, that is a new session.
+    await goBy(2 * hour)
     expect(await signedIn(server, cookie)).toBe(true)
+    expect(await lastsAWeek(server, cookie)).toBe(true)
   })
 
   it('accepts a backup code once, and no old one', async () => {
@@ -654,33 +663,75 @@ describe('signing in', () => {
   )
 })
 
-/** Each ends with the cookies from before it, and those of its answer. */
-const changes = {
+/** Each is ready to be done with the cookies that it gives. */
+const starts = {
   on: async () => {
     const server = await startServer({})
-    const { cookie, id, orgId } = await signUp(server)
-    const { cookie: now } = await turnOn(server, cookie, { password })
-    return { server, id, orgId, old: cookie, now }
+    const person = await signUp(server)
+    const { key } = await startSetup(server, person.cookie, { password })
+    const submit = (cookie: string) =>
+      server.request('/two-factor/verify-totp', { code: totp(key) }, cookie)
+    return { server, ...person, submit }
   },
   off: async () => {
     const { server, id, orgId, cookie } = await withTwoFactor()
     // The one from before turning it on.
     await goBy(31)
-    const off = await server.request(
-      '/two-factor/disable',
-      { password },
-      cookie,
-    )
-    expect(off.status).toBe(200)
-    return { server, id, orgId, old: cookie, now: cookiesOf(off) }
+    const submit = (now: string) =>
+      server.request('/two-factor/disable', { password }, now)
+    return { server, id, orgId, cookie, submit }
   },
 }
 
-describe.each(Object.entries(changes))(
+/** Ends with the cookies from before the change, and those of its answer. */
+async function change(start: (typeof starts)[keyof typeof starts]) {
+  const { submit, cookie: old, ...rest } = await start()
+  const answer = await submit(old)
+  expect(answer.status).toBe(200)
+  return { ...rest, old, now: cookiesOf(answer) }
+}
+
+async function joinOther(userId: string) {
+  const [other] = await getDb()
+    .insert(organization)
+    .values({ name: 'Other', slug: 'other' })
+    .returning()
+  await getDb()
+    .insert(member)
+    .values({ userId, organizationId: other!.id, role: 'member' })
+  return other!.id
+}
+
+const companyOf = async ({ request }: Server, cookie: string) => {
+  const answer = await json(await request('/get-session', undefined, cookie))
+  return (answer as { session: { activeOrganizationId: string } }).session
+    .activeOrganizationId
+}
+
+/** The switch of the menu, and that of an address of another company. */
+const switches = {
+  'the menu': async (server: Server, cookie: string, _: string, to: string) => {
+    const answer = await server.request(
+      '/organization/set-active',
+      { organizationId: to },
+      cookie,
+    )
+    expect(answer.status).toBe(200)
+    return answer
+  },
+  'an address': async (
+    server: Server,
+    cookie: string,
+    userId: string,
+    to: string,
+  ) => switchOrganization(userId, await sessionId(server, cookie), to),
+}
+
+describe.each(Object.entries(starts))(
   'the session from before turning it %s',
-  (_, change) => {
+  (_, start) => {
     it('works for 30 seconds, however often it is used', async () => {
-      const { server, orgId, old, now } = await change()
+      const { server, orgId, old, now } = await change(start)
       const { request } = server
       const use = async () => {
         const answers = [
@@ -710,7 +761,7 @@ describe.each(Object.entries(changes))(
     })
 
     it('is in no list, and ends with the others', async () => {
-      const { server, id, old, now } = await change()
+      const { server, id, old, now } = await change(start)
       const current = await sessionId(server, now)
       // Also while the browser does not have the new one yet.
       for (const cookie of [now, old]) {
@@ -726,7 +777,7 @@ describe.each(Object.entries(changes))(
     })
 
     it('ends no later when it is replaced again', async () => {
-      const { server, old } = await change()
+      const { server, old } = await change(start)
       await goBy(25)
       if (await stored()) {
         await server.request('/two-factor/disable', { password }, old)
@@ -737,8 +788,208 @@ describe.each(Object.entries(changes))(
       await goBy(6)
       expect(await signedIn(server, old)).toBe(false)
     })
+
+    it.each(Object.entries(switches))(
+      'still switches company for both, by %s',
+      async (__, switchTo) => {
+        const { server, id, orgId, old, now } = await change(start)
+        const other = await joinOther(id)
+        const [elsewhere] = await getDb()
+          .insert(session)
+          .values({
+            userId: id,
+            token: 'x',
+            activeOrganizationId: orgId,
+            expiresAt: new Date(Date.now() + 60_000),
+          })
+          .returning()
+        await switchTo(server, old, id, other)
+        expect(await companyOf(server, now)).toBe(other)
+        expect(await sessions()).toContainEqual(elsewhere)
+        // The later choice.
+        await switchTo(server, now, id, orgId)
+        expect(await companyOf(server, now)).toBe(orgId)
+      },
+    )
+
+    it.each(Object.entries(switches))(
+      'keeps a switch that comes while it is replaced, by %s',
+      async (__, switchTo) => {
+        const { server, id, orgId, cookie, submit } = await start()
+        await switchTo(server, cookie, id, orgId)
+        const other = await joinOther(id)
+        const done = beforeQuery('insert into "session"', async () =>
+          switchTo(server, cookie, id, other),
+        )
+        const answer = await submit(cookie)
+        done()
+        expect(await companyOf(server, cookiesOf(answer))).toBe(other)
+      },
+    )
+
+    it.each(['/get-session', '/organization/set-active'])(
+      'ends, also when %s read it before and extends it after',
+      async (path) => {
+        const { server, orgId, cookie, submit } = await start()
+        await goBy(2 * hour)
+        let now = ''
+        const done = beforeQuery('update "session"', async () => {
+          now = cookiesOf(await submit(cookie))
+        })
+        const body = path.includes('set-active')
+          ? { organizationId: orgId }
+          : undefined
+        const late = await server.request(path, body, cookie)
+        done()
+        expect(late.status).toBe(200)
+        expect(await late.text()).not.toBe('null')
+        expect(cookiesOf(late)).not.toContain('session_token')
+        await goBy(31)
+        expect(await signedIn(server, cookie)).toBe(false)
+        expect(await signedIn(server, now)).toBe(true)
+      },
+    )
+
+    it.each(['/get-session', '/organization/set-active'])(
+      'does not come back when an earlier answer of %s arrives last',
+      async (path) => {
+        const { server, orgId, cookie, submit } = await start()
+        await goBy(2 * hour)
+        const early = await server.request(
+          path,
+          path.includes('set-active') ? { organizationId: orgId } : undefined,
+          cookie,
+        )
+        expect(early.status).toBe(200)
+        expect(await lastsAWeek(server, cookie)).toBe(true)
+        const changed = await submit(cookie)
+        expect(changed.status).toBe(200)
+
+        const browser = new Headers({ cookie })
+        applySetCookies(browser, changed.headers.getSetCookie())
+        applySetCookies(browser, early.headers.getSetCookie())
+        await goBy(31)
+        expect(await signedIn(server, browser.get('cookie')!)).toBe(true)
+        expect(await signedIn(server, cookie)).toBe(false)
+      },
+    )
+
+    it('gives way to one whose cookie the browser keeps for 400 days', async () => {
+      const { cookie, submit } = await start()
+      expect(sessionCookieOf(await submit(cookie))).toMatch(keptFor400Days)
+    })
   },
 )
+
+const keptFor400Days = /session_token=[^;]+; Max-Age=34560000;/
+
+describe('the cookie of a session', () => {
+  it('is kept for 400 days after signing in', async () => {
+    const server = await startServer({})
+    await signUp(server)
+    expect(sessionCookieOf(await signIn(server))).toMatch(keptFor400Days)
+    const { headers } = (await server.google()).answer
+    expect(sessionCookieOf(new Response(null, { headers }))).toMatch(
+      keptFor400Days,
+    )
+  })
+
+  it('is not set again when the session is extended', async () => {
+    const server = await startServer({})
+    const { cookie } = await signUp(server)
+    await goBy(2 * hour)
+    expect(await lastsAWeek(server, cookie)).toBe(false)
+    const answer = await server.request('/get-session', undefined, cookie)
+    expect(await answer.text()).not.toBe('null')
+    expect(await lastsAWeek(server, cookie)).toBe(true)
+    expect(sessionCookieOf(answer)).toBeUndefined()
+
+    // As a server function asks for it.
+    await goBy(2 * hour)
+    const { headers } = await server.auth.api.getSession({
+      headers: new Headers({ cookie }),
+      returnHeaders: true,
+    })
+    expect(await lastsAWeek(server, cookie)).toBe(true)
+    expect(headers.getSetCookie()).toEqual([])
+  })
+
+  it('does not let in who was away for 7 days', async () => {
+    const server = await startServer({})
+    const { cookie } = await signUp(server)
+    await goBy(week - hour)
+    expect(await signedIn(server, cookie)).toBe(true)
+    await goBy(week + 1)
+    const answer = await server.request('/get-session', undefined, cookie)
+    expect(await answer.text()).toBe('null')
+    expect(sessionCookieOf(answer)).toMatch(/session_token=; Max-Age=0;/)
+  })
+
+  it('is removed by signing out', async () => {
+    const server = await startServer({})
+    const { cookie } = await signUp(server)
+    const answer = await server.request('/sign-out', {}, cookie)
+    expect(answer.status).toBe(200)
+    expect(sessionCookieOf(answer)).toMatch(/session_token=; Max-Age=0;/)
+    expect(await signedIn(server, cookie)).toBe(false)
+  })
+})
+
+describe('changing it twice from one browser', () => {
+  /** One session, and the browser has its cookie after every answer. */
+  async function expectOne(
+    server: Server,
+    id: string,
+    answers: Response[],
+    sent = '',
+  ) {
+    await goBy(31)
+    for (const answer of answers) {
+      expect(answer.status).toBe(200)
+      const cookie = sessionCookieOf(answer) ? cookiesOf(answer) : sent
+      expect(await signedIn(server, cookie)).toBe(true)
+      const list = await listSessions(id, await sessionId(server, cookie))
+      expect(list).toMatchObject([{ current: true }])
+    }
+  }
+
+  it('with the cookie from before leaves one session', async () => {
+    const { server, id, cookie, submit } = await starts.on()
+    const on = await submit(cookie)
+    const off = await server.request(
+      '/two-factor/disable',
+      { password },
+      cookie,
+    )
+    await expectOne(server, id, [on, off])
+  })
+
+  it('with the new cookie leaves one session too', async () => {
+    const { server, id, cookie, submit } = await starts.on()
+    const on = await submit(cookie)
+    const off = await server.request(
+      '/two-factor/disable',
+      { password },
+      cookiesOf(on),
+    )
+    // It is the one that was sent, so the answer does not set it.
+    expect(sessionCookieOf(off)).toBeUndefined()
+    await expectOne(server, id, [on, off], cookiesOf(on))
+  })
+
+  it('at once leaves one session', async () => {
+    const { server, id, cookie, submit } = await starts.off()
+    let second: Response | undefined
+    // Both have seen that it is on.
+    const query = 'update "user" set "two_factor_enabled"'
+    const done = beforeQuery(query, async () => {
+      second = await submit(cookie)
+    })
+    const first = await submit(cookie)
+    done()
+    await expectOne(server, id, [first, second!])
+  })
+})
 
 describe('turning it off', () => {
   it('needs the password, and then deletes the key', async () => {
@@ -752,15 +1003,15 @@ describe('turning it off', () => {
     const off = await request('/two-factor/disable', { password }, cookie)
     expect(off.status).toBe(200)
     expect(await stored()).toBeUndefined()
-    const now = cookiesOf(off)
-    expect(await signedIn(server, now)).toBe(true)
+    // Turned on just before, so the session is still the same.
+    expect(await signedIn(server, cookie)).toBe(true)
     expect(await audited()).toEqual([])
-    const again = await request('/two-factor/disable', { password }, now)
+    const again = await request('/two-factor/disable', { password }, cookie)
     expect(await json(again)).toMatchObject({ code: 'TWO_FACTOR_NOT_ENABLED' })
     expect(await signedIn(server, cookiesOf(await signIn(server)))).toBe(true)
 
     // On again, with a new key.
-    const next = await turnOn(server, now, { password })
+    const next = await turnOn(server, cookie, { password })
     expect(next.key).not.toBe(key)
     const refused = await request(
       '/two-factor/verify-totp',
@@ -792,7 +1043,7 @@ describe('turning it off', () => {
     const off = await ask('disable', code)
     expect(off.status).toBe(200)
     expect(await stored()).toBeUndefined()
-    expect(await signedIn(server, cookiesOf(off))).toBe(true)
+    expect(await signedIn(server, cookie)).toBe(true)
     expect((await server.google()).location).toBe('/dashboard')
   })
 

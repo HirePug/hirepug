@@ -517,9 +517,8 @@ test.describe('on a phone, a move scrolls no more than needed', () => {
       await expectStillTabs(page, `Move up: ${label}`, `Move down: ${label}`)
     }
     // Without the space before the dots.
-    await expect(note(page)).toContainText(
-      `“${long.slice(0, 40).trimEnd()}…” moved`,
-    )
+    const moved = page.locator('[data-table-note]').getByRole('status')
+    await expect(moved).toContainText(`“${long.slice(0, 40).trimEnd()}…” moved`)
   })
 
   test('in the stages', async ({ page }) => {

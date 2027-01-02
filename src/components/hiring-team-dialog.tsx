@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, isNotFound, useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
@@ -118,6 +118,23 @@ function Team({
   const [saving, setSaving] = useState<boolean | string>(false)
   const [inviting, setInviting] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const focusWasInRow = useRef(false)
+
+  /** Nothing in here has the focus: the page has it, or the dialog, which both
+   * are around this. */
+  const focusIsLost = () => document.activeElement?.contains(root.current)
+
+  // After each render, because a row goes away in one.
+  useEffect(() => {
+    if (!focusWasInRow.current) return
+    focusWasInRow.current = false
+    // The menu or question of the row lets go of the focus in a timeout too, set
+    // just before this one. Until then the dialog does not notice a new focus,
+    // and Shift+Tab would leave it.
+    setTimeout(() => {
+      if (focusIsLost()) focusTitle()
+    })
+  })
 
   if (!data) {
     return error ? (
@@ -150,11 +167,23 @@ function Team({
    * have moved on. */
   function focusAfter(next: string, update: () => void, ifLost = false) {
     flushSync(update)
-    // The page has it then, or the dialog, which both are around this.
-    if (ifLost && !document.activeElement?.contains(root.current)) return
+    if (ifLost && !focusIsLost()) return
     const found = root.current?.querySelector<HTMLElement>(next)
     if (found) found.focus()
     else focusTitle()
+  }
+
+  /** Just before the menu and button of a row go away. */
+  function noteFocus(person: Person) {
+    const row = root.current?.querySelector(inRow(person))?.closest('li')
+    const dialog = root.current?.closest('[role=dialog]')
+    if (
+      row?.contains(document.activeElement) ||
+      // The focus is in a menu or question, which are not in the dialog, or on
+      // its way back from one that closes.
+      !dialog?.contains(document.activeElement)
+    )
+      focusWasInRow.current = true
   }
 
   /** `next` selects what gets the focus afterwards. */
@@ -323,6 +352,7 @@ function Team({
                       busy={busy}
                       value={person.role}
                       onValueChange={(value) => setRole(person, value)}
+                      onGoAway={() => noteFocus(person)}
                     >
                       <SelectTrigger
                         size="sm"
@@ -420,9 +450,16 @@ function Team({
  * when a teammate removes the person, is closed when it comes back. */
 function RoleMenu({
   busy,
+  onGoAway,
   ...props
-}: ComponentProps<typeof Select> & { busy: boolean }) {
+}: ComponentProps<typeof Select> & {
+  busy: boolean
+  /** Called while the row is still on the page. */
+  onGoAway: () => void
+}) {
   const [open, setOpen] = useState(false)
+  // A layout effect, because the others are cleaned up after the row is gone.
+  useLayoutEffect(() => onGoAway, [])
   return (
     <Select
       {...props}

@@ -4,6 +4,7 @@ import {
   createBoard,
   drag,
   expect,
+  holdSending,
   openTab,
   queryDatabase,
   signUpWithCompany,
@@ -68,6 +69,26 @@ const linesOf = (text: Locator) =>
       element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
     ),
   )
+
+/** Whether all of a text in an element shows, not cut off after the last line. */
+const shows = (within: Locator, text: string) =>
+  within.evaluate((element, part) => {
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    while (texts.nextNode()) {
+      const node = texts.currentNode
+      const start = node.textContent?.indexOf(part) ?? -1
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, start + part.length)
+      const { bottom } = range.getBoundingClientRect()
+      let box = node.parentElement
+      while (box && getComputedStyle(box).overflowY !== 'hidden')
+        box = box === element ? null : box.parentElement
+      return !box || bottom <= box.getBoundingClientRect().bottom + 1
+    }
+    return false
+  }, text)
 
 const scrollsSideways = (page: Page) =>
   page.evaluate(
@@ -389,6 +410,221 @@ test('an Undo says that it schedules the email of the stage before again', async
   await expect(row(page, 'Interview')).not.toContainText(warning)
 })
 
+test('what an Undo said goes when the next change starts', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Contradicting Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara', 'Mary Moss', 'Joan Clarke', 'Grace Hopper'],
+  })
+  await automate('Contradicting Stages', 'Interview')
+  await page.reload({ waitUntil: 'networkidle' })
+
+  const pick = async (menu: string, item: string) => {
+    await button(page, menu).click()
+    await page.getByRole('menuitem', { name: item }).click()
+  }
+  const move = (name: string, to: string) =>
+    pick(`Move ${name} to another stage`, to)
+  const undo = async () => {
+    await expect(note(page)).toContainText('Noah Abara moved to Offer')
+    await button(note(page), 'Undo').click()
+  }
+  const back = page.getByText(/moved back to/)
+  const expectBack = () =>
+    expect(
+      toast(page, 'Noah Abara moved back to Interview. Email in 30 minutes.'),
+    ).toBeVisible()
+  /** Long before it would go by itself. */
+  const expectGone = () => expect(back).toHaveCount(0, { timeout: 1500 })
+
+  await move('Noah Abara', 'Interview')
+  await expect(note(page)).toContainText('Noah Abara moved to Interview')
+  for (const [name, to, result] of [
+    ['Mary Moss', 'Screening', 'Mary Moss moved to Screening'],
+    ['Mary Moss', 'Reject', 'Mary Moss rejected'],
+    ['Noah Abara', 'Screening', 'Noah Abara moved to Screening'],
+  ] as const) {
+    await move('Noah Abara', 'Offer')
+    await undo()
+    await expectBack()
+    // It goes before the change is saved.
+    const saving = await holdSending(page)
+    await move(name, to)
+    await expectGone()
+    saving.release()
+    await expect(note(page)).toContainText(result)
+  }
+
+  // The next change starts while the Undo is still being saved.
+  await move('Noah Abara', 'Interview')
+  await expect(note(page)).toContainText('Noah Abara moved to Interview')
+  await move('Noah Abara', 'Offer')
+  await expect(note(page)).toContainText('Noah Abara moved to Offer')
+  await expect(button(note(page), 'Undo')).toBeEnabled()
+  const saving = await holdSending(page)
+  await undo()
+  await move('Joan Clarke', 'Screening')
+  saving.release()
+  await expect(note(page)).toContainText('Joan Clarke moved to Screening')
+  await expectGone()
+
+  // Several people in the table.
+  await page.goto(`${board}?view=table`, { waitUntil: 'networkidle' })
+  await pick('Interview, stage of Noah Abara', 'Offer')
+  await undo()
+  await expectBack()
+  const several = await holdSending(page)
+  for (const name of ['Joan Clarke', 'Grace Hopper'])
+    await page.getByLabel(`Select ${name}`).check()
+  await pick('Move to…', 'Offer')
+  await expectGone()
+  several.release()
+  await expect(toast(page, '2 candidates moved to Offer')).toBeVisible()
+})
+
+/** Moves Noah Abara to Interview, with its automatic email, and then to Offer,
+ * and undoes that. The server saves the Undo, but its answer waits for `answer`. */
+async function undoWithoutAnswer(page: Page, board: string) {
+  await page.goto(board, { waitUntil: 'networkidle' })
+  for (const stage of ['Screening', 'Interview', 'Offer']) {
+    await button(page, 'Move Noah Abara to another stage').click()
+    await page.getByRole('menuitem', { name: stage }).click()
+    await expect(note(page)).toContainText(`Noah Abara moved to ${stage}`)
+  }
+  const saved = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    const body = route.request().postDataBuffer()?.toString('latin1')
+    if (!body?.includes('"isUndo":true')) return route.fallback()
+    const response = await route.fetch()
+    saved.resolve()
+    await held.promise
+    await route.fulfill({ response })
+  })
+  await button(note(page), 'Undo').click()
+  await saved.promise
+  return async () => {
+    // The page loads again after what the Undo says.
+    const reload = page.waitForRequest(
+      (request) =>
+        request.url().includes('/_serverFn/') && request.method() === 'GET',
+    )
+    held.resolve()
+    await (await reload).response()
+  }
+}
+
+const movedBack = 'Noah Abara moved back to Interview. Email in 30 minutes.'
+/** Checked long before it would go by itself. */
+const expectNotMovedBack = (page: Page) =>
+  expect(page.getByText(/moved back to/)).toHaveCount(0, { timeout: 1500 })
+
+test('what an Undo says after a change of page stays away when several people were changed since', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Overtaking Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara', 'Mary Moss'],
+  })
+  await automate('Overtaking Stages', 'Interview')
+  const openCandidates = async () => {
+    await page.getByRole('link', { name: 'Candidates', exact: true }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Candidates', exact: true }),
+    ).toBeVisible()
+  }
+
+  // Nothing was changed since.
+  let answer = await undoWithoutAnswer(page, board)
+  await openCandidates()
+  await expectNotMovedBack(page)
+  await answer()
+  await expect(toast(page, movedBack)).toBeVisible()
+
+  for (const [change, result] of [
+    [
+      async () => {
+        await button(page, 'Move to…').click()
+        await page.getByRole('menuitem', { name: 'Offer' }).click()
+      },
+      '2 candidates moved to Offer',
+    ],
+    [
+      async () => {
+        await button(page, 'Reject…').click()
+        await button(page.getByRole('dialog'), 'Reject').click()
+      },
+      '2 candidates rejected',
+    ],
+  ] as const) {
+    answer = await undoWithoutAnswer(page, board)
+    await openCandidates()
+    await page.getByRole('link', { name: 'Jobs', exact: true }).click()
+    await page.getByRole('link', { name: 'Draft' }).click()
+    await page.getByRole('link', { name: 'Designer', exact: true }).click()
+    await page.getByRole('link', { name: 'Applicants', exact: true }).click()
+    await button(page, 'Table').click()
+    for (const name of ['Noah Abara', 'Mary Moss'])
+      await page.getByLabel(`Select ${name}`).check()
+    await change()
+    await expect(toast(page, result)).toBeVisible()
+    await answer()
+    await expectNotMovedBack(page)
+  }
+})
+
+test('what an Undo says stays away or goes when someone is changed on their own page', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Outrunning Stages')
+  const board = await createBoard(page, 'Designer', {
+    Applied: ['Noah Abara', 'Mary Moss'],
+  })
+  await automate('Outrunning Stages', 'Interview')
+  const link = (name: string) =>
+    page.getByRole('main').getByRole('link', { name }).first()
+
+  // Moved.
+  let answer = await undoWithoutAnswer(page, board)
+  await link('Noah Abara').click()
+  await page.getByRole('combobox', { name: 'Stage' }).click()
+  await page.getByRole('option', { name: 'Offer' }).click()
+  await expect(toast(page, 'Moved to Offer')).toBeVisible()
+  await answer()
+  await expectNotMovedBack(page)
+
+  // Also when the later change fails.
+  answer = await undoWithoutAnswer(page, board)
+  await link('Noah Abara').click()
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().postDataBuffer()?.includes('"action":"withdraw"')
+      ? route.abort()
+      : route.fallback(),
+  )
+  await button(page, 'Mark withdrawn').click()
+  await expect(
+    page.locator('[data-sonner-toast][data-type="error"]'),
+  ).toBeVisible()
+  await answer()
+  await expectNotMovedBack(page)
+
+  // It is on the screen already, and stays there while the mouse is on it.
+  answer = await undoWithoutAnswer(page, board)
+  await answer()
+  await toast(page, movedBack).hover()
+  await link('Mary Moss').press('Enter')
+  await button(page, 'Reject…').press('Enter')
+  const saving = await holdSending(page)
+  await expect(toast(page, movedBack)).toBeVisible()
+  await button(page.getByRole('dialog'), 'Reject').press('Enter')
+  // Before the change is saved.
+  await expectNotMovedBack(page)
+  saving.release()
+  await expect(toast(page, 'Rejected')).toBeVisible()
+})
+
 test('a move says that it emails someone, and Undo cancels that', async ({
   page,
 }) => {
@@ -476,6 +712,55 @@ test('a move says that it emails someone, and Undo cancels that', async ({
   ).toContainText('Moved to Hired. Email in 30 minutes.')
 })
 
+test('the row of a stage shows the start of the subject at every width', async ({
+  page,
+}) => {
+  const company = 'Visible Subject Letters'
+  const stage = 'S'.repeat(60)
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const board = await createBoard(page, 'Designer', {})
+  await automate(company, 'Screening', 'Your interview for [job title]')
+  await automate(company, 'Interview', 'x'.repeat(200))
+  await queryDatabase(
+    'open',
+    `update stage set name = $2 from organization
+     where organization.id = organization_id and organization.name = $1
+       and stage.name = 'Interview'`,
+    [company, stage],
+  )
+  for (const active of [true, false]) {
+    await queryDatabase(
+      'open',
+      `update stage_automation set active = $2::boolean from organization
+       where organization.id = organization_id and organization.name = $1`,
+      [company, String(active)],
+    )
+    // The row is narrow again where the menu, or the title of the list, comes
+    // beside it.
+    for (const width of [375, 640, 768, 1024, 1152, 1280]) {
+      await page.setViewportSize({ width, height: 700 })
+      await openStages(page, board)
+      for (const [name, start] of [
+        ['Screening', 'Your interview'],
+        [stage, 'xxx'],
+      ] as const) {
+        const line = row(page, name)
+        await expect(line.getByText('Paused', { exact: true })).toHaveCount(
+          active ? 0 : 1,
+        )
+        for (const text of ['Automatic email after 30 minutes:', start])
+          expect
+            .soft(
+              await shows(line, text),
+              `${text} of ${name} at ${width}px, ${active ? 'active' : 'paused'}`,
+            )
+            .toBe(true)
+      }
+      expect(await scrollsSideways(page)).toBe(false)
+    }
+  }
+})
+
 test('long names and subjects fit on a phone', async ({ page }) => {
   test.slow()
   const stage = 'S'.repeat(60)
@@ -493,9 +778,11 @@ test('long names and subjects fit on a phone', async ({ page }) => {
   )
   await page.setViewportSize({ width: 375, height: 700 })
   await openStages(page, board)
-  await expect(row(page, stage)).toContainText('x'.repeat(200))
-  const line = row(page, stage).getByText('Automatic email after')
-  await expect.poll(() => linesOf(line)).toBe(2)
+  const about = row(page, stage).getByText('x'.repeat(200), { exact: true })
+  await expect.poll(() => linesOf(about)).toBe(2)
+  expect(
+    await about.evaluate((text) => text.scrollHeight > text.clientHeight),
+  ).toBe(true)
   expect(await scrollsSideways(page)).toBe(false)
   await opener(page, stage).press('Enter')
   await expect(panel(page, stage).getByLabel('From')).toBeFocused()

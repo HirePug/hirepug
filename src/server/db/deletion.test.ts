@@ -24,6 +24,7 @@ import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
 import * as deletion from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
@@ -512,7 +513,7 @@ it('deleting people or a company also deletes what webhooks have of them', async
     .update(activity)
     .set({ createdAt: longAgo })
     .where(inArray(activity.applicationId, others))
-  await deletion.setRetention(orgA, ada, samePeriod(30))
+  await deletion.setRetention(orgA, ada, samePeriod(30), null)
   await deletion.deleteExpiredCandidates()
   // At once, and not only after 30 days.
   expect(await deliveries('grace')).toEqual([])
@@ -526,6 +527,43 @@ it('deleting people or a company also deletes what webhooks have of them', async
   expect(await rowsWith(linus.candidateId)).toEqual([])
   expect(await rowsWith(secret)).toEqual([])
 }, 20_000)
+
+describe('Recently deleted', () => {
+  it('counts and lists the same people when one is deleted meanwhile', async () => {
+    const add = (db: Pick<Tx, 'insert'>, names: string[], deletedAt: Date) =>
+      db.insert(candidate).values(
+        names.map((name) => ({
+          organizationId: orgA,
+          fullName: name,
+          email: `${name}@example.com`,
+          deletedAt,
+        })),
+      )
+    const first = Array.from({ length: 50 }, (_, n) => `Person${n + 1}`)
+    await add(getDb(), first, new Date(Date.now() - 60_000))
+    let reading: ReturnType<typeof deletion.listDeletedCandidates> | undefined
+    await getDb().transaction(async (tx) => {
+      // The list must wait for it, but the count does not.
+      await tx.execute(sql`lock table ${user} in access exclusive mode`)
+      reading = deletion.listDeletedCandidates(orgA, 1)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(sql`
+          select from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`)
+        expect(rows).toHaveLength(1)
+      })
+      await add(tx, ['Late'], new Date())
+    })
+    const { rows, total, pages } = (await reading)!
+    const names = rows.map(({ fullName }) => fullName)
+    expect({ total, pages }).toEqual({ total: 50, pages: 1 })
+    expect(names.sort()).toEqual(first.sort())
+    expect(await deletion.listDeletedCandidates(orgA, 1)).toMatchObject({
+      total: 51,
+      pages: 2,
+    })
+  })
+})
 
 describe('the time limit', () => {
   /** Rejects someone who applied 200 or more days ago, as if that was `days`
@@ -600,7 +638,7 @@ describe('the time limit', () => {
     expect(await names()).toEqual(['Again', 'Both', 'Old', 'Recent'])
     expect(await notified()).toHaveLength(2)
 
-    await deletion.setRetention(orgA, ada, samePeriod(30))
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
     expect(await deletion.countExpiring(orgA, samePeriod(30), 0)).toBe(1)
     expect(await deletion.countExpiring(orgA, samePeriod(30), 30)).toBe(2)
     expect(await deletion.countExpiring(orgB, samePeriod(30), 30)).toBe(0)
@@ -671,7 +709,7 @@ describe('the time limit', () => {
     })
     await pooled('Active', 200)
 
-    await deletion.setRetention(orgA, ada, samePeriod(90))
+    await deletion.setRetention(orgA, ada, samePeriod(90), null)
     expect(await deletion.countExpiring(orgA, samePeriod(90), 0)).toBe(3)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Active', 'Kept', 'Later', 'New'])
@@ -686,21 +724,19 @@ describe('the time limit', () => {
     await agree('Long ago')
     await rejected('Recent', 29)
     const periods = { withConsent: 365, withoutConsent: 30 }
-    await deletion.setRetention(orgA, ada, periods)
+    await deletion.setRetention(orgA, ada, periods, null)
     expect(await deletion.countExpiring(orgA, periods, 0)).toBe(2)
     expect(await deletion.countExpiring(orgA, periods, 30)).toBe(3)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Agreed', 'Recent'])
 
     // It can be the shorter one too.
-    await deletion.setRetention(orgA, ada, {
-      withConsent: 30,
-      withoutConsent: 365,
-    })
+    const swapped = { withConsent: 30, withoutConsent: 365 }
+    await deletion.setRetention(orgA, ada, swapped, periods)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual(['Recent'])
-    await deletion.setRetention(orgA, ada, null)
-    await deletion.setRetention(orgA, ada, null)
+    await deletion.setRetention(orgA, ada, null, swapped)
+    await deletion.setRetention(orgA, ada, null, null)
     const { rows } = await listAuditLog(orgA)
     expect(
       rows
@@ -778,7 +814,7 @@ describe('the time limit', () => {
     const toTeam = await rejected('To the team', 31)
     await write(toTeam.id, { ...now, status: 'sent', toCandidate: false })
 
-    await deletion.setRetention(orgA, ada, samePeriod(30))
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
     await deletion.deleteExpiredCandidates()
     expect(await names()).toEqual([
       'Emailed',
@@ -791,7 +827,7 @@ describe('the time limit', () => {
   it('also deletes their emails that belong to no application', async () => {
     await rejected('Old', 31)
     const key = await receiveNew('old@example.com', 'quince')
-    await deletion.setRetention(orgA, ada, samePeriod(30))
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
     await deletion.deleteExpiredCandidates()
     await daysPass(31)
     expect(await rowsWith('quince')).toEqual([])
@@ -802,7 +838,7 @@ describe('the time limit', () => {
 
   it('waits for someone who is undoing a rejection', async () => {
     const { id } = await rejected('Lucky', 31)
-    await deletion.setRetention(orgA, ada, samePeriod(30))
+    await deletion.setRetention(orgA, ada, samePeriod(30), null)
     let run: Promise<void> | undefined
     await getDb().transaction(async (tx) => {
       await tx
@@ -829,6 +865,45 @@ describe('the time limit', () => {
   })
 })
 
+it('a time limit that a teammate changed in the meantime is not replaced', async () => {
+  const savedNow = async () =>
+    deletion.periodsOf((await findOrganization(orgA))!)
+  const changes = async () =>
+    (await listAuditLog(orgA)).rows.filter(
+      ({ type }) => type === 'retention_changed',
+    ).length
+  const [theirs, mine] = [samePeriod(90), samePeriod(30)]
+
+  // Two at the same time, by people who both saw no limit: one of them wins, and
+  // both learn which.
+  const answers = await Promise.all(
+    [theirs, mine].map((periods) =>
+      deletion.setRetention(orgA, ada, periods, null),
+    ),
+  )
+  const winner = await savedNow()
+  expect([theirs, mine]).toContainEqual(winner)
+  expect(answers).toEqual([winner, winner])
+  expect(await changes()).toBe(1)
+
+  // Not turned off by someone who saw other periods either.
+  const other = samePeriod(60)
+  expect(await deletion.setRetention(orgA, ada, null, other)).toEqual(winner)
+  // What is saved already is fine, whatever they saw.
+  expect(await deletion.setRetention(orgA, ada, winner, other)).toEqual(winner)
+  expect(await savedNow()).toEqual(winner)
+  expect(await changes()).toBe(1)
+
+  expect(await deletion.setRetention(orgA, ada, other, winner)).toEqual(other)
+  expect(await savedNow()).toEqual(other)
+  expect(await deletion.setRetention(orgA, ada, mine, null)).toEqual(other)
+  expect(await deletion.setRetention(orgA, ada, null, other)).toBeNull()
+  // And not turned on again.
+  expect(await deletion.setRetention(orgA, ada, mine, other)).toBeNull()
+  expect(await savedNow()).toBeNull()
+  expect(await changes()).toBe(3)
+})
+
 it('the box to be kept for longer is of one company only', async () => {
   const boxOf = async (orgId: string) => {
     const found = (await findOrganization(orgId))!
@@ -838,7 +913,7 @@ it('the box to be kept for longer is of one company only', async () => {
   expect(await boxOf(orgA)).toEqual(usual)
   await setRetentionConsent(orgA, { text: 'Keep me' })
   await setRetentionConsent(orgA, { required: true })
-  await deletion.setRetention(orgA, ada, samePeriod(30))
+  await deletion.setRetention(orgA, ada, samePeriod(30), null)
   expect(await boxOf(orgA)).toEqual(['Keep me', true])
   expect(await boxOf(orgB)).toEqual(usual)
   expect(deletion.periodsOf((await findOrganization(orgB))!)).toBeNull()

@@ -151,13 +151,10 @@ export const confirmLeaving = () =>
 /** Those of the page, also in the drawer of a stage, which is outside `main`. */
 const pageForms = ':is(main, [data-stage-drawer]) form'
 
-/** Whether something on the page is lost when someone leaves it. Not a form that
- * says with `data-saving` that it is being saved, which goes on elsewhere in
- * HirePug. */
-export const losesText = () => hasUnsavedText(`${pageForms}:not([data-saving])`)
-
-/** Asks when something on the page is not saved. */
-export const wantsToStay = () => losesText() && !confirmLeaving()
+/** Asks when something on the page is not saved. Not about a form that says with
+ * `data-saving` that it is being saved, which goes on elsewhere in HirePug. */
+export const wantsToStay = () =>
+  hasUnsavedText(`${pageForms}:not([data-saving])`) && !confirmLeaving()
 
 /** By which `_app.tsx` finds what `useFormSave` runs. */
 export const formSaveKey = ['form-save']
@@ -181,20 +178,58 @@ export const useUnsavedQuestion = (saving?: RefObject<boolean>) =>
     enableBeforeUnload: () => saving?.current || hasUnsavedText(),
   })
 
+type TextField = HTMLInputElement | HTMLTextAreaElement
+
+/** Whether a field differs from what is saved. React keeps the default values up
+ * to date after saving. Nothing is saved any more in a form that says so with
+ * `data-lost`. */
+function isUnsaved(field: TextField) {
+  const isLost = field.closest('[data-lost]') !== null
+  // A switch has a hidden checkbox in its form.
+  return field.matches('[type=radio], [type=checkbox]') &&
+    field instanceof HTMLInputElement
+    ? field.checked !== (!isLost && field.defaultChecked)
+    : field.value.trim() !== (isLost ? '' : field.defaultValue.trim())
+}
+
 /** Whether a form on the page, or one that `forms` selects, has files or differs
- * from what is saved. React keeps the default values up to date after saving.
- * Nothing is saved any more in a form that says so with `data-lost`. */
+ * from what is saved. */
 export const hasUnsavedText = (forms = pageForms) =>
   document.querySelector(`${forms} [data-unsaved]`) !== null ||
   [
-    ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      `${forms} :is(input, textarea)`,
-    ),
-  ].some((field) => {
-    const isLost = field.closest('[data-lost]') !== null
-    // A switch has a hidden checkbox in its form.
-    return field.matches('[type=radio], [type=checkbox]') &&
-      field instanceof HTMLInputElement
-      ? field.checked !== (!isLost && field.defaultChecked)
-      : field.value.trim() !== (isLost ? '' : field.defaultValue.trim())
-  })
+    ...document.querySelectorAll<TextField>(`${forms} :is(input, textarea)`),
+  ].some(isUnsaved)
+
+const typedIn = ':is(main, [role=dialog])'
+
+/** All that is typed and not saved, with what it holds now, so that two of these
+ * tell what was typed in between. Also in a dialog, and outside a form, about
+ * which `useUnsavedQuestion` does not ask. A form that has `data-unsaved` itself
+ * knows better than its fields. */
+export function unsavedParts() {
+  const fields = document.querySelectorAll<TextField>(
+    `${typedIn} form:not([data-unsaved]) :is(input, textarea)`,
+  )
+  const marked = document.querySelectorAll(
+    `${typedIn} [data-unsaved]:not([data-unsaved=false])`,
+  )
+  const held = (part: Element) =>
+    JSON.stringify(
+      [part, ...part.querySelectorAll('input, textarea, select')].map(
+        (field) => [
+          'value' in field && field.value,
+          'checked' in field && field.checked,
+        ],
+      ),
+    )
+  return new Map(
+    [...[...fields].filter(isUnsaved), ...marked].map((part) => [
+      part,
+      held(part),
+    ]),
+  )
+}
+
+/** Whether leaving loses one of them. Not what is being saved, which goes on. */
+export const losesParts = (parts: ReturnType<typeof unsavedParts>) =>
+  [...parts.keys()].some((part) => !part.closest('[data-saving]'))

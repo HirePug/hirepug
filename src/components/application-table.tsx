@@ -18,7 +18,11 @@ import { nativeSelectClass } from '#/components/form.tsx'
 import { CandidateAvatar } from '#/components/candidate-avatar.tsx'
 import { EmptyState, LoadingPart, Pages } from '#/components/page.tsx'
 import { RejectDialog } from '#/components/reject-dialog.tsx'
-import { nameId, stageMenuId } from '#/components/stage-change.tsx'
+import {
+  closeMovedBack,
+  nameId,
+  stageMenuId,
+} from '#/components/stage-change.tsx'
 import type { Stage, StageChanges } from '#/components/stage-change.tsx'
 import { TagList, TagPicker, TagPopover, choiceOf } from '#/components/tags.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
@@ -731,6 +735,7 @@ function BulkActions({
   }
   const change = (people: string[], what: ApplicationChange) => {
     start()
+    closeMovedBack()
     return changeApplications({ data: { ids: people, change: what } })
   }
   const ended = () => {

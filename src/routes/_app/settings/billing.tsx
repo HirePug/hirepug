@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { untilClosed, useAction } from '#/components/actions.tsx'
 import { errorMessage } from '#/components/form.tsx'
@@ -125,6 +126,23 @@ const openedWithBack = () =>
     .getEntriesByType('navigation')
     .some((entry) => 'type' in entry && entry.type === 'back_forward')
 
+/** Goes to the payment site. When something is still being saved, the browser
+ * asks first, and `onStay` runs once that is answered: also for who leaves,
+ * because the browser does not tell. */
+function leaveFor(url: string, onStay: () => void) {
+  window.addEventListener(
+    'beforeunload',
+    (event) => {
+      // Timers wait while the browser asks.
+      setTimeout(() => {
+        if (event.defaultPrevented) onStay()
+      })
+    },
+    { once: true },
+  )
+  window.location.assign(url)
+}
+
 function Billing() {
   const { checkout } = Route.useSearch()
   const [openedAt] = useState(Date.now)
@@ -221,7 +239,7 @@ function Billing() {
         data: { plan, interval: asked, shown },
       })
       if (url) {
-        window.location.assign(url)
+        leaveFor(url, () => setBusy(undefined))
         return
       }
       if (found) {
@@ -283,11 +301,19 @@ function Billing() {
     void choose(question)
   }
 
-  async function portal() {
+  async function portal({
+    currentTarget: button,
+  }: MouseEvent<HTMLButtonElement>) {
     closeMessage()
     setBusy('portal')
     try {
-      window.location.assign((await openBillingPortal()).url)
+      const { url } = await openBillingPortal()
+      leaveFor(url, () => {
+        flushSync(() => setBusy(undefined))
+        // Lost when the button was disabled, unless the owner moved it since.
+        if (document.activeElement === document.body)
+          button.focus({ preventScroll: true })
+      })
     } catch (error) {
       sayBriefly('error', errorMessage(error))
       setBusy(undefined)

@@ -708,7 +708,7 @@ describe('at night', () => {
     const longAgo = new Date(Date.now() - 200 * 86_400_000)
     await getDb().update(applicationTable).set({ appliedAt: longAgo })
     await getDb().update(activity).set({ createdAt: longAgo })
-    await deletion.setRetention(orgA, ada.userId, samePeriod(30))
+    await deletion.setRetention(orgA, ada.userId, samePeriod(30), null)
     await deletion.deleteExpiredCandidates()
     expect(await deleted()).toMatchObject([
       { fullName: 'Grace', isAutomatic: true },

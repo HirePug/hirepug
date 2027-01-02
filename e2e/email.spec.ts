@@ -208,11 +208,12 @@ test.describe('with a mail server configured', () => {
       await page.getByRole('button', { name: 'Change password' }).click()
     }
     const change = async (answer: { status: number; json: object }) => {
-      await page.route('**/api/auth/reset-password', (route) =>
-        route.fulfill(answer),
+      await page.route(
+        '**/api/auth/reset-password',
+        (route) => route.fulfill(answer),
+        { times: 1 },
       )
       await send('made-up')
-      await page.unroute('**/api/auth/reset-password')
     }
     const title = page.getByRole('heading', {
       name: 'Your password is changed',

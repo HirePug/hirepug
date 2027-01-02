@@ -7,6 +7,7 @@ import {
   createDraft,
   emailedLink,
   expect,
+  holdReload,
   holdScripts,
   holdSending,
   leaveQuestion,
@@ -1328,10 +1329,20 @@ test('a wrong web address typed early shows, unless the cursor is still there', 
   await expect(x).toHaveAccessibleDescription(/^Enter a web address/)
 })
 
-test('a save leaves a brand colour alone that someone else chose', async ({
+test('the brand colour is blue, and not stored, until someone chooses one', async ({
   page,
+  browser,
 }) => {
   await signUpWithCompany(page, 'Owner', 'Two Painters')
+  const job = await publishJob(page, 'Painter')
+  const visitor = await newVisitor(browser)
+  const expectButton = async (url: string, colour: string) => {
+    await visitor.goto(url)
+    await expect(
+      visitor.getByRole('button', { name: 'Send application' }),
+    ).toHaveCSS('background-color', colour)
+  }
+  const darkWidget = `${job.replace('/jobs/', '/embed/')}?theme=dark`
   const colour = async () =>
     (
       await queryDatabase<{ brand_color: string | null }>(
@@ -1340,12 +1351,6 @@ test('a save leaves a brand colour alone that someone else chose', async ({
         [],
       )
     )[0]!.brand_color
-  const choose = (value: string) =>
-    queryDatabase(
-      'open',
-      `update organization set brand_color = nullif($1, '') where name = 'Two Painters'`,
-      [value],
-    )
   const code = page.getByLabel('Brand colour', { exact: true })
   const saveIntro = async (text: string) => {
     await page.getByLabel('Intro text').fill(text)
@@ -1354,27 +1359,201 @@ test('a save leaves a brand colour alone that someone else chose', async ({
       page.getByText('Saved. Your careers page is up to date.'),
     ).toBeVisible()
   }
+  const blue = 'rgb(29, 91, 208)'
+  const cream = 'rgb(254, 210, 148)'
+  await expectButton(job, blue)
+  await expectButton(darkWidget, cream)
+
   await openSettings(page)
-  await expect(code).toHaveValue('#2F170E')
-  expect(await colour()).toBeNull()
-  await choose('#14213d')
+  const expectBlue = async () => {
+    await expect(code).toHaveValue('#1D5BD0')
+    for (const name of ['Pick a brand colour', 'Pick an accent colour'])
+      await expect(page.getByLabel(name)).toHaveValue('#1d5bd0')
+    const apply = page
+      .getByRole('img', { name: 'Preview of your careers page' })
+      .getByText('Apply', { exact: true })
+    await expect(apply).toHaveCSS('background-color', blue)
+    await expect(apply).toHaveCSS('color', 'rgb(255, 255, 255)')
+  }
+  await expectBlue()
   await saveIntro('We paint.')
+  await expectBlue()
+  expect(await colour()).toBeNull()
+  await expectButton(job, blue)
+  await expectButton(darkWidget, cream)
+
+  await code.fill('#2C715F')
+  await saveIntro('We paint walls.')
+  expect(await colour()).toBe('#2c715f')
+  await expectButton(job, 'rgb(44, 113, 95)')
+
+  // A save leaves alone what someone else chose.
+  const choose = (value: string) =>
+    queryDatabase(
+      'open',
+      `update organization set brand_color = nullif($1, '') where name = 'Two Painters'`,
+      [value],
+    )
+  await choose('')
+  await openSettings(page)
+  await choose('#14213d')
+  await saveIntro('We paint doors.')
   await expect(code).toHaveValue('#14213D')
   expect(await colour()).toBe('#14213d')
+})
 
-  // Without any colour, the one that the page shows is saved.
-  await choose('')
+test('spaces around the intro keep no old text', async ({ page }) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Spaced Intros')
+  const store = (text: string) =>
+    queryDatabase(
+      'open',
+      `update organization set careers_intro = $1 where name = 'Spaced Intros'`,
+      [text],
+    )
+  const intro = page.getByLabel('Intro text')
+  const save = page.getByRole('button', { name: 'Save changes' })
+  const saved = page.getByText('Saved. Your careers page is up to date.')
+  /** The page's own link makes it read its data again. */
+  const readAgain = () =>
+    page
+      .getByRole('link', { name: 'Careers page', exact: true })
+      .first()
+      .click()
+  await store('Hello')
   await openSettings(page)
-  await saveIntro('We paint walls.')
-  expect(await colour()).toBe('#2f170e')
 
-  // One that is chosen here wins.
-  await choose('')
+  // Typed and left.
+  await intro.fill('Hello \n')
+  await expect(save).toBeDisabled()
+  await expect(intro).toHaveValue('Hello \n')
+  await intro.blur()
+  await expect(intro).toHaveValue('Hello')
+  await expect(unsavedNote(page)).toHaveCount(0)
+  await store('Newer')
+  await readAgain()
+  await expect(intro).toHaveValue('Newer')
+
+  // Beside a real change they stay, also once another field is left.
+  await intro.fill(' Newer text ')
+  await intro.blur()
+  await page.getByLabel('X', { exact: true }).focus()
+  await page.getByLabel('X', { exact: true }).blur()
+  await expect(intro).toHaveValue(' Newer text ')
+  await expect(unsavedNote(page)).toBeVisible()
+  await page.getByRole('button', { name: 'Discard' }).click()
+
+  // Typed before the page was ready, and left before or after that.
+  for (const early of [true, false]) {
+    await store('Hello')
+    const release = await holdScripts(page)
+    await page.goto('/settings/careers', { waitUntil: 'commit' })
+    await intro.fill('Hello ')
+    if (early) await intro.blur()
+    await release()
+    await settingsReady(page)
+    if (!early) {
+      await expect(intro).toHaveValue('Hello ')
+      await intro.blur()
+    }
+    await expect(intro).toHaveValue('Hello')
+    await store('Newer')
+    await readAgain()
+    await expect(intro).toHaveValue('Newer')
+  }
+
+  // Typed and left while it is being saved, which works or fails.
+  const sending = await holdSending(page)
+  await intro.fill('One')
+  await save.click()
+  await intro.fill('One ')
+  await intro.blur()
+  sending.release()
+  await expect(saved).toBeVisible()
+  await expect(intro).toHaveValue('One')
+  await page.unrouteAll()
+  const failing = await holdSending(page)
+  await intro.fill('Two')
+  await save.click()
+  await intro.fill('One ')
+  await intro.blur()
+  failing.fail()
+  await expect(page.getByText(/^HirePug could not be reached/)).toBeVisible()
+  await expect(intro).toHaveValue('One')
+  await expect(save).toBeDisabled()
+  await page.unrouteAll()
+
+  // Typed while the page reloads after a save, and left or not.
+  for (const leave of [true, false]) {
+    await intro.fill('Three')
+    const release = await holdReload(page)
+    const stored = page.waitForResponse((response) =>
+      Boolean(response.request().postData()?.includes('Three')),
+    )
+    await save.click()
+    await stored
+    await store('Four')
+    await intro.fill('Three ')
+    if (leave) await intro.blur()
+    release()
+    await expect(saved).toBeVisible()
+    await expect(intro).toHaveValue('Four')
+    await expect(unsavedNote(page)).toHaveCount(0)
+    await page.unrouteAll()
+  }
+
+  // Nobody else saved: the cursor is still there, perhaps before the next word.
+  const slow = await holdSending(page)
+  await intro.fill('We bake')
+  await save.click()
+  await intro.press('End')
+  await intro.pressSequentially(' ')
+  slow.release()
+  await expect(saved).toBeVisible()
+  await expect(intro).toHaveValue('We bake ')
+  await intro.pressSequentially('bread')
+  await expect(intro).toHaveValue('We bake bread')
+  await expect(unsavedNote(page)).toBeVisible()
+  await intro.fill('We bake ')
+  await intro.blur()
+  await expect(intro).toHaveValue('We bake')
+  await expect(unsavedNote(page)).toHaveCount(0)
+})
+
+test('Enter in a wrong web address shows what is wrong', async ({ page }) => {
+  await signUpWithCompany(page, 'Owner', 'Entered Addresses')
   await openSettings(page)
-  await choose('#14213d')
-  await code.fill('#2C715F')
-  await saveIntro('We paint doors.')
-  expect(await colour()).toBe('#2c715f')
+  const posts: string[] = []
+  page.on('request', (request) => {
+    if (request.postData()?.includes('acme')) posts.push(request.url())
+  })
+  for (const [name, address] of addresses) {
+    const field = page.getByLabel(name, { exact: true })
+    const hint = name === 'Privacy policy' ? policyHint : ''
+    await field.press('Enter')
+    await expect(field).toHaveAccessibleDescription(hint)
+    await field.fill('l')
+    await field.press('Enter')
+    await expect(field).toHaveAccessibleDescription(
+      `Enter a web address, such as ${address}.`,
+    )
+    await expect(field).toHaveAttribute('aria-invalid', 'true')
+    await expect(field).toBeFocused()
+    await expect(unsavedNote(page)).toHaveText(
+      `You have unsaved changes. To save, correct “${name}”.`,
+    )
+    await field.fill('li')
+    await expect(field).toHaveAttribute('aria-invalid', 'true')
+    await field.fill(address)
+    await expect(field).toHaveAccessibleDescription(hint)
+    await expect(unsavedNote(page)).toHaveText('You have unsaved changes.')
+    await field.press('Enter')
+    await expect(field).toHaveAccessibleDescription(hint)
+    await expect(field).toHaveValue(address)
+    await expect(field).toBeFocused()
+    await page.getByRole('button', { name: 'Discard' }).click()
+  }
+  expect(posts).toEqual([])
 })
 
 test('a refused copy says so once, beside its own button', async ({ page }) => {

@@ -1,7 +1,8 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   createDraft,
   expect,
   holdReload,
@@ -21,6 +22,42 @@ const restore = (page: Page, name: string) =>
   page.getByRole('button', { name: `Restore ${name}`, exact: true })
 const title = (page: Page) =>
   page.getByRole('heading', { name: 'Recently deleted' })
+
+const deletePermanently = async (page: Page, name: string) => {
+  await page
+    .getByRole('button', { name: `Delete permanently ${name}`, exact: true })
+    .press('Enter')
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete permanently' })
+    .press('Enter')
+}
+/** The message that someone cannot be restored. */
+const refusal = (page: Page, name: string) =>
+  page.locator('[data-sonner-toast]').filter({
+    hasText: `Another candidate has this email address, so ${name} cannot be restored.`,
+  })
+
+/** Someone else in the company, with the same email address as each of them. */
+const takeAddresses = (company: string, names: string[]) =>
+  queryDatabase(
+    'open',
+    `insert into candidate (organization_id, full_name, email)
+     select id, person || ' New', lower(replace(person, ' ', '.')) || '@example.com'
+     from organization, json_array_elements_text($2::json) as person
+     where organization.name = $1`,
+    [company, JSON.stringify(names)],
+  )
+
+/** As the nightly cleanup, or a teammate. */
+const removeElsewhere = (company: string, name: string) =>
+  queryDatabase(
+    'open',
+    `delete from candidate using organization
+     where organization.id = organization_id and organization.name = $1
+       and full_name = $2`,
+    [company, name],
+  )
 
 /** People in Recently deleted, the first one deleted last. */
 const addDeleted = (
@@ -274,10 +311,6 @@ test('a refused restore says so until it is closed or no longer true', async ({
          and full_name = $2`,
       [company, name],
     )
-  const refusal = (name: string) =>
-    page.locator('[data-sonner-toast]').filter({
-      hasText: `Another candidate has this email address, so ${name} cannot be restored.`,
-    })
   const refused = async (name: string) => {
     const answer = page.waitForResponse((response) =>
       Boolean(response.request().postData()?.includes('candidateId')),
@@ -285,45 +318,229 @@ test('a refused restore says so until it is closed or no longer true', async ({
     await restore(page, name).press('Enter')
     await answer
     await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'false')
-    await expect(refusal(name)).toHaveCount(1)
+    await expect(refusal(page, name)).toHaveCount(1)
   }
   await page.goto(path)
   await expect(restore(page, 'Ann One')).toBeEnabled()
   await page.mouse.move(0, 0)
   await refused('Ann One')
   await page.waitForTimeout(10_000)
-  await expect(refusal('Ann One')).toBeVisible()
-  await refusal('Ann One')
+  await expect(refusal(page, 'Ann One')).toBeVisible()
+  await refusal(page, 'Ann One')
     .getByRole('button', { name: 'Close message' })
     .click()
-  await expect(refusal('Ann One')).toHaveCount(0)
+  await expect(refusal(page, 'Ann One')).toHaveCount(0)
   await page.mouse.move(0, 0)
 
   // One for each person, also after a visit to another page.
   await refused('Ann One')
   await refused('Ann One')
   await refused('Bob Two')
-  await expect(refusal('Ann One')).toHaveCount(1)
+  await expect(refusal(page, 'Ann One')).toHaveCount(1)
   await page.getByRole('link', { name: 'All candidates' }).press('Enter')
   await page.getByRole('link', { name: 'Recently deleted' }).press('Enter')
   await refused('Ann One')
-  await expect(refusal('Bob Two')).toHaveCount(1)
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
 
   await deleteNew('Ann.One New')
   await restore(page, 'Ann One').press('Enter')
   await expect(page.getByText('Ann One was restored')).toBeVisible()
-  await expect(refusal('Ann One')).toHaveCount(0)
-  await expect(refusal('Bob Two')).toHaveCount(1)
+  await expect(refusal(page, 'Ann One')).toHaveCount(0)
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
 
-  await page
-    .getByRole('button', { name: 'Delete permanently Bob Two' })
-    .press('Enter')
-  await page
+  await deletePermanently(page, 'Bob Two')
+  await expect(page.getByText('Bob Two was permanently deleted')).toBeVisible()
+  await expect(refusal(page, 'Bob Two')).toHaveCount(0)
+})
+
+test('a refused restore is no longer said once that person is gone', async ({
+  page,
+}) => {
+  const company = 'Gone Meanwhile'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const people = ['Ann One', 'Bob Two', 'Cem Three', 'Dee Four', 'Eva Five']
+  await addDeleted(company, [...people, 'Fay Six'])
+  const refused = ['Ann One', 'Bob Two', 'Cem Three', 'Eva Five']
+  await takeAddresses(company, refused)
+  await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
+  for (const name of refused) {
+    await restore(page, name).press('Enter')
+    await expect(refusal(page, name)).toHaveCount(1)
+    await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'false')
+  }
+
+  // With a press on them.
+  await removeElsewhere(company, 'Ann One')
+  await deletePermanently(page, 'Ann One')
+  await expect(
+    page.getByText('This candidate is no longer in Recently deleted.'),
+  ).toBeVisible()
+  await expect(list(page)).toHaveCount(5)
+  await expect(refusal(page, 'Ann One')).toHaveCount(0)
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
+
+  // With a press on someone else. Not before the list is there.
+  await removeElsewhere(company, 'Bob Two')
+  const release = await holdReload(page)
+  await restore(page, 'Dee Four').press('Enter')
+  await expect
+    .poll(() =>
+      queryDatabase(
+        'open',
+        `select deleted_at from candidate
+         join organization on organization.id = organization_id
+         where organization.name = $1 and full_name = 'Dee Four'`,
+        [company],
+      ),
+    )
+    .toEqual([{ deleted_at: null }])
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
+  release()
+  await expect(page.getByText('Dee Four was restored')).toBeVisible()
+  await expect(list(page)).toHaveCount(3)
+  await expect(refusal(page, 'Bob Two')).toHaveCount(0)
+  await expect(refusal(page, 'Cem Three')).toHaveCount(1)
+
+  // Away from the page, until the viewer comes back.
+  await page.getByRole('link', { name: 'All candidates' }).press('Enter')
+  await expect(
+    page.getByRole('heading', { name: 'Candidates', exact: true }),
+  ).toBeVisible()
+  await removeElsewhere(company, 'Eva Five')
+  await expect(refusal(page, 'Eva Five')).toHaveCount(1)
+  await page.getByRole('link', { name: 'Recently deleted' }).press('Enter')
+  await expect(list(page)).toHaveCount(2)
+  await expect(refusal(page, 'Eva Five')).toHaveCount(0)
+  await expect(refusal(page, 'Cem Three')).toHaveCount(1)
+})
+
+test('the focus stays on the page when a refused restore is no longer said', async ({
+  page,
+}) => {
+  const company = 'Silent Goodbyes'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const people = [
+    'Ann One',
+    'Bob Two',
+    'Cem Three',
+    'Dee Four',
+    'Eva Five',
+    'Fay Six',
+  ]
+  await addDeleted(company, people)
+  await takeAddresses(company, people)
+  await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
+  const refuse = async (name: string) => {
+    await restore(page, name).press('Enter')
+    await expect(refusal(page, name)).toHaveCount(1)
+    await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'false')
+  }
+  const row = (name: string) => list(page).filter({ hasText: name })
+  const remove = (name: string) =>
+    page.getByRole('button', {
+      name: `Delete permanently ${name}`,
+      exact: true,
+    })
+  /** With Tab, from the last button on the page or in a dialog. */
+  const tabToMessage = async (from: Locator, name: string) => {
+    await from.focus()
+    const close = refusal(page, name).locator('[data-close-button]')
+    await expect(async () => {
+      await page.keyboard.press('Tab')
+      await expect(close).toBeFocused({ timeout: 100 })
+    }).toPass()
+  }
+  const leave = async (name: string) => {
+    await removeElsewhere(company, name)
+    await comeBack(page)
+    await expect(row(name)).toHaveCount(0)
+    await expect(refusal(page, name)).toHaveCount(0)
+  }
+
+  // With another message, which stays.
+  await refuse('Ann One')
+  await refuse('Bob Two')
+  await tabToMessage(remove('Fay Six'), 'Ann One')
+  await leave('Ann One')
+  await expect(row('Bob Two')).toBeFocused()
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
+  // Someone who has gone on stays there.
+  await restore(page, 'Cem Three').focus()
+  await leave('Bob Two')
+  await expect(restore(page, 'Cem Three')).toBeFocused()
+
+  // Back to where it came from.
+  await refuse('Cem Three')
+  await tabToMessage(remove('Fay Six'), 'Cem Three')
+  await leave('Cem Three')
+  await expect(remove('Fay Six')).toBeFocused()
+
+  // Also in a dialog.
+  await refuse('Dee Four')
+  await remove('Fay Six').press('Enter')
+  const confirm = page
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Delete permanently' })
-    .press('Enter')
-  await expect(page.getByText('Bob Two was permanently deleted')).toBeVisible()
-  await expect(refusal('Bob Two')).toHaveCount(0)
+  await tabToMessage(confirm, 'Dee Four')
+  await removeElsewhere(company, 'Dee Four')
+  await comeBack(page)
+  await expect(refusal(page, 'Dee Four')).toHaveCount(0)
+  await expect(confirm).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(remove('Fay Six')).toBeFocused()
+
+  // It came from the row that leaves.
+  await refuse('Fay Six')
+  await tabToMessage(remove('Fay Six'), 'Fay Six')
+  await leave('Fay Six')
+  await expect(row('Eva Five')).toBeFocused()
+  await refuse('Eva Five')
+  await tabToMessage(remove('Eva Five'), 'Eva Five')
+  await leave('Eva Five')
+  await expect(page.getByText('Nothing here')).toBeVisible()
+  await expect(title(page)).toBeFocused()
+})
+
+test('a refused restore is still said on another page of the list', async ({
+  page,
+}) => {
+  const company = 'Gone Elsewhere'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const people = Array.from({ length: 51 }, (_, n) => `Person ${n + 1}`)
+  await addDeleted(company, people)
+  await page.goto(`${path}?page=2`)
+  await expect(list(page)).toHaveCount(1)
+  // The browser now has a second page that was the only one, without the two who
+  // are deleted after it.
+  await restore(page, 'Person 51').click()
+  await expect(list(page)).toHaveCount(50)
+  await expect(page).toHaveURL(`${path}?page=2`)
+  await page.getByRole('link', { name: 'All candidates' }).press('Enter')
+  await addDeleted(company, ['Ann One', 'Bob Two'])
+  await takeAddresses(company, ['Ann One', 'Bob Two'])
+  await page.getByRole('link', { name: 'Recently deleted' }).press('Enter')
+  for (const name of ['Ann One', 'Bob Two']) {
+    await restore(page, name).press('Enter')
+    await expect(refusal(page, name)).toHaveCount(1)
+    await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'false')
+  }
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page).toHaveURL(`${path}?page=2`)
+  await expect(list(page)).toHaveCount(2)
+  await expect(refusal(page, 'Ann One')).toHaveCount(1)
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Previous' }).click()
+  await expect(list(page)).toHaveCount(50)
+  await removeElsewhere(company, 'Ann One')
+  await deletePermanently(page, 'Ann One')
+  await expect(
+    page.getByText('This candidate is no longer in Recently deleted.'),
+  ).toBeVisible()
+  await expect(refusal(page, 'Ann One')).toHaveCount(0)
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
 })
 
 test('the focus stays in the list when two people leave it', async ({

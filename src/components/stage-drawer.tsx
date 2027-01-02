@@ -1,6 +1,7 @@
 import { useHydrated } from '@tanstack/react-router'
 import { useId, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { whileBusy } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
@@ -119,14 +120,13 @@ export function StageDrawer({
     setLeaving(false)
     return worked && (isSaved || confirmLeaving())
   }
+  async function leave() {
+    // At once, for `useBackCloses`.
+    if (await mayLeave()) flushSync(onClose)
+  }
 
   return (
-    <Dialog
-      open
-      onOpenChange={async () => {
-        if (await mayLeave()) onClose()
-      }}
-    >
+    <Dialog open onOpenChange={leave}>
       <DialogContent
         data-stage-drawer
         aria-describedby={undefined}

@@ -38,6 +38,7 @@ import { z } from 'zod'
 import { AddToJob } from '#/components/add-to-job.tsx'
 import { useAction, whileBusy } from '#/components/actions.tsx'
 import { StatusBadge } from '#/components/application-table.tsx'
+import { useBackCloses } from '#/components/back-closes.ts'
 import { CandidateDetails } from '#/components/candidate-form.tsx'
 import {
   CandidateStepper,
@@ -83,6 +84,7 @@ import {
 import { PersonTags } from '#/components/tags.tsx'
 import { PoolButton } from '#/components/talent-pool.tsx'
 import { StageDot } from '#/components/stage-dot.tsx'
+import { closeMovedBack } from '#/components/stage-change.tsx'
 import { StageDrawer, StageRow } from '#/components/stage-drawer.tsx'
 import {
   LocalTime,
@@ -353,8 +355,11 @@ function Header({
     setBusy(false)
     return worked
   }
-  const change = (what: ApplicationChange, done: string) =>
-    report(changeApplication(id, what), done)
+  const change = (what: ApplicationChange, done: string) => {
+    // Another reason cancels no email.
+    if (what.action !== 'change_reason') closeMovedBack()
+    return report(changeApplication(id, what), done)
+  }
   const moveTo = (stage: { id: string; name: string }) =>
     change({ action: 'move', stageId: stage.id }, `Moved to ${stage.name}`)
   const hired = stages.find((stage) => stage.kind === 'hired')
@@ -379,6 +384,11 @@ function Header({
     toStageMenu.current = undefined
     ending.current = false
   }, [status, open])
+  const stopRejecting = () => {
+    ending.current = true
+    setRejecting(undefined)
+  }
+  useBackCloses(drawer !== undefined)
   const bringBack = async (focus: FocusOptions) => {
     toStageMenu.current = focus
     const worked = await change({ action: 'restore' }, 'Back in the pipeline')
@@ -511,6 +521,7 @@ function Header({
                 <>
                   <Button
                     variant="outline"
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={async () => {
@@ -528,6 +539,7 @@ function Header({
                   <Button
                     ref={rejectButton}
                     variant="destructive-outline"
+                    disabled={!hydrated}
                     aria-disabled={busy}
                     className={whileBusy}
                     onClick={() => {
@@ -538,6 +550,7 @@ function Header({
                   </Button>
                   {hired && status === 'active' && (
                     <Button
+                      disabled={!hydrated}
                       aria-disabled={busy}
                       className={whileBusy}
                       onClick={async () => {
@@ -619,6 +632,7 @@ function Header({
           otherwiseFocus={title}
           onReject={async (what) => {
             setBusy(true)
+            closeMovedBack()
             const saved = changeApplication(id, what)
             try {
               await saved
@@ -638,10 +652,7 @@ function Header({
               flushSync(() => setRejecting((from) => from && { current: null }))
             void report(saved, 'Rejected')
           }}
-          onClose={() => {
-            ending.current = true
-            setRejecting(undefined)
-          }}
+          onClose={stopRejecting}
         />
       )}
     </>
