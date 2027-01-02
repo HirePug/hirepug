@@ -364,6 +364,7 @@ export function ScorecardMenu({
   name,
   none,
   choices = (offered) => offered,
+  stays = false,
   value,
   disabled,
   setFocus,
@@ -373,8 +374,14 @@ export function ScorecardMenu({
   name: string
   /** What the first choice says, which is none of them. */
   none: string
-  /** Leaves some out, or adds one that is not in the settings any more. */
-  choices?: (offered: ChosenScorecard[]) => ChosenScorecard[]
+  /** Leaves some out, or adds one that the settings do not offer any more. `all`
+   * is what they have, once it is loaded. */
+  choices?: (
+    offered: ChosenScorecard[],
+    all: ChosenScorecard[] | undefined,
+  ) => ChosenScorecard[]
+  /** Also without choices: it can have the focus when the last one goes. */
+  stays?: boolean
   /** Its id, or empty for none. */
   value: string
   disabled?: boolean
@@ -419,8 +426,8 @@ export function ScorecardMenu({
       </div>
     )
   }
-  const offered = choices(data?.filter(isOffered) ?? [])
-  if (data && offered.length === 0) return null
+  const offered = choices(data?.filter(isOffered) ?? [], data)
+  if (data && offered.length === 0 && !stays) return null
   return (
     <div className="max-w-80">
       <NativeSelectField

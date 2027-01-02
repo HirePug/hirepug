@@ -11,9 +11,13 @@ import {
 } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { useAction } from '#/components/actions.tsx'
+import { untilClosed, useAction } from '#/components/actions.tsx'
 import { AddCandidateDialog } from '#/components/candidate-form.tsx'
-import { confirmLeaving, losesText } from '#/components/candidate-stepper.tsx'
+import {
+  confirmLeaving,
+  losesParts,
+  unsavedParts,
+} from '#/components/candidate-stepper.tsx'
 import { errorMessage } from '#/components/form.tsx'
 import { HiringTeamDialog } from '#/components/hiring-team-dialog.tsx'
 import { BackIcon, ChevronDownIcon, PlusIcon } from '#/components/icons.tsx'
@@ -120,6 +124,19 @@ export const Route = createFileRoute('/_app/dashboard/jobs/$jobId')({
   notFoundComponent: NotFoundPart,
 })
 
+const copied = 'Copied to a new draft'
+
+/** Not one that fades out. */
+const openDialog = ':is([role=dialog], [role=alertdialog])[data-state=open]'
+
+/** For what had the focus and is gone. */
+function focusTitle() {
+  const title = document.querySelector('h1')
+  if (!title) return
+  title.tabIndex = -1
+  title.focus({ preventScroll: true })
+}
+
 function JobLayout() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
@@ -127,7 +144,6 @@ function JobLayout() {
   useEffect(() => {
     document.title = `${job.title} · HirePug`
   }, [job.title])
-  const navigate = Route.useNavigate()
   const router = useRouter()
   const runAction = useAction(jobsKey)
   const [unsaved, setUnsaved] = useState(false)
@@ -145,6 +161,13 @@ function JobLayout() {
   const viewLink = useRef<HTMLAnchorElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const [adding, setAdding] = useState(false)
+  // Nor are the other dialogs for the next job.
+  const [shownId, setShownId] = useState(jobId)
+  if (shownId !== jobId) {
+    setShownId(jobId)
+    setAsking(false)
+    setAdding(false)
+  }
   const [formVersion, setFormVersion] = useState(0)
   // This can start the form again, which would lose what is typed meanwhile.
   const [reopening, setReopening] = useState(false)
@@ -156,7 +179,7 @@ function JobLayout() {
     from: '/_app/dashboard/jobs/$jobId/details',
     shouldThrow: false,
   })
-  const run = async (...args: Parameters<typeof runAction>) => {
+  const run = async <T,>(...args: Parameters<typeof runAction<T>>) => {
     setBusy(true)
     // Reopening a job never brings the dialog back.
     setSharing(undefined)
@@ -164,21 +187,65 @@ function JobLayout() {
     setBusy(false)
     return done
   }
+  const isAt = (id: string) => router.latestLocation.pathname.includes(id)
+  const openJob = (id: string, ignoreBlocker: boolean) =>
+    router.navigate({
+      to: '/dashboard/jobs/$jobId/details',
+      params: { jobId: id },
+      ignoreBlocker,
+    })
   function duplicate() {
-    const asks = losesText()
-    if (asks && !confirmLeaving()) return
-    const { pathname } = router.latestLocation
-    void run(async () => {
-      const copyId = await duplicateJob({ data: { jobId } })
-      // They may be typing elsewhere by now.
-      if (router.latestLocation.pathname !== pathname) return
-      await navigate({
-        to: '/dashboard/jobs/$jobId/details',
-        params: { jobId: copyId },
-        // Asked above.
-        ignoreBlocker: asks,
-      })
-    }, 'Copied to a new draft')
+    const agreed = unsavedParts()
+    if (losesParts(agreed) && !confirmLeaving()) return
+    void run(
+      async () => {
+        const copyId = await duplicateJob({ data: { jobId } })
+        const stays =
+          !isAt(jobId) ||
+          document.querySelector(openDialog) !== null ||
+          // Typed since then, here or on another tab.
+          [...unsavedParts()].some(([part, held]) => agreed.get(part) !== held)
+        if (stays) return copyId
+        // This page is still there while the copy loads.
+        const opened = new AbortController()
+        document.addEventListener(
+          'input',
+          () => {
+            opened.abort()
+            if (isAt(copyId)) router.history.back({ ignoreBlocker: true })
+          },
+          { signal: opened.signal },
+        )
+        await openJob(copyId, true)
+        opened.abort()
+        return copyId
+      },
+      (copyId) => {
+        if (isAt(copyId)) return copied
+        const message = toast.success(copied, {
+          ...untilClosed,
+          action: (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-my-3 ml-auto shrink-0 px-3 text-link"
+              onClick={async () => {
+                const asks = losesParts(unsavedParts())
+                if (asks && !confirmLeaving()) return
+                // Some pages have a question of their own.
+                await openJob(copyId, asks)
+                if (!isAt(copyId)) return
+                toast.dismiss(message)
+                focusTitle()
+              }}
+            >
+              Open copy
+            </Button>
+          ),
+        })
+        return undefined
+      },
+    )
   }
   const { rights } = job
   // Their role can change while the page is open.
@@ -412,11 +479,7 @@ function SampleNotice({ canRemove }: { canRemove: boolean }) {
     })
     toast.success('Sample data removed')
     // The button had it, and is gone.
-    const title = document.querySelector('h1')
-    if (title && document.activeElement === document.body) {
-      title.tabIndex = -1
-      title.focus({ preventScroll: true })
-    }
+    if (document.activeElement === document.body) focusTitle()
   }
 
   return (

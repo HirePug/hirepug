@@ -786,19 +786,27 @@ function ReviewForm({
   const { root, setFocus } = useListFocus(false)
   /** What someone can choose. What the draft was saved with stays the same, also
    * when it was changed or archived in the settings since then. */
-  const choicesOf = (inSettings: ChosenScorecard[]) => {
+  const choicesOf = (
+    inSettings: ChosenScorecard[],
+    all: ChosenScorecard[] | undefined,
+  ) => {
     const kept = [saved?.scorecard, choice].filter((row) => row != null)
     const isOther = ({ traits }: ChosenScorecard) =>
       JSON.stringify(traits) !== JSON.stringify(stage.scorecard)
-    const all = [
+    /** Not what was deleted, or has no traits any more. */
+    const left = had.filter(
+      ({ id }) =>
+        !all || all.some((row) => row.id === id && row.traits.length > 0),
+    )
+    const rows = [
       ...inSettings.map((row) => kept.find(({ id }) => id === row.id) ?? row),
       ...kept,
-      ...had,
+      ...left,
     ]
-    return all.filter(
+    return rows.filter(
       (row, index) =>
-        all.findIndex(({ id }) => id === row.id) === index &&
-        (kept.includes(row) || had.includes(row) || isOther(row)),
+        rows.findIndex(({ id }) => id === row.id) === index &&
+        (kept.includes(row) || left.includes(row) || isOther(row)),
     )
   }
   /** All that is in the form. */
@@ -1197,6 +1205,7 @@ function ReviewForm({
                   : 'No scorecard'
               }
               choices={choicesOf}
+              stays={had.length > 0}
               value={choice?.id ?? ''}
               setFocus={setFocus}
               onChoose={(next) => {

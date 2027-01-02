@@ -308,6 +308,7 @@ export function StageList({
               placeholder="For example, Portfolio review"
               autoFocus
               value={draft}
+              data-unsaved={draft.trim() ? '' : undefined}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={keys(add)}
               className="max-w-80 flex-[1_1_220px]"
@@ -439,6 +440,7 @@ export function StageList({
                           aria-label="Stage name"
                           autoFocus
                           value={draft}
+                          data-unsaved={draft === stage.name ? undefined : ''}
                           onChange={(event) => setDraft(event.target.value)}
                           onKeyDown={keys(rename)}
                           className="max-w-80 flex-[1_1_220px]"

@@ -271,6 +271,10 @@ function ConfirmationEmail() {
 }
 
 type Draft = Omit<QuestionInput, 'options'> & { options: string }
+const toDraft = (question: QuestionInput): Draft => ({
+  ...question,
+  options: question.options.join('\n'),
+})
 const blank: Draft = {
   label: '',
   type: 'short_text',
@@ -357,6 +361,9 @@ function Questions() {
   const editor = (question?: Question) => (
     <QuestionEditor
       draft={draft}
+      isChanged={keysOf(blank).some(
+        (key) => draft[key] !== (question ? toDraft(question) : blank)[key],
+      )}
       onDraft={(change) => setDraft({ ...draft, ...change })}
       saveLabel={question ? 'Save question' : 'Add question'}
       busy={changes.busy}
@@ -416,12 +423,7 @@ function Questions() {
                       size="sm"
                       className="px-3.5 text-link"
                       aria-label={`Edit: ${question.label}`}
-                      onClick={() =>
-                        start(question.id, {
-                          ...question,
-                          options: question.options.join('\n'),
-                        })
-                      }
+                      onClick={() => start(question.id, toDraft(question))}
                     >
                       Edit
                     </Button>
@@ -484,6 +486,7 @@ function Questions() {
 
 function QuestionEditor({
   draft,
+  isChanged,
   onDraft,
   saveLabel,
   busy,
@@ -491,6 +494,7 @@ function QuestionEditor({
   onCancel,
 }: {
   draft: Draft
+  isChanged: boolean
   onDraft: (change: Partial<Draft>) => void
   saveLabel: string
   busy: boolean
@@ -499,6 +503,7 @@ function QuestionEditor({
 }) {
   return (
     <div
+      data-unsaved={isChanged ? '' : undefined}
       className="flex flex-col gap-4 rounded-[14px] bg-tint p-[18px]"
       onKeyDown={(event) => {
         if (event.key === 'Escape') onCancel()
