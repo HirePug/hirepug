@@ -1939,6 +1939,28 @@ test('older emails that come on Activity are found, and end an old error', async
   await openTab(page, 'Emails')
   await expect(messages(page)).toHaveText(mails(6, 45))
   await expect(error).toHaveCount(0)
+
+  // Attached by hand, until as many are not loaded as when it failed.
+  await addEmails(
+    id,
+    Array.from({ length: 20 }, () => ({
+      from: 'ann.one@example.com',
+      subject: 'Old.',
+    })),
+  )
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = created_at - interval '2 days'
+     where application_id = $1 and subject = 'Old.'`,
+    [id],
+  )
+  await expect(async () => {
+    await comeBack(page)
+    await expect(olderButton(page)).toHaveText('Show older emails (20 new)', {
+      timeout: 500,
+    })
+  }).toPass()
+  await expect(error).toHaveCount(0)
 })
 
 test('the link to new emails works after signing in, and after Back', async ({
@@ -2226,4 +2248,56 @@ test('an email that comes into a closed conversation does not move the page', as
   }).toPass()
   await lookAtIt(page)
   expect(Math.abs((await y()) - before)).toBeLessThan(2)
+})
+
+test('the line about the limit does not move the page for a closed conversation', async ({
+  page,
+}) => {
+  const id = await openLong(page, 'Shut Letters', 49, true)
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = created_at + interval '2 hours'
+     where application_id = $1`,
+    [id],
+  )
+  await page.setViewportSize({ width: 375, height: 300 })
+  await page.getByRole('link', { name: /see all applications/ }).click()
+  const conversation = page.getByRole('group').filter({ hasText: /\d emails?/ })
+  await expect(conversation).toContainText('49 emails')
+  await page.addStyleTag({ content: 'body { padding-bottom: 100vh }' })
+  // Its emails have a place on the screen all the same, over what is below it.
+  await conversation.evaluate((element) =>
+    window.scrollBy(0, element.getBoundingClientRect().bottom + 5),
+  )
+  const place = () =>
+    conversation.evaluate((element) => {
+      const last = element.querySelector('ol > li[id]:last-child')!
+      return {
+        closed: element.getBoundingClientRect().bottom < 0,
+        emails: last.getBoundingClientRect().bottom > 0,
+      }
+    })
+  await expect.poll(place).toEqual({ closed: true, emails: true })
+  const below = page.getByRole('heading', { name: 'Personal data' })
+  const y = async () => (await below.boundingBox())!.y
+  const before = await y()
+  await addEmails(id, [
+    { from: 'ann.one@example.com', subject: 'Mail 50.', read: true },
+  ])
+  await queryDatabase(
+    'open',
+    `update email_message set created_at = now()
+     where application_id = $1 and subject = 'Mail 50.'`,
+    [id],
+  )
+  await expect(async () => {
+    await comeBack(page)
+    await expect(conversation).toContainText('50 emails', { timeout: 500 })
+  }).toPass()
+  await expect(limitLine(page)).toBeAttached()
+  await lookAtIt(page)
+  expect(Math.abs((await y()) - before)).toBeLessThan(2)
+
+  await conversation.locator('summary').click()
+  await expect(limitLine(page)).toBeVisible()
 })
