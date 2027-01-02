@@ -878,19 +878,34 @@ test('a jump in the history to another job opens that job anew', async ({
   page,
   browser,
   baseURL,
-}) => {
+}, { repeatEachIndex }) => {
   test.slow()
-  await signUpWithCompany(page, 'Owner', 'Straight Across')
-  const first = await publishJob(page, 'Acrobat')
+  // Another company each time with --repeat-each.
+  const company = `Straight Across ${repeatEachIndex}`
+  await signUpWithCompany(page, 'Owner', company)
+  const first = await publishJob(page, 'Acrobat', 'Swings high')
   const second = await publishJob(page, 'Baker')
   const list = first.replace(/\/acrobat$/, '')
+  const slug = `straight-across-${repeatEachIndex}`
   const change = (set: string) =>
-    queryDatabase('open', `update job set ${set} where slug = $1`, ['acrobat'])
-  using site = await website(script(baseURL, 'data-org="straight-across"'))
+    queryDatabase(
+      'open',
+      `update job set ${set} where slug = 'acrobat' and organization_id =
+         (select id from organization where slug = $1)`,
+      [slug],
+    )
+  using site = await website(script(baseURL, `data-org="${slug}"`))
   const visitor = await newVisitor(browser, baseURL)
   const frame = widget(visitor)
 
-  for (const at of [visitor, frame]) {
+  // The mouse passes over the first job, which starts to load it. That is done
+  // before the second job is opened, or only after that one is shown.
+  for (const [at, late] of [
+    [visitor, false],
+    [visitor, true],
+    [frame, false],
+    [frame, true],
+  ] as const) {
     const name = at.getByLabel('Full name')
     /** From the first job over the list to the second, and types there. */
     const toSecond = async () => {
@@ -899,14 +914,25 @@ test('a jump in the history to another job opens that job anew', async ({
       await at.getByRole('link', { name: /Acrobat/ }).click()
       await expect(at.getByRole('heading', { name: 'Acrobat' })).toBeVisible()
       await name.fill('Alma Across')
+      const held = Promise.withResolvers<void>()
+      const loaded = Promise.withResolvers<void>()
+      await visitor.route(/_serverFn.*acrobat/, async (route) => {
+        if (late) await held.promise
+        const response = await route.fetch()
+        await route.fulfill({ response })
+        // The widget asks for its company at the same time.
+        if ((await response.text()).includes('Swings high')) loaded.resolve()
+      })
+      const started = visitor.waitForRequest(/_serverFn.*acrobat/)
       await at.getByRole('link', { name: /All jobs|Back to all jobs/ }).click()
-      // The mouse can pass over the first job, which starts to load it.
-      const loaded = visitor.waitForResponse(/_serverFn/)
       await at.getByRole('link', { name: /Acrobat/ }).hover()
-      await loaded
+      await started
+      if (!late) await loaded.promise
       await at.getByRole('link', { name: /Baker/ }).click()
       await expect(at.getByRole('heading', { name: 'Baker' })).toBeVisible()
       if (at === visitor) await expect(visitor).toHaveURL(second)
+      held.resolve()
+      await loaded.promise
       await name.fill('Bert Across')
       await agreeBox(at).check()
     }
@@ -934,9 +960,7 @@ test('a jump in the history to another job opens that job anew', async ({
     await expect(name).toHaveCount(0)
     if (at === visitor) {
       await expect(visitor.locator('body')).toHaveAttribute('data-same', 'yes')
-      await at
-        .getByRole('link', { name: 'See jobs at Straight Across' })
-        .click()
+      await at.getByRole('link', { name: `See jobs at ${company}` }).click()
       await expect(visitor).toHaveURL(list)
       await expect(at.getByRole('link', { name: /Baker/ })).toBeVisible()
     }
