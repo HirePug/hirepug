@@ -10,6 +10,7 @@ import {
   departmentField,
   expect,
   locationField,
+  loseAnswer,
   newVisitor,
   publishDraft,
   publishJob,
@@ -29,6 +30,8 @@ const closes = (page: Page) => page.getByText(/^Closes \d/)
 /** The list of zones is filled in once React is ready. */
 const ready = (page: Page) =>
   expect(fields(page).zone.getByRole('option').nth(5)).toBeAttached()
+const jobChanged =
+  'Someone else changed this job after you opened it. Copy your changes, then reload the page.'
 const jobIdOf = (page: Page) => page.url().match(/jobs\/([0-9a-f-]{36})/)![1]!
 
 /** Moves a job's closing date to the past, as if time went by. */
@@ -294,9 +297,7 @@ test('a closing date that someone else removes is not set again unseen', async (
   const jobId = jobIdOf(page)
   const { date, time, zone } = fields(page)
   const title = page.getByLabel('Job title')
-  const refusal = page.getByText(
-    'Someone else changed this job after you opened it. Copy your changes, then reload the page.',
-  )
+  const refusal = page.getByText(jobChanged)
   const savedNote = page.getByText('Saved. Your careers page is up to date.')
   /** As a teammate does. */
   const setClosing = (at: string) =>
@@ -453,6 +454,168 @@ test('a new closing date is saved after reopening a job that could not be loaded
   await saveButton(page).click()
   await expect(page.getByText(/^Saved\./)).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText(/Someone else changed/)).toHaveCount(0)
+})
+
+/** What is stored of a job, and what a teammate does to it. */
+const jobInDatabase = (jobId: string) => ({
+  set: (values: { closesAt: string; status?: string; title?: string }) =>
+    queryDatabase(
+      'open',
+      `update job set closes_at = nullif($2, '')::timestamptz,
+         closes_at_time_zone = case when $2 <> '' then 'UTC' end,
+         status = coalesce(nullif($3, ''), status),
+         title = coalesce(nullif($4, ''), title)
+       where id = $1`,
+      [jobId, values.closesAt, values.status ?? '', values.title ?? ''],
+    ),
+  read: async () =>
+    (
+      await queryDatabase<{
+        closes_at: Date | null
+        status: string
+        title: string
+      }>('open', 'select closes_at, status, title from job where id = $1', [
+        jobId,
+      ])
+    )[0],
+})
+
+/** Opens a closed job with this closing date, and lets the page load nothing
+ * again until the function that it returns is called. */
+async function openClosed(
+  page: Page,
+  job: ReturnType<typeof jobInDatabase>,
+  closesAt: string,
+) {
+  await page.unrouteAll()
+  await job.set({ closesAt, status: 'closed', title: 'Baker' })
+  await page.reload({ waitUntil: 'networkidle' })
+  await ready(page)
+  await expect(fields(page).date).toHaveValue(closesAt.slice(0, 10))
+  let works = false
+  await page.route('**/_serverFn/**', (route) =>
+    works || route.request().method() !== 'GET'
+      ? route.fallback()
+      : route.abort(),
+  )
+  return () => {
+    works = true
+  }
+}
+
+/** The server reopens the job, but the browser gets no answer. */
+async function loseReopening(
+  page: Page,
+  job: ReturnType<typeof jobInDatabase>,
+) {
+  await loseAnswer(page, 'reopen')
+  await choose(page, 'Reopen job')
+  await expect(page.locator('[data-sonner-toast]')).toContainText(
+    'HirePug could not be reached.',
+  )
+  // The page asks a few times before it gives up.
+  await expect(page.locator('[inert]')).toHaveCount(0, { timeout: 20_000 })
+  expect((await job.read())?.status).toBe('open')
+}
+
+const passed = '2020-01-31 10:00Z'
+
+test('a job is saved after "Reopen job" whose answer was lost', async ({
+  page,
+}) => {
+  test.setTimeout(240_000)
+  page.on('dialog', (question) => question.accept())
+  await signUpWithCompany(page, 'Owner', 'Silent Return')
+  await publishJob(page, 'Baker')
+  const job = jobInDatabase(jobIdOf(page))
+  const { date } = fields(page)
+  const title = page.getByLabel('Job title')
+  const save = async () => {
+    await saveButton(page).click()
+    await expect(page.getByText(/^Saved\./)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/Someone else changed/)).toHaveCount(0)
+  }
+  const update = (allow: () => void) => {
+    allow()
+    return expect(async () => {
+      await comeBack(page)
+      await expect(page.getByText('Open', { exact: true })).toBeVisible({
+        timeout: 500,
+      })
+    }).toPass()
+  }
+  const typed = { closes_at: new Date('2099-02-15T10:00Z'), title: 'Baker' }
+
+  // The page could not be updated, and a second save starts from the first one.
+  await openClosed(page, job, passed)
+  await loseReopening(page, job)
+  await date.fill('2099-02-15')
+  await save()
+  expect(await job.read()).toMatchObject(typed)
+  await title.fill('Night baker')
+  await save()
+  expect(await job.read()).toMatchObject({ ...typed, title: 'Night baker' })
+
+  // It is updated before or after the date is typed.
+  for (const isTypedFirst of [true, false]) {
+    const allow = await openClosed(page, job, passed)
+    await loseReopening(page, job)
+    if (isTypedFirst) await date.fill('2099-02-15')
+    await update(allow)
+    await expect(date).toHaveValue(isTypedFirst ? '2099-02-15' : '')
+    await date.fill('2099-02-15')
+    await save()
+    expect((await job.read())?.closes_at?.toISOString()).toMatch(/^2099-02-15/)
+  }
+
+  // Only another change: the form follows the closing date that is gone.
+  await openClosed(page, job, passed)
+  await loseReopening(page, job)
+  await title.fill('Night baker')
+  await save()
+  expect(await job.read()).toMatchObject({
+    closes_at: null,
+    title: 'Night baker',
+  })
+  await expect(date).toHaveValue('')
+  await expect(saveButton(page)).toBeDisabled()
+  await date.fill('2099-02-15')
+  await save()
+  expect((await job.read())?.closes_at?.toISOString()).toMatch(/^2099-02-15/)
+})
+
+test('a closing date that someone else changed is not replaced after "Reopen job"', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  page.on('dialog', (question) => question.accept())
+  await signUpWithCompany(page, 'Owner', 'Careful Return')
+  await publishJob(page, 'Baker')
+  const job = jobInDatabase(jobIdOf(page))
+  const future = '2099-01-31 10:00Z'
+  for (const { opened, isReopened, changed } of [
+    { opened: passed, isReopened: false, changed: { closesAt: '' } },
+    { opened: future, isReopened: true, changed: { closesAt: '' } },
+    { opened: passed, isReopened: true, changed: { closesAt: future } },
+    {
+      opened: passed,
+      isReopened: true,
+      changed: { closesAt: '', title: 'Cook' },
+    },
+  ]) {
+    await openClosed(page, job, opened)
+    if (isReopened) await loseReopening(page, job)
+    // Reopening keeps a date that has not passed.
+    const isKept = !isReopened || opened === future
+    expect((await job.read())?.closes_at !== null).toBe(isKept)
+    await job.set(changed)
+    const before = await job.read()
+    await fields(page).date.fill('2099-02-15')
+    await saveButton(page).click()
+    await expect(page.getByText(jobChanged)).toBeVisible()
+    await expect(fields(page).date).toHaveValue('2099-02-15')
+    expect(await job.read()).toEqual(before)
+  }
 })
 
 test('a menu that is still closing leaves the focus in the next field', async ({
