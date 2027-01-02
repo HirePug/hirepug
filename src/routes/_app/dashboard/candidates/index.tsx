@@ -55,7 +55,6 @@ import { MAX_SHOWN, applicationSorts } from '#/lib/application-sort.ts'
 import {
   applicationsQuery,
   jobStagesQuery,
-  listJobStages,
 } from '#/lib/functions/applications.ts'
 import {
   countEmailsToReview,
@@ -114,11 +113,15 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     if (!viewer?.organization?.canManage) {
       // They can have got the right to hire since, and the switch would come
-      // later and move the list. Without an answer, the page opens as it was.
+      // later and move the list. Without a quick answer, the page opens as it
+      // was, before "Loading…" comes, and the switch appears with the answer.
       const known = queryClient.getQueryData(jobStagesQuery.queryKey)
       if (known && !known.some((row) => row.canMove)) {
-        const latest = await listJobStages().catch(() => undefined)
-        queryClient.setQueryData(jobStagesQuery.queryKey, latest)
+        await Promise.race([
+          // Never fails. Asks again when an earlier request still waits.
+          queryClient.refetchQueries({ queryKey: jobStagesQuery.queryKey }),
+          new Promise((resolve) => setTimeout(resolve, 200)),
+        ])
       }
       return
     }
@@ -129,7 +132,6 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
   },
   loaderDeps: ({ search }) => search,
   loader: async ({ context: { queryClient }, deps, cause }) => {
-    const knewJobs = queryClient.getQueryData(jobStagesQuery.queryKey)
     const viewer = await queryClient.ensureQueryData(viewerQuery)
     const asksPool =
       viewer?.organization?.canManage ||
@@ -137,8 +139,10 @@ export const Route = createFileRoute('/_app/dashboard/candidates/')({
         (row) => row.canMove,
       )
     const inPool = deps.view === 'pool' && asksPool
-    // They can have got the right to see it since. Never fails.
-    if (knewJobs && !asksPool) void queryClient.prefetchQuery(jobStagesQuery)
+    // They can have got the right to see it since. Never fails. When the page
+    // opens, `beforeLoad` asks.
+    if (cause === 'stay' && !asksPool)
+      void queryClient.prefetchQuery(jobStagesQuery)
     const before = inPool
       ? talentPoolQuery(poolListOf(beforeMore(deps)))
       : applicationsQuery(listOf(beforeMore(deps)))

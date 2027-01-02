@@ -1,6 +1,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import {
   addTeammate,
+  chooseReason,
   closeStage,
   comeBack,
   createBoard,
@@ -9,6 +10,7 @@ import {
   holdSending,
   openStage,
   queryDatabase,
+  reasonField,
   shareJobs,
   signUpWithCompany,
   test,
@@ -479,6 +481,135 @@ for (const width of [1280, 375]) {
     await page.goBack()
     await expect(page).toHaveURL(board)
     expect(answers.asked).toHaveLength(3)
+  })
+}
+
+/** Waits for a question or list to take over Escape from what is under it, a few
+ * milliseconds after it shows. It can be clicked from then on. */
+const expectOnTop = (layer: Locator) =>
+  expect(layer).toHaveCSS('pointer-events', 'auto')
+
+/** Goes back, once the browser is on the entry of the open drawer again. */
+async function backOnEntry(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => window.history.state.drawer))
+    .toBe(true)
+  await page.goBack()
+}
+
+for (const width of [1280, 375]) {
+  test(`Back closes only the question about a draft, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const board = await openFromBoard(page, `Second Thoughts ${width}`)
+    const answers = watchQuestions(page)
+    const asking = page.getByRole('alertdialog', { name: 'Delete this draft?' })
+    const applied = await openStage(page, 'Applied')
+    await button(applied, 'Add review').click()
+    await verdict(page, 'No').check()
+    await takeaways(page).fill('Half a thought')
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    const entries = await page.evaluate(() => window.history.length)
+    for (let time = 0; time < 2; time++) {
+      await button(applied, 'Cancel').click()
+      await expectOnTop(asking)
+      await backOnEntry(page)
+      await expect(asking).toHaveCount(0)
+      await expect(button(applied, 'Cancel')).toBeFocused()
+      await expect(verdict(page, 'No')).toBeChecked()
+      await expect(takeaways(page)).toHaveValue('Half a thought')
+    }
+    // A phone can skip an entry that is added without a tap.
+    expect(await page.evaluate(() => window.history.length)).toBe(entries)
+
+    await takeaways(page).fill('A whole thought')
+    await backOnEntry(page)
+    await expect(drawer(page)).toHaveCount(0)
+    await expect(button(row(page), 'Applied')).toBeFocused()
+    await expectAnn(page)
+    await openStage(page, 'Applied')
+    await expect(verdict(page, 'No')).toBeChecked()
+    await expect(takeaways(page)).toHaveValue('A whole thought')
+
+    await button(applied, 'Cancel').click()
+    await expectOnTop(asking)
+    await backOnEntry(page)
+    await expect(asking).toHaveCount(0)
+    await closeStage(page)
+    await page.goBack()
+    await expect(page).toHaveURL(board)
+    expect(answers.asked).toEqual([])
+  })
+
+  test(`Back closes only the list in the reject dialog, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const board = await openFromBoard(page, `Listed Reasons ${width}`)
+    const screen = await openStage(page, 'Screening')
+    const dialog = page.getByRole('dialog', { name: 'Reject Ann One?' })
+    const reason = reasonField(page)
+    const reasons = page.getByRole('listbox', { name: 'List of reasons' })
+    await button(screen, 'Reject…').click()
+    await chooseReason(page, 'Not enough experience')
+    await dialog.getByLabel('Details (optional)').fill('Too early')
+    await reason.click()
+    await expectOnTop(reasons)
+    await backOnEntry(page)
+    await expect(reasons).toHaveCount(0)
+    await expect(reason).toBeFocused()
+    // The same when it only says that nothing matches.
+    await reason.fill('zzz')
+    const noMatch = page.locator('p', { hasText: 'No reasons match "zzz"' })
+    await expectOnTop(noMatch)
+    await backOnEntry(page)
+    await expect(noMatch).toHaveCount(0)
+    await expect(reason).toHaveValue('Not enough experience')
+    await expect(dialog.getByLabel('Details (optional)')).toHaveValue(
+      'Too early',
+    )
+
+    await backOnEntry(page)
+    await expect(dialog).toHaveCount(0)
+    await expect(button(screen, 'Reject…')).toBeFocused()
+    await backOnEntry(page)
+    await expect(drawer(page)).toHaveCount(0)
+    await expectAnn(page)
+    await page.goBack()
+    await expect(page).toHaveURL(board)
+  })
+
+  test(`Back closes only the list of details in an email, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const board = await openFromBoard(page, `Listed Details ${width}`)
+    const screen = await openStage(page, 'Screening')
+    await button(screen, 'Reject…').click()
+    await page.getByLabel('Send rejection email').check()
+    await button(page, 'Next: write email').click()
+    const email = page.getByRole('dialog', { name: 'Write to Ann One' })
+    const message = email.getByRole('textbox', { name: 'Message', exact: true })
+    const list = page.getByRole('listbox', {
+      name: 'Details to add to the email',
+    })
+    await message.fill('')
+    await message.pressSequentially('Sorry, [')
+    await expectOnTop(list)
+    await backOnEntry(page)
+    await expect(list).toHaveCount(0)
+    await expect(email).toBeVisible()
+    await expect(message).toBeFocused()
+    await expect(message).toHaveValue('Sorry, [')
+
+    await backOnEntry(page)
+    await expect(email).toHaveCount(0)
+    await expect(button(screen, 'Reject…')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(drawer(page)).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(board)
   })
 }
 
