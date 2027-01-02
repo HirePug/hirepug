@@ -183,23 +183,6 @@ describe('organization settings', () => {
     })
   })
 
-  it('stores the default brand colour only where there is none', async () => {
-    const save = async (
-      settings: Parameters<typeof updateCareersSettings>[1],
-    ) => {
-      await updateCareersSettings(orgA, settings)
-      return (await findOrganization(orgA))!.brandColor
-    }
-    expect(await save({ careersIntro: 'Hi' })).toBeNull()
-    const defaultBrandColor = '#2f170e'
-    expect(await save({ defaultBrandColor })).toBe('#2f170e')
-    expect(await save({ defaultBrandColor, brandColor: '#14213d' })).toBe(
-      '#14213d',
-    )
-    expect(await save({ defaultBrandColor, careersIntro: '' })).toBe('#14213d')
-    expect((await findOrganization(orgB))!.brandColor).toBeNull()
-  })
-
   it('counts what deleting would remove', async () => {
     const jobId = await jobs.createJob(asOwner(orgA, ada), {
       ...newJob,

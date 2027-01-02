@@ -1,11 +1,13 @@
 import type { Page } from '@playwright/test'
 import {
   addTeammate,
+  comeBack,
   createDraft,
   expect,
   holdReload,
   holdSending,
   queryDatabase,
+  shareJobs,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -424,5 +426,48 @@ test('the focus stays on Candidates when a teammate deals with the last email', 
        where organization.name = $1 and full_name = 'Ann One'`,
       [company],
     )
+  }
+})
+
+test('the focus stays on Candidates when the right to manage is lost', async ({
+  page,
+}) => {
+  const company = 'Former Letters'
+  await openList(page, company, ['Baker'], ['Only'])
+  await shareJobs(company)
+  const giveRole = (role: string) =>
+    queryDatabase(
+      'open',
+      `update member set role = $2 from organization
+       where organization.id = organization_id and name = $1`,
+      [company, role],
+    )
+  const link = page.getByRole('link', { name: '1 email needs review' })
+  const search = page.getByLabel('Search by name or email')
+  const title = page.getByRole('heading', { name: 'Candidates', level: 1 })
+  for (const place of [link, search]) {
+    await giveRole('admin')
+    await page.clock.setFixedTime(Date.now())
+    await page.goto('/dashboard/candidates')
+    await page.waitForLoadState('networkidle')
+    await place.focus()
+    await expect(link).toBeVisible()
+    await giveRole('member')
+    // The page asks again who it is for after a minute.
+    await page.clock.setFixedTime(Date.now() + 61_000)
+    await comeBack(page)
+    await expect(link).toHaveCount(0)
+    await expect(
+      page.getByRole('link', { name: 'Recently deleted' }),
+    ).toHaveCount(0)
+    if (place === search) {
+      await expect(search).toBeFocused()
+      continue
+    }
+    await expect(title).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(
+      page.getByRole('button', { name: 'Jobs', exact: true }),
+    ).toBeFocused()
   }
 })
