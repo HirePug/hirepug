@@ -104,6 +104,11 @@ export const UploadIcon = icon(
 export const DownloadIcon = icon(
   <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4 20h16" />,
 )
+const ArcIcon = icon(<path d="M12 3a9 9 0 1 0 9 9" />)
+/** In the place of another icon, while what its button does goes on. */
+export const WaitingIcon = () => (
+  <ArcIcon className="size-[18px] animate-spin motion-reduce:animate-none" />
+)
 export const NextIcon = icon(<path d="M5 12h13M12.5 6.5 18 12l-5.5 5.5" />)
 export const BulletListIcon = icon(
   <path d="M9 6h11M9 12h11M9 18h11M4.5 6v.01M4.5 12v.01M4.5 18v.01" />,

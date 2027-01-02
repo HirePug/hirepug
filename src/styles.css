@@ -163,8 +163,31 @@
     height: var(--room-below);
     margin-top: calc(-1 * var(--room-gap));
   }
+  /* A pointer on the messages keeps them, but does not spread them out, as sonner
+     does: the older ones would cover what was pressed. They stay as they are
+     without a pointer. */
+  [data-sonner-toast][data-expanded='true'] {
+    &::after {
+      content: none !important;
+    }
+    &[data-front='false'] {
+      --y: translateY(calc(var(--lift-amount) * var(--toasts-before)))
+        scale(calc(1 - var(--toasts-before) * 0.05)) !important;
+      height: var(--front-toast-height) !important;
+      > * {
+        opacity: 0 !important;
+      }
+    }
+    &[data-front='false'][data-removed='true'] {
+      --y: translateY(40%) !important;
+    }
+  }
+  /* Nobody sees this button behind the front message. */
+  [data-sonner-toast][data-front='false'] [data-close-button] {
+    pointer-events: none;
+  }
   /* A press reaches what is under a message that slides, or goes. Not while the
-     pointer spreads the messages out: they would close again under it. */
+     pointer is on the messages: it would count as gone, and they would go too. */
   [data-sonner-toast]:is(
     [data-removed='true'],
     [data-moving][data-expanded='false']
