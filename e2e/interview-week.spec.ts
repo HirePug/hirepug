@@ -169,7 +169,7 @@ test('a time from the week, and an email that is read before it goes', async ({
   await expect(dialog(page).getByText('Choose a time.')).toHaveCount(0)
   await expect(date(page)).toHaveValue('2099-01-07')
   await expect(time(page)).toHaveValue('14:30')
-  expect(await marked(page)).toEqual([['2099-01-07', 870, 90]])
+  await expect.poll(() => marked(page)).toEqual([['2099-01-07', 870, 90]])
 
   await expect(button(page, 'Next: Preview')).toHaveCount(0)
   await invite(page).check()
@@ -379,7 +379,7 @@ test('the week shows what the chosen interviewers have, and no more than someone
   await zone.selectOption('Asia/Tokyo')
   await expect(list(mia).first()).toContainText('Tuesday 6 Jan 2099, 17:00 to')
   await expect(dialog(mia)).toContainText('Times in Asia/Tokyo')
-  expect(await marked(mia)).toEqual([['2099-01-07', 900, 60]])
+  await expect.poll(() => marked(mia)).toEqual([['2099-01-07', 900, 60]])
   // A busy time can be chosen, also on its block.
   await blocks.first().click({ position: { x: 10, y: 10 } })
   await expect(date(mia)).toHaveValue('2099-01-06')
@@ -402,7 +402,7 @@ test('the week shows what the chosen interviewers have, and no more than someone
 
   // Not the one that is being changed.
   await button(mia, 'Edit').click()
-  expect(await marked(mia)).toEqual([['2099-01-06', 1020, 60]])
+  await expect.poll(() => marked(mia)).toEqual([['2099-01-06', 1020, 60]])
   await expect(dialog(mia).getByText(none)).toBeVisible()
   await mia.keyboard.press('Escape')
 
@@ -454,9 +454,9 @@ test('the week does without its data, and the form without a mouse', async ({
   await time(page).focus()
   await page.keyboard.type('1015AM')
   await minutes(page).fill('45')
-  expect(await marked(page)).toEqual([['2099-09-09', 615, 45]])
+  await expect.poll(() => marked(page)).toEqual([['2099-09-09', 615, 45]])
   await minutes(page).fill('120')
-  expect(await marked(page)).toEqual([['2099-09-09', 615, 120]])
+  await expect.poll(() => marked(page)).toEqual([['2099-09-09', 615, 120]])
   await expect(mark(page)).toBeInViewport()
   await minutes(page).press('Enter')
   await expect(dialog(page)).toHaveCount(0)
