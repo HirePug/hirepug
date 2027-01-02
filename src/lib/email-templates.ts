@@ -359,6 +359,8 @@ export const notificationSettingsSchema = z.object({
   answerEmails: z.boolean(),
   mentionsInApp: z.boolean(),
   mentionEmails: z.boolean(),
+  rsvpsInApp: z.boolean(),
+  rsvpEmails: z.boolean(),
 })
 export type NotificationSettings = z.output<typeof notificationSettingsSchema>
 

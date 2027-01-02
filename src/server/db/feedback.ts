@@ -10,6 +10,7 @@ import {
   interviewChanged,
   placeInEmail,
   toZonedTime,
+  whenText,
 } from '#/lib/interviews.ts'
 import type { InterviewVersion } from '#/lib/interviews.ts'
 import { renderCalendar } from '#/server/calendar.ts'
@@ -42,6 +43,7 @@ import {
   organization,
   user,
 } from '#/server/db/schema.ts'
+import { rsvpActions } from '#/server/rsvp-link.ts'
 
 // Data access for what the team adds to an application: notes and interviews, with
 // reviews in db/reviews.ts. As everywhere, the viewer comes from the caller's
@@ -268,6 +270,8 @@ export function listInterviews(viewer: Viewer, applicationId: string) {
       includeCandidate: interview.includeCandidate,
       notes: interview.notes,
       status: interview.status,
+      candidateRsvp: interview.candidateRsvp,
+      candidateRsvpAt: interview.candidateRsvpAt,
       /** Whether anyone was. */
       invited: sql<boolean>`${interview.invitesSent} > 0`,
       candidateInvited: sql<boolean>`exists (select 1 from ${emailMessage} where ${invitesCandidate(interview.id)})`,
@@ -347,6 +351,8 @@ const comparable = (version: InterviewVersion) => [
   ...[...version.interviewerIds].sort(),
 ]
 
+const staysAt = (startsAt: Date) => eq(interview.startsAt, startsAt)
+
 /** Updates an interview, or adds one when there is no id. */
 export function saveInterview(
   viewer: Viewer,
@@ -419,7 +425,12 @@ export function saveInterview(
     const [saved] = interviewId
       ? await tx
           .update(interview)
-          .set(values)
+          .set({
+            ...values,
+            // The candidate answered for the time that it had.
+            candidateRsvp: sql`case when ${staysAt(startsAt)} then ${interview.candidateRsvp} else 'pending' end`,
+            candidateRsvpAt: sql`case when ${staysAt(startsAt)} then ${interview.candidateRsvpAt} end`,
+          })
           .where(isScheduled(viewer, applicationId, interviewId))
           .returning({ id: interview.id })
       : await tx
@@ -522,11 +533,7 @@ async function emailInterview(
 
   const place = placeInEmail(locationType, locationOrLink)
   const details = [
-    `When: ${startsAt.toLocaleString('en-GB', {
-      dateStyle: 'full',
-      timeStyle: 'short',
-      timeZone,
-    })} (${timeZone.replaceAll('_', ' ')})`,
+    `When: ${whenText(startsAt, timeZone)}`,
     `Length: ${durationMinutes} minutes`,
     place && `Where: ${place}`,
   ]
@@ -570,6 +577,7 @@ async function emailInterview(
         senderId,
         prefix: method === 'REQUEST' && candidateKnows ? 'Changed: ' : '',
         details: paragraphs(details, instructionsFor(method)),
+        action: method === 'REQUEST' ? rsvpActions(interviewId) : undefined,
         interviewId,
         // Or the candidate would turn up.
         dailyLimit:

@@ -386,6 +386,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
       startsAt: interview.startsAt,
       locationType: interview.locationType,
       locationOrLink: interview.locationOrLink,
+      candidateRsvp: interview.candidateRsvp,
     })
     .from(interview)
     .where(
@@ -415,6 +416,7 @@ export function listPipeline(viewer: Viewer, jobId: string) {
         startsAt: next.startsAt,
         locationType: next.locationType,
         locationOrLink: next.locationOrLink,
+        candidateRsvp: next.candidateRsvp,
       },
     })
     .from(application)

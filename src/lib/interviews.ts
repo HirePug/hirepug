@@ -9,6 +9,11 @@ export const interviewStatuses = {
   canceled: 'Canceled',
 }
 
+/** What a candidate can answer to an invitation. */
+export const rsvpAnswers = ['accepted', 'declined'] as const
+export type RsvpAnswer = (typeof rsvpAnswers)[number]
+export const candidateRsvps = ['pending', ...rsvpAnswers] as const
+
 export const locationTypes = {
   video: 'Video call',
   phone: 'Phone call',
@@ -122,6 +127,15 @@ export function toZonedTime(at: Date, timeZone: string) {
     time: `${parts.hour}:${parts.minute}`,
   }
 }
+
+/** The time of an interview for the candidate, in its own time zone. Only on the
+ * server: browsers write dates a little differently. */
+export const whenText = (startsAt: Date, timeZone: string) =>
+  `${startsAt.toLocaleString('en-GB', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone,
+  })} (${timeZone.replaceAll('_', ' ')})`
 
 /** The moment at which clocks in a time zone show this date and time. */
 export function fromZonedTime(date: string, time: string, timeZone: string) {

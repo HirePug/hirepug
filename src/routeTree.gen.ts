@@ -22,6 +22,7 @@ import { Route as AuthTwoFactorRouteImport } from './routes/_auth/two-factor'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as EmbedOrgSlugRouteImport } from './routes/embed/$orgSlug'
+import { Route as RsvpTokenRouteImport } from './routes/rsvp.$token'
 import { Route as AppDashboardIndexRouteImport } from './routes/_app/dashboard/index'
 import { Route as AppDashboardFeedRouteImport } from './routes/_app/dashboard/feed'
 import { Route as AppDashboardNotificationsRouteImport } from './routes/_app/dashboard/notifications'
@@ -140,6 +141,11 @@ const ApiVersionRoute = ApiVersionRouteImport.update({
 const EmbedOrgSlugRoute = EmbedOrgSlugRouteImport.update({
   id: '/embed/$orgSlug',
   path: '/embed/$orgSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RsvpTokenRoute = RsvpTokenRouteImport.update({
+  id: '/rsvp/$token',
+  path: '/rsvp/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppDashboardIndexRoute = AppDashboardIndexRouteImport.update({
@@ -455,6 +461,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
+  '/rsvp/$token': typeof RsvpTokenRoute
   '/dashboard/feed': typeof AppDashboardFeedRoute
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/profile': typeof AppDashboardProfileRoute
@@ -522,6 +529,7 @@ export interface FileRoutesByTo {
   '/two-factor': typeof AuthTwoFactorRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
+  '/rsvp/$token': typeof RsvpTokenRoute
   '/dashboard/feed': typeof AppDashboardFeedRoute
   '/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/dashboard/profile': typeof AppDashboardProfileRoute
@@ -593,6 +601,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/embed/$orgSlug': typeof EmbedOrgSlugRouteWithChildren
+  '/rsvp/$token': typeof RsvpTokenRoute
   '/_app/dashboard/feed': typeof AppDashboardFeedRoute
   '/_app/dashboard/notifications': typeof AppDashboardNotificationsRoute
   '/_app/dashboard/profile': typeof AppDashboardProfileRoute
@@ -664,6 +673,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/version'
     | '/embed/$orgSlug'
+    | '/rsvp/$token'
     | '/dashboard/feed'
     | '/dashboard/notifications'
     | '/dashboard/profile'
@@ -731,6 +741,7 @@ export interface FileRouteTypes {
     | '/two-factor'
     | '/api/health'
     | '/api/version'
+    | '/rsvp/$token'
     | '/dashboard/feed'
     | '/dashboard/notifications'
     | '/dashboard/profile'
@@ -801,6 +812,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/version'
     | '/embed/$orgSlug'
+    | '/rsvp/$token'
     | '/_app/dashboard/feed'
     | '/_app/dashboard/notifications'
     | '/_app/dashboard/profile'
@@ -866,6 +878,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   ApiVersionRoute: typeof ApiVersionRoute
   EmbedOrgSlugRoute: typeof EmbedOrgSlugRouteWithChildren
+  RsvpTokenRoute: typeof RsvpTokenRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAvatarCandidateIdRoute: typeof ApiAvatarCandidateIdRoute
   ApiBillingFakeCheckoutRoute: typeof ApiBillingFakeCheckoutRoute
@@ -975,6 +988,13 @@ declare module '@tanstack/react-router' {
       path: '/embed/$orgSlug'
       fullPath: '/embed/$orgSlug'
       preLoaderRoute: typeof EmbedOrgSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/rsvp/$token': {
+      id: '/rsvp/$token'
+      path: '/rsvp/$token'
+      fullPath: '/rsvp/$token'
+      preLoaderRoute: typeof RsvpTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/dashboard/': {
@@ -1523,6 +1543,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   ApiVersionRoute: ApiVersionRoute,
   EmbedOrgSlugRoute: EmbedOrgSlugRouteWithChildren,
+  RsvpTokenRoute: RsvpTokenRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAvatarCandidateIdRoute: ApiAvatarCandidateIdRoute,
   ApiBillingFakeCheckoutRoute: ApiBillingFakeCheckoutRoute,

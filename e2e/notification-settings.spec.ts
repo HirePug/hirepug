@@ -20,6 +20,8 @@ const switches = [
   'Answers from candidates Email',
   'Mentions In app',
   'Mentions Email',
+  'Accepted or declined interviews In app',
+  'Accepted or declined interviews Email',
 ]
 const toggle = (page: Page, name: string) =>
   page.getByRole('switch', { name, exact: true })
@@ -103,13 +105,14 @@ test('each control is saved at once, with the keyboard alone', async ({
   ).toBeVisible()
   await expect(
     page.getByText(
-      'These settings are only for you, and only for this organization. Emails about your interviews always come at once.',
+      'These settings are only for you, and only for this organization. Invitations and changes to interviews you take part in always come by email, at once.',
     ),
   ).toBeVisible()
   await expect(page.getByRole('rowheader')).toHaveText([
     'New applicationsFor the jobs whose hiring team you are on, if you can see their candidates.',
     'Answers from candidatesFor the jobs you lead, and the candidates you wrote to.',
     'MentionsWhen a teammate mentions you in a note, by name or in a group.',
+    'Accepted or declined interviewsWhen a candidate answers the invitation to an interview you added.',
   ])
   await expect(page.getByRole('columnheader')).toHaveText([
     'Type',
@@ -285,7 +288,11 @@ test('quick changes, and those of another tab, do not undo each other', async ({
   for (const tab of [page, other]) {
     await tab.reload()
     for (const name of switches) {
-      const isOn = ['New applications In app', 'Answers from candidates In app']
+      const isOn = [
+        'New applications In app',
+        'Answers from candidates In app',
+        ...switches.slice(-2),
+      ]
       await expect(toggle(tab, name)).toBeChecked({
         checked: isOn.includes(name),
       })
@@ -612,7 +619,7 @@ test('the controls wait for the scripts, and fit on a phone', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Narrow Settings')
-  await page.setViewportSize({ width: 375, height: 1100 })
+  await page.setViewportSize({ width: 375, height: 1300 })
   const release = await holdScripts(page)
   await page.goto(path, { waitUntil: 'commit' })
   for (const name of switches) await expect(toggle(page, name)).toBeDisabled()

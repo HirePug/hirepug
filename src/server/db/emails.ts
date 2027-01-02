@@ -352,6 +352,8 @@ export async function findNotificationSettings(
       answerEmails: member.answerEmails,
       mentionsInApp: member.mentionsInApp,
       mentionEmails: member.mentionEmails,
+      rsvpsInApp: member.rsvpsInApp,
+      rsvpEmails: member.rsvpEmails,
     })
     .from(member)
     .where(isMember(orgId, userId))
@@ -534,7 +536,8 @@ export async function emailCandidates(
     prefix?: string
     /** Added below the text. */
     details?: string
-    action?: EmailAction
+    /** Not in the copy that the team reads. */
+    action?: EmailAction | EmailAction[]
     footer?: string
     interviewId?: string
     attach?: (to: { name: string; email: string }) => EmailMessage['calendar']

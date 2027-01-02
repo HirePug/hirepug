@@ -320,6 +320,8 @@ describe('the settings', () => {
     answerEmails: true,
     mentionsInApp: true,
     mentionEmails: true,
+    rsvpsInApp: true,
+    rsvpEmails: true,
   }
   const meeting = {
     date: '2099-01-05',
@@ -343,6 +345,8 @@ describe('the settings', () => {
       choose(cem, { answerEmails: false }),
       choose(cem, { mentionsInApp: false }),
       choose(cem, { mentionEmails: false }),
+      choose(cem, { rsvpsInApp: false }),
+      choose(cem, { rsvpEmails: false }),
     ])
     expect(await findNotificationSettings(orgId, cem.userId)).toEqual({
       applicationsInApp: false,
@@ -351,6 +355,8 @@ describe('the settings', () => {
       answerEmails: false,
       mentionsInApp: false,
       mentionEmails: false,
+      rsvpsInApp: false,
+      rsvpEmails: false,
     })
     expect(await findNotificationSettings(orgId, ada.userId)).toEqual(allOn)
   })

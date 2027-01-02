@@ -208,7 +208,7 @@ test('someone who applies shows for the team, whatever emails they want', async 
   await expect(page.getByText('No notifications yet')).toBeVisible()
   await expect(
     page.getByText(
-      'New applications, answers from candidates and mentions show up here. You choose which under "Notification settings".',
+      'New applications, answers from candidates, mentions and accepted or declined interviews show up here. You choose which under "Notification settings".',
     ),
   ).toBeVisible()
   await expect(markAll(page)).toHaveCount(0)

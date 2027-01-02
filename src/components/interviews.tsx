@@ -153,6 +153,18 @@ export function Interviews({
                     {!interview.includeCandidate && (
                       <Badge variant="outline">Team only</Badge>
                     )}
+                    {interview.candidateRsvp !== 'pending' ? (
+                      <Badge variant="outline">
+                        {interview.candidateRsvp === 'accepted'
+                          ? 'Accepted'
+                          : 'Declined'}
+                      </Badge>
+                    ) : (
+                      interview.status === 'scheduled' &&
+                      interview.candidateInvited && (
+                        <Badge variant="outline">No answer yet</Badge>
+                      )
+                    )}
                   </div>
                   <p className="wrap-anywhere">
                     {interview.durationMinutes} minutes with{' '}

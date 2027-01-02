@@ -27,6 +27,8 @@ import {
   Send,
   Star,
   Tag,
+  ThumbsDown,
+  ThumbsUp,
   Undo2,
   UserPlus,
 } from 'lucide-react'
@@ -1110,6 +1112,8 @@ const activityIcons = {
   interview_changed: CalendarClock,
   interview_completed: CalendarCheck,
   interview_canceled: CalendarX,
+  interview_accepted: ThumbsUp,
+  interview_declined: ThumbsDown,
 } satisfies Record<Activity['type'], unknown>
 
 function Entries({
@@ -1249,6 +1253,18 @@ function describe(
       return (
         <>
           {who} canceled the interview of {time}
+        </>
+      )
+    case 'interview_accepted':
+      return (
+        <>
+          {candidate} accepted the interview of {time}
+        </>
+      )
+    case 'interview_declined':
+      return (
+        <>
+          {candidate} declined the interview of {time}
         </>
       )
   }

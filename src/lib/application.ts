@@ -145,6 +145,9 @@ export const activityTypes = [
   'interview_changed',
   'interview_completed',
   'interview_canceled',
+  // By the candidate.
+  'interview_accepted',
+  'interview_declined',
 ] as const
 
 /** Stages can be renamed and deleted, so the timeline keeps its own copy. */

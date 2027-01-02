@@ -700,6 +700,7 @@ it('puts the next interview of each application on its card', async () => {
     startsAt: sooner,
     locationType: 'video',
     locationOrLink: 'Office',
+    candidateRsvp: 'pending',
   })
   const running = await plan({ startsAt: now })
   expect((await card('Grace'))!.interview!.startsAt).toEqual(now)

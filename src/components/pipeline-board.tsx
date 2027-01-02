@@ -387,6 +387,7 @@ function NextInterview({
   startsAt,
   locationType,
   locationOrLink,
+  candidateRsvp,
 }: NonNullable<BoardCard['interview']>) {
   const hydrated = useHydrated()
   const day = (at: Date) => dayIn(at, viewerTimeZone())
@@ -397,6 +398,7 @@ function NextInterview({
     >
       Interview
       {hydrated && ` ${describeDay(day(startsAt), day(new Date())).brief}`}
+      {candidateRsvp !== 'pending' && `, ${candidateRsvp}`}
       {locationType === 'video' && isLink(locationOrLink) && (
         <VideoIcon
           role="img"

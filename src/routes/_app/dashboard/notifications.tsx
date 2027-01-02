@@ -97,7 +97,7 @@ function Notifications() {
     <>
       <PageHeader
         title="Notification settings"
-        description="These settings are only for you, and only for this organization. Emails about your interviews always come at once."
+        description="These settings are only for you, and only for this organization. Invitations and changes to interviews you take part in always come by email, at once."
       />
       <Table aria-label="Notification settings">
         <TableHeader>
@@ -187,6 +187,25 @@ function Notifications() {
                 labelledBy="mentions email"
                 checked={settings.mentionEmails}
                 onChange={(mentionEmails) => save({ mentionEmails })}
+              />
+            }
+          />
+          <Type
+            id="rsvps"
+            name="Accepted or declined interviews"
+            description="When a candidate answers the invitation to an interview you added."
+            inApp={
+              <Toggle
+                labelledBy="rsvps in-app"
+                checked={settings.rsvpsInApp}
+                onChange={(rsvpsInApp) => save({ rsvpsInApp })}
+              />
+            }
+            email={
+              <Toggle
+                labelledBy="rsvps email"
+                checked={settings.rsvpEmails}
+                onChange={(rsvpEmails) => save({ rsvpEmails })}
               />
             }
           />

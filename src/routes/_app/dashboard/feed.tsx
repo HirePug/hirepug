@@ -51,6 +51,10 @@ function describe(item: Notification) {
       return `New answer ${item.isFromCandidate ? 'from' : 'about'} ${item.candidate}`
     case 'mention':
       return `${personName(item.author)} mentioned you in a note about ${item.candidate}`
+    case 'interview_accepted':
+      return `${item.candidate} accepted the interview`
+    case 'interview_declined':
+      return `${item.candidate} declined the interview`
   }
 }
 
@@ -59,6 +63,8 @@ const tabs = {
   application: undefined,
   answer: 'emails',
   mention: 'notes',
+  interview_accepted: undefined,
+  interview_declined: undefined,
 } as const
 
 /** The last error of any button here. Not undefined, which would dismiss all
@@ -141,8 +147,9 @@ function Feed() {
       </div>
       {items.length === 0 ? (
         <EmptyState title="No notifications yet">
-          New applications, answers from candidates and mentions show up here.
-          You choose which under "Notification settings".
+          New applications, answers from candidates, mentions and accepted or
+          declined interviews show up here. You choose which under "Notification
+          settings".
         </EmptyState>
       ) : (
         <div className="grid grid-cols-1 justify-items-start gap-5">

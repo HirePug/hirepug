@@ -6,9 +6,10 @@ import type { Tx } from '#/server/db/client.ts'
 import { applicationAttempt } from '#/server/db/schema.ts'
 import { getEnv } from '#/server/env.ts'
 
-// `application_attempt.ip` holds eight kinds of keys: the bare IP address of an
+// `application_attempt.ip` holds nine kinds of keys: the bare IP address of an
 // application, two for "Email me this link", one for a used solution of the spam
-// check, one for the emails that visitors of a company cause, two for what someone
+// check, one for the emails that visitors of a company cause, one for
+// the answers of candidates to an invitation, two for what someone
 // who is signed in adds to page sections, and one for the test events of a company.
 // No IP address starts with one of these.
 const LINK_FROM = 'link-from:'
@@ -18,12 +19,14 @@ const VISITOR_EMAIL = 'visitor-email:'
 const PHOTO_UPLOAD = 'photo-upload:'
 const VIDEO_SAVE = 'video-save:'
 const TEST_EVENT = 'test-event:'
+const RSVP = 'rsvp:'
 
 const MAX_PER_IP = 5
 const MAX_PER_EMAIL = 3
 const MAX_PHOTO_UPLOADS = 50
 const MAX_VIDEO_SAVES = 20
 const MAX_TEST_EVENTS = 10
+const MAX_RSVPS = 10
 
 /** Deletes what no longer counts: after a day for `VISITOR_EMAIL`, after an
  * hour for `LINK_TO`, and after ten minutes for the others. So no challenge may
@@ -72,6 +75,10 @@ const allow = (key: string, max: number) =>
  * five in the last ten minutes.
  */
 export const allowApplication = (ip: string) => allow(ip, MAX_PER_IP)
+
+/** Counts an answer to an invitation from this IP address. False when there were
+ * already ten in the last ten minutes. */
+export const allowRsvp = (ip: string) => allow(RSVP + ip, MAX_RSVPS)
 
 /** Counts a photo that someone uploads for a page section. False when there were
  * already fifty in the last ten minutes. */

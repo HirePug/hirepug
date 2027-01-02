@@ -38,7 +38,11 @@ import {
   unsentStatuses,
 } from '#/lib/email-templates.ts'
 import type { EmailDelay, EmailDraft } from '#/lib/email-templates.ts'
-import { interviewStatuses, locationTypes } from '#/lib/interviews.ts'
+import {
+  candidateRsvps,
+  interviewStatuses,
+  locationTypes,
+} from '#/lib/interviews.ts'
 import { intervals, planIds } from '#/server/billing/plans.ts'
 import {
   defaultFormSettings,
@@ -232,6 +236,8 @@ export const member = pgTable(
     answerEmails: boolean().notNull().default(true),
     mentionsInApp: boolean().notNull().default(true),
     mentionEmails: boolean().notNull().default(true),
+    rsvpsInApp: boolean().notNull().default(true),
+    rsvpEmails: boolean().notNull().default(true),
     /** Applications after this go into the next daily email. */
     digestedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
@@ -914,6 +920,10 @@ export const interview = pgTable(
     createdBy: uuid().references(() => user.id, { onDelete: 'set null' }),
     // How many versions of the calendar invitation were sent. 0: not invited.
     invitesSent: integer().notNull().default(0),
+    /** What the candidate answered for this time, see db/rsvp.ts. */
+    candidateRsvp: text({ enum: candidateRsvps }).notNull().default('pending'),
+    /** When. Empty while it is pending. */
+    candidateRsvpAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -1103,7 +1113,15 @@ export const notification = pgTable(
     userId: uuid()
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
-    type: text({ enum: ['application', 'answer', 'mention'] }).notNull(),
+    type: text({
+      enum: [
+        'application',
+        'answer',
+        'mention',
+        'interview_accepted',
+        'interview_declined',
+      ],
+    }).notNull(),
     applicationId: applicationId(),
     /** The note with a mention. */
     noteId: uuid().references(() => note.id, { onDelete: 'cascade' }),
