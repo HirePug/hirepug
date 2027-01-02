@@ -320,7 +320,7 @@ function Entry({
             label="Remove"
             ariaLabel={`Remove ${hostname}`}
             title={`Remove ${hostname}?`}
-            description="Its records no longer count. To use this domain again, you add it again and create a new TXT record."
+            description={`${status === 'verified' ? `Your careers page is no longer shown at ${hostname}. ` : ''}Its records no longer count. To use this domain again, you add it again and create a new TXT record.`}
             busy={busy !== undefined}
             onConfirm={remove}
           />

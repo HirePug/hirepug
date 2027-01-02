@@ -63,10 +63,14 @@ async function add(page: Page, hostname: string) {
   await button(page, 'Add domain').click()
 }
 
-async function remove(page: Page, hostname: string) {
+/** `isShown`: whether the domain is verified, so that its page goes offline. */
+async function remove(page: Page, hostname: string, isShown = false) {
   await button(page, `Remove ${hostname}`).click()
   const question = page.getByRole('alertdialog')
   await expect(question).toContainText(`Remove ${hostname}?`)
+  const offline = `Your careers page is no longer shown at ${hostname}.`
+  if (isShown) await expect(question).toContainText(offline)
+  else await expect(question).not.toContainText(offline)
   await question.getByRole('button', { name: 'Remove' }).click()
 }
 
@@ -189,7 +193,7 @@ test.describe('where careers domains are on', () => {
       section(page).getByText('Verified', { exact: true }),
     ).toBeVisible()
 
-    await remove(page, host)
+    await remove(page, host, true)
     await expect(field(page)).toHaveValue('')
     await expect(notYet(page)).toBeVisible()
     await add(page, host)
@@ -301,6 +305,13 @@ test.describe('where careers domains are on', () => {
     await add(page, host)
     await button(page, 'Check').click()
     await expect(page.getByText(`for ${host}.`)).toBeVisible()
+    // Verified, both the page and the question have a longer text with it.
+    await setRecords({
+      [host]: { cname: [target] },
+      [`_hirepug.${host}`]: { txt: [await txtValue(page)] },
+    })
+    await button(page, 'Check').click()
+    await expect(shownAt(page, host)).toBeVisible()
     await button(page, `Remove ${host}`).click()
     await expect(page.getByRole('alertdialog')).toBeVisible()
     for (const box of ['html', '[role=alertdialog]']) {
@@ -735,7 +746,7 @@ test.describe('where careers domains are on', () => {
       expect(await ask(name, ip)).toBe(200)
     }
 
-    await remove(page, host)
+    await remove(page, host, true)
     await expect(field(page)).toBeVisible()
     expect(await statusOn(request, own, '/')).toBe(404)
     expect(await ask(host, otherIp)).toBe(404)

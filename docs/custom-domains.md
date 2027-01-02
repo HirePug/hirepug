@@ -60,7 +60,7 @@ https:// {
 }
 ```
 
-Caddy passes the `Host` header on, sets `X-Forwarded-For` and leads `http://` to `https://` by itself. Ports 80 and 443 must be open. Keep Caddy's data folder when you replace its container, or it asks for every certificate again.
+Caddy passes the `Host` header on, sets `X-Forwarded-For` and redirects `http://` to `https://` by itself. Ports 80 and 443 must be open. Keep Caddy's data folder when you replace its container, or it asks for every certificate again.
 
 ### Try it
 
