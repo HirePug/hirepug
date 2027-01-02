@@ -8,6 +8,7 @@ import {
   expect,
   it,
   onTestFinished,
+  vi,
 } from 'vitest'
 import { newJob } from '#/components/job-form.tsx'
 import type { RsvpAnswer } from '#/lib/interviews.ts'
@@ -306,6 +307,25 @@ describe('an answer', () => {
     expect(await entries()).toEqual(['interview_accepted'])
     expect(await notified()).toHaveLength(1)
     expect(await told()).toHaveLength(1)
+  })
+
+  it('is the newest in the timeline when it is saved last, also when it began first', async () => {
+    const db = getDb()
+    const transaction = db.transaction.bind(db)
+    // The other tab answers after this one began, and is done before it.
+    vi.spyOn(db, 'transaction').mockImplementationOnce((save) =>
+      transaction(async (tx) => {
+        await answer('declined')
+        return save(tx)
+      }),
+    )
+    await answer('accepted')
+    expect(await shown()).toBe('accepted')
+    expect((await find()).timeline.slice(0, 2)).toMatchObject([
+      { type: 'interview_accepted' },
+      { type: 'interview_declined' },
+    ])
+    expect(await entries()).toHaveLength(2)
   })
 
   it('is gone when the interview moves, and only then', async () => {

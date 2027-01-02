@@ -1,4 +1,4 @@
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, ne, sql } from 'drizzle-orm'
 import { whenText } from '#/lib/interviews.ts'
 import type { RsvpAnswer } from '#/lib/interviews.ts'
 import { isNotOver } from '#/server/db/applications.ts'
@@ -96,6 +96,8 @@ export const saveRsvp = (
         applicationId,
         type,
         data: { startsAt: startsAt.toISOString() },
+        // Not when `tx` began: another answer may have been saved since then.
+        createdAt: sql`clock_timestamp()`,
       })
       // Nobody, when they have left or cannot see the application any more.
       const organizer = (await listJobTeam(organizationId, jobId, tx)).filter(

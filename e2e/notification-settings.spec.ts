@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import type { Page, Request, Route } from '@playwright/test'
 import {
   addTeammate,
@@ -619,6 +620,8 @@ test('the controls wait for the scripts, and fit on a phone', async ({
   page,
 }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Narrow Settings')
+  // At once, so that no colour is measured while it changes.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 375, height: 1300 })
   const release = await holdScripts(page)
   await page.goto(path, { waitUntil: 'commit' })
@@ -639,13 +642,62 @@ test('the controls wait for the scripts, and fit on a phone', async ({
       ].map((box) => box.scrollWidth - box.clientWidth),
     ),
   ).toEqual([0, 0, 0])
-  for (const one of [
-    page.getByRole('columnheader', { name: 'In app' }),
-    page.getByRole('columnheader', { name: 'Email' }),
-    choice(page),
-    ...switches.map((name) => toggle(page, name)),
-  ])
-    await expect(one).toBeInViewport({ ratio: 1 })
+  const controls = [choice(page), ...switches.map((name) => toggle(page, name))]
+  for (const one of controls) await expect(one).toBeInViewport({ ratio: 1 })
+  // Each has its column beside it: on its own line, and right before it.
+  const places = await page.getByRole('cell').evaluateAll((cells) =>
+    cells.map((cell) => {
+      const name = cell.querySelector('[aria-hidden]')!
+      const text = name.getBoundingClientRect()
+      const control = cell
+        .querySelector('[role=switch], [role=combobox]')!
+        .getBoundingClientRect()
+      return {
+        name: name.textContent,
+        gap: Math.round(control.left - text.right),
+        isBeside:
+          text.top >= control.top - 5 && text.bottom <= control.bottom + 5,
+      }
+    }),
+  )
+  expect(places).toEqual(
+    Array.from({ length: 4 }, () => ['In app', 'Email'])
+      .flat()
+      .map((name) => ({ name, gap: 8, isBeside: true })),
+  )
+  const widths = await page
+    .getByRole('rowheader')
+    .evaluateAll((types) =>
+      types.map((type) => type.lastElementChild!.getBoundingClientRect().width),
+    )
+  expect(widths).toHaveLength(4)
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(250)
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze()
+  expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([])
+
+  // The words beside a switch turn it too.
+  await page
+    .getByRole('row', { name: /^Mentions/ })
+    .getByText('In app', { exact: true })
+    .click()
+  await expect(toggle(page, 'Mentions In app')).not.toBeChecked()
+
+  await page.setViewportSize({ width: 1280, height: 720 })
+  for (const name of ['In app', 'Email']) {
+    await expect(
+      page.getByRole('columnheader', { name, exact: true }),
+    ).toBeInViewport({ ratio: 1 })
+    // Only there.
+    await expect(
+      page
+        .getByRole('table')
+        .getByText(name, { exact: true })
+        .filter({ visible: true }),
+    ).toHaveCount(1)
+  }
+  for (const one of controls) await expect(one).toBeVisible()
 })
 
 test.describe('with billing on', () => {
