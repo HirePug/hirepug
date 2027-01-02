@@ -3,7 +3,6 @@ import type {
   Browser,
   ConsoleMessage,
   FrameLocator,
-  Locator,
   Page,
 } from '@playwright/test'
 import {
@@ -13,6 +12,7 @@ import {
   createDraft,
   expect,
   holdScripts,
+  isHydrated,
   newVisitor,
   publishJob,
   queryDatabase,
@@ -130,11 +130,6 @@ async function expectJobAgain(visitor: Page, list: string, title: string) {
   await expect(visitor.getByRole('heading', { name: title })).toBeVisible()
   expect(visitor.url()).toBe(address)
 }
-
-const isHydrated = (part: Locator) =>
-  part.evaluate((node) =>
-    Object.keys(node).some((key) => key.startsWith('__react')),
-  )
 
 for (const [name, path, pug] of [
   ['a careers page', `/jobs/${refused}`, true],

@@ -14,9 +14,13 @@ import { FailedPage, NotFoundPage } from '#/components/problem-page.tsx'
 
 export const Route = createFileRoute('/jobs/$orgSlug/$jobSlug')({
   validateSearch: appliedSearch,
-  loader: ({ params, cause }) => {
-    countsViews.onLoad(cause, params)
-    return getPublicJob({ data: params })
+  loader: {
+    // What was loaded ahead can be old, so it is not shown in the meantime.
+    staleReloadMode: 'blocking',
+    handler: ({ params, cause }) => {
+      countsViews.onLoad(cause, params)
+      return getPublicJob({ data: params })
+    },
   },
   onEnter: countsViews.onEnter,
   shouldReload: onlyOnEnter,

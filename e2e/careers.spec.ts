@@ -10,6 +10,7 @@ import {
   holdReload,
   holdScripts,
   holdSending,
+  isHydrated,
   leaveQuestion,
   newVisitor,
   publishDraft,
@@ -964,6 +965,141 @@ test('a jump in the history to another job opens that job anew', async ({
       await expect(visitor).toHaveURL(list)
       await expect(at.getByRole('link', { name: /Baker/ })).toBeVisible()
     }
+  }
+})
+
+test('a job that was loaded ahead is never shown as it was then', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Owner', 'Long Lookers')
+  const list = (await publishJob(page, 'Acrobat')).replace(/\/acrobat$/, '')
+  const change = (set: string) =>
+    queryDatabase(
+      'open',
+      `update job set ${set} where slug = 'acrobat' and organization_id =
+         (select id from organization where slug = $1)`,
+      ['long-lookers'],
+    )
+  using site = await website(script(baseURL, 'data-org="long-lookers"'))
+  const visitor = await newVisitor(browser, baseURL)
+  // Remembers the old text and the form, however short they were there.
+  await visitor.addInitScript(() =>
+    new MutationObserver(() => {
+      const body = document.querySelector('body')
+      if (!body) return
+      if (body.innerText.includes('Swings high')) body.dataset.old = ''
+      if (body.innerText.includes('Full name')) body.dataset.form = ''
+    }).observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    }),
+  )
+  const asksForJob = /_serverFn.*acrobat/
+
+  for (const at of [visitor, widget(visitor)]) {
+    const body = at.locator('body')
+    const link = at.getByRole('link', { name: /Acrobat/ })
+    const name = at.getByLabel('Full name')
+    const openList = async () => {
+      await change(
+        `title = 'Acrobat', description = 'Swings high', status = 'open'`,
+      )
+      await visitor.mouse.move(0, 0)
+      await visitor.goto(at === visitor ? list : site.url)
+      await expect.poll(() => isHydrated(link)).toBe(true)
+    }
+    /** Opens the list, and loads the job ahead as it is then. */
+    const loadAhead = async (by: 'hover' | 'focus') => {
+      await openList()
+      const loaded = visitor.waitForResponse(
+        async (response) =>
+          asksForJob.test(response.url()) &&
+          (await response.text()).includes('Swings high'),
+      )
+      await link[by]()
+      await loaded
+    }
+    /** Holds the next answers about the job. */
+    const hold = async () => {
+      const held = Promise.withResolvers<void>()
+      await visitor.route(asksForJob, async (route) => {
+        await held.promise
+        await route.continue()
+      })
+      return async () => {
+        held.resolve()
+        await expect(at.getByText('Loading…')).toHaveCount(0)
+        await visitor.unroute(asksForJob)
+      }
+    }
+    const expectNew = async () => {
+      await expect(at.getByRole('heading', { name: 'Juggler' })).toBeVisible()
+      await expect(at.getByText('Swings low')).toBeVisible()
+      await expect(body).not.toHaveAttribute('data-old')
+    }
+    const toNew = `title = 'Juggler', description = 'Swings low'`
+
+    for (const by of ['hover', 'focus'] as const) {
+      await loadAhead(by)
+      await change(toNew)
+      const release = await hold()
+      const asked = visitor.waitForRequest(asksForJob)
+      if (by === 'hover') await link.click()
+      else await visitor.keyboard.press('Enter')
+      await asked
+      // The list stays for a second before this.
+      await expect(at.getByText('Loading…')).toBeVisible()
+      await expect(body).not.toHaveAttribute('data-old')
+      await release()
+      await expectNew()
+    }
+
+    // Right after pointing.
+    await openList()
+    await change(toNew)
+    await link.click()
+    await expectNew()
+    if (at === visitor) {
+      // At the form, nothing is loaded again and nothing is cleared.
+      await name.fill('Alma Ahead')
+      let asks = 0
+      visitor.on('request', (request) => {
+        if (asksForJob.test(request.url())) asks++
+      })
+      await at.getByRole('link', { name: 'Apply for this job' }).click()
+      await expect(visitor).toHaveURL(/#apply$/)
+      await visitor.waitForLoadState('networkidle')
+      await expect(name).toHaveValue('Alma Ahead')
+      expect(asks).toBe(0)
+      visitor.removeAllListeners('request')
+    }
+
+    await loadAhead('hover')
+    await change(`status = 'closed'`)
+    await link.click()
+    await expect(
+      at.getByText(
+        at === visitor ? 'Page not found' : 'This job is no longer open',
+      ),
+    ).toBeVisible()
+    await expect(body).not.toHaveAttribute('data-old')
+    await expect(body).not.toHaveAttribute('data-form')
+
+    await loadAhead('hover')
+    await change(toNew)
+    await visitor.context().setOffline(true)
+    await link.click()
+    await expect(
+      at.getByRole('heading', { name: 'This page could not be loaded' }),
+    ).toBeVisible()
+    await expect(body).not.toHaveAttribute('data-old')
+    await visitor.context().setOffline(false)
+    await at.getByRole('link', { name: 'Try again' }).click()
+    await expectNew()
   }
 })
 

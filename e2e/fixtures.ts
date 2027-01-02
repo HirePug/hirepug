@@ -733,6 +733,12 @@ export async function website(body: string) {
   }
 }
 
+/** Whether the page's scripts have taken this part over. */
+export const isHydrated = (part: Locator) =>
+  part.evaluate((node) =>
+    Object.keys(node).some((key) => key.startsWith('__react')),
+  )
+
 export const widget = (page: Page) =>
   page.frameLocator('iframe[title="Open jobs"]')
 
