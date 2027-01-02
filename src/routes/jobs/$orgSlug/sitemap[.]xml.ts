@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { careersUrl } from '#/server/careers-url.ts'
+import { careersUrl, domainCompany } from '#/server/careers-url.ts'
 import { listOpenJobs } from '#/server/db/jobs.ts'
 import { findOrganizationBySlug } from '#/server/db/organizations.ts'
 
@@ -7,6 +7,10 @@ export const Route = createFileRoute('/jobs/$orgSlug/sitemap.xml')({
   server: {
     handlers: {
       GET: async ({ params }) => {
+        // Its addresses are not on a company's own domain.
+        if (domainCompany.getStore()) {
+          return new Response('Not found', { status: 404 })
+        }
         const organization = await findOrganizationBySlug(params.orgSlug)
         if (!organization) return new Response('Not found', { status: 404 })
         const jobs = await listOpenJobs(organization.id)

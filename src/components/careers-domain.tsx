@@ -58,6 +58,9 @@ export function CareersDomain({
   const added = useRef(false)
   const name = useRef<HTMLParagraphElement>(null)
   const id = entry?.id
+  const shownThere =
+    entry &&
+    `Your careers page is also shown at ${entry.hostname}. The links that HirePug makes and its emails still use the address above.`
   // The form went away with the focus. A screen reader then reads the domain out.
   useLayoutEffect(() => {
     if (id && added.current && document.activeElement === document.body) {
@@ -70,9 +73,17 @@ export function CareersDomain({
       title="Careers domain"
       description="Claim an address of your own for your careers page."
     >
-      <p className="max-w-[65ch] leading-normal">
-        Your careers page isn't shown at your own domain yet. That comes in a
-        coming update. Until then, keep sharing the link above.
+      {/* As high as the longer text, so that the buttons below stay in place
+          after a check. */}
+      <p
+        data-text={shownThere}
+        className="grid max-w-[65ch] leading-normal wrap-anywhere *:[grid-area:1/1] before:invisible before:content-[attr(data-text)] before:[grid-area:1/1]"
+      >
+        <span>
+          {entry?.status === 'verified'
+            ? shownThere
+            : 'Once your domain is verified, your careers page is also shown there.'}
+        </span>
       </p>
       {entry ? (
         <Entry

@@ -8,7 +8,7 @@ HirePug is configured with environment variables. The app checks them when it st
 | `AUTH_SECRET`                                                                       | required                | Secret for signing sessions, at least 32 characters. Generate one with `openssl rand -base64 32`.                                                                 |
 | `APP_URL`                                                                           | `http://localhost:3000` | Public base URL, used in emails and links.                                                                                                                        |
 | `CAREERS_URL`                                                                       | not set                 | Optional separate hostname for careers pages, such as `https://jobs.example.com`. See below.                                                                      |
-| `CUSTOM_DOMAINS_ENABLED`                                                            | `false`                 | Lets companies claim a domain of their own for their careers page. Nothing is served on it yet. See [custom domains](#custom-domains).                            |
+| `CUSTOM_DOMAINS_ENABLED`                                                            | `false`                 | Careers pages at a domain of the company's own. HirePug then answers 404 on any hostname it does not know. See [custom domains](#custom-domains).                 |
 | `CUSTOM_DOMAIN_CNAME_TARGET`                                                        | not set                 | Required with `CUSTOM_DOMAINS_ENABLED`. The hostname that companies point their CNAME record at, such as `sites.example.com`.                                     |
 | `DNS_DRIVER`                                                                        | `system`                | `system`: asks the DNS servers of the machine. `fake`: reads `dns.json` in `STORAGE_LOCAL_PATH`, for tests, and only with `APP_URL` on `localhost`.               |
 | `SHOW_POWERED_BY`                                                                   | `true`                  | Shows the "Powered by HirePug" link on careers pages.                                                                                                             |
@@ -55,7 +55,11 @@ Point both hostnames at the same app. Your reverse proxy must pass the original 
 
 With `CUSTOM_DOMAINS_ENABLED=true`, owners and admins can claim a subdomain of their own, such as `jobs.acme.com`, under Settings, Careers page. To prove that it is theirs, they create two DNS records: a CNAME record that points at `CUSTOM_DOMAIN_CNAME_TARGET`, and a TXT record with a code. A bare domain such as `acme.com` is not supported, because it cannot have a CNAME record.
 
-**A domain can only be verified for now. HirePug does not serve anything on it yet**, so companies keep sharing the usual address of their careers page.
+A verified domain shows the company's careers page and its open jobs, with the application form, and nothing else of HirePug. The links that HirePug makes, its emails, the job feeds, the sitemap and the canonical tags for search engines still use the usual address.
+
+HirePug does not get certificates for these domains: your reverse proxy does. [Custom domains](custom-domains.md) explains how to set that up.
+
+**With this setting on, HirePug answers only on the hostnames of `APP_URL` and `CAREERS_URL`, and on verified domains.** On any other hostname or IP address it answers 404, except for `/api/health` and the check that the reverse proxy asks.
 
 `CUSTOM_DOMAIN_CNAME_TARGET` is a hostname only, without `https://`, a path or a dot at its end. HirePug looks the records up when someone presses "Check", and every day at 04:00 UTC. It must be able to reach a DNS server. When the records of a verified domain are missing for 7 days, the domain has to be verified again, and the company's owners and admins get an email.
 

@@ -16,6 +16,12 @@ export { expect }
 
 export const password = 'correct horse battery'
 
+/** A picture of one pixel. */
+export const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+)
+
 /** Every visitor gets their own IP, so sign-in rate limits do not add up. */
 function visitorHeaders() {
   return { 'X-Forwarded-For': `10.0.${randomInt(256)}.${randomInt(1, 255)}` }

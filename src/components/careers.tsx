@@ -70,9 +70,9 @@ export function CareersLayout({
           params={{ orgSlug: organization.slug }}
           className="inline-flex min-h-11 items-center gap-3 text-xl font-bold wrap-anywhere"
         >
-          {organization.logoUrl ? (
+          {organization.logoPath ? (
             <img
-              src={organization.logoUrl}
+              src={organization.logoPath}
               alt=""
               className="h-10 max-w-40 object-contain"
             />

@@ -52,6 +52,7 @@ import { Route as ApiBillingFakeCheckoutRouteImport } from './routes/api/billing
 import { Route as ApiCalendarFileRouteImport } from './routes/api/calendar/$file'
 import { Route as ApiExportKindRouteImport } from './routes/api/export.$kind'
 import { Route as ApiFilesFileIdRouteImport } from './routes/api/files.$fileId'
+import { Route as ApiInternalDomainCheckRouteImport } from './routes/api/internal/domain-check'
 import { Route as ApiLogoOrgIdRouteImport } from './routes/api/logo.$orgId'
 import { Route as ApiSectionImageFileIdRouteImport } from './routes/api/section-image.$fileId'
 import { Route as ApiWebhooksCreemRouteImport } from './routes/api/webhooks/creem'
@@ -297,6 +298,11 @@ const ApiFilesFileIdRoute = ApiFilesFileIdRouteImport.update({
   path: '/api/files/$fileId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiInternalDomainCheckRoute = ApiInternalDomainCheckRouteImport.update({
+  id: '/api/internal/domain-check',
+  path: '/api/internal/domain-check',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiLogoOrgIdRoute = ApiLogoOrgIdRouteImport.update({
   id: '/api/logo/$orgId',
   path: '/api/logo/$orgId',
@@ -495,6 +501,7 @@ export interface FileRoutesByFullPath {
   '/api/calendar/$file': typeof ApiCalendarFileRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
+  '/api/internal/domain-check': typeof ApiInternalDomainCheckRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/section-image/$fileId': typeof ApiSectionImageFileIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
@@ -564,6 +571,7 @@ export interface FileRoutesByTo {
   '/api/calendar/$file': typeof ApiCalendarFileRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
+  '/api/internal/domain-check': typeof ApiInternalDomainCheckRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/section-image/$fileId': typeof ApiSectionImageFileIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
@@ -637,6 +645,7 @@ export interface FileRoutesById {
   '/api/calendar/$file': typeof ApiCalendarFileRoute
   '/api/export/$kind': typeof ApiExportKindRoute
   '/api/files/$fileId': typeof ApiFilesFileIdRoute
+  '/api/internal/domain-check': typeof ApiInternalDomainCheckRoute
   '/api/logo/$orgId': typeof ApiLogoOrgIdRoute
   '/api/section-image/$fileId': typeof ApiSectionImageFileIdRoute
   '/api/webhooks/creem': typeof ApiWebhooksCreemRoute
@@ -710,6 +719,7 @@ export interface FileRouteTypes {
     | '/api/calendar/$file'
     | '/api/export/$kind'
     | '/api/files/$fileId'
+    | '/api/internal/domain-check'
     | '/api/logo/$orgId'
     | '/api/section-image/$fileId'
     | '/api/webhooks/creem'
@@ -779,6 +789,7 @@ export interface FileRouteTypes {
     | '/api/calendar/$file'
     | '/api/export/$kind'
     | '/api/files/$fileId'
+    | '/api/internal/domain-check'
     | '/api/logo/$orgId'
     | '/api/section-image/$fileId'
     | '/api/webhooks/creem'
@@ -851,6 +862,7 @@ export interface FileRouteTypes {
     | '/api/calendar/$file'
     | '/api/export/$kind'
     | '/api/files/$fileId'
+    | '/api/internal/domain-check'
     | '/api/logo/$orgId'
     | '/api/section-image/$fileId'
     | '/api/webhooks/creem'
@@ -897,6 +909,7 @@ export interface RootRouteChildren {
   ApiCalendarFileRoute: typeof ApiCalendarFileRoute
   ApiExportKindRoute: typeof ApiExportKindRoute
   ApiFilesFileIdRoute: typeof ApiFilesFileIdRoute
+  ApiInternalDomainCheckRoute: typeof ApiInternalDomainCheckRoute
   ApiLogoOrgIdRoute: typeof ApiLogoOrgIdRoute
   ApiSectionImageFileIdRoute: typeof ApiSectionImageFileIdRoute
   ApiWebhooksCreemRoute: typeof ApiWebhooksCreemRoute
@@ -1210,6 +1223,13 @@ declare module '@tanstack/react-router' {
       path: '/api/files/$fileId'
       fullPath: '/api/files/$fileId'
       preLoaderRoute: typeof ApiFilesFileIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/internal/domain-check': {
+      id: '/api/internal/domain-check'
+      path: '/api/internal/domain-check'
+      fullPath: '/api/internal/domain-check'
+      preLoaderRoute: typeof ApiInternalDomainCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/logo/$orgId': {
@@ -1571,6 +1591,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCalendarFileRoute: ApiCalendarFileRoute,
   ApiExportKindRoute: ApiExportKindRoute,
   ApiFilesFileIdRoute: ApiFilesFileIdRoute,
+  ApiInternalDomainCheckRoute: ApiInternalDomainCheckRoute,
   ApiLogoOrgIdRoute: ApiLogoOrgIdRoute,
   ApiSectionImageFileIdRoute: ApiSectionImageFileIdRoute,
   ApiWebhooksCreemRoute: ApiWebhooksCreemRoute,

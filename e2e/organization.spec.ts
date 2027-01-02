@@ -1,9 +1,4 @@
-import { expect, signUpWithCompany, test } from './fixtures.ts'
-
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-  'base64',
-)
+import { expect, png, signUpWithCompany, test } from './fixtures.ts'
 
 test('an owner edits the organization and its logo', async ({ page }) => {
   await signUpWithCompany(page, 'Owner', 'Old Name')

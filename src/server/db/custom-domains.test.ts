@@ -237,6 +237,61 @@ describe('the check', () => {
   })
 })
 
+describe('the company of a hostname', () => {
+  const shown = async (name = host) =>
+    (await domains.findDomainCompany(name))?.slug
+
+  it('is there only while the domain is verified', async () => {
+    const entry = await add()
+    expect(await shown()).toBeUndefined()
+    await check(orgA, entry.id)
+    expect((await entryOf(orgA))!.status).toBe('failed')
+    expect(await shown()).toBeUndefined()
+
+    createRecords(entry)
+    await check(orgA, entry.id)
+    expect(await domains.findDomainCompany(host)).toEqual({
+      id: orgA,
+      slug: 'acme',
+    })
+    for (const name of ['JOBS.Acme.com', 'jobs.acme.com.']) {
+      expect(await shown(name)).toBe('acme')
+    }
+    for (const name of ['', 'acme.com', 'x.jobs.acme.com', 'jobs.acme.com\0']) {
+      expect(await shown(name)).toBeUndefined()
+    }
+    getEnv().CUSTOM_DOMAINS_ENABLED = false
+    expect(await shown()).toBeUndefined()
+    getEnv().CUSTOM_DOMAINS_ENABLED = true
+
+    await domains.removeCustomDomain(orgA, ada, entry.id)
+    expect(await shown()).toBeUndefined()
+  })
+
+  it('stays during the 7 days without records, and goes after them', async () => {
+    const entry = await add()
+    createRecords(entry)
+    await check(orgA, entry.id)
+    cname = {}
+    const start = Date.now()
+    await check(orgA, entry.id)
+    setNow(start + 6 * DAY)
+    await check(orgA, entry.id)
+    expect(await shown()).toBe('acme')
+    setNow(start + 8 * DAY)
+    await check(orgA, entry.id)
+    expect(await shown()).toBeUndefined()
+  })
+
+  it('goes with its company', async () => {
+    const entry = await add()
+    createRecords(entry)
+    await check(orgA, entry.id)
+    await getDb().delete(organization).where(eq(organization.id, orgA))
+    expect(await shown()).toBeUndefined()
+  })
+})
+
 describe('two companies with one hostname', () => {
   it('both can add it, and only one can have it verified', async () => {
     const a = await add()
@@ -304,7 +359,11 @@ describe('the daily check', () => {
   const start = Date.now()
   const emails = () =>
     getDb()
-      .select({ to: emailMessage.to, subject: emailMessage.subject })
+      .select({
+        to: emailMessage.to,
+        subject: emailMessage.subject,
+        body: emailMessage.body,
+      })
       .from(emailMessage)
       .where(eq(emailMessage.organizationId, orgA))
       .orderBy(emailMessage.to)
@@ -358,9 +417,12 @@ describe('the daily check', () => {
     setNow(start + 9 * DAY)
     await domains.checkAllCustomDomains()
     const subject = `Your careers domain ${host} is no longer verified`
+    const body = expect.stringContaining(
+      'so this careers domain of Acme is no longer verified, and your careers page is no longer shown there.',
+    )
     expect(await emails()).toEqual([
-      { to: 'ada@x.com', subject },
-      { to: 'adam@x.com', subject },
+      { to: 'ada@x.com', subject, body },
+      { to: 'adam@x.com', subject, body },
     ])
     expect((await auditOf(orgA)).slice(2)).toEqual([
       `HirePug: The careers domain ${host} is no longer verified`,

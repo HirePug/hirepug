@@ -25,6 +25,8 @@ Database migrations run every time the app container starts. Data is kept in two
 
 HirePug serves plain HTTP. Put a reverse proxy with HTTPS, such as Caddy or nginx, in front of it. It must pass on the `Host` header and set `X-Forwarded-For`. If requests pass more than one proxy, set [`TRUSTED_PROXIES`](configuration.md#visitor-addresses). It must also wait up to 10 minutes for the answer under `/api/export/`, or large CSV exports fail: nginx waits 60 seconds by default.
 
+To show careers pages at the companies' own domains, such as `jobs.acme.com`, see [custom domains](custom-domains.md).
+
 ### Using the published image
 
 Instead of building HirePug yourself, you can run the image that each release publishes. In `docker-compose.yml`, replace `build: .` with:

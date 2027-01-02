@@ -10,13 +10,19 @@ import { createIsomorphicFn } from '@tanstack/react-start'
 import { getRequestUrl } from '@tanstack/react-start/server'
 import { useLayoutEffect } from 'react'
 import { hideDrawerEntry } from '#/components/back-closes.ts'
-import { isCareersHost } from '#/server/careers-url.ts'
+import { domainCompany, isCareersHost } from '#/server/careers-url.ts'
 import { routeTree } from './routeTree.gen'
 
-const onCareersHost = createIsomorphicFn()
-  .server(() => isCareersHost(getRequestUrl()))
+/** What the addresses leave out on a hostname with careers pages only: "/jobs" on
+ * the separate one, and the company too on its own domain. */
+const careersPrefix = createIsomorphicFn()
+  .server(() => {
+    const company = domainCompany.getStore()
+    if (company) return `/jobs/${company.slug}`
+    return isCareersHost(getRequestUrl()) ? '/jobs' : undefined
+  })
   // Set by the root route.
-  .client(() => document.documentElement.hasAttribute('data-careers-host'))
+  .client(() => document.documentElement.dataset.careersPrefix)
 
 /** Marks the scripts that HirePug adds to a page itself, see server.ts. */
 const scriptNonce = createIsomorphicFn().server(() => ({
@@ -27,19 +33,19 @@ const scriptNonce = createIsomorphicFn().server(() => ({
  * On the separate careers hostname, /acme is the page /jobs/acme. Because every
  * path gets the prefix, nothing else of the app can be reached there.
  */
-const careersRewrite: LocationRewrite = {
+const careersRewrite = (prefix: string): LocationRewrite => ({
   input: ({ url }) => {
     // Careers pages show logos, and photos in their sections.
     if (!/^\/api\/(logo|section-image)\//.test(url.pathname)) {
-      url.pathname = `/jobs${url.pathname}`
+      url.pathname = prefix + url.pathname
     }
     return url
   },
   output: ({ url }) => {
-    url.pathname = url.pathname.replace(/^\/jobs(?=\/)/, '')
+    url.pathname = url.pathname.replace(new RegExp(`^${prefix}(?=/|$)`), '')
     return url
   },
-}
+})
 
 export function getRouter() {
   const queryClient = new QueryClient({
@@ -60,6 +66,7 @@ export function getRouter() {
       },
     }),
   })
+  const prefix = careersPrefix()
   let opening: string | undefined
   // From the moment that "Loading…" comes until a page is there.
   let isLoadingShown = false
@@ -78,8 +85,8 @@ export function getRouter() {
   }
   const router = createRouter({
     routeTree,
-    context: { queryClient },
-    rewrite: onCareersHost() ? careersRewrite : undefined,
+    context: { queryClient, careersPrefix: prefix },
+    rewrite: prefix ? careersRewrite(prefix) : undefined,
     ssr: scriptNonce(),
     // The page that the browser opened is in its place before it is ready, and
     // someone may have scrolled since. So the router then leaves it there.

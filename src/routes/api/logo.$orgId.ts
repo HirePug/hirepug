@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { detectImage } from '#/lib/image-type.ts'
 import { isUuid } from '#/lib/schemas.ts'
+import { domainCompany } from '#/server/careers-url.ts'
 import { findLogoKey } from '#/server/db/organizations.ts'
 import { getStorageDriver } from '#/server/drivers/storage/index.ts'
 
@@ -8,7 +9,9 @@ export const Route = createFileRoute('/api/logo/$orgId')({
   server: {
     handlers: {
       GET: async ({ params }) => {
-        const valid = isUuid(params.orgId)
+        const company = domainCompany.getStore()
+        const valid =
+          isUuid(params.orgId) && (!company || company.id === params.orgId)
         const key = valid ? await findLogoKey(params.orgId) : null
         const body = key ? await getStorageDriver().get(key) : null
         const type = body && detectImage(body)?.type
