@@ -723,3 +723,20 @@ test('a company name that changes elsewhere is no change of this page', async ({
   await expect(page).toHaveURL('/settings/team')
   expect(asked).toEqual([])
 })
+
+test('a space more in a template is no change that keeps a newer text out', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Spaced Template')
+  await open(page, '/settings/templates')
+  await openLink('Interview invitation')(page)
+  const subject = page.getByLabel('Subject')
+  await subject.fill(`${await subject.inputValue()} `)
+  const other = await page.context().newPage()
+  await open(other, page.url())
+  await other.getByLabel('Subject').fill('Written There')
+  await button(other, 'Save template').click()
+  await expect(other).toHaveURL('/settings/templates')
+  await comeBack(page)
+  await expect(subject).toHaveValue('Written There')
+})

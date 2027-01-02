@@ -182,7 +182,7 @@ function TemplateEditor() {
   // Not when a teammate deleted it: the text is all that is left.
   if (saved.id && keysOf(shown).some((key) => shown[key] !== saved[key])) {
     const follow = (key: 'name' | 'subject' | 'body') =>
-      draft[key] === shown[key] ? saved[key] : draft[key]
+      draft[key].trim() === shown[key].trim() ? saved[key] : draft[key]
     const files = followFiles(draft.files, shown.files, saved.files)
     // An older note would hide that the files need a look.
     if (attachmentProblem(files)) setStatus(undefined)
