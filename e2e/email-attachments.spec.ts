@@ -632,6 +632,82 @@ test('a file that the server gave a tidied name stays removed', async ({
   await expect(files(page)).toHaveText(['x.pdf'])
 })
 
+/** Saves the open template "Visit", which has x.pdf, with one more file, and
+ * removes that before the list is loaded again. Lets it load when called. */
+async function saveAndRemove(page: Page, name: string) {
+  await choose(page, page, pdf(name))
+  const held = await holdSending(page)
+  await button(page, 'Save template').click()
+  await expect(button(page, 'Save template')).toBeDisabled()
+  await button(page, 'All templates').click()
+  await link(page, 'Edit Visit').click()
+  await expect(files(page)).toHaveText(['x.pdf'])
+  const load = await holdReload(page)
+  held.release()
+  await button(page, `Remove ${name}`).click()
+  await expect(files(page)).toHaveText(['x.pdf'])
+  await expect(page.getByText('Saving…', { exact: true })).toBeVisible()
+  return load
+}
+
+for (const [about, company, name, stored] of [
+  [
+    'a reply address in its name',
+    'Leaflet Repliers',
+    'reply+0123456789abcdef0123456789abcdef.pdf',
+    'reply.pdf',
+  ],
+  [
+    'a very long name',
+    'Leaflet Stretchers',
+    `start ${'x'.repeat(200)}.pdf`,
+    `${'x'.repeat(196)}.pdf`,
+  ],
+] as const)
+  test(`a file with ${about} stays removed`, async ({ page }) => {
+    await signUpWithCompany(page, 'Olga Owner', company)
+    await addTemplate(page, 'Visit', pdf('x.pdf'))
+    await link(page, 'Edit Visit').click()
+    const load = await saveAndRemove(page, name)
+    const other = await page.context().newPage()
+    await other.goto(page.url())
+    await expect(files(other)).toHaveText(['x.pdf', stored])
+    load()
+    await expect(page.getByText('Saving…', { exact: true })).toHaveCount(0)
+    await expect(files(page)).toHaveText(['x.pdf'])
+    await expect(previewFiles(page)).toHaveText(['x.pdf'])
+    await button(page, 'Save template').click()
+    await link(page, 'Edit Visit').click()
+    await page.unroute('**/_serverFn/**')
+    await page.reload()
+    await expect(button(page, 'Add files')).toBeEnabled()
+    await expect(files(page)).toHaveText(['x.pdf'])
+  })
+
+test("a teammate's file with a similar name is shown in the place of a removed one", async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Leaflet Swappers')
+  await addTemplate(page, 'Visit', pdf('x.pdf'))
+  await link(page, 'Edit Visit').click()
+  const load = await saveAndRemove(page, 'my cv.pdf')
+  const teammate = await page.context().newPage()
+  await teammate.goto(page.url())
+  await button(teammate, 'Remove my cv.pdf').click()
+  await choose(teammate, teammate, pdf('cv.pdf'))
+  await button(teammate, 'Save template').click()
+  await expect(link(teammate, 'Edit Visit')).toBeVisible()
+  load()
+  await expect(page.getByText('Saving…', { exact: true })).toHaveCount(0)
+  await expect(files(page)).toHaveText(['x.pdf', 'cv.pdf'])
+  await expect(previewFiles(page)).toHaveText(['x.pdf', 'cv.pdf'])
+  await expect(page.getByText('You have unsaved changes.')).toHaveCount(0)
+  await page.unroute('**/_serverFn/**')
+  await page.reload()
+  await expect(button(page, 'Add files')).toBeEnabled()
+  await expect(files(page)).toHaveText(['x.pdf', 'cv.pdf'])
+})
+
 test('a rejection starts with the files of its template', async ({ page }) => {
   test.slow()
   await signUpWithCompany(page, 'Olga Owner', 'Gentle Refusers')

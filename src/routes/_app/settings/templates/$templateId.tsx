@@ -101,10 +101,14 @@ const idsOf = (files: Attachment[]) => files.map(({ id }) => id).join()
 const areSame = (files: Attachment[], others: Attachment[]) =>
   idsOf(files) === idsOf(others)
 
-/** A name without what the server can take out of it. It also cuts the start of a
- * very long one. */
-const visibleName = (name: string) =>
-  name.replace(/[\s\p{Cc}\p{Bidi_Control}]/gu, '')
+/** The name that the server gives a file: the same as `cleanFileName` there. */
+const storedName = (name: string) =>
+  name
+    .replace(/\s+/g, ' ')
+    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, '')
+    .replace(/reply(\+|%2b)[0-9a-f]{32}/gi, 'reply')
+    .slice(-200)
+    .trim()
 
 /** The saved files without those that were removed from the draft, and then those
  * that were added to it. `shown` is what was saved until now. */
@@ -125,7 +129,7 @@ function followFiles(
       !before?.file ||
       isIn(draft, before) ||
       before.size !== file.size ||
-      !visibleName(before.name).endsWith(visibleName(file.name))
+      storedName(before.name) !== file.name
     )
   })
   const added = draft.filter((file) => !isIn(shown, file) && !isIn(saved, file))
