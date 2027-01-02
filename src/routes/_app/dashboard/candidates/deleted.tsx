@@ -78,7 +78,7 @@ const above = new Map<string, string[]>()
 /** The title of this page, while it is open. */
 let title: HTMLHeadingElement | null = null
 
-/** What had the focus before it went to the messages. */
+/** The control outside the messages that had the focus, or was clicked, last. */
 let cameFrom: EventTarget | null = null
 
 /** Whether the last thing that the viewer did was with a key. :focus-visible does
@@ -106,11 +106,13 @@ function closeRefusal(id: string) {
   if (!(focus instanceof HTMLElement) || message?.dataset.testid !== id) return
   // An open dialog takes the focus back itself.
   if (document.querySelector('[role=alertdialog]')) return
+  // What sonner gives the focus to now can be from an earlier message.
+  const back = cameFrom
   // First, or sonner takes it along when the last message goes: someone can have
-  // gone on by then. What it gives the focus to can be from an earlier message.
+  // gone on by then.
   focus.blur()
-  if (cameFrom instanceof HTMLElement) cameFrom.focus({ preventScroll: true })
-  if (document.activeElement !== cameFrom) focusPlace(id)
+  if (back instanceof HTMLElement) back.focus({ preventScroll: true })
+  if (document.activeElement !== back) focusPlace(id)
 }
 
 /** Returns whether it worked. Says itself that the email address is taken. */
@@ -181,8 +183,18 @@ function RecentlyDeleted() {
     window.addEventListener(
       'focusin',
       ({ target, relatedTarget }) => {
-        if (isMessage(target) && !isMessage(relatedTarget))
-          cameFrom = relatedTarget
+        // Nothing had it when Tab starts from the page itself.
+        const control = isMessage(target) ? relatedTarget : target
+        if (control && !isMessage(control)) cameFrom = control
+      },
+      options,
+    )
+    // Safari does not give the focus to a button that is clicked.
+    window.addEventListener(
+      'click',
+      ({ target }) => {
+        if (target instanceof Element && !isMessage(target))
+          cameFrom = target.closest('a, button') ?? cameFrom
       },
       options,
     )

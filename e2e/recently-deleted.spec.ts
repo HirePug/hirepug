@@ -718,6 +718,69 @@ test('the focus goes back to the last control, not to one from before', async ({
   await expect(restore(page, 'Cem Three')).toBeFocused()
 })
 
+test('the focus goes back to the last control, also when the message was reached from nothing', async ({
+  page,
+}) => {
+  const company = 'Goodbyes From Nowhere'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const people = ['Ann One', 'Bob Two', 'Cem Three', 'Dee Four', 'Eva Five']
+  await addDeleted(company, [...people, 'Fay Six'])
+  await takeAddresses(company, people)
+  await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
+  for (const name of people) await refuse(page, name)
+  const expectNoFocus = () =>
+    expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName))
+      .toBe('BODY')
+  const close = async (name: string) => {
+    await closeButton(page, name).focus()
+    await page.keyboard.press('Enter')
+    await expect(refusal(page, name)).toHaveCount(0)
+    await expectNoFocus()
+  }
+  const leave = async (name: string) => {
+    await removeElsewhere(company, name)
+    await comeBack(page)
+    await expect(row(page, name)).toHaveCount(0)
+    await expect(refusal(page, name)).toHaveCount(0)
+  }
+  /** From the page itself. */
+  const tabTo = async (name: string) => {
+    await page.keyboard.press('Tab')
+    await expect(refusal(page, name)).toBeFocused()
+  }
+
+  // The newest message is the first one for Tab.
+  await restore(page, 'Bob Two').focus()
+  await close('Eva Five')
+  await tabTo('Dee Four')
+  await leave('Dee Four')
+  await expect(restore(page, 'Bob Two')).toBeFocused()
+
+  // The viewer has used another control in between.
+  await close('Cem Three')
+  const last = remove(page, 'Fay Six')
+  await last.focus()
+  await last.blur()
+  await expectNoFocus()
+  await tabTo('Bob Two')
+  await leave('Bob Two')
+  await expect(last).toBeFocused()
+
+  // Also one that did not get the focus from the click, as in Safari.
+  await last.blur()
+  await page.evaluate(() =>
+    window.addEventListener('mousedown', (event) => event.preventDefault()),
+  )
+  await restore(page, 'Cem Three').click()
+  await expect(refusal(page, 'Cem Three')).toHaveCount(1)
+  await expectNoFocus()
+  await closeButton(page, 'Ann One').focus()
+  await leave('Ann One')
+  await expect(restore(page, 'Cem Three')).toBeFocused()
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 375, height: 667 }, hasTouch: true })
 
@@ -820,6 +883,71 @@ test.describe('on a phone', () => {
     await expect(row(page, 'Person 4')).toBeFocused()
     await expect(message(page)).toHaveCount(0)
     expect(await scrollY(page)).toBe(before)
+  })
+
+  test('the page does not go back to the row after a scroll without a key, press or wheel', async ({
+    page,
+  }) => {
+    const company = 'Phone Scrolls'
+    await signUpWithCompany(page, 'Olga Owner', company)
+    await addDeleted(company, names)
+    await takeAddresses(company, ['Person 3'])
+    await page.goto(path)
+    await expect(restore(page, 'Person 1')).toBeEnabled()
+    const refuseThird = await hold(page, company, 'Person 3')
+    await restore(page, 'Person 3').press('Enter')
+    await restore(page, 'Person 1').press('Enter')
+    const restored = page.getByText('Person 1 was restored')
+    await expectAbove(page, 'Person 2', restored)
+
+    // As with the scrollbar or a screen reader.
+    const before = await page.evaluate(async () => {
+      window.scrollBy({ top: 700, behavior: 'instant' })
+      const { scrollY: y } = window
+      // The page hears of it with the next frame.
+      for (let frame = 0; frame < 3; frame++)
+        await new Promise(requestAnimationFrame)
+      return y
+    })
+    const expectStill = async () => {
+      expect(await scrollY(page)).toBe(before)
+      expect((await edges(row(page, 'Person 2'))).bottom).toBeLessThan(0)
+      await expect(row(page, 'Person 2')).toBeFocused()
+    }
+    await expectStill()
+    refuseThird()
+    await expect(refusal(page, 'Person 3')).toBeVisible()
+    await expectStill()
+    await expect(restored).toHaveCount(0, { timeout: 10_000 })
+    await expect(refusal(page, 'Person 3')).toBeVisible()
+    await expectStill()
+    await page.setViewportSize({ width: 375, height: 560 })
+    await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560)
+    await expectStill()
+  })
+
+  test('the row stays above the messages when the browser scrolls for someone who leaves', async ({
+    page,
+  }) => {
+    const company = 'Phone Departures'
+    await signUpWithCompany(page, 'Olga Owner', company)
+    await addDeleted(company, names)
+    await page.goto(path)
+    await expect(restore(page, 'Person 1')).toBeEnabled()
+    const restoreFirst = await hold(page, company, 'Person 1')
+    await restore(page, 'Person 1').press('Enter')
+    await restore(page, 'Person 5').focus()
+    await putEnd(page, 'Person 5', 660)
+    await page.keyboard.press('Enter')
+    await expectAbove(page, 'Person 6', message(page))
+    const before = await scrollY(page)
+    restoreFirst()
+    await expect(row(page, 'Person 1')).toHaveCount(0)
+    await expect(page.getByText('Person 1 was restored')).toBeVisible()
+    expect(await scrollY(page)).toBeLessThan(before)
+    // It is still kept in sight.
+    await page.setViewportSize({ width: 375, height: 500 })
+    await expectAbove(page, 'Person 6', page.getByText('Person 1 was restored'))
   })
 
   test('after a click or a tap, the page does not scroll for the focus', async ({
