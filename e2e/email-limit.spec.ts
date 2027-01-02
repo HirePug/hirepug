@@ -160,10 +160,23 @@ test.describe('with billing on', () => {
     const invite = dialog.getByRole('checkbox', { name: /Email the candidate/ })
     await invite.check()
     const alert = dialog.getByRole('alert')
+    // Used up while the email is read, which counted for nothing.
+    await setCount('Capped Kitchen', 1)
+    await dialog.getByRole('button', { name: 'Next: Preview' }).click()
+    const sendIt = dialog.getByRole('button', { name: 'Send and save' })
+    await expect(sendIt).toBeVisible()
+    await setCount('Capped Kitchen', 2)
+    await sendIt.click()
+    await expect(alert).toHaveText(
+      `${refusal} You can still save it without an email.`,
+    )
+    await expect(sendIt).toBeFocused()
+    await dialog.getByRole('button', { name: 'Back' }).click()
+    await expect(alert).toHaveCount(0)
     const button = (name: string) =>
       dialog.getByRole('button', { name, exact: true })
     for (const [width, box] of [
-      [1280, '480px'],
+      [1280, '1152px'],
       [375, '343px'],
     ] as const) {
       await page.setViewportSize({ width, height: 800 })
@@ -171,14 +184,18 @@ test.describe('with billing on', () => {
       await expect(dialog).toHaveCSS('width', box)
       for (const enter of [false, true]) {
         if (enter) await dialog.getByLabel('Start time').press('Enter')
-        else await button('Save').click()
+        else await button('Next: Preview').click()
         await expect(alert).toHaveText(
           `${refusal} You can still save it without an email.`,
         )
-        await expect(button('Save')).toBeEnabled()
-        await expectInView(dialog, [alert, button('Cancel'), button('Save')])
+        await expect(button('Next: Preview')).toBeEnabled()
+        await expectInView(dialog, [
+          alert,
+          button('Cancel'),
+          button('Next: Preview'),
+        ])
         await expect(
-          enter ? dialog.getByLabel('Start time') : button('Save'),
+          enter ? dialog.getByLabel('Start time') : button('Next: Preview'),
         ).toBeFocused()
       }
     }

@@ -6,6 +6,7 @@ import {
   expect,
   newVisitor,
   queryDatabase,
+  sendInvitation,
   signUpWithCompany,
   test,
 } from './fixtures.ts'
@@ -229,7 +230,7 @@ test('a row shows what the candidate answered', async ({ page, browser }) => {
   await dialog.getByLabel('Date', { exact: true }).fill('2099-01-06')
   await dialog.getByLabel('Start time').fill('14:00')
   await dialog.getByLabel(/^Email the candidate/).check()
-  await dialog.getByRole('button', { name: 'Save' }).click()
+  await sendInvitation(dialog)
   await expect(dialog).toHaveCount(0)
   await menu(page).getByRole('link', { name: 'Events', exact: true }).click()
   await expect(row(page, 'Per Answer')).toContainText('No answer yet')

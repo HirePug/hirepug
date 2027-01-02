@@ -2,7 +2,7 @@
 // also marks the ones that overlap.
 
 import { z } from 'zod'
-import { fromZonedTime } from '#/lib/interviews.ts'
+import { addDays, fromZonedTime } from '#/lib/interviews.ts'
 
 /** What the page "Events" can show. Its address has it. */
 export const eventViewSchema = z.object({
@@ -46,8 +46,7 @@ export function startOfDay(day: string, timeZone: string) {
 }
 
 /** The day after this one. */
-export const nextDay = (day: string) =>
-  new Date(Date.parse(day) + DAY).toISOString().slice(0, 10)
+export const nextDay = (day: string) => addDays(day, 1)
 
 /** The time, such as "13:30", in a zone. */
 export const timeIn = (at: Date, timeZone: string) =>

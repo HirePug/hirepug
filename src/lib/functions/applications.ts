@@ -690,7 +690,8 @@ export function showReviews(
 }
 
 /** Adds an interview, or changes `interview`, given as the form last showed it,
- * with what the form sent before.
+ * with what the form sent before. Returns the email to the candidate instead, and
+ * saves nothing, unless it is the one that was `previewed`.
  * Strict, or a change that does not say what it started from would add one. */
 export const saveInterview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
@@ -702,6 +703,7 @@ export const saveInterview = createServerFn({ method: 'POST' })
       interview: startedFromSchema.optional(),
       interviewerIds: z.array(id).max(100),
       sendEmail: z.boolean(),
+      previewed: z.string().max(64),
     }),
   )
   .handler(({ data: { applicationId, interview, ...input }, context }) =>
@@ -713,6 +715,30 @@ export const saveInterview = createServerFn({ method: 'POST' })
       interview && [interview, ...interview.attempts],
     ),
   )
+
+const weekSchema = z.object({
+  applicationId: id,
+  interviewId: id.optional(),
+  monday: interviewSchema.shape.date,
+  timeZone: interviewSchema.shape.timeZone,
+})
+
+export const listWeek = createServerFn()
+  .middleware([requireMember])
+  .validator(weekSchema)
+  .handler(({ data, context }) => feedback.listWeek(context.membership, data))
+
+/** What the interviewers have in a week, next to the form of an interview. */
+export const weekQuery = (data: z.infer<typeof weekSchema>) =>
+  queryOptions({
+    // Not with `jobsKey`: a save would wait for it.
+    queryKey: ['interview-week', data],
+    queryFn: ({ signal }) => listWeek({ data, signal }),
+    // A week that is opened again shows what is there by then.
+    gcTime: 0,
+    // Says at once that it failed. The form works without it.
+    retry: false,
+  })
 
 export const closeInterview = createServerFn({ method: 'POST' })
   .middleware([requireMember])

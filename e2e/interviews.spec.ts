@@ -916,7 +916,7 @@ test('an interview that a teammate changed says when the newer version is not th
   test.slow()
   const alert = dialog(page).getByRole('alert')
   const notLoaded =
-    'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try Save again in a moment.'
+    'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try again in a moment.'
   await openPerson(page, 'Hidden Talks')
   await plan(page, 'First')
   await expect(toasts(page)).toHaveCount(0, { timeout: 15_000 })

@@ -29,6 +29,7 @@ import type {
   TemplateKind,
   TemplateValues,
 } from '#/lib/email-templates.ts'
+import { CALENDAR_FILE } from '#/server/calendar.ts'
 import {
   countEmails,
   getBilling,
@@ -64,6 +65,7 @@ import {
   stageAutomation,
   user,
 } from '#/server/db/schema.ts'
+import { senderName } from '#/server/drivers/email/from.ts'
 import type { EmailMessage } from '#/server/drivers/email/index.ts'
 import { renderEmail } from '#/server/email-layout.ts'
 import type { EmailAction } from '#/server/email-layout.ts'
@@ -490,6 +492,31 @@ async function lockForEmails(tx: Tx, orgId: string, applicationIds: string[]) {
   }
 }
 
+/** An email as its candidate gets it, to read before it goes. */
+export type EmailPreview = {
+  from?: string
+  name: string
+  to: string
+  subject: string
+  body: string
+  /** The names of its buttons. Their links are secret. */
+  actions: string[]
+  footer: string
+  attachments: string[]
+  /** Another one when anything of the email is different. */
+  version: string
+}
+
+/** Stops an email that nobody has read as it is now, and everything that would be
+ * saved with it. */
+export class NotPreviewed extends Error {
+  email: EmailPreview
+  constructor(email: EmailPreview) {
+    super('This email was not read before it was sent.')
+    this.email = email
+  }
+}
+
 /**
  * Emails the candidates of one or more applications. Fills in the placeholders
  * for each of them. Leaves out the sample job, the only one with sample
@@ -523,6 +550,7 @@ export async function emailCandidates(
     dailyLimit,
     schedule,
     automaticStageId,
+    previewed,
   }: {
     /** The team member who sends it. Without one, a full name that could contain
      * a link is shortened. */
@@ -554,6 +582,9 @@ export async function emailCandidates(
     /** The stage whose automatic email this is. Nobody reads it before it goes,
      * so a full name that could contain a link is shortened here too. */
     automaticStageId?: string
+    /** The `version` of the email that the sender has read, or '' for none. Fails
+     * with `NotPreviewed` when the email is another one. */
+    previewed?: string
   },
 ) {
   // Not in the validator, whose errors are not for people to read.
@@ -648,19 +679,38 @@ export async function emailCandidates(
       )
       continue
     }
+    const calendar = attach?.({ name, email })
+    const content = { body, action, footer: footer ?? defaultFooter(company) }
+    if (previewed !== undefined) {
+      const shown = {
+        from: sender && senderName(sender.name),
+        name,
+        to: email,
+        subject,
+        body,
+        actions: [action ?? []].flat().map(({ label }) => label),
+        footer: content.footer,
+        attachments: [
+          ...files.map((item) => item.name),
+          ...(calendar ? [CALENDAR_FILE] : []),
+        ],
+      }
+      // A file can be replaced by another one with the same name.
+      const version = digest(
+        shown,
+        files.map(({ id }) => id),
+      )
+      if (version !== previewed) throw new NotPreviewed({ ...shown, version })
+    }
     await queueEmail(
       tx,
       record,
       {
         to: email,
         subject,
-        ...renderEmail({
-          body,
-          action,
-          footer: footer ?? defaultFooter(company),
-        }),
+        ...renderEmail(content),
         ...(await senderHeaders(tx, applicationId, sender)),
-        calendar: attach?.({ name, email }),
+        calendar,
       },
       files,
     )

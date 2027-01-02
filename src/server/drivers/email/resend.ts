@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
+import { CALENDAR_FILE } from '#/server/calendar.ts'
 import { senderNamed } from '#/server/drivers/email/from.ts'
 import type { EmailDriver } from '#/server/drivers/email/index.ts'
 import { getEnv } from '#/server/env.ts'
@@ -35,7 +36,7 @@ export const resendDriver: EmailDriver = {
     const attached = [...(files ?? [])]
     if (calendar) {
       attached.push({
-        name: 'interview.ics',
+        name: CALENDAR_FILE,
         type: `text/calendar; charset=utf-8; method=${calendar.method}`,
         content: Buffer.from(calendar.content),
       })

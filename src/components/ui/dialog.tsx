@@ -220,6 +220,26 @@ function DialogTitle({
   )
 }
 
+/** For the title of a step in a dialog, which gets the focus when the step opens.
+ * From there, Shift+Tab would leave the dialog, which it cannot. */
+const stepTitle = {
+  tabIndex: -1,
+  onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Tab' || !event.shiftKey) return
+    event.preventDefault()
+    const buttons = event.currentTarget
+      .closest('[role=dialog]')
+      ?.querySelectorAll('button')
+    buttons?.[buttons.length - 1]?.focus()
+  },
+}
+
+/** For the buttons of a dialog with steps, which change in place. The second click
+ * of a double click must not press what is there by then. */
+const ignoreSecondClick = (event: React.MouseEvent) => {
+  if (event.detail > 1) event.preventDefault()
+}
+
 function DialogDescription({
   className,
   ...props
@@ -247,4 +267,6 @@ export {
   DialogTrigger,
   closeTopDialog,
   fieldsAboveBottom,
+  ignoreSecondClick,
+  stepTitle,
 }
