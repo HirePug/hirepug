@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
+  comeBack,
   composer,
   createDraft,
   expect,
@@ -24,6 +25,9 @@ const field = (within: Page | Locator) =>
   within.getByRole('group', { name: 'Attachments' })
 const files = (within: Page | Locator) =>
   field(within).getByRole('listitem').locator('bdi')
+/** Of the template editor. */
+const previewFiles = (page: Page) =>
+  page.getByRole('region', { name: 'Preview' }).getByRole('listitem')
 const problem = (within: Page | Locator) => field(within).getByRole('alert')
 const message = (within: Page | Locator) =>
   within.getByRole('textbox', { name: 'Message' })
@@ -414,9 +418,7 @@ test('a template that is opened again during its save keeps the files of both', 
   const unsaved = page.getByText('You have unsaved changes.')
   const expectFiles = async (...names: string[]) => {
     await expect(files(page)).toHaveText(names)
-    await expect(
-      page.getByRole('region', { name: 'Preview' }).getByRole('listitem'),
-    ).toHaveText(names)
+    await expect(previewFiles(page)).toHaveText(names)
   }
   /** Saves with one more file, and opens the template again before the answer. */
   const saveAndReopen = async (name: string, ...before: string[]) => {
@@ -534,6 +536,100 @@ test('a template that is opened again during its save keeps the files of both', 
   await expect(save).toBeDisabled()
   await button(page, 'Remove big.pdf').click()
   await expect(save).toBeEnabled()
+})
+
+test('a template that a teammate saves while it is open shows their file, and keeps the error at the files', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Leaflet Keepers')
+  await addTemplate(page, 'Visit', pdf('x.pdf'))
+  await link(page, 'Edit Visit').click()
+  const teammate = await page.context().newPage()
+  const open = async (tab: Page) => {
+    await tab.goto(page.url())
+    await expect(button(tab, 'Add files')).toBeEnabled()
+  }
+  const save = async (tab: Page) => {
+    await button(tab, 'Save template').click()
+    await expect(link(tab, 'Edit Visit')).toBeVisible()
+  }
+  /** The page does not ask for newer data again within a second. */
+  const comeBackUntil = (check: () => Promise<void>) =>
+    expect(async () => {
+      await comeBack(page)
+      await check()
+    }).toPass()
+
+  // Another file with the same name and size, in the place of one removed here.
+  await open(teammate)
+  await button(page, 'Remove x.pdf').click()
+  await expect(files(page)).toHaveCount(0)
+  await button(teammate, 'Remove x.pdf').click()
+  await choose(teammate, teammate, pdf('x.pdf'))
+  await save(teammate)
+  await comeBackUntil(() =>
+    expect(files(page)).toHaveText(['x.pdf'], { timeout: 500 }),
+  )
+  await expect(previewFiles(page)).toHaveText(['x.pdf'])
+  await expect(page.getByText('You have unsaved changes.')).toHaveCount(0)
+  await open(page)
+  await expect(files(page)).toHaveText(['x.pdf'])
+
+  // The list with the refused file is still the same.
+  await choose(page, page, { ...pdf('bad.pdf'), buffer: Buffer.from('x') })
+  await button(page, 'Save template').click()
+  const refused = 'bad.pdf is not a valid PDF, DOC or DOCX file.'
+  await expect(problem(page)).toHaveText(refused)
+  await open(teammate)
+  await teammate.getByLabel('Subject').fill('Your visit')
+  await save(teammate)
+  await comeBackUntil(() =>
+    expect(page.getByLabel('Subject')).toHaveValue('Your visit', {
+      timeout: 500,
+    }),
+  )
+  await expect(problem(page)).toHaveText(refused)
+  await button(page, 'Remove bad.pdf').click()
+  await expect(problem(page)).toHaveCount(0)
+
+  // Saving something else keeps the teammate's file.
+  await message(page).fill('See you soon')
+  await save(page)
+  await link(page, 'Edit Visit').click()
+  await open(page)
+  await expect(files(page)).toHaveText(['x.pdf'])
+})
+
+test('a file that the server gave a tidied name stays removed', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Leaflet Tidiers')
+  await addTemplate(page, 'Visit', pdf('x.pdf'))
+  const save = button(page, 'Save template')
+  await link(page, 'Edit Visit').click()
+  await choose(page, page, pdf('floor  plan.pdf'))
+  const held = await holdSending(page)
+  await save.click()
+  await expect(save).toBeDisabled()
+  await button(page, 'All templates').click()
+  await link(page, 'Edit Visit').click()
+  await expect(files(page)).toHaveText(['x.pdf'])
+  const load = await holdReload(page)
+  held.release()
+  await button(page, 'Remove floor plan.pdf').click()
+  await expect(files(page)).toHaveText(['x.pdf'])
+  load()
+  // It is off until the list is there.
+  await expect(save).toBeEnabled()
+  await expect(files(page)).toHaveText(['x.pdf'])
+  await expect(previewFiles(page)).toHaveText(['x.pdf'])
+  await save.click()
+  await link(page, 'Edit Visit').click()
+  await page.unroute('**/_serverFn/**')
+  await page.reload()
+  await expect(button(page, 'Add files')).toBeEnabled()
+  await expect(files(page)).toHaveText(['x.pdf'])
 })
 
 test('a rejection starts with the files of its template', async ({ page }) => {
