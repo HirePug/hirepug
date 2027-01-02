@@ -708,12 +708,12 @@ test('an email address wraps before its @', async ({ page }) => {
             range.selectNodeContents(element)
             getSelection()?.removeAllRanges()
             getSelection()?.addRange(range)
-            const copied = String(getSelection())
+            const selected = String(getSelection())
             const column = element.closest('th')!.getBoundingClientRect().right
-            const inside = [...range.getClientRects()].every(
+            const fits = [...range.getClientRects()].every(
               ({ right }) => right <= column,
             )
-            const lines = new Map<number, string>()
+            const tops = new Map<number, string>()
             const texts = document.createTreeWalker(
               element,
               NodeFilter.SHOW_TEXT,
@@ -724,10 +724,14 @@ test('an email address wraps before its @', async ({ page }) => {
                 range.setStart(text, at)
                 range.setEnd(text, at + 1)
                 const top = Math.round(range.getBoundingClientRect().top)
-                lines.set(top, (lines.get(top) ?? '') + text.data[at])
+                tops.set(top, (tops.get(top) ?? '') + text.data[at])
               }
             }
-            return { lines: [...lines.values()], copied, inside }
+            return {
+              lines: [...tops.values()],
+              copied: selected,
+              inside: fits,
+            }
           })
           expect(copied).toBe(parts.join(''))
           expect(inside, name).toBe(true)
