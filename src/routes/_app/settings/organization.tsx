@@ -45,7 +45,7 @@ import {
   uploadLogo,
 } from '#/lib/functions/organization.ts'
 import { deleteOrganization } from '#/lib/functions/privacy.ts'
-import { twoFactorQuery } from '#/lib/functions/session.ts'
+import { twoFactorQuery, viewerQuery } from '#/lib/functions/session.ts'
 import { keysOf } from '#/lib/jobs.ts'
 import { slugify } from '#/lib/schemas.ts'
 import { isWebAddress, withProtocol } from '#/lib/settings.ts'
@@ -420,6 +420,8 @@ function TwoFactorPolicySection() {
     void queryClient.refetchQueries(organizationSettingsQuery)
     // "My profile" says who requires it.
     void queryClient.refetchQueries(twoFactorQuery)
+    // The bar at the top goes, for an admin who has not set it up.
+    void queryClient.refetchQueries(viewerQuery)
     setPending(false)
   }
 

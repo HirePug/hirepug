@@ -293,6 +293,22 @@ test('a member has 7 days, with a bar until it is set up', async ({
   const late = await addTeammate(page, browser, 'Lou Late', 'UTC')
   await expect(bar(late)).toContainText(`by ${inAWeek()},`)
   expect(await emailsTo(late)).toHaveLength(1)
+
+  // An admin without it who stops it loses the bar at once.
+  await queryDatabase(
+    'open',
+    `update member set role = 'admin' where user_id = $1`,
+    [await personId(mate)],
+  )
+  await mate.goto('/settings/organization')
+  await expect(bar(mate)).toBeVisible()
+  await button(mate, 'Stop requiring it').click()
+  await question(mate)
+    .getByRole('button', { name: 'Stop requiring it' })
+    .click()
+  // The dialog hides the bar from `getByRole` while it is open.
+  await expect(question(mate)).toHaveCount(0)
+  await expect(bar(mate)).toHaveCount(0)
   await mate.context().close()
   await late.context().close()
 })
