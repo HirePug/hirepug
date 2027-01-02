@@ -127,7 +127,7 @@ const shown = async (of: string | null) =>
 async function save(of: string | null, section: Section, viewer = owner) {
   const current = await sections.getSections(viewer, of)
   const original = current.find(({ type }) => type === section.type)!
-  await sections.saveSection(viewer, of, section, original)
+  return sections.saveSection(viewer, of, section, original)
 }
 
 it('starts with empty sections that are off', async () => {
@@ -353,6 +353,15 @@ it('keeps the own sections of a job that shows those of the careers page', async
     enabled: false,
     content: [],
   })
+})
+
+it('tells with a save whether the public sees it', async () => {
+  expect(await save(null, perks('Cats'))).toBe(true)
+  expect(await save(jobId, perks('Dogs'))).toBe(false)
+  await sections.chooseSections(owner, jobId, true)
+  expect(await save(jobId, perks('Birds'))).toBe(true)
+  await sections.chooseSections(owner, jobId, false)
+  expect(await save(jobId, perks())).toBe(false)
 })
 
 it('starts the own sections of a job as a copy of those of the careers page', async () => {

@@ -168,7 +168,9 @@ it('saves a video with its image, and nothing when there is none', async () => {
     [aboutYoutube]: () => Response.json({}),
     [ofYoutube('maxresdefault')]: image,
   }
-  await saveVideo(viewer, null, youtube, '')
+  // Whether the public sees it.
+  saveSection.mockResolvedValue(false)
+  expect(await saveVideo(viewer, null, youtube, '')).toBe(false)
   expect(saveSection).toHaveBeenCalledExactlyOnceWith(
     viewer,
     null,

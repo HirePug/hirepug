@@ -2,10 +2,12 @@ import { useHydrated } from '@tanstack/react-router'
 import { XIcon } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, SubmitEvent } from 'react'
-import { toast } from 'sonner'
 import { z } from 'zod'
-import { sayNotSaved } from '#/components/actions.tsx'
-import { useUnsavedQuestion } from '#/components/candidate-stepper.tsx'
+import { sayNotSaved, useOutcome } from '#/components/actions.tsx'
+import {
+  useFormSave,
+  useUnsavedQuestion,
+} from '#/components/candidate-stepper.tsx'
 import { takeSecondClick } from '#/components/click-beside.ts'
 import {
   Field,
@@ -75,9 +77,9 @@ export function PageSectionsEditor({
   sections: PageSection[]
   /** What to load again after a change. */
   queryKey: string[]
-  /** Whether these sections are what the public sees, from what was loaded last.
-   * Always, without it. */
-  isPublic?: () => boolean
+  /** Whether the public sees these sections, now that a save is done: `saved` is
+   * what the server said then, and `since` is when it began. Always, without it. */
+  isPublic?: (saved: boolean, since: number) => Promise<boolean>
   /** Gets whether a form has unsaved changes. */
   onUnsaved?: (unsaved: boolean) => void
   /** Gets whether a form is open. */
@@ -97,9 +99,9 @@ export function PageSectionsEditor({
     onEditing?.(isEditing)
     return () => onEditing?.(false)
   }, [isEditing, onEditing])
-  /** Whether a form is being saved, also after it was closed. */
-  const saving = useRef(false)
-  useUnsavedQuestion(saving)
+  useUnsavedQuestion()
+  const saveForm = useFormSave()
+  const sayOutcome = useOutcome(queryKey)
   // A switch shows at once, before the server has it.
   const [turned, setTurned] = useState<Partial<Record<SectionType, boolean>>>(
     {},
@@ -152,41 +154,61 @@ export function PageSectionsEditor({
   /** Saves what was typed in the form of a section, then closes it. */
   async function save(
     type: SectionType,
-    send: () => Promise<unknown>,
+    /** Returns whether the public sees these sections. */
+    send: () => Promise<boolean>,
     isRemoved?: boolean,
   ) {
     const { label } = pageSections[type]
     const list = root.current
     let refused = ''
-    let notPublic = ''
-    saving.current = true
+    const since = Date.now()
+    const { pathname } = window.location
+    let saved = true
+    const told = { text: '', isPublic: true }
     const done = await changes.run(
-      send,
-      () => {
-        if (isPublic?.() === false)
-          return (notPublic = isRemoved
-            ? `${label} removed.`
-            : `${label} saved. It is not public, because this job shows the careers page's sections.`)
-        if (isRemoved) return `${label} removed.`
+      () =>
+        saveForm(async () => {
+          saved = await send()
+        }),
+      async () => {
+        if (isPublic) {
+          told.isPublic = await isPublic(saved, since)
+          await dataShown()
+        }
         // Only the switch puts it on the page. It can be pressed during the save.
         const isOff = list?.querySelector(
           `${rowOf(type)} [role=switch][aria-checked=false]`,
         )
-        return `${label} saved.${isOff ? ' Switch it on to show it.' : ''}`
+        told.text = `${label} ${isRemoved ? 'removed' : 'saved'}.`
+        if (isRemoved) return told.text
+        if (!told.isPublic)
+          told.text +=
+            " It is not public, because this job shows the careers page's sections."
+        else if (isOff) told.text += ' Switch it on to show it.'
+        return told.text
       },
       undefined,
       (message) => (refused = message),
     )
-    if (notPublic) {
-      // The list, and its note, go away with the last form.
+    const tellElsewhere = () => {
       changes.say()
-      toast.success(notPublic)
+      sayOutcome(told.text, since)
     }
+    // The list, and its note, go away with the last form.
+    if (done && !told.isPublic) tellElsewhere()
     await dataShown()
-    saving.current = false
     const isOpen = list?.querySelector(`${rowOf(type)} form`)
     if (done) {
       if (isOpen) close(type)
+      await dataShown()
+      // Also when the form was closed during the save, or the page could not be
+      // loaded again after a choice. Not on another page.
+      if (
+        told.isPublic &&
+        !list?.isConnected &&
+        window.location.pathname === pathname
+      )
+        tellElsewhere()
       return
     }
     if (!isOpenPage(list))

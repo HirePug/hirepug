@@ -71,7 +71,8 @@ export async function fetchPoster(address: string): Promise<Uint8Array> {
 }
 
 /** Saves the video of a page with a copy of its preview image, or none for an
- * empty address. `original` is the address that the change was made to. */
+ * empty address. `original` is the address that the change was made to. Returns
+ * whether the public sees the sections of this page. */
 export async function saveVideo(
   viewer: Viewer,
   jobId: string | null,
@@ -94,5 +95,5 @@ export async function saveVideo(
     const photo = await storeSmallPhoto(viewer, await fetchPoster(address))
     content = [{ address, photo }]
   }
-  await saveSection(viewer, jobId, { type: 'video', content }, current)
+  return saveSection(viewer, jobId, { type: 'video', content }, current)
 }
