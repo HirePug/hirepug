@@ -58,12 +58,19 @@ const needs = [
   { value: 'optional', label: 'Optional' },
 ] as const
 
+const shorter =
+  ' Shorter forms get more applicants, so make some of these optional.'
+
+/** Names a field of a job, for what is chosen and saved. */
+const keyOf = (jobId: string, field: FormField) => `${jobId} ${field}`
+
 function ApplicationForm() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   // A setting shows at once, before the server has it.
   const [chosen, setChosen] = useState<Partial<Record<string, Setting>>>({})
-  const setting = (field: FormField) => chosen[field] ?? job.formFields[field]
+  const setting = (field: FormField) =>
+    chosen[keyOf(jobId, field)] ?? job.formFields[field]
 
   const count = (value: 'required' | 'optional') =>
     keysOf(formFields).filter((field) => setting(field) === value).length +
@@ -73,12 +80,17 @@ function ApplicationForm() {
 
   return (
     <div className="flex flex-col gap-7">
-      <p aria-live="polite" className="text-[17px] font-semibold">
-        Applicants must fill in {must} things
-        {may ? ` and can skip ${may}.` : '.'}
-        {must > 8 &&
-          ' Shorter forms get more applicants, so make some of these optional.'}
-      </p>
+      <div className="grid text-[17px] font-semibold *:col-start-1 *:row-start-1">
+        <p aria-live="polite">
+          Applicants must fill in {must} things
+          {may ? ` and can skip ${may}.` : '.'}
+          {must > 8 && shorter}
+        </p>
+        {/* As long as it can be, so that nothing below moves while someone chooses. */}
+        <p aria-hidden className="invisible">
+          Applicants must fill in 00 things and can skip 00.{shorter}
+        </p>
+      </div>
       {/* Each in its own box, as the redesign draws no line between them. */}
       <div>
         <StandardFields setting={setting} onChoose={setChosen} />
@@ -103,7 +115,40 @@ function StandardFields({
   >
 }) {
   const { jobId } = Route.useParams()
+  const queryClient = useQueryClient()
   const run = useAction(jobsKey)
+
+  async function choose(field: FormField, next: Setting) {
+    const key = keyOf(jobId, field)
+    onChoose((all) => ({ ...all, [key]: next }))
+    const isNewest = () => saving.get(key) === save
+    const save: Promise<unknown> = Promise.allSettled([saving.get(key)]).then(
+      async () => {
+        // One that was replaced while it waited is not sent.
+        if (!isNewest()) return
+        await updateFormSettings({
+          data: { jobId, settings: { formFields: { [field]: next } } },
+        })
+        // Now, because loading the job again can fail.
+        queryClient.setQueryData(
+          jobQuery(jobId).queryKey,
+          (job) =>
+            job && { ...job, formFields: { ...job.formFields, [field]: next } },
+        )
+      },
+    )
+    saving.set(key, save)
+    await run(
+      () => save,
+      // The field already shows a newer choice, which reports itself.
+      () =>
+        isNewest()
+          ? `${formFields[field]} is now ${next === 'hidden' ? 'off' : next}`
+          : undefined,
+    )
+    if (isNewest()) onChoose((all) => ({ ...all, [key]: undefined }))
+  }
+
   return (
     <Section
       title="Standard fields"
@@ -134,23 +179,7 @@ function StandardFields({
                 size="sm"
                 options={settings}
                 value={value}
-                onChange={async (next) => {
-                  onChoose((all) => ({ ...all, [field]: next }))
-                  await run(
-                    () =>
-                      updateFormSettings({
-                        data: {
-                          jobId,
-                          settings: { formFields: { [field]: next } },
-                        },
-                      }),
-                    `${formFields[field]} is now ${next === 'hidden' ? 'off' : next}`,
-                  )
-                  onChoose(({ [field]: last, ...rest }) =>
-                    // A newer choice stays until it is saved.
-                    last === next ? rest : { ...rest, [field]: last },
-                  )
-                }}
+                onChange={(next) => choose(field, next)}
               />
             </div>
           )
@@ -160,9 +189,10 @@ function StandardFields({
   )
 }
 
-/** The last save of each job's confirmation email. It goes on when its page is
- * left, and the next one waits for it, so that the last choice is what stays. */
-const saving = new Map<string, Promise<boolean>>()
+/** The last save of each job's confirmation email, and of each standard field by
+ * `keyOf`. It goes on when its page is left, and the next one waits for it, so that
+ * the last choice is what stays. */
+const saving = new Map<string, Promise<unknown>>()
 
 /** The jobs with a choice that has waited so long that the page says so, until
  * none of their choices waits. */
