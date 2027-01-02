@@ -5,6 +5,10 @@ import { newJob } from '#/components/job-form.tsx'
 import { noteChanged, saveNoteSchema } from '#/lib/application.ts'
 import { interviewChanged, toZonedTime } from '#/lib/interviews.ts'
 import * as applications from '#/server/db/applications.ts'
+import {
+  createCalendarLink,
+  listFeedEvents,
+} from '#/server/db/calendar-feed.ts'
 import { getDb } from '#/server/db/client.ts'
 import { exportApplications } from '#/server/db/exports.ts'
 import * as feedback from '#/server/db/feedback.ts'
@@ -15,6 +19,7 @@ import {
   application,
   emailMessage,
   interview,
+  interviewInterviewer,
   jobMember,
   member,
   note,
@@ -540,6 +545,59 @@ it('interviews are listed for their interviewers until they end', async () => {
     })
     .where(eq(interview.id, latest!.id))
   expect(await upcoming(bob)).toHaveLength(1)
+})
+
+it('interviews that start at the same time keep one order', async () => {
+  const id = await apply('Grace')
+  const plan = async (day: number, count: number) => {
+    const rows = await getDb()
+      .insert(interview)
+      .values(
+        Array.from({ length: count }, () => ({
+          organizationId: orgA,
+          applicationId: id,
+          startsAt: new Date(Date.UTC(2099, 0, day)),
+          durationMinutes: 45,
+          timeZone: 'UTC',
+        })),
+      )
+      .returning({ id: interview.id })
+    const ids = rows.map((row) => row.id)
+    await getDb()
+      .insert(interviewInterviewer)
+      .values(
+        ids.map((interviewId) => ({
+          organizationId: orgA,
+          interviewId,
+          userId: ada,
+        })),
+      )
+    return ids.sort()
+  }
+  const later = await plan(3, 1)
+  const together = await plan(2, 12)
+  const sooner = await plan(1, 1)
+  const { url } = await createCalendarLink(ada)
+  const token = url.split('/').at(-1)!.replace('.ics', '')
+
+  const check = async () => {
+    const upcoming = await feedback.listUpcomingInterviews(asOwner(orgA, ada))
+    const ofGrace = await feedback.listInterviews(asOwner(orgA, ada), id)
+    const feed = await listFeedEvents(token)
+    const soonestFirst = [...sooner, ...together, ...later]
+    expect.soft(upcoming.map((row) => row.id)).toEqual(soonestFirst)
+    expect
+      .soft(ofGrace.map((row) => row.id))
+      .toEqual([...later, ...together, ...sooner])
+    expect.soft(feed!.map((row) => row.uid)).toEqual(soonestFirst)
+  }
+  await check()
+  // Postgres stores a changed row in another place.
+  await getDb()
+    .update(interview)
+    .set({ notes: 'Changed' })
+    .where(eq(interview.id, together[0]!))
+  await check()
 })
 
 describe('an interview that changed since it was opened', () => {

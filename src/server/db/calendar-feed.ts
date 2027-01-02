@@ -116,7 +116,7 @@ export async function listFeedEvents(
         gte(interview.startsAt, sql`now() - interval '90 days'`),
       ),
     )
-    .orderBy(asc(interview.startsAt))
+    .orderBy(asc(interview.startsAt), asc(interview.id))
   return rows.map(({ applicationId, locationOrLink, ...row }) => ({
     ...row,
     // As in the invitation that interviewers get by email.
