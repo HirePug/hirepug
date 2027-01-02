@@ -160,6 +160,10 @@ function StandardFields({
   )
 }
 
+/** The last save of each job's confirmation email. It goes on when its page is
+ * left, and the next one waits for it, so that the last choice is what stays. */
+const saving = new Map<string, Promise<boolean>>()
+
 function ConfirmationEmail() {
   const { jobId } = Route.useParams()
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
@@ -169,8 +173,6 @@ function ConfirmationEmail() {
   const run = useAction(jobsKey)
   // Shows at once, before the server has it.
   const [chosen, setChosen] = useState<string>()
-  // One after the other, so that the last choice is what stays.
-  const saving = useRef<Promise<unknown>>(Promise.resolve())
   const lastTyped = useRef(-Infinity)
   const value = chosen ?? job.confirmationTemplateId ?? ''
   const templates = data?.templates.filter(
@@ -199,21 +201,21 @@ function ConfirmationEmail() {
 
   async function choose(id: string) {
     setChosen(id)
-    const save: Promise<boolean> = saving.current.then(() =>
+    const isNewest = () => saving.get(jobId) === save
+    const save: Promise<boolean> = Promise.resolve(saving.get(jobId)).then(() =>
       run(
         () =>
           updateFormSettings({
             data: { jobId, settings: { confirmationTemplateId: id || null } },
           }),
         // The field already shows a newer choice, which reports itself.
-        () =>
-          saving.current === save ? 'Confirmation email saved' : undefined,
+        () => (isNewest() ? 'Confirmation email saved' : undefined),
       ),
     )
-    saving.current = save
+    saving.set(jobId, save)
     const saved = await save
     await wordTyped()
-    if (saving.current === save) setChosen(undefined)
+    if (isNewest()) setChosen(undefined)
     // Perhaps it can no longer be used, and leaves the list.
     if (!saved)
       void queryClient.invalidateQueries({ queryKey: templatesQuery.queryKey })

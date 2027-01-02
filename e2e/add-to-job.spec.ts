@@ -74,13 +74,25 @@ const join = (board: string, name: string) =>
     [jobOf(board), name],
   )
 
-/** The open page finds someone in this job. Within a second after it was loaded, it
+/** Deletes the applications for a job without this page. */
+const empty = (board: string) =>
+  queryDatabase('open', 'delete from application where job_id = $1', [
+    jobOf(board),
+  ])
+
+/** The open page finds out about a change. Within a second after it was loaded, it
  * does not load again. */
-const seeJoined = (page: Page, title: string) =>
+const see = (page: Page, check: () => Promise<void>) =>
   expect(async () => {
     await comeBack(page)
-    await expect(banner(page)).toContainText(title, { timeout: 500 })
+    await check()
   }).toPass({ timeout: 10_000 })
+
+const seeJoined = (page: Page, title: string) =>
+  see(page, () => expect(banner(page)).toContainText(title, { timeout: 500 }))
+
+const seeChoices = (page: Page, texts: string[]) =>
+  see(page, () => expect(choices(page)).toHaveText(texts, { timeout: 500 }))
 
 async function openPerson(page: Page, board: string, name: string) {
   await page.goto(board)
@@ -285,6 +297,56 @@ test('a job that turns "Already added" is no longer chosen', async ({
   await expect(field(page)).toBeFocused()
   await expect(dialog(page).getByText(already)).toHaveCount(0)
   expect(await peopleIn(baker)).toHaveLength(1)
+})
+
+test('a job that can be chosen again does not choose itself', async ({
+  page,
+  browser,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Chosen Cedar')
+  const mia = await addTeammate(page, browser, 'Mia Mate')
+  const waiter = await createBoard(page, 'Waiter', {})
+  const baker = await createBoard(page, 'Baker', {})
+  const cook = await createBoard(page, 'Cook', { Applied: ['Ann One'] })
+  await setRole(cook, 'can_review')
+  await setRole(baker, 'can_hire')
+  await setRole(waiter, 'can_hire')
+  await openPerson(mia, cook, 'Ann One')
+  await another(mia).click()
+  const all = ['Choose a job', 'Baker · Draft', 'Waiter · Draft']
+
+  const addsNothing = async () => {
+    await expect(chosen(mia)).toHaveText('Choose a job')
+    await send(mia).click()
+    await expect(dialog(mia).getByText('Choose a job.')).toBeVisible()
+    await expect(field(mia)).toBeFocused()
+    expect(await peopleIn(waiter)).toHaveLength(0)
+  }
+
+  // Added by a teammate, who deletes that application again.
+  await field(mia).selectOption({ label: 'Waiter · Draft' })
+  await join(waiter, 'Ann One')
+  await seeChoices(mia, [...all.slice(0, 2), 'Waiter · Draft · Already added'])
+  await expect(chosen(mia)).toHaveText('Choose a job')
+  await empty(waiter)
+  await seeChoices(mia, all)
+  await addsNothing()
+
+  // Taken off the job, and put back.
+  await field(mia).selectOption({ label: 'Waiter · Draft' })
+  await setRole(waiter)
+  await seeChoices(mia, all.slice(0, 2))
+  await expect(chosen(mia)).toHaveText('Choose a job')
+  await setRole(waiter, 'can_hire')
+  await seeChoices(mia, all)
+  await addsNothing()
+
+  await field(mia).selectOption({ label: 'Waiter · Draft' })
+  await send(mia).click()
+  await expect(toast(mia, 'Added to Waiter')).toBeVisible()
+  await expect(dialog(mia)).toHaveCount(0)
+  await expect(banner(mia)).toHaveText('Also applied to Cook')
+  expect(await peopleIn(waiter)).toHaveLength(1)
 })
 
 test('without a connection, nothing is added until it is there again', async ({

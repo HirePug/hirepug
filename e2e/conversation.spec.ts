@@ -1157,9 +1157,10 @@ test('the Emails tab opens at the button without the limit, and only for new ema
 test('a note by the reply box says that older emails are unread', async ({
   page,
   browser,
-}) => {
+}, { repeatEachIndex }) => {
   test.slow()
-  const id = await openLong(page, 'Footnote Letters', 50, false)
+  const company = `Footnote Letters ${repeatEachIndex}`
+  const id = await openLong(page, company, 50, false)
   const thirty =
     '30 older emails are still unread. "Show older emails" above loads them.'
   const expectNote = async () => {
@@ -1190,7 +1191,7 @@ test('a note by the reply box says that older emails are unread', async ({
 
   // Someone whose role does not include the emails.
   const teammate = await addTeammate(page, browser, 'Mia Member')
-  await shareJobs('Footnote Letters')
+  await shareJobs(company)
   await queryDatabase(
     'open',
     `update job_member set role = 'can_review' from application
@@ -1233,7 +1234,11 @@ test('a note by the reply box says that older emails are unread', async ({
   await expect(messages(page)).toHaveText(mails(1, 50))
   await expect(olderNote(page)).toHaveCount(0)
 
-  // The same on the page of the candidate.
+  // The same on the page of the candidate. With all of them on the screen, this
+  // page marks each one as read, and after that none of them again.
+  await page.setViewportSize({ width: 1280, height: 15_000 })
+  await expect(emailsTab(page)).toHaveText('Emails')
+  await page.setViewportSize({ width: 1280, height: 700 })
   await queryDatabase(
     'open',
     `update email_message set read_at = null where application_id = $1
@@ -1701,6 +1706,36 @@ test('whoever writes before the page has arrived stays there', async ({
   await expect(send(page)).toBeInViewport({ ratio: 1 })
   expect(await isRead(id)).toContain(false)
   await page.unrouteAll({ behavior: 'wait' })
+})
+
+test('the buttons at the top of an application are off until the page is ready', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Eager Endings')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(page.getByRole('heading', { name: 'Ann One' })).toBeVisible()
+  const path = `/dashboard/applications/${applicationId(page)}`
+  const button = (name: string) =>
+    page.getByRole('main').getByRole('button', { name, exact: true })
+  const names = ['Mark withdrawn', 'Reject…', 'Mark hired']
+
+  const release = await holdScripts(page)
+  await page.goto(path, { waitUntil: 'commit' })
+  for (const name of names) await expect(button(name)).toBeDisabled()
+  await release()
+  for (const name of names) await expect(button(name)).toBeEnabled()
+
+  await button('Reject…').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(button('Reject…')).toBeFocused()
+  await button('Mark hired').click()
+  await expect(page.getByRole('combobox', { name: 'Stage' })).toHaveText(
+    'Hired',
+  )
+  await button('Mark withdrawn').click()
+  await expect(button('Undo withdrawal')).toBeVisible()
 })
 
 test('an email that could not be marked as read is tried again', async ({

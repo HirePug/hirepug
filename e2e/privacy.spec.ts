@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import type { Locator, Page, Route } from '@playwright/test'
+import type { Browser, Locator, Page, Route } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   createDraft,
   expect,
   holdScripts,
@@ -118,7 +119,7 @@ test('a time limit warns before it deletes anyone', async ({ page }, {
   await other.click()
   await days.fill('0')
   await expect(
-    page.getByText('Enter a number of days from 1 to 3,650.'),
+    page.getByText('Without consent: enter a number of days from 1 to 3,650.'),
   ).toBeVisible()
   await expect(save).toBeDisabled()
   await days.fill('1')
@@ -212,7 +213,7 @@ test('the two periods are saved together, and counted for who they are for', asy
   await withConsent.getByRole('button', { name: 'Other' }).click()
   await expect(saveButton(page)).toBeDisabled()
   await expect(
-    page.getByText('Enter how many days to keep them.'),
+    page.getByText('Enter how many days to keep people with consent.'),
   ).toBeVisible()
   await withConsent.getByRole('textbox').fill('20')
   await expect(soon).toBeVisible()
@@ -483,6 +484,331 @@ test('a time limit cannot be saved when the count fails', async ({ page }) => {
   ).toBeVisible()
 })
 
+const withConsent = (page: Page) =>
+  page.getByRole('group', { name: 'With consent', exact: true })
+const chosen = (period: Locator) =>
+  period.getByRole('button', { pressed: true })
+const automatic = (page: Page) => page.getByLabel('Delete them automatically')
+const newer = (page: Page) => page.getByText(/^Someone else changed this\./)
+
+/** Two people who both have the settings of a new company open, with 1 year and 90
+ * days saved. Rita was rejected today. */
+async function openTwice(page: Page, browser: Browser, company: string) {
+  await openTimeLimit(page, company)
+  await saveButton(page).click()
+  await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
+  const teammate = await addTeammate(page, browser, 'Andy Admin')
+  await queryDatabase(
+    'open',
+    `update member set role = 'admin' from organization
+     where organization.id = organization_id and name = $1 and role = 'member'`,
+    [company],
+  )
+  for (const person of [page, teammate]) {
+    await person.goto('/settings/privacy', { waitUntil: 'networkidle' })
+    await expect(chosen(withoutConsent(person))).toHaveText('90 days')
+  }
+  return teammate
+}
+
+/** Whether these are the settings of this page. */
+const areSettings = (answer: string) => answer.includes('"periods"')
+
+/** Comes back to the page until `isDone`: it does not load its settings again within
+ * a second of the last time. */
+const comeBackUntil = (page: Page, isDone: () => boolean) =>
+  expect
+    .poll(async () => {
+      await comeBack(page)
+      return isDone()
+    })
+    .toBe(true)
+
+/** Comes back to the page, and waits for the settings that it loads then. */
+async function loadAgain(page: Page) {
+  let loaded = false
+  const answer = page
+    .waitForResponse(
+      async (response) =>
+        response.request().method() === 'GET' &&
+        response.url().includes('/_serverFn/') &&
+        areSettings(await response.text()),
+    )
+    .then(() => (loaded = true))
+  await comeBackUntil(page, () => loaded)
+  await answer
+}
+
+/** Presses Save, and waits until it is saved. */
+async function saveNow(page: Page) {
+  await saveButton(page).click()
+  await expect(page.getByText(/^Saved\. /)).toBeVisible()
+}
+
+/** What is saved, and how many times it was changed. */
+async function savedFor(company: string) {
+  const [row] = await queryDatabase<{ saved: string; changes: string }>(
+    'open',
+    `select concat_ws(' ', retention_days_with_consent, retention_days_without_consent) as saved,
+       (select count(*) from audit_log
+        where organization_id = organization.id and type = 'retention_changed') as changes
+     from organization where name = $1`,
+    [company],
+  )
+  return [row!.saved, Number(row!.changes)]
+}
+
+test('the time limits that nobody touched follow those that a teammate saved', async ({
+  page,
+  browser,
+}) => {
+  test.slow()
+  const company = 'Followed Limits'
+  const teammate = await openTwice(page, browser, company)
+  await saveNowWith(teammate, '2 years', '6 months')
+
+  // Nothing was changed here, so there is nothing to tell.
+  await loadAgain(page)
+  await expect(chosen(withConsent(page))).toHaveText('2 years')
+  await expect(chosen(withoutConsent(page))).toHaveText('6 months')
+  await expect(nobody(page)).toBeVisible()
+  await expect(saveButton(page)).toBeDisabled()
+  await expect(newer(page)).toHaveCount(0)
+  await expect(page.getByText('You have unsaved changes.')).toHaveCount(0)
+
+  // Changed, and put back: the same. Also after the other save on this page.
+  await without(page, '90 days').click()
+  await without(page, '6 months').click()
+  await saveNowWith(teammate, '90 days', '1 year')
+  await page.getByLabel('Text next to the box').fill('Keep me')
+  await page.getByRole('button', { name: 'Save checkbox' }).click()
+  await expect(chosen(withConsent(page))).toHaveText('90 days')
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  await expect(saveButton(page)).toBeDisabled()
+  await expect(newer(page)).toHaveCount(0)
+
+  // Only the period without consent is changed here.
+  await keepFor(page, '100')
+  await saveNowWith(teammate, '6 months', '2 years')
+  await loadAgain(page)
+  await expect(newer(page)).toHaveText(
+    'Someone else changed this. Saved now: 6 months with consent and 2 years without. Check your choice before you save.',
+  )
+  await expect(chosen(withConsent(page))).toHaveText('6 months')
+  await expect(withoutConsent(page).getByRole('textbox')).toHaveValue('100')
+  await saveNow(page)
+  expect(await savedFor(company)).toEqual(['180 100', 5])
+
+  // "Saved" goes once a teammate has saved something else.
+  await loadAgain(teammate)
+  await expect(withoutConsent(teammate).getByRole('textbox')).toHaveValue('100')
+  await saveNowWith(teammate, '2 years', '90 days')
+  await loadAgain(page)
+  await expect(chosen(withoutConsent(page))).toHaveText('90 days')
+  await expect(page.getByText(/^Saved\. /)).toHaveCount(0)
+
+  // Turned off, while a period is changed here.
+  await without(page, '1 year').click()
+  await teammate.getByLabel('Keep them until I delete them').check()
+  await saveNow(teammate)
+  await loadAgain(page)
+  await expect(newer(page)).toHaveText(
+    'Someone else changed this. Saved now: nobody is deleted automatically. Check your choice before you save.',
+  )
+  await expect(automatic(page)).toBeChecked()
+  await expect(chosen(withConsent(page))).toHaveText('2 years')
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  await page.setViewportSize({ width: 375, height: 667 })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true)
+  // The next change is made with the note read.
+  await without(page, '6 months').click()
+  await expect(newer(page)).toHaveCount(0)
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible()
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await expect(page.getByLabel('Keep them until I delete them')).toBeChecked()
+  await expect(saveButton(page)).toBeDisabled()
+  expect(await savedFor(company)).toEqual(['', 7])
+})
+
+/** Chooses both periods and saves them. */
+async function saveNowWith(page: Page, agreed: string, others: string) {
+  await withConsent(page).getByRole('button', { name: agreed }).click()
+  await without(page, others).click()
+  await saveNow(page)
+}
+
+test('a save does not undo time limits that a teammate saved in the meantime', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Crossed Limits'
+  const teammate = await openTwice(page, browser, company)
+  const note = newer(page)
+  await without(page, '1 year').click()
+  await saveNowWith(teammate, '2 years', '6 months')
+  await expect(nobody(page)).toBeVisible()
+  await saveButton(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(note).toHaveText(
+    'Someone else changed this. Saved now: 2 years with consent and 6 months without. Check your choice before you save.',
+  )
+  expect(await savedFor(company)).toEqual(['730 180', 2])
+  await expect(chosen(withConsent(page))).toHaveText('2 years')
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  // On Save, or near it while that is off.
+  await expect(page.locator(':focus')).toHaveCount(1)
+  await saveNow(page)
+  await expect(note).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['730 365', 3])
+
+  // The teammate has the old ones now, and chose what is saved already.
+  await without(teammate, '1 year').click()
+  await expect(nobody(teammate)).toBeVisible()
+  await saveNow(teammate)
+  await expect(newer(teammate)).toHaveCount(0)
+  expect(await savedFor(company)).toEqual(['730 365', 3])
+})
+
+test('the question before a deletion closes when a teammate saves other time limits', async ({
+  page,
+  browser,
+}) => {
+  const company = 'Asked Limits'
+  const teammate = await openTwice(page, browser, company)
+  await page.setViewportSize({ width: 375, height: 667 })
+  await keepFor(page, '1')
+  await expect(saveButton(page)).toBeEnabled()
+  await saveButton(page).focus()
+  // At the edge of the window, so that there is no room yet for a note below it.
+  await saveButton(page).evaluate((save) => save.scrollIntoView(false))
+  await page.keyboard.press('Enter')
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText('Delete 1 candidate tonight?')
+  await saveNowWith(teammate, '2 years', '6 months')
+  await loadAgain(page)
+  await expect(question).toHaveCount(0)
+  await expect(newer(page)).toHaveText(
+    /Saved now: 2 years with consent and 6 months without\./,
+  )
+  await expect(newer(page)).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(':focus')).toHaveCount(1)
+  expect(await savedFor(company)).toEqual(['730 180', 2])
+
+  // Asked again, and answered before this page knows of the next ones.
+  await saveButton(page).click()
+  await expect(question).toContainText('Delete 1 candidate tonight?')
+  await saveNowWith(teammate, '90 days', '1 year')
+  const confirm = question.getByRole('button', {
+    name: 'Save and delete tonight',
+  })
+  await confirm.click()
+  await expect(newer(page)).toHaveText(
+    /Saved now: 90 days with consent and 1 year without\./,
+  )
+  await expect(question).toHaveCount(0)
+  await expect(withoutConsent(page).getByRole('textbox')).toHaveValue('1')
+  expect(await savedFor(company)).toEqual(['90 365', 3])
+  await saveButton(page).click()
+  await confirm.click()
+  await expect(page.getByText('Saved. Automatic deletion is on.')).toBeVisible()
+  expect(await savedFor(company)).toEqual(['90 1', 4])
+})
+
+test('settings that load during a save of a time limit do not look like a teammate', async ({
+  page,
+}) => {
+  await openTimeLimit(page, 'Overlapping Limits')
+  /** Holds the next answer that `isIt` says yes to. */
+  const hold = async (isIt: (route: Route, answer: string) => boolean) => {
+    const released = Promise.withResolvers<void>()
+    let held = false
+    await page.route('**/_serverFn/**', async (route) => {
+      if (held) return route.fallback()
+      const response = await route.fetch()
+      if (isIt(route, await response.text())) {
+        held = true
+        await released.promise
+      }
+      await route.fulfill({ response })
+    })
+    return { hasArrived: () => held, release: released.resolve }
+  }
+  const isSave = (route: Route) => route.request().method() === 'POST'
+  const saved = page.getByText('Saved. Automatic deletion is on.')
+
+  // They are read after the save, and arrive before its answer.
+  const save = await hold(isSave)
+  await saveButton(page).click()
+  await expect.poll(save.hasArrived).toBe(true)
+  await loadAgain(page)
+  await without(page, '1 year').click()
+  save.release()
+  await expect(saveButton(page)).toBeEnabled()
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible()
+  await expect(newer(page)).toHaveCount(0)
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+
+  // They are read before the save, and arrive after its answer.
+  await page.unroute('**/_serverFn/**')
+  const settings = await hold(
+    (route, answer) => !isSave(route) && areSettings(answer),
+  )
+  await comeBackUntil(page, settings.hasArrived)
+  await saveButton(page).click()
+  await expect(saved).toBeVisible()
+  const late = page.waitForEvent('requestfinished', (request) =>
+    request.url().includes('/_serverFn/'),
+  )
+  settings.release()
+  await late
+  await expect(saved).toBeVisible()
+  await expect(newer(page)).toHaveCount(0)
+  await expect(chosen(withoutConsent(page))).toHaveText('1 year')
+  await expect(saveButton(page)).toBeDisabled()
+})
+
+test('a missing or wrong number of days names its period, and the row of the box is large enough to press', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Olga Owner', 'Named Limits')
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.goto('/settings/privacy', { waitUntil: 'networkidle' })
+  await automatic(page).check()
+  for (const period of [withConsent(page), withoutConsent(page)])
+    await period.getByRole('button', { name: 'Other' }).click()
+  const status = page.locator('#periods-status')
+  for (const [agreed, others, text] of [
+    ['', '30', 'Enter how many days to keep people with consent.'],
+    ['30', '', 'Enter how many days to keep people without consent.'],
+    ['', '', 'Enter how many days to keep people with and without consent.'],
+    ['0', '30', 'With consent: enter a number of days from 1 to 3,650.'],
+    ['30', '3651', 'Without consent: enter a number of days from 1 to 3,650.'],
+    ['x', '0', 'Enter a number of days from 1 to 3,650.'],
+    // A wrong one comes first.
+    ['', '0', 'Without consent: enter a number of days from 1 to 3,650.'],
+  ] as const) {
+    await withConsent(page).getByRole('textbox').fill(agreed)
+    await withoutConsent(page).getByRole('textbox').fill(others)
+    await expect(status).toHaveText(text)
+    await expect(saveButton(page)).toBeDisabled()
+  }
+
+  const must = page.getByRole('checkbox', {
+    name: 'Applicants must tick it to apply',
+  })
+  const row = page.locator('label').filter({ has: must })
+  const { width, height } = (await row.boundingBox())!
+  expect(height).toBeGreaterThanOrEqual(44)
+  await row.click({ position: { x: 2, y: 2 } })
+  await expect(must).toBeChecked()
+  await row.click({ position: { x: width - 2, y: height - 2 } })
+  await expect(must).not.toBeChecked()
+})
+
 test('an owner deletes the organization after typing its name, an admin cannot', async ({
   page,
   browser,
@@ -530,4 +856,82 @@ test('an owner deletes the organization after typing its name, an admin cannot',
   await button.click()
   await expect(page).toHaveURL(/\/create-organization$/)
   expect((await page.request.get('/jobs/closing-time')).status()).toBe(404)
+})
+
+test('a quick "Show older" in the audit log gives the focus back to the filter', async ({
+  page,
+}) => {
+  test.slow()
+  await signUpWithCompany(page, 'Olga Owner', 'Hasty Filters')
+  // Sixty entries of nobody, and sixty older ones of the owner.
+  await queryDatabase(
+    'open',
+    `insert into audit_log (organization_id, type, actor_id, data, created_at)
+     select organization.id, entry.type, member.user_id, '{"kind":"candidates"}',
+       now() - entry.age * interval '1 minute'
+     from organization
+     cross join (
+       select 'sign_in_failed' as type, generate_series(1, 60) as age
+       union all select 'csv_exported', generate_series(61, 120)
+     ) as entry
+     left join member on member.organization_id = organization.id
+       and entry.type = 'csv_exported'
+     where organization.name = $1`,
+    ['Hasty Filters'],
+  )
+  const rows = page.getByRole('row')
+  const older = page.getByRole('button', { name: 'Show older' })
+  const type = (name: string) =>
+    page
+      .getByRole('group', { name: 'Show' })
+      .getByRole('button', { name, exact: true })
+  const person = page.getByLabel('Person')
+  const scrolled = () => page.evaluate(() => window.scrollY)
+
+  /** Presses "Show older" of the list of everything after a choice, and lets
+   * the chosen list come after that. */
+  const hurry = async (choose: () => Promise<unknown>) => {
+    await page.goto('/settings/audit', { waitUntil: 'networkidle' })
+    await expect(rows).toHaveCount(51)
+    const held = Promise.withResolvers<void>()
+    await page.route('**/_serverFn/**', async (route) => {
+      const response = await route.fetch()
+      if ((await response.text()).includes('"people"')) await held.promise
+      await route.fulfill({ response })
+    })
+    await choose()
+    await older.focus()
+    await page.keyboard.press('Enter')
+    await expect(older).toBeFocused()
+    await expect(rows.nth(1)).toContainText('Unknown person')
+    const before = await scrolled()
+    expect(before).toBeGreaterThan(0)
+    held.resolve()
+    await expect(older).toHaveCount(0)
+    return before
+  }
+
+  let before = await hurry(() => type('Exports').press('Enter'))
+  await expect(rows).toHaveCount(61)
+  await expect(type('Exports')).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  before = await hurry(() => person.selectOption('Olga Owner'))
+  await expect(rows.nth(60)).toBeVisible()
+  await expect(person).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  await hurry(() => type('Role changes').press('Enter'))
+  await expect(page.getByText('Nothing matches')).toBeVisible()
+  await expect(type('Role changes')).toBeFocused()
+  await page.unrouteAll({ behavior: 'wait' })
+
+  // On a list that has come, also after a press on the type that is on.
+  await page.goto('/settings/audit', { waitUntil: 'networkidle' })
+  await type('Exports').press('Enter')
+  await expect(rows.nth(1)).toContainText('Olga Owner')
+  await type('Exports').press('Enter')
+  await older.press('Enter')
+  await expect(older).toHaveCount(0)
+  await expect(rows.nth(51)).toBeFocused()
 })

@@ -211,42 +211,48 @@ const isInTrash = (orgId: string) =>
   )
 
 /** One page of Recently deleted, the latest first. */
-export async function listDeletedCandidates(orgId: string, page: number) {
-  const total = await getDb().$count(candidateTable, isInTrash(orgId))
-  // The last page can disappear while someone is looking at it.
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const current = Math.min(page, pages)
-  const rows = await getDb()
-    .select({
-      id: candidateTable.id,
-      fullName: candidateTable.fullName,
-      email: candidateTable.email,
-      // Twice `sql`, as in `tagsOf`.
-      jobs: sql<string[]>`${sql`array(
-        select ${job.title} from ${applicationTable}
-        inner join ${job} on ${job.id} = ${applicationTable.jobId}
-        where ${applicationTable.candidateId} = ${candidateTable.id}
-        order by ${applicationTable.appliedAt} desc, ${applicationTable.id}
-      )`}`,
-      deletedAt: sql`${candidateTable.deletedAt}`.mapWith(
-        candidateTable.createdAt,
-      ),
-      /** Null for the time limit, and when that account was deleted. */
-      deletedBy: user.name,
-      isAutomatic: sql<boolean>`${isNull(candidateTable.deletedBy)}`,
-      /** Until the 30 days are over, rounded up. */
-      daysLeft:
-        sql`greatest(0, ceil(extract(epoch from ${candidateTable.deletedAt} + ${keptFor} - now()) / 86400))`.mapWith(
-          Number,
-        ),
-    })
-    .from(candidateTable)
-    .leftJoin(user, eq(user.id, candidateTable.deletedBy))
-    .where(isInTrash(orgId))
-    .orderBy(desc(candidateTable.deletedAt), asc(candidateTable.id))
-    .limit(PAGE_SIZE)
-    .offset((current - 1) * PAGE_SIZE)
-  return { rows, total, page: current, pages }
+export function listDeletedCandidates(orgId: string, page: number) {
+  return getDb().transaction(
+    async (tx) => {
+      const total = await tx.$count(candidateTable, isInTrash(orgId))
+      // The last page can disappear while someone is looking at it.
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+      const current = Math.min(page, pages)
+      const rows = await tx
+        .select({
+          id: candidateTable.id,
+          fullName: candidateTable.fullName,
+          email: candidateTable.email,
+          // Twice `sql`, as in `tagsOf`.
+          jobs: sql<string[]>`${sql`array(
+            select ${job.title} from ${applicationTable}
+            inner join ${job} on ${job.id} = ${applicationTable.jobId}
+            where ${applicationTable.candidateId} = ${candidateTable.id}
+            order by ${applicationTable.appliedAt} desc, ${applicationTable.id}
+          )`}`,
+          deletedAt: sql`${candidateTable.deletedAt}`.mapWith(
+            candidateTable.createdAt,
+          ),
+          /** Null for the time limit, and when that account was deleted. */
+          deletedBy: user.name,
+          isAutomatic: sql<boolean>`${isNull(candidateTable.deletedBy)}`,
+          /** Until the 30 days are over, rounded up. */
+          daysLeft:
+            sql`greatest(0, ceil(extract(epoch from ${candidateTable.deletedAt} + ${keptFor} - now()) / 86400))`.mapWith(
+              Number,
+            ),
+        })
+        .from(candidateTable)
+        .leftJoin(user, eq(user.id, candidateTable.deletedBy))
+        .where(isInTrash(orgId))
+        .orderBy(desc(candidateTable.deletedAt), asc(candidateTable.id))
+        .limit(PAGE_SIZE)
+        .offset((current - 1) * PAGE_SIZE)
+      return { rows, total, page: current, pages }
+    },
+    // Both queries then see the same moment.
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  )
 }
 
 /** Locks someone in Recently deleted. Fails when a teammate was faster. */
@@ -445,19 +451,22 @@ async function lockPeriods(
   return found && periodsOf(found)
 }
 
+const isSame = (one: RetentionPeriods | null, other: RetentionPeriods | null) =>
+  one?.withConsent === other?.withConsent &&
+  one?.withoutConsent === other?.withoutConsent
+
+/** Saves the periods, unless a teammate changed them since this person saw them.
+ * Returns what is saved afterwards. */
 export function setRetention(
   orgId: string,
   actorId: string,
   periods: RetentionPeriods | null,
+  /** What was saved when this person chose. */
+  seen: RetentionPeriods | null,
 ) {
   return getDb().transaction(async (tx) => {
-    const before = await lockPeriods(tx, orgId, 'no key update')
-    if (
-      before === undefined ||
-      (before?.withConsent === periods?.withConsent &&
-        before?.withoutConsent === periods?.withoutConsent)
-    )
-      return
+    const before = (await lockPeriods(tx, orgId, 'no key update')) ?? null
+    if (isSame(before, periods) || !isSame(before, seen)) return before
     await tx
       .update(organization)
       .set({
@@ -469,6 +478,7 @@ export function setRetention(
       from: before,
       to: periods,
     })
+    return periods
   })
 }
 

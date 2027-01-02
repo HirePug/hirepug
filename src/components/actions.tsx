@@ -153,7 +153,7 @@ export function useReport(queryKey: QueryKey) {
       )
   return async (
     /** Called after the reload, so it can change what then starts with the new
-     * data, such as a form. Without a text, nothing is said. */
+     * data, such as a form. Without a text, only an outdated page is reported. */
     message: string | (() => string | undefined),
     kind: 'success' | 'error' = 'success',
   ) => {
@@ -161,17 +161,16 @@ export function useReport(queryKey: QueryKey) {
     // Reload first, so the message never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey })
     const text = typeof message === 'string' ? message : message()
-    if (!text) return
     if (isOutdated(since)) {
       sayNotUpdated(
         queryClient
           .getQueryCache()
           .findAll({ queryKey })
           .filter(({ state }) => state.isInvalidated),
-        kind,
+        text ? kind : 'message',
         text,
       )
-    } else {
+    } else if (text) {
       toast[kind](text)
     }
   }

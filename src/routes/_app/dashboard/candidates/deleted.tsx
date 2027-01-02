@@ -27,7 +27,12 @@ import { backLinkClass } from '#/components/person-header.tsx'
 import { ignoreDoubleClick } from '#/components/stage-change.tsx'
 import { formatAgo, useTimeZone } from '#/components/time.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { KEPT_DAYS, PAGE_SIZE, isEmailTaken } from '#/lib/application.ts'
+import {
+  KEPT_DAYS,
+  PAGE_SIZE,
+  isEmailTaken,
+  noLongerDeleted,
+} from '#/lib/application.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import {
   deletePermanently,
@@ -62,10 +67,11 @@ export const Route = createFileRoute('/_app/dashboard/candidates/deleted')({
 
 /** The messages that someone cannot be restored, by the id of that person. They
  * stay when the viewer leaves this page and comes back. */
-const refusals = new Map<string, string | number>()
+const refusals = new Map<string, { message: string | number; since: number }>()
 
 /** Not undefined, which would dismiss all messages. */
-const closeRefusal = (id: string) => toast.dismiss(refusals.get(id) ?? '')
+const closeRefusal = (id: string) =>
+  toast.dismiss(refusals.get(id)?.message ?? '')
 
 /** Returns whether it worked. Says itself that the email address is taken. */
 async function restore(id: string) {
@@ -79,17 +85,38 @@ async function restore(id: string) {
     // Another press can have been refused too, after a visit to another page.
     closeRefusal(id)
     // Always a new one: with the same id, it would go away with the old one.
-    refusals.set(id, toast.error(message, untilClosed))
+    refusals.set(id, {
+      message: toast.error(message, { ...untilClosed, testId: id }),
+      since: Date.now(),
+    })
     return false
   }
 }
+
+async function removeForGood(id: string) {
+  try {
+    await deletePermanently({ data: { candidateId: id } })
+  } catch (error) {
+    // The list cannot tell when it has more than one page.
+    if (errorMessage(error) === noLongerDeleted) closeRefusal(id)
+    throw error
+  }
+}
+
+/** Where someone in the list now stands who had these people above them, or else
+ * the last one. Those above can have left too. */
+const placeBelow = (above: string[], rows: { id: string }[]) =>
+  Math.min(
+    rows.map(({ id }) => above.includes(id)).lastIndexOf(true) + 1,
+    rows.length - 1,
+  )
 
 function RecentlyDeleted() {
   const { page } = Route.useSearch()
   const navigate = Route.useNavigate()
   const hydrated = useHydrated()
   const timeZone = useTimeZone()
-  const { data, isPlaceholderData } = useQuery({
+  const { data, dataUpdatedAt, isPlaceholderData } = useQuery({
     ...deletedCandidatesQuery(page),
     placeholderData: keepPreviousData,
     // The page for errors, unless there is something to show.
@@ -104,6 +131,8 @@ function RecentlyDeleted() {
   const focused = useRef<{ id: string; above: string[] }>(undefined)
   /** Everyone whom the viewer has tried to restore or remove. */
   const tried = useRef(new Set<string>())
+  /** Everyone who was in the list until it changed. */
+  const shown = useRef<string[]>([])
   const rows = data?.rows
 
   // Once they have left the list, and the focus with them: to the one that took
@@ -116,13 +145,46 @@ function RecentlyDeleted() {
     focused.current = undefined
     // Someone can have gone on to another control.
     if (document.activeElement !== document.body) return
-    // Those above can have left too.
-    const index =
-      rows.map(({ id }) => from.above.includes(id)).lastIndexOf(true) + 1
-    const next = list.current?.children[Math.min(index, rows.length - 1)]
+    const next = list.current?.children[placeBelow(from.above, rows)]
     const place = next instanceof HTMLElement ? next : title.current
     place?.focus({ preventScroll: true })
   }, [rows])
+
+  // The messages about people who have left the list.
+  useEffect(() => {
+    if (!data) return
+    const before = shown.current
+    shown.current = data.rows.map(({ id }) => id)
+    // With more pages, they can be on another one.
+    if (data.pages !== 1 || isPlaceholderData) return
+    const gone = [...refusals]
+      .filter(
+        ([id, { since }]) =>
+          // Not with a list from before the message: they can be newer than that.
+          dataUpdatedAt > since && !shown.current.includes(id),
+      )
+      .map(([id]) => id)
+    for (const id of gone) closeRefusal(id)
+
+    const focus = document.activeElement
+    const id = focus?.closest<HTMLElement>('[data-sonner-toast]')?.dataset
+      .testid
+    if (!(focus instanceof HTMLElement) || !id || !gone.includes(id)) return
+    // An open dialog takes the focus back itself.
+    if (document.querySelector('[role=alertdialog]')) return
+    // Sonner then gives it back to where it came from, if that is still there. Not
+    // later, when the last message goes: someone can have gone on by then.
+    focus.blur()
+    const isBack = document.activeElement !== document.body
+    if (isBack && toast.getToasts().length === 0) return
+    const index = before.indexOf(id)
+    const next =
+      index === -1
+        ? undefined
+        : list.current?.children[placeBelow(before.slice(0, index), data.rows)]
+    const place = next instanceof HTMLElement ? next : title.current
+    place?.focus({ preventScroll: true })
+  }, [data, dataUpdatedAt, isPlaceholderData])
 
   if (!data) return null
 
@@ -239,7 +301,7 @@ function RecentlyDeleted() {
                     onConfirm={() =>
                       void change(
                         id,
-                        () => deletePermanently({ data: { candidateId: id } }),
+                        () => removeForGood(id),
                         `${name} was permanently deleted`,
                       )
                     }
