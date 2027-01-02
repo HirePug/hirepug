@@ -1,13 +1,16 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FailedPage } from '#/components/problem-page.tsx'
 import { buttonVariants } from '#/components/ui/button.tsx'
 import { isUuid } from '#/lib/schemas.ts'
 import appCss from '#/styles.css?url'
 
-/** What stands in the place of a file that is not sent, in the frame on the
- * application page or on its own. Goes out as it is: `text` and `link` are HTML. */
-function filePage(
+/** A page that works without the rest of the app. Goes out as it is: `title` and
+ * `body` are HTML. */
+function plainPage(
   status: number,
-  text: string,
-  link = '',
+  title: string,
+  body: string,
   headers?: Record<string, string>,
 ) {
   return new Response(
@@ -16,15 +19,12 @@ function filePage(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>File · HirePug</title>
+<title>${title}</title>
 <link rel="stylesheet" href="${appCss}">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 </head>
 <body>
-<main class="flex min-h-svh flex-col items-center justify-center gap-4 bg-tint p-6 text-center">
-<h1 class="max-w-[440px] text-lg leading-normal font-semibold text-balance">${text}</h1>
-${link}
-</main>
+${body}
 </body>
 </html>`,
     {
@@ -37,6 +37,33 @@ ${link}
     },
   )
 }
+
+/** What stands in the place of a file that is not sent, in the frame on the
+ * application page or on its own. `text` and `link` are HTML. */
+const filePage = (
+  status: number,
+  text: string,
+  link = '',
+  headers?: Record<string, string>,
+) =>
+  plainPage(
+    status,
+    'File · HirePug',
+    `<main class="flex min-h-svh flex-col items-center justify-center gap-4 bg-tint p-6 text-center">
+<h1 class="max-w-[440px] text-lg leading-normal font-semibold text-balance">${text}</h1>
+${link}
+</main>`,
+    headers,
+  )
+
+/** For a company's own domain while nobody knows whose it is. As careers pages
+ * look when they fail. */
+export const failedCareersPage = () =>
+  plainPage(
+    503,
+    'This page could not be loaded',
+    renderToStaticMarkup(createElement(FailedPage, { error: undefined })),
+  )
 
 const button = `class="${buttonVariants({ variant: 'outline' })}"`
 

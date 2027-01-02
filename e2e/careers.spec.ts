@@ -1230,7 +1230,12 @@ test('visitors get no link into the app when a page is not found', async ({
     ).toBeVisible()
     await expect(visitor).toHaveTitle('HirePug')
   }
-  for (const path of ['/jobs/nobody', '/jobs/nobody/some-job', '/nothing']) {
+  for (const path of [
+    '/jobs/nobody',
+    '/jobs/nobody/some-job',
+    '/jobs/nobody/a/b',
+    '/nothing',
+  ]) {
     await open(path)
     await expect(links).toHaveCount(0)
   }
@@ -1258,6 +1263,18 @@ test('visitors get no link into the app when a page is not found', async ({
     // Nothing tells whether there is such a job.
     expect(await source(path), path).toBe(never)
   }
+  // Also with more parts, and before any script has run.
+  const wrong = await visitor.request.get('/jobs/dead-ends/some/page')
+  expect(await wrong.text()).toMatch(
+    /<a [^>]*href="\/jobs\/dead-ends"[^>]*>See jobs at /,
+  )
+  await visitor.goto('/embed/dead-ends/a/b')
+  await expect(
+    visitor.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await expect(links).toHaveCount(0)
+  await open('/jobs/dead-ends/still-here/a/b')
+  await expect(links).toHaveCount(1)
   await links.click()
   await expect(visitor).toHaveURL('/jobs/dead-ends')
   await expect(visitor.getByRole('link', { name: /Still Here/ })).toBeVisible()
@@ -2012,13 +2029,17 @@ test.describe('with careers pages on their own hostname', () => {
       page.getByRole('heading', { name: 'Page not found' }),
     ).toBeVisible()
     await expect(page.getByRole('link')).toHaveCount(0)
-    expect((await page.goto(`${careers}/two-hosts/gone`))?.status()).toBe(404)
-    await page.waitForLoadState('networkidle')
-    const link = page.getByRole('link')
-    await expect(link).toHaveCount(1)
-    await expect(link).toHaveAccessibleName('See jobs at Two Hosts')
-    await link.click()
-    await expect(page).toHaveURL(`${careers}/two-hosts`)
+    for (const path of ['gone', 'host/a/b']) {
+      expect((await page.goto(`${careers}/two-hosts/${path}`))?.status()).toBe(
+        404,
+      )
+      await page.waitForLoadState('networkidle')
+      const link = page.getByRole('link')
+      await expect(link).toHaveCount(1)
+      await expect(link).toHaveAccessibleName('See jobs at Two Hosts')
+      await link.click()
+      await expect(page).toHaveURL(`${careers}/two-hosts`)
+    }
     await expect(page.getByRole('link', { name: /Host/ }).last()).toBeVisible()
 
     const visitor = await newVisitor(browser, baseURL)

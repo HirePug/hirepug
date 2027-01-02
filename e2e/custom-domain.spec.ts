@@ -53,6 +53,9 @@ const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true })
 const hostHeading = (page: Page, hostname: string) =>
   section(page).getByRole('heading', { level: 3, name: hostname, exact: true })
+/** Under "Your careers page", and with a verified domain. */
+const openPage = (page: Page) =>
+  page.getByRole('link', { name: 'Open page', exact: true })
 const notYet = (page: Page) =>
   page.getByText(
     'Once your domain is verified, your careers page moves there, and the old address leads to it.',
@@ -77,9 +80,13 @@ async function remove(page: Page, hostname: string, isShown = false) {
   await button(page, `Remove ${hostname}`).click()
   const question = page.getByRole('alertdialog')
   await expect(question).toContainText(`Remove ${hostname}?`)
-  const offline = `Your careers page is no longer shown at ${hostname}, and links to it stop working. Its records no longer count.`
-  if (isShown) await expect(question).toContainText(offline)
-  else await expect(question).not.toContainText('no longer shown')
+  await expect(question).toContainText(
+    `${
+      isShown
+        ? `Your careers page is no longer shown at ${hostname}`
+        : 'If it has been verified in the meantime, your careers page is no longer shown there'
+    }, and links to it stop working. Its records no longer count. To use this domain again, you add it again and create a new TXT record.`,
+  )
   await question.getByRole('button', { name: 'Remove' }).click()
 }
 
@@ -165,6 +172,7 @@ test.describe('where careers domains are on', () => {
     await expect(noCname).toBeVisible()
     await expect(wrongTxt).toBeVisible()
     await expect(section(page).getByText('Not verified')).toBeVisible()
+    await expect(openPage(page)).toHaveCount(1)
 
     // The message goes, and the rest stays as it was.
     await setRecords({ [host]: { fails: true } })
@@ -188,6 +196,13 @@ test.describe('where careers domains are on', () => {
     await expect(shownAt(page, host)).toBeVisible()
     await expect(notYet(page)).toHaveCount(0)
     expect((await button(page, 'Check').boundingBox())!.y).toBe(before.y)
+    const expectLinks = async () => {
+      await expect(openPage(page)).toHaveCount(2)
+      const link = section(page).getByRole('link', { name: 'Open page' })
+      await expect(link).toHaveAttribute('href', `https://${host}`)
+      await expect(link).toHaveAttribute('target', '_blank')
+    }
+    await expectLinks()
 
     await setRecords({})
     await button(page, 'Check').click()
@@ -199,6 +214,7 @@ test.describe('where careers domains are on', () => {
     await expect(
       section(page).getByText('Verified', { exact: true }),
     ).toBeVisible()
+    await expectLinks()
 
     await remove(page, host, true)
     await expect(field(page)).toHaveValue('')
@@ -394,6 +410,241 @@ test.describe('where careers domains are on', () => {
       await expect(field(page)).toHaveValue('jobs.third.com')
     })
   }
+
+  for (const width of [375, 812]) {
+    test(`after "Remove" in a very low window of ${width}px, the whole field is in sight`, async ({
+      page,
+    }) => {
+      const company = `Domain Low ${width}`
+      await signUpWithCompany(page, 'Lou Owner', company)
+      await page.setViewportSize({ width, height: 375 })
+      await giveDomain(company, `jobs.low${width}.com`)
+      await open(page)
+      await remove(page, `jobs.low${width}.com`, true)
+      await expect(field(page)).toBeFocused()
+      await expect(field(page)).toBeInViewport({ ratio: 1 })
+      await expect(removedNote(page)).toBeVisible()
+      await expect(field(page)).toBeInViewport({ ratio: 1 })
+    })
+  }
+
+  const failReloads = (page: Page) =>
+    page.route('**/_serverFn/**', (route) =>
+      route.request().method() === 'GET' ? route.abort() : route.continue(),
+    )
+  const notUpdated = (page: Page) =>
+    page.getByText(/This page could not be updated\./)
+
+  for (const focus of ['nothing', 'another button', '"Remove"'] as const) {
+    test(`after a "Remove" whose reload failed, newer data moves nothing with the focus on ${focus}`, async ({
+      page,
+    }) => {
+      const company = `Domain Late ${focus.replace(/\W/g, '')}`
+      const host = `jobs.late${focus.length}.com`
+      await signUpWithCompany(page, 'Lia Owner', company)
+      await page.setViewportSize({ width: 375, height: 720 })
+      await giveDomain(company, host)
+      await open(page)
+      await failReloads(page)
+      await remove(page, host, true)
+      await expect(notUpdated(page)).toBeVisible({ timeout: 20_000 })
+      const removeButton = button(page, `Remove ${host}`)
+      await expect(removeButton).toBeFocused()
+      await page.unroute('**/_serverFn/**')
+
+      const other = button(page, 'Copy link').first()
+      if (focus !== '"Remove"') {
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement)
+            document.activeElement.blur()
+          window.scrollTo(0, 40)
+        })
+      }
+      if (focus === 'another button')
+        await other.evaluate((node) => node.focus({ preventScroll: true }))
+      await comeBackUntil(page, notYet(page))
+      await expect(field(page)).toHaveCount(1)
+      await expect(field(page)).not.toBeFocused()
+      if (focus === 'another button') await expect(other).toBeFocused()
+      else if (focus === 'nothing') {
+        await expect(page.locator('body')).toBeFocused()
+      } else {
+        // It went away, so what is left around it has the focus.
+        await expect(
+          section(page).getByRole('group', { name: 'Careers domain' }),
+        ).toBeFocused()
+      }
+      if (focus !== '"Remove"')
+        expect(await page.evaluate(() => window.scrollY)).toBe(40)
+    })
+  }
+
+  for (const anchoring of ['auto', 'none']) {
+    test(`at 375px, a check that verifies leaves the buttons in place, with overflow-anchor ${anchoring}`, async ({
+      page,
+    }) => {
+      const company = `Domain Keeps Its Place ${anchoring}`
+      const host = `jobs.${anchoring}place.com`
+      await signUpWithCompany(page, 'Pia Owner', company)
+      await page.setViewportSize({ width: 375, height: 720 })
+      await open(page)
+      await add(page, host)
+      await expect(section(page).getByText('Pending')).toBeVisible()
+      await setRecords({
+        [host]: { cname: [target] },
+        [`_hirepug.${host}`]: { txt: [await txtValue(page)] },
+      })
+      await page.evaluate((value) => {
+        document.documentElement.style.setProperty('overflow-anchor', value)
+      }, anchoring)
+      const places = async () => {
+        const [link, check, removal] = await Promise.all(
+          [
+            openPage(page).first(),
+            button(page, 'Check'),
+            button(page, `Remove ${host}`),
+          ].map(async (part) => (await part.boundingBox())!),
+        )
+        return { link: link!.y, check: check!.y, remove: removal!.y }
+      }
+      await button(page, 'Check').evaluate((node) =>
+        node.scrollIntoView({ block: 'center' }),
+      )
+      const before = await places()
+      await button(page, 'Check').click()
+      await expect(page.getByText(`${host} is verified.`)).toBeVisible()
+      await expect(openPage(page)).toHaveCount(2)
+      const after = await places()
+      // What is above them did get another height.
+      expect(Math.abs(after.link - before.link)).toBeGreaterThan(5)
+      expect(Math.abs(after.check - before.check)).toBeLessThanOrEqual(1)
+      expect(Math.abs(after.remove - before.remove)).toBeLessThanOrEqual(1)
+    })
+  }
+
+  test('a message after a check whose reload failed stays beside the newer data that it is about', async ({
+    page,
+  }) => {
+    const company = 'Domain Unread'
+    const host = 'jobs.unread.com'
+    await signUpWithCompany(page, 'Uma Owner', company)
+    await open(page)
+    await add(page, host)
+    await expect(section(page).getByText('Pending')).toBeVisible()
+    await setRecords({
+      [host]: { cname: [target] },
+      [`_hirepug.${host}`]: { txt: [await txtValue(page)] },
+    })
+    const verified = page.getByText(`${host} is verified.`)
+    const badge = (name: string) =>
+      section(page).getByText(name, { exact: true })
+    await failReloads(page)
+    await button(page, 'Check').click()
+    await expect(notUpdated(page)).toBeVisible({ timeout: 20_000 })
+    await expect(verified).toBeVisible()
+    await expect(badge('Pending')).toBeVisible()
+    await page.unroute('**/_serverFn/**')
+    await comeBackUntil(page, badge('Verified'))
+    await expect(notUpdated(page)).toHaveCount(0)
+    await expect(verified).toBeVisible()
+
+    // And a check that finds something wrong.
+    await setRecords({})
+    const missing = page.getByText(`No CNAME record found for ${host}.`)
+    const note = page.getByText(/^We couldn't find your DNS records since/)
+    await failReloads(page)
+    await button(page, 'Check').click()
+    await expect(notUpdated(page)).toBeVisible({ timeout: 20_000 })
+    await expect(missing).toBeVisible()
+    await page.unroute('**/_serverFn/**')
+    await comeBackUntil(page, note)
+    await expect(notUpdated(page)).toHaveCount(0)
+    await expect(missing).toBeVisible()
+
+    // Newer data that says something else comes first.
+    await failReloads(page)
+    await button(page, 'Check').click()
+    await expect(notUpdated(page)).toBeVisible({ timeout: 20_000 })
+    await expect(missing).toBeVisible()
+    await queryDatabase(
+      'billing',
+      `update custom_domain set status = 'pending', verified_at = null,
+         failing_since = null, last_checked_at = now() where hostname = $1`,
+      [host],
+    )
+    await page.unroute('**/_serverFn/**')
+    await comeBackUntil(page, badge('Pending'))
+    await expect(missing).toHaveCount(0)
+  })
+
+  test('a job that still loads while its link changes never shows the old one', async ({
+    page,
+  }) => {
+    const company = 'Domain Ahead'
+    const host = 'jobs.ahead.com'
+    await signUpWithCompany(page, 'Aya Owner', company)
+    const usual = await publishJob(page, 'Runner')
+    const id = await jobId(company, 'Runner')
+    await open(page)
+    await add(page, host)
+    await expect(section(page).getByText('Pending')).toBeVisible()
+    await setRecords({
+      [host]: { cname: [target] },
+      [`_hirepug.${host}`]: { txt: [await txtValue(page)] },
+    })
+    const jobLink = page.getByRole('link', { name: /^Runner/ }).first()
+    const post = page.getByRole('link', { name: 'View job post', exact: true })
+
+    /** Answers the first request for the job only once `release` runs, with what
+     * was true when it was asked, and none after the second. */
+    const holdFirst = async () => {
+      const held = Promise.withResolvers<void>()
+      let count = 0
+      await page.route('**/_serverFn/**', async (route) => {
+        const request = route.request()
+        // Of the requests that load a page, `getJob` alone has just the id.
+        const isJob =
+          request.method() === 'GET' &&
+          decodeURIComponent(request.url()).includes(id) &&
+          (await route.fetch().then((answer) => answer.text())).includes(
+            '/runner',
+          )
+        if (!isJob) return route.fallback()
+        count += 1
+        if (count > 2) return
+        const response = await route.fetch()
+        if (count === 1) await held.promise
+        await route.fulfill({ response })
+      })
+      return { asked: () => count, release: () => held.resolve() }
+    }
+
+    // Loading ahead, while the person stays on this page.
+    const ahead = await holdFirst()
+    await jobLink.hover()
+    await expect.poll(ahead.asked).toBe(1)
+    await button(page, 'Check').click()
+    await expect(page.getByText(`${host} is verified.`)).toBeVisible()
+    await expect.poll(ahead.asked).toBe(2)
+    ahead.release()
+    await jobLink.click()
+    await expect(post).toHaveAttribute('href', `https://${host}/runner`)
+    await page.unroute('**/_serverFn/**')
+
+    // Opened, and still loading when the answer comes.
+    await open(page)
+    const removal = await holdSending(page)
+    await remove(page, host, true)
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    const opened = await holdFirst()
+    await jobLink.click()
+    await expect.poll(opened.asked).toBe(1)
+    removal.release()
+    await expect(post).toHaveAttribute('href', usual)
+    await expect(removedNote(page)).toBeVisible()
+    opened.release()
+    await expect(post).toHaveAttribute('href', usual)
+  })
 
   test('only an own "Remove" that worked moves the page, and nobody is pulled back', async ({
     page,
@@ -736,6 +987,65 @@ test.describe('on a verified careers domain', () => {
     await expect(page.getByText('Jo Juggler').first()).toBeVisible()
   })
 
+  test('a form that is open while the domain is removed says so, and keeps what was typed', async ({
+    page,
+    browser,
+  }) => {
+    const company = 'Domain Gone'
+    const host = 'jobs.gone.localhost'
+    await signUpWithCompany(page, 'Gil Owner', company)
+    await publishJob(page, 'Glazier')
+    const visitor = await newVisitor(browser)
+    // Emails are not delivered here, so the page would leave this form out.
+    await visitor.route(`http://${host}:3105/glazier`, async (route) => {
+      const response = await route.fetch()
+      const body = await response.text()
+      expect(body).toContain('canEmailLink:!1')
+      await route.fulfill({
+        response,
+        body: body.replace('canEmailLink:!1', 'canEmailLink:!0'),
+      })
+    })
+    const removeDomain = () =>
+      queryDatabase(
+        'billing',
+        'delete from custom_domain where hostname = $1',
+        [host],
+      )
+    const gone = 'This page is no longer available at this address.'
+
+    await giveDomain(company, host)
+    await visitor.goto(`http://${host}:3105/glazier`)
+    await removeDomain()
+    const email = await apply(visitor, 'Gwen Glass')
+    await expect(visitor.getByText(gone)).toBeVisible()
+    await expect(visitor.getByLabel('Full name')).toHaveValue('Gwen Glass')
+    await expect(visitor.getByLabel('Email')).toHaveValue(email)
+    await expect(visitor.getByLabel(/Resume/)).toHaveValue(/cv\.pdf$/)
+    expect(
+      await queryDatabase(
+        'billing',
+        'select 1 from candidate where email = $1',
+        [email],
+      ),
+    ).toEqual([])
+
+    await giveDomain(company, host)
+    await visitor.goto(`http://${host}:3105/glazier`)
+    await button(visitor, 'Email me this link').click()
+    await removeDomain()
+    const mine = visitor.getByLabel('Email address')
+    await mine.fill('gwen@example.com')
+    await mine.press('Enter')
+    await expect(visitor.getByText(gone)).toBeVisible()
+    await expect(mine).toHaveValue('gwen@example.com')
+
+    await visitor.unroute(`http://${host}:3105/glazier`)
+    const answer = await visitor.goto(`http://${host}:3105/glazier`)
+    expect(answer?.status()).toBe(404)
+    expect(await answer?.text()).toBe('Not found')
+  })
+
   test('every link uses it, and the usual addresses lead there', async ({
     page,
     browser,
@@ -782,10 +1092,9 @@ test.describe('on a verified careers domain', () => {
       page.getByRole('link', { name: 'View job post', exact: true }),
     ).toHaveAttribute('href', `${own}/pilot`)
     await page.goto('/settings/careers')
-    await expect(page.getByRole('link', { name: 'Open page' })).toHaveAttribute(
-      'href',
-      own,
-    )
+    await expect(openPage(page)).toHaveCount(2)
+    for (const link of await openPage(page).all())
+      await expect(link).toHaveAttribute('href', own)
 
     for (const [path, address] of [
       ['/', own],
@@ -901,11 +1210,13 @@ test.describe('on a verified careers domain', () => {
     await page.getByRole('link', { name: 'Settings' }).click()
     await page.getByRole('link', { name: 'Careers page' }).click()
     await expect(shownAt(page, host)).toBeVisible()
-    const openPage = page.getByRole('link', { name: 'Open page' })
-    await expect(openPage).toHaveAttribute('href', `https://${host}`)
+    await expect(openPage(page).first()).toHaveAttribute(
+      'href',
+      `https://${host}`,
+    )
     await remove(page, host, true)
     await expect(notYet(page)).toBeVisible()
-    await expect(openPage).toHaveAttribute('href', usual)
+    await expect(openPage(page)).toHaveAttribute('href', usual)
     expect(await copied()).toBe(usual)
 
     expect((await page.goto(usual))?.status()).toBe(200)
@@ -963,6 +1274,12 @@ test.describe('on a verified careers domain', () => {
     await link.click()
     await expect(page).toHaveURL(`${own}/`)
     await expect(page.getByText('No open jobs right now')).toBeVisible()
+    expect((await page.goto(`${own}/jobs/design-intern`))?.status()).toBe(404)
+    await page.waitForLoadState('networkidle')
+    await expect(link).toHaveCount(1)
+    await expect(link).toHaveAccessibleName('See jobs at Domain Only')
+    await link.click()
+    await expect(page).toHaveURL(`${own}/`)
   })
 
   test('nothing of another company is there, also not by calling the server', async ({

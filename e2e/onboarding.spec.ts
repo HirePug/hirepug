@@ -1,6 +1,7 @@
 import {
   addTeammate,
   expect,
+  expectSlugToFit,
   fillSignUp,
   invite,
   publishJob,
@@ -78,4 +79,5 @@ test('the card for a new company has the same space on both sides', async ({
       `careers.${'a-very-long-company-name.'.repeat(3)}example.com/jobs/`
   })
   await expectEven()
+  await expectSlugToFit(page)
 })

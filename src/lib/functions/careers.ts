@@ -168,6 +168,15 @@ async function publicJob({
 }
 export type PublicJob = Awaited<ReturnType<typeof publicJob>>
 
+/** The company that a wrong address is under, if there is one. */
+export const getCompanyName = createServerFn()
+  .validator(z.object({ orgSlug: z.string() }))
+  .handler(async ({ data: { orgSlug } }) =>
+    isOnOtherDomain(orgSlug)
+      ? undefined
+      : (await findOrganizationBySlug(orgSlug))?.name,
+  )
+
 const jobAddress = z.object({ orgSlug: z.string(), jobSlug: z.string() })
 
 /** The public job page. Jobs that are not open are only for
@@ -395,6 +404,7 @@ export const isForCareersPages = (pathname: string): boolean =>
   [
     getCareersPage,
     getPublicJob,
+    getCompanyName,
     saveJobView,
     getChallenge,
     submitApplication,

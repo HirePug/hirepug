@@ -16,6 +16,7 @@ import type { ReactNode, RefObject } from 'react'
 import { personName } from '#/components/feedback.tsx'
 import { FormError } from '#/components/form.tsx'
 import { DownloadIcon, WarningIcon } from '#/components/icons.tsx'
+import { rememberPlace } from '#/components/keep-place.ts'
 import { LocalTime } from '#/components/time.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -126,22 +127,6 @@ export function isOnScreen(element: HTMLElement) {
  * same, but nobody sees it, and it moves nothing below it. */
 const isInClosed = (element: HTMLElement) =>
   element.closest('details:not([open])') !== null
-
-/** Remembers where an edge of an element is on the screen. Returns what moves the
- * page so that it is there again. */
-function rememberPlace(element: HTMLElement, edge: 'top' | 'bottom') {
-  const before = element.getBoundingClientRect()[edge]
-  const restore = () => {
-    const now = element.getBoundingClientRect()
-    // Not when it is gone or hidden by then, which would move another page.
-    if (now.height > 0) window.scrollBy(0, now[edge] - before)
-  }
-  return () => {
-    restore()
-    // Some browsers have moved the page by themselves by then.
-    requestAnimationFrame(restore)
-  }
-}
 
 /** Changes the page without moving an element that someone is looking at. */
 export function keepInPlace(element: HTMLElement, change: () => void) {

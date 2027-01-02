@@ -59,7 +59,7 @@ A verified domain shows the company's careers page and its open jobs, with the a
 
 HirePug does not get certificates for these domains: your reverse proxy does. [Custom domains](custom-domains.md) explains how to set that up.
 
-**With this setting on, HirePug answers only on the hostnames of `APP_URL` and `CAREERS_URL`, and on verified domains.** On any other hostname or IP address it answers 404, except for `/api/health` and the check that the reverse proxy asks.
+**With this setting on, HirePug answers only on the hostnames of `APP_URL` and `CAREERS_URL`, and on verified domains.** On any other hostname or IP address it answers 404, except for `/api/health`, the check that the reverse proxy asks, and static files: `/assets/…`, `/icon.svg`, `/logo.svg`, `/pug.svg` and `/embed.js`. Those are served before HirePug's own code runs. They are public, and the same on every hostname.
 
 `CUSTOM_DOMAIN_CNAME_TARGET` is a hostname only, without `https://`, a path or a dot at its end. HirePug looks the records up when someone presses "Check", and every day at 04:00 UTC. It must be able to reach a DNS server. When the records of a verified domain are missing for 7 days, the domain has to be verified again, and the company's owners and admins get an email.
 

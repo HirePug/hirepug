@@ -26,7 +26,7 @@ export const addCustomDomain = createServerFn({ method: 'POST' })
     domains.addCustomDomain(context.orgId, context.user.id, data.hostname),
   )
 
-/** Returns what is wrong with its records. */
+/** Returns what is wrong with its records, and what the check leaves. */
 export const checkCustomDomain = createServerFn({ method: 'POST' })
   .middleware([whenOn, requireAdmin])
   .validator(z.object({ id: z.uuid() }))
