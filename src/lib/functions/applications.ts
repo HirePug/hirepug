@@ -677,7 +677,13 @@ export function showReviews(
   }
 }
 
-/** Adds an interview, or changes `interview`, given as the form last showed it.
+const interviewVersion = interviewSchema.extend({
+  includeCandidate: z.boolean(),
+  interviewerIds: z.array(id),
+})
+
+/** Adds an interview, or changes `interview`, given as the form last showed it,
+ * with what the form sent before.
  * Strict, or a change that does not say what it started from would add one. */
 export const saveInterview = createServerFn({ method: 'POST' })
   .middleware([requireMember])
@@ -686,12 +692,8 @@ export const saveInterview = createServerFn({ method: 'POST' })
       ...interviewSchema.shape,
       includeCandidate: z.boolean(),
       applicationId: id,
-      interview: interviewSchema
-        .extend({
-          id,
-          includeCandidate: z.boolean(),
-          interviewerIds: z.array(id),
-        })
+      interview: interviewVersion
+        .extend({ id, attempts: z.array(interviewVersion) })
         .optional(),
       interviewerIds: z.array(id).max(100),
       sendEmail: z.boolean(),
@@ -703,7 +705,7 @@ export const saveInterview = createServerFn({ method: 'POST' })
       applicationId,
       interview?.id,
       input,
-      interview,
+      interview && [interview, ...interview.attempts],
     ),
   )
 

@@ -251,7 +251,7 @@ export const jobSchema = z
   )
 
 export type JobInput = z.output<typeof jobSchema>
-type ClosingFields = Pick<
+export type ClosingFields = Pick<
   JobInput,
   'closingDate' | 'closingTime' | 'closingTimeZone'
 >

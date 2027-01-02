@@ -293,7 +293,11 @@ export function updateJob(
 ) {
   return getDb().transaction(async (tx) => {
     const current = await lockJob(tx, viewer, jobId, 'editPost')
+    const columns = toColumns(input)
     const before = toColumns(original)
+    // Both removed the closing date.
+    if (!current.closesAt && !columns.closesAt)
+      before.closesAt = before.closesAtTimeZone = null
     const fields = Object.keys(before) as (keyof typeof before)[]
     if (
       fields.some((field) => !isDeepStrictEqual(current[field], before[field]))
@@ -305,7 +309,6 @@ export function updateJob(
     if (current.status === 'open' && !input.description) {
       throw new Error('A published job needs a description.')
     }
-    const columns = toColumns(input)
     if (!canCloseAt(columns.closesAt, current.closesAt)) {
       throw new Error(closingDateInPast)
     }

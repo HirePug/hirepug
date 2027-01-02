@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { toast } from 'sonner'
 import { useRefusalToast } from '#/components/actions.tsx'
 import { JobForm } from '#/components/job-form.tsx'
@@ -8,7 +8,6 @@ import { keepOpen } from '#/components/problem-page.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { locationsQuery } from '#/lib/functions/locations.ts'
 import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
-import { noClosingDate } from '#/lib/jobs.ts'
 import type { JobInput } from '#/lib/jobs.ts'
 
 export const Route = createFileRoute('/_app/dashboard/jobs/$jobId/details')({
@@ -39,13 +38,6 @@ function JobDetails() {
 function DetailsForm({ jobId }: { jobId: string }) {
   const { data: job } = useSuspenseQuery(jobQuery(jobId))
   const original = useRef<JobInput>(job)
-  // The form follows a closing date that is removed.
-  const shown = useRef(job)
-  useEffect(() => {
-    if (shown.current.closingDate && !job.closingDate)
-      original.current = { ...original.current, ...noClosingDate }
-    shown.current = job
-  }, [job])
   const queryClient = useQueryClient()
   const orRefused = useRefusalToast()
 
@@ -57,10 +49,15 @@ function DetailsForm({ jobId }: { jobId: string }) {
       status={job.status}
       isSample={job.isSample}
       submitLabel="Save changes"
-      onSubmit={async (data, { saved }) => {
+      onSubmit={async (data, { saved, startedFrom }) => {
         original.current = await orRefused(
           updateJob({
-            data: { jobId, job: data, original: original.current },
+            data: {
+              jobId,
+              job: data,
+              // The form follows a closing date that is removed.
+              original: { ...original.current, ...startedFrom },
+            },
           }),
         )
         saved()

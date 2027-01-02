@@ -1,4 +1,4 @@
-import { onlineManager, useQueryClient } from '@tanstack/react-query'
+import { hashKey, onlineManager, useQueryClient } from '@tanstack/react-query'
 import type { Query, QueryKey } from '@tanstack/react-query'
 import { isNotFound, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
@@ -19,8 +19,10 @@ import {
 } from '#/components/ui/alert-dialog.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { isOverLimit } from '#/lib/email-limit.ts'
+import { yourJobsQuery } from '#/lib/functions/home.ts'
 import { jobsKey } from '#/lib/functions/jobs.ts'
 import { isRefusal } from '#/lib/jobs.ts'
+import { isPageOver } from '#/lib/middleware.ts'
 
 /** For a message that stays until it is closed, because someone who misses it
  * would not know what happened. */
@@ -45,77 +47,77 @@ export const whileBusy =
 const readingTime = 4000
 
 /** The message that the page could not be updated, while there is one. */
-let notUpdated:
-  | {
-      /** What was loaded before a change, and not again since. */
-      old: Set<Query>
-      takeBack: () => void
-    }
-  | undefined
+let notUpdated: { takeBack: () => void } | undefined
+
+/** What was loaded before a change, and not again since. Kept after the message has
+ * gone, for who comes back to it. */
+const old = new Set<Query>()
+
+/** Watches `old`, once there was something in it. */
+let isWatching = false
+
+/** Since when the open page was on its way, until the message was there or was
+ * closed. */
+let openedSince: number | undefined
 
 /** The page itself says that the viewer may no longer see this. */
 const isGone = ({ state: { error } }: Query) =>
   isNotFound(error) || isRefusal(errorMessage(error))
 
-/** Says that the page still shows something from before a change, such as what
- * `queries` loaded. The message goes once nothing on the screen is from then. One
- * about a failure stays, without this part, and so does what nobody had the time
- * to read, for as long as any message. */
+/** The sidebar is on every page, and makes none of them out of date. */
+const isInSidebar = ({ queryHash }: Query) =>
+  queryHash === hashKey(yourJobsQuery.queryKey)
+
+/** Whether a reload failed since then, and no other is on its way. Not one that was
+ * cancelled, which has no new error: what cancelled it loads the data again, once
+ * there is a connection. */
+const hasFailed = ({ state }: Query, since: number) =>
+  state.isInvalidated &&
+  state.fetchStatus !== 'fetching' &&
+  (state.errorUpdatedAt >= since || !onlineManager.isOnline())
+
+/** `remember` is for what was loaded before a change, and `say` says that the page
+ * still shows some of it. The message goes once nothing on the screen is from then,
+ * and comes back on a page that is, and cannot be loaded again. One about a failure
+ * stays, without this part, and so does what nobody had the time to read, for as
+ * long as any message. */
 export function useNotUpdated() {
   const queryClient = useQueryClient()
   const router = useRouter()
   const isOpen = useIsOpen()
-  return (
-    queries: Query[],
+
+  const say = (
     kind: 'success' | 'error' | 'message' = 'message',
     /** What comes before it. */
     text = '',
   ) => {
     // It is said already.
     if (notUpdated && !text) return
-    const old = new Set([...(notUpdated?.old ?? []), ...queries])
     notUpdated?.takeBack()
-    const check = () => {
-      if (
-        notUpdated === current &&
-        // The next page can show something old too.
-        isOpen(document.body) &&
-        ![...old].some((query) => query.isActive() && !isGone(query))
-      )
-        current.takeBack()
-    }
+    openedSince = undefined
     let since = Date.now()
     // The page loads again when someone comes back to it. They read it only now.
     const restart = () => {
       since = Date.now()
     }
     document.addEventListener('visibilitychange', restart)
-    const unsubscribe = [
-      () => document.removeEventListener('visibilitychange', restart),
-      queryClient.getQueryCache().subscribe((event) => {
-        if (
-          event.type === 'updated' &&
-          event.action.type === 'success' &&
-          // Not a change that the browser made itself to what it has.
-          !event.action.manual
-        )
-          old.delete(event.query)
-        // Later, when a page that opens has asked for what it shows.
-        setTimeout(check)
-      }),
-      router.subscribe('onResolved', () => setTimeout(check)),
-    ]
     const stop = () => {
-      for (const end of unsubscribe) end()
+      document.removeEventListener('visibilitychange', restart)
       if (notUpdated === current) notUpdated = undefined
     }
     // Always a new one: with the same id, it would go away with the old one.
     const id = toast[kind](
       `${text && `${text.replace(/\.$/, '')}. `}This page could not be updated. Reload it to see the change.`,
-      { ...untilClosed, onDismiss: stop },
+      {
+        ...untilClosed,
+        onDismiss: () => {
+          // Closed here, while the page was still loading.
+          if (notUpdated === current) openedSince = undefined
+          stop()
+        },
+      },
     )
     const current = {
-      old,
       takeBack: () => {
         stop()
         const left = since + readingTime - Date.now()
@@ -127,30 +129,61 @@ export function useNotUpdated() {
     }
     notUpdated = current
   }
+
+  const remember = (queries: Query[]) => {
+    for (const query of queries) if (!isInSidebar(query)) old.add(query)
+    if (isWatching) return
+    isWatching = true
+    const check = () => {
+      // The next page can show something old too.
+      if (!isOpen(document.body)) return
+      const shown = [...old].filter(
+        (query) => query.isActive() && !isGone(query),
+      )
+      const since = openedSince
+      if (shown.length === 0) notUpdated?.takeBack()
+      else if (
+        since !== undefined &&
+        shown.some(
+          (query) =>
+            query.state.data !== undefined &&
+            hasFailed(query, since) &&
+            // Nobody is signed in any more, or someone else is.
+            !isPageOver(query.state.error),
+        )
+      )
+        say()
+    }
+    queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === 'removed' ||
+        (event.type === 'updated' &&
+          event.action.type === 'success' &&
+          // Not a change that the browser made itself to what it has.
+          !event.action.manual)
+      )
+        old.delete(event.query)
+      // Later, when a page that opens has asked for what it shows.
+      setTimeout(check)
+    })
+    let leftAt = Date.now()
+    router.subscribe('onBeforeNavigate', () => {
+      leftAt = Date.now()
+    })
+    router.subscribe('onResolved', ({ pathChanged }) => {
+      if (pathChanged) openedSince = leftAt
+      setTimeout(check)
+    })
+  }
+
+  return { remember, say }
 }
 
 /** Reloads the affected data after a change, then says what was done, and
  * whether the page could not be updated. */
 export function useReport(queryKey: QueryKey) {
   const queryClient = useQueryClient()
-  const sayNotUpdated = useNotUpdated()
-  /** Whether the page still shows something from before the change, because a
-   * reload since then failed. Not when the change took away the right to see it:
-   * the page itself says that. */
-  const isOutdated = (since: number) =>
-    queryClient
-      .getQueryCache()
-      .findAll({ queryKey, type: 'active' })
-      .some(
-        (query) =>
-          query.state.isInvalidated &&
-          // For another change, which then reports it.
-          query.state.fetchStatus !== 'fetching' &&
-          // Not a reload that was cancelled, which has no new error: what
-          // cancelled it loads the data again, once there is a connection.
-          (query.state.errorUpdatedAt >= since || !onlineManager.isOnline()) &&
-          !isGone(query),
-      )
+  const { remember, say } = useNotUpdated()
   return async (
     /** Called after the reload, so it can change what then starts with the new
      * data, such as a form. Without a text, only an outdated page is reported. */
@@ -161,15 +194,20 @@ export function useReport(queryKey: QueryKey) {
     // Reload first, so the message never appears next to outdated data.
     await queryClient.invalidateQueries({ queryKey })
     const text = typeof message === 'string' ? message : message()
-    if (isOutdated(since)) {
-      sayNotUpdated(
-        queryClient
-          .getQueryCache()
-          .findAll({ queryKey })
-          .filter(({ state }) => state.isInvalidated),
-        text ? kind : 'message',
-        text,
-      )
+    const queries = queryClient.getQueryCache().findAll({ queryKey })
+    // Also what other pages show, such as one that was left before the answer. They
+    // load it again when they open, which can fail too.
+    remember(queries.filter(({ state }) => state.isInvalidated))
+    const isOutdated = queries.some(
+      (query) =>
+        query.isActive() &&
+        hasFailed(query, since) &&
+        // The change took away the right to see it: the page itself says that.
+        !isGone(query) &&
+        !isInSidebar(query),
+    )
+    if (isOutdated) {
+      say(text ? kind : 'message', text)
     } else if (text) {
       toast[kind](text)
     }

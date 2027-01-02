@@ -59,6 +59,11 @@ export const interviewSchema = z.object({
   notes: z.string().trim().max(5000, 'Use at most 5,000 characters.'),
 })
 export type InterviewInput = z.output<typeof interviewSchema>
+/** All that can be changed of an interview. */
+export type InterviewVersion = InterviewInput & {
+  includeCandidate: boolean
+  interviewerIds: string[]
+}
 
 /** What an event template holds besides its name, and if it invites the
  * candidate. */
@@ -92,6 +97,10 @@ export const candidateInvited =
 /** Why a changed interview is not saved: a teammate changed it. */
 export const interviewChanged =
   'This interview has changed in the meantime. Check the details. If you save again, this version replaces the newer one.'
+
+/** In its place when the form could not follow that change. */
+export const interviewNotLoaded =
+  'This interview has changed in the meantime, and the newer version could not be loaded. Nothing was saved. Try Save again in a moment.'
 
 /** The date and time that clocks in a time zone show, as form fields use them. */
 export function toZonedTime(at: Date, timeZone: string) {
