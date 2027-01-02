@@ -1,7 +1,8 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   addCandidate,
   addTeammate,
+  comeBack,
   createDraft,
   expect,
   holdReload,
@@ -412,6 +413,94 @@ test('a refused restore is no longer said once that person is gone', async ({
   await expect(list(page)).toHaveCount(2)
   await expect(refusal(page, 'Eva Five')).toHaveCount(0)
   await expect(refusal(page, 'Cem Three')).toHaveCount(1)
+})
+
+test('the focus stays on the page when a refused restore is no longer said', async ({
+  page,
+}) => {
+  const company = 'Silent Goodbyes'
+  await signUpWithCompany(page, 'Olga Owner', company)
+  const people = [
+    'Ann One',
+    'Bob Two',
+    'Cem Three',
+    'Dee Four',
+    'Eva Five',
+    'Fay Six',
+  ]
+  await addDeleted(company, people)
+  await takeAddresses(company, people)
+  await page.goto(path)
+  await expect(restore(page, 'Ann One')).toBeEnabled()
+  const refuse = async (name: string) => {
+    await restore(page, name).press('Enter')
+    await expect(refusal(page, name)).toHaveCount(1)
+    await expect(restore(page, name)).toHaveAttribute('aria-disabled', 'false')
+  }
+  const row = (name: string) => list(page).filter({ hasText: name })
+  const remove = (name: string) =>
+    page.getByRole('button', {
+      name: `Delete permanently ${name}`,
+      exact: true,
+    })
+  /** With Tab, from the last button on the page or in a dialog. */
+  const tabToMessage = async (from: Locator, name: string) => {
+    await from.focus()
+    const close = refusal(page, name).locator('[data-close-button]')
+    await expect(async () => {
+      await page.keyboard.press('Tab')
+      await expect(close).toBeFocused({ timeout: 100 })
+    }).toPass()
+  }
+  const leave = async (name: string) => {
+    await removeElsewhere(company, name)
+    await comeBack(page)
+    await expect(row(name)).toHaveCount(0)
+    await expect(refusal(page, name)).toHaveCount(0)
+  }
+
+  // With another message, which stays.
+  await refuse('Ann One')
+  await refuse('Bob Two')
+  await tabToMessage(remove('Fay Six'), 'Ann One')
+  await leave('Ann One')
+  await expect(row('Bob Two')).toBeFocused()
+  await expect(refusal(page, 'Bob Two')).toHaveCount(1)
+  // Someone who has gone on stays there.
+  await restore(page, 'Cem Three').focus()
+  await leave('Bob Two')
+  await expect(restore(page, 'Cem Three')).toBeFocused()
+
+  // Back to where it came from.
+  await refuse('Cem Three')
+  await tabToMessage(remove('Fay Six'), 'Cem Three')
+  await leave('Cem Three')
+  await expect(remove('Fay Six')).toBeFocused()
+
+  // Also in a dialog.
+  await refuse('Dee Four')
+  await remove('Fay Six').press('Enter')
+  const confirm = page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete permanently' })
+  await tabToMessage(confirm, 'Dee Four')
+  await removeElsewhere(company, 'Dee Four')
+  await comeBack(page)
+  await expect(refusal(page, 'Dee Four')).toHaveCount(0)
+  await expect(confirm).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(remove('Fay Six')).toBeFocused()
+
+  // It came from the row that leaves.
+  await refuse('Fay Six')
+  await tabToMessage(remove('Fay Six'), 'Fay Six')
+  await leave('Fay Six')
+  await expect(row('Eva Five')).toBeFocused()
+  await refuse('Eva Five')
+  await tabToMessage(remove('Eva Five'), 'Eva Five')
+  await leave('Eva Five')
+  await expect(page.getByText('Nothing here')).toBeVisible()
+  await expect(title(page)).toBeFocused()
 })
 
 test('a refused restore is still said on another page of the list', async ({

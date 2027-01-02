@@ -86,7 +86,7 @@ async function restore(id: string) {
     closeRefusal(id)
     // Always a new one: with the same id, it would go away with the old one.
     refusals.set(id, {
-      message: toast.error(message, untilClosed),
+      message: toast.error(message, { ...untilClosed, testId: id }),
       since: Date.now(),
     })
     return false
@@ -102,6 +102,14 @@ async function removeForGood(id: string) {
     throw error
   }
 }
+
+/** Where someone in the list now stands who had these people above them, or else
+ * the last one. Those above can have left too. */
+const placeBelow = (above: string[], rows: { id: string }[]) =>
+  Math.min(
+    rows.map(({ id }) => above.includes(id)).lastIndexOf(true) + 1,
+    rows.length - 1,
+  )
 
 function RecentlyDeleted() {
   const { page } = Route.useSearch()
@@ -123,6 +131,8 @@ function RecentlyDeleted() {
   const focused = useRef<{ id: string; above: string[] }>(undefined)
   /** Everyone whom the viewer has tried to restore or remove. */
   const tried = useRef(new Set<string>())
+  /** Everyone who was in the list until it changed. */
+  const shown = useRef<string[]>([])
   const rows = data?.rows
 
   // Once they have left the list, and the focus with them: to the one that took
@@ -135,22 +145,45 @@ function RecentlyDeleted() {
     focused.current = undefined
     // Someone can have gone on to another control.
     if (document.activeElement !== document.body) return
-    // Those above can have left too.
-    const index =
-      rows.map(({ id }) => from.above.includes(id)).lastIndexOf(true) + 1
-    const next = list.current?.children[Math.min(index, rows.length - 1)]
+    const next = list.current?.children[placeBelow(from.above, rows)]
     const place = next instanceof HTMLElement ? next : title.current
     place?.focus({ preventScroll: true })
   }, [rows])
 
   // The messages about people who have left the list.
   useEffect(() => {
+    if (!data) return
+    const before = shown.current
+    shown.current = data.rows.map(({ id }) => id)
     // With more pages, they can be on another one.
-    if (data?.pages !== 1 || isPlaceholderData) return
-    for (const [id, { since }] of refusals)
-      // Not with a list from before the message: they can be newer than that.
-      if (dataUpdatedAt > since && !data.rows.some((row) => row.id === id))
-        closeRefusal(id)
+    if (data.pages !== 1 || isPlaceholderData) return
+    const gone = [...refusals]
+      .filter(
+        ([id, { since }]) =>
+          // Not with a list from before the message: they can be newer than that.
+          dataUpdatedAt > since && !shown.current.includes(id),
+      )
+      .map(([id]) => id)
+    for (const id of gone) closeRefusal(id)
+
+    const focus = document.activeElement
+    const id = focus?.closest<HTMLElement>('[data-sonner-toast]')?.dataset
+      .testid
+    if (!(focus instanceof HTMLElement) || !id || !gone.includes(id)) return
+    // An open dialog takes the focus back itself.
+    if (document.querySelector('[role=alertdialog]')) return
+    // Sonner then gives it back to where it came from, if that is still there. Not
+    // later, when the last message goes: someone can have gone on by then.
+    focus.blur()
+    const isBack = document.activeElement !== document.body
+    if (isBack && toast.getToasts().length === 0) return
+    const index = before.indexOf(id)
+    const next =
+      index === -1
+        ? undefined
+        : list.current?.children[placeBelow(before.slice(0, index), data.rows)]
+    const place = next instanceof HTMLElement ? next : title.current
+    place?.focus({ preventScroll: true })
   }, [data, dataUpdatedAt, isPlaceholderData])
 
   if (!data) return null
