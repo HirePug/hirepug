@@ -260,10 +260,11 @@ test('only owners and admins get there, also on a page that is open', async ({
     await become('admin')
     // The page asks for its list once more by itself. If the role changes before
     // that answer, the page is gone before the press.
+    // The body of what the page before this one asked for cannot be read any more.
     const answered = mia.waitForResponse(
       async (response) =>
         response.url().includes('/_serverFn/') &&
-        (await response.text()).includes('Ann One'),
+        (await response.text().catch(() => '')).includes('Ann One'),
     )
     await mia.goto(path)
     await answered
