@@ -169,13 +169,33 @@ function knownEmails(queryClient: QueryClient, queryKey: QueryKey) {
   return [...oldest.values()]
 }
 
+/** Loads a page that the browser has no data for yet. What is on its way then may
+ * have been read before a save, and invalidating does not ask for it again. So
+ * this does, when a save has ended meanwhile. */
+async function loadPage<T>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  ask: () => Promise<T>,
+) {
+  const query = queryClient.getQueryCache().find({ queryKey })
+  if (!query || query.state.data !== undefined) return ask()
+  for (;;) {
+    // Also left by an earlier load that failed.
+    query.setState({ isInvalidated: false })
+    const answer = await ask()
+    if (!query.state.isInvalidated) return answer
+  }
+}
+
 export const applicationQuery = (applicationId: string) =>
   queryOptions({
     queryKey: [...jobsKey, 'application', applicationId],
     queryFn: ({ client, queryKey }) =>
-      getApplication({
-        data: { id: applicationId, known: knownEmails(client, queryKey) },
-      }),
+      loadPage(client, queryKey, () =>
+        getApplication({
+          data: { id: applicationId, known: knownEmails(client, queryKey) },
+        }),
+      ),
     // Shows when the worker has sent an email, also a scheduled one.
     refetchInterval: ({ state }) => {
       const waits = (state.data?.emails ?? []).flatMap(
@@ -215,9 +235,11 @@ export const candidateQuery = (candidateId: string) =>
   queryOptions({
     queryKey: [...jobsKey, 'candidate', candidateId],
     queryFn: ({ client, queryKey }) =>
-      getCandidate({
-        data: { id: candidateId, known: knownEmails(client, queryKey) },
-      }),
+      loadPage(client, queryKey, () =>
+        getCandidate({
+          data: { id: candidateId, known: knownEmails(client, queryKey) },
+        }),
+      ),
   })
 
 export const getOlderEmails = createServerFn()

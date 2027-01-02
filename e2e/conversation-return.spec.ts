@@ -282,3 +282,65 @@ test('a candidate opened again after an answer from before a save shows what was
     page.getByRole('main').getByText('0123 456', { exact: true }),
   ).toBeVisible()
 })
+
+// A page that the browser has no data for asks for it while a save is on its
+// way, and the answer from before the save comes after it.
+
+test('a candidate opened for the first time during a save shows what was saved', async ({
+  page,
+}) => {
+  page.on('dialog', (dialog) => dialog.accept())
+  await signUpWithCompany(page, 'Olga Owner', 'Unopened Candidates')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await expect(heading(page, 'Ann One')).toBeVisible()
+  await page.reload({ waitUntil: 'networkidle' })
+  const candidate = page.getByRole('link', { name: /see all applications$/ })
+  const id = (await candidate.getAttribute('href'))!.split('/').at(-1)!
+
+  const save = await holdSending(page)
+  await button(page, 'Mark withdrawn').click()
+  const opening = await holdReloads(page, id)
+  await candidate.click()
+  await opening.answered
+  await opening.allRead()
+  save.release()
+  await expect(page.getByText('Marked as withdrawn')).toBeVisible()
+  await opening.letGo()
+  await expect(button(page, 'Edit details')).toBeVisible()
+  await expect(page.getByText('Withdrawn', { exact: true })).toBeVisible()
+})
+
+test('an application opened for the first time during a save shows what was saved', async ({
+  page,
+}) => {
+  page.on('dialog', (dialog) => dialog.accept())
+  await signUpWithCompany(page, 'Olga Owner', 'Unopened Applications')
+  await createBoard(page, 'Baker', { Applied: ['Ann One'] })
+  await page.getByRole('link', { name: 'Ann One' }).click()
+  await page.getByRole('link', { name: /see all applications$/ }).click()
+  await expect(button(page, 'Edit details')).toBeVisible()
+  // The browser forgets the application.
+  await page.reload({ waitUntil: 'networkidle' })
+  const application = page
+    .getByRole('main')
+    .getByRole('link', { name: 'Baker' })
+  const id = (await application.getAttribute('href'))!.split('/').at(-1)!
+
+  const save = await holdSending(page)
+  await button(page, 'Edit details').click()
+  await page.getByRole('dialog').getByLabel('Phone').fill('0123 456')
+  await button(page, 'Save').click()
+  await page.keyboard.press('Escape')
+  const opening = await holdReloads(page, id)
+  await application.click()
+  await opening.answered
+  await opening.allRead()
+  save.release()
+  await expect(page.getByText('Details saved')).toBeVisible()
+  await opening.letGo()
+  await expect(button(page, 'Mark withdrawn')).toBeVisible()
+  await expect(
+    page.getByRole('main').getByText('0123 456', { exact: true }),
+  ).toBeVisible()
+})
