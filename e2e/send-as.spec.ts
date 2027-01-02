@@ -29,8 +29,39 @@ const saveSignature = (page: Page) =>
 const template = (page: Page) => page.getByLabel('Template')
 const isTemplateSave = (request: Request) =>
   !!request.postData()?.includes('confirmationTemplateId')
+const chosenTemplate = (page: Page) => template(page).locator('option:checked')
+const templateSaved = (page: Page) => page.getByText('Confirmation email saved')
+const failure = (page: Page) =>
+  page.locator('[data-sonner-toast][data-type="error"]')
 /** As fast as people type, so that an answer can come between two letters. */
 const atTypingSpeed = { delay: 150 }
+
+/** A company with the template "Welcome aboard", and a job that is open. */
+async function createSailor(page: Page, company: string) {
+  await signUpWithCompany(page, 'Olga Owner', company)
+  await page.goto('/settings/templates')
+  await queryDatabase(
+    'open',
+    `insert into email_template (organization_id, kind, name, subject, body)
+     select id, 'custom', 'Welcome aboard', 'Ahoy', 'Ahoy'
+     from organization where name = $1`,
+    [company],
+  )
+  await createDraft(page, 'Sailor', 'Sail')
+}
+
+/** Each save of a template waits until its function here is called. */
+async function holdTemplateSaves(page: Page) {
+  const held: ((then: 'continue' | 'abort') => void)[] = []
+  await page.route('**/_serverFn/**', async (route) => {
+    if (!isTemplateSave(route.request())) return route.fallback()
+    const then = await new Promise<'continue' | 'abort'>((resolve) =>
+      held.push(resolve),
+    )
+    await route[then]()
+  })
+  return held
+}
 
 async function expectNoSidewaysScroll(page: Page) {
   await page.setViewportSize({ width: 375, height: 800 })
@@ -404,21 +435,12 @@ test('a job has a confirmation email of its own', async ({
 test('a confirmation email that cannot be saved is tried once, and only a stored one is called saved', async ({
   page,
 }) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Once Welcome')
-  await page.goto('/settings/templates')
-  await queryDatabase(
-    'open',
-    `insert into email_template (organization_id, kind, name, subject, body)
-     select id, 'custom', 'Welcome aboard', 'Ahoy', 'Ahoy'
-     from organization where name = $1`,
-    ['Once Welcome'],
-  )
-  await createDraft(page, 'Sailor', 'Sail')
+  await createSailor(page, 'Once Welcome')
   await page.getByRole('link', { name: 'Application form' }).click()
   await expect(template(page)).toBeEnabled()
-  const checked = template(page).locator('option:checked')
-  const saved = page.getByText('Confirmation email saved')
-  const problem = page.locator('[data-sonner-toast][data-type="error"]')
+  const checked = chosenTemplate(page)
+  const saved = templateSaved(page)
+  const problem = failure(page)
 
   let saves = 0
   await page.route('**/_serverFn/**', (route) => {
@@ -443,14 +465,7 @@ test('a confirmation email that cannot be saved is tried once, and only a stored
   await expect(checked).toHaveText('Blank')
 
   // A second choice before the first is saved. Each save waits for its answer.
-  const held: ((then: 'continue' | 'abort') => void)[] = []
-  await page.route('**/_serverFn/**', async (route) => {
-    if (!isTemplateSave(route.request())) return route.continue()
-    const then = await new Promise<'continue' | 'abort'>((resolve) =>
-      held.push(resolve),
-    )
-    await route[then]()
-  })
+  const held = await holdTemplateSaves(page)
   const chooseTwo = async (first: string, second: string) => {
     held.length = 0
     await template(page).selectOption(first)
@@ -475,6 +490,114 @@ test('a confirmation email that cannot be saved is tried once, and only a stored
   await expect(saved).toHaveCount(0)
   await page.reload()
   await expect(checked).toHaveText('Blank')
+})
+
+test('a stored confirmation email that the page cannot show is not hidden by a newer choice', async ({
+  page,
+}) => {
+  // The page twice takes seconds to give up loading.
+  test.slow()
+  await createSailor(page, 'Hidden Welcome')
+  await page.getByRole('link', { name: 'Application form' }).click()
+  await expect(template(page)).toBeEnabled()
+  let loads = true
+  await page.route('**/_serverFn/**', (route) =>
+    loads || route.request().method() !== 'GET'
+      ? route.fallback()
+      : route.abort(),
+  )
+  const held = await holdTemplateSaves(page)
+  await template(page).selectOption('Welcome aboard')
+  await expect.poll(() => held.length).toBe(1)
+  await template(page).selectOption('Blank')
+  loads = false
+  held[0]!('continue')
+  // The page asks a few times before it gives up.
+  await expect.poll(() => held.length, { timeout: 15_000 }).toBe(2)
+  const note = page.getByText(
+    'This page could not be updated. Reload it to see the change.',
+  )
+  await expect(note).toHaveCount(1)
+  held[1]!('abort')
+  await expect(failure(page)).toContainText('HirePug could not be reached.')
+  await expect(note).toHaveCount(1)
+  await expect(templateSaved(page)).toHaveCount(0)
+  // The field goes back to what the page has, which is not what is stored.
+  await expect(chosenTemplate(page)).toHaveText('Application received', {
+    timeout: 15_000,
+  })
+  await expect(note).toHaveCount(1)
+  await expect(templateSaved(page)).toHaveCount(0)
+
+  // As the browser does when someone comes back to the page.
+  loads = true
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(chosenTemplate(page)).toHaveText('Welcome aboard')
+  await expect(note).toHaveCount(0)
+  await page.reload()
+  await expect(chosenTemplate(page)).toHaveText('Welcome aboard')
+})
+
+test('a confirmation email that is still being saved is not forgotten when its tab is left', async ({
+  page,
+}) => {
+  await createSailor(page, 'Returning Welcome')
+  await createDraft(page, 'Cook', 'Cook')
+  const openForm = async (job: string) => {
+    await page.getByRole('link', { name: 'Jobs', exact: true }).click()
+    await page.getByRole('link', { name: /^Draft/ }).click()
+    await page.getByRole('link', { name: job }).first().click()
+    await page.getByRole('link', { name: 'Application form' }).click()
+    await expect(page.getByRole('heading', { name: job })).toBeVisible()
+    await expect(template(page)).toBeEnabled()
+  }
+  const leaveAndComeBack = async () => {
+    await page.getByRole('link', { name: 'Stages', exact: true }).click()
+    await expect(template(page)).toHaveCount(0)
+    await page.getByRole('link', { name: 'Application form' }).click()
+    await expect(template(page)).toBeEnabled()
+  }
+  await openForm('Sailor')
+  const held = await holdTemplateSaves(page)
+  await template(page).selectOption('Welcome aboard')
+  await expect.poll(() => held.length).toBe(1)
+  await leaveAndComeBack()
+  await template(page).selectOption('Blank')
+  // Another save is sent and stored meanwhile, but not the second choice.
+  await page
+    .getByRole('group', { name: 'Phone' })
+    .getByRole('button', { name: 'Required' })
+    .click()
+  await expect(page.getByText('Phone is now required')).toBeVisible()
+  expect(held).toHaveLength(1)
+  held[0]!('continue')
+  await expect.poll(() => held.length).toBe(2)
+  // Sooner than a message goes away by itself.
+  await expect(templateSaved(page)).toHaveCount(0, { timeout: 1000 })
+  await expect(chosenTemplate(page)).toHaveText('Blank')
+  held[1]!('continue')
+  await expect(templateSaved(page)).toHaveCount(1)
+  await page.reload()
+  await expect(chosenTemplate(page)).toHaveText('Blank')
+
+  // Nothing is chosen after coming back, so the save reports itself.
+  await expect(template(page)).toBeEnabled()
+  held.length = 0
+  await template(page).selectOption('Application received')
+  await expect.poll(() => held.length).toBe(1)
+  await leaveAndComeBack()
+  await expect(templateSaved(page)).toHaveCount(0)
+  held[0]!('continue')
+  await expect(templateSaved(page)).toHaveCount(1)
+  await expect(chosenTemplate(page)).toHaveText('Application received')
+
+  // A choice for another job does not wait.
+  held.length = 0
+  await template(page).selectOption('Welcome aboard')
+  await expect.poll(() => held.length).toBe(1)
+  await openForm('Cook')
+  await template(page).selectOption('Blank')
+  await expect.poll(() => held.length).toBe(2)
 })
 
 test("a teammate's new template shows as the choice for the job", async ({

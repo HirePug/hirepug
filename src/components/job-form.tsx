@@ -15,6 +15,7 @@ import {
 } from 'react'
 import { sayNotSaved } from '#/components/actions.tsx'
 import { confirmLeaving } from '#/components/candidate-stepper.tsx'
+import { keepInPlace } from '#/components/conversation.tsx'
 import {
   Field,
   NativeSelectField,
@@ -386,7 +387,7 @@ function Form({
     const settings = (
       <Link
         to="/settings/locations"
-        className="font-semibold text-link underline underline-offset-2 hover:text-primary"
+        className="font-semibold whitespace-nowrap text-link underline underline-offset-2 hover:text-primary"
       >
         Settings &gt; Locations
       </Link>
@@ -410,7 +411,7 @@ function Form({
             {settings}.
           </>
         ) : (
-          'Ask an owner or admin to add them.'
+          'Ask an owner or admin to add it.'
         )}
       </>
     )
@@ -669,7 +670,10 @@ function Form({
                 name="visibility"
                 value={value}
                 defaultChecked={initial.visibility === value}
-                onChange={() => setVisibility(value)}
+                // The note under Location, above this, comes and goes with it.
+                onChange={(event) =>
+                  keepInPlace(event.currentTarget, () => setVisibility(value))
+                }
                 // Keeps the explanation above the save bar, which grows with the
                 // choice, on a keyboard. A click must not move the page that far.
                 className="mt-px size-[22px] flex-none accent-primary focus-visible:scroll-mb-64"
