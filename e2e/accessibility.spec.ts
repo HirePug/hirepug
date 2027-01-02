@@ -224,6 +224,8 @@ test('the main pages have no accessibility problems axe can find', async ({
       'Gardener',
     ],
     ['/dashboard/candidates', 'Candidates'],
+    ['/dashboard/events', 'Events'],
+    ['/dashboard/events?when=past&who=all', 'Events'],
     ['/dashboard/reports', 'Reports'],
     ['/dashboard/profile', 'My profile'],
     ['/dashboard/feed', 'Notifications'],

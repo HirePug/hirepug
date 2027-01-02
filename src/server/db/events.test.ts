@@ -74,7 +74,11 @@ async function plan(
   const organizationId = viewer.orgId
   const [person] = await getDb()
     .insert(candidateTable)
-    .values({ organizationId, fullName: name, email: `${name}@example.com` })
+    .values({
+      organizationId,
+      fullName: name,
+      email: `${crypto.randomUUID()}@example.com`,
+    })
     .returning()
   const [first] = await getDb()
     .select()
