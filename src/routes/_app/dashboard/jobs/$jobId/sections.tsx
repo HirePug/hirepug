@@ -1,6 +1,6 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useContext, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { wantsToStay } from '#/components/candidate-stepper.tsx'
 import { UnsavedContext } from '#/components/job-form.tsx'
@@ -45,18 +45,34 @@ function Sections({ jobId }: { jobId: string }) {
   const { data } = useSuspenseQuery(jobSectionsQuery(jobId))
   const { data: viewer } = useSuspenseQuery(viewerQuery)
   const hydrated = useHydrated()
+  const queryClient = useQueryClient()
   const run = useAction(jobsKey)
   const setUnsaved = useContext(UnsavedContext)
   // Shows at once, before the server has it.
-  const [chosen, setChosen] = useState<boolean>()
+  const [chosen, setChosen] = useState<{ own: boolean; keepsList: boolean }>()
   // One after the other, so that the last choice is what stays.
   const saving = useRef<Promise<unknown>>(Promise.resolve())
-  const own = chosen ?? data.hasOwn
+  const own = chosen?.own ?? data.hasOwn
+  const [isEditing, setIsEditing] = useState(false)
+  // Not before the choice is saved: if that fails, the list would go away with
+  // what is typed. With an open form it stays when someone else switches the job.
+  const hasList = chosen ? chosen.keepsList : data.hasOwn || isEditing
+  const isKept = hasList && !own
+  const root = useRef<HTMLDivElement>(null)
+  const wasKept = useRef(false)
+  useEffect(() => {
+    if (isKept) wasKept.current = true
+    if (hasList || !wasKept.current) return
+    wasKept.current = false
+    // Someone can be somewhere else by now.
+    if (document.activeElement === document.body)
+      root.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus()
+  }, [isKept, hasList])
 
   async function choose(next: boolean) {
     // Its form would go away with what is typed.
     if (next === own || (!next && wantsToStay())) return
-    setChosen(next)
+    setChosen({ own: next, keepsList: next && hasList })
     const save = saving.current.then(() =>
       run(
         () => chooseSections({ data: { jobId, own: next } }),
@@ -71,10 +87,10 @@ function Sections({ jobId }: { jobId: string }) {
   }
 
   return (
-    <div>
+    <div ref={root}>
       <Section
         title="Page sections"
-        description="Shown on this job's page, between the description and the application form. Changes are public at once."
+        description={`Shown on this job's page, between the description and the application form.${isKept ? '' : ' Changes are public at once.'}`}
       >
         <Segmented
           label="Which sections this job shows"
@@ -86,13 +102,27 @@ function Sections({ jobId }: { jobId: string }) {
           value={own ? 'own' : 'same'}
           onChange={(value) => void choose(value === 'own')}
         />
-        {/* Not before it is saved: the editor would go away with what is typed. */}
-        {chosen === undefined && data.hasOwn ? (
+        {/* Always there, so that screen readers read what comes in it. */}
+        <div role="status" className="empty:-mb-5">
+          {isKept && (
+            <p className="rounded-2xl bg-cream px-4 py-3 leading-normal">
+              This job now shows the same sections as the careers page. What you
+              save here is kept as the job's own sections, and is not public
+              unless the job is switched back to “Its own”.
+            </p>
+          )}
+        </div>
+        {hasList ? (
           <PageSectionsEditor
             jobId={jobId}
             sections={data.own}
             queryKey={jobsKey}
+            isPublic={() =>
+              queryClient.getQueryData(jobSectionsQuery(jobId).queryKey)
+                ?.hasOwn !== false
+            }
             onUnsaved={setUnsaved}
+            onEditing={setIsEditing}
           />
         ) : (
           <div className="flex flex-col items-start gap-1">
