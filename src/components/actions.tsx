@@ -179,21 +179,17 @@ export function useNotUpdated() {
   return { remember, say }
 }
 
-/** Reloads the affected data after a change, then says what was done, and
- * whether the page could not be updated. */
-export function useReport(queryKey: QueryKey) {
+/** Says what was done, once the affected data was asked for again, and whether the
+ * page could not be updated since then. */
+export function useOutcome(queryKey: QueryKey) {
   const queryClient = useQueryClient()
   const { remember, say } = useNotUpdated()
-  return async (
-    /** Called after the reload, so it can change what then starts with the new
-     * data, such as a form. Without a text, only an outdated page is reported. */
-    message: string | (() => string | undefined),
+  return (
+    /** Without it, only an outdated page is reported. */
+    text: string | undefined,
+    since: number,
     kind: 'success' | 'error' = 'success',
   ) => {
-    const since = Date.now()
-    // Reload first, so the message never appears next to outdated data.
-    await queryClient.invalidateQueries({ queryKey })
-    const text = typeof message === 'string' ? message : message()
     const queries = queryClient.getQueryCache().findAll({ queryKey })
     // Also what other pages show, such as one that was left before the answer. They
     // load it again when they open, which can fail too.
@@ -211,6 +207,24 @@ export function useReport(queryKey: QueryKey) {
     } else if (text) {
       toast[kind](text)
     }
+  }
+}
+
+/** Reloads the affected data after a change, then says what was done, and
+ * whether the page could not be updated. */
+export function useReport(queryKey: QueryKey) {
+  const queryClient = useQueryClient()
+  const sayOutcome = useOutcome(queryKey)
+  return async (
+    /** Called after the reload, so it can change what then starts with the new
+     * data, such as a form. Without a text, only an outdated page is reported. */
+    message: string | (() => string | undefined),
+    kind?: 'success' | 'error',
+  ) => {
+    const since = Date.now()
+    // Reload first, so the message never appears next to outdated data.
+    await queryClient.invalidateQueries({ queryKey })
+    sayOutcome(typeof message === 'string' ? message : message(), since, kind)
   }
 }
 

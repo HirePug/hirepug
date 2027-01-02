@@ -6,7 +6,6 @@ import {
   useRouterState,
 } from '@tanstack/react-router'
 import { useEffect, useId, useRef } from 'react'
-import type { RefObject } from 'react'
 import { NextIcon } from '#/components/icons.tsx'
 import { Button } from '#/components/ui/button.tsx'
 
@@ -171,12 +170,11 @@ export const useFormSave = () =>
   }).mutateAsync
 
 /** Asks before a link, Back, a reload or closing the tab drops what is typed and
- * not saved. A reload and closing the tab also stop what is being saved, even if
- * its form is closed by now: `saving` tells. */
-export const useUnsavedQuestion = (saving?: RefObject<boolean>) =>
+ * not saved. About what is being saved, see `useFormSave`. */
+export const useUnsavedQuestion = () =>
   useBlocker({
     shouldBlockFn: wantsToStay,
-    enableBeforeUnload: () => saving?.current || hasUnsavedText(),
+    enableBeforeUnload: () => hasUnsavedText(),
   })
 
 type TextField = HTMLInputElement | HTMLTextAreaElement

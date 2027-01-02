@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useHydrated } from '@tanstack/react-router'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAction } from '#/components/actions.tsx'
 import { wantsToStay } from '#/components/candidate-stepper.tsx'
 import { UnsavedContext } from '#/components/job-form.tsx'
@@ -52,6 +52,8 @@ function Sections({ jobId }: { jobId: string }) {
   const [chosen, setChosen] = useState<{ own: boolean; keepsList: boolean }>()
   // One after the other, so that the last choice is what stays.
   const saving = useRef<Promise<unknown>>(Promise.resolve())
+  /** The last one that the server has, and when it said so. */
+  const saved = useRef<{ own: boolean; at: number }>(undefined)
   const own = chosen?.own ?? data.hasOwn
   const [isEditing, setIsEditing] = useState(false)
   // Not before the choice is saved: if that fails, the list would go away with
@@ -61,13 +63,30 @@ function Sections({ jobId }: { jobId: string }) {
   const root = useRef<HTMLDivElement>(null)
   const wasKept = useRef(false)
   useEffect(() => {
-    if (isKept) wasKept.current = true
+    // Stays as it was during their own choice, which can fail.
+    if (isKept || data.hasOwn) wasKept.current = isKept
     if (hasList || !wasKept.current) return
     wasKept.current = false
     // Someone can be somewhere else by now.
     if (document.activeElement === document.body)
       root.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus()
-  }, [isKept, hasList])
+  }, [isKept, hasList, data.hasOwn])
+
+  // Someone can be working in the list when another person's choice brings the
+  // note above it, or takes it away. After a press on a choice nothing scrolls:
+  // the button stays under the pointer.
+  const listTop = () =>
+    root.current?.querySelector('ol')?.getBoundingClientRect().top
+  const topBefore = listTop()
+  const before = useRef({ isKept, chosen })
+  useLayoutEffect(() => {
+    const last = before.current
+    before.current = { isKept, chosen }
+    if (last.isKept === isKept || last.chosen || chosen) return
+    const top = listTop()
+    if (top === undefined || topBefore === undefined) return
+    window.scrollBy({ top: top - topBefore, behavior: 'instant' })
+  })
 
   async function choose(next: boolean) {
     // Its form would go away with what is typed.
@@ -75,7 +94,10 @@ function Sections({ jobId }: { jobId: string }) {
     setChosen({ own: next, keepsList: next && hasList })
     const save = saving.current.then(() =>
       run(
-        () => chooseSections({ data: { jobId, own: next } }),
+        async () => {
+          await chooseSections({ data: { jobId, own: next } })
+          saved.current = { own: next, at: Date.now() }
+        },
         next
           ? 'This job now has its own sections'
           : 'This job now has the same sections as the careers page',
@@ -84,6 +106,21 @@ function Sections({ jobId }: { jobId: string }) {
     saving.current = save
     await save
     if (saving.current === save) setChosen(undefined)
+  }
+
+  /** Waits for a choice that is under way, which can change it. */
+  async function isPublic(savedOwn: boolean, since: number) {
+    let choice
+    do {
+      choice = saving.current
+      await choice
+    } while (choice !== saving.current)
+    const state = queryClient.getQueryState(jobSectionsQuery(jobId).queryKey)
+    if (state?.data && !state.isInvalidated) return state.data.hasOwn
+    // It could not be loaded again.
+    return saved.current && saved.current.at >= since
+      ? saved.current.own
+      : savedOwn
   }
 
   return (
@@ -117,10 +154,7 @@ function Sections({ jobId }: { jobId: string }) {
             jobId={jobId}
             sections={data.own}
             queryKey={jobsKey}
-            isPublic={() =>
-              queryClient.getQueryData(jobSectionsQuery(jobId).queryKey)
-                ?.hasOwn !== false
-            }
+            isPublic={isPublic}
             onUnsaved={setUnsaved}
             onEditing={setIsEditing}
           />

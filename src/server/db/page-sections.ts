@@ -83,7 +83,8 @@ const lockCareersPage = (tx: Tx, orgId: string) =>
     .for('no key update')
 
 /** Replaces the sections by what `edit` makes of them. Changes to the same page
- * wait for each other. */
+ * wait for each other. Returns whether the public sees these sections: not when
+ * the job shows those of the careers page. */
 function change(
   viewer: Viewer,
   jobId: string | null,
@@ -94,7 +95,9 @@ function change(
 ) {
   const { orgId } = viewer
   return getDb().transaction(async (tx) => {
-    if (jobId) await lockJob(tx, viewer, jobId, 'editPost')
+    let isPublic = true
+    if (jobId)
+      isPublic = (await lockJob(tx, viewer, jobId, 'editPost')).hasOwnSections
     else {
       checkManager(viewer)
       await lockCareersPage(tx, orgId)
@@ -113,6 +116,7 @@ function change(
     const kept = after.flatMap(photosOf)
     const removed = before.flatMap(photosOf).filter((id) => !kept.includes(id))
     if (removed.length > 0) await deleteUnusedFiles(tx, removed)
+    return isPublic
   })
 }
 

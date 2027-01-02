@@ -960,6 +960,360 @@ test('a save tells that someone else switched the job', async ({
   await expect(show(page, 'Perks')).toHaveCount(0)
 })
 
+const noteOf = (page: Page) =>
+  page.getByRole('status').getByText(/^This job now shows the same/)
+
+/** Holds each request that has this text in it, or those that have not. */
+async function holdChange(page: Page, text: string, has = true) {
+  const held = Promise.withResolvers<'continue' | 'abort'>()
+  await page.route('**/_serverFn/**', async (route) => {
+    const body = route.request().postData()
+    if (body === null || body.includes(text) !== has) return route.fallback()
+    await route[await held.promise]()
+  })
+  return {
+    release: () => held.resolve('continue'),
+    fail: () => held.resolve('abort'),
+  }
+}
+
+/** From now on, nothing can be loaded again. */
+const failLoading = (page: Page) =>
+  page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'GET' ? route.abort() : route.fallback(),
+  )
+
+test('a later switch by someone else does not move the focus', async ({
+  page,
+}) => {
+  const { switchJob, comeBackTo } = await openTwice(page, 'Section Later')
+  await page.setViewportSize({ width: 375, height: 400 })
+  await button(page, 'Edit Perks').click()
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expect(noteOf(page)).toBeVisible()
+  await switchJob('Its own')
+  await comeBackTo('Its own')
+  await expect(noteOf(page)).toHaveCount(0)
+  await button(page, 'Cancel').click()
+  await expect(button(page, 'Edit Perks')).toBeFocused()
+
+  // On empty space, at the end of the page.
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  )
+  await page.mouse.click(4, 200)
+  const focused = () => page.evaluate(() => document.activeElement?.tagName)
+  expect(await focused()).toBe('BODY')
+  const before = await page.evaluate(() => window.scrollY)
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expect(show(page, 'Perks')).toHaveCount(0)
+  expect(await focused()).toBe('BODY')
+  // The page is shorter now.
+  expect(
+    await page.evaluate(
+      (place) =>
+        window.scrollY -
+        Math.min(
+          place,
+          document.documentElement.scrollHeight - window.innerHeight,
+        ),
+      before,
+    ),
+  ).toBeCloseTo(0, 0)
+
+  // It does go there when the list goes away with its last form, also when that
+  // was closed during a choice that then fails.
+  await switchJob('Its own')
+  await comeBackTo('Its own')
+  await button(page, 'Edit Perks').click()
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expect(noteOf(page)).toBeVisible()
+  const choice = await holdSending(page)
+  await button(page, 'Its own').click()
+  await expect(noteOf(page)).toHaveCount(0)
+  await button(page, 'Cancel').click()
+  await expect(button(page, 'Edit Perks')).toBeFocused()
+  choice.fail()
+  await expect(show(page, 'Perks')).toHaveCount(0)
+  await expect(button(page, 'Same as the careers page')).toBeFocused()
+})
+
+test('a reload asks for as long as a section is being saved', async ({
+  page,
+}) => {
+  const { switchJob, comeBackTo } = await openTwice(page, 'Section Reload')
+  let asked = 0
+  page.on('dialog', async (dialog) => {
+    expect(dialog.type()).toBe('beforeunload')
+    asked++
+    await dialog.dismiss()
+  })
+  const expectAsked = async () => {
+    asked = 0
+    await page.evaluate(() => window.location.reload())
+    await expect.poll(() => asked).toBe(1)
+  }
+  const mayReload = () =>
+    page.evaluate(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    )
+  const saveAndCancel = async (text: string) => {
+    await button(page, 'Edit Perks').click()
+    await page.getByLabel('Title').fill(text)
+    await switchJob('Same as the careers page')
+    await comeBackTo('Same as the careers page')
+    await expect(noteOf(page)).toBeVisible()
+    const sending = await holdChange(page, text)
+    await button(page, 'Save perks').click()
+    await expect(button(page, 'Save perks')).toBeDisabled()
+    await button(page, 'Cancel').click()
+    await expect(show(page, 'Perks')).toHaveCount(0)
+    await expectAsked()
+    return sending
+  }
+  const message = page.getByText(`Perks saved. ${notPublic}`)
+
+  const first = await saveAndCancel('Second perk')
+  first.release()
+  await expect(message).toBeVisible()
+  expect(await mayReload()).toBe(true)
+  await button(page, 'Its own').click()
+  await expect(button(page, 'Edit Perks')).toBeVisible()
+
+  // On another page, which asks nothing on the way.
+  const second = await saveAndCancel('Third perk')
+  asked = 0
+  await page.getByRole('link', { name: 'Stages', exact: true }).click()
+  await expect(page).toHaveURL(/stages$/)
+  await expect(page.getByRole('heading', { name: 'Stages' })).toBeVisible()
+  expect(asked).toBe(0)
+  await expectAsked()
+  second.release()
+  await expect.poll(mayReload).toBe(true)
+  await page.getByRole('link', { name: 'Page sections', exact: true }).click()
+  await button(page, 'Its own').click()
+  await expect(button(page, 'Edit Perks')).toBeVisible()
+
+  // The same in Settings.
+  await open(page, '/settings/careers')
+  await button(page, 'Add perk').click()
+  await page.getByLabel('Title').fill('Fourth perk')
+  const third = await holdChange(page, 'Fourth perk')
+  await button(page, 'Save perks').click()
+  await expect(button(page, 'Save perks')).toBeDisabled()
+  await button(page, 'Cancel').click()
+  await page.getByRole('link', { name: 'Audit log' }).click()
+  await expect(page).toHaveURL(/audit$/)
+  await expectAsked()
+  third.release()
+  await expect.poll(mayReload).toBe(true)
+})
+
+test('a save tells what is public when the page cannot be loaded again', async ({
+  page,
+}) => {
+  test.slow()
+  const { switchJob, comeBackTo } = await openTwice(page, 'Section Words')
+  const message = page.getByText(
+    `Perks saved. ${notPublic} This page could not be updated. Reload it to see the change.`,
+  )
+  // Trying again takes seconds.
+  const expectMessage = () => expect(message).toBeVisible({ timeout: 20_000 })
+
+  // The note is there.
+  await button(page, 'Edit Perks').click()
+  await page.getByLabel('Title').fill('Second perk')
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  await expect(noteOf(page)).toBeVisible()
+  await failLoading(page)
+  await button(page, 'Save perks').click()
+  await expectMessage()
+  await page.unrouteAll()
+
+  // Nobody here knows of the switch.
+  await switchJob('Its own')
+  await page.reload({ waitUntil: 'networkidle' })
+  await button(page, 'Edit Perks').click()
+  await expect(page.getByLabel('Title')).toHaveValue('Second perk')
+  await page.getByLabel('Title').fill('Third perk')
+  await switchJob('Same as the careers page')
+  await failLoading(page)
+  await button(page, 'Save perks').click()
+  await expectMessage()
+  await page.unrouteAll()
+
+  // A choice that is made and saved during the save.
+  await page.reload({ waitUntil: 'networkidle' })
+  await switchJob('Its own')
+  await comeBackTo('Its own')
+  await button(page, 'Edit Perks').click()
+  await page.getByLabel('Title').fill('Perk heard of late')
+  await switchJob('Same as the careers page')
+  await comeBackTo('Same as the careers page')
+  const answer = Promise.withResolvers<void>()
+  await page.route('**/_serverFn/**', async (route) => {
+    if (!route.request().postData()?.includes('Perk heard of late'))
+      return route.fallback()
+    // Saved before the choice, and heard of after it.
+    const response = await route.fetch()
+    await answer.promise
+    await route.fulfill({ response })
+  })
+  const isSaved = page.waitForRequest((request) =>
+    Boolean(request.postData()?.includes('Perk heard of late')),
+  )
+  await button(page, 'Save perks').click()
+  await isSaved
+  await expect
+    .poll(async () => {
+      const rows = await queryDatabase(
+        'open',
+        'select id from page_section where content::text like $1',
+        ['%Perk heard of late%'],
+      )
+      return rows.length
+    })
+    .toBe(1)
+  await failLoading(page)
+  await button(page, 'Its own').click()
+  await expect(
+    page.getByText(/^This job now has its own sections\. This page could/),
+  ).toBeVisible({ timeout: 20_000 })
+  answer.resolve()
+  await expect(page.getByText(/^Perks saved\./)).toHaveText(
+    'Perks saved. This page could not be updated. Reload it to see the change.',
+    { timeout: 20_000 },
+  )
+})
+
+test('a save waits for a choice that is under way before it tells', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.slow()
+  const { job, switchJob, comeBackTo } = await openTwice(page, 'Section Waits')
+  const own = button(page, 'Its own')
+  const told = page.getByText(/^Perks saved\./)
+  const saveDuringChoice = async (text: string, cancels = false) => {
+    await button(page, 'Edit Perks').click()
+    await page.getByLabel('Title').fill(text)
+    await switchJob('Same as the careers page')
+    await comeBackTo('Same as the careers page')
+    await expect(noteOf(page)).toBeVisible()
+    const saving = await holdChange(page, text)
+    const choice = await holdChange(page, text, false)
+    await button(page, 'Save perks').click()
+    await expect(button(page, 'Save perks')).toBeDisabled()
+    if (cancels) await button(page, 'Cancel').click()
+    await own.click()
+    await expect(own).toHaveAttribute('aria-pressed', 'true')
+    const loaded = page.waitForResponse(
+      (response) =>
+        response.request().postData()?.includes(text) === true && response.ok(),
+    )
+    saving.release()
+    await loaded
+    // Nothing tells yet, also not what may be wrong in a moment.
+    await page.waitForTimeout(1000)
+    await expect(told).toHaveCount(0)
+    return choice
+  }
+
+  // The choice works.
+  const works = await saveDuringChoice('Second perk')
+  works.release()
+  await expect(told).toHaveText('Perks saved.')
+  await expect(button(page, 'Edit Perks')).toBeVisible()
+  const visitor = await newVisitor(browser, baseURL)
+  await visitor.goto(job)
+  await expect(visitor.getByText('Second perk')).toBeVisible()
+  await page.unrouteAll()
+
+  // The same, after the form and its list have gone.
+  const closed = await saveDuringChoice('Third perk', true)
+  closed.release()
+  await expect(told).toHaveText('Perks saved.')
+  await expect(button(page, 'Edit Perks')).toBeVisible()
+  await page.unrouteAll()
+
+  // The choice fails.
+  const fails = await saveDuringChoice('Fourth perk')
+  fails.fail()
+  await expect(told).toHaveText(`Perks saved. ${notPublic}`)
+  await expect(show(page, 'Perks')).toHaveCount(0)
+  await visitor.goto(job)
+  await expect(headings(visitor)).toHaveText(['Apply'])
+})
+
+for (const anchors of [true, false])
+  test(`an open form stays where it is on the screen, ${anchors ? 'with' : 'without'} help of the browser`, async ({
+    page,
+  }) => {
+    const { switchJob, comeBackTo } = await openTwice(
+      page,
+      `Section Still ${anchors ? 'One' : 'Two'}`,
+    )
+    if (!anchors)
+      await page.addStyleTag({ content: '* { overflow-anchor: none }' })
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 400 })
+      await button(page, 'Edit Perks').click()
+      const field = page.getByLabel('Title')
+      await expect(field).toBeFocused()
+      await field.fill('Half a perk')
+      await field.evaluate((input) => input.scrollIntoView({ block: 'center' }))
+      const top = (of: Locator) =>
+        of.evaluate((element) => element.getBoundingClientRect().top)
+      const before = await top(field)
+      const expectStill = async () => {
+        // What the browser does by itself comes with the next picture.
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        )
+        expect(Math.abs((await top(field)) - before)).toBeLessThanOrEqual(2)
+        await expect(field).toBeFocused()
+        await expect(field).toHaveValue('Half a perk')
+      }
+      const note = noteOf(page)
+      await switchJob('Same as the careers page')
+      await comeBackTo('Same as the careers page')
+      await expect(note).toBeVisible()
+      await expectStill()
+      await switchJob('Its own')
+      await comeBackTo('Its own')
+      await expect(note).toHaveCount(0)
+      await expectStill()
+
+      // Their own choice moves nothing.
+      await switchJob('Same as the careers page')
+      await comeBackTo('Same as the careers page')
+      await expect(note).toBeVisible()
+      const own = button(page, 'Its own')
+      await own.evaluate((choice) => choice.scrollIntoView({ block: 'center' }))
+      const scrolled = () => page.evaluate(() => window.scrollY)
+      const [place, scroll] = [await top(own), await scrolled()]
+      await own.click()
+      await expect(note).toHaveCount(0)
+      await expect(
+        page.getByText('This job now has its own sections').last(),
+      ).toBeVisible()
+      if (!anchors) expect(await scrolled()).toBe(scroll)
+      // On a phone, "Changes are public at once." comes back above the button,
+      // which is a line.
+      if (width > 375) expect(await top(own)).toBe(place)
+      await button(page, 'Cancel').click()
+      await expect(field).toHaveCount(0)
+    }
+  })
+
 test("unsaved sections turn off the job's actions", async ({ page }) => {
   test.slow()
   await signUpWithCompany(page, 'Owner', 'Section Unsaved')
