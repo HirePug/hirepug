@@ -1,6 +1,6 @@
 import { useHydrated, useRouter } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, SubmitEvent } from 'react'
 import type { z } from 'zod'
 import { errorMessage } from '#/components/problem-page.tsx'
@@ -45,6 +45,13 @@ export function useForm<T extends z.ZodType>(
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string>()
   const [pending, setPending] = useState(false)
+  // The first wrong field had the focus before its error was there, which can be
+  // behind the bar at the bottom of a dialog.
+  useEffect(() => {
+    const field = document.activeElement
+    if (field?.matches('[data-slot=dialog-content] [aria-invalid]'))
+      field.scrollIntoView({ block: 'nearest' })
+  }, [errors])
 
   async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()

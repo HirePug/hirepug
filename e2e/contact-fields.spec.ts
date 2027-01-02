@@ -558,7 +558,50 @@ for (const [width, height] of [
           await expect(button(name)).toBeInViewport({ ratio: 1 })
       }
       await inSight()
-      expect(await dialog.evaluate((element) => element.scrollTop)).toBe(0)
+      // While it still zooms in, Playwright scrolls it before a click.
+      await dialog.evaluate((element) =>
+        Promise.all(element.getAnimations().map(({ finished }) => finished)),
+      )
+      const scrolled = () => dialog.evaluate((element) => element.scrollTop)
+      expect(await scrolled()).toBe(0)
+
+      /** How far the end of a part is above the bar. */
+      const aboveBar = (part: Locator) =>
+        part.evaluate((element) => {
+          const bar = element
+            .closest('[role=dialog]')!
+            .querySelector('[role=alert]')!.parentElement!
+          return (
+            bar.getBoundingClientRect().top -
+            element.getBoundingClientRect().bottom
+          )
+        })
+      const putAboveBar = async (input: Locator) => {
+        const by = 8 - (await aboveBar(input))
+        await dialog.evaluate((element, y) => element.scrollBy(0, y), by)
+      }
+
+      // Nothing moves when someone types just above the bar.
+      for (const name of ['Location', 'LinkedIn URL', 'Address']) {
+        const input = dialog.getByLabel(`${name} (optional)`)
+        await putAboveBar(input)
+        const at = await scrolled()
+        // Not with `click`, which scrolls by itself.
+        const box = (await input.boundingBox())!
+        await page.mouse.click(box.x + 30, box.y + 20)
+        await expect(input).toBeFocused()
+        await page.keyboard.type('a')
+        await expect(input).toHaveValue('a')
+        // Once the browser has drawn it.
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        )
+        expect(await scrolled(), name).toBe(at)
+        await input.fill('')
+      }
 
       const isUncovered = (input: Locator) =>
         input.evaluate((element) => {
@@ -619,9 +662,12 @@ for (const [width, height] of [
         ['X URL', 'Website'],
       ] as const) {
         await field(label).fill(wrong[label])
+        await putAboveBar(field(label))
         await button(save).click()
         await expect(field(label)).toHaveAttribute('aria-invalid')
         await expect(dialog.locator('[aria-invalid]')).toHaveCount(1)
+        const error = dialog.getByText(/^Enter a (date|web address)/)
+        await expect.poll(() => aboveBar(error)).toBeGreaterThanOrEqual(0)
         if (width === 1280) {
           expect(await top(field(beside))).toBe(await top(field(label)))
           const name = (text: string) =>

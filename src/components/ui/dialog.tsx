@@ -137,20 +137,31 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 /** For a dialog with fields to type in and a `DialogBottom`. What gets the focus
- * then scrolls to above the bar, and far enough down to show its label. */
+ * then scrolls to above the bar, with up to four lines of its error, and far enough
+ * down to show its label. */
 const fieldsAboveBottom =
-  'max-h-[90svh] scroll-pt-8 scroll-pb-(--bottom-room) overflow-y-auto pb-0'
+  'max-h-[90svh] scroll-pt-8 scroll-pb-(--bottom-room) overflow-y-auto pb-0 [&_[aria-invalid]]:scroll-mb-28'
 
-/** Tells the dialog how tall the bar is, with room above it for four lines of an
- * error below a field. */
+/** Tells the dialog how tall the bar is, with room for an outline and for the
+ * padding below a line that someone types. Not more: the browser also scrolls to
+ * keep that line out of it. */
 function keepBottomRoom(bar: HTMLElement | null) {
   const dialog = bar?.closest<HTMLElement>('[data-slot=dialog-content]')
   if (!bar || !dialog) return
   const observer = new ResizeObserver(() =>
-    dialog.style.setProperty('--bottom-room', `${bar.offsetHeight + 112}px`),
+    dialog.style.setProperty('--bottom-room', `${bar.offsetHeight + 16}px`),
   )
   observer.observe(bar)
-  return () => observer.disconnect()
+  // Of a text box, the browser shows only the line with the cursor.
+  const showWhole = ({ key, target }: KeyboardEvent) => {
+    if (key === 'Tab' && target instanceof HTMLTextAreaElement)
+      target.scrollIntoView({ block: 'nearest' })
+  }
+  dialog.addEventListener('keyup', showWhole)
+  return () => {
+    observer.disconnect()
+    dialog.removeEventListener('keyup', showWhole)
+  }
 }
 
 /** Around the error and the footer of a dialog that can scroll, so that they stay

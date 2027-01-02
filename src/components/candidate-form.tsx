@@ -76,15 +76,7 @@ export function CandidateFields({
         />
         <Field label="Location (optional)" {...field('location')} />
         <div className="sm:col-span-2">
-          <TextareaField
-            label="Address (optional)"
-            {...field('address')}
-            // The browser shows only the line with the cursor.
-            onKeyUp={({ key, currentTarget }) => {
-              if (key === 'Tab')
-                currentTarget.scrollIntoView({ block: 'nearest' })
-            }}
-          />
+          <TextareaField label="Address (optional)" {...field('address')} />
         </div>
         <Field label="LinkedIn URL (optional)" {...field('linkedinUrl')} />
         <Field label="GitHub URL (optional)" {...field('githubUrl')} />
