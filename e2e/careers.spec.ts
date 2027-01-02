@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import type { Locator, Page, Route } from '@playwright/test'
 import {
   agreeBox,
@@ -1106,6 +1107,57 @@ test('a job that was loaded ahead is never shown as it was then', async ({
     await at.getByRole('link', { name: 'Try again' }).click()
     await expectNew()
   }
+})
+
+test('Back from another website shows the jobs as they are now, and what was typed', async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  await signUpWithCompany(page, 'Owner', 'Stale Bread')
+  const address = await publishJob(page, 'Ropemaker')
+  const rename = (from: string, to: string) =>
+    queryDatabase('open', 'update job set title = $2 where title = $1', [
+      from,
+      to,
+    ])
+  using site = await website('Another website')
+  const visitor = await newVisitor(browser, baseURL)
+  const heading = (name: string) =>
+    visitor.getByRole('heading', { name, exact: true })
+  await visitor.goto('/jobs/stale-bread', { waitUntil: 'networkidle' })
+  await expect(visitor.getByRole('link', { name: /Ropemaker/ })).toBeVisible()
+  await visitor.goto(site.url)
+  await rename('Ropemaker', 'Ropewalker')
+  await visitor.goBack()
+  await expect(visitor.getByRole('link', { name: /Ropewalker/ })).toBeVisible()
+
+  await visitor.goto(address, { waitUntil: 'networkidle' })
+  await expect(heading('Ropewalker')).toBeVisible()
+  await fillApplication(visitor, 'Rosa Rope', uniqueEmail('rope'))
+  // Browsers bring back only a file that is on the disk.
+  const resume = info.outputPath('cv.pdf')
+  await writeFile(resume, pdf.buffer)
+  await visitor.getByLabel(/Resume/).setInputFiles(resume)
+  await visitor.goto(site.url)
+  await rename('Ropewalker', 'Ropemaker')
+  await visitor.goBack()
+  await expect(heading('Ropemaker')).toBeVisible()
+  await expect(visitor.getByLabel('Full name')).toHaveValue('Rosa Rope')
+  await expect(visitor.getByLabel(/Resume/)).toHaveValue(/cv\.pdf$/)
+  await expect(agreeBox(visitor)).toBeChecked()
+  await visitor.waitForLoadState('networkidle')
+  await send(visitor)
+  await expect(thanks(visitor)).toBeVisible()
+
+  await visitor.goto(address, { waitUntil: 'networkidle' })
+  await expect(visitor.getByLabel('Full name')).toBeVisible()
+  await visitor.goto(site.url)
+  await closeJob(page)
+  await expect(page.getByText('Job closed')).toBeVisible()
+  await visitor.goBack()
+  await expect(heading('Page not found')).toBeVisible()
+  await expect(visitor.getByLabel('Full name')).toHaveCount(0)
 })
 
 test('search engines get the full page without JavaScript', async ({

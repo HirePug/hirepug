@@ -623,6 +623,48 @@ test('a member shares the widget code from the dialog after publishing', async (
   }
 })
 
+test('Back to a website shows the jobs in its widget as they are now', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Old Windows')
+  await publishJob(page, 'Window Fitter')
+  const rename = (from: string, to: string) =>
+    queryDatabase('open', 'update job set title = $2 where title = $1', [
+      from,
+      to,
+    ])
+  // Safari opens a frame that embed.js made from its history and its disk.
+  // Chromium does so only with a frame that is in the page itself.
+  using site = await website(
+    `<iframe title="Open jobs" src="${baseURL}/embed/old-windows"></iframe>`,
+  )
+  using other = await website('Another website')
+  const visitor = await newVisitor(browser)
+  const leave = () => visitor.goto(other.url)
+  const frame = widget(visitor)
+  await visitor.goto(site.url, { waitUntil: 'networkidle' })
+  await expect(frame.getByRole('link', { name: /Window Fitter/ })).toBeVisible()
+  await leave()
+  await rename('Window Fitter', 'Window Cleaner')
+  await visitor.goBack({ waitUntil: 'networkidle' })
+  const link = frame.getByRole('link', { name: /Window Cleaner/ })
+  await expect(link).toBeVisible()
+
+  const heading = (name: string) => frame.getByRole('heading', { name })
+  await link.click()
+  await expect(heading('Window Cleaner')).toBeVisible()
+  // The first time back, the browser has no copy of the job's page yet.
+  await leave()
+  await visitor.goBack({ waitUntil: 'networkidle' })
+  await expect(heading('Window Cleaner')).toBeVisible()
+  await leave()
+  await rename('Window Cleaner', 'Window Fitter')
+  await visitor.goBack()
+  await expect(heading('Window Fitter')).toBeVisible()
+})
+
 test('only the widget can be framed, and it never shows drafts', async ({
   page,
   browser,
