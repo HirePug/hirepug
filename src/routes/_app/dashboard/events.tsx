@@ -182,7 +182,7 @@ function List({ when, who }: EventView) {
                 zone={zone}
                 withPlace={when === 'upcoming'}
               >
-                <div className="flex min-w-0 flex-[0_1_230px] flex-col items-start gap-1 text-[15px]">
+                <div className="flex min-w-0 flex-[0_1_230px] flex-col items-start gap-1 text-[15px] max-sm:basis-full">
                   <span className="wrap-anywhere">
                     With {interview.interviewers.join(', ') || 'nobody'}
                   </span>
