@@ -112,6 +112,7 @@ const storedName = (name: string) =>
     .replace(/[\p{Cc}\p{Bidi_Control}]/gu, '')
     .replace(/reply(\+|%2b)[0-9a-f]{32}/gi, 'reply')
     .slice(-200)
+    .replace(/^\p{Surrogate}/u, '')
     .trim()
 
 /** The saved files without those that were removed from the draft, and then those

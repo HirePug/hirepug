@@ -663,6 +663,12 @@ for (const [about, company, name, stored] of [
     `start ${'x'.repeat(200)}.pdf`,
     `${'x'.repeat(196)}.pdf`,
   ],
+  [
+    'an emoji where its name is cut',
+    'Leaflet Smilers',
+    `a😀${'b'.repeat(195)}.pdf`,
+    `${'b'.repeat(195)}.pdf`,
+  ],
 ] as const)
   test(`a file with ${about} stays removed`, async ({ page }) => {
     await signUpWithCompany(page, 'Olga Owner', company)

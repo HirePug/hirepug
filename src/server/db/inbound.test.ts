@@ -984,6 +984,9 @@ describe('attachments', () => {
     ['a\u202Efdp.exe\u2066.pdf', 'afdp.exe.pdf'],
     [' my\r\n  c\0v\x07.pdf ', 'my cv.pdf'],
     [`${'x'.repeat(300)}.pdf`, `${'x'.repeat(196)}.pdf`],
+    // No half emoji where it is cut, and a whole one stays.
+    [`a😀${'b'.repeat(195)}.pdf`, `${'b'.repeat(195)}.pdf`],
+    [`a😀${'b'.repeat(194)}.pdf`, `😀${'b'.repeat(194)}.pdf`],
     [`${replyTo('a')}.pdf`, `reply@${domain}.pdf`],
     // Not put together again by what is taken out.
     [`rep\0ly+aaaa\u202E${'a'.repeat(28)}@x.com.pdf`, 'reply@x.com.pdf'],
