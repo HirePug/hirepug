@@ -910,7 +910,7 @@ test('the title gets the focus when the row that had it goes away', async ({
   await createDraft(page, 'Cook', 'Food')
   const jobId = page.url().split('/')[5]!
   const names = ['Ann', 'Ben', 'Cam', 'Dan', 'Eva', 'Fay', 'Gus', 'Hal', 'Ida']
-  await addPeople(company, [...names, 'Zoe'], jobId)
+  await addPeople(company, [...names, 'Jon', 'Kim', 'Zoe'], jobId)
   await addPeople(company, ['Not On It'])
   await page.reload({ waitUntil: 'networkidle' })
   await teamButton(page).click()
@@ -959,6 +959,39 @@ test('the title gets the focus when the row that had it goes away', async ({
     await titleKeepsFocusInDialog()
   })
 
+  const closings = [
+    ['Cancel', 'Enter', 'Jon'],
+    ['Escape', 'Escape', 'Kim'],
+  ] as const
+  for (const [how, key, name] of closings) {
+    await test.step(`question closed with ${how}`, async () => {
+      const cancel = question.getByRole('button', { name: 'Cancel' })
+      const openAndClose = async () => {
+        await removeOf(name).press('Enter')
+        await expect(cancel).toBeFocused()
+        // Until then Escape closes the dialog behind the question too.
+        await expect(page.locator('[data-slot=dialog-content]')).toHaveCSS(
+          'pointer-events',
+          'none',
+        )
+        await page.keyboard.press(key)
+      }
+      await openAndClose()
+      await expect(removeOf(name)).toBeFocused()
+
+      // It then only goes away during the test because its row does.
+      const slow = await page.addStyleTag({
+        content: '[role=alertdialog] { animation-duration: 600s !important }',
+      })
+      await openAndClose()
+      await expect(question).toHaveAttribute('data-state', 'closed')
+      await expect(cancel).toBeFocused()
+      await removeMeanwhile(name)
+      await titleKeepsFocusInDialog()
+      await slow.evaluate((style: HTMLStyleElement) => style.remove())
+    })
+  }
+
   await test.step('closed menu', async () => {
     await roleOf('Dan').focus()
     await removeMeanwhile('Dan')
@@ -978,6 +1011,7 @@ test('the title gets the focus when the row that had it goes away', async ({
     ] as const) {
       await control.focus()
       await removeMeanwhile(name)
+      await expect(control).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(control).not.toBeFocused()
       await page.keyboard.press('Shift+Tab')

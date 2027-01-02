@@ -176,10 +176,12 @@ function Team({
   /** Just before the menu and button of a row go away. */
   function noteFocus(person: Person) {
     const row = root.current?.querySelector(inRow(person))?.closest('li')
+    const dialog = root.current?.closest('[role=dialog]')
     if (
       row?.contains(document.activeElement) ||
-      // The focus is in its open menu or question, which are not in the row.
-      row?.querySelector('[aria-expanded=true]')
+      // The focus is in a menu or question, which are not in the dialog, or on
+      // its way back from one that closes.
+      !dialog?.contains(document.activeElement)
     )
       focusWasInRow.current = true
   }
