@@ -158,8 +158,8 @@ test('moves and undoes in both tables', async ({ page }) => {
 
 test('keeps the note when the row leaves a filtered or long table', async ({
   page,
-}) => {
-  await signUpWithCompany(page, 'Olga Owner', 'Long Lists')
+}, { repeatEachIndex }) => {
+  await signUpWithCompany(page, 'Olga Owner', `Long Lists ${repeatEachIndex}`)
   const board = await createBoard(page, 'Cook', {
     Applied: Array.from(
       { length: 25 },
@@ -185,21 +185,44 @@ test('keeps the note when the row leaves a filtered or long table', async ({
   }
 
   // The page stays where it is when a row leaves a long list.
+  const scrolled = () => page.evaluate(() => window.scrollY)
+  // In whole pixels, as the browser draws it: a row is 67.5 pixels high, and
+  // the page scrolls by whole ones.
+  const nextRow = () =>
+    row(page, 'Person 23').evaluate((element) =>
+      Math.round(element.getBoundingClientRect().top),
+    )
   for (const table of [`${board}?view=table&`, '/dashboard/candidates?']) {
     await page.goto(`${table}stage=Applied`)
     if (table.startsWith(board)) {
       await tab(page, 'Applied').click()
       await expect(row(page, 'Zoe Offer')).toHaveCount(0)
     }
-    await openMenu(page, 'Person 24')
-    const scrolled = await page.evaluate(() => window.scrollY)
-    await page.getByRole('menuitem', { name: 'Interview' }).click()
-    await expect(row(page, 'Person 24')).toHaveCount(0)
-    await expect(undo(page)).toBeFocused()
-    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
-    await undo(page).click()
-    await expect(menu(page, 'Person 24')).toHaveText('Applied')
-    await expectSaved(page, 'Person 24')
+    for (const [name, block, place] of [
+      ['Person 16', 'center', scrolled],
+      // Here the browser scrolls, to keep the next row where it is.
+      ['Person 24', 'start', nextRow],
+    ] as const) {
+      // Before this, a click tries again and scrolls the row somewhere else.
+      await expect(menu(page, name)).toBeEnabled()
+      await menu(page, name).evaluate(
+        (button, to) => button.scrollIntoView({ block: to }),
+        block,
+      )
+      const scroll = await scrolled()
+      expect(scroll).toBeGreaterThan(0)
+      const before = await place()
+      await openMenu(page, name)
+      expect(await scrolled()).toBe(scroll)
+      await page.getByRole('menuitem', { name: 'Interview' }).click()
+      await expect(row(page, name)).toHaveCount(0)
+      await expect(undo(page)).toBeFocused()
+      await expect.poll(place).toBe(before)
+      await undo(page).click()
+      await expect(menu(page, name)).toHaveText('Applied')
+      await expect(menu(page, name)).toBeFocused()
+      await expectSaved(page, name)
+    }
   }
 
   await page.goto(`${board}?view=table`)
