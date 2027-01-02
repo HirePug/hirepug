@@ -27,7 +27,11 @@ import {
 } from '#/server/applications.ts'
 import { getAuth } from '#/server/auth.ts'
 import { makeChallenge, passesCaptcha } from '#/server/captcha.ts'
-import { careersUrl } from '#/server/careers-url.ts'
+import {
+  careersUrl,
+  domainCompany,
+  isOnOtherDomain,
+} from '#/server/careers-url.ts'
 import { requestIp } from '#/server/client-ip.ts'
 import {
   findJob,
@@ -66,6 +70,8 @@ async function publicOrganization(row: typeof organizationTable.$inferSelect) {
     slug: row.slug,
     name: row.name,
     website: row.website,
+    // Pages load it from their own hostname: their policy allows no other.
+    logoPath: logo,
     // A full address, because link previews and search engines need one.
     logoUrl: logo && APP_URL + logo,
     brandColor: row.brandColor,
@@ -92,6 +98,7 @@ export const getCareersPage = createServerFn()
     z.object({ orgSlug: z.string(), withSections: z.boolean().optional() }),
   )
   .handler(async ({ data: { orgSlug, withSections } }) => {
+    if (isOnOtherDomain(orgSlug)) throw notFound()
     const organization = await findOrganizationBySlug(orgSlug)
     if (!organization) throw notFound()
     const [jobs, departments, locations] = await Promise.all([
@@ -167,10 +174,12 @@ const jobAddress = z.object({ orgSlug: z.string(), jobSlug: z.string() })
 
 /** The public job page. Jobs that are not open are only for
  * team members who can see them. For everyone else the answer is the same as for
- * a job that never was: only the company's name. */
+ * a job that never was: only the company's name. So it is for everyone on a
+ * company's own domain. */
 export const getPublicJob = createServerFn()
   .validator(jobAddress)
   .handler(async ({ data }) => {
+    if (isOnOtherDomain(data.orgSlug)) throw notFound()
     const found = await findJobByAddress(data.orgSlug, data.jobSlug)
     if (!found) {
       const company = await findOrganizationBySlug(data.orgSlug)
@@ -178,9 +187,9 @@ export const getPublicJob = createServerFn()
     }
     const { job, organization } = found
     if (job.status !== 'open') {
-      const session = await getAuth().api.getSession({
-        headers: getRequestHeaders(),
-      })
+      const session =
+        !domainCompany.getStore() &&
+        (await getAuth().api.getSession({ headers: getRequestHeaders() }))
       const membership =
         session && (await findMembership(session.user.id, organization.id))
       // Also undefined when they are in another organization.
@@ -223,6 +232,7 @@ export const getEmbeddedJob = createServerFn()
 const saveJobView = createServerFn({ method: 'POST' })
   .validator(jobAddress)
   .handler(async ({ data }) => {
+    if (isOnOtherDomain(data.orgSlug)) throw notFound()
     const browser = getRequestHeader('user-agent')
     if (!browser || isbot(browser)) return
     try {
@@ -274,7 +284,7 @@ function readForm(data: unknown): VisitorForm {
 async function findJobOfForm(data: VisitorForm, what: 'application' | 'email') {
   const jobId = String(data.jobId)
   const found = isUuid(jobId) ? await findOpenJob(jobId) : undefined
-  if (!found) {
+  if (!found || isOnOtherDomain(found.organization.slug)) {
     setResponseStatus(409)
     throw new Error('This job is no longer accepting applications.')
   }
@@ -379,6 +389,19 @@ export const emailJobLink = createServerFn({ method: 'POST' })
     if (!(await sendJobLink(organization, job, email)))
       throw new Error(linkNotSent)
   })
+
+/** Whether this is the address of a server function that a company's own domain
+ * answers, see start.ts. There, each of these refuses what is about another
+ * company. */
+export const isForCareersPages = (pathname: string): boolean =>
+  [
+    getCareersPage,
+    getPublicJob,
+    saveJobView,
+    getChallenge,
+    submitApplication,
+    emailJobLink,
+  ].some(({ url }) => url === pathname)
 
 /** What a candidate sees of their interview. Not who they are, who else is there
  * or where it is: the link can be forwarded. */

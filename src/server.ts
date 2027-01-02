@@ -1,7 +1,14 @@
 import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
 import { isUuid } from '#/lib/schemas.ts'
-import { isCareersHost } from '#/server/careers-url.ts'
+import {
+  domainCompany,
+  isCareersHost,
+  isOwnHostname,
+  requestHostname,
+} from '#/server/careers-url.ts'
+import { findDomainCompany } from '#/server/db/custom-domains.ts'
 import { getEnv } from '#/server/env.ts'
+import { logError } from '#/server/log-error.ts'
 
 /** What pages may load, apart from scripts. */
 const pagePolicy = [
@@ -23,15 +30,38 @@ const isSignedInPage = (pathname: string) =>
     pathname.replace(/%[2-7][\da-f]/gi, (letter) => decodeURIComponent(letter)),
   )
 
+/** Health checks and the reverse proxy ask for these on internal names. */
+const internalPaths = ['/api/health', '/api/internal/domain-check']
+
+const notFound = () => new Response('Not found', { status: 404 })
+
 export default createServerEntry({
   async fetch(request, opts) {
-    const { WORKER_MODE, CAREERS_URL } = getEnv()
+    const { WORKER_MODE, CAREERS_URL, CUSTOM_DOMAINS_ENABLED } = getEnv()
     const url = new URL(request.url)
     // A worker-only process still answers health checks, but nothing else.
     if (WORKER_MODE === 'only' && url.pathname !== '/api/health') {
-      return new Response('Not found', { status: 404 })
+      return notFound()
     }
-    if (CAREERS_URL && !isCareersHost(url)) {
+    const hostname = requestHostname(request)
+    let company: Awaited<ReturnType<typeof findDomainCompany>>
+    if (CUSTOM_DOMAINS_ENABLED && !isOwnHostname(hostname)) {
+      const isInternal = internalPaths.includes(url.pathname)
+      try {
+        company = await findDomainCompany(hostname)
+      } catch (error) {
+        logError('[domains] could not look up a hostname:', error)
+        if (!isInternal) {
+          return new Response(
+            'This page could not be loaded. Please try again in a moment.',
+            { status: 503 },
+          )
+        }
+      }
+      if (!company && !isInternal) return notFound()
+    }
+    const hasOnlyCareers = company !== undefined || isCareersHost(url)
+    if (CAREERS_URL && !hasOnlyCareers) {
       const [, jobs, orgSlug, jobSlug] = url.pathname.split('/')
       // Previews use the job's id. They need a session, so they stay here.
       if (jobs === 'jobs' && orgSlug && !isUuid(jobSlug ?? '')) {
@@ -39,12 +69,13 @@ export default createServerEntry({
         return Response.redirect(CAREERS_URL + path + url.search, 301)
       }
     }
-    const response = await handler.fetch(request, opts)
+    const response = await domainCompany.run(company, () =>
+      handler.fetch(request, opts),
+    )
     const headers = new Headers(response.headers)
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
     headers.set('X-Content-Type-Options', 'nosniff')
-    const isPublic =
-      /^\/(jobs|embed)\//.test(url.pathname) || isCareersHost(url)
+    const isPublic = /^\/(jobs|embed)\//.test(url.pathname) || hasOnlyCareers
     const policy: string[] = []
     if (headers.get('Content-Type')?.startsWith('text/html')) {
       // Pages allow their own scripts, see the root route.
@@ -52,7 +83,7 @@ export default createServerEntry({
       policy.push(...pagePolicy)
       // Otherwise Back shows them after signing out, from the browser's cache.
       // Previews of jobs say it themselves, see jobs/$orgSlug/$jobSlug.tsx.
-      if (isSignedInPage(url.pathname) && !isCareersHost(url)) {
+      if (isSignedInPage(url.pathname) && !hasOnlyCareers) {
         headers.set('Cache-Control', 'private, no-store')
       } else if (!isPublic) {
         // Sign in and the pages around it. Otherwise Back shows a copy from the
@@ -72,7 +103,7 @@ export default createServerEntry({
       headers.set('Cache-Control', 'private, no-store')
     }
     // Other websites may show the widget, but nothing else.
-    if (url.pathname.startsWith('/embed/') && !isCareersHost(url)) {
+    if (url.pathname.startsWith('/embed/') && !hasOnlyCareers) {
       policy.push('frame-ancestors *')
     } else if (/^\/api\/(files|export)\//.test(url.pathname)) {
       // The application page shows resumes in a frame, and `ExportLink`

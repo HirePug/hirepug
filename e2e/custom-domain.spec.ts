@@ -1,14 +1,25 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Browser, Page, Request } from '@playwright/test'
+import type {
+  APIRequestContext,
+  Browser,
+  Page,
+  Request,
+} from '@playwright/test'
 import {
   addTeammate,
+  agreeBox,
+  closeJob,
+  createDraft,
   expect,
   newVisitor,
+  png,
+  publishJob,
   queryDatabase,
   signUpWithCompany,
   test,
+  uniqueEmail,
 } from './fixtures.ts'
 
 // Careers domains are on for this server only. Its fake DNS reads this file.
@@ -34,7 +45,13 @@ const field = (page: Page) => page.getByLabel('Domain', { exact: true })
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true })
 const notYet = (page: Page) =>
-  page.getByText("Your careers page isn't shown at your own domain yet.")
+  page.getByText(
+    'Once your domain is verified, your careers page is also shown there.',
+  )
+const shownAt = (page: Page, hostname: string) =>
+  page.getByText(
+    `Your careers page is also shown at ${hostname}. The links that HirePug makes and its emails still use the address above.`,
+  )
 
 async function open(page: Page) {
   await page.goto('/settings/careers')
@@ -46,10 +63,14 @@ async function add(page: Page, hostname: string) {
   await button(page, 'Add domain').click()
 }
 
-async function remove(page: Page, hostname: string) {
+/** `isShown`: whether the domain is verified, so that its page goes offline. */
+async function remove(page: Page, hostname: string, isShown = false) {
   await button(page, `Remove ${hostname}`).click()
   const question = page.getByRole('alertdialog')
   await expect(question).toContainText(`Remove ${hostname}?`)
+  const offline = `Your careers page is no longer shown at ${hostname}.`
+  if (isShown) await expect(question).toContainText(offline)
+  else await expect(question).not.toContainText(offline)
   await question.getByRole('button', { name: 'Remove' }).click()
 }
 
@@ -151,16 +172,20 @@ test.describe('where careers domains are on', () => {
       [host]: { cname: [`${target}.`] },
       [`_hirepug.${host}`]: { txt: [value] },
     })
+    const before = (await button(page, 'Check').boundingBox())!
     await button(page, 'Check').click()
     await expect(page.getByText(`${host} is verified.`)).toBeVisible()
     await expect(
       section(page).getByText('Verified', { exact: true }),
     ).toBeVisible()
-    await expect(notYet(page)).toBeVisible()
+    await expect(shownAt(page, host)).toBeVisible()
+    await expect(notYet(page)).toHaveCount(0)
+    expect((await button(page, 'Check').boundingBox())!.y).toBe(before.y)
 
     await setRecords({})
     await button(page, 'Check').click()
     await expect(noCname).toBeVisible()
+    await expect(shownAt(page, host)).toBeVisible()
     await expect(
       section(page).getByText(/^We couldn't find your DNS records since/),
     ).toBeVisible()
@@ -168,8 +193,9 @@ test.describe('where careers domains are on', () => {
       section(page).getByText('Verified', { exact: true }),
     ).toBeVisible()
 
-    await remove(page, host)
+    await remove(page, host, true)
     await expect(field(page)).toHaveValue('')
+    await expect(notYet(page)).toBeVisible()
     await add(page, host)
     await expect(section(page).getByText('Pending')).toBeVisible()
     expect(await txtValue(page)).not.toBe(value)
@@ -279,6 +305,13 @@ test.describe('where careers domains are on', () => {
     await add(page, host)
     await button(page, 'Check').click()
     await expect(page.getByText(`for ${host}.`)).toBeVisible()
+    // Verified, both the page and the question have a longer text with it.
+    await setRecords({
+      [host]: { cname: [target] },
+      [`_hirepug.${host}`]: { txt: [await txtValue(page)] },
+    })
+    await button(page, 'Check').click()
+    await expect(shownAt(page, host)).toBeVisible()
     await button(page, `Remove ${host}`).click()
     await expect(page.getByRole('alertdialog')).toBeVisible()
     for (const box of ['html', '[role=alertdialog]']) {
@@ -388,4 +421,346 @@ test('where careers domains are off, there is no trace of them', async ({
   ).toBeVisible()
   await expect(button(page, 'Exports')).toBeVisible()
   await expect(button(page, 'Careers domain')).toHaveCount(0)
+})
+
+/** Gives a company a verified domain, and returns its id. Browsers open every
+ * name under `localhost` on this computer. */
+async function giveDomain(company: string, hostname: string) {
+  const [domain] = await queryDatabase<{ id: string }>(
+    'billing',
+    `insert into custom_domain (organization_id, hostname, code, status, verified_at)
+     select id, $2, 'code', 'verified', now() from organization where name = $1
+     returning id`,
+    [company, hostname],
+  )
+  return domain!.id
+}
+
+/** The status of an address on another hostname of the same server. */
+const statusOn = async (
+  request: APIRequestContext,
+  host: string,
+  path: string,
+  headers: Record<string, string> = {},
+) => {
+  const response = await request.get(withDomains + path, {
+    headers: { Host: host, ...headers },
+    maxRedirects: 0,
+  })
+  return response.status()
+}
+
+/** Uploads a logo, and returns its address. */
+async function addLogo(page: Page) {
+  await page.goto('/settings/organization')
+  await page
+    .getByLabel('Logo file')
+    .setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png })
+  const src = await page
+    .getByRole('img', { name: 'Your logo' })
+    .getAttribute('src')
+  return src!
+}
+
+/** Applies for the open job. Returns the email address. */
+async function apply(page: Page, name: string) {
+  const email = uniqueEmail('domain')
+  await page.getByLabel('Full name').fill(name)
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel(/Resume/).setInputFiles({
+    name: 'cv.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.7\nresume'),
+  })
+  await agreeBox(page).check()
+  // Faster than any person, the form counts as spam.
+  await page.waitForTimeout(3000)
+  await button(page, 'Send application').click()
+  return email
+}
+
+async function jobId(company: string, title: string) {
+  const [job] = await queryDatabase<{ id: string }>(
+    'billing',
+    `select job.id from job
+     join organization on organization.id = job.organization_id
+     where organization.name = $1 and job.title = $2`,
+    [company, title],
+  )
+  return job!.id
+}
+
+test.describe('on a verified careers domain', () => {
+  test.use({ baseURL: withDomains })
+
+  test('a visitor finds a job and applies, and the team gets it', async ({
+    page,
+    browser,
+  }) => {
+    await signUpWithCompany(page, 'Vera Owner', 'Domain Shown')
+    await addLogo(page)
+    const usual = await publishJob(page, 'Juggler')
+    expect(usual).toBe(`${withDomains}/jobs/domain-shown/juggler`)
+    await giveDomain('Domain Shown', 'jobs.shown.localhost')
+    const own = 'http://jobs.shown.localhost:3105'
+
+    const visitor = await newVisitor(browser)
+    const answer = await visitor.goto(own)
+    expect(answer?.status()).toBe(200)
+    expect(answer?.headers()['x-frame-options']).toBe('DENY')
+    await expect(
+      visitor.getByRole('heading', { name: 'Jobs at Domain Shown' }),
+    ).toBeVisible()
+    const logo = visitor.getByRole('banner').locator('img')
+    await expect
+      .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBe(1)
+    const canonical = visitor.locator('link[rel="canonical"]')
+    await expect(canonical).toHaveAttribute(
+      'href',
+      `${withDomains}/jobs/domain-shown`,
+    )
+    await visitor
+      .getByRole('link', { name: /Juggler/ })
+      .last()
+      .click()
+    await expect(visitor).toHaveURL(`${own}/juggler`)
+    await expect(canonical).toHaveAttribute('href', usual)
+    await visitor.getByRole('link', { name: 'All jobs' }).click()
+    await expect(visitor).toHaveURL(`${own}/`)
+    await visitor.goBack()
+    await visitor.reload()
+    await visitor.getByRole('banner').getByRole('link').click()
+    await expect(visitor).toHaveURL(`${own}/`)
+
+    await visitor.goto(`${own}/juggler`)
+    await apply(visitor, 'Jo Juggler')
+    await expect(
+      visitor.getByRole('heading', { name: 'Thank you for applying' }),
+    ).toBeVisible()
+    await expect(visitor).toHaveURL(`${own}/juggler?applied=true`)
+    await visitor.getByRole('link', { name: 'See all jobs' }).click()
+    await expect(visitor).toHaveURL(`${own}/`)
+
+    await page.goto('/dashboard/candidates')
+    await expect(page.getByText('Jo Juggler').first()).toBeVisible()
+  })
+
+  test('nothing else is there, also for someone who is signed in', async ({
+    page,
+  }) => {
+    await signUpWithCompany(page, 'Nell Owner', 'Domain Only')
+    const host = 'jobs.only.localhost'
+    const own = `http://${host}:3105`
+    await giveDomain('Domain Only', host)
+    await createDraft(page, 'Drafted', 'Not yet')
+    await publishJob(page, 'Closed')
+    await closeJob(page)
+    await expect(page.getByText('Job closed')).toBeVisible()
+    // The requests below carry the session. HirePug does not look at it there.
+    const session = await page.request.get('/api/auth/get-session')
+    expect(await session.text()).toContain('Nell Owner')
+    for (const path of [
+      `/${await jobId('Domain Only', 'Drafted')}`,
+      `/${await jobId('Domain Only', 'Closed')}`,
+      '/closed',
+      '/dashboard',
+      '/settings/team',
+      '/sign-in',
+      '/jobs/domain-only',
+      '/embed/domain-only',
+      '/domain-only',
+      '/api/auth/get-session',
+      '/api/public/domain-only/jobs.json',
+      '/api/health',
+      `/api/internal/domain-check?domain=${host}`,
+      '/sitemap.xml',
+      '/%73itemap.xml',
+      '/%252e%252e/%252e%252e/dashboard',
+    ]) {
+      expect(await statusOn(page.request, `${host}:3105`, path), path).toBe(404)
+    }
+
+    expect((await page.goto(`${own}/gone`))?.status()).toBe(404)
+    await page.waitForLoadState('networkidle')
+    await expect(
+      page.getByRole('heading', { name: 'Page not found' }),
+    ).toBeVisible()
+    const link = page.getByRole('link')
+    await expect(link).toHaveCount(1)
+    await expect(link).toHaveAccessibleName('See jobs at Domain Only')
+    await link.click()
+    await expect(page).toHaveURL(`${own}/`)
+    await expect(page.getByText('No open jobs right now')).toBeVisible()
+  })
+
+  test('nothing of another company is there, also not by calling the server', async ({
+    page,
+    browser,
+  }) => {
+    await signUpWithCompany(page, 'Ada Owner', 'Domain Mine')
+    await publishJob(page, 'Baker')
+    const domain = await giveDomain('Domain Mine', 'jobs.mine.localhost')
+    const host = 'jobs.mine.localhost:3105'
+    const own = `http://${host}`
+
+    const other = await newVisitor(browser, withDomains)
+    await signUpWithCompany(other, 'Bea Owner', 'Domain Theirs')
+    const logo = await addLogo(other)
+    await publishJob(other, 'Spy')
+    const [baker, spy] = [
+      await jobId('Domain Mine', 'Baker'),
+      await jobId('Domain Theirs', 'Spy'),
+    ]
+
+    const visitor = await newVisitor(browser)
+    expect((await visitor.goto(`${own}/spy`))?.status()).toBe(404)
+    await expect(
+      visitor.getByRole('link', { name: 'See jobs at Domain Mine' }),
+    ).toBeVisible()
+    expect((await visitor.goto(`${own}/${spy}`))?.status()).toBe(404)
+    expect(await statusOn(page.request, 'localhost:3105', logo)).toBe(200)
+    expect(await statusOn(page.request, host, logo)).toBe(404)
+
+    /** The two that a visitor's browser sends between the pages. */
+    const asked = async (list: string, title: string) => {
+      const calls = new Set<string>()
+      const gather = (request: Request) => {
+        if (request.method() === 'GET' && request.url().includes('/_serverFn/'))
+          calls.add(request.url())
+      }
+      visitor.on('request', gather)
+      await visitor.goto(list)
+      await visitor
+        .getByRole('link', { name: new RegExp(title) })
+        .last()
+        .click()
+      await expect(
+        visitor.getByRole('heading', { name: title, exact: true }),
+      ).toBeVisible()
+      const all = visitor.getByRole('link', { name: 'All jobs' })
+      await all.click()
+      await expect(all).toHaveCount(0)
+      visitor.off('request', gather)
+      return [...calls].map((url) => url.replace(/^.*(?=\/_serverFn)/, ''))
+    }
+    const asOnPage = { Host: host, Origin: own, 'X-Tsr-ServerFn': 'true' }
+    const replay = (path: string) =>
+      visitor.request.get(withDomains + path, { headers: asOnPage })
+    const ours = await asked(own, 'Baker')
+    expect(ours).toHaveLength(2)
+    for (const path of ours) {
+      const answer = await replay(path)
+      expect(answer.status()).toBe(200)
+      expect(await answer.text()).toContain('Baker')
+    }
+    const theirs = await asked(`${withDomains}/jobs/domain-theirs`, 'Spy')
+    expect(theirs).toHaveLength(2)
+    for (const path of theirs) {
+      // Start sends this with status 200, as on the app's own hostname.
+      const answer = await (await replay(path)).text()
+      expect(answer).toContain('isNotFound')
+      expect(answer).not.toMatch(/Spy|Domain Theirs|"result"/)
+    }
+
+    // A server function of the app, also with another spelling of its address.
+    await open(page)
+    const check = await requestOf(page, domain, button(page, 'Check').click())
+    for (const base of ['/_serverFn/', '/%5FserverFn/']) {
+      const path = new URL(check.url()).pathname.replace('/_serverFn/', base)
+      const answer = await page.request.post(withDomains + path, {
+        headers: {
+          ...asOnPage,
+          'Content-Type': check.headers()['content-type']!,
+        },
+        data: check.postData()!,
+      })
+      expect(answer.status(), base).toBe(404)
+      expect(await answer.text(), base).toBe('Not found')
+    }
+
+    // An application to their job.
+    await visitor.goto(`${own}/baker`)
+    await visitor.evaluate(`{
+      const { set } = FormData.prototype
+      FormData.prototype.set = function (name, value) {
+        set.call(this, name, value === '${baker}' ? '${spy}' : value)
+      }
+    }`)
+    const email = await apply(visitor, 'Sly Spy')
+    await expect(
+      visitor.getByText('This job is no longer accepting applications.'),
+    ).toBeVisible()
+    expect(
+      await queryDatabase(
+        'billing',
+        'select 1 from candidate where email = $1',
+        [email],
+      ),
+    ).toEqual([])
+  })
+})
+
+test.describe('where careers domains are on', () => {
+  test.use({ baseURL: withDomains })
+
+  test('a hostname without a verified domain shows nothing', async ({
+    page,
+    request,
+  }) => {
+    await signUpWithCompany(page, 'Una Owner', 'Domain Unknown')
+    await open(page)
+    const host = 'jobs.unknown.localhost'
+    await add(page, host)
+    await expect(section(page).getByText('Pending')).toBeVisible()
+    const own = `${host}:3105`
+    const ask = (domain: string, ip: string) =>
+      statusOn(
+        request,
+        // As the proxy does, by an internal name.
+        'hirepug:3105',
+        `/api/internal/domain-check?domain=${domain}`,
+        { 'X-Forwarded-For': ip },
+      )
+    const [ip, otherIp] = [1, 2].map(
+      () => `2001:db8:${crypto.randomUUID().slice(0, 4)}::1`,
+    ) as [string, string]
+    expect(await statusOn(request, own, '/')).toBe(404)
+    expect(await statusOn(request, own, '/api/health')).toBe(200)
+    expect(await ask(host, ip)).toBe(404)
+
+    await setRecords({
+      [host]: { cname: [target] },
+      [`_hirepug.${host}`]: { txt: [await txtValue(page)] },
+    })
+    await button(page, 'Check').click()
+    await expect(page.getByText(`${host} is verified.`)).toBeVisible()
+    expect(await statusOn(request, own, '/')).toBe(200)
+    expect(await statusOn(request, own, '/api/health')).toBe(404)
+
+    expect(await ask('jobs.nobody.localhost', ip)).toBe(404)
+    for (let n = 2; n < 100; n++) await ask(`made-up-${n}.example.com`, ip)
+    expect(await ask('jobs.nobody.localhost', ip)).toBe(429)
+    expect(await ask('jobs.nobody.localhost', otherIp)).toBe(404)
+    for (const name of [host, 'Jobs.Unknown.LOCALHOST.']) {
+      expect(await ask(name, ip)).toBe(200)
+    }
+
+    await remove(page, host, true)
+    await expect(field(page)).toBeVisible()
+    expect(await statusOn(request, own, '/')).toBe(404)
+    expect(await ask(host, otherIp)).toBe(404)
+  })
+})
+
+test('where careers domains are off, every hostname is the app', async ({
+  request,
+}) => {
+  const get = (path: string) =>
+    request.get(path, { headers: { Host: 'jobs.nobody.localhost:3100' } })
+  expect((await get('/sign-in')).status()).toBe(200)
+  expect((await get('/api/health')).status()).toBe(200)
+  const check = await get('/api/internal/domain-check?domain=jobs.acme.com')
+  expect(check.status()).toBe(404)
+  expect(await check.text()).toBe('Not found')
 })

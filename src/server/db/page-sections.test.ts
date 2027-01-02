@@ -201,6 +201,11 @@ it('deletes a photo that is replaced or removed', async () => {
   await save(null, team({ photo: first }))
   expect(await isStored(first)).toBe(true)
   expect(await sections.findPhotoKey(first)).toBe(keyOf(first))
+  // On a company's own domain, only its own photos.
+  expect(await sections.findPhotoKey(first, owner.orgId)).toBe(keyOf(first))
+  expect(
+    await sections.findPhotoKey(first, crypto.randomUUID()),
+  ).toBeUndefined()
   await save(null, team({ photo: second }))
   await expectDeleted(first)
   expect(await sections.findPhotoKey(first)).toBeUndefined()

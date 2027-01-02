@@ -258,11 +258,17 @@ export async function addPhoto(
 }
 
 /** Where a photo is stored. Everyone may see it: only who gets the page knows the
- * id. */
-export async function findPhotoKey(id: string) {
+ * id. With a company, only one of its own. */
+export async function findPhotoKey(id: string, orgId?: string) {
   const [row] = await getDb()
     .select({ key: file.storageKey })
     .from(file)
-    .where(and(eq(file.id, id), isPhoto))
+    .where(
+      and(
+        eq(file.id, id),
+        isPhoto,
+        orgId ? eq(file.organizationId, orgId) : undefined,
+      ),
+    )
   return row?.key
 }

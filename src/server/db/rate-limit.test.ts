@@ -1,6 +1,10 @@
 import { beforeEach, expect, it } from 'vitest'
 import { getDb } from '#/server/db/client.ts'
-import { allowPhotoUpload, allowVideoSave } from '#/server/db/rate-limit.ts'
+import {
+  allowPhotoUpload,
+  allowRefusedDomain,
+  allowVideoSave,
+} from '#/server/db/rate-limit.ts'
 import { applicationAttempt } from '#/server/db/schema.ts'
 
 beforeEach(async () => {
@@ -10,7 +14,8 @@ beforeEach(async () => {
 it.each([
   ['50 photos', allowPhotoUpload, allowVideoSave, 50],
   ['20 videos', allowVideoSave, allowPhotoUpload, 20],
-])('allows %s per person in ten minutes', async (_, allow, allowOther, max) => {
+  ['100 refused hostnames', allowRefusedDomain, allowPhotoUpload, 100],
+])('allows %s per key in ten minutes', async (_, allow, allowOther, max) => {
   const results = await Promise.all(
     Array.from({ length: max + 2 }, () => allow('ann')),
   )

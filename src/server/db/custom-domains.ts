@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
-import { GRACE_DAYS, readHostname, txtRecord } from '#/lib/custom-domain.ts'
+import {
+  GRACE_DAYS,
+  isHostname,
+  readHostname,
+  txtRecord,
+} from '#/lib/custom-domain.ts'
 import { addAuditEntry } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
 import type { Tx } from '#/server/db/client.ts'
@@ -104,6 +109,24 @@ export const removeCustomDomain = (
   })
 
 const withoutDot = (name: string) => name.toLowerCase().replace(/\.$/, '')
+
+/** The company whose careers page is shown on this hostname. Only a verified one
+ * has any, and none while the feature is off. */
+export async function findDomainCompany(name: string) {
+  const hostname = withoutDot(name)
+  if (!getEnv().CUSTOM_DOMAINS_ENABLED || !isHostname(hostname)) return
+  const [company] = await getDb()
+    .select({ id: organization.id, slug: organization.slug })
+    .from(customDomain)
+    .innerJoin(organization, eq(organization.id, customDomain.organizationId))
+    .where(
+      and(
+        eq(customDomain.hostname, hostname),
+        eq(customDomain.status, 'verified'),
+      ),
+    )
+  return company
+}
 
 /** What is wrong with the records of a domain. Throws when DNS cannot be asked. */
 async function findProblems(hostname: string, code: string) {
@@ -214,7 +237,7 @@ async function tellManagers(tx: Tx, orgId: string, hostname: string) {
       ),
     )
   for (const { email, company } of people) {
-    const body = `HirePug did not find the DNS records of ${hostname} for ${GRACE_DAYS} days, so this careers domain of ${company} is no longer verified.\n\nTo verify it again, check the records at your DNS provider, then press "Check" in HirePug.`
+    const body = `HirePug did not find the DNS records of ${hostname} for ${GRACE_DAYS} days, so this careers domain of ${company} is no longer verified, and your careers page is no longer shown there.\n\nTo verify it again, check the records at your DNS provider, then press "Check" in HirePug.`
     await queueEmail(
       tx,
       { organizationId: orgId, body },

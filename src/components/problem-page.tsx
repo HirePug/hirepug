@@ -49,7 +49,7 @@ export function NotFoundPage({
 }: {
   company?: { slug: string; name: string }
 }) {
-  // The widget never reads the session, and on the separate careers hostname
+  // The widget never reads the session, and on a hostname with careers pages only
   // the link would lead nowhere.
   const { pathname } = useLocation()
   const { rewrite } = useRouter().options

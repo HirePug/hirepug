@@ -13,6 +13,7 @@ import {
   isHydrated,
   leaveQuestion,
   newVisitor,
+  png,
   publishDraft,
   publishJob,
   queryDatabase,
@@ -1837,6 +1838,11 @@ test.describe('with careers pages on their own hostname', () => {
     browser,
   }) => {
     await signUpWithCompany(page, 'Owner', 'Two Hosts')
+    await page.goto('/settings/organization')
+    await page
+      .getByLabel('Logo file')
+      .setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png })
+    await expect(page.getByRole('img', { name: 'Your logo' })).toBeVisible()
     await page.goto('/settings/careers')
     await expect(
       page.getByText(`${new URL(careers).host}/two-hosts`),
@@ -1879,6 +1885,14 @@ test.describe('with careers pages on their own hostname', () => {
     }
     expect(await status(`${careers}/two-hosts`)).toBe(200)
     await expect(visitor.getByText('Powered by HirePug')).toHaveCount(0)
+    await expect
+      .poll(() =>
+        visitor
+          .getByRole('banner')
+          .locator('img')
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBe(1)
     await expect(visitor.locator('link[rel="canonical"]')).toHaveAttribute(
       'href',
       `${careers}/two-hosts`,
