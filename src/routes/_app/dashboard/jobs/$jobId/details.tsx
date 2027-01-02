@@ -8,7 +8,12 @@ import { JobForm, LostReopeningContext } from '#/components/job-form.tsx'
 import { keepOpen } from '#/components/problem-page.tsx'
 import { departmentsQuery } from '#/lib/functions/departments.ts'
 import { locationsQuery } from '#/lib/functions/locations.ts'
-import { jobQuery, jobsKey, updateJob } from '#/lib/functions/jobs.ts'
+import {
+  jobQuery,
+  jobsKey,
+  showNoClosingDate,
+  updateJob,
+} from '#/lib/functions/jobs.ts'
 import { closingMoment, jobChanged, noClosingDate } from '#/lib/jobs.ts'
 import type { ClosingFields, JobInput } from '#/lib/jobs.ts'
 
@@ -81,13 +86,8 @@ function DetailsForm({ jobId }: { jobId: string }) {
             isUntouched ? { ...data, ...noClosingDate } : data,
             noClosingDate,
           )
-          // The form follows, also when the reload fails.
-          if (isUntouched)
-            queryClient.setQueryData(
-              jobQuery(jobId).queryKey,
-              (found) =>
-                found && { ...found, ...noClosingDate, closesAt: null },
-            )
+          // The form follows.
+          if (isUntouched) showNoClosingDate(queryClient, jobId)
         }
         saved()
         await queryClient.invalidateQueries({ queryKey: jobsKey })

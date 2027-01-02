@@ -47,13 +47,9 @@ import {
   jobQuery,
   jobsKey,
   removeSampleData,
+  showNoClosingDate,
 } from '#/lib/functions/jobs.ts'
-import {
-  jobActions,
-  jobStatuses,
-  jobVisibilities,
-  noClosingDate,
-} from '#/lib/jobs.ts'
+import { jobActions, jobStatuses, jobVisibilities } from '#/lib/jobs.ts'
 import type { JobRight } from '#/lib/jobs.ts'
 
 /** The tabs of a job, each with the right that it needs. */
@@ -342,17 +338,7 @@ function JobLayout() {
                                 setLostReopening({ jobId, closesAt })
                               throw error
                             })
-                            // Before the reload, which can fail.
-                            if (removed)
-                              queryClient.setQueryData(
-                                jobQuery(jobId).queryKey,
-                                (found) =>
-                                  found && {
-                                    ...found,
-                                    ...noClosingDate,
-                                    closesAt: null,
-                                  },
-                              )
+                            if (removed) showNoClosingDate(queryClient, jobId)
                             return removed
                           },
                           (removed) => {
