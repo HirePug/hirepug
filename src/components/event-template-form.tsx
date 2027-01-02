@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
+import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
   Field,
   FormError,
@@ -9,6 +10,7 @@ import {
   errorMessage,
   useForm,
 } from '#/components/form.tsx'
+import { useFocusWhileSaving } from '#/components/traits-editor.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   eventTemplateChanged,
@@ -178,6 +180,7 @@ export function EventTemplateForm({
       }
     },
   )
+  const focusWhileSaving = useFocusWhileSaving(pending)
   const textField = (key: 'durationMinutes' | 'location' | 'instructions') => ({
     name: key,
     value: fields[key],
@@ -189,6 +192,7 @@ export function EventTemplateForm({
   return (
     <form
       {...form}
+      {...focusWhileSaving}
       data-saving={pending ? '' : undefined}
       aria-label={`Details of ${name}`}
       onKeyDown={(event) => {
@@ -196,12 +200,14 @@ export function EventTemplateForm({
         if (
           event.key === 'Escape' &&
           !event.nativeEvent.isComposing &&
-          !(event.target instanceof HTMLSelectElement)
+          !(event.target instanceof HTMLSelectElement) &&
+          // What is being saved goes on.
+          (pending || !isUnsaved || confirmLeaving())
         ) {
           onCancel()
         }
       }}
-      className="flex max-w-lg min-w-0 flex-[1_1_260px] flex-col gap-4 py-2"
+      className="flex max-w-lg min-w-0 flex-[1_1_260px] flex-col gap-4 py-2 outline-none"
     >
       <p className="text-[17px] font-semibold wrap-anywhere">{name}</p>
       <Field

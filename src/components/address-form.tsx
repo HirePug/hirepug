@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { confirmLeaving } from '#/components/candidate-stepper.tsx'
 import {
   Field,
   FormError,
@@ -6,6 +7,7 @@ import {
   SubmitButton,
   useForm,
 } from '#/components/form.tsx'
+import { useFocusWhileSaving } from '#/components/traits-editor.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { addressSchema } from '#/lib/address.ts'
 import type { Address } from '#/lib/address.ts'
@@ -33,6 +35,7 @@ export function AddressForm({
 }) {
   const noteId = useId()
   const { form, errors, formError, pending } = useForm(addressSchema, onSave)
+  const focusWhileSaving = useFocusWhileSaving(pending)
   // Only what someone changed here, so that the rest follows a change by someone
   // else.
   const [changed, setChanged] = useState<Partial<Address>>({})
@@ -56,6 +59,7 @@ export function AddressForm({
   return (
     <form
       {...form}
+      {...focusWhileSaving}
       data-saving={pending ? '' : undefined}
       aria-label={`Address of ${name}`}
       aria-describedby={noteId}
@@ -64,12 +68,14 @@ export function AddressForm({
         if (
           event.key === 'Escape' &&
           !event.nativeEvent.isComposing &&
-          !(event.target instanceof HTMLSelectElement)
+          !(event.target instanceof HTMLSelectElement) &&
+          // What is being saved goes on.
+          (pending || !isUnsaved || confirmLeaving())
         ) {
           onCancel()
         }
       }}
-      className="flex min-w-0 flex-[1_1_260px] flex-col gap-4 py-2"
+      className="flex min-w-0 flex-[1_1_260px] flex-col gap-4 py-2 outline-none"
     >
       <div>
         <p className="text-[17px] font-semibold wrap-anywhere">{name}</p>
