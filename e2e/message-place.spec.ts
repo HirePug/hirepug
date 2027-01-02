@@ -1102,37 +1102,37 @@ async function expectWhole(locator: Locator) {
 
 const moving = (page: Page) => page.locator('[data-sonner-toast][data-moving]')
 
-test('the keyboard spreads two messages, so that its focus is never hidden', async ({
-  page,
-}) => {
-  test.slow()
-  await signUpWithCompany(page, 'Olga Owner', 'Spread Messages')
-  await createBoard(page, 'Cook', {
-    Applied: Array.from({ length: 30 }, (_, n) => `Person ${n + 1}`),
-  })
-  await refuseExports(page)
-  const menu = button(page, /^Export .*CSV$/)
-  const older = message(page).filter({ hasText: 'Check your connection' })
-  const front = message(page).filter({ hasText: reload })
-  const text = older.locator('[data-content]')
-  /** Goes on with this key until it is there. */
-  const pressUntil = async (key: string, locator: Locator) => {
-    await expect(async () => {
-      await page.keyboard.press(key)
-      await expect(locator).toBeFocused({ timeout: 100 })
-    }).toPass({ intervals: [0] })
-  }
-  const expectSpread = async () => {
-    await expect(moving(page)).toHaveCount(0)
-    await expectAbove(older, front)
-    await expectWhole(older)
-    await expectWhole(front)
-    await expect(text).toHaveCSS('opacity', '1')
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBe(page.viewportSize()!.width)
-  }
-  for (const size of [wide, phone]) {
+for (const size of [wide, phone])
+  test(`the keyboard spreads two messages, so that its focus is never hidden, at ${size.width}px`, async ({
+    page,
+  }) => {
+    test.slow()
+    await signUpWithCompany(page, 'Olga Owner', `Spread ${size.width}`)
+    await createBoard(page, 'Cook', {
+      Applied: Array.from({ length: 30 }, (_, n) => `Person ${n + 1}`),
+    })
+    await refuseExports(page)
+    const menu = button(page, /^Export .*CSV$/)
+    const older = message(page).filter({ hasText: 'Check your connection' })
+    const front = message(page).filter({ hasText: reload })
+    const text = older.locator('[data-content]')
+    /** Goes on with this key until it is there. */
+    const pressUntil = async (key: string, locator: Locator) => {
+      await expect(async () => {
+        await page.keyboard.press(key)
+        await expect(locator).toBeFocused({ timeout: 100 })
+      }).toPass({ intervals: [0] })
+    }
+    const expectSpread = async () => {
+      await expect(moving(page)).toHaveCount(0)
+      await expectAbove(older, front)
+      await expectWhole(older)
+      await expectWhole(front)
+      await expect(text).toHaveCSS('opacity', '1')
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(size.width)
+    }
     await page.setViewportSize(size)
     for (const way of ['Alt+KeyT', 'Tab', 'Shift+Tab', 'mouse'] as const) {
       await page.goto('/dashboard/candidates', { waitUntil: 'networkidle' })
@@ -1186,8 +1186,7 @@ test('the keyboard spreads two messages, so that its focus is never hidden', asy
       await expectWhole(front)
       await closeMessage(page)
     }
-  }
-})
+  })
 
 test('the keyboard spreads the messages beside a question', async ({
   page,
