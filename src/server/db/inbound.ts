@@ -98,6 +98,8 @@ export const cleanFileName = (name: string) =>
   )
     // The end has the extension.
     .slice(-200)
+    // Not half an emoji, which would be stored as another character.
+    .replace(/^\p{Surrogate}/u, '')
     .trim() || 'Unnamed file'
 
 /** Ids as they are in headers. Not longer than an index of Postgres can take. */
