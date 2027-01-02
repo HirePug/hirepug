@@ -246,9 +246,11 @@ export function Messages() {
     let isNew = false
     /** What must be seen whole, once the page has scrolled to it. */
     let seen: Element | null = null
+    /** Where this, or the browser, left the page after the last change. */
+    let leftAt = 0
     const update = () => {
-      // What a page keeps in sight until the person goes on. It takes this away
-      // itself.
+      // What a page keeps in sight until the person goes on: with a scroll, or as
+      // the page itself decides.
       const kept = document.querySelector<HTMLElement>('[data-keep-in-sight]')
       // Once more after the last message has gone, and while its room is left.
       const using = messages.childElementCount > 0 || room > 0 || Boolean(kept)
@@ -278,6 +280,7 @@ export function Messages() {
           kept,
         )
         if (!isDown) isNew = false
+        leftAt = window.scrollY
       }
       used = using
       // Closed, or gone by itself.
@@ -301,7 +304,18 @@ export function Messages() {
         'data-keep-in-sight',
       ],
     })
-    window.addEventListener('scroll', update, { passive: true, signal })
+    window.addEventListener(
+      'scroll',
+      () => {
+        // By the person, also with the scrollbar or a screen reader.
+        if (window.scrollY !== leftAt)
+          document
+            .querySelector('[data-keep-in-sight]')
+            ?.removeAttribute('data-keep-in-sight')
+        update()
+      },
+      { passive: true, signal },
+    )
     window.addEventListener('resize', update, { signal })
     window.addEventListener(
       'keydown',
