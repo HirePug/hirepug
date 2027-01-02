@@ -872,11 +872,14 @@ test('Back to the talent pool without the right shows the list by job', async ({
 test('an email address wraps before its @', async ({ page }) => {
   await signUpWithCompany(page, 'Olga Owner', 'Pool Addresses')
   const people = {
-    Short: ['a', '@b.co'],
+    Short: ['a', '@b.example'],
     Usual: ['thandiwe.novak', '@example.com'],
-    Hyphens: ['ann-marie', '@north-bay.co.uk'],
-    'Wide Name': ['wolfeschlegelsteinhausenbergerdorff.maximiliane', '@b.co'],
-    'Wide Domain': ['ann', '@wolfeschlegelsteinhausenbergerdorff-maxi.com'],
+    Hyphens: ['ann-marie', '@north-bay.example'],
+    'Wide Name': [
+      'wolfeschlegelsteinhausenbergerdorff.maximiliane',
+      '@b.example',
+    ],
+    'Wide Domain': ['ann', '@wolfeschlegelsteinhausenbergerdorff-maxi.example'],
   }
   const order = Object.keys(people)
   const board = await createBoard(page, 'Cook', { Applied: order })
