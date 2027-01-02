@@ -5,6 +5,7 @@ import {
   addTeammate,
   chooseDepartment,
   closeJob,
+  comeBack,
   createDraft,
   emailedLink,
   expect,
@@ -1735,6 +1736,98 @@ test('spaces around the intro keep no old text', async ({ page }) => {
   await intro.blur()
   await expect(intro).toHaveValue('We bake')
   await expect(unsavedNote(page)).toHaveCount(0)
+})
+
+test('a new paragraph in the intro outlives a look at another tab, a newer intro replaces it', async ({
+  page,
+}) => {
+  await signUpWithCompany(page, 'Owner', 'Paused Paragraphs')
+  const store = (text: string) =>
+    queryDatabase(
+      'open',
+      `update organization set careers_intro = $1 where name = 'Paused Paragraphs'`,
+      [text],
+    )
+  const intro = page.getByLabel('Intro text')
+  const save = page.getByRole('button', { name: 'Save changes' })
+  /** What a browser does when someone goes to another tab: the field is still
+   * the active element. Playwright's tabs never lose the focus. */
+  const switchAway = () =>
+    intro.evaluate((field) => {
+      field.dispatchEvent(new FocusEvent('blur'))
+      field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+  /** Comes back to the tab, until the page has read `text`. What it read less
+   * than a second ago, it does not read again. */
+  const comeBackTo = (text: string) =>
+    expect(() =>
+      Promise.all([
+        page.waitForResponse(
+          async (response) =>
+            (await response.text().catch(() => '')).includes(text),
+          { timeout: 1000 },
+        ),
+        comeBack(page),
+      ]),
+    ).toPass()
+  const typeAtEnd = async (text: string) => {
+    await intro.evaluate((field: HTMLTextAreaElement) => {
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    })
+    await intro.pressSequentially(text)
+  }
+  const expectUnchanged = async (text: string) => {
+    await expect(intro).toHaveValue(text)
+    await expect(unsavedNote(page)).toHaveCount(0)
+    await expect(save).toBeDisabled()
+  }
+  await store('Hello')
+  await openSettings(page)
+
+  await typeAtEnd('\n\n')
+  await switchAway()
+  await comeBackTo('Hello')
+  await expectUnchanged('Hello\n\n')
+  await intro.pressSequentially('We')
+  await expect(intro).toHaveValue('Hello\n\nWe')
+  await expect(unsavedNote(page)).toBeVisible()
+  await intro.press('Backspace')
+  await intro.press('Backspace')
+  await expectUnchanged('Hello\n\n')
+  await intro.press('Tab')
+  await expectUnchanged('Hello')
+
+  // Someone else saves a newer one while the cursor is still there.
+  for (const [added, away] of [
+    [' ', false],
+    ['\n\n', true],
+  ] as const) {
+    await store('Hello')
+    await comeBackTo('Hello')
+    await expectUnchanged('Hello')
+    await typeAtEnd(added)
+    await expectUnchanged(`Hello${added}`)
+    if (away) await switchAway()
+    await store('Newer')
+    await comeBackTo('Newer')
+    await expectUnchanged('Newer')
+    await expect(intro).toBeFocused()
+  }
+
+  // A real change stays, also one back to the old text during a save.
+  await intro.fill('Hello world')
+  await store('Newest')
+  await comeBackTo('Newest')
+  await expect(intro).toHaveValue('Hello world')
+  await expect(unsavedNote(page)).toBeVisible()
+  const sending = await holdSending(page)
+  await save.click()
+  await intro.fill('Newest ')
+  sending.release()
+  await expect(save).toBeEnabled()
+  await expect(intro).toHaveValue('Newest ')
+  await expect(unsavedNote(page)).toBeVisible()
 })
 
 test('Enter in a wrong web address shows what is wrong', async ({ page }) => {

@@ -1,6 +1,6 @@
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, useHydrated } from '@tanstack/react-router'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, Ref } from 'react'
 import { toast } from 'sonner'
 import { sayNotSaved } from '#/components/actions.tsx'
@@ -469,12 +469,19 @@ function LookSection() {
         ? others
         : { ...others, careersIntro },
     )
-  // Typed before the page was ready, or during a save. While the cursor is still
-  // there, the next word may follow.
-  useEffect(() => {
-    if (!pending && document.activeElement !== introRef.current)
+  // The saved intro that the text in the field was made from.
+  const introBefore = useRef(saved.careersIntro)
+  // Before the browser paints, or the note about unsaved changes flashes.
+  useLayoutEffect(() => {
+    if (pending) return
+    if (introBefore.current !== saved.careersIntro)
+      dropSpaces(introBefore.current)
+    introBefore.current = saved.careersIntro
+    // Typed before the page was ready, or during a save. While the cursor is
+    // still there, the next word may follow.
+    if (document.activeElement !== introRef.current)
       dropSpaces(saved.careersIntro)
-  }, [pending])
+  }, [pending, saved.careersIntro])
 
   const set = (change: Partial<Look>) => {
     setChanges({ ...changes, ...change })
@@ -498,6 +505,7 @@ function LookSection() {
     setFailure(undefined)
     try {
       await askDuring(() => saveCareersSettings({ data: unsaved }))
+      introBefore.current = tidied.careersIntro
       queryClient.setQueryData(
         careersSettingsQuery.queryKey,
         (before) => before && { ...before, ...unsaved },
@@ -505,9 +513,6 @@ function LookSection() {
       // What was typed in the meantime stays.
       setChanges((now) => differences(now, form))
       await queryClient.invalidateQueries(careersSettingsQuery)
-      const newest = queryClient.getQueryData(careersSettingsQuery.queryKey)
-      if (newest?.careersIntro !== tidied.careersIntro)
-        dropSpaces(tidied.careersIntro)
       setDone(true)
     } catch (error) {
       setFailure(errorMessage(error))
@@ -596,9 +601,11 @@ function LookSection() {
                 className="field-sizing-fixed leading-normal"
                 value={form.careersIntro}
                 onChange={(event) => set({ careersIntro: event.target.value })}
-                onBlur={() => {
-                  // Until the answer, the old text is a change too.
-                  if (!pending) dropSpaces(saved.careersIntro)
+                onBlur={({ target }) => {
+                  // Until the answer, the old text is a change too. And not when
+                  // the person only goes to another window.
+                  if (!pending && document.activeElement !== target)
+                    dropSpaces(saved.careersIntro)
                 }}
               />
             </label>
