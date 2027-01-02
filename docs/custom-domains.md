@@ -54,6 +54,8 @@ https:// {
 	tls {
 		on_demand
 	}
+	# Also here: a request with another Host header can arrive.
+	respond /api/internal/* 404
 	reverse_proxy localhost:3000
 }
 ```
