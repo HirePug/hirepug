@@ -482,7 +482,8 @@ test('a stage of a job asks before deleting it drops what is not saved', async (
   await page.goto(board.replace(/applicants$/, 'stages'), {
     waitUntil: 'networkidle',
   })
-  const status = page.getByRole('main').getByRole('status')
+  // The forms have a status too. The note comes after the list.
+  const status = page.getByRole('main').getByRole('status').last()
   const form = (name: string) => page.getByRole('form', { name, exact: true })
   const asked = async (times: number) => {
     expect(answers.asked).toEqual(Array<string>(times).fill(question))
@@ -531,11 +532,14 @@ test('a stage of a job asks before deleting it drops what is not saved', async (
   await expect(email.getByLabel('Subject')).toHaveValue('Hello')
   answers.leave = true
   await last.click()
-  await expect(status).toContainText('Interview deleted. 1 applicant moved')
+  await expect(status).toContainText(
+    'Interview deleted. 1 applicant moved to Call.',
+  )
   await asked(1)
   await expect(email).toHaveCount(0)
   await expect(callTrait).toHaveValue('Speed')
   await button(page, 'Delete Call').click()
+  await last.click()
   await expect(status).toContainText('Call deleted.')
   await asked(1)
   await expectStages(page, ['Applied', 'Offer', 'Hired'])
