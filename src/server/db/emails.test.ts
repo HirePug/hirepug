@@ -2711,7 +2711,9 @@ describe('scheduled emails', () => {
     const sooner = await add('Sooner')
     const sending = await add('Sending')
     const gone = await add('Gone')
-    const all = [last, again, later, sooner, sending, gone]
+    const retrying = await add('Retrying')
+    const running = await add('Running')
+    const all = [last, again, later, sooner, sending, gone, retrying, running]
     for (const { id } of all)
       await setJobs(
         id,
@@ -2722,7 +2724,14 @@ describe('scheduled emails', () => {
     // These have a second job since.
     await edit(ids[2]!, later.id)
     await edit(ids[3]!, sooner.id)
-    await comes([last, again, sooner, sending, gone].map(({ id }) => id))
+    await edit(ids[6]!, retrying.id)
+    await edit(ids[7]!, running.id)
+    await setJobs(
+      retrying.id,
+      sql`state = 'retry', retry_count = 1, start_after = now() + interval '5 minutes'`,
+    )
+    await setJobs(running.id, sql`state = 'active', started_on = now()`)
+    await comes(all.filter((email) => email !== later).map((email) => email.id))
     await now(ids[4]!, sending.id)
     await now(ids[5]!, gone.id)
     await getDb()
@@ -2739,22 +2748,56 @@ describe('scheduled emails', () => {
           sql`select from pgboss.job
               where name = ${GIVEN_UP_QUEUE} and state = 'completed'`,
         )
-        expect(rows).toHaveLength(5)
+        expect(rows).toHaveLength(7)
+      },
+      { timeout: 10_000, interval: 200 },
+    )
+    const givenUp = { status: 'not_sent', unsentReason: 'error', draft: null }
+    expect(await row(last.id)).toMatchObject(givenUp)
+    expect(await row(sooner.id)).toMatchObject(givenUp)
+    for (const email of [again, later, retrying, running])
+      expect(await statusOf(email)).toBe('scheduled')
+    expect(await statusOf(sending)).toBe('queued')
+    expect(await statusOf(gone)).toBe('sent')
+    expect(await counted()).toBe(before - 2)
+
+    // The time comes that it was moved away from.
+    await setJobs(sooner.id, sql`start_after = now()`)
+    await vi.waitFor(
+      async () => {
+        const { rows } = await getDb().execute(
+          sql`select from pgboss.job where name = ${SCHEDULED_QUEUE}
+              and state = 'completed' and data->>'recordId' = ${sooner.id}`,
+        )
+        expect(rows).toHaveLength(1)
       },
       { timeout: 10_000, interval: 200 },
     )
     await boss.stop()
-    expect(await row(last.id)).toMatchObject({
-      status: 'not_sent',
-      unsentReason: 'error',
-      draft: null,
-    })
-    for (const email of [again, later, sooner])
-      expect(await statusOf(email)).toBe('scheduled')
-    expect(await statusOf(sending)).toBe('queued')
-    expect(await statusOf(gone)).toBe('sent')
-    expect(await counted()).toBe(before - 1)
+    expect(await row(sooner.id)).toMatchObject(givenUp)
+    const { rows } = await getDb().execute(
+      sql`select from pgboss.job
+          where name = 'email' and data->>'recordId' = ${sooner.id}`,
+    )
+    expect(rows).toHaveLength(0)
   }, 20_000)
+
+  it('are not given up before the job for their own time has run', async () => {
+    const boss = await startQueue()
+    const email = await schedule(await apply('Grace'))
+    const earlier = sql`- interval '2 days'`
+    await setJobs(email.id, sql`start_after = start_after ${earlier}`)
+    await getDb()
+      .update(emailMessage)
+      .set({ scheduledFor: sql`${emailMessage.scheduledFor} ${earlier}` })
+      .where(eq(emailMessage.id, email.id))
+    await emails.giveUpDueEmail(email.id)
+    expect(await statusOf(email)).toBe('scheduled')
+    await boss.deleteAllJobs(SCHEDULED_QUEUE)
+    await emails.giveUpDueEmail(email.id)
+    expect(await statusOf(email)).toBe('not_sent')
+    await boss.stop()
+  })
 
   it('are tried again soon after their worker was killed, also by a queue from before', async () => {
     const boss = await startQueue()
