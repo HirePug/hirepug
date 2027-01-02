@@ -31,7 +31,6 @@ const target = 'sites.hirepug.test'
 const taken = 'Another company on HirePug already uses this domain.'
 const noCname = `No CNAME record found for ${host}.`
 const noTxt = `The TXT record at _hirepug.${host} is missing or has another value.`
-const DAY = 24 * 60 * 60 * 1000
 
 /** What the fake DNS has. Without an entry, there is no such record. */
 let cname: Record<string, string>
@@ -133,9 +132,13 @@ function createRecords({ hostname, code }: { hostname: string; code: string }) {
   txt[name] = ['v=something-else', value]
 }
 
+/** A time of day in UTC. Fixed, because it decides when the 7 days end. */
+const at = (day: number, time: string) =>
+  new Date(`2027-03-${String(day).padStart(2, '0')}T${time}Z`)
+
 /** Moves the clock, and nothing that the database waits with. */
-const setNow = (ms: number) => {
-  vi.useFakeTimers({ toFake: ['Date'], now: ms })
+const setNow = (day: number, time: string) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: at(day, time) })
 }
 
 const auditOf = async (orgId: string) =>
@@ -275,13 +278,13 @@ describe('the company of a hostname', () => {
     createRecords(entry)
     await check(orgA, entry.id)
     cname = {}
-    const start = Date.now()
+    setNow(1, '15:30:00')
     await check(orgA, entry.id)
-    setNow(start + 6 * DAY)
+    setNow(7, '15:30:00')
     await check(orgA, entry.id)
     expect(await shown()).toBe('acme')
     expect(await domains.careersUrl('acme')).toBe(`https://${host}`)
-    setNow(start + 8 * DAY)
+    setNow(8, '15:30:00')
     await check(orgA, entry.id)
     expect(await shown()).toBeUndefined()
     expect(await domains.careersUrl('acme')).toBe(usual)
@@ -386,7 +389,6 @@ it('goes with its company', async () => {
 })
 
 describe('the daily check', () => {
-  const start = Date.now()
   const emails = () =>
     getDb()
       .select({
@@ -423,28 +425,29 @@ describe('the daily check', () => {
     ])
   })
 
-  it('takes a domain back after 7 days without its records, and tells owners and admins once', async () => {
+  it('takes a domain back at the seventh daily check after the first failure, and tells owners and admins once', async () => {
     await loseRecords()
-    setNow(start + DAY)
+    setNow(1, '04:00:09')
     await domains.checkAllCustomDomains()
-    for (const days of [2, 7.9]) {
-      setNow(start + days * DAY)
+    for (const day of [2, 7]) {
+      setNow(day, '04:00:09')
       await domains.checkAllCustomDomains()
       expect(await entryOf(orgA)).toMatchObject({
         status: 'verified',
-        failingSince: new Date(start + DAY),
+        failingSince: at(1, '04:00:09'),
       })
     }
     expect(await emails()).toEqual([])
 
-    setNow(start + 8 * DAY)
+    // A little earlier in the day than the first.
+    setNow(8, '04:00:02')
     await domains.checkAllCustomDomains()
     expect(await entryOf(orgA)).toMatchObject({
       status: 'pending',
       verifiedAt: null,
       failingSince: null,
     })
-    setNow(start + 9 * DAY)
+    setNow(9, '04:00:02')
     await domains.checkAllCustomDomains()
     const subject = `Your careers domain ${host} is no longer verified`
     const body = expect.stringContaining(
@@ -461,19 +464,49 @@ describe('the daily check', () => {
     await add(orgB, bob)
   })
 
+  it.each([
+    { found: '15:30:00', last: 8 },
+    // The daily check of the same day is the first after it.
+    { found: '03:00:00', last: 7 },
+  ])(
+    'counts seven daily checks after a failure found by hand at $found',
+    async ({ found, last }) => {
+      const entry = await loseRecords()
+      const status = async () => (await entryOf(orgA))!.status
+      setNow(1, found)
+      await check(orgA, entry.id)
+      setNow(last - 1, '04:00:05')
+      await domains.checkAllCustomDomains()
+      expect(await status()).toBe('verified')
+      setNow(last, '03:59:59')
+      await check(orgA, entry.id)
+      expect(await status()).toBe('verified')
+      setNow(last, '04:00:01')
+      // When DNS does not answer, the next check decides, also one by hand.
+      isDown = true
+      await domains.checkAllCustomDomains()
+      expect(await status()).toBe('verified')
+      isDown = false
+      await (found === '15:30:00'
+        ? domains.checkAllCustomDomains()
+        : check(orgA, entry.id))
+      expect(await status()).toBe('pending')
+    },
+  )
+
   it('counts the 7 days again after a pass', async () => {
     const entry = await loseRecords()
-    setNow(start + DAY)
+    setNow(1, '04:00:05')
     // By hand, it does the same.
     expect(await check(orgA, entry.id)).toEqual([noCname])
     expect((await entryOf(orgA))!.status).toBe('verified')
     createRecords(entry)
-    setNow(start + 5 * DAY)
+    setNow(5, '04:00:05')
     await domains.checkAllCustomDomains()
     expect((await entryOf(orgA))!.failingSince).toBeNull()
     cname = {}
-    for (const days of [6, 12]) {
-      setNow(start + days * DAY)
+    for (const day of [6, 12]) {
+      setNow(day, '04:00:05')
       await domains.checkAllCustomDomains()
       expect((await entryOf(orgA))!.status).toBe('verified')
     }

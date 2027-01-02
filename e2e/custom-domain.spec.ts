@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type {
   APIRequestContext,
   Browser,
+  Locator,
   Page,
   Request,
 } from '@playwright/test'
@@ -11,8 +12,10 @@ import {
   addTeammate,
   agreeBox,
   closeJob,
+  comeBack,
   createDraft,
   expect,
+  holdSending,
   newVisitor,
   png,
   publishJob,
@@ -48,6 +51,8 @@ const section = (page: Page) =>
 const field = (page: Page) => page.getByLabel('Domain', { exact: true })
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true })
+const hostHeading = (page: Page, hostname: string) =>
+  section(page).getByRole('heading', { level: 3, name: hostname, exact: true })
 const notYet = (page: Page) =>
   page.getByText(
     'Once your domain is verified, your careers page moves there, and the old address leads to it.',
@@ -137,9 +142,7 @@ test.describe('where careers domains are on', () => {
     await add(page, 'https://Jobs.Flow.com/')
     await expect(section(page).getByText('Pending')).toBeVisible()
     await expect(section(page).getByText(host, { exact: true })).toHaveCount(2)
-    await expect(
-      section(page).getByText(host, { exact: true }).first(),
-    ).toBeFocused()
+    await expect(hostHeading(page, host)).toBeFocused()
     await expect(section(page).getByText(target)).toBeVisible()
     await expect(section(page).getByText(`_hirepug.${host}`)).toBeVisible()
     await expect(notYet(page)).toBeVisible()
@@ -309,6 +312,7 @@ test.describe('where careers domains are on', () => {
     await add(page, host)
     await button(page, 'Check').click()
     await expect(page.getByText(`for ${host}.`)).toBeVisible()
+    await expect(hostHeading(page, host)).toBeVisible()
     // Verified, both the page and the question have a longer text with it.
     await setRecords({
       [host]: { cname: [target] },
@@ -327,6 +331,185 @@ test.describe('where careers domains are on', () => {
         }))
       expect(scrollWidth, box).toBeLessThanOrEqual(clientWidth)
     }
+  })
+
+  const title = (page: Page) =>
+    page.getByRole('heading', { name: 'Careers domain' })
+  const removedNote = (page: Page) =>
+    page.locator('[data-sonner-toast]', { hasText: 'Domain removed' })
+  /** Data that is less than a second old does not load again. */
+  const comeBackUntil = (page: Page, shown: Locator) =>
+    expect(async () => {
+      await comeBack(page)
+      await expect(shown).toBeVisible({ timeout: 500 })
+    }).toPass()
+
+  for (const width of [375, 1280]) {
+    test(`after "Remove", the empty field is in sight and has the focus at ${width}px`, async ({
+      page,
+    }) => {
+      const company = `Domain Next ${width}`
+      await signUpWithCompany(page, 'Nell Owner', company)
+      await page.setViewportSize({ width, height: 720 })
+      await giveDomain(company, 'jobs.first.com')
+      await open(page)
+
+      const expectForm = async () => {
+        await expect(field(page)).toBeFocused()
+        await expect(title(page)).toBeInViewport({ ratio: 1 })
+        await expect(field(page)).toBeInViewport({ ratio: 1 })
+        expect((await title(page).boundingBox())!.y).toBeLessThan(80)
+        await expect(removedNote(page)).toBeVisible()
+        // It slides in.
+        await removedNote(page).evaluate((note) =>
+          Promise.all(note.getAnimations().map(({ finished }) => finished)),
+        )
+        const note = (await removedNote(page).boundingBox())!
+        const { y, height } = (await field(page).boundingBox())!
+        expect(y + height).toBeLessThan(note.y)
+      }
+
+      const scrollDown = (host: string) =>
+        button(page, `Remove ${host}`).evaluate((node) =>
+          node.scrollIntoView({ block: 'center' }),
+        )
+      await scrollDown('jobs.first.com')
+      await remove(page, 'jobs.first.com', true)
+      await expectForm()
+
+      // With the keyboard alone, and a domain that is not verified.
+      await page.keyboard.type('jobs.second.com')
+      await page.keyboard.press('Enter')
+      await expect(hostHeading(page, 'jobs.second.com')).toBeFocused()
+      await expect(removedNote(page)).toHaveCount(0)
+      await scrollDown('jobs.second.com')
+      await button(page, 'Remove jobs.second.com').press('Enter')
+      await expect(
+        page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }),
+      ).toBeFocused()
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Enter')
+      await expectForm()
+      await page.keyboard.type('jobs.third.com')
+      await expect(field(page)).toHaveValue('jobs.third.com')
+    })
+  }
+
+  test('only an own "Remove" that worked moves the page, and nobody is pulled back', async ({
+    page,
+  }) => {
+    const company = 'Domain Stays'
+    const host = 'jobs.stays.com'
+    await signUpWithCompany(page, 'Sten Owner', company)
+    await page.setViewportSize({ width: 375, height: 720 })
+    await giveDomain(company, host)
+    await open(page)
+    const removeButton = button(page, `Remove ${host}`)
+    await removeButton.evaluate((node) =>
+      node.scrollIntoView({ block: 'center' }),
+    )
+
+    const failing = await holdSending(page)
+    await remove(page, host, true)
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(title(page)).not.toBeInViewport()
+    failing.fail()
+    await expect(page.getByText(/HirePug could not be reached/)).toBeVisible()
+    await expect(removeButton).toHaveAttribute('aria-disabled', 'false')
+    await expect(removeButton).toBeFocused()
+    await expect(removeButton).toBeInViewport()
+    await expect(title(page)).not.toBeInViewport()
+    await page.unroute('**/_serverFn/**')
+
+    // A teammate removes it.
+    await queryDatabase(
+      'billing',
+      'delete from custom_domain where hostname = $1',
+      [host],
+    )
+    await comeBackUntil(page, notYet(page))
+    await expect(field(page)).toHaveCount(1)
+    await expect(field(page)).not.toBeFocused()
+    await expect(title(page)).not.toBeInViewport()
+
+    // The person goes on to another part of the page.
+    await giveDomain(company, host)
+    await open(page)
+    const elsewhere = await holdSending(page)
+    await remove(page, host, true)
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    const other = page.getByRole('button', { name: 'Copy link' }).last()
+    await other.focus()
+    await expect(other).toBeInViewport()
+    elsewhere.release()
+    await expect(field(page)).toHaveCount(1)
+    await expect(removedNote(page)).toBeVisible()
+    await expect(other).toBeFocused()
+    await expect(other).toBeInViewport()
+    await page.unroute('**/_serverFn/**')
+
+    // And to another page.
+    await giveDomain(company, host)
+    await open(page)
+    const left = await holdSending(page)
+    await remove(page, host, true)
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await page.getByRole('link', { name: 'Home' }).click()
+    await expect(page).toHaveTitle(/^Home/)
+    left.release()
+    await expect(removedNote(page)).toBeVisible()
+    await expect(page).toHaveURL(/dashboard$/)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  })
+
+  test('the message after a check goes once newer data says something else', async ({
+    page,
+  }) => {
+    const company = 'Domain Newer'
+    const host = 'jobs.newer.com'
+    await signUpWithCompany(page, 'Nia Owner', company)
+    const id = await giveDomain(company, host)
+    await setRecords({
+      [host]: { cname: [target] },
+      [`_hirepug.${host}`]: { txt: ['hirepug-verification=code'] },
+    })
+    await open(page)
+    /** A later check, and someone who comes back to the tab. */
+    const change = async (year: number, failingSince: string) => {
+      await queryDatabase(
+        'billing',
+        `update custom_domain set failing_since = ${failingSince},
+           last_checked_at = $2::timestamptz where id = $1`,
+        [id, `${year}-05-05T12:00Z`],
+      )
+      await comeBackUntil(
+        page,
+        section(page).getByText(new RegExp(`^Last checked .*${year}`)),
+      )
+    }
+    const verified = page.getByText(`${host} is verified.`)
+    const missing = page.getByText(`No CNAME record found for ${host}.`)
+    const note = page.getByText(/^We couldn't find your DNS records since/)
+
+    await button(page, 'Check').click()
+    await expect(verified).toBeVisible()
+    await change(2021, 'null')
+    await expect(verified).toBeVisible()
+    await change(2022, 'now()')
+    await expect(note).toBeVisible()
+    await expect(verified).toHaveCount(0)
+    await expect(
+      section(page).getByText('Verified', { exact: true }),
+    ).toBeVisible()
+
+    await setRecords({})
+    await button(page, 'Check').click()
+    await expect(missing).toBeVisible()
+    await change(2023, 'failing_since')
+    await expect(missing).toBeVisible()
+    await change(2024, 'null')
+    await expect(note).toHaveCount(0)
+    await expect(missing).toHaveCount(0)
   })
 
   test('a member cannot add, check or remove a domain, also not by calling the server', async ({

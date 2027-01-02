@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useHydrated } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Ref } from 'react'
+import type { Ref, RefObject } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import {
@@ -53,6 +53,10 @@ type Copies = ReturnType<typeof useCopy>
 
 const { queryKey } = careersSettingsQuery
 
+/** What a check leaves. Its message is old once newer data has another. */
+const stateOf = ({ status, failingSince }: Domain) =>
+  `${status} ${failingSince?.getTime()}`
+
 /** The address of its own that a company claims for its careers page. */
 export function CareersDomain({
   target,
@@ -60,17 +64,26 @@ export function CareersDomain({
   copies,
 }: Domains & { copies: Copies }) {
   const added = useRef(false)
-  const name = useRef<HTMLParagraphElement>(null)
+  const removing = useRef(false)
+  const name = useRef<HTMLHeadingElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const isOpen = useIsOpen()
   const id = entry?.id
   const shownThere =
     entry &&
     `Your careers page is at ${entry.hostname}. The links that HirePug makes and its emails use this address, and the old address leads there.`
-  // The form went away with the focus. A screen reader then reads the domain out.
+  // What had the focus went away with it. After adding, a screen reader then reads
+  // the domain out. After removing, the empty form can be far above the window.
   useLayoutEffect(() => {
-    if (id && added.current && document.activeElement === document.body) {
-      name.current?.focus({ preventScroll: true })
+    if (document.activeElement === document.body) {
+      if (id && added.current) name.current?.focus({ preventScroll: true })
+      else if (!id && removing.current && isOpen(field.current)) {
+        field.current?.closest('section')?.scrollIntoView()
+        field.current?.focus({ preventScroll: true })
+      }
     }
     added.current = false
+    removing.current = false
   }, [id])
   return (
     <Section
@@ -96,9 +109,13 @@ export function CareersDomain({
           target={target}
           copies={copies}
           nameRef={name}
+          onRemoving={(is) => {
+            removing.current = is
+          }}
         />
       ) : (
         <AddDomain
+          field={field}
           onAdded={() => {
             added.current = true
           }}
@@ -108,10 +125,15 @@ export function CareersDomain({
   )
 }
 
-function AddDomain({ onAdded }: { onAdded: () => void }) {
+function AddDomain({
+  field,
+  onAdded,
+}: {
+  field: RefObject<HTMLInputElement | null>
+  onAdded: () => void
+}) {
   const report = useReport(queryKey)
   const askDuring = useFormSave()
-  const field = useRef<HTMLInputElement>(null)
   const { form, errors, setErrors, formError, pending } = useForm(
     // The server knows what is wrong with a hostname.
     z.object({ hostname: z.string() }),
@@ -185,11 +207,14 @@ function Entry({
   target,
   copies,
   nameRef,
+  onRemoving,
 }: {
   domain: Domain
   target: string
   copies: Copies
-  nameRef: Ref<HTMLParagraphElement>
+  nameRef: Ref<HTMLHeadingElement>
+  /** Before the domain goes away, and with `false` when it stays after all. */
+  onRemoving: (is: boolean) => void
 }) {
   const { id, hostname, status, verifiedAt, lastCheckedAt, failingSince } =
     domain
@@ -202,14 +227,14 @@ function Entry({
   const [busy, setBusy] = useState<'check' | 'remove'>()
   const [result, setResult] = useState<{
     problems: string[]
-    /** What the check left. The result is old once a later one changed that. */
-    status?: Domain['status']
+    /** See `stateOf`. Not for a check that failed. */
+    left?: string
   }>()
   const txt = txtRecord(hostname, domain.code)
 
   /** Where the button is, or over the page that the person went to. */
-  const show = (problems: string[], after?: Domain['status']) => {
-    if (isOpen(box.current)) setResult({ problems, status: after })
+  const show = (problems: string[], left?: string) => {
+    if (isOpen(box.current)) setResult({ problems, left })
     else if (problems.length > 0) toast.error(problems.join(' '))
   }
   /** Other pages have links to the careers page, which may have moved. */
@@ -232,10 +257,8 @@ function Entry({
       const problems = await checkCustomDomain({ data: { id } })
       reloadLinks()
       await report(() => undefined)
-      show(
-        problems,
-        queryClient.getQueryData(queryKey)?.customDomain?.entry?.status,
-      )
+      const entry = queryClient.getQueryData(queryKey)?.customDomain?.entry
+      show(problems, entry ? stateOf(entry) : undefined)
     } catch (error) {
       // Before the reload, which can take the section away.
       const saidHere = isOpen(box.current)
@@ -253,23 +276,25 @@ function Entry({
     toast.dismiss()
     setResult(undefined)
     setBusy('remove')
-    await run(async () => {
+    onRemoving(true)
+    const isRemoved = await run(async () => {
       await removeCustomDomain({ data: { id } })
       reloadLinks()
     }, 'Domain removed')
+    if (!isRemoved) onRemoving(false)
     setBusy(undefined)
   }
 
   return (
     <div ref={box} className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <p
+        <h3
           ref={nameRef}
           tabIndex={-1}
-          className="text-xl font-semibold wrap-anywhere outline-none"
+          className="font-sans text-xl font-semibold wrap-anywhere outline-none"
         >
           {hostname}
-        </p>
+        </h3>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <Badge variant={statuses[status].variant}>
             {statuses[status].label}
@@ -347,7 +372,7 @@ function Entry({
         {/* Below the buttons, so that they stay in place. */}
         <div role="status" className="flex flex-col gap-1.5">
           {result &&
-            (!result.status || result.status === status) &&
+            (!result.left || result.left === stateOf(domain)) &&
             (result.problems.length > 0 ? (
               result.problems.map((problem) => (
                 <p key={problem} className={noteClass(true)}>
