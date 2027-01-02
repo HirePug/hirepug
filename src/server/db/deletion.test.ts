@@ -24,6 +24,7 @@ import { exportCandidate } from '#/server/candidate-export.ts'
 import * as applications from '#/server/db/applications.ts'
 import { listAuditLog } from '#/server/db/audit.ts'
 import { getDb } from '#/server/db/client.ts'
+import type { Tx } from '#/server/db/client.ts'
 import * as deletion from '#/server/db/deletion.ts'
 import * as emails from '#/server/db/emails.ts'
 import * as feedback from '#/server/db/feedback.ts'
@@ -523,6 +524,43 @@ it('deleting people or a company also deletes what webhooks have of them', async
   expect(await rowsWith(linus.candidateId)).toEqual([])
   expect(await rowsWith(secret)).toEqual([])
 }, 20_000)
+
+describe('Recently deleted', () => {
+  it('counts and lists the same people when one is deleted meanwhile', async () => {
+    const add = (db: Pick<Tx, 'insert'>, names: string[], deletedAt: Date) =>
+      db.insert(candidate).values(
+        names.map((name) => ({
+          organizationId: orgA,
+          fullName: name,
+          email: `${name}@example.com`,
+          deletedAt,
+        })),
+      )
+    const first = Array.from({ length: 50 }, (_, n) => `Person${n + 1}`)
+    await add(getDb(), first, new Date(Date.now() - 60_000))
+    let reading: ReturnType<typeof deletion.listDeletedCandidates> | undefined
+    await getDb().transaction(async (tx) => {
+      // The list must wait for it, but the count does not.
+      await tx.execute(sql`lock table ${user} in access exclusive mode`)
+      reading = deletion.listDeletedCandidates(orgA, 1)
+      await vi.waitFor(async () => {
+        const { rows } = await getDb().execute(sql`
+          select from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`)
+        expect(rows).toHaveLength(1)
+      })
+      await add(tx, ['Late'], new Date())
+    })
+    const { rows, total, pages } = (await reading)!
+    const names = rows.map(({ fullName }) => fullName)
+    expect({ total, pages }).toEqual({ total: 50, pages: 1 })
+    expect(names.sort()).toEqual(first.sort())
+    expect(await deletion.listDeletedCandidates(orgA, 1)).toMatchObject({
+      total: 51,
+      pages: 2,
+    })
+  })
+})
 
 describe('the time limit', () => {
   /** Rejects someone who applied 200 or more days ago, as if that was `days`
