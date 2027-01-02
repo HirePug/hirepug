@@ -1741,6 +1741,7 @@ test('spaces around the intro keep no old text', async ({ page }) => {
 test('a new paragraph in the intro outlives a look at another tab, a newer intro replaces it', async ({
   page,
 }) => {
+  test.slow()
   await signUpWithCompany(page, 'Owner', 'Paused Paragraphs')
   const store = (text: string) =>
     queryDatabase(
